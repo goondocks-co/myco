@@ -1,9 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read } from '../index.js';
 
-/** A SQL condition with its positional bindings, in the shape the capture admission conjoins. */
-interface Fragment { sql: string; params: unknown[] }
-
 /**
  * How many live upload reservations one rotation carries. A credential holding more than this at the instant it
  * rotates reports fewer stored bytes for the excess: the counter is reported, never compared, and this keeps the rotation's
@@ -12,21 +9,16 @@ interface Fragment { sql: string; params: unknown[] }
 const CARRIED_RESERVATIONS = 256;
 
 /**
- * What a member's capture is admitted by: its credential is still live. Nothing
- * else about the credential is an admission. Capture is never refused for
+ * A credential admits a member's capture by being live, and by nothing else it
+ * carries. Capture is never refused for
  * volume: `member_credentials.bytes_written` is a reporting counter, charged for
  * every stored event body and blob byte and carried to a rotated successor, and
  * no admission compares it (#1416). Abuse is bounded by the per-request size caps
  * (`body_cap`, `blob_cap`), the token and source rate limits, and revocation.
  */
 
-/** A token that is still live, as SQL over one bound id: the one predicate the capture admission, the successor insert, and the refresh batch place on the token they act for. */
+/** A token that is still live, as SQL over one bound id: what a blob reservation and a runner's claim place on the token they act for. An event's authority is its request's decision, held by the store it is written through. */
 export const TOKEN_LIVE = 'EXISTS (SELECT 1 FROM member_credentials WHERE id = ? AND revoked_at IS NULL)';
-
-/** The one admission a member's capture carries: the event raw insert, the blob reservation and the reservation reconcile all read this fragment, so a token revoked after a request authenticated admits nothing more — its raw insert writes no row and its upload is never registered. */
-export function credentialLive(tokenId: string): Fragment {
-  return { sql: TOKEN_LIVE, params: [tokenId] };
-}
 
 const stored = read<[token: string], { bytes_written: number }>({ name: 'identity.storedBytes', sql: 'SELECT bytes_written FROM member_credentials WHERE id = ?1' });
 

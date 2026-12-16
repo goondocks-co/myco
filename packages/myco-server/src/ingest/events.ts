@@ -11,9 +11,8 @@ import { resolveToolDeliveries } from '../db/capture/tool-delivery-links.js';
 import { DOCUMENT_EVENT_KINDS } from '../db/document-tables.js';
 
 import type { ServerEnv } from '../core/adapters.js';
-import type { RouteContext } from '../context.js';
 import { sha256Hex, sha256HexOf, utf8 } from '../hash.js';
-import { emit, refusal, StorageContractError, TokenRevokedError, type Classifier, type Refusal } from '../telemetry.js';
+import { emit, refusal, StorageContractError, type Classifier, type Refusal } from '../telemetry.js';
 import { parseEnvelope, type CaptureEnvelope, type Refused } from './envelope.js';
 import { blobFields, kindSpec, parsePayload, promptReferenceFields, type KindSpec, type Payload } from './kinds.js';
 import { searchBlobsDue } from '../db/search/blob-index.js';
@@ -33,10 +32,11 @@ import { endTurn, startTurnFromEvent } from '../db/sessions/turns.js';
 import { commit, first, type Bound } from '../db/index.js';
 import { captureChecks, eventAdmitted, rawEventInsert, type CaptureFacts } from '../db/capture/admission.js';
 import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered } from '../db/capture/deliveries.js';
-import { chargeStoredBytes, credentialStillLive, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
+import { chargeStoredBytes, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
 
 import { EVENT_INLINE_PAYLOAD_BYTES, retainedEventPayload } from './event-payload.js';
 import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js';
+import { uploadSettlement } from '../db/storage/object-lifecycle.js';
 import { eventBodyHeldRead, eventBodyStatements, type EventBody } from '../db/events/body.js';
 
 /** The held size and segment count of a transcript, answered on every outcome of a `transcript.segment`. */
@@ -53,23 +53,29 @@ export type IngestResult =
 /**
  * Who is writing.
  *
- * `member` is a credentialed caller: the write is admitted only while its
- * credential is live, and its bytes are counted on that credential for
+ * `member` is a credentialed caller: the store it writes through holds its
+ * authority to each commit, and its bytes are counted on its credential for
  * reporting. `server` is the Deployment writing from bytes it has already
  * accepted and already counted — a transcript it parsed — so it is counted
- * nothing and its admission does not consult a
+ * nothing and writes through the Deployment's own store, which consults no
  * credential's liveness. A member's credential rotates; the events derived from
  * the bytes that credential shipped must not stop landing when it does.
  */
 type WriteOrigin = 'member' | 'server';
 
-export type IngestContext = Pick<
-  RouteContext,
-  'projectId' | 'machineId' | 'tokenId' | 'bodyBytes' | 'now' | 'turnEnd' | 'sentAt'
-> & {
+export interface IngestContext {
+  projectId: string;
+  machineId: string;
+  tokenId: string;
+  bodyBytes: number;
+  now: number;
+  /** The member's send clock; absent on requests from older members. */
+  sentAt?: number;
+  /** Whether the event is a member's turn-end hook shipping its own session's transcript (`TURN_END_HEADER`). */
+  turnEnd?: boolean;
   writeOrigin?: WriteOrigin;
   /** The member acting through a server-origin write, where a projection records who acted; absent for a member's own capture and for derived events. */ actor?: string;
-};
+}
 
 /** A terminal refusal of the caller's own request: 200 `{persisted:false, code, reason}` plus one `ingest_refused` event carrying the refusal's classifier only. */
 export function refused(
@@ -136,7 +142,7 @@ async function deliveryStatements(ctx: WriteContext, e: CaptureEnvelope, p: Payl
   ];
 }
 
-/** Stores one event in a single transaction. The raw insert carries every admission precondition — the credential still live (`credentialLive`; never a volume: capture is not refused for the bytes a credential has stored), the shared checks derived from the catalogue and the kind's declared identities (session identity, the continued rows the kind names, referenced blobs present, referenced prompts owned by this machine — in that order) and the kind's own — so a refused event leaves no row and no count; the byte count, the session receipt, and the kind's projections apply only to the raw row this request wrote, named by a per-request nonce; same-batch reads decide the response. A stored event is read through its session's machine, so a duplicate or a conflict is answered only to the machine that wrote it and another machine's event id is refused like any other unstored one. */
+/** Stores one event in a single transaction. The writer's authority is the store's to hold. The raw insert carries every other admission precondition (never a volume: capture is not refused for the bytes a credential has stored) — the shared checks derived from the catalogue and the kind's declared identities (session identity, the continued rows the kind names, referenced blobs present, referenced prompts owned by this machine — in that order) and the kind's own — so a refused event leaves no row and no count; the byte count, the session receipt, and the kind's projections apply only to the raw row this request wrote, named by a per-request nonce; same-batch reads decide the response. A stored event is read through its session's machine, so a duplicate or a conflict is answered only to the machine that wrote it and another machine's event id is refused like any other unstored one. */
 export async function ingestEvent(
   env: CaptureEnv,
   ctx: IngestContext,
@@ -166,11 +172,11 @@ interface EventWrite {
 type PlannedWrite = { ok: true; write: EventWrite } | Refused;
 
 /** The facts one event is admitted, read and refused by: every condition its raw insert carries is set from these. */
-function captureFacts(spec: KindSpec, write: WriteContext, e: CaptureEnvelope, p: Payload, plan: KindPlan, charged: boolean): CaptureFacts {
+function captureFacts(spec: KindSpec, write: WriteContext, e: CaptureEnvelope, p: Payload, plan: KindPlan): CaptureFacts {
   const named = (fields: string[]) => fields.map((field) => (typeof p[field] === 'string' ? (p[field] as string) : null));
   return {
     project: write.projectId, session: e.sessionId, machine: write.machineId, token: write.tokenId, event: e.eventId,
-    charged, imported: e.channel === 'import', processing: write.processing === true,
+    imported: e.channel === 'import', processing: write.processing === true,
     identities: plan.identities,
     blobs: named(blobFields(spec)),
     retainedPlan: spec.name === 'plan' && typeof p.planKey === 'string' ? p.planKey : null,
@@ -228,14 +234,10 @@ export async function planEventWrite(
     if (!(error instanceof RecordSchemeError) || error.code !== 'record_identity_scheme_unsupported') throw error;
     return { ok: false, ...refusal('Record identity scheme is unsupported', error.code) };
   }
-  // A server-origin write is counted nothing and consults no credential's
-  // liveness: the bytes it derives from were accepted and counted when the
-  // member shipped them, and that member's credential rotates on its own
-  // schedule. The admission keeps one shape either way: the liveness
-  // condition is switched off, so the raw insert and the same-batch read stay
-  // one expression.
+  // A server-origin write is counted nothing: the bytes it derives from were
+  // accepted and counted when the member shipped them.
   const charged = (ctx.writeOrigin ?? 'member') === 'member';
-  const facts = captureFacts(spec, write, e, p, plan, charged);
+  const facts = captureFacts(spec, write, e, p, plan);
   const textKeys = Object.keys(DOCUMENT_TEXT_FIELDS[e.kind] ?? {}).flatMap(field => typeof p[field] === 'string' ? [p[field] as string] : []);
   const overCeiling = e.payloadBytes.byteLength > EVENT_INLINE_PAYLOAD_BYTES;
   const attachment = spec.projection === 'attachments';
@@ -308,7 +310,6 @@ export async function planEventWrite(
   // The nonce, not a change count, decides whether THIS write stored the row: reading it back asks the store what
   // happened instead of asking the driver.
   const stored = storedEvent(ctx.projectId, e.eventId, ctx.machineId);
-  const admitted = credentialStillLive(charged, ctx.tokenId);
   const checks = captureChecks(spec, facts);
   const priors = plan.priors ?? [];
   // Beside the projections in the batch, outside the evidence a conflict is read from.
@@ -340,7 +341,6 @@ export async function planEventWrite(
     ...plan.projections,
     ...incidental,
     stored,
-    admitted,
     ...checks.map((c) => c.read),
     ...plan.reads,
     ...(eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)]),
@@ -356,8 +356,7 @@ export async function planEventWrite(
     const projectionResults = results.slice(base, base + plan.projections.length);
     const afterWrites = base + plan.projections.length + incidental.length;
     const storedRow = results[afterWrites]!.results[0] as { envelope_hash?: string; ingest_nonce?: string } | undefined;
-    const liveRow = results[afterWrites + 1]!.results[0] as { live: number } | undefined;
-    const allReads: ReadRows = results.slice(afterWrites + 2).map((r) => r.results as Record<string, unknown>[]);
+    const allReads: ReadRows = results.slice(afterWrites + 1).map((r) => r.results as Record<string, unknown>[]);
     const sharedRows = allReads.slice(0, checks.length);
     const bodyRead = eventBody === undefined ? [] : allReads.slice(-1);
     const reads = allReads.slice(checks.length, allReads.length - bodyRead.length);
@@ -387,10 +386,6 @@ export async function planEventWrite(
     if (plan.heldDuplicate && plan.heldDuplicate(reads)) {
       return { persisted: true, duplicate: true, ...extra };
     }
-    // A credential revoked after this request authenticated: not the caller's
-    // request at fault, so no terminal refusal. The pipeline answers 503 and the
-    // retry meets the revocation at authentication.
-    if (liveRow?.live !== 1) throw new TokenRevokedError(ctx.tokenId);
     const sharedRefusal = checks.map((c, i) => checkRefusal(c.check, ctx.machineId, sharedRows[i]?.[0])).find((r) => r !== null) ?? null;
     return { ...refused(ctx, sharedRefusal ?? plan.refusal(reads)), ...extra };
   };
@@ -400,7 +395,7 @@ export async function planEventWrite(
     write: {
       statements,
       interpret,
-      ...(eventBody === undefined ? {} : { settleBody: async () => { if (!landed) await settleUnstoredEventBody(db, eventBody!, ctx.now); } }),
+      ...(eventBody === undefined ? {} : { settleBody: async () => { if (!landed) await settleUnstoredEventBody(env.settle ?? uploadSettlement(db), eventBody!, ctx.now); } }),
     },
   };
 }
@@ -412,56 +407,24 @@ const IMPORT_CHANNEL = 'import';
 /** The kind whose projected arrival leaves the Deployment bytes to read. */
 const TRANSCRIPT_SEGMENT_KIND = 'transcript.segment';
 
-export async function handleEvents(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(ctx.body);
-  } catch {
-    return Response.json(refused(ctx, refusal('body must be JSON', 'parse')));
-  }
-  const result = await ingestEvent(env, ctx, parsed);
-  const envelope = parsed as {
-    kind?: unknown;
-    sessionId?: unknown;
-    channel?: unknown;
-    payload?: { blob?: unknown };
-  } | null;
-  if (result.persisted && result.projected === true && typeof envelope?.payload?.blob === 'string') {
-    env.afterResponse(async () => {
-      try {
-        if (await searchBlobsDue(env.db, Date.now())) await env.wake?.();
-      } catch {
-        emit({ kind: 'search_wake_failed', projectId: ctx.projectId });
-      }
-    });
-  }
-  // Segment bytes are unread until a pass reads them; the clock is nudged so
-  // the rows appear on the next wake rather than at the next idle cadence.
-  if (result.persisted && result.projected === true && envelope?.kind === TRANSCRIPT_SEGMENT_KIND) {
-    env.afterResponse(async () => {
-      try {
-        await env.wake?.();
-      } catch {
-        emit({ kind: 'transcript_wake_failed', projectId: ctx.projectId });
-      }
-    });
-  }
-  // A live end asks for a title, which a wake takes once the session has
-  // settled; the clock is nudged so a Deployment asleep wakes into the active
-  // cadence and takes it then, rather than at its floor.
-  if (
-    result.persisted &&
-    result.projected === true &&
-    envelope?.kind === SESSION_END_KIND &&
-    envelope.channel !== IMPORT_CHANNEL
-  ) {
-    env.afterResponse(async () => {
-      try {
-        await env.wake?.();
-      } catch {
-        emit({ kind: 'title_wake_failed', projectId: ctx.projectId });
-      }
-    });
-  }
-  return Response.json(result);
+/**
+ * Stores one event a member's machine shipped, and nudges the clock for the work it leaves. `envelope` is undefined
+ * where the body was not JSON. Each nudge is work of its own: one that fails changes no answer.
+ */
+export async function captureEvent(env: CaptureEnv & Pick<ServerEnv, 'afterResponse' | 'wake'>, ctx: IngestContext, envelope: unknown): Promise<IngestResult> {
+  if (envelope === undefined) return refused(ctx, refusal('body must be JSON', 'parse'));
+  const result = await ingestEvent(env, ctx, envelope);
+  if (!result.persisted || result.projected !== true) return result;
+  const { kind, channel, payload } = envelope as { kind: string; channel: string; payload: { blob?: unknown } };
+  const nudge = (failed: 'search_wake_failed' | 'transcript_wake_failed' | 'title_wake_failed', due?: () => Promise<boolean>) => env.afterResponse(async () => {
+    try { if (due === undefined || await due()) await env.wake?.(); }
+    catch { emit({ kind: failed, projectId: ctx.projectId }); }
+  });
+  if (typeof payload.blob === 'string') nudge('search_wake_failed', () => searchBlobsDue(env.db, Date.now()));
+  // Segment bytes are unread until a pass reads them: the rows appear on the next wake, not at the next idle cadence.
+  if (kind === TRANSCRIPT_SEGMENT_KIND) nudge('transcript_wake_failed');
+  // A live end asks for a title, which a wake takes once the session has settled: a Deployment asleep wakes into the
+  // active cadence and takes it then, rather than at its floor.
+  if (kind === SESSION_END_KIND && channel !== IMPORT_CHANNEL) nudge('title_wake_failed');
+  return result;
 }

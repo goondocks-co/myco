@@ -1,14 +1,13 @@
 /**
  * What admits one captured event, as fixed statements: one raw insert and one pre-admission read per kind, each
- * defined once at module load. Every condition a request may or may not carry (credential liveness, the import switch,
- * a referenced blob, a referenced prompt, an event body) sits in the statement behind a bound switch, so one name per
+ * defined once at module load. Every condition a request may or may not carry (the import switch, a referenced blob, a
+ * referenced prompt, an event body) sits in the statement behind a bound switch, so one name per
  * kind admits every request of that kind. The reads that explain a refusal are separate fixed statements, listed by
  * `captureChecks` in the order the conditions are admitted, from the same facts that set the switches.
  */
 import { importEnabledChecks } from '../../core/import-policy.js';
 import { blobFields, KINDS, promptReferenceFields, type KindSpec } from '../../ingest/kinds.js';
 import { DOCUMENT_IDENTITIES_SQL } from '../document-tables.js';
-import { TOKEN_LIVE } from '../identity/capture-credential.js';
 import { read, write, type BindValue, type Bound } from '../index.js';
 import { processedResourceProofSql } from '../processed-resources.js';
 import { rawMemberResourceSql } from '../raw/resources.js';
@@ -44,8 +43,6 @@ export interface BodyAdmission { key: string; size: number; generation: string |
 /** The request facts every admission condition and every refusal read is decided from. */
 export interface CaptureFacts {
   project: string; session: string; machine: string; token: string; event: string;
-  /** A member's write: its credential must still be live. A Deployment's own write consults no credential. */
-  charged: boolean;
   /** An import-channel envelope, which the import switch governs. */
   imported: boolean;
   /** The Deployment's transcript parse, whose referenced blobs are its recorded input. */
@@ -94,7 +91,6 @@ const blobProofSql = (slots: Slots<Label>, key: string): string => {
 function admissionSql(slots: Slots<Label>, spec: KindSpec): string[] {
   const project = slots.at('project');
   const conditions = [
-    `CASE WHEN ${slots.at('charged')} = 1 THEN ${slots.place(TOKEN_LIVE, ['token'])} ELSE 1 = 1 END`,
     `EXISTS (SELECT 1 FROM projects WHERE project_id = ${project} AND archived_at IS NULL)`,
     slots.place(NOT_TOMBSTONED_PARAMS, ['project', 'session']),
     `CASE WHEN ${slots.at('imported')} = 1 THEN ${slots.place(importChecks.admission.sql, ['importLeaf', 'importOff'])} ELSE 1 END`,
@@ -181,7 +177,7 @@ function admissionValues(spec: KindSpec, facts: CaptureFacts): Values {
   const [importLeaf, importOff] = importChecks.admission.params;
   return {
     project: facts.project, session: facts.session, machine: facts.machine, token: facts.token, event: facts.event,
-    charged: flag(facts.charged), imported: flag(facts.imported), importLeaf: importLeaf!, importOff: importOff!,
+    imported: flag(facts.imported), importLeaf: importLeaf!, importOff: importOff!,
     processing: flag(facts.processing), retained: flag(facts.retainedPlan !== null), planKey: facts.retainedPlan,
     ...Object.fromEntries(facts.identities.map((key, index) => [`identity${index}`, key])),
     ...Object.fromEntries(facts.blobs.flatMap((key, index) => [[`blob${index}`, key], [`blobOn${index}`, flag(key !== null)]])),

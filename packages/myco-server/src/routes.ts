@@ -96,7 +96,7 @@ import { handleRefresh } from './auth/refresh.js';
 import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
 import { handleBlob } from './ingest/blobs.js';
 import { handleHarnessDispatch } from './api/harness.js';
-import { handleEvents } from './ingest/events.js';
+import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
 import { handleGrantMcp, handleMcp, handleRunMcp, handleUnboundMcp } from './mcp/http.js';
 import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
@@ -137,7 +137,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicHandler }
   | ({ method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: Exclude<Shape, 'stored'>; capture?: boolean; createProject?: false; mintsAuthority?: true; handler: MemberHandler; grant?: GrantHandler; run?: RunHandler; legacyRunRoute?: true }
     & ({ unbound?: never } | { shape: 'answered'; capture: false; unbound: UnboundMemberHandler }))
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority: true; handler: SessionOperation; unbound?: never; grant?: never; run?: never; legacyRunRoute?: never }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; unbound?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: CredentialHandler | SessionOperation; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: StreamHandler; legacyRunRoute?: true }
@@ -217,7 +217,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: dashboardPolicies.settings, method: 'PUT', path: '/api/titling-backfill', auth: 'session', authority: 'admin', handler: handleSetTitlingBackfill },
   { authorization: handleRereadTranscripts.declaration, method: 'POST', path: '/api/transcripts/reread', auth: 'session', authority: 'admin', handler: handleRereadTranscripts },
   { authorization: handleRereadJob.declaration, method: 'GET', path: '/api/transcripts/reread/{jobId}', pattern: /^\/api\/transcripts\/reread\/(?<jobId>[^/]{1,64})$/, auth: 'session', authority: 'admin', handler: handleRereadJob },
-  { authorization: httpPolicy({ kind: 'header', operation: 'register' }, 'processed', 'capture', 'project', ['member']), method: 'POST', path: '/events', auth: 'member', bodyMode: 'json', shape: 'persisted', handler: handleEvents },
+  { authorization: handleEvents.declaration, method: 'POST', path: '/events', auth: 'member', bodyMode: 'json', shape: 'persisted', handler: handleEvents },
   { authorization: httpPolicy({ kind: 'header', operation: 'register' }, 'raw', 'append', 'project', ['member']), method: 'POST', path: '/blobs/{sha256}', pattern: /^\/blobs\/(?<key>[0-9a-f]{64})$/, auth: 'member', bodyMode: 'stream', shape: 'stored', maxBodyBytes: MAX_BLOB_BYTES, handler: handleBlob },
   { authorization: handleRefresh.declaration, method: 'POST', path: '/tokens/refresh', auth: 'member', bodyMode: 'json', shape: 'refreshed', capture: false, scope: 'credential', admitsLapsed: true, mintsAuthority: true, credential: handleRefresh },
   { authorization: handleMemberCredentialRevoke.declaration, method: 'POST', path: '/members/credential/revoke', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', admitsLapsed: true, credential: handleMemberCredentialRevoke },

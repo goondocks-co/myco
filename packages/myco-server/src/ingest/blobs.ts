@@ -45,7 +45,7 @@ function refuse(ctx: StreamContext, reason: string, classifier: Classifier): Res
 /**
  * Content-addressed upload under its own authority.
  *
- * - **Authority first.** One statement admits the body while the credential is live (`credentialLive`) and writes the reservation row, whose id
+ * - **Authority first.** One statement admits the body while the credential is live (`TOKEN_LIVE`) and writes the reservation row, whose id
  *   is this upload's generation. Nothing touches the store before it commits. The same batch consumes the credential's
  *   expired authorities, journaling their bytes (`core/object-release.ts`).
  * - **Bytes under the generation.** A registered row decides a duplicate before any byte moves. With none, the body is

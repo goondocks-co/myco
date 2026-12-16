@@ -12,7 +12,7 @@ import { refusingWrites } from './helpers/refusing-writes.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
-const T0 = 1_700_000_000_000;
+const T0 = Date.now();
 const WINDOW_OPENS = T0 + MEMBER_TOKEN_TTL_MS - MEMBER_TOKEN_REFRESH_WINDOW_MS;
 
 /** A server over a clock the test moves, with a member of machine_1 minted at T0. */

@@ -56,18 +56,13 @@ export interface RouteContext {
   /** The runtime binding the presented credential carries. A refresh hands it to the successor unchanged; nothing admits or refuses on it. */
   runtime: RuntimeClaims;
   body: string;
-  bodyBytes: number;
   now: number;
-  /** The member's send clock; absent on requests from older members. */
-  sentAt?: number;
   /** The server clock at a runtime mutation. */
   clock?: () => number;
   /** The immutable attempt deadline resolved from a run credential. */
   runDeadline?: number;
   /** The request's own origin: where a runtime this request dispatches calls back to, so one Deployment never sends its runtime to another. */
   origin: string;
-  /** Whether the request is a member's turn-end hook shipping its own session's transcript (`TURN_END_HEADER`). */
-  turnEnd?: boolean;
   /** Machine contract support and the revision this member has durably cached. */
   machineSettingsFeature?: boolean;
   machineSettingsRevision?: string;

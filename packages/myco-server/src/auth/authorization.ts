@@ -1,5 +1,8 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
+import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
+import { registerProject } from '../core/project-creation.js';
+import { TokenRevokedError } from '../telemetry.js';
 import { placementOf } from './placement.js';
 import type { Placement } from '../core/repository-placement.js';
 import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Principal, type Selectors, type AdmittedInput } from './operation-input.js';
@@ -289,6 +292,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
   declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
+  settle?: UploadSettlement; again?: () => Promise<Decision>;
 }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
@@ -372,10 +376,39 @@ export function lookupDestination(decision: Authorized): ProjectKey | null {
   return scope.kind === 'one' ? projectKey(scope) : null;
 }
 
-/** An administrator linking their own account while nobody has. The Project their request names stays with the decision. */
+/** An administrator linking their own account while nobody has, and the Project their request is first to name, if it is. */
 export function bootstrapAdmission(decision: Authorized) {
+  const { scope } = decision;
   const { memberId, tokenId } = admittedMember(decision, decision.action === 'bootstrap' && !!decision.subject.tokenId, 'a bootstrap admission');
-  return { memberId, tokenId };
+  return { memberId, tokenId, registers: scope.kind === 'register' ? scope.projectId : undefined };
+}
+
+/** A machine writing to the one Project its request named. `settle` releases an upload even once that authority has ended. */
+export function captureAdmission(decision: Authorized) {
+  const { scope } = decision;
+  const { tokenId, machineId } = admittedMember(decision, scope.kind === 'one' && decision.action === 'capture', 'a capture admission');
+  const settle = admissions.get(decision)?.settle;
+  if (scope.kind !== 'one' || !tokenId || !machineId || !settle) throw new Error('Expected a capture admission');
+  return { writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
+}
+
+/**
+ * The first request to name a Project in its header registers it, as an admission of its own: the Project stays, whatever
+ * becomes of the request. The request is then decided again, so it is served for the Project the store holds under that
+ * name and under the rules every later request meets. A first link registers its Project with the key it mints instead.
+ */
+export async function registeredDecision(decision: Authorized, clock: () => number, now: number): Promise<Decision> {
+  const { scope } = decision;
+  const held = admissions.get(decision);
+  if (scope.kind !== 'register' || held?.declaration.source.kind !== 'header') return decision;
+  const { memberId, tokenId } = admittedMember(decision, !!decision.subject.tokenId, 'a registration');
+  if (!tokenId) throw new Error('Expected a registration');
+  await registerProject({ db: authorizedMemberStore(decision, clock), memberId, now }, scope.projectId);
+  const again = await held.again!();
+  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that ended
+  // mid-request: the retry meets it at authentication, where a final answer here would drop what the machine sent.
+  if (again.kind === 'refused' ? again.code !== 'project_archived' : again.scope.kind === 'register') throw new TokenRevokedError(tokenId);
+  return again;
 }
 
 /** Only the serving store that answered this operation can carry its writes. */
@@ -411,7 +444,8 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   }
   const { targetMember: target } = snapshot;
-  admissions.set(decision, { declaration, bind, placement, machineId: snapshot.liveCredential?.machine_id,
+  admissions.set(decision, { declaration, bind, placement, settle: db && uploadSettlement(db),
+    again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;
 }

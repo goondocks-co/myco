@@ -96,7 +96,7 @@ const when = <Row>(bound: Bound<Row, 'read'> | undefined): readonly Bound<Row, '
 /**
  * One consistent read of everything a request is decided on. It decides the request and authorizes no write: each
  * write path asserts its authority in its own commit (the write-authority stores, `memberWriteStore`, `runWriteStore`,
- * `runnerWriteStore`, revision fences, or capture's `TOKEN_LIVE`), so a snapshot that has gone stale refuses there.
+ * `runnerWriteStore`, revision fences, or a blob upload's `TOKEN_LIVE`), so a snapshot that has gone stale refuses there.
  */
 export async function readAuthorization(db: RelationalStore, query: AuthorizationQuery): Promise<AuthorizationSnapshot> {
   const { root } = query;

@@ -14,7 +14,7 @@ export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
 export type ProjectCreator = { kind: 'member'; memberId: string } | { kind: 'operator' };
 const creationFailure = { invalid: 'invalid_field', disabled: 'auto_create_off', refused: 'refused' } as const;
-type ProjectAdmission =
+export type ProjectAdmission =
   | { resolved: true; projectId: string; name: string; created: boolean; archived: boolean }
   | { resolved: false; reason: typeof creationFailure[keyof typeof creationFailure] };
 

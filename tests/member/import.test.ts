@@ -862,7 +862,7 @@ import { IMPORT_FAULTS, faultAt, importSnapshot } from './helpers/import-differe
 describe('transcript fault/resume differential', () => {
   let restoreClock: () => void;
   beforeEach(() => {
-    const clock = spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T12:00:00Z'));
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.now());
     restoreClock = () => clock.mockRestore();
   });
   afterEach(() => restoreClock());

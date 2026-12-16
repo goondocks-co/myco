@@ -1,14 +1,14 @@
 /**
  * Capture writes whose admissions are switched on by what the event names (an uploaded blob, a continued row, a referenced
- * prompt, a delivery's prompt scheme) cost D1 the same as the Project's history grows.
+ * prompt, a delivery's prompt scheme) cost D1 the same as the Project's history grows, each with the decision it is served under.
  */
 import { expect, it } from 'bun:test';
 import { HOOK_NAMED_SCHEMES } from '@goondocks/myco-shared/prompt-identity';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { commit } from '@myco-server-worker/db/index.js';
+import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { handleEvents } from '@myco-server-worker/api/events.js';
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
 import { type IngestResult } from '@myco-server-worker/ingest/events.js';
-import { planEventWrite } from './helpers/capture.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
@@ -22,13 +22,15 @@ const BOUNDED_EXTRA = 10;
 
 it('D1 capture of tool calls, attachments, segments, plans and deliveries costs the same as the Project\'s history grows', async () => {
   const blobs = memoryBlobStore();
+  let env: ServerEnv;
   const sessionOf = (scale: number) => `capture-${scale}`;
   const event = async (db: RelationalStore, scale: number, kind: string, payload: Record<string, unknown>, expected: IngestResult) => {
-    const planned = await planEventWrite(db, CONTEXT, {
-      eventId: crypto.randomUUID(), sessionId: sessionOf(scale), kind, createdAt: 1_000, channel: 'cli', producer: { adapter: 'claude-code', version: '1' }, payload,
-    }, { db, blobs });
-    if (!planned.ok) throw new Error(JSON.stringify(planned));
-    expect(planned.write.interpret(await commit(db, ...planned.write.statements))).toEqual(expected);
+    const { projectId, machineId, tokenId, now, bodyBytes } = CONTEXT;
+    const decision = await authorizeOperation(db, handleEvents.declaration, { kind: 'member', memberId: 'member', machineId, tokenId }, { projectId, capture: true }, now);
+    if (decision.kind !== 'authorized') throw new Error(decision.code);
+    const body = { eventId: crypto.randomUUID(), sessionId: sessionOf(scale), kind, createdAt: 1_000, channel: 'cli', producer: { adapter: 'claude-code', version: '1' }, payload };
+    const answer = await handleEvents.invoke(decision, { env: { ...env, afterResponse() {} }, now, form: 'object', body, delivery: { bodyBytes, turnEnd: false } } as never, () => now);
+    expect(await answer.json()).toEqual(expected);
   };
   const projected = { persisted: true, projected: true } as const;
   expectTwoScale(await d1TwoScale({
@@ -38,8 +40,8 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
       await db.prepare("INSERT INTO members(id,label,created_at) VALUES('member','member',1)").run();
       await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','member',1)").run();
       await db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-        VALUES('credential','member','machine','hash',1,99999999,'credential',1)`).run();
-      const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
+        VALUES('credential','member','machine','hash',1,${Date.now() + 10_000_000},'credential',1)`).run();
+      env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
       const uploaded = await handleBlob(env, new Request(`http://127.0.0.1/blobs/${BLOB}`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' }),
         { ...CONTEXT, now: 1, clock: () => 1, contentLength: 1, params: { key: BLOB } });
       expect(await uploaded.json()).toMatchObject({ stored: true });

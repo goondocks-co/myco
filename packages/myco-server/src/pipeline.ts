@@ -8,12 +8,12 @@ import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { isOperationHandler, type SessionOperation } from './auth/operation-handler.js';
-import { authorizedMemberStore, type Authorized } from './auth/authorization.js';
+import { authorizedMemberStore, registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
-import { admitProject } from './db/storage/projects.js';
+import { ProjectNotRegistered } from './core/project-creation.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
@@ -319,6 +319,16 @@ function protocolSupported(request: Request): boolean {
 
 /** A handler failure on any member route, classified once for all: it answers 503 in the route's shape and is retried — a token revoked between its authentication and a write that requires it live included; the retry meets the token's new state at authentication. */
 function failed(env: ServerEnv, auth: MemberAuth, route: MemberRoute, err: unknown): Response {
+  // Creation that is off or at its ceiling is 503 with retry-after, NOT a terminal refusal. Both are the Deployment's
+  // and only an operator can clear them — nothing the member sends differs next time,
+  // which is the definition of the retryable side of a member route's contract. A
+  // terminal answer here is read by the member as its own request being wrong: the
+  // spool drops the event for good, and a refusal carrying no `refreshAfter` marks
+  // the credential's rotation terminal, so the machine never rotates again either.
+  if (err instanceof ProjectNotRegistered) {
+    emit({ kind: err.off ? 'project_creation_disabled' : 'project_limit_reached', memberId: auth.memberId, tokenId: auth.tokenId });
+    return unavailableFor(route);
+  }
   const shape = shapeOf(route);
   const errorClass = classify(err, errorClassifierOf(env));
   emit({ kind: shape === 'stored' ? 'blob_error' : shape === 'refreshed' ? 'refresh_error' : shape === 'answered' ? 'mcp_error' : 'ingest_error', memberId: auth.memberId, tokenId: auth.tokenId, error_class: errorClass });
@@ -700,8 +710,9 @@ export function createServer(deps: ServerDeps) {
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
 
     const admit = async (body?: string): Promise<Response | Authorized> => {
-      const decision = await authorizeHttp(env, route.authorization, principal,
+      const asked = await authorizeHttp(env, route.authorization, principal,
         { projectId, params, capture: captureRoute(route), body: body && route.authorization.resource !== 'protocol' ? parseJsonObject(body) ?? {} : {} }, now);
+      const decision = asked.kind === 'refused' ? asked : await registeredDecision(asked, deps.now, now);
       if (decision.kind === 'refused') {
         switch (decision.code) {
           case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
@@ -716,21 +727,7 @@ export function createServer(deps: ServerDeps) {
             return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
         }
       }
-      if (decision.scope.kind !== 'register') return decision;
-      const resolution = await admitProject(credentialWrites(env, auth).db, { projectId, name: projectId, now }, { kind: 'member', memberId: auth.memberId });
-      if (resolution.resolved) {
-        if (captureRoute(route) && resolution.archived) return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
-        return decision;
-      }
-      const kind = resolution.reason === 'auto_create_off' ? 'project_creation_disabled' : 'project_limit_reached';
-      emit({ kind, memberId: auth.memberId, tokenId: auth.tokenId });
-      // 503 with retry-after, NOT a terminal refusal. The ceiling is the Deployment's
-      // and only an operator can clear it — nothing the member sends differs next time,
-      // which is the definition of the retryable side of this route's contract. A
-      // terminal answer here is read by the member as its own request being wrong: the
-      // spool drops the event for good, and a refusal carrying no `refreshAfter` marks
-      // the credential's rotation terminal, so the machine never rotates again either.
-      return unavailableFor(route);
+      return decision;
     };
 
     if (route.bodyMode === 'stream') {
@@ -761,13 +758,17 @@ export function createServer(deps: ServerDeps) {
       }
       const admission = await admit(body.text);
       if (admission instanceof Response) return admission;
-      if (typeof route.handler !== 'function') return await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now);
-      // Capture carries `TOKEN_LIVE` in its own writes, and the tool surface guards at `toolContext` and `grantToolContext`.
-      const answered = await route.handler(captureRoute(route) || admitsGrant(route) ? env : credentialWrites(env, auth), {
+      if (typeof route.handler !== 'function') {
+        const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
+          { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' });
+        return await memberMachineSettings(request, env, auth, answered, route);
+      }
+      // The tool surface guards at `toolContext` and `grantToolContext`.
+      const answered = await route.handler(admitsGrant(route) ? env : credentialWrites(env, auth), {
         contextTimings,
         projectId, memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId,
         expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime,
-        ...machineContractHeaders(request), body: body.text, bodyBytes: body.bytes, now, ...(sentAt === null ? {} : { sentAt: Number(sentAt) }), clock: deps.now, origin: url.origin, turnEnd: request.headers.get(TURN_END_HEADER) === '1',
+        ...machineContractHeaders(request), body: body.text, now, clock: deps.now, origin: url.origin,
       });
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
@@ -776,10 +777,10 @@ export function createServer(deps: ServerDeps) {
   }
 
   /** Runs a registered operation over the credential a member presented. It receives the decision and the body, and no Project the request named. */
-  async function operated(operation: SessionOperation, route: MemberRoute, decision: Authorized, request: Request, env: ServerEnv, auth: MemberAuth, decoded: DecodedBody, now: number): Promise<Response> {
+  async function operated(operation: SessionOperation, route: MemberRoute, decision: Authorized, request: Request, env: ServerEnv, auth: MemberAuth, decoded: DecodedBody, now: number, delivery?: { bodyBytes: number; sentAt?: number; turnEnd: boolean }): Promise<Response> {
     if (!isOperationHandler(operation, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
     return operation.invoke(decision, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(),
-      body: decoded.form === 'object' ? decoded.fields : {}, form: decoded.form,
+      body: decoded.form === 'object' ? decoded.fields : {}, form: decoded.form, delivery,
       credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
   }
 
@@ -943,7 +944,7 @@ export function createServer(deps: ServerDeps) {
     if (auth.machineId === null) return receipt(refuse(auth, shapeOf(route), NO_MACHINE_IDENTITY, 'no_machine_identity'));
     const context = { projectId, memberId: auth.memberId, machineId: auth.machineId,
       tokenId: auth.tokenId, expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt,
-      runtime: auth.runtime, body: body.text, bodyBytes: body.bytes, now, clock: deps.now, origin: new URL(request.url).origin };
+      runtime: auth.runtime, body: body.text, now, clock: deps.now, origin: new URL(request.url).origin };
     const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId },
       { projectId, path: route.path, body: parseJsonObject(body.text) ?? {} }, now);
     if (decision.kind === 'refused') {

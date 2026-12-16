@@ -136,7 +136,11 @@ describe('direct object-store intake of an event payload', () => {
     } finally { e.sqlite.close(); }
   });
 
-  it('answers retryable and stores nothing when its object authority is lost before the commit, wherever that lands', async () => {
+  for (const [name, change, undo] of [
+    ['its object authority is lost', 'DELETE FROM blob_reservations', 'SELECT 1'],
+    ['its credential expires', 'UPDATE member_credentials SET expires_at=1', `UPDATE member_credentials SET expires_at=${Date.now() + 1_000_000}`],
+    ['its Project is archived', 'UPDATE projects SET archived_at=1', 'UPDATE projects SET archived_at=NULL'],
+  ] as const) it(`answers retryable, stores nothing and publishes no body when ${name} before the commit, wherever that lands, and a retry stores it`, async () => {
     const total = await intakeCalls();
     const e = sqliteEnv();
     try {
@@ -147,12 +151,14 @@ describe('direct object-store intake of an event payload', () => {
         let reserved = false;
         e.env.MYCO_DB = changingAt(db, at, () => {
           reserved = count(e, 'blob_reservations') > 0 && held(e, event.eventId) === 0;
-          e.sqlite.run('DELETE FROM blob_reservations');
+          e.sqlite.run(change);
         }).store;
         const answer = await post(e, t.token, event);
         e.env.MYCO_DB = db;
-        if (!reserved) { expect({ at, status: answer.status }).toEqual({ at, status: 200 }); continue; }
-        expect({ at, status: answer.status, events: held(e, event.eventId) }).toEqual({ at, status: 503, events: 0 });
+        e.sqlite.run(undo);
+        if (!reserved) continue;
+        expect({ at, status: answer.status, events: held(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) })
+          .toEqual({ at, status: 503, events: 0, reservations: 0, public: [] });
         expect({ at, retry: await json(await post(e, t.token, event)) }).toEqual({ at, retry: { persisted: true, projected: true } });
       }
     } finally { e.sqlite.close(); }

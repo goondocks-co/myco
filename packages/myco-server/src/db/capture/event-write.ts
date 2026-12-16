@@ -1,7 +1,5 @@
 /** The statements beside a captured event's raw insert: its byte charge, its session receipt, and the reads that decide the answer. */
-import { TOKEN_LIVE } from '../identity/capture-credential.js';
 import { read, write, type Bound } from '../index.js';
-import { Slots } from './slots.js';
 import { LIVE_CAPTURE_FIELDS, liveEvidenceAdvances, liveEvidenceMax } from './live.js';
 
 /** The raw row this request wrote, named by its nonce: a duplicate or a conflict another request wrote never matches. */
@@ -25,9 +23,6 @@ const deploymentReceipt = write<Receipt>({ name: 'capture.deploymentReceipt', sq
 const stored = read<[project: string, event: string, machine: string], { envelope_hash: string; ingest_nonce: string }>({ name: 'capture.storedEvent', sql:
   `SELECT ev.envelope_hash, ev.ingest_nonce FROM events ev JOIN sessions s ON s.project_id = ev.project_id AND s.session_id = ev.session_id
     WHERE ev.project_id = ?1 AND ev.event_id = ?2 AND s.machine_id IS ?3` });
-const liveSlots = new Slots<'charged' | 'token'>();
-const live = read<[charged: number, token: string], { live: number }>({ name: 'capture.credentialLive', sql:
-  `SELECT CASE WHEN ${liveSlots.at('charged')} = 1 THEN ${liveSlots.place(TOKEN_LIVE, ['token'])} ELSE 1 = 1 END AS live` });
 
 interface Writer { project: string; session: string; machine: string; token: string; event: string; nonce: string }
 
@@ -46,6 +41,3 @@ export function sessionReceipt(w: Writer, receipt: { charged: boolean; now: numb
 /** The stored event as its session's machine sees it: the nonce, not a change count, says whether this request wrote it. */
 export const storedEvent = (project: string, event: string, machine: string): Bound<{ envelope_hash: string; ingest_nonce: string }, 'read'> =>
   stored.bind(project, event, machine);
-
-/** Whether the writing credential is still live, read in the same batch; a Deployment's own write reads as live. */
-export const credentialStillLive = (charged: boolean, token: string): Bound<{ live: number }, 'read'> => live.bind(charged ? 1 : 0, token);
