@@ -55,15 +55,15 @@ export const machineSettings: ParityScenario = {
 
       // That member, on the dashboard, reaches its own machine and not this one.
       const asOther = { ...other.session, origin: target.url, 'content-type': 'application/json' };
-      expect((await fetch(`${target.url}/api/machines/${MACHINE_ID}/settings`, { headers: asOther })).status).toBe(403);
-      expect((await put(asOther, MACHINE_ID, ['~/elsewhere'])).status).toBe(403);
+      expect((await fetch(`${target.url}/api/machines/${MACHINE_ID}/settings`, { headers: asOther })).status).toBe(404);
+      expect((await put(asOther, MACHINE_ID, ['~/elsewhere'])).status).toBe(404);
       expect((await put(asOther, otherMachine, ['plans'])).status).toBe(200);
       expect(await settingsOf(otherHeaders)).toEqual({ leaves: { ...AT_DEFAULT, [LEAF]: ['plans'] } });
 
       // An admin who does not own that machine reads and writes none of it.
-      expect((await fetch(`${target.url}/api/machines/${otherMachine}/settings`, { headers: owner })).status).toBe(403);
-      expect((await put(owner, otherMachine, ['~/admin-was-here'])).status).toBe(403);
-      expect((await put(owner, otherMachine, [])).status).toBe(403);
+      expect((await fetch(`${target.url}/api/machines/${otherMachine}/settings`, { headers: owner })).status).toBe(404);
+      expect((await put(owner, otherMachine, ['~/admin-was-here'])).status).toBe(404);
+      expect((await put(owner, otherMachine, [])).status).toBe(404);
       expect(await settingsOf(otherHeaders)).toEqual({ leaves: { ...AT_DEFAULT, [LEAF]: ['plans'] } });
 
       // A folder that names the whole home, the filesystem root or the project, or climbs out, is refused.
@@ -88,7 +88,7 @@ export const machineSettings: ParityScenario = {
       expect((await channelWrite('beta')).status).toBe(200);
       expect((await fetch(`${target.url}${updates}/update.automatic`, { method: 'PUT', headers: owner, body: JSON.stringify({ value: false }) })).status).toBe(200);
       expect((await readUpdates()).filter(row => row.leaf.startsWith('capture.'))).toEqual(capture);
-      expect((await fetch(`${target.url}${updates}/update.channel`, { method: 'PUT', headers: asOther, body: JSON.stringify({ value: 'alpha' }) })).status).toBe(403);
+      expect((await fetch(`${target.url}${updates}/update.channel`, { method: 'PUT', headers: asOther, body: JSON.stringify({ value: 'alpha' }) })).status).toBe(404);
       expect((await readUpdates()).find(row => row.leaf === 'update.channel')).toMatchObject({ application: 'pending', effective: null });
       // A cache acknowledgement from an older machine confirms no update preference.
       await settingsOf({ ...mineHeaders, 'x-myco-machine-settings': 'machine-settings-contract' });

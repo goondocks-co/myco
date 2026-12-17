@@ -446,10 +446,7 @@ export function createServer(deps: ServerDeps) {
             if (matched.route.authorization.resolver === 'credential') return sessionRefusal(deny('credential_edit'), memberId);
             if (matched.route.authorization.resolver === 'machine') return Response.json({ revoked: 0, revokedBy: memberId });
           }
-          if (error instanceof ResourceWriteRefused) {
-            if (authorization.action === 'claimant.edit' && authorization.scope.kind === 'own') return sessionRefusal(deny('not_claimant'));
-            return sessionRefusal(deny('not_found'));
-          }
+          if (error instanceof ResourceWriteRefused) return sessionRefusal(deny('not_found'));
           throw error;
         }
       } catch (err) {

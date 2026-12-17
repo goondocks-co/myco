@@ -287,7 +287,7 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
     expect(await status(actor, 'DELETE', '/api/secrets/anthropic')).toBe(admin ? 200 : 403);
     expect(await status(actor, 'PUT', '/api/settings/agent.limits.concurrent_runs', { value: 4 })).toBe(admin ? 200 : 403);
     expect(await status(actor, 'POST', '/api/projects', { projectId: `proj_matrix_${actor.role}`, name: actor.role })).toBe(admin ? 201 : 403);
-    expect(await status(actor, 'GET', `/api/machines/${MACHINE_ID}/settings`)).toBe(actor.role === 'owner' ? 200 : 403);
+    expect(await status(actor, 'GET', `/api/machines/${MACHINE_ID}/settings`)).toBe(actor.role === 'owner' ? 200 : 404);
     expect(await status(actor, 'GET', `/api/projects/${target.projectId}/blobs/${rawKey}`)).toBe(actor.role === 'owner' ? 200 : 404);
     if (actor.role !== 'owner') {
       expect(await status(actor, 'POST', '/api/ownership/transfer', { member_id: adminMember.memberId, expected_revision: '1' })).toBe(403);
@@ -313,7 +313,7 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
       expect(await status(actor, 'POST', `/api/members/${plainMember.memberId}/role`, { role: 'member', expected_revision: revision })).toBe(200);
     }
     expect(await status(actor, 'PUT', `/api/machines/${MACHINE_ID}/settings/capture.plan_dirs`, { value: ['~/matrix'] }))
-      .toBe(actor.role === 'owner' ? 200 : 403);
+      .toBe(actor.role === 'owner' ? 200 : 404);
   }
   const issued = await request(target, 'POST', '/api/enrollment', actors[1].headers, JSON.stringify({ role: 'member' }));
   expect(issued.status).toBe(201);
@@ -337,7 +337,7 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
   expect(await status(actors[1], 'GET', `/api/projects/${target.projectId}/blobs/${rawKeyOfMember}`)).toBe(404);
   expect(await status(actors[0], 'GET', `/api/projects/${target.projectId}/blobs/${rawKeyOfMember}`)).toBe(404);
   expect(await status(actors[2], 'GET', `/api/machines/${memberMachine}/settings`)).toBe(200);
-  expect(await status(actors[0], 'GET', `/api/machines/${memberMachine}/settings`)).toBe(403);
+  expect(await status(actors[0], 'GET', `/api/machines/${memberMachine}/settings`)).toBe(404);
 
   const dispatchAs = async (headers: Record<string, string>) => {
     const answer = await request(target, 'POST', '/api/harness/dispatch', headers, JSON.stringify({ task: 'title-summary', projectId: target.projectId }));
