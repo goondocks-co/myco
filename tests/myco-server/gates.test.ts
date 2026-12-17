@@ -6,7 +6,7 @@ import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RETIRED_ROUTES, ROUTES, SESSION_AUTHORITIES, UNSERVED_PATHS, grantRoutes, isOwnedPath, ownedPathPatterns, type Shape } from '@myco-server-worker/routes.js';
+import { RETIRED_ROUTES, ROUTES, UNSERVED_PATHS, grantRoutes, isOwnedPath, ownedPathPatterns, type Shape } from '@myco-server-worker/routes.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import worker from '@myco-server-worker/index.js';
 import { createIngestThrottle } from './helpers/throttle.js';
@@ -658,16 +658,6 @@ describe('gates', () => {
     expect(admitted).toEqual([]);
   });
 
-  it('declares on every session route which of the three authorities it admits (#1491)', () => {
-    const session = ROUTES.filter((r) => r.auth === 'session');
-    expect(session.length).toBeGreaterThan(0);
-    for (const r of session) {
-      const route = `${r.method} ${r.path}`;
-      const declared = (r as { authority?: unknown }).authority;
-      expect({ route, declared: (SESSION_AUTHORITIES as readonly unknown[]).includes(declared) }).toEqual({ route, declared: true });
-    }
-  });
-
   it('refuses a member who is not an admin on every admin route, before its handler, and on no other session route (#1491)', async () => {
     const { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } = await import('./helpers/owner.js');
     const now = Date.now();
@@ -706,6 +696,20 @@ describe('gates', () => {
       return ((await res.json()) as { leaves: { leaf: string; value: unknown }[] }).leaves.find((l) => l.leaf === 'embedding.base_url')?.value;
     };
     expect({ member: await read(MEMBER_SUB), admin: await read() }).toEqual({ member: 'https://embed.example/v1', admin: secretUrl });
+  });
+
+  it('refuses a signed-in administrator on a route whose handler no declaration issued, and never runs it', async () => {
+    const { OWNER_ENV, asOwner } = await import('./helpers/owner.js');
+    const e = sqliteEnv({ workerLogin: true });
+    const route = ROUTES.find((r) => r.path === '/api/storage-cleanup' && r.method === 'GET')!, { handler } = route as { handler: unknown };
+    let ran = 0;
+    const raw = async () => { ran += 1; return new Response('raw'); };
+    const ask = async () => (await worker.fetch(await asOwner(e.db, route.path), { ...e.env, ...OWNER_ENV })).status;
+    try {
+      for (const made of [raw, { invoke: raw }]) { Object.assign(route, { handler: made }); expect(await ask()).toBe(403); }
+    } finally { Object.assign(route, { handler }); }
+    expect([await ask(), ran]).toEqual([200, 0]);
+    e.sqlite.close();
   });
 
   it('bounds an admin route body before authorization and refuses a non-admin before invoking or writing', async () => {

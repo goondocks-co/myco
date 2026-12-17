@@ -20,7 +20,7 @@ import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
 import { httpPolicy } from './auth/http-authorization.js';
 import { publicOperation, telemetryIngest, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type RunControlOperation, type RunnerOperation, type SessionOperation, type SignInOperation, type TelemetryOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
-import type { RawAction, RawResource } from './core/raw-resources.js';
+import type { RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
 import { handleReleaseProvenance, handleRequestReleaseCheck, handleSaveReleaseProvenance } from './api/release-provenance.js';
 import { handleApproveGitHubAccount, handleConnectByRemote, handleGitHubApp, handleGitHubAppInstallations, handleGitHubAppRepositories, handleRemoteProjects, handleWithdrawGitHubAccount } from './api/github-app.js';
@@ -31,8 +31,6 @@ import { handleProjectMap } from './api/canopy.js';
 import { handleMachineSettings, handleSetMachineSetting } from './api/machine-settings.js';
 import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachine, handleStopMachine } from './api/machines.js';
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
-import type { ServerEnv } from './core/adapters.js';
-import type { Admitted, OwnerContext } from './context.js';
 import { handleLink, handleLogout, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
 import { handleCallback, handleLogin } from './auth/owner/routes.js';
@@ -94,8 +92,18 @@ import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
 import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
 
-/** Owner handlers run only after a valid session of a linked member the route's authority admits; they receive the bindings and the resolved session. */
-type OwnerHandler = (env: ServerEnv, ctx: Admitted<OwnerContext>) => Promise<Response>;
+/**
+ * Who a dashboard session route admits, as the route table states it. The route's authorization decides each request, and a
+ * test holds every statement here to what the server answers:
+ * - `admin`: a linked member whose role is admin. Every route that writes Deployment-wide state, or reads
+ *   secrets, backups, maintenance or membership, is one.
+ * - `member`: any linked member. A route that answers a member's own resources scopes itself to them
+ *   inside its handler, as a credential revocation does.
+ * - `account`: a signed-in GitHub account whether or not a member is linked to it: the two routes that
+ *   link one, and the sign-out, so an account no member is linked to any longer can still clear its cookie.
+ * The pipeline reads `account` alone, to serve those routes ahead of membership.
+ */
+type SessionAuthority = 'admin' | 'member' | 'account';
 
 /** The key a member route answers under: `{<shape>: true|false, …}` on every outcome after authentication, refusals and 503s included. */
 export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
@@ -113,20 +121,8 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: SignInOperation }
   | { method: string; path: string; auth: 'enroll'; subject?: 'runner-registration'; handler: EnrollmentOperation }
   | { method: string; path: string; auth: 'runner'; bodyMode: 'json'; shape: 'persisted'; admitsLapsed?: true; runner: RunnerOperation }
-  | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'admin' | 'member'; raw?: { resource: RawResource['kind']; action: RawAction }; maxBodyBytes?: number; handler: OwnerHandler | SessionOperation }
+  | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: Exclude<SessionAuthority, 'account'>; raw?: RawResource['kind']; maxBodyBytes?: number; handler: SessionOperation }
   | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'account'; unconfiguredSignIn?: 'json' | 'browser'; handler: AccountOperation });
-
-/**
- * Who a dashboard session route admits, declared on the route and enforced by the pipeline alone:
- * - `admin`: a linked member whose role is admin. Every route that writes Deployment-wide state, or reads
- *   secrets, backups, maintenance or membership, is one.
- * - `member`: any linked member. A route that answers a member's own resources scopes itself to them
- *   inside its handler, as a credential revocation does.
- * - `account`: a signed-in GitHub account whether or not a member is linked to it: the two routes that
- *   link one, and the sign-out, so an account no member is linked to any longer can still clear its cookie.
- * The pipeline admits a route declaring anything but `member` or `account` as `admin`.
- */
-export const SESSION_AUTHORITIES = ['admin', 'member', 'account'] as const;
 
 const health = publicOperation(() => Response.json({ ok: true }));
 
@@ -261,7 +257,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSessionArtifacts.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/artifacts', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/artifacts$`), auth: 'session', authority: 'member', handler: handleSessionArtifacts },
   { authorization: handleSessionFamily.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/family', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/family$`), auth: 'session', authority: 'member', handler: handleSessionFamily },
   { authorization: handleSessionInvocations.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/invocations', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/invocations$`), auth: 'session', authority: 'member', handler: handleSessionInvocations },
-  { authorization: handleTranscript.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/transcript', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/transcript$`), auth: 'session', authority: 'member', raw: { resource: 'transcript', action: 'enumerate' }, handler: handleTranscript },
+  { authorization: handleTranscript.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/transcript', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/transcript$`), auth: 'session', authority: 'member', raw: 'transcript', handler: handleTranscript },
   { authorization: handleSetPlanStatus.declaration, method: 'POST', path: '/api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/plans/(?<planKey>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/status$`), auth: 'session', authority: 'member', handler: handleSetPlanStatus },
   { authorization: handleTitleSession.declaration, method: 'POST', path: '/api/projects/{projectId}/sessions/{sessionId}/title', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/title$`), auth: 'session', authority: 'admin', handler: handleTitleSession },
   // #1147 — transcript-first ingest
@@ -274,7 +270,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSessionTurn.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/turns/(?<promptId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`), auth: 'session', authority: 'member', handler: handleSessionTurn },
   { authorization: handleSessionTurnToolCalls.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/turns/(?<promptId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/tool-calls$`), auth: 'session', authority: 'member', handler: handleSessionTurnToolCalls },
   { authorization: handleProcessedBody.declaration, method: 'GET', path: '/api/projects/{projectId}/processed/{kind}/{id}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/processed/(?<kind>prompt|response|plan|tool-input|tool-output|attachment)/(?<id>[^/]{1,384})$`), auth: 'session', authority: 'member', handler: handleProcessedBody },
-  { authorization: handleBlobRead.declaration, method: 'GET', path: '/api/projects/{projectId}/blobs/{key}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/blobs/(?<key>[0-9a-f]{64})$`), auth: 'session', authority: 'member', raw: { resource: 'blob', action: 'read' }, handler: handleBlobRead },
+  { authorization: handleBlobRead.declaration, method: 'GET', path: '/api/projects/{projectId}/blobs/{key}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/blobs/(?<key>[0-9a-f]{64})$`), auth: 'session', authority: 'member', raw: 'blob', handler: handleBlobRead },
   { authorization: handleMembers.declaration, method: 'GET', path: '/api/members', auth: 'session', authority: 'member', handler: handleMembers },
   { authorization: handleRevokeMember.declaration, method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
   { authorization: handleIssueMemberLink.declaration, method: 'POST', path: '/api/members/{memberId}/link-github', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/link-github$`), auth: 'session', authority: 'admin', handler: handleIssueMemberLink },

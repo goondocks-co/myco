@@ -40,11 +40,6 @@
     "reason": "Run contracts include admitted capabilities and dispatch limits."
   },
   {
-    "file": "packages/myco-server/src/context.ts",
-    "rule": "contracts and pure policy -> transport (type)",
-    "reason": "Request contexts carry principal types declared by the authenticators."
-  },
-  {
     "file": "packages/myco-server/src/core/run-deadline.ts",
     "rule": "contracts and pure policy -> families (type)",
     "reason": "Deadline policy takes fields of the lifecycle row."

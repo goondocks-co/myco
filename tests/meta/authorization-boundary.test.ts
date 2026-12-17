@@ -1,9 +1,7 @@
 import { authorityPaths, throughBarrel } from './boundaries/handler-authority.js';
-import { isOperationHandler, operationHandler } from '@myco-server-worker/auth/operation-handler.js';
-import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import { administerServer, isOperationHandler, projectRead, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
+import { dashboardPolicies, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import type { Authorized, ReadScope, ProjectSet } from '@myco-server-worker/auth/authorization.js';
-import type { OperationHandler } from '@myco-server-worker/context.js';
-import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +23,7 @@ const RAW_READ_CAPABILITIES = new Set([
   'core/registered-content.ts', 'core/content-budget.ts', 'core/relational-snapshot.ts', 'content/document-reader.ts',
 ]);
 
-const DATA = new Set(['authorization', 'pattern', 'raw', 'textFields']);
+const DATA = new Set(['authorization', 'pattern', 'textFields']);
 
 const armsOf = (entry: object) => Object.entries(entry).filter(([key, value]) => !DATA.has(key) && (typeof value === 'function' || typeof value === 'object'));
 
@@ -224,8 +222,6 @@ describe('authorization registry and bypass boundary', () => {
 
   it('declares every live and retired HTTP route exactly once on the dispatch tables', () => {
     if (false) {
-      const one = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
-      const mine = httpPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', 'deployment');
       const self = httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment');
       const scope = ({} as Authorized).scope;
       if (scope.kind === 'one') {
@@ -236,27 +232,21 @@ describe('authorization registry and bypass boundary', () => {
       }
       // @ts-expect-error A relation alone cannot issue a Project set.
       ({ kind: 'set', relation: { kind: 'unrestricted' } }) satisfies ProjectSet;
-      type Reader = OperationHandler<typeof one, 'member', 'cursor', Response, Response>;
-      const read: Reader = async (input, port) => {
-        // @ts-expect-error A selector is not a decoded cursor.
-        input.projectId;
-        // @ts-expect-error An attempt cannot be supplied by the handler.
-        return port.result({ attempt: 1 });
-      };
-      const factory = () => async () => new Response();
-      operationHandler(one, 'member', ['cursor'], factory, read);
-      // @ts-expect-error This declaration admits members only.
-      operationHandler(one, 'grant', ['cursor'], factory, read);
-      // @ts-expect-error A self operation cannot satisfy a directory port.
-      operationHandler(self, 'member', [], factory, {} as OperationHandler<typeof mine, 'member', never, Response, Response>);
-      // @ts-expect-error A handler cannot require the environment.
-      (async (env: ServerEnv) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require a database.
-      (async (db: ServerEnv['db']) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require blob storage.
-      (async (blobs: ServerEnv['blobs']) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require the original request.
-      (async (request: Request) => new Response()) satisfies Reader;
+      const none = () => undefined;
+      // @ts-expect-error A self operation cannot read one Project.
+      projectRead(self, none, ({ repository }) => repository);
+      // @ts-expect-error A read is given no environment.
+      projectRead(dashboardPolicies.processed, none, ({ env }) => async () => env);
+      // @ts-expect-error A decoder is given no database.
+      administerServer('storage', ({ db }) => db);
+      // @ts-expect-error A decoder is given no blob storage.
+      administerServer('storage', ({ blobs }) => blobs);
+      // @ts-expect-error A decoder is given no request.
+      administerServer('storage', ({ request }) => request);
+      // @ts-expect-error A route takes no handler of its own making.
+      (async () => new Response()) satisfies Extract<Route, { handler: unknown }>['handler'];
+      // @ts-expect-error Nothing outside the registration module issues an operation.
+      ({ invoke: async () => new Response(), declaration: self, subject: 'member' }) satisfies SessionOperation;
       const { source, ...withoutSource } = ROUTES[0]!.authorization;
       // @ts-expect-error Each operation requires an explicit source.
       withoutSource satisfies AuthorizationDeclaration;
@@ -408,7 +398,7 @@ describe('authorization registry and bypass boundary', () => {
       'const current = route; current[operation](env, ctx);', "matched['route']['handler'](env, ctx);",
       'TOOL_REGISTRY[tool].ops[op][operation](input, ctx);',
     ]) expect(boundaryViolations(source, 'new-entry.ts').length).toBeGreaterThan(0);
-    expect(boundaryViolations("import type { MemberHandler } from './routes.js';", 'new-entry.ts')).toEqual([]);
+    expect(boundaryViolations("import type { Route } from './routes.js';", 'new-entry.ts')).toEqual([]);
     expect(boundaryViolations('env.blobs.get(key);', 'core/raw-resources.ts')).toEqual([]);
     expect(boundaryViolations("const raw = env['blobs']; raw['get'](key);", 'core/raw-resources.ts')).toEqual([]);
     expect(boundaryViolations("route['handler'](env, ctx);", 'pipeline.ts')).toEqual([]);

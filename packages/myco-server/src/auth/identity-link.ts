@@ -53,7 +53,7 @@ export interface IssuedIdentityLinkAuthority {
 }
 
 /** A member as the dashboard sees it, including the role every admin-only surface admits on. */
-export interface DashboardMember {
+interface DashboardMember {
   id: string;
   label: string | null;
   role: MemberRole;

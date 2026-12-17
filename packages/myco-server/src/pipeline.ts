@@ -9,7 +9,7 @@ import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
-import { admittedStore, registeredDecision, type Authorized } from './auth/authorization.js';
+import { registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
@@ -413,12 +413,11 @@ export function createServer(deps: ServerDeps) {
         const bodyBound = (matched.route as { maxBodyBytes?: number }).maxBodyBytes ?? MAX_BODY_BYTES;
         const bounded = await boundedRequest(request, bodyBound);
         if (bounded === null) return refuseOversized(bodyBound);
-        const context = { request: bounded, session, config, params: matched.params, url, now, source };
         const principal: Principal = member === null ? { kind: 'account' } : { kind: 'member', memberId: member.id, githubId: session.sub };
-        const decoded = decodeBody(await bounded.clone().text());
+        const decoded = decodeBody(await bounded.text());
         const body = decoded.form === 'object' ? decoded.fields : {};
         const authorization = await authorizeHttp(env, matched.route.authorization, principal, {
-          params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined,
+          params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw : undefined,
         }, now);
         if (authorization.kind === 'refused') return sessionRefusal(authorization, member?.id);
         if (matched.route.authority === 'account') {
@@ -427,33 +426,24 @@ export function createServer(deps: ServerDeps) {
             ? await handler.invoke(authorization, { classifyError: env.platform.classifyError, account: { sub: session.sub, login: session.login }, body: decoded }, deps.now) : unauthorized();
         }
         freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && matched.route.authorization.source.kind === 'body';
-        const { subject } = authorization;
-        const admittedMember = subject.memberId === undefined ? null : {
-          id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const,
-        };
-        if (!admittedMember) return forbiddenToMember();
+        const { memberId } = authorization.subject;
+        if (memberId === undefined) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
         let writeRefused: DecisionRefusal | undefined;
         const refused = (error: DecisionRefusal) => { writeRefused = error; };
         try {
-          let response: Response;
-          if (typeof matched.route.handler === 'function') {
-            const guarded = { ...env, db: admittedStore(authorization, deps.now, refused) };
-            response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
-          } else {
-            const operation = matched.route.handler;
-            if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
-            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form,
-              ifMatch: bounded.headers.get('if-match') ?? undefined, visitor: { source, sub: session.sub, login: session.login } }, deps.now, refused);
-          }
+          const { handler } = matched.route;
+          if (!isOperationHandler(handler, matched.route.authorization)) return forbiddenToMember();
+          const response = await handler.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form,
+            ifMatch: bounded.headers.get('if-match') ?? undefined, visitor: { source, sub: session.sub, login: session.login } }, deps.now, refused);
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;
         } catch (error) {
           if (error instanceof ProjectWriteRefused) return sessionRefusal(deny('no_project'));
           if (authorization.resource.kind === 'credential' && authorization.action === 'edit'
             && (error instanceof ResourceWriteRefused || (error instanceof MemberWriteRefused && error.stillMember))) {
-            if (matched.route.authorization.resolver === 'credential') return sessionRefusal(deny('credential_edit'), admittedMember.id);
-            if (matched.route.authorization.resolver === 'machine') return Response.json({ revoked: 0, revokedBy: admittedMember.id });
+            if (matched.route.authorization.resolver === 'credential') return sessionRefusal(deny('credential_edit'), memberId);
+            if (matched.route.authorization.resolver === 'machine') return Response.json({ revoked: 0, revokedBy: memberId });
           }
           if (error instanceof ResourceWriteRefused) {
             if (authorization.action === 'claimant.edit' && authorization.scope.kind === 'own') return sessionRefusal(deny('not_claimant'));

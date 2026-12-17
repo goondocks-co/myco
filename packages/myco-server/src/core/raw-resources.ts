@@ -11,7 +11,7 @@ import { bundleContentEnv } from './archive-bundle.js';
 const RAW_TRANSCRIPT_PAGE = 10;
 
 export type RawResource = { kind: RawKind; id: string };
-export type RawAction = 'enumerate' | 'read';
+type RawAction = 'enumerate' | 'read';
 type RawSubject = { kind: 'member'; memberId: string } | { kind: 'run' | 'grant'; id: string };
 
 /** Raw responses require authentication again on every request, including cached browser navigations. */
