@@ -1,5 +1,5 @@
 import { selectedProjects, type ProjectSelection, type ProjectEvidence } from './visibility.js';
-import { runnerEvidence, leaseEvidence, type LeaseQuery, type RunnerQuery, type RunnerEvidence } from './worker-evidence.js';
+import { runnerEvidence, leaseEvidence, type LeaseEvidence, type LeaseQuery, type RunnerQuery, type RunnerEvidence } from './worker-evidence.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { controlRuns, heldRuns, type HeldEvidence } from '../runs/credential-runs.js';
 import { linkedAdmin } from '../identity/link-policy.js';
@@ -84,7 +84,7 @@ export interface AuthorizationSnapshot {
   remoteHolder: string | null;
   mayCreateProjects: boolean;
   worker: RunnerEvidence | null;
-  lease: { current: number; observed: number; foreignAttempt: number } | null;
+  lease: LeaseEvidence | null;
   credential: CredentialAuthorityRow | null;
   machineClaims: MachineClaimRow[];
   runnerId: string | null;

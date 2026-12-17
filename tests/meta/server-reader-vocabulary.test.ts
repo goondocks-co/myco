@@ -17,9 +17,7 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'core/settings-policies.ts:worker.harness': 'Settings leaf address a policy owns; the editor supplies a user-facing label.',
 
   'core/jobs.ts:worker-lease-sweep': 'Scheduled job identifier; housekeeping renders its outcome in its own words.',
-  'core/worker-run.ts:the lease is no longer held': 'Worker protocol diagnostic; the dashboard never quotes it.',
-  'core/harness.ts:the lease is no longer held': 'Worker completion diagnostic; the dashboard never quotes it.',
-  'api/worker.ts:the lease is no longer held': 'Worker protocol diagnostic; the dashboard never quotes it.',
+  'core/worker-lease.ts:the lease is no longer held': 'Worker protocol diagnostic; the dashboard never quotes it.',
   'api/worker.ts:lease names a projectId and a runId': 'Worker renewal request grammar; the dashboard never sends it.',
   'api/identity.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/runs.ts:body is not json': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
@@ -32,7 +30,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'api/settings.ts:body must be a JSON object carrying a value': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/settings.ts:body must be an empty JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/machine-settings.ts:body must be a JSON object carrying a value': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
-  'api/worker.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/join.ts:body must be JSON': 'Request grammar for a joining machine; only a member client sends it and the dashboard never shows it.',
   'api/scope.ts:body must be a JSON object': 'Runner protocol request grammar; only a runner client sends it and the dashboard never shows it.',
 };

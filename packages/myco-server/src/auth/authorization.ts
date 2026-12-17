@@ -9,6 +9,7 @@ import { registerProject } from '../core/project-creation.js';
 import { TokenRevokedError } from '../telemetry.js';
 import { placementOf } from './placement.js';
 import type { Placement } from '../core/repository-placement.js';
+import type { NamedLease } from '../core/worker-lease.js';
 import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Principal, type Selectors, type AdmittedInput } from './operation-input.js';
 import { decideRunControl, isLiveRun } from '../api/run-admission.js';
 import { parseJsonObject } from '../api/scope.js';
@@ -88,7 +89,7 @@ type Scope = ReadScope | ProjectSet | Readonly<
   | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: string | undefined }
   | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'>; destination?: Destination }
   | { kind: 'heldRun'; run: Readonly<HeldEvidence> }
-  | { kind: 'lease'; projectId?: string; admitted: boolean }
+  | { kind: 'lease'; lease: NamedLease | null }
   | { kind: 'self' | 'none' | 'server' | 'runnerClaim' }>;
 
 export interface Authorized {
@@ -186,8 +187,11 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
   const { projects, lease } = snapshot;
   const { selection, projectId } = selectors;
   if (source.kind === 'lease') {
-    if (projectId !== undefined && (!lease || lease.foreignAttempt)) return deny('no_project');
-    return { kind: 'lease', projectId, admitted: (source.evidence === 'current' ? lease?.current : lease?.observed) === 1 };
+    const { run } = selectors;
+    if (!run) return { kind: 'lease', lease: null };
+    if (!lease || lease.foreignAttempt) return deny('no_project');
+    const standing = source.evidence === 'current' ? lease.standing ?? 'unknown' : lease.observed ? 'held' : 'unknown';
+    return { kind: 'lease', lease: Object.freeze({ ...run, standing }) };
   }
   if (source.kind === 'place') {
     if (source.intent === 'dashboardCreate') return { kind: 'place', intent: source.intent, requestedNewId: selectors.requestedNewId };
@@ -505,6 +509,12 @@ export function runnerCaller(decision: Authorized) {
   const expiresAt = admissions.get(decision)?.runnerExpiresAt;
   if (kind !== 'runner' || !runnerId || !credentialId || expiresAt === undefined) throw new Error('Expected a runner admission');
   return { runnerId, credentialId, expiresAt, deploymentId };
+}
+
+/** The run a runner's request names and how it stands with that runner, or null where the request names none. */
+export function namedLease(decision: Authorized): NamedLease | null {
+  if (decision.scope.kind !== 'lease') throw new Error('Expected an admission to a leased run');
+  return decision.scope.lease;
 }
 
 /** The one runner an administrator's path names, as the decision found it. */

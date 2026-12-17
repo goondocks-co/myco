@@ -47,16 +47,18 @@ export interface Selectors {
   /** The repository a request places, on the machine the decision resolves. */
   root?: { machine: string; root: string };
   control?: string;
+  /** The run a worker route names, and the attempt beside it as sent. */
+  run?: { projectId: string; runId: string; attemptId?: string };
   tool?: AdmittedInput['tool'];
   capture?: boolean;
   register?: boolean;
 }
 
 const RUN_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/;
-export function namedWorkerRun(value: Record<string, unknown>): { projectId: string; runId: string } | null {
+function namedWorkerRun(value: Record<string, unknown>): Selectors['run'] {
   const projectId = typeof value.projectId === 'string' && PROJECT_ID_PATTERN.test(value.projectId) ? value.projectId : null;
   const runId = typeof value.runId === 'string' && RUN_ID_SHAPE.test(value.runId) ? value.runId : null;
-  return projectId === null || runId === null ? null : { projectId, runId };
+  return projectId === null || runId === null ? undefined : { projectId, runId, ...(typeof value.attemptId === 'string' ? { attemptId: value.attemptId } : {}) };
 }
 
 export function selectorsOf(declaration: AuthorizationDeclaration, principal: Principal, input: AdmittedInput): Selectors | Denial {
@@ -154,7 +156,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       return selectors;
     }
     case 'heldRun': return tool ? tenancy() : { ...selectors, projectId, control: input.path };
-    case 'lease': return { ...selectors, projectId: namedWorkerRun(body)?.projectId };
+    case 'lease': return { ...selectors, run: namedWorkerRun(body) };
     case 'none': return principal.kind === 'run' ? { ...selectors, projectId } : selectors;
     case 'runnerClaim':
     case 'own': return selectors;
@@ -179,7 +181,7 @@ export function identityQuery(principal: Principal, now: number): AuthorizationQ
 export function operationQuery(declaration: AuthorizationDeclaration, principal: Principal, selectors: Selectors, now: number): AuthorizationQuery {
   const query = identityQuery(principal, now);
   const { resolver, resource, source } = declaration;
-  const { memberId, machineId, tokenId, params, selection, projectId, body } = selectors;
+  const { memberId, machineId, tokenId, params, selection, run } = selectors;
   query.selection = selection;
   query.root = selectors.root && { ...selectors.root, reported: selection?.directive === undefined };
   query.control = selectors.control !== undefined;
@@ -192,7 +194,6 @@ export function operationQuery(declaration: AuthorizationDeclaration, principal:
   }
   if (resolver === 'runner' && !query.worker) query.runner = params.runnerId ?? '';
   if (resolver === 'deployment' && resource === 'member') query.ownership = true;
-  if (source.kind === 'lease' && query.worker && projectId !== undefined && typeof body.runId === 'string')
-    query.lease = { worker: query.worker, projectId, runId: body.runId, attempt: typeof body.attemptId === 'string' ? body.attemptId : undefined };
+  if (source.kind === 'lease' && query.worker && run) query.lease = { worker: query.worker, projectId: run.projectId, runId: run.runId, attempt: run.attemptId };
   return query;
 }

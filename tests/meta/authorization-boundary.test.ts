@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /worker/lease [deployment]", "POST /worker/end [deployment]", "POST /worker/steps [deployment]", "POST /worker/repository [deployment]",
   "POST /runs/claim [handler]", "POST /runs/update [handler]", "POST /runs/report [handler]", "POST /runs/embedding-step [handler]",
   "POST /api/wake [handler]", "GET /api/storage-cleanup [handler]", "PATCH /api/storage-cleanup [handler]", "GET /api/storage [handler]", "GET /api/maintenance [handler]",
   "POST /api/maintenance/{check}/run [handler]", "GET /api/titling-backfill [handler]", "PUT /api/titling-backfill [handler]", "GET /api/diagnostics [handler]",

@@ -23,9 +23,9 @@ const METADATA_PAGE = 'db/documents/metadata-catchup.ts';
 /** The admitted run's tool surface, which `api/worker.ts` serves beside the claim: run material endpoints may read pages. */
 const RUN_SURFACE = 'mcp/run-surface.ts';
 const DIRECT_TITLING = 'core/direct-titling.ts';
-/** Where every route's operation is bound. The claim's own, `core/runner-operations.ts`, is walked as an entry; that binding it opens no stored object is proven by claiming (`runner-identity`). */
+/** Where every route's operation is bound. The claim's own, `core/runner-operations.ts`, is walked as an entry; that binding it opens no stored object is proven by claiming (`runner-identity`), and for a held run's repository by opening one (`worker-repository`). */
 const OPERATIONS = 'auth/operation-handler.ts';
-const CATALOG_ONLY = ['api/worker.ts', 'core/runner-operations.ts', 'core/harness.ts', 'core/pulled-stages.ts', 'core/turn-cards.ts', 'core/learning-sessions.ts', 'core/titling.ts'];
+const CATALOG_ONLY = ['api/worker.ts', 'core/runner-operations.ts', 'core/lease-operations.ts', 'core/harness.ts', 'core/pulled-stages.ts', 'core/turn-cards.ts', 'core/learning-sessions.ts', 'core/titling.ts'];
 const transpiler = new Bun.Transpiler({ loader: 'ts', deadCodeElimination: false });
 const UNKNOWN_DYNAMIC = /(?<![\w$.])(?:import|require)\s*\(\s*(?!(?:"[^"\\\n]*"|'[^'\\\n]*'|`[^`\\$]*`)\s*[,)])/;
 

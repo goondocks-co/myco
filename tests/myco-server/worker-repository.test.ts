@@ -10,7 +10,7 @@ import { projectRepositories } from '@myco-server-worker/core/repositories.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
-import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
+import type { BlobStore, OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { prepareWorkerRepository } from '@myco-server-worker/core/worker-repository.js';
 import { withLeasedRun } from '@myco-server-worker/core/worker-run.js';
 import { WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
@@ -22,6 +22,8 @@ import { APP_SECRETS, connectRepository, githubFixture, SOURCE as GITHUB_SOURCE,
 const SOURCE = { url: SOURCE_URL, branch: 'main' };
 const CAPABILITIES = [REPOSITORY_CHECKOUT_CAPABILITY];
 const OFFERED = [offeredHarness('claude-code')];
+/** Opening a run's repository reads no stored object. */
+const NO_OBJECTS = new Proxy({} as BlobStore, { get: () => { throw new Error('a stored object was opened'); } });
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
 
@@ -52,7 +54,7 @@ async function rig() {
   const prepare = (body: Record<string, unknown> = {}, tokenId = owner.tokenId, at = now) =>
     prepareWorkerRepository(env(), { worker: runnerWorker(tokenId, 'm1'), clock: () => at }, { projectId: 'proj_1', runId: 'run_seed', attemptId, body });
   const server = createServer({ now: Date.now, sourceOf: cloudflareSourceOf, fetchImpl: github.fetchImpl });
-  const serve = (request: Request) => server.handleRequest(request, { ...serverEnvFromBindings({ ...e.env, ...APP_SECRETS } as never), outbound: github.fetchImpl });
+  const serve = (request: Request) => server.handleRequest(request, { ...serverEnvFromBindings({ ...e.env, ...APP_SECRETS } as never), outbound: github.fetchImpl, blobs: NO_OBJECTS });
   /** Runs every GitHub request through `after`, once it has its answer. */
   const intercept = (after: (path: string) => void) => { outbound = async (input, init) => { const answer = await github.fetchImpl(input, init); after(new URL(new Request(input).url).pathname); return answer; }; };
   return { e, env, now, owner, other, repositories, claim, prepare, attempt: () => attemptId, github, serve, intercept };
