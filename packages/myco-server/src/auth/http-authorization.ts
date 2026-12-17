@@ -30,6 +30,14 @@ export const runnerPolicies = {
   claim: httpPolicy({ kind: 'runnerClaim' }, 'queue', 'claim', 'deployment', ['runner']),
 } as const;
 
+/** What a runner does with a run it names. A step page needs the attempt to be the runner's own, whatever became of it; the rest need its lease. */
+export const leasePolicies = {
+  renew: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']),
+  end: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']),
+  storeSteps: httpPolicy({ kind: 'lease', evidence: 'observedAttempt' }, 'queue', 'lease', 'deployment', ['runner']),
+  repository: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']),
+} as const;
+
 export const invitationAction = {
   actions: ['admin', 'owner'],
   resolve: (input, resource) => {

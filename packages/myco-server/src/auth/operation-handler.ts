@@ -14,7 +14,7 @@ import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
-import { credentialListScope, dashboardPolicies, entryPolicies, runnerPolicies } from './http-authorization.js';
+import { credentialListScope, dashboardPolicies, entryPolicies, leasePolicies, runnerPolicies } from './http-authorization.js';
 import { runnerAdministrationOperations, type RunnerAdministrator } from './runner-administration.js';
 import { accountOperations, type SignedInAccount } from './account.js';
 import { enrollmentOperations, type EnrollingMachine } from './device.js';
@@ -31,6 +31,7 @@ import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/s
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
+import { leaseOperations, openLeasedRepository, type LeaseCaller } from '../core/lease-operations.js';
 import { claimWork, runnerOperations, type RunnerCaller, type WorkOffer } from '../core/runner-operations.js';
 import { telemetryKeyOperations, type TelemetryKeyActor } from '../core/telemetry-key-operations.js';
 import type { ParsedTraces } from '../core/otlp.js';
@@ -50,9 +51,9 @@ import type { OperationAnswer, OperationFields, OperationHandler, OperationPort,
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
-import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
+import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -264,6 +265,33 @@ export function workClaim(decode: (body: DecodedBody) => WorkOffer | Response, p
     const offer = decode(body);
     return offer instanceof Response ? offer : present(await claimWork({ ...env, db: admittedStore(decision, clock) }, { ...runnerCaller(decision), now }, offer));
   }, 'claim');
+}
+
+interface LeaseAsk<Ask> { unnamed: () => Response; decode: (fields: Record<string, unknown>) => Ask | Response }
+/** A body that is no object, then a request naming no run, then the rest of the ask are answered before how the named run stands. */
+async function leased<Ask, Result>(decision: Authorized, { body, now }: RunnerInput, clock: () => number, { unnamed, decode }: LeaseAsk<Ask>,
+  run: (caller: LeaseCaller, input: Ask) => Promise<Result>, present: (result: Result) => Response, refuse: (error: unknown) => Response) {
+  const { runnerId, credentialId } = runnerCaller(decision), lease = namedLease(decision);
+  const input = objectBody(fields => lease === null ? unnamed() : decode(fields))(body);
+  if (input instanceof Response || lease === null) return input as Response;
+  return answered(() => run({ worker: { kind: 'runner', runnerId, credentialId, machineId: null }, lease, now, clock }, input), present, refuse);
+}
+
+type LeaseName = keyof typeof leaseOperations;
+const ofLease: { readonly [N in LeaseName]: (caller: LeaseCaller & { db: RelationalStore }, input: AskOf<typeof leaseOperations, N>) => Promise<ResultOf<typeof leaseOperations, N>> } = leaseOperations;
+
+/** What a runner does with the run its request names. The run, its attempt and how it stood are the decision's, so the handler decodes only the rest. */
+export function leaseOperation<const N extends LeaseName>(name: N, ask: LeaseAsk<AskOf<typeof leaseOperations, N>>,
+  present: (result: ResultOf<typeof leaseOperations, N>) => Response, refuse: (error: unknown) => Response): RunnerOperation {
+  return new AdmittedOperation(issuer, leasePolicies[name], (decision, input, clock) =>
+    leased(decision, input, clock, ask, (caller, asked) => ofLease[name]({ ...caller, db: admittedStore(decision, clock) }, asked), present, refuse), name);
+}
+
+/** The same for the repository of the run it holds, the one operation on a lease that may mint a credential for it. */
+export function leasedRepository(ask: LeaseAsk<Record<string, unknown>>, present: (result: Awaited<ReturnType<typeof openLeasedRepository>>) => Response,
+  refuse: (error: unknown) => Response): RunnerOperation {
+  return new AdmittedOperation(issuer, leasePolicies.repository, (decision, input, clock) =>
+    leased(decision, input, clock, ask, (caller, request) => openLeasedRepository({ ...input.env, db: admittedStore(decision, clock) }, caller, request), present, refuse), 'repository');
 }
 
 /** One signal as its receiver decoded it. */

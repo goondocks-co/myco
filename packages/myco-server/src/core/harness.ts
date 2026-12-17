@@ -88,7 +88,7 @@ import { HARNESS_MEMBER_ID, WORKER_LEASE_MS, MAX_RUN_ERROR_CHARS, RUN_ID_PREFIX 
 import { pruneUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { runnerContactWrite, pruneWorkerContacts, recentWorkerCapabilities, recentWorkerReports, WORKER_CONTACT_RETENTION_MS } from './worker-contacts.js';
 import { catalogResolution, pruneModelCatalogs, type CatalogOwner } from './model-catalogs.js';
-import type { WorkerPrincipal } from './worker-lease.js';
+import { LEASE_UNHELD, type WorkerPrincipal } from './worker-lease.js';
 import { runnerAcceptsWork } from '../auth/runners.js';
 import { emit } from '../telemetry.js';
 import { type ActorCeiling, type ClaimedRunRow } from './runs.js';
@@ -876,10 +876,10 @@ async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPri
  * Take the oldest queued run this worker can run.
  *
  * The queue is peeked before anything is minted, so an idle poll costs no
- * credential; a mint whose claim then loses the race is retired at once, through
- * the one function allowed to revoke a harness credential. The row reaches
- * `running` and names its credential in the same statement, so a claim never
- * answers a credential the MCP surface cannot yet resolve.
+ * credential. A claim and its credential commit together or not at all, so one
+ * that loses the race stores neither. The row reaches `running` and names its
+ * credential in the same statement, so a claim never answers a credential the
+ * MCP surface cannot yet resolve.
  */
 export async function claimNextRun(
   env: ServerEnv,
@@ -1084,7 +1084,7 @@ export async function claimNextRun(
  * Create the best due pulled run for this worker, or answer null when none is admitted. Each distinct stage switch is
  * read once first, and a claim with every stage switched off probes nothing more. The first selection uses the
  * settings and limits the claim already read. The selection is reasserted inside the claim's write; a refused write
- * reselects against fresh settings, at most `PULL_RESELECTIONS` times.
+ * reselects against fresh settings and sign-in choices, at most `PULL_RESELECTIONS` times.
  * When the selected head does not fit the budget nothing is pulled: cheaper work never overtakes it.
  */
 async function pullAtClaim(
@@ -1097,6 +1097,7 @@ async function pullAtClaim(
   const stages = (await switchedOnStages(env.db, pulledStages())).filter((stage) => !excluded.includes(stage.task));
   if (stages.length === 0) return null;
   for (let attempt = 0; attempt < PULL_RESELECTIONS; attempt += 1) {
+    if (attempt > 0) select = workerSelector(env, worker.harnesses, worker.now, worker.principal);
     const policy = attempt === 0 ? read.policy : await observedSettingsGuard(env.db, [...CLAIM_SETTING_LEAVES, ...Object.values(LIMIT_LEAVES)], true);
     const settings = attempt === 0 ? read.settings : await claimSettings({ ...env, db: policy.view });
     const executions = new Map<string, SelectedExecution>();
@@ -1160,13 +1161,14 @@ async function pullAtClaim(
   return null;
 }
 
-/** Extend a lease this worker still holds, on the attempt it names when it names one. `held: false` says the lease is gone, and the worker stops driving a run it no longer owns. */
-export async function renewLease(env: ServerEnv, worker: { principal: WorkerPrincipal; now: number }, run: { projectId: string; runId: string; attemptId?: string }): Promise<{ held: boolean; expiresAt: number }> {
+/** Extend a lease this worker still holds, on the attempt it names when it names one: for a full term from `now`, where it still holds it by `clock`. `held: false` says the lease is gone, and the worker stops driving a run it no longer owns. */
+export async function renewLease(env: Pick<ServerEnv, 'db'>, worker: { principal: WorkerPrincipal; now: number; clock?: () => number }, run: { projectId: string; runId: string; attemptId?: string }): Promise<{ held: boolean; expiresAt: number }> {
   const expiresAt = worker.now + WORKER_LEASE_MS;
   const { principal } = worker;
   if (run.attemptId === undefined) return { held: false, expiresAt };
-  const contact = runnerContactWrite(env.db, { runnerId: principal.runnerId, now: worker.now }, run, principal);
-  const stored = await renewRunLeaseExpiry(env.db, { projectId: run.projectId }, run.runId, principal, expiresAt, worker.now, run.attemptId, contact);
+  const now = worker.clock?.() ?? worker.now;
+  const contact = runnerContactWrite(env.db, { runnerId: principal.runnerId, now }, run, principal);
+  const stored = await renewRunLeaseExpiry(env.db, { projectId: run.projectId }, run.runId, principal, expiresAt, now, run.attemptId, contact);
   return { held: stored !== null, expiresAt: stored ?? expiresAt };
 }
 
@@ -1190,7 +1192,7 @@ export async function renewLease(env: ServerEnv, worker: { principal: WorkerPrin
  * so both front doors answer alike.
  */
 export async function endLeasedRun(
-  env: ServerEnv,
+  env: Pick<ServerEnv, 'db'>,
   worker: { principal: WorkerPrincipal; now: number; clock?: () => number },
   run: { projectId: string; runId: string; status: FinishedRunStatus; error?: string | null; usage?: WorkerUsage | null; identity?: ExecutionIdentity; accountingVersion?: number; attemptId?: string; refusal?: ProfileRefusal | null; repositoryFailure?: unknown; harnessStop?: HarnessStop | null },
 ): Promise<{ ended: boolean; reason?: string; status?: FinishedRunStatus }> {
@@ -1202,13 +1204,13 @@ export async function endLeasedRun(
   const statement = runUpdateStatement({ projectId: run.projectId }, run.runId, {
     ...update, completed_at: now,
   }, { lease: { worker: worker.principal, dispatchedBy: row.dispatchedBy, now }, errorCode, context, runnerSecretOutcome });
-  if (statement === null) return { ended: false, reason: 'the lease is no longer held' };
+  if (statement === null) return { ended: false, reason: LEASE_UNHELD.stale };
   const accounting = settleAttemptCostStatement({projectId:run.projectId},run.runId,row.dispatchedBy,worker.principal,now,
     typeof update.cost_usd==='number'?update.cost_usd:null,typeof update.cost_source==='string'?update.cost_source:null);
   const [, changed, retired] = await commit(env.db, accounting, statement,
     retireEndedAttemptCredentialWrite(now, HARNESS_MEMBER_ID, { tokenId: row.dispatchedBy, projectId: run.projectId, runId: run.runId }),
     ...(fallbackRunId === undefined ? [] : [retryOnRunnerSignIn(run.projectId, run.runId, row.dispatchedBy, fallbackRunId)]));
-  if (changed!.results.length === 0) return { ended: false, reason: 'the lease is no longer held' };
+  if (changed!.results.length === 0) return { ended: false, reason: LEASE_UNHELD.stale };
   emit({ kind: 'credential_revoked', tokenId: row.dispatchedBy, revokedBy: HARNESS_MEMBER_ID, revoked: retired!.results.length === 1 });
   if (unmet !== null) {
     emit({ kind: 'run_postcondition_unmet', runId: run.runId, projectId: run.projectId, task: row.task, reported: run.status, unmet, ...workerTelemetry(worker.principal) });

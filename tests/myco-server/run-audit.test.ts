@@ -13,10 +13,7 @@ import worker from '@myco-server-worker/index.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import {
-  RUN_SKIP_ACTION,
-  TITLING_REPORT_ACTION,
-} from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_SKIP_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { RUN_CLOSE_AUDIT_ERROR, runErrorCode } from '@myco-server-worker/core/reader-codes.js';
 import { listReports } from '@myco-server-worker/db/runs/evidence.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';

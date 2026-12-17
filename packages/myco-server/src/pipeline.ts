@@ -54,7 +54,7 @@ import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
 import { memberByGithubId } from './auth/identity-link.js';
 import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, type RunnerAuth } from './auth/runners.js';
-import type { WorkerPrincipal } from './core/worker-lease.js';
+import { LEASE_UNHELD } from './core/worker-lease.js';
 
 /**
  * The platform's error recogniser, read defensively.
@@ -270,7 +270,7 @@ const ROUTE_ANSWER_ENVELOPE: ReadonlySet<string> = new Set(['persisted', 'held',
 
 /** Every worker route reports a subject that lost authority as an unheld lease. */
 function workerLivenessAnswer(path: string): Response {
-  return Response.json({ persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: 'the lease is no longer held' });
+  return Response.json({ persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: LEASE_UNHELD.stale });
 }
 
 function refuse(auth: MemberAuth, shape: Shape, reason: string, classifier: Classifier, named: Record<string, string> = {}): Response {
@@ -887,9 +887,7 @@ export function createServer(deps: ServerDeps) {
       return refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
     }
     const operation = route.auth === 'runner' ? route.runner : route.deployment;
-    const worker: WorkerPrincipal = { kind: 'runner', runnerId: auth.runnerId, credentialId: auth.credentialId, machineId: null };
     try {
-      if (typeof operation === 'function') return await operation({ ...env, db: admittedStore(decision, deps.now) }, { worker, body: body.text, now, clock: deps.now });
       return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decodeBody(body.text), now }, deps.now) : unauthorized();
     } catch (err) {
       if (err instanceof RunnerWriteRefused) return (await removalRefusal()) ?? refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');

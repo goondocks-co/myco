@@ -66,6 +66,7 @@ const MEMBER_SUB = '770001';
 const ADMIN_SUB = '770003';
 const OFFERED = [offeredHarness('claude-code')];
 type Json = Record<string, any>;
+const NO_CREDIT = { status: 'failed', error: 'Your credit balance is too low to access the Anthropic API.' };
 
 const bearer = (): string => `mycorun_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
 
@@ -74,6 +75,7 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
   const e = sqliteEnv({ onSql: (sql) => { options.onSql?.(sql); hook?.(sql); } });
   if (options.deploymentId !== undefined) e.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'`, [options.deploymentId]);
   turnOnGatedCapabilities(e.sqlite);
+  e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
   e.sqlite.run(`UPDATE deployment_ownership SET member_id = ?, revision = 1 WHERE id = 1`, [OWNER]);
   e.sqlite.run(`UPDATE members SET role = 'member', github_id = ? WHERE id = ?`, [MEMBER_SUB, MEMBER]);
   e.sqlite.run(`UPDATE members SET role = 'admin', github_id = ? WHERE id = ?`, [ADMIN_SUB, ADMIN]);
@@ -118,13 +120,15 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
     return id;
   };
   const claim = (token: string) => json(asRunner(token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES }));
+  const end = (token: string, run: Json, fields: Json) => json(asRunner(token, '/worker/end', { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, ...fields }));
   /** A tool call over a run's own credential, as the harness child makes it. */
   const asRun = async (token: string, name: string, input: Json, method = 'tools/call') => json(post('/mcp',
     { jsonrpc: '2.0', id: 1, method, params: method === 'tools/call' ? { name, arguments: input } : {} },
     memberHeaders(token, { [PROJECT_HEADER]: 'proj_1' })));
   const row = (sql: string, ...params: unknown[]) => e.sqlite.query(sql).get(...(params as never[])) as Json | null;
   return {
-    e, env, post, asSession, asRunner, json, start, poll, register, publishForTitle, queueTitling, claim, asRun, row,
+    e, env, post, asSession, asRunner, json, start, poll, register, publishForTitle, queueTitling, claim, end, asRun, row,
+    storeKey: () => deploymentSecretStore(e.db, e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture', OWNER, now),
     now: () => now, advance: (ms: number) => { now += ms; }, at: (instant: number) => { now = instant; },
     arm: (fn: ((sql: string) => void) | undefined) => { hook = fn; },
     failFleetReads: () => {
@@ -1327,13 +1331,9 @@ describe('runner agent sign-in choice', () => {
   it('queues an exhausted stored-first run once, records its own-sign-in retry, and returns to the key after a recheck', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const { runnerId, token } = await r.register('mini', { 'claude-code': 'stored-first' });
       const read = (path: string) => r.json(r.asSession(path, {}, OWNER_SUB, 'GET'));
-      const end = (run: Json, status: string, error?: string) => r.json(r.asRunner(token, '/worker/end', {
-        projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status, error,
-      }));
-      const exhausted = 'Your credit balance is too low to access the Anthropic API.';
+      const end = (run: Json, status: string, error?: string) => r.end(token, run, { status, error }), exhausted = NO_CREDIT.error;
       expect((await read('/api/runners')).runners[0].credentialChoices).toEqual({ 'claude-code': 'stored-first' });
       expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'antigravity', choice: 'stored-first' })).status).toBe(400);
       await r.queueTitling();
@@ -1344,8 +1344,7 @@ describe('runner agent sign-in choice', () => {
       expect((await read('/api/runners/check')).takers).toMatchObject([{ runners: [{ id: runnerId, payer: 'own' }] }]);
       expect((await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored-first' })).status).toBe(200);
 
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
-        .put('anthropic', 'sk-ant-api-fixture-credit', OWNER, r.now());
+      await r.storeKey();
       const target = await r.queueTitling();
       const first = (await r.claim(token)).run;
       expect(Object.keys(first.credentialEnv)).toHaveLength(1);
@@ -1407,14 +1406,10 @@ describe('runner agent sign-in choice', () => {
   it('takes a queued retry on the newly chosen stored key and settles a second refusal without requeueing', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const store = deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey);
       await store.put('anthropic', 'sk-ant-api-fixture-initial', OWNER, r.now());
       const { runnerId, token } = await r.register('mini', { 'claude-code': 'stored-first' });
-      const end = (run: Json) => r.json(r.asRunner(token, '/worker/end', {
-        projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status: 'failed',
-        error: 'Your credit balance is too low to access the Anthropic API.',
-      }));
+      const end = (run: Json) => r.end(token, run, NO_CREDIT);
       await r.queueTitling();
       await end((await r.claim(token)).run);
       expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
@@ -1432,16 +1427,11 @@ describe('runner agent sign-in choice', () => {
   it('records the other agent’s own sign-in without assigning it the failed key', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
-        .put('anthropic', 'sk-ant-api-fixture-initial', OWNER, r.now());
+      await r.storeKey();
       const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
       await r.queueTitling();
       const first = (await r.claim(token)).run;
-      await r.asRunner(token, '/worker/end', {
-        projectId: 'proj_1', runId: first.id, attemptId: first.attemptId, status: 'failed',
-        error: 'Your credit balance is too low to access the Anthropic API.',
-      });
+      await r.end(token, first, NO_CREDIT);
       const settings = settingsWriter(r.e.db);
       await settings.setLeaf('worker.harness', 'codex', OWNER, r.now());
       await settings.setLeaf(`agent.reasoning_map.codex.${TASK_TIERS['title-summary']}`, 'gpt-5.5', OWNER, r.now());
@@ -1456,9 +1446,7 @@ describe('runner agent sign-in choice', () => {
   it('retries the same automatic card work with the runner’s own sign-in', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
-        .put('anthropic', 'sk-ant-api-fixture-credit', OWNER, r.now());
+      await r.storeKey();
       const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
       await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, OWNER, r.now());
       await capture(r.e.db, 'cards-for-retry', GOTCHAS, 'proj_1', undefined, r.e.serverEnv.wrappingKey);
@@ -1466,10 +1454,7 @@ describe('runner agent sign-in choice', () => {
       const first = (await r.claim(token)).run;
       expect(first.task).toBe('turn-cards');
       expect(Object.keys(first.credentialEnv)).toHaveLength(1);
-      expect(await r.json(r.asRunner(token, '/worker/end', {
-        projectId: 'proj_1', runId: first.id, attemptId: first.attemptId, status: 'failed',
-        error: 'Your credit balance is too low to access the Anthropic API.',
-      }))).toMatchObject({ ended: true });
+      expect(await r.end(token, first, NO_CREDIT)).toMatchObject({ ended: true });
       const retry = (await r.claim(token)).run;
       expect(retry).toMatchObject({ task: 'turn-cards', credentialEnv: {} });
       expect(await r.json(r.asSession(`/api/projects/proj_1/runs/${retry.id}`, {}, OWNER_SUB, 'GET'))).toMatchObject({
@@ -1478,12 +1463,34 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
+  it('claims queued and pulled work on the sign-in chosen while it was asking, and opens no stored object', async () => {
+    for (const work of ['queued', 'pulled']) for (const chosen of ['stored', 'own']) {
+      const r = rig();
+      try {
+        await r.storeKey();
+        const { token } = await r.register('mini', { 'claude-code': chosen === 'own' ? 'stored' : 'own' });
+        if (work === 'queued') await r.queueTitling();
+        else {
+          await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, OWNER, r.now());
+          await capture(r.e.db, 'cards', GOTCHAS, 'proj_1', undefined, r.e.serverEnv.wrappingKey);
+          await publishFixture(r.e);
+        }
+        r.env.blobs = new Proxy(r.env.blobs, { get: () => { throw new Error('the claim opened a stored object'); } });
+        let read = false;
+        r.arm((sql) => {
+          if (read) { r.arm(undefined); r.e.sqlite.run('UPDATE runners SET credential_choices = ?, revision = revision + 1', [JSON.stringify({ 'claude-code': chosen })]); }
+          read = /SELECT credential_choices FROM runners/.test(sql);
+        });
+        const { run } = await r.claim(token);
+        expect({ work, chosen, task: run?.task, keys: Object.keys(run?.credentialEnv ?? {}).length }).toEqual({ work, chosen, task: work === 'queued' ? 'title-summary' : 'turn-cards', keys: chosen === 'own' ? 0 : 1 });
+      } finally { r.e.sqlite.close(); }
+    }
+  });
+
   it('holds an exhausted stored key and resumes queued work after a successful recheck', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
-        .put('anthropic', 'sk-ant-api-fixture-credit', OWNER, r.now());
+      await r.storeKey();
       const { runnerId, token } = await r.register();
       expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
       await r.queueTitling();
@@ -1550,8 +1557,7 @@ describe('runner agent sign-in choice', () => {
       const expired = await r.json(r.asSession(`/api/projects/proj_1/runs/${held.rows[0].id}`, {}, OWNER_SUB, 'GET'));
       expect(expired.run).toMatchObject({ status: 'failed', errorCode: 'machine_did_not_start' });
       await r.queueTitling();
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
-        .put('anthropic', 'sk-ant-api-fixture-replacement', OWNER, r.now());
+      await r.storeKey();
       await r.asSession(`/api/runners/${runnerId}/resume`, {});
       expect((await r.claim(token)).claimed).toBe(true);
     } finally { r.e.sqlite.close(); }
@@ -1560,7 +1566,6 @@ describe('runner agent sign-in choice', () => {
   it('uses stored credentials for a signed-out agent once the runner chooses them', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const key = 'sk-ant-api-fixture-runner-only';
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', key, OWNER, r.now());
       const { runnerId, token } = await r.register();
@@ -1599,7 +1604,6 @@ describe('runner agent sign-in choice', () => {
   it('sets who pays for one agent on every runner that offers it installed, all or nothing, and reads those runners back', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const [mini, win, other] = [await r.register('mini'), await r.register('win'), await r.register('other')];
       const report = (token: string, harnesses: unknown[]) => r.json(r.asRunner(token, '/worker/claim', { harnesses, capabilities: WORKER_CAPABILITIES }));
       await report(mini.token, OFFERED);
@@ -1623,7 +1627,6 @@ describe('runner agent sign-in choice', () => {
     for (const state of ['missing', 'incompatible', 'unreadable'] as const) {
       const r = rig();
       try {
-        r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
         const { runnerId, token } = await r.register();
         const agent = state === 'incompatible' ? 'opencode' : 'claude-code';
         await settingsWriter(r.e.db).setLeaf('agent.reasoning_map.opencode.low', 'anthropic/claude-fixture', OWNER, r.now());
@@ -1735,8 +1738,7 @@ describe('runner agent sign-in choice', () => {
   it('memoizes slot availability for a fleet request and opens no fleet credentials for members', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture', OWNER, r.now());
+      await r.storeKey();
       for (const name of ['stored-a', 'stored-b']) {
         const runner = await r.register(name);
         await r.asSession(`/api/runners/${runner.runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' });
@@ -1769,7 +1771,6 @@ describe('runner agent sign-in choice', () => {
   it('admits only administrators, refuses unusable stored choices and records an attributed change without key material', async () => {
     const r = rig();
     try {
-      r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const { runnerId } = await r.register();
       const path = `/api/runners/${runnerId}/sign-in`;
       const body = { agent: 'claude-code', choice: 'stored' };
@@ -1777,7 +1778,7 @@ describe('runner agent sign-in choice', () => {
       expect((await r.asSession(path, body)).status).toBe(409);
       expect((await r.asSession(path, { ...body, choice: 'automatic' })).status).toBe(400);
       expect((await r.asSession(path, { agent: 'unknown', choice: 'own' })).status).toBe(400);
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture', OWNER, r.now());
+      await r.storeKey();
       const before = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
       expect(before.storedCredentials).toMatchObject({ 'claude-code': true, opencode: true, cursor: false });
       expect((await r.asSession(path, body, ADMIN_SUB)).status).toBe(200);
@@ -1801,8 +1802,7 @@ describe('runner agent sign-in choice', () => {
 it('approves registration sign-ins together, displays the requested sources and refuses every choice when one key is unavailable', async () => {
   const r = rig();
   try {
-    r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
-    await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture', OWNER, r.now());
+    await r.storeKey();
     const choices = { 'claude-code': 'stored', codex: 'stored' };
     const started = await r.start('stored-mini', undefined, false, choices);
     const preview = await r.json(r.asSession('/api/device/preview', { user_code: started.user_code }));

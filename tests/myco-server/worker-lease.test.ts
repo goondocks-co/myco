@@ -18,17 +18,8 @@ import { describe, expect, it } from 'bun:test';
 import { memberPost, noOutboundFetch, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import {
-  HARNESS_MEMBER_ID,
-  WORKER_HEARTBEAT_MS,
-  WORKER_LEASE_MS,
-} from '@myco-server-worker/constants.js';
-import {
-  claimNextRun,
-  endLeasedRun,
-  expireLeases,
-  renewLease,
-} from '@myco-server-worker/core/harness.js';
+import { HARNESS_MEMBER_ID, WORKER_HEARTBEAT_MS, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
+import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { chooseHarness, RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
@@ -257,18 +248,6 @@ describe('the lease', () => {
     const again = await claimNextRun(f.e.serverEnv, { principal: runnerWorker(tb, 'm2'), harnesses: OFFERED, now: NOW + WORKER_LEASE_MS + 1 });
     expect(again.claimed && again.run.runToken).toMatch(MYCO_TOKENS.run.pattern);
     expect(f.row('run_1').leasedBy).toBe(tb);
-  });
-
-  it('tells a worker whose lease was swept that it no longer holds the run', async () => {
-    const f = fixture();
-    f.queue('run_1', NOW);
-    const ta = await f.worker('mem_a');
-    await claimNextRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), harnesses: OFFERED, now: NOW });
-    expect(await renewLease(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), now: NOW + 1 }, { projectId: 'proj_1', runId: 'run_1', attemptId: f.row('run_1').dispatchedBy as string }))
-      .toEqual({ held: true, expiresAt: NOW + 1 + WORKER_LEASE_MS });
-    await expireLeases(f.e.serverEnv, NOW + 1 + WORKER_LEASE_MS);
-    expect(await renewLease(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), now: NOW + 1 + WORKER_LEASE_MS }, { projectId: 'proj_1', runId: 'run_1' }))
-      .toMatchObject({ held: false });
   });
 
   it('ends a run only for the worker that leases it, and retires the run\'s credential with it', async () => {

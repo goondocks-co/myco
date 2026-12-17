@@ -63,18 +63,12 @@ describe('the worker control plane', () => {
     }
   });
 
-  it('refuses a body it cannot read, and answers a lease and an end it can', async () => {
+  it('refuses a body it cannot read, and answers an end it can', async () => {
     const r = await rig();
     const runnerToken = (await runnerCredential(r.e.db, 'worker', Date.now())).token;
     const unreadable = await worker.fetch(new Request('https://s/worker/lease', { method: 'POST', headers: memberHeaders(runnerToken), body: 'not json' }), r.e.env);
     expect(await jsonBody(unreadable)).toEqual({ persisted: false, code: 'parse', reason: expect.any(String) });
 
-    const unknownRun = (projectId: string) => r.json(post(runnerToken, '/worker/lease', { projectId, runId: 'run_absent' }));
-    const unheld = await unknownRun('proj_1');
-    expect(unheld).toEqual({ status: 200, body: { persisted: true, held: false, reason: expect.any(String) } });
-    expect(await unknownRun('missing')).toEqual(unheld);
-    expect(await r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: 'run_absent', status: 'failed' })))
-      .toEqual({ status: 200, body: { persisted: true, ended: false, reason: expect.any(String) } });
     // An end that names no outcome is answered rather than guessed at.
     expect((await r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: 'run_absent' }))).body)
       .toEqual({ persisted: true, ended: false, reason: expect.any(String) });
@@ -99,7 +93,17 @@ describe('the worker control plane', () => {
     expect(claimed.body).toMatchObject({ claimed: true, run: { projectId: 'proj_1', id: 'run_c' } });
     expect(claimed.body.heartbeatMs).toEqual(expect.any(Number));
     const run = claimed.body.run as { id: string; attemptId: string };
-    expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'proj_2', runId: run.id, attemptId: run.attemptId })))
-      .toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
+    const page = { status: 'failed', page: 0, pages: 1, total: 0, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [] };
+    for (const path of ['/worker/lease', '/worker/end', '/worker/repository', '/worker/steps']) {
+      const ask = (named: object) => r.json(post(runnerToken, path, { ...(path === '/worker/steps' ? page : { status: 'failed' }), ...named }));
+      expect(await ask({ projectId: 'proj_2', runId: run.id, attemptId: run.attemptId })).toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
+      // An id another Project holds, and one in a Project that does not exist, read as one nobody holds.
+      const attemptId = 'not-its-own', absent = await ask({ projectId: 'proj_2', runId: 'run_absent', attemptId });
+      expect(absent.body).toMatchObject({ persisted: true, reason: expect.any(String) });
+      for (const projectId of ['proj_2', 'missing']) expect(await ask({ projectId, runId: run.id, attemptId })).toEqual(absent);
+    }
+    const end = () => r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status: 'failed' }));
+    expect((await end()).body).toMatchObject({ ended: true });
+    expect((await end()).body).toEqual({ persisted: true, ended: false, reason: 'the run is not running' });
   });
 });

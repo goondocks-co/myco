@@ -1,4 +1,3 @@
-import type { WorkerPrincipal } from './core/worker-lease.js';
 import type { RuntimeClaims } from './auth/tokens.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
@@ -41,24 +40,6 @@ export interface RouteContext {
   runDeadline?: number;
   /** The request's own origin: where a runtime this request dispatches calls back to, so one Deployment never sends its runtime to another. */
   origin: string;
-}
-
-/**
- * Context for a Deployment-scoped route: a worker's claim, lease and end.
- *
- * There is no `projectId`, and that absence is the point. A worker claims from
- * one queue across every Project the Deployment holds, so it can name no Project
- * ahead of the row it is given; the Project travels back in the answer, read off
- * the run the claim took. Nothing here resolves a Project into existence and
- * nothing is counted as a member's capture.
- */
-export interface DeploymentContext {
-  /** The executor the pipeline admitted: a legacy worker's administrator credential, or a runner's own. */
-  worker: WorkerPrincipal;
-  body: string;
-  now: number;
-  /** The server clock for lease checks after asynchronous work. */
-  clock: () => number;
 }
 
 /** Decoders opt in to individual non-target values. */

@@ -1,5 +1,4 @@
-import { namedWorkerRun } from '../auth/operation-input.js';
-import { runnerOperation, workClaim } from '../auth/operation-handler.js';
+import { leasedRepository, leaseOperation, runnerOperation, workClaim } from '../auth/operation-handler.js';
 import { finishedRun } from '@goondocks/myco-shared/vocabulary';
 import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
@@ -21,33 +20,15 @@ import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/
  * authority, and a worker's next poll is the right response to all three. A
  * body that does not parse is a different thing and is refused.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { DeploymentContext } from '../context.js';
-import { endLeasedRun, renewLease } from '../core/harness.js';
 import { agentVersionOf, type OfferedHarness } from '../core/worker-selection.js';
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { objectBody, ok } from './scope.js';
-import { prepareWorkerRepository } from '../core/worker-repository.js';
 import { RepositoryInputError } from '@goondocks/myco-shared/repository';
 import { parseModelCatalog, parseProfileRefusal, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import { parseStepPage, WorkerStepsError } from '@goondocks/myco-shared/worker-steps';
 import { MYCO_TOOL_OPS } from '../mcp/run-surface.js';
-import { storeStepPage } from '../db/runs/steps.js';
 
 const HARNESS_ID_SHAPE = /^[a-z0-9-]{1,64}$/;
-
-/** The asked body, or null when it is not a JSON object. */
-function body(ctx: DeploymentContext): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(ctx.body);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A body this route cannot read at all, answered in the route's own shape with the classifier that names it. */
-const unreadable = (): Response => ok({ persisted: false, code: 'parse', reason: 'body must be a JSON object' });
 
 /** The harnesses a worker offers, as it reports them. An id the Deployment does not know simply matches no preference. */
 function offered(value: unknown): OfferedHarness[] {
@@ -92,66 +73,38 @@ export const handleWorkerClaim = workClaim(objectBody((asked) => ({
   return ok({ persisted: true, claimed: true, heartbeatMs: WORKER_HEARTBEAT_MS, leaseMs: WORKER_LEASE_MS, run: outcome.run });
 });
 
-/** Extend the lease on a run this worker holds. `held: false` tells a worker another holds its run now, so it stops driving it. */
-export async function handleWorkerLease(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const run = namedWorkerRun(asked);
-  if (run === null) return ok({ persisted: true, held: false, reason: 'lease names a projectId and a runId' });
-  // A worker names the attempt it drives, so a renewal left over from an
-  // earlier attempt of the same run never renews the attempt that replaced it.
-  let attemptId: string | undefined;
-  try {
-    attemptId = parseWorkerAccounting({ attemptId: asked.attemptId }).attemptId;
-  } catch (error) {
-    if (error instanceof WorkerUsageError) return ok({ persisted: false, code: 'parse', reason: error.message });
-    throw error;
-  }
-  const outcome = await renewLease(env, { principal: ctx.worker, now: ctx.now }, { ...run, ...(attemptId === undefined ? {} : { attemptId }) });
-  return ok(outcome.held
-    ? { persisted: true, held: true, expiresAt: outcome.expiresAt, leaseMs: outcome.expiresAt - ctx.now }
-    : { persisted: true, held: false, reason: 'the lease is no longer held' });
+/** Answers what a body's own fields get wrong in the route's shape. Any other error is the Deployment's. */
+function misread(error: unknown): Response {
+  if (error instanceof WorkerUsageError || error instanceof RepositoryInputError || error instanceof WorkerStepsError) return ok({ persisted: false, code: 'parse', reason: error.message });
+  throw error;
 }
+/** What a request naming no run is told, and how the rest of one that names a run is read. */
+const onRun = <Ask>(unnamed: Record<string, unknown>, read: (asked: Record<string, unknown>) => Ask | Response) => ({
+  unnamed: () => ok(unnamed),
+  decode: (asked: Record<string, unknown>) => { try { return read(asked); } catch (error) { return misread(error); } },
+});
+/** The attempt a worker drives is read as every accounting is, so one it cannot have been given is refused rather than unheld. */
+const readableAttempt = ({ attemptId }: Record<string, unknown>) => void parseWorkerAccounting({ attemptId });
+
+/** Extend the lease on a run this worker holds. `held: false` tells a worker another holds its run now, so it stops driving it. */
+export const handleWorkerLease = leaseOperation('renew', onRun({ persisted: true, held: false, reason: 'lease names a projectId and a runId' }, readableAttempt),
+  (outcome) => ok({ persisted: true, ...outcome }), misread);
 
 /** End a run this worker leases. The lease authorizes the write; the run's own credential never ends its run. */
-export async function handleWorkerEnd(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const run = namedWorkerRun(asked);
-  if (run === null) return ok({ persisted: true, ended: false, reason: 'end names a projectId and a runId' });
-  const status = finishedRun(asked.status) ? asked.status : null;
-  if (status === null) return ok({ persisted: true, ended: false, reason: `end names a status of ${finishedRun.values.join(' or ')}` });
-  try {
-    const outcome = await endLeasedRun(env, { principal: ctx.worker, now: ctx.now, clock: ctx.clock }, {
-      ...run, status, ...parseWorkerAccounting(asked), error: typeof asked.error === 'string' ? asked.error : null,
-      refusal: parseProfileRefusal(asked.refusal),
-      repositoryFailure: asked.repositoryFailure,
-      harnessStop: parseHarnessStop(asked.harnessStop),
-    });
-    return ok({ persisted: true, ...outcome });
-  } catch (error) {
-    if (error instanceof WorkerUsageError) return ok({ persisted: false, code: 'parse', reason: error.message });
-    throw error;
-  }
-}
+export const handleWorkerEnd = leaseOperation('end', onRun({ persisted: true, ended: false, reason: 'end names a projectId and a runId' }, (asked) => {
+  if (!finishedRun(asked.status)) return ok({ persisted: true, ended: false, reason: `end names a status of ${finishedRun.values.join(' or ')}` });
+  const { attemptId: _attempt, ...accounting } = parseWorkerAccounting(asked);
+  return {
+    status: asked.status, ...accounting, error: typeof asked.error === 'string' ? asked.error : null,
+    refusal: parseProfileRefusal(asked.refusal), repositoryFailure: asked.repositoryFailure, harnessStop: parseHarnessStop(asked.harnessStop),
+  };
+}), (outcome) => ok({ persisted: true, ...outcome }), misread);
 
-/** Repository access and commit pinning under the worker's lease. */
-export async function handleWorkerRepository(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const run = namedWorkerRun(asked);
-  if (run === null) return ok({ persisted: false, code: 'parse', reason: 'repository names a projectId and a runId' });
-  try {
-    const { attemptId } = parseWorkerAccounting({ attemptId: asked.attemptId });
-    const result = await prepareWorkerRepository(env, { worker: ctx.worker, clock: ctx.clock }, {
-      ...run, ...(attemptId === undefined ? {} : { attemptId }), body: asked,
-    });
-    return Response.json({ persisted: true, ...result }, { headers: { 'cache-control': 'no-store' } });
-  } catch (error) {
-    if (error instanceof RepositoryInputError || error instanceof WorkerUsageError) return ok({ persisted: false, code: 'parse', reason: error.message });
-    throw error;
-  }
-}
+/** Repository access and commit pinning under the worker's lease. What a request asks of it is read against the run, once the lease is known to hold. */
+export const handleWorkerRepository = leasedRepository(onRun({ persisted: false, code: 'parse', reason: 'repository names a projectId and a runId' }, (asked) => {
+  readableAttempt(asked);
+  return asked;
+}), (result) => Response.json({ persisted: true, ...result }, { headers: { 'cache-control': 'no-store' } }), misread);
 
 /**
  * Store the models a worker listed for one harness it offers. A catalog this Deployment cannot read — one naming no
@@ -164,22 +117,9 @@ export const handleWorkerModels = runnerOperation('recordModels', objectBody((as
   : { persisted: true, ...result, reason: 'List the models again; this list is no longer current.' }));
 
 /**
- * Store one page of the step log a worker observed for an attempt it drove (`core/run-steps.ts`). The attempt, not a
+ * Store one page of the step log a worker observed for an attempt it drove (`db/runs/steps.ts`). The attempt, not a
  * live lease, admits it: a log a worker delivers after its run ended or changed hands is filed under the attempt that
  * observed it, and changes nothing about how the run ended. A page that does not parse is refused whole.
  */
-export async function handleWorkerSteps(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const run = namedWorkerRun(asked);
-  if (run === null) return ok({ persisted: false, code: 'parse', reason: 'a step page names a projectId and a runId' });
-  const { projectId: _project, runId: _run, ...rest } = asked;
-  try {
-    const page = parseStepPage(rest, MYCO_TOOL_OPS);
-    const outcome = await storeStepPage(env.db, { projectId: run.projectId }, run.runId, page, ctx.worker, ctx.now);
-    return ok({ persisted: true, ...outcome });
-  } catch (error) {
-    if (error instanceof WorkerStepsError) return ok({ persisted: false, code: 'parse', reason: error.message });
-    throw error;
-  }
-}
+export const handleWorkerSteps = leaseOperation('storeSteps', onRun({ persisted: false, code: 'parse', reason: 'a step page names a projectId and a runId' },
+  ({ projectId: _project, runId: _run, ...page }) => parseStepPage(page, MYCO_TOOL_OPS)), (outcome) => ok({ persisted: true, ...outcome }), misread);

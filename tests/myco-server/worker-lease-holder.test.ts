@@ -10,17 +10,13 @@ import { offeredHarness } from './helpers/offered-harness.js';
  * won a run is read off the run rather than recovered from worker logs.
  */
 import { describe, expect, it } from 'bun:test';
-import { turnOnGatedCapabilities } from './helpers/fixtures.js';
-import {
-  claimNextRun,
-  endLeasedRun,
-  expireLeases,
-  renewLease,
-} from '@myco-server-worker/core/harness.js';
+import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { sweepChange } from './helpers/store-faults.js';
+import { claimNextRun, endLeasedRun, expireLeases, renewLease } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { getRunDetail, listRuns } from '@myco-server-worker/read/runs.js';
 import worker_ from '@myco-server-worker/entry/cloudflare.js';
-import { memberHeaders } from './helpers/fixtures.js';
 
 const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
@@ -59,11 +55,12 @@ describe('the lease on a run', () => {
   it('refuses a second worker while the first holds a live lease', async () => {
     const r = await rig();
     const [mac, vm] = [await r.worker('mem_mac', 'sirkirby_mac'), await r.worker('mem_vm', 'local_vm')];
-    expect((await r.claim(mac, NOW)).claimed).toBe(true);
+    const held = await r.claim(mac, NOW);
+    if (!held.claimed) throw new Error('not claimed');
     // Every instant inside the lease: the other worker is told there is nothing to take, and cannot renew it.
     for (const at of [NOW + 1, NOW + WORKER_LEASE_MS / 2, NOW + WORKER_LEASE_MS - 1]) {
       expect(await r.claim(vm, at)).toEqual({ claimed: false, reason: 'no_work' });
-      expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(vm, 'm1'), now: at }, RUN)).held).toBe(false);
+      expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(vm, 'm1'), now: at }, { ...RUN, attemptId: held.run.attemptId })).held).toBe(false);
       expect(await expireLeases(r.e.serverEnv, at)).toBe(0);
     }
     expect(r.row()).toMatchObject({ status: 'running', leasedBy: mac });
@@ -72,20 +69,23 @@ describe('the lease on a run', () => {
   it('hands a run on once its holder genuinely stopped renewing, and not to the holder that lapsed', async () => {
     const r = await rig();
     const [mac, vm] = [await r.worker('mem_mac', 'sirkirby_mac'), await r.worker('mem_vm', 'local_vm')];
-    expect((await r.claim(mac, NOW)).claimed).toBe(true);
+    const lapsed = await r.claim(mac, NOW);
+    if (!lapsed.claimed) throw new Error('not claimed');
+    // Asked in time and answered too late: a lapsed lease is not revived.
+    expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW, clock: () => NOW + WORKER_LEASE_MS }, { ...RUN, attemptId: lapsed.run.attemptId })).held).toBe(false);
     expect(await expireLeases(r.e.serverEnv, NOW + WORKER_LEASE_MS)).toBe(1);
     const taken = await r.claim(vm, NOW + WORKER_LEASE_MS + 1);
     expect(taken.claimed).toBe(true);
     expect(r.row()).toMatchObject({ status: 'running', leasedBy: vm });
     // The lapsed holder learns it lost the run, and cannot end it.
-    expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW + WORKER_LEASE_MS + 2 }, RUN)).held).toBe(false);
-    expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW + WORKER_LEASE_MS + 3 }, { ...RUN, status: 'completed' }))
+    expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW + WORKER_LEASE_MS + 2 }, { ...RUN, attemptId: lapsed.run.attemptId })).held).toBe(false);
+    expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW + WORKER_LEASE_MS + 3 }, { ...RUN, attemptId: lapsed.run.attemptId, status: 'completed' }))
       .toEqual({ ended: false, reason: 'the lease is no longer held' });
     expect(r.row()).toMatchObject({ status: 'running', leasedBy: vm });
   });
 });
 
-describe('a renewal names the attempt it renews', () => {
+describe('a renewal or an end is for the attempt it names', () => {
   it('renews the attempt a worker names and no earlier one, and refuses a renewal without an attempt', async () => {
     const r = await rig();
     // The first attempt expires before the real clock used by the Deployment pipeline.
@@ -114,6 +114,41 @@ describe('a renewal names the attempt it renews', () => {
         .toEqual({ attemptId, end: { persisted: false, code: 'parse', reason: expect.any(String) } });
     }
     expect(r.row()).toMatchObject({ status: 'running', leasedBy: mac });
+  });
+
+  it('neither renews nor ends a run that leaves its holder at any point of the call, and still takes that attempt\'s log', async () => {
+    for (const path of ['/worker/lease', '/worker/end', '/worker/steps']) for (const lost of ['taken over', 'replaced', 'ended']) {
+      const r = await rig(), { sqlite, env, db } = r.e, log = path === '/worker/steps';
+      const [mac, vm] = [await r.worker('mem_mac', 'sirkirby_mac'), await r.worker('mem_vm', 'local_vm')];
+      const next = await issueMemberToken(db, { memberId: HARNESS_MEMBER_ID, machineId: null }, NOW), claimed = await r.claim(mac, NOW);
+      if (!claimed.claimed) throw new Error('not claimed');
+      // The attempt's own credential may go once its run is over. Nothing else may move.
+      const held = () => JSON.stringify(['agent_runs', 'agent_run_attempts', 'agent_run_steps', `member_credentials WHERE id<>'${claimed.run.attemptId}'`].map((rows) => sqlite.query(`SELECT * FROM ${rows}`).all()));
+      const kept = sqlite.query('SELECT status,leased_runner_id,leased_runner_credential_id,dispatched_by,lease_expires_at FROM agent_runs').values()[0] as string[];
+      const ask = { ...RUN, attemptId: claimed.run.attemptId, ...(log ? { page: 0, pages: 1, total: 1, overflow: 0, unrecognized: { total: 0, shapes: {} },
+        steps: [{ seq: 0, callId: null, kind: 'read', tool: 'Read', target: null, outcome: 'ok', exitCode: null, startedAt: NOW, endedAt: NOW }] } : { status: 'failed' }) };
+      let expected = held();
+      await sweepChange(db, {
+        request: (store) => { (env as { MYCO_DB: unknown }).MYCO_DB = store; return r.route(mac, path, ask); },
+        stored: () => held() !== expected,
+        change: () => {
+          if (lost === 'ended') sqlite.run("UPDATE agent_runs SET status='failed',lease_expires_at=NULL");
+          else sqlite.run('UPDATE agent_runs SET dispatched_by=?,leased_runner_id=COALESCE(?,leased_runner_id),leased_runner_credential_id=COALESCE(?,leased_runner_credential_id)',
+            [next.tokenId, ...(lost === 'replaced' ? [null, null] : [runnerWorker(vm, 'local_vm').runnerId, vm])]);
+          expected = held();
+        },
+        undo: () => {
+          sqlite.exec('DELETE FROM agent_run_steps; DELETE FROM attempt_head; UPDATE member_credentials SET revoked_at=NULL,revoked_by=NULL');
+          sqlite.run('UPDATE agent_runs SET status=?,leased_runner_id=?,leased_runner_credential_id=?,dispatched_by=?,lease_expires_at=?', kept);
+          expected = held();
+        },
+        check: (answer, { landed, afterStored }) => {
+          if (log) expect(answer).toEqual({ persisted: true, stored: true, landed: 1 });
+          else if (landed && !afterStored) expect({ answer, held: held() }).toEqual({ answer: { persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: expect.any(String) }, held: expected });
+        },
+      });
+      sqlite.close();
+    }
   });
 });
 

@@ -20,10 +20,7 @@ import { publishFixture, memberHeaders, memberPost, turnOnGatedCapabilities } fr
 import { offeredHarness } from './helpers/offered-harness.js';
 import { OWNER_ENV } from './helpers/owner.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
-import {
-  AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_PAT, GITLAB_PAT, OPENAI_KEY, SLACK_BOT, STRIPE_LIVE, UUID_KEY, type Leak,
-  PROSE,
-} from '../helpers/secret-corpus.ts';
+import { AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_PAT, GITLAB_PAT, OPENAI_KEY, SLACK_BOT, STRIPE_LIVE, UUID_KEY, type Leak, PROSE } from '../helpers/secret-corpus.ts';
 
 const NOW = 4_000_000_000_000;
 const ORIGIN = 'https://s';
