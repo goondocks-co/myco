@@ -1,0 +1,55 @@
+import { membershipUpgradeSource, PLACEMENT_CHANGED, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { administration, credentialAdministration } from '../auth/operation-handler.js';
+import { refusedFields } from '../auth/members.js';
+import { MEMBER_ID } from '../constants.js';
+import { decodePair } from '../db/identity/membership-pages.js';
+import { decodeUnresolved } from '../db/identity/placement-review.js';
+import { badRequest, ok, type DecodedBody } from './scope.js';
+import { paging } from './sessions.js';
+
+/** Both addresses reach the same operation and differ only in their envelope. */
+interface Envelope { answer: (result: object) => Response; refuse: (code: ProjectMemberRefusal) => Response }
+const dashboard: Envelope = {
+  answer: ok,
+  refuse: code => Response.json({ error: code, reason: PROJECT_MEMBER_REFUSALS[code] }, { status: code === projectMemberRefusal.key.bad_request ? 400 : 409 }),
+};
+const wire: Envelope = {
+  answer: result => Response.json({ persisted: true, ...result }),
+  refuse: code => Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] }),
+};
+
+/** The path names the Project and the person, and the server reads the rest, so the body is the empty object. */
+const unstated = ({ refuse }: Envelope) => (body: DecodedBody): undefined | Response =>
+  refusedFields(body) === null ? undefined : refuse(projectMemberRefusal.key.bad_request);
+const added = ({ answer, refuse }: Envelope) => (result: { membership: object } | { refused: ProjectMemberRefusal }): Response =>
+  'refused' in result ? refuse(result.refused) : answer(result);
+
+export const handleAddProjectMember = administration('addProjectMember', unstated(dashboard), added(dashboard));
+export const handleCredentialAddProjectMember = credentialAdministration('addProjectMember', unstated(wire), added(wire));
+
+const MALFORMED = 'malformed cursor';
+interface Asked { searchParams: URLSearchParams }
+/** A page of the size asked for, after the position its cursor names. A cursor that names none is refused. */
+function pageAfter<Key>({ searchParams }: Asked, decode: (cursor: string) => Key | null): { limit?: number; after?: Key } | Response {
+  const asked = paging({ searchParams }, { decode, refusal: MALFORMED });
+  if (asked instanceof Response) return asked;
+  return { limit: asked.limit, after: asked.cursor === undefined ? undefined : decode(asked.cursor) ?? undefined };
+}
+
+export const handleMemberships = administration('memberships', ask => {
+  const memberId = ask.searchParams.get('member') ?? undefined;
+  if (memberId !== undefined && !MEMBER_ID.test(memberId)) return badRequest('member must be a person’s id');
+  const asked = pageAfter(ask, decodePair);
+  return asked instanceof Response ? asked : { memberId, ...asked };
+});
+export const handleProjectMembers = administration('projectMembers', ask => pageAfter(ask, decodePair));
+export const handlePlacement = administration('placement', () => undefined);
+export const handleUnresolvedPlacements = administration('unresolvedPlacements', ask => {
+  const source = ask.searchParams.get('source');
+  if (!membershipUpgradeSource.has(source)) return badRequest(`source must be one of ${membershipUpgradeSource.values.join(', ')}`);
+  const asked = pageAfter(ask, decodeUnresolved);
+  return asked instanceof Response ? asked : { source, ...asked };
+}, found => found === null ? badRequest(MALFORMED) : ok(found));
+export const handleDismissPlacement = administration('dismissPlacement', ({ fields: { generation } }) =>
+  typeof generation === 'number' && Number.isSafeInteger(generation) ? { generation } : badRequest('generation must be the placement you reviewed'),
+held => held === null ? Response.json({ error: 'placement_changed', reason: PLACEMENT_CHANGED }, { status: 409 }) : ok(held));

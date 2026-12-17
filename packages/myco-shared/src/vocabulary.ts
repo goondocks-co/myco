@@ -81,6 +81,25 @@ export const membershipRefusal = vocabulary(
   'not_admin', 'self_only', 'target_not_live_person', 'project_missing', 'project_archived',
   'project_exists', 'project_creation_refused', 'stale_revision', 'wrong_start_revision', 'membership_counter_mismatch',
 );
+/** Why a person could not be added to a project. */
+export const projectMemberRefusal = vocabulary(
+  'bad_request', 'not_found', 'member_revoked', 'member_is_runtime', 'project_archived', 'member_changed', 'revision_conflict',
+);
+export type ProjectMemberRefusal = typeof projectMemberRefusal.values[number];
+/** What the server, the dashboard and the command line each say of one. */
+export const PROJECT_MEMBER_REFUSALS: Readonly<Record<ProjectMemberRefusal, string>> = {
+  bad_request: 'This request takes no fields: send {}.',
+  not_found: 'That project or person is not on this server.',
+  member_revoked: 'This person was removed from the server, so they can’t be added to a project.',
+  member_is_runtime: 'That is Myco’s own account, not a person.',
+  project_archived: 'This project is archived, so nobody can be added. Unarchive it first, then add them.',
+  member_changed: 'This person’s role or access changed while you were adding them. Nothing was added. Review them and try again.',
+  revision_conflict: 'This person’s projects changed at the same moment. Nothing was added. Try again.',
+};
+/** The dashboard's words where the server answers only that something is not there: the project, the person or the viewer's own access. */
+export const PROJECT_MEMBER_GONE = 'Nothing was added. The project or the person is no longer here, or your own access changed. Try again.';
+/** Said to whoever dismisses a placement that is no longer the one that stands. */
+export const PLACEMENT_CHANGED = 'A new placement started. Review it before dismissing.';
 export const membershipVia = vocabulary('create', 'invite', 'add', 'request', 'upgrade', 'leave', 'remove');
 export const membershipStart = membershipVia.select({
   create: true, invite: true, add: true, request: true, upgrade: true, leave: false, remove: false,

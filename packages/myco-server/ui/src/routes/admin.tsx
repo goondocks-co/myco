@@ -6,6 +6,7 @@ import { RunnersPage } from '../features/admin/runners/RunnersPage';
 import { RunnerPage } from '../features/admin/runners/RunnerPage';
 import { RunsPage } from '../features/runs/RunsPage';
 import { MachinePage, RunnerMachinePage } from '../features/admin/machine/MachinePage';
+import { PlacementReview } from '../features/admin/people/PlacementReview';
 import { ProjectSettingsPage } from '../features/admin/project/ProjectSettingsPage';
 import { healthAddress, SettingsPage, useSettingsRedirect } from '../features/admin/settings/SettingsPage';
 import { Navigate, useLocation } from 'react-router-dom';
@@ -29,6 +30,7 @@ export const adminRoutes: RouteObject[] = routeGroup(adminRoutesPaths, {
   runner: <RunnerPage />,
   machine: <MachinePage />,
   runnerMachine: <RunnerMachinePage />,
+  placement: <AdminOnly title="Who is in which project"><PlacementReview /></AdminOnly>,
   projectSettings: <ProjectSettingsRoute />,
   health: <HealthRoute />,
 }).concat(

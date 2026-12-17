@@ -1,7 +1,7 @@
-import { identityLinkRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { identityLinkRefusal, PLACEMENT_CHANGED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, fetchEveryPage, patchJson, postJson } from '../lib/api';
-import type { InvitationsAnswer, MembersAnswer, MintedInvitation } from '../features/admin/wire';
+import { ApiError, fetchEveryPage, patchJson, postJson, putJson } from '../lib/api';
+import type { InvitationsAnswer, MembersAnswer, MintedInvitation, PlacementAnswer } from '../features/admin/wire';
 import { useIdentityMutation } from './use-me';
 import { MACHINE_LIST_KEY } from '../features/admin/machines';
 import { live } from '../lib/live';
@@ -19,7 +19,7 @@ export function useInvitations(options: { enabled?: boolean } = {}) {
 }
 
 type AccessRefusal = typeof revokeMemberRefusal.values[number] | typeof identityLinkRefusal.values[number]
-  | 'member_is_runtime' | 'bad_request' | 'already_archived' | 'not_archived';
+  | 'member_is_runtime' | 'bad_request' | 'already_archived' | 'not_archived' | 'placement_changed';
 
 const REFUSALS: Record<AccessRefusal, string | null> = {
   absent: null, active_owner: null, not_owner: null, system_member: null,
@@ -34,6 +34,7 @@ const REFUSALS: Record<AccessRefusal, string | null> = {
   bad_request: 'The server could not accept that.',
   already_archived: 'Already archived.',
   not_archived: 'Not archived.',
+  placement_changed: PLACEMENT_CHANGED,
 };
 
 /** What to tell the person when the server refused, in their words. */
@@ -50,6 +51,13 @@ export function refusalText(err: unknown): string {
     return `The server refused (${err.status}).`;
   }
   return 'Could not reach the server.';
+}
+
+/** Why a person could not be added to a project, in the words the server and the command line use too. */
+export function addRefusalText(err: unknown): string {
+  if (!(err instanceof ApiError)) return refusalText(err);
+  if (err.status === 404) return PROJECT_MEMBER_GONE;
+  return projectMemberRefusal.has(err.code) ? PROJECT_MEMBER_REFUSALS[err.code] : refusalText(err);
 }
 
 /** What stopping several credentials came to: those stopped, and each that was not with why. */
@@ -72,6 +80,11 @@ export function useAccessActions() {
         postJson<{ memberId: string; role: 'admin' | 'member'; roleRevision: string }>(`/api/members/${encodeURIComponent(memberId)}/role`, { member_id: memberId, role, expected_revision: expectedRevision }),
       onSettled: () => refresh('members', 'ownership'),
     }),
+    addToProject: useMutation({
+      mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) => putJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`, {}),
+      onSettled: () => refresh('members', 'memberships', 'projects'),
+    }),
+    dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), onSettled: () => refresh('placement', 'attention') }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.
     mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => refresh('invitations') }),
     // The link's key lives only in the page's own state, as an invitation's does.

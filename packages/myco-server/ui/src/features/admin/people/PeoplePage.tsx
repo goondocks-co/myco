@@ -15,6 +15,9 @@ import { ApiError } from '../../../lib/api';
 import { formatDateTime } from '../../../lib/format';
 import { memberName } from '../members';
 import type { CredentialRow, InvitationRow, MemberRow } from '../wire';
+import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
+import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
+import { projectsCount, usePlaced } from './placement';
 import { invitationExpiry, machinesCount } from './words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
@@ -35,10 +38,17 @@ export function usePersonName(): (member: Pick<MemberRow, 'id' | 'label' | 'syst
 
 const ROLE_WORDS = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const;
 
-/** A person's line: how they sign in, and, to an admin, how many machines write for them. */
-function personLine(member: MemberRow, showMachineCount: boolean): string {
+/** Said wherever someone becomes an admin. */
+const ADMIN_OPENS_ALL = 'Making someone an admin opens every project to them.';
+
+/** A person's line: how they sign in, and, to an admin, how many machines write for them and, once people are placed, their projects. */
+function personLine(member: MemberRow, showMachineCount: boolean, placed: boolean): string {
   const signIn = member.linked ? 'Signs in with GitHub' : 'No GitHub account connected yet, so they can’t sign in here';
-  return showMachineCount && typeof member.liveMachines === 'number' ? `${signIn} · ${machinesCount(member.liveMachines)}` : signIn;
+  return [
+    signIn,
+    ...(showMachineCount && typeof member.liveMachines === 'number' ? [machinesCount(member.liveMachines)] : []),
+    ...(placed && typeof member.projects === 'number' ? [projectsCount(member.projects)] : []),
+  ].join(' · ');
 }
 
 export interface PeopleListProps {
@@ -72,6 +82,9 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
   const [roleStale, setRoleStale] = useState(false);
   const [readmitting, setReadmitting] = useState<MemberRow | null>(null);
   const [readmitError, setReadmitError] = useState<string | null>(null);
+  const placed = usePlaced();
+  const [viewing, setViewing] = useState<MemberRow | null>(null);
+  const [adding, setAdding] = useState<AddTarget | null>(null);
   const self = removing !== null && removing.id === viewerId;
   const removingName = removing === null ? '' : nameOfPerson(removing);
 
@@ -86,7 +99,9 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
                 member={member}
                 viewerId={viewerId}
                 showMachineCount={isAdmin}
+                placed={placed}
                 actions={[
+                  ...(placed ? [{ label: 'Projects', onSelect: () => setViewing(member) }] : []),
                   ...(isAdmin && !member.linked ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
                   ...(isAdmin && member.id !== viewerId ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
                   ...(isOwner && member.id !== viewerId ? [{ label: member.role === 'admin' ? 'Make member' : 'Make admin', onSelect: () => { setRoleError(null); setRoleStale(false); setRoleConfirmed(false); actions.changeRole.reset(); setRoleReview(member); } }] : []),
@@ -154,6 +169,8 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
           });
         }}
       />
+      <PersonProjectsDialog member={viewing} name={viewing === null ? '' : nameOfPerson(viewing)} onClose={() => setViewing(null)} onAdd={(memberId) => { setViewing(null); setAdding({ memberId }); }} />
+      <AddToProjectDialog target={adding} onClose={() => setAdding(null)} />
       <ConnectGithubDialog member={linking} name={linking === null ? '' : nameOfPerson(linking)} onClose={() => setLinking(null)} />
       <ConfirmDialog
         open={roleReview !== null}
@@ -180,6 +197,9 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
           });
         }}
       >
+        {placed && roleReview !== null && (roleReview.role === 'admin'
+          ? <ProjectsLine memberId={roleReview.id} lead="Projects they are in:" none="They are in no project." />
+          : <p className="t-small text-ink-2">{ADMIN_OPENS_ALL}</p>)}
         <label className="flex items-start gap-s2 t-small"><Input type="checkbox" className="size-s4 shrink-0 px-0" checked={roleConfirmed} onChange={(event) => setRoleConfirmed(event.target.checked)} />I reviewed this role change.</label>
       </ConfirmDialog>
       <ConfirmDialog
@@ -198,12 +218,17 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
             onError: (failure) => setReadmitError(refusalText(failure)),
           });
         }}
-      />
+      >
+        {placed && readmitting !== null && <>
+          <ProjectsLine memberId={readmitting.id} lead="Projects they come back to:" none="They come back to no project." />
+          {readmitting.role === 'admin' && <p className="t-small text-ink-2">{ADMIN_OPENS_ALL}</p>}
+        </>}
+      </ConfirmDialog>
     </div>
   );
 }
 
-function PersonItem({ member, viewerId, showMachineCount, actions }: { member: MemberRow; viewerId: string | null; showMachineCount: boolean; actions: ActionMenuItem[] }) {
+function PersonItem({ member, viewerId, showMachineCount, placed, actions }: { member: MemberRow; viewerId: string | null; showMachineCount: boolean; placed: boolean; actions: ActionMenuItem[] }) {
   const nameOfPerson = usePersonName();
   const name = nameOfPerson(member);
   const role = ROLE_WORDS[member.effectiveRole ?? member.role];
@@ -216,7 +241,7 @@ function PersonItem({ member, viewerId, showMachineCount, actions }: { member: M
             {name}
             <span className="t-small font-normal text-muted">{` · ${role}${member.id === viewerId && name !== 'You' ? ' · you' : ''}`}</span>
           </span>
-          <span className="t-small text-muted">{personLine(member, showMachineCount)}</span>
+          <span className="t-small text-muted">{personLine(member, showMachineCount, placed)}</span>
         </div>
       </div>
       {actions.length === 1 && <div className="shrink-0"><Button onClick={actions[0]!.onSelect}>{actions[0]!.label}</Button></div>}

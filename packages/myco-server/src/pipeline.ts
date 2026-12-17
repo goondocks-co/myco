@@ -16,6 +16,7 @@ import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { ProjectNotRegistered } from './core/project-creation.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
+import { PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { receiveTelemetry } from './core/telemetry-receiver.js';
@@ -646,7 +647,7 @@ export function createServer(deps: ServerDeps) {
     if (mintsAuthority(route) && !auth.rotates) return refuse(auth, shapeOf(route), asksToRotate(route) ? NON_ROTATING : NON_ROTATING_AUTHORITY, 'non_rotating');
     if (auth.machineId === null) return refuse(auth, shapeOf(route), NO_MACHINE_IDENTITY, 'no_machine_identity');
 
-    if (credentialScoped(route)) return await asCredential(request, env, auth, auth.machineId, route, now);
+    if (credentialScoped(route)) return await asCredential(request, env, auth, auth.machineId, route, params, now);
 
     const principal: Principal = { kind: 'member', memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId };
     const header = request.headers.get(PROJECT_HEADER);
@@ -736,8 +737,8 @@ export function createServer(deps: ServerDeps) {
       credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
   }
 
-  /** A request answered on the presented credential alone — its refresh. It names no Project and creates none, whatever header it carries. */
-  async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, now: number): Promise<Response> {
+  /** A request answered on the presented credential alone. No header it carries names a Project; only the path of a route that declares one does. */
+  async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, params: Record<string, string>, now: number): Promise<Response> {
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
@@ -748,11 +749,12 @@ export function createServer(deps: ServerDeps) {
       const decoded = decodeBody(body.text);
       const fields = decoded.form === 'object' ? decoded.fields : {};
       const authorization = await authorizeHttp(env, route.authorization,
-        { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { body: fields }, now);
+        { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { params, body: fields }, now);
       if (authorization.kind === 'refused') {
         const { code, message } = authorization;
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
         if (code === 'no_project') return refuse(auth, shapeOf(route), message, code);
+        if (code === 'not_found' && route.authorization.resolver === 'member') return Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] });
         if (code === 'bootstrap') return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });
         return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');

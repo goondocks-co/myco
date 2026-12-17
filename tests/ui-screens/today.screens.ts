@@ -165,13 +165,14 @@ test.describe('Today', () => {
             const summary = page.locator('[data-needs-you]');
             await expect(summary).toBeInViewport();
             if (onFixture()) {
-              await expect(summary.getByRole('button', { name: /4 things need you/ })).toBeVisible();
-              await summary.getByRole('button', { name: /4 things need you/ }).click();
-              await expect(summary.locator('[data-needs-you-item]')).toHaveCount(4);
+              await expect(summary.getByRole('button', { name: /5 things need you/ })).toBeVisible();
+              await summary.getByRole('button', { name: /5 things need you/ }).click();
+              await expect(summary.locator('[data-needs-you-item]')).toHaveCount(5);
+              await expect(summary).toContainText('Myco placed 2 people in 2 projects');
               await expect(summary).toContainText('Connect Myco’s repository so Myco can map its code');
               await expectWaitingRepositories(summary, role);
               await expectAxeClean(page, ['[data-needs-you]']);
-              await summary.getByRole('button', { name: /4 things need you/ }).click();
+              await summary.getByRole('button', { name: /5 things need you/ }).click();
               await expect(summary.locator('[data-needs-you-item]')).toHaveCount(0);
             }
           }

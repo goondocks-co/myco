@@ -1,0 +1,42 @@
+import { useState } from 'react';
+import { Button, ErrorState, ReadState } from '../../../design';
+import { useMembers } from '../../../hooks/use-access';
+import { useProjects } from '../../../hooks/use-projects';
+import { isArchived } from '../../../lib/api';
+import { PROJECT_SETTINGS_ANCHORS } from '../../../routes/nav';
+import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
+import { useMemberNames } from '../members';
+import { AddToProjectDialog } from '../people/AddToProjectDialog';
+import { addedWords, useMemberships, usePlacement } from '../people/placement';
+
+/** The people in one project: how and when each was added, and adding another. Nothing is shown until every person has been placed. */
+export function People({ projectId }: { projectId: string }) {
+  const placement = usePlacement();
+  if (placement.isError) return <ErrorState error={placement.error} onRetry={() => void placement.refetch()} />;
+  return placement.data?.phase === 'complete' ? <InProject projectId={projectId} /> : null;
+}
+
+function InProject({ projectId }: { projectId: string }) {
+  const people = useMemberships({ projectId });
+  const members = useMembers();
+  const nameOf = useMemberNames();
+  const project = useProjects().data?.projects.find((held) => held.projectId === projectId);
+  const archived = project !== undefined && isArchived(project);
+  const [adding, setAdding] = useState(false);
+  return (
+    <AdminSection id={PROJECT_SETTINGS_ANCHORS.people} title="People" description="Who is in this project, and how each came to be in it.">
+      <RowCard label="People">
+        <ReadState data={members.isPending ? undefined : people.data} pending={people.isPending || members.isPending} error={people.error} onRetry={() => void people.refetch()} label="the people in this project">
+          {({ rows }) => rows.length === 0 ? <p className="px-s4 py-s4 t-small text-muted">Nobody is in this project yet.</p> : rows.map((row) => (
+            <ListRow key={row.memberId} data="project-person" name={nameOf(row.memberId) ?? 'A teammate'}
+              line={`${addedWords(row, nameOf, Date.now())}${row.memberRevokedAt === null ? '' : ' · removed from this server'}`} />
+          ))}
+        </ReadState>
+        <AddRow words={archived ? 'Unarchive this project to add people.' : 'An admin can add anyone who is on this server.'}>
+          <Button variant="primary" disabled={archived} onClick={() => setAdding(true)}>Add a person</Button>
+        </AddRow>
+      </RowCard>
+      <AddToProjectDialog target={adding ? { projectId } : null} onClose={() => setAdding(false)} />
+    </AdminSection>
+  );
+}

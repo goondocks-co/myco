@@ -7,7 +7,7 @@
  * shared vocabulary's types, and `tests/myco-server/admin-wire.test.ts` holds each to the
  * server's own under `typecheck:tests`.
  */
-import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
+import type { CredentialPurpose, membershipStart, membershipUpgradePhase, membershipUpgradeSource } from '@goondocks/myco-shared/vocabulary';
 
 /** `GET /api/members`: one member of the Deployment. */
 export interface MemberRow {
@@ -38,6 +38,51 @@ export interface MemberRow {
    * id (`isSystemMember`).
    */
   system?: boolean;
+  /** How many projects this person is in; null to a reader who is not an admin. */
+  projects?: number | null;
+}
+
+/** One person in one project: how they came to be in it, when and by whom. */
+export interface MembershipRow {
+  memberId: string;
+  memberRevokedAt: number | null;
+  projectId: string;
+  projectName: string | null;
+  projectArchivedAt: number | null;
+  via: typeof membershipStart.values[number];
+  addedBy: string;
+  addedAt: number;
+}
+
+/** `GET /api/memberships` and `GET /api/projects/{p}/members`. */
+export interface MembershipsAnswer {
+  rows: readonly MembershipRow[];
+  cursor: string | null;
+}
+
+export type PlacementSource = typeof membershipUpgradeSource.values[number];
+
+/** `GET /api/placement`: what placing people in projects did, and who has since said it is reviewed. */
+export interface PlacementAnswer {
+  phase: typeof membershipUpgradePhase.values[number];
+  /** Which placement this is; dismissing names it. */
+  generation: number;
+  completedAt: number | null;
+  people: number;
+  projects: number;
+  unresolved: number;
+  unresolvedBySource: Partial<Record<PlacementSource, number>>;
+  endedSignIns: number;
+  endedCodes: number;
+  dismissedAt: number | null;
+  dismissedBy: string | null;
+}
+
+/** One row of `GET /api/placement/unresolved`: a record whose person could not be told, by its own key. */
+export interface UnresolvedRow {
+  key: string[];
+  projectId: string | null;
+  projectName: string | null;
 }
 
 export interface MembersAnswer {

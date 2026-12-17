@@ -4,6 +4,7 @@ import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, 
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
 import { ConnectDialog, connectedWords, losingWork, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget } from './Repositories';
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
+import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedRootItem } from './wire';
@@ -41,8 +42,18 @@ export function NeedsYouItem({ tone, words }: { tone: AttentionItem['tone']; wor
 /** The way to say no to an item: a link to the setting that raises it, or a capability turned off for its project here. */
 function DeclineControl({ decline }: { decline: Decline }) {
   if ('to' in decline) return <ActionLink to={decline.to}>{decline.label} →</ActionLink>;
+  if ('dismiss' in decline) return <Dismiss generation={decline.dismiss} />;
   if ('turnOff' in decline) return <TurnOff label={decline.label} {...decline.turnOff} />;
   return <TurnOffTask {...decline.turnOffTask} />;
+}
+
+/** Says one placement of people in projects is reviewed; its item leaves once the list is read again. */
+function Dismiss({ generation }: { generation: number }) {
+  const { dismissPlacement } = useAccessActions();
+  return <>
+    <Button size="sm" variant="ghost" pending={dismissPlacement.isPending} onClick={() => dismissPlacement.mutate(generation)}>Dismiss</Button>
+    {dismissPlacement.error !== null && <p role="alert" className="t-small text-bad">{refusalText(dismissPlacement.error)}</p>}
+  </>;
 }
 
 /** Turns off, for one project, the capability that gates a failing task, named for that capability; nothing for a task none gates. */

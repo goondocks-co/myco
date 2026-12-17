@@ -15,7 +15,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -230,10 +230,11 @@ export interface NeedsYouWords {
 
 /**
  * Saying no to an item: a link to the setting that raises it; turning a named capability off for one project, here; or
- * turning off, for one project, whichever capability gates a failing task, named for that capability once it is read.
+ * turning off, for one project, whichever capability gates a failing task, named for that capability once it is read; or
+ * dismissing one placement of people in projects, by its generation.
  */
 export type Decline = { label: string; to: string } | { label: string; turnOff: { projectId: string; capability: string; done: string } }
-  | { turnOffTask: { projectId: string; task: string; projectName: string } };
+  | { turnOffTask: { projectId: string; task: string; projectName: string } } | { dismiss: number };
 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
@@ -344,6 +345,8 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: null,
       };
     }
+    case 'people_placed':
+      return { title: placedWords(item), detail: placementDetail(item), action: { label: 'Review', to: PLACEMENT_PATH }, decline: { dismiss: item.generation } };
     case 'unreadable_secrets':
       return {
         title: item.paused,
@@ -442,6 +445,22 @@ export function repositoryWords(item: UncapturedRootItem, now: number, viewerId:
   };
 }
 
+type Placed = Pick<Extract<AttentionItem, { kind: 'people_placed' }>, 'people' | 'projects' | 'unresolved' | 'endedSignIns' | 'endedCodes'>;
+
+/** What placing people in projects came to, in one line. */
+export const placedWords = ({ people, projects }: Placed): string =>
+  people === 0 ? 'Myco placed nobody in a project' : `Myco placed ${count(people, 'person', 'people')} in ${count(projects, 'project')}`;
+
+/** How it placed them, what it left and what it ended, naming only what there was. */
+export function placementDetail({ people, unresolved, endedSignIns, endedCodes }: Placed): string {
+  const ended = [...(endedSignIns > 0 ? [count(endedSignIns, 'earlier sign-in')] : []), ...(endedCodes > 0 ? [count(endedCodes, 'unused code')] : [])];
+  return [
+    people === 0 ? 'It found no recorded work to place anyone by.' : 'It used the work each person had already recorded.',
+    ...(unresolved === 0 ? [] : [`${count(unresolved, 'record')} couldn’t be matched to a person.`]),
+    ...(ended.length === 0 ? [] : [`${endedSignIns > 0 ? 'Every machine needs a new sign-in: ' : ''}${listed(ended)} ${endedSignIns + endedCodes === 1 ? 'was' : 'were'} ended.`]),
+  ].join(' ');
+}
+
 /** What each attention check reads, for the line naming the checks that could not be read. */
 export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   repository_missing: 'project repositories',
@@ -458,6 +477,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   access_key_expiring: 'access keys',
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
+  people_placed: 'who is in which project',
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',

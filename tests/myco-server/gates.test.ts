@@ -278,7 +278,7 @@ describe('gates', () => {
     const { env: e, db } = sqliteEnv({ workerLogin: true });
     const t1 = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, null, 'mem_machine_1', Date.now());
-    const concrete = (path: string) => path.replace(/\{(sha256|key)\}/g, 'a'.repeat(64)).replace(/\{tier\}/g, '1').replace(/\{[^}]+\}/g, 'a');
+    const concrete = (path: string) => path.replace(/\{(sha256|key)\}/g, 'a'.repeat(64)).replace(/\{tier\}/g, '1').replace('{memberId}', 'mem_a').replace(/\{[^}]+\}/g, 'a');
     const asMember = (path: string) => worker.fetch(withSource(path, { method: 'PATCH', headers: { authorization: `Bearer ${t1.token}`, ...PROTOCOL } }), e);
     const asGrant = (path: string) => worker.fetch(withSource(path, { method: 'PATCH', headers: { authorization: `Bearer ${grant.key}` } }), e);
     const outcomes: Record<string, unknown>[] = [];

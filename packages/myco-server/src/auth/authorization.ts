@@ -276,6 +276,8 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
   if (!allowed && subject.role === 'member' && action === 'admin' && resource.kind === 'spore') return deny('spore_import');
   if (!allowed && subject.role === 'member' && (action === 'admin' || action === 'admin.read' || action === 'erase' || (action === 'owner' && !subject.tokenId)))
     return deny(declaration.resource === 'run' && declaration.source.kind === 'body' ? 'fresh_needs_admin' : 'not_admin');
+  // Whoever may place nobody learns neither the Project nor the person from the refusal.
+  if (!allowed && action === 'place' && !permittedAction(subject, declaration, { ...resource, exists: true }, action)) return deny('not_admin');
   if (!allowed && (action === 'bootstrap' || action === 'claimant.edit' || action === 'claimant.read' ||
     (action === 'owner' && body.role === 'admin' && subject.role !== 'owner'))) return refusedAction(declaration, action, resource);
   if (!workAllowed(held, tool)) return deny('unserved');
@@ -297,7 +299,7 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
 }
 
 /** The member a request names, as the decision read them. */
-export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: boolean }>;
+export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: boolean; membershipRevision: number }>;
 
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
@@ -600,7 +602,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   const telemetryKey = principal.kind === 'telemetry' ? principal.keyId : declaration.source.kind === 'path' && declaration.source.parameter === 'keyId' ? selectors.params.keyId : undefined;
   admissions.set(decision, { declaration, bind, account, placement, telemetryKey, runnerExpiresAt: snapshot.worker?.expiresAt, settle: db && uploadSettlement(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
-    target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
+    target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null, membershipRevision: Number(target.membership_revision) }) });
   return decision;
 }
 

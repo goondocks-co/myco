@@ -130,6 +130,8 @@ describe('a machine reporting a repository', () => {
     const r = await rig();
     for (let i = 0; i < 2; i += 1) expect(await r.machine(r.member, '/members/uncaptured', { rootKey: KEY_A, label: 'gadget', reason: 'outside_folders' })).toMatchObject({ persisted: true });
     expect(await r.machine(r.member, '/members/uncaptured', { rootKey: KEY_A, label: 'gadget', reason: 'refused' })).toMatchObject({ persisted: false, code: 'invalid_field' });
+    r.fixture.sqlite.run("DELETE FROM machine_claims WHERE machine_id='machine_2'");
+    expect(await r.machine(r.member, '/members/uncaptured', { rootKey: KEY_A, label: 'gadget', reason: 'outside_folders' })).toMatchObject({ persisted: false, code: 'not_admin' });
     expect(r.fixture.sqlite.query(`SELECT reason, misses FROM uncaptured_roots`).all()).toEqual([{ reason: 'outside_folders', misses: 2 }]);
   });
 });

@@ -3,6 +3,7 @@ export const PLANS_SUFFIX = '/knowledge/plans';
 export const CODE_MAP_SUFFIX = '/knowledge/map';
 export const SPORE_SUFFIX = '/spores';
 export const PLAN_SUFFIX = '/plans';
+export const SESSIONS_SUFFIX = '/sessions';
 export const WORK_SUFFIX = '/work';
 export const TASKS_SUFFIX = '/work/tasks';
 export const RUN_SUFFIX = '/work/runs';
@@ -17,6 +18,8 @@ export const MY_MACHINES_PATH = '/me/machines';
 /** One machine's page, by the machine id its sign-ins claim; a runner that reported no machine id has its page by runner id. */
 export const MACHINES_PATH = `${SETTINGS_PATH}/people/machines`;
 export const RUNNER_MACHINES_PATH = `${SETTINGS_PATH}/people/runners`;
+/** Who is in which project: what Myco placed, and the records it could not match. */
+export const PLACEMENT_PATH = `${SETTINGS_PATH}/people/projects`;
 /** "Is Myco helping?": the measures of what Myco serves and how it is used, across the server. */
 export const MEASURES_PATH = '/measures';
 export const SETTINGS_SECTIONS = [
@@ -43,6 +46,7 @@ export const adminRoutesPaths = {
   runner: `${RUNNERS_PATH}/:runnerId`,
   machine: `${MACHINES_PATH}/:machineId`,
   runnerMachine: `${RUNNER_MACHINES_PATH}/:runnerId`,
+  placement: PLACEMENT_PATH,
   projectSettings: `/p/:projectId${PROJECT_SETTINGS_SUFFIX}`,
   health: HEALTH_PATH,
 } as const;

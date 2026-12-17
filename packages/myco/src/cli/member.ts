@@ -1886,6 +1886,12 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      demote one member using the role revision from that preview.`,
     run: async (rest, deps) => { if (!await (await import('./member-role.js')).runRole(rest, deps)) process.exitCode = 2; },
   },
+  'add': {
+    help: `  add [--credential registry|env] [--server <url>] [--member <member-id> --project <project-id>]
+                     List the people on this Deployment and its projects. An administrator adds one
+                     person to one project by naming both; adding them again changes nothing.`,
+    run: async (rest, deps) => { if (!await (await import('./member-add.js')).runAdd(rest, deps)) process.exitCode = 2; },
+  },
   'provision': {
     help: `  provision [<agent>] [--root <dir>] [--server <url>] [--refresh]
   provision <agent> --settings-folder <folder>

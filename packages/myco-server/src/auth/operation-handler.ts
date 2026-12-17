@@ -865,6 +865,12 @@ const administrationPolicies = {
   everyMember: dashboardPolicies.ownership,
   revokeMember: dashboardPolicies.memberRemoval,
   linkMember: dashboardPolicies.people,
+  addProjectMember: dashboardPolicies.placeMember,
+  memberships: dashboardPolicies.placement,
+  projectMembers: dashboardPolicies.projects,
+  placement: dashboardPolicies.placement,
+  unresolvedPlacements: dashboardPolicies.placement,
+  dismissPlacement: dashboardPolicies.placement,
   invitations: dashboardPolicies.invitations,
   invite: dashboardPolicies.invite,
   revokeInvitation: dashboardPolicies.invitations,
@@ -908,8 +914,10 @@ const administrationOver = (transport: 'session' | 'credential') => <const N ext
     const input = decode({ searchParams, form, id: params.id ?? '', target: target?.id, fields: invites ? fields : body,
       unreadableRecipient: invites && named !== undefined && target === null });
     if (input instanceof Response) return input;
+    // A credential bound to one Project reads people as a member does, whoever holds it.
+    const role = dashboardAdmin(decision) && !decision.subject.boundProjectId ? 'admin' : 'member';
     return answered(() => run({
-      env: { ...env, db }, memberId, role: dashboardAdmin(decision) ? 'admin' : 'member', now, recipient: target, projectId,
+      env: { ...env, db }, memberId, role, now, recipient: target, projectId,
       target() {
         if (target === null) throw new Error('This operation admits no one member');
         return target;
