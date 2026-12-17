@@ -1,4 +1,5 @@
 import { jsonBody } from '../helpers/json-body.js';
+import { askedBy } from './helpers/owner.js';
 import type { AttemptCheckpoint } from '@myco-server-worker/core/recovery-producer.js';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 /**
@@ -1055,7 +1056,7 @@ it('stops scheduled hosted attempts with backups off, releases their hold and re
       for (let wake = 0; wake < 3; wake++) {
         expect(await producer.continue()).toMatchObject({ stage: 'idle', nextInMs: null, sourcePaused: false });
       }
-      const status = await jsonBody<{ schedule: { unreadable?: string } }>(await handleRecoveryExportStatus(env, { now: Date.now() } as never));
+      const status = await jsonBody<{ schedule: { unreadable?: string } }>(await askedBy(handleRecoveryExportStatus, env, { now: Date.now() }));
       expect(status).toMatchObject({ stage: 'failed', export: { running: false }, schedule: { configured: false } });
       expect(status.schedule.unreadable).toBeUndefined();
       expect(fixture.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='backup.auto_interval_hours'").get()).toBeNull();
@@ -1087,7 +1088,7 @@ it('keeps a member-started backup advancing through a clock tick while automatic
   const fixture = authorityStores.get(producer)!;
   const env = envOverProducer(producer);
   try {
-    const response = await handleStartRecoveryExport(env, { member: { id: 'mem_machine_1' }, now: Date.now() } as never);
+    const response = await askedBy(handleStartRecoveryExport, env, { now: Date.now() });
     expect(response.status).toBe(200);
     const before = await producer.status();
     expect(before.stage).toBe('export');

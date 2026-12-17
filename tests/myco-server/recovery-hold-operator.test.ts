@@ -19,6 +19,7 @@ import {
 import { count, sqliteEnv } from './helpers/fixtures.js';
 import { failingStatement } from './helpers/store-faults.js';
 import { handleStartRecoveryExport } from '@myco-server-worker/api/recovery.js';
+import { askedBy } from './helpers/owner.js';
 import { registerBlob } from './helpers/d1.js';
 
 /** The statement every release before step 43 ran: it names no holder and sets no discriminator. */
@@ -149,7 +150,7 @@ describe('the operator hold a full backup takes', () => {
     let admissions = 0;
     const refusing: RecoveryProducerPort = { ...producer([]), admit: async () => { admissions += 1; throw new Error('this test admits nothing'); } };
     const unread = failingStatement(e.db, 'recovery.deferringOperatorHold');
-    const started = await handleStartRecoveryExport({ ...e.serverEnv, db: unread.store, recovery: refusing } as never, { member: { id: 'mem_machine_1' }, now: 11 } as never);
+    const started = await askedBy(handleStartRecoveryExport, { ...e.serverEnv, db: unread.store, recovery: refusing }, { now: 11 });
     expect({ status: started.status, error: (await started.json() as { error: string }).error }).toEqual({ status: 503, error: 'recovery_hold_unverified' });
     expect([unread.failures(), admissions, row(e, 'op-1')?.released_at]).toEqual([1, 0, null]);
     // A day on, an operator hold never released no longer holds back this Deployment's own exports.

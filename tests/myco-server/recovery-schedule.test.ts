@@ -1,4 +1,5 @@
 import { jsonBody } from '../helpers/json-body.js';
+import { askedBy } from './helpers/owner.js';
 /**
  * What "Back up every" actually drives, and what an owner is told about it.
  *
@@ -13,6 +14,7 @@ import { expect, it } from 'bun:test';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { jobRunsAt, SERVER_JOBS, SCHEDULE_JOB } from '@myco-server-worker/core/jobs.js';
 import { recoveryAttemptDue } from '@myco-server-worker/core/recovery-schedule.js';
+import { recoveryAdministration } from '@myco-server-worker/core/recovery-administration.js';
 import { handleRecoveryExportStatus } from '@myco-server-worker/api/recovery.js';
 import {
   availabilityOf,
@@ -323,11 +325,9 @@ it('answers the producer status even when the settings read fails under it', asy
       ...(d.env as unknown as Record<string, unknown>),
       db: { prepare: () => { throw new Error('D1_ERROR: Network connection lost. [code: 7500]'); } },
     } as never;
-    const answered = await handleRecoveryExportStatus(paused, { member: { id: 'owner-1' }, now: d.now } as never);
-    expect(answered.status).toBe(200);
-    const body = await answered.json() as { attempt: number; stage: string; schedule: { unreadable?: string } };
+    const body = await recoveryAdministration.recovery({ env: paused, memberId: 'owner-1', now: d.now }) as { status: { attempt: number; stage: string }; schedule: { unreadable?: string } };
     // The authoritative answer survives; the schedule says it could not be read.
-    expect([body.attempt, body.stage]).toEqual([7, 'export']);
+    expect([body.status.attempt, body.status.stage]).toEqual([7, 'export']);
     expect(body.schedule.unreadable).toContain('could not be read');
   } finally { d.close(); }
 });
@@ -433,7 +433,7 @@ it('does not report a paused database when backup settings fail with an idle or 
         if (query.includes('FROM deployment_settings')) throw new Error('D1_ERROR: no such column: private-fixture');
         return d.env.db.prepare(query);
       } };
-      const response = await handleRecoveryExportStatus({ ...d.env, db }, { now: d.now } as never);
+      const response = await askedBy(handleRecoveryExportStatus, { ...d.env, db }, { now: d.now });
       const body = await jsonBody<{ stage: string; schedule: { unreadable: string } }>(response);
       expect(body.stage).toBe(stage);
       expect(body.schedule).toMatchObject({ unreadable: 'Automatic backup settings could not be read.',

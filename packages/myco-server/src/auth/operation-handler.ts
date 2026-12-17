@@ -1,6 +1,8 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
+import { backupAdministration } from '../core/backup-administration.js';
+import { recoveryAdministration } from '../core/recovery-administration.js';
 import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
@@ -721,21 +723,22 @@ export function deploymentOperation<const N extends DeploymentOperation>(
   }, answerSchema);
 }
 
-type ServerAdministration = typeof serverAdministration;
-type ServerAdministrationName = keyof ServerAdministration;
-const serverAdministrations: { readonly [N in ServerAdministrationName]: (actor: ServerAdministrator, input: AskOf<ServerAdministration, N>) => Promise<ResultOf<ServerAdministration, N>> } = serverAdministration;
-
 interface ServerQuery extends Pick<SessionInput, 'params' | 'searchParams' | 'form' | 'ifMatch'> { fields: Readonly<Record<string, unknown>> }
 
-/** An administrator's operation on the server itself. The decision is verified as theirs before anything no Project bounds is reached. */
-export function administerServer<const N extends ServerAdministrationName>(name: N, decode: (query: ServerQuery) => AskOf<ServerAdministration, N> | Response,
-  present: (result: ResultOf<ServerAdministration, N>) => Response = ok, answerSchema?: ObjectSchema) {
-  return new RegisteredOperation(issuer, dashboardPolicies.settings, 'member', async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
-    const memberId = unrestrictedAdmission(decision);
-    const input = decode({ params, searchParams: unselected(searchParams), form, fields: body, ifMatch });
-    return input instanceof Response ? input : present(await serverAdministrations[name]({ env: { ...env, db }, memberId, now }, input));
-  }, answerSchema);
-}
+/** An administrator's operations on the server itself. The decision is verified as theirs before anything no Project bounds is reached. */
+const administers = <D extends MemberDeclaration, O extends Operations>(declaration: D, operations: { readonly [N in keyof O]: (actor: ServerAdministrator, input: AskOf<O, N>) => Promise<ResultOf<O, N>> }) =>
+  <const N extends keyof O>(name: N, decode: (query: ServerQuery) => AskOf<O, N> | Response, present: (result: ResultOf<O, N>) => Response = ok, answerSchema?: ObjectSchema) =>
+    new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
+      const memberId = unrestrictedAdmission(decision);
+      const input = decode({ params, searchParams: unselected(searchParams), form, fields: body, ifMatch });
+      return input instanceof Response ? input : present(await operations[name]({ env: { ...env, db }, memberId, now }, input));
+    }, answerSchema);
+
+export const administerServer = administers<typeof dashboardPolicies.settings, typeof serverAdministration>(dashboardPolicies.settings, serverAdministration);
+
+/** The same for its backups, its restores and its recovery producer. A restore keeps its own checks of whoever asked for it. */
+const backupOperations = { ...backupAdministration, ...recoveryAdministration };
+export const administerBackups = administers<typeof dashboardPolicies.backups, typeof backupOperations>(dashboardPolicies.backups, backupOperations);
 
 type TelemetryKeys = typeof telemetryKeyOperations;
 type TelemetryKeyName = keyof TelemetryKeys;
