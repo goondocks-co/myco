@@ -48,7 +48,7 @@ describe('the backup routes', () => {
     }
   });
 
-  it('creates, lists verified, previews, pins, and restores through the envelopes', async () => {
+  it('creates, lists verified, previews, pins, and restores through the envelopes, and refuses an unknown id and a malformed pin', async () => {
     const { env, db } = setup();
     await bootstrapOwnership(db, 'mem_machine_1', 'mem_machine_1', '0', Date.now());
     const created = await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env);
@@ -69,21 +69,13 @@ describe('the backup routes', () => {
 
     const pinned = await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/pin`, { pinned: true }), env);
     expect({ status: pinned.status, body: await pinned.json() }).toEqual({ status: 200, body: { pinned: true } });
+    expect((await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/pin`, { pinned: 'yes' }), env)).status).toBe(400);
+    expect((await worker.fetch(await asOwnerPost(db, '/api/backups/bk_ghost/restore-preview', {}), env)).status).toBe(404);
 
     const restored = await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/restore`, {}), env);
     const restoredBody = await restored.json() as { applied: boolean; tables: Record<string, { inserted: number }> };
     expect({ status: restored.status, applied: restoredBody.applied }).toEqual({ status: 200, applied: true });
     expect(Object.values(restoredBody.tables).every((t) => t.inserted === 0)).toBe(true);
-  });
-
-  it('answers 404 for an unknown id and refuses a malformed pin body', async () => {
-    const { env, db } = setup();
-    const missing = await worker.fetch(await asOwnerPost(db, '/api/backups/bk_ghost/restore-preview', {}), env);
-    expect(missing.status).toBe(404);
-    const created = await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env);
-    const id = ((await created.json()) as { backup: { id: string } }).backup.id;
-    const bad = await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/pin`, { pinned: 'yes' }), env);
-    expect(bad.status).toBe(400);
   });
 
   it('serves the artifact for download, and restores an uploaded artifact through the same gates', async () => {
@@ -105,8 +97,9 @@ describe('the backup routes', () => {
     const adopted = await worker.fetch(await asOwnerPost(other.db, '/api/backups/restore-upload', { artifact: text, allowForeignLineage: true }), other.env);
     expect({ status: adopted.status, applied: ((await adopted.json()) as { applied: boolean }).applied }).toEqual({ status: 200, applied: true });
 
-    const garbage = await worker.fetch(await asOwnerPost(other.db, '/api/backups/restore-upload', { artifact: 'not a backup' }), other.env);
-    expect(garbage.status).toBe(400);
+    // Past the default owner body bound, an upload is refused only by what it is.
+    const garbage = await worker.fetch(await asOwnerPost(other.db, '/api/backups/restore-upload', { artifact: 'x'.repeat(400 * 1024) }), other.env);
+    expect({ status: garbage.status, body: await garbage.json() }).toMatchObject({ status: 400, body: { reason: 'the file is not an export this server can read' } });
   });
 
   it('answers 409 artifact_integrity on preview, restore and download for a stored artifact changed after creation, and serves its exact bytes once intact', async () => {
@@ -134,12 +127,5 @@ describe('the backup routes', () => {
     const artifact = await worker.fetch(await asOwner(db, `/api/backups/${backup.id}/artifact`), env);
     const bytes = new Uint8Array(await artifact.arrayBuffer());
     expect({ status: artifact.status, sha256: createHash('sha256').update(bytes).digest('hex') }).toEqual({ status: 200, sha256: backup.sha256 });
-  });
-
-  it('admits an upload past the default owner body bound, refusing it only by what it is', async () => {
-    const { env, db } = setup();
-    const oversized = 'x'.repeat(400 * 1024);
-    const res = await worker.fetch(await asOwnerPost(db, '/api/backups/restore-upload', { artifact: oversized }), env);
-    expect({ status: res.status, reason: ((await res.json()) as { reason: string }).reason }).toEqual({ status: 400, reason: 'the file is not an export this server can read' });
   });
 });

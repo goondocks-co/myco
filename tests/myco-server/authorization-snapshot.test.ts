@@ -9,6 +9,7 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { handleRevokeCredential } from '@myco-server-worker/api/access.js';
+import { handleSetStorageCleanup } from '@myco-server-worker/api/storage-cleanup.js';
 import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-refusal.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -17,7 +18,7 @@ import type { PreparedStatement, RelationalStore } from '@myco-server-worker/cor
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { asCaller } from './helpers/capture.js';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
+import { askedBy, asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
@@ -98,7 +99,7 @@ describe('the request authorization snapshot', () => {
   });
 
   it('hands the whole server only to a signed-in administrator asking about the server', async () => {
-    const { db } = await people();
+    const { db, serverEnv } = await people();
     const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
     const server = httpPolicy({ kind: 'server' }, 'settings', 'read', 'deployment'), project = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
     const admit = async (declaration: AuthorizationDeclaration, memberId: string, credential?: string) => {
@@ -109,6 +110,10 @@ describe('the request authorization snapshot', () => {
     expect((await admit(server, 'mem_ada'))()).toBe('mem_ada');
     for (const refused of [await admit(server, 'mem_lin'), await admit(project, 'mem_ada'), await admit(server, 'mem_ada', tokenId)])
       expect(refused).toThrow('Expected an administrator admission over the whole server');
+    const pause = (credential?: string) => askedBy(handleSetStorageCleanup, serverEnv, { now: NOW, memberId: 'mem_ada', tokenId: credential, body: { paused: true } });
+    await expect(pause(tokenId)).rejects.toThrow('Expected an administrator admission over the whole server');
+    expect(await db.prepare('SELECT paused FROM storage_cleanup_state').first()).toEqual({ paused: 0 });
+    expect((await pause()).status).toBe(200);
   });
 
   it('refuses an old dashboard write after demotion and promotion, allowing a fresh request', async () => {
