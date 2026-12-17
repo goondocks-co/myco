@@ -18,7 +18,7 @@ import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
 import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
-import { publicOperation, telemetryIngest, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type RunnerOperation, type SessionOperation, type SignInOperation, type TelemetryOperation } from './auth/operation-handler.js';
+import { publicOperation, telemetryIngest, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type RunControlOperation, type RunnerOperation, type SessionOperation, type SignInOperation, type TelemetryOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
@@ -32,7 +32,7 @@ import { handleMachineSettings, handleSetMachineSetting } from './api/machine-se
 import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachine, handleStopMachine } from './api/machines.js';
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
 import type { ServerEnv } from './core/adapters.js';
-import type { Admitted, OwnerContext, RouteContext } from './context.js';
+import type { Admitted, OwnerContext } from './context.js';
 import { handleLink, handleLogout, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
 import { handleCallback, handleLogin } from './auth/owner/routes.js';
@@ -68,9 +68,8 @@ import {
   handleProjectReleaseStates, handleProjectSpore, handleProjectSpores,
 } from './api/intelligence.js';
 import {
-  handleAgents, handleClaimRun, handleRegisterAgent, handleWriteReport, handleUpdateRun,
+  handleAgents, handleClaimRun, handleEmbeddingStep, handleRegisterAgent, handleWriteReport, handleUpdateRun,
 } from './api/runs.js';
-import { handleEmbeddingStep } from './api/embedding-task.js';
 import {
   handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation,
   handleRevokeCredential, handleRevokeInvitation, handleRevokeMember,
@@ -95,8 +94,6 @@ import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
 import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
 
-/** Handlers of the retained runtime channel receive the bindings and the consumed request as context; the request stream is spent by the pipeline, which resolves the dispatch they act for. */
-export type MemberHandler = (env: ServerEnv, ctx: RouteContext) => Promise<Response>;
 /** Owner handlers run only after a valid session of a linked member the route's authority admits; they receive the bindings and the resolved session. */
 type OwnerHandler = (env: ServerEnv, ctx: Admitted<OwnerContext>) => Promise<Response>;
 
@@ -106,7 +103,7 @@ export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
 /** `capture: false` marks a member route that is not a member's capture: it is answered on an archived Project, where a capture route is refused. Absent, the route is capture. No route, capture or not, is refused for the bytes a credential has stored. `scope: 'credential'` marks a route answered on the presented credential alone: no Project is read from the request or resolved, whatever header it carries. Only such a route may declare `admitsLapsed: true`, the credential routes where a credential past its own expiry still authenticates — refresh decides against the lineage ceiling, and self-revocation ends its authority; every other route refuses an expired credential. `mintsAuthority: true` marks a member route whose answer is an authority that can outlive the presented credential — a successor token, a key that links a GitHub account and so opens the dashboard's session routes, where invitations, runtimes and grants are minted; a credential its issuer minted not to rotate is refused on every such route. */
 export type Route = { authorization: AuthorizationDeclaration & { transport: 'http' } } & (
   | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicOperation }
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority?: never; handler: MemberHandler; legacyRunRoute: true }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority?: never; handler: RunControlOperation; legacyRunRoute: true }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: SessionOperation; handler?: never; legacyRunRoute?: never }
@@ -192,10 +189,10 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleLegacyHistory.declaration, method: 'POST', path: LEGACY_HISTORY_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleLegacyHistory },
   // The retained runtime channel binds every operation to its dispatch credential,
   // Project, lifecycle and task capability at the pipeline. It is not member capture.
-  { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/claim', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleClaimRun },
-  { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/update', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleUpdateRun },
-  { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/report', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleWriteReport },
-  { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/embedding-step', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleEmbeddingStep },
+  { authorization: handleClaimRun.declaration, method: 'POST', path: '/runs/claim', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleClaimRun },
+  { authorization: handleUpdateRun.declaration, method: 'POST', path: '/runs/update', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleUpdateRun },
+  { authorization: handleWriteReport.declaration, method: 'POST', path: '/runs/report', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleWriteReport },
+  { authorization: handleEmbeddingStep.declaration, method: 'POST', path: '/runs/embedding-step', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleEmbeddingStep },
   { authorization: handleSaveSpore.declaration, method: 'POST', path: '/spores/save', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleSaveSpore },
   { authorization: handleListSpores.declaration, method: 'POST', path: '/spores/list', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleListSpores },
   { authorization: handleGetSpore.declaration, method: 'POST', path: '/spores/get', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleGetSpore },

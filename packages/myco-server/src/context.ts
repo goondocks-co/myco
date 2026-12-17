@@ -1,4 +1,3 @@
-import type { RuntimeClaims } from './auth/tokens.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
 import type { Action, AuthorizationDeclaration, AuthorizationSubject, SubjectKind } from './auth/authorization.js';
@@ -19,28 +18,6 @@ export interface OwnerContext {
 }
 
 export type Admitted<T> = T & { subject: Readonly<AuthorizationSubject> };
-
-/** Context for a json route: the pipeline has read the body. `machineId` is the token's; the pipeline refuses a token without one before any handler runs. The token's lifetime and lineage travel with it for the refresh route. */
-export interface RouteContext {
-  projectId: string;
-  /** The member the presented credential belongs to. */
-  memberId: string;
-  machineId: string;
-  tokenId: string;
-  expiresAt: number;
-  lineageRoot: string;
-  lineageStartedAt: number;
-  /** The runtime binding the presented credential carries. A refresh hands it to the successor unchanged; nothing admits or refuses on it. */
-  runtime: RuntimeClaims;
-  body: string;
-  now: number;
-  /** The server clock at a runtime mutation. */
-  clock?: () => number;
-  /** The immutable attempt deadline resolved from a run credential. */
-  runDeadline?: number;
-  /** The request's own origin: where a runtime this request dispatches calls back to, so one Deployment never sends its runtime to another. */
-  origin: string;
-}
 
 /** Decoders opt in to individual non-target values. */
 export interface OperationFields {

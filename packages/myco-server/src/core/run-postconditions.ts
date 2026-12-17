@@ -1,4 +1,4 @@
-import { runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
+import { runStatus, terminalRun, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { curationAnswerPresent } from '../db/spores/curation-answer.js';
 import { curationOutcomeCounts } from '../db/spores/curation-run.js';
 import { runCardsFinished } from './turn-cards.js';
@@ -291,6 +291,17 @@ export async function recordReport(db: RelationalStore, scope: ProjectKey, repor
     summary = `${summary.slice(0,MAX_REPORT_SUMMARY_CHARS-line.length-1)}\n${line}`;
   }
   return (await insertReport(db, scope, { ...report, summary, details, audit }, caller)) ? { recorded: true, auditError, auditRepairs } : { recorded: false, reason: 'unheld' };
+}
+
+/**
+ * What a status write answers on a run that has already ended, or nothing when the run is still open.
+ *
+ * A repeat of the ending the row carries is the same close arriving twice, and it is answered as applied: the row says
+ * what the caller asked it to say. A DIFFERENT ending is the race, and it is refused by name: the row's own stands.
+ */
+export function endedAnswer(status: string | undefined, posted: unknown): { changed: 0; applied: boolean; reason?: 'terminal' } | null {
+  if (!terminalRun(status)) return null;
+  return status === posted ? { changed: 0, applied: true } : { changed: 0, applied: false, reason: 'terminal' };
 }
 
 /** Resolve a runtime ending against the task's persisted evidence. */

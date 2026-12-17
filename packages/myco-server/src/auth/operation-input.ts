@@ -6,6 +6,7 @@ import type { ProjectSelection } from '../db/auth/visibility.js';
 import { HARNESS_MEMBER_ID, MEMBER_ID } from '../constants.js';
 import { admissionForTask, isCurationPreview } from '../core/task-catalogue.js';
 import { isWriteOp, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
+import type { RunControlName } from '../core/run-controls.js';
 import { MAX_NAMED_PROJECTS } from '../read/scope.js';
 import { startableByHand } from '../read/task-descriptions.js';
 
@@ -29,7 +30,6 @@ export interface AdmittedInput {
   params?: Record<string, string>;
   query?: URLSearchParams;
   projectId?: string;
-  path?: string;
   tool?: { name: AnyTool; op: string };
   capture?: boolean;
   rawKind?: 'blob' | 'event' | 'transcript';
@@ -46,7 +46,7 @@ export interface Selectors {
   selection?: ProjectSelection;
   /** The repository a request places, on the machine the decision resolves. */
   root?: { machine: string; root: string };
-  control?: string;
+  control?: RunControlName;
   /** The run a worker route names, and the attempt beside it as sent. */
   run?: { projectId: string; runId: string; attemptId?: string };
   tool?: AdmittedInput['tool'];
@@ -155,7 +155,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       }
       return selectors;
     }
-    case 'heldRun': return tool ? tenancy() : { ...selectors, projectId, control: input.path };
+    case 'heldRun': return tool ? tenancy() : { ...selectors, projectId, control: source.control };
     case 'lease': return { ...selectors, run: namedWorkerRun(body) };
     case 'none': return principal.kind === 'run' ? { ...selectors, projectId } : selectors;
     case 'runnerClaim':

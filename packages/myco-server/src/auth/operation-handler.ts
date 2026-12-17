@@ -14,7 +14,7 @@ import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
-import { credentialListScope, dashboardPolicies, entryPolicies, leasePolicies, runnerPolicies } from './http-authorization.js';
+import { controlPolicies, credentialListScope, dashboardPolicies, entryPolicies, leasePolicies, runnerPolicies } from './http-authorization.js';
 import { runnerAdministrationOperations, type RunnerAdministrator } from './runner-administration.js';
 import { accountOperations, type SignedInAccount } from './account.js';
 import { enrollmentOperations, type EnrollingMachine } from './device.js';
@@ -32,6 +32,8 @@ import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
 import { leaseOperations, openLeasedRepository, type LeaseCaller } from '../core/lease-operations.js';
+import { creditControl, runControls, type ControlAnswer, type ControlledRun, type RunControlName } from '../core/run-controls.js';
+import { RunWriteExpired } from '../core/run-write-store.js';
 import { claimWork, runnerOperations, type RunnerCaller, type WorkOffer } from '../core/runner-operations.js';
 import { telemetryKeyOperations, type TelemetryKeyActor } from '../core/telemetry-key-operations.js';
 import type { ParsedTraces } from '../core/otlp.js';
@@ -52,8 +54,9 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
-import { emit, type Refusal } from '../telemetry.js';
-import { namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import type { HeldRun } from '../db/runs/lifecycle.js';
+import { emit, refusal, type Refusal } from '../telemetry.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -292,6 +295,35 @@ export function leasedRepository(ask: LeaseAsk<Record<string, unknown>>, present
   refuse: (error: unknown) => Response): RunnerOperation {
   return new AdmittedOperation(issuer, leasePolicies.repository, (decision, input, clock) =>
     leased(decision, input, clock, ask, (caller, request) => openLeasedRepository({ ...input.env, db: admittedStore(decision, clock) }, caller, request), present, refuse), 'repository');
+}
+
+interface ControlInput { env: Omit<ServerEnv, 'db'>; fields: Record<string, unknown>; now: number; drain: ControlledRun['drain'] }
+export type RunControlOperation = AdmittedOperation<MemberDeclaration, ControlInput, Response>;
+const controls: { readonly [N in RunControlName]: (held: ControlledRun, input: AskOf<typeof runControls, N>) => Promise<ResultOf<typeof runControls, N>> } = runControls;
+const isRefusal = (value: unknown): value is Refusal => typeof value === 'object' && value !== null && 'classifier' in value;
+
+/**
+ * What a run's credential does to its own run. The run and its attempt are the decision's, and so is the store: one
+ * change to the run as it stood, or an index step while the run holds. What came of it is credited to that attempt.
+ */
+export function runControl<const N extends RunControlName>(name: N, decode: (fields: Record<string, unknown>, run: Readonly<HeldRun>, now: number) => AskOf<typeof runControls, N> | Refusal,
+  present: (result: ResultOf<typeof runControls, N>, run: Readonly<HeldRun>) => ControlAnswer | Refusal): RunControlOperation {
+  return new AdmittedOperation(issuer, controlPolicies[name], async (decision, { env, fields, now, drain }, clock) => {
+    const { run, caller, credited } = controlAdmission(decision, now, clock);
+    const { tokenId } = caller;
+    const act = async (): Promise<ControlAnswer | Refusal> => {
+      const input = decode(fields, run, now);
+      if (isRefusal(input)) return input;
+      try { return present(await controls[name]({ env: { ...env, db: admittedStore(decision, clock) }, run, caller, now, drain }, input), run); } catch (error) {
+        if (error instanceof RunWriteExpired) return refusal(error.message, 'no_run');
+        throw error;
+      }
+    };
+    const started = clock();
+    const outcome = await act();
+    const answer = isRefusal(outcome) ? { ...refused({ projectId: run.projectId, tokenId }, outcome) } : outcome;
+    return Response.json(await creditControl(credited, { run, tokenId, control: name, now, durationMs: Math.max(0, clock() - started) }, answer));
+  }, name);
 }
 
 /** One signal as its receiver decoded it. */

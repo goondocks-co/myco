@@ -1,6 +1,7 @@
 import { vocabulary } from '@goondocks/myco-shared/member-protocol';
 import type { VisibilitySubject } from '../db/auth/visibility.js';
 import type { AuthorizationSnapshot, MemberAuthorityRow } from '../db/auth/authorization.js';
+import type { RunControlName } from '../core/run-controls.js';
 import { isSystemMember } from './member-kind.js';
 
 export const SUBJECT_KINDS = ['public', 'account', 'enrollment', 'member', 'run', 'grant', 'runner', 'runner-registration', 'internal', 'telemetry'] as const;
@@ -62,7 +63,7 @@ export type AuthorizationSource =
   | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'> }
   | { kind: 'self'; target?: 'bootstrapHeader' }
   | { kind: 'server'; selector?: 'forbidProject' | 'requireTenancy' }
-  | { kind: 'heldRun' } | { kind: 'runnerClaim' }
+  | { kind: 'heldRun'; control?: RunControlName } | { kind: 'runnerClaim' }
   | { kind: 'lease'; evidence: 'current' | 'observedAttempt' };
 
 export interface AuthorizationDeclaration {

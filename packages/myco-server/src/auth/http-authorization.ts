@@ -1,4 +1,5 @@
 import type { ServerEnv } from '../core/adapters.js';
+import type { RunControlName } from '../core/run-controls.js';
 import { badRequest, notFound } from '../api/scope.js';
 import { forbiddenToMember } from './roles.js';
 import { authorizeOperation, projectsAction, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Action, type RESOURCE_ACTIONS, type RESOURCE_RESOLVERS } from './authorization.js';
@@ -37,6 +38,12 @@ export const leasePolicies = {
   storeSteps: httpPolicy({ kind: 'lease', evidence: 'observedAttempt' }, 'queue', 'lease', 'deployment', ['runner']),
   repository: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']),
 } as const;
+
+const controlPolicy = (control: RunControlName) => httpPolicy({ kind: 'heldRun', control }, 'run', 'execute', 'run', ['run']);
+/** What a run's own credential does to the run it was dispatched for. */
+export const controlPolicies = {
+  claim: controlPolicy('claim'), update: controlPolicy('update'), report: controlPolicy('report'), 'embedding-step': controlPolicy('embedding-step'),
+} as const satisfies Record<RunControlName, unknown>;
 
 export const invitationAction = {
   actions: ['admin', 'owner'],
