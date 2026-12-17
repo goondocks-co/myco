@@ -1,10 +1,7 @@
 import { RepositoryInputError } from '@goondocks/myco-shared/repository';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { projectCommand, projectRead } from '../auth/operation-handler.js';
+import { administerRepositories, projectCommand, projectRead } from '../auth/operation-handler.js';
 import { RepositoryConflictError } from '../core/repositories.js';
-import { projectRepositoryListing } from '../db/github-app/project-repositories.js';
 import { githubRefusal } from './github-app.js';
 import { badRequest, ok } from './scope.js';
 
@@ -23,11 +20,11 @@ export const REPOSITORY_PAGE_MAX = 200;
  * One page of live Projects' connected repositories, in Project id order, from storage alone: `?cursor=` is the
  * `cursor` the previous page answered, `?limit=` at most REPOSITORY_PAGE_MAX.
  */
-export async function handleProjectRepositories(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const limit = Number(ctx.url.searchParams.get('limit') ?? REPOSITORY_PAGE_MAX);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > REPOSITORY_PAGE_MAX) return badRequest(`limit is a whole number from 1 to ${REPOSITORY_PAGE_MAX}.`);
-  return ok(await projectRepositoryListing(env.db, ctx.url.searchParams.get('cursor') ?? '', limit));
-}
+export const handleProjectRepositories = administerRepositories('connectedRepositories', ({ searchParams }) => {
+  const limit = Number(searchParams.get('limit') ?? REPOSITORY_PAGE_MAX);
+  return !Number.isSafeInteger(limit) || limit < 1 || limit > REPOSITORY_PAGE_MAX ? badRequest(`limit is a whole number from 1 to ${REPOSITORY_PAGE_MAX}.`)
+    : { cursor: searchParams.get('cursor') ?? '', limit };
+});
 
 /**
  * Why a Project with no repository is or is not connected by the remote its machine joined from, asked of GitHub now.

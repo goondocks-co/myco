@@ -293,14 +293,14 @@ describe('blob bytes are never executable on the owner origin', () => {
     expect(res.headers.get('x-frame-options')).toBe('DENY');
   });
 
-  it('keeps its own cache-control through the security stamp', async () => {
+  it('keeps a raw answer out of every shared cache, served or refused', async () => {
     const e = sqliteEnv();
     const key = 'e'.repeat(64);
     await store(e, key, 'image/png');
-    const res = await worker.fetch(await asOwner(e.db, `/api/projects/proj_1/blobs/${key}`), { ...e.env, ...OWNER_ENV });
-    expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toBe('private, no-store');
-    expect(res.headers.get('vary')).toBe('Cookie, Authorization');
+    for (const [asked, status] of [[key, 200], ['f'.repeat(64), 404]] as const) {
+      const res = await worker.fetch(await asOwner(e.db, `/api/projects/proj_1/blobs/${asked}`), { ...e.env, ...OWNER_ENV });
+      expect([res.status, res.headers.get('cache-control'), res.headers.get('vary')]).toEqual([status, 'private, no-store', 'Cookie, Authorization']);
+    }
   });
 
   it('leaves every other response no-store', async () => {

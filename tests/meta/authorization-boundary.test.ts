@@ -1,9 +1,7 @@
 import { authorityPaths, throughBarrel } from './boundaries/handler-authority.js';
-import { isOperationHandler, operationHandler } from '@myco-server-worker/auth/operation-handler.js';
-import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import { administerServer, isOperationHandler, projectRead, protocolOperation, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
+import { dashboardPolicies, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import type { Authorized, ReadScope, ProjectSet } from '@myco-server-worker/auth/authorization.js';
-import type { OperationHandler } from '@myco-server-worker/context.js';
-import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,35 +17,27 @@ import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/myco-server/src');
 const read = (file: string): string => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const DECLARING_MODULES = new Set(['routes.ts', 'mcp/registry.ts', 'mcp/run-surface.ts']);
+/** Where an operation is run, each over a decision it has just made. */
+const DISPATCHING_MODULES = new Set(['pipeline.ts', 'mcp/server.ts', 'core/telemetry-receiver.ts']);
 const RAW_READ_CAPABILITIES = new Set([
   'core/raw-resources.ts', 'ingest/parse.ts', 'core/stored-object.ts',
   'read/processed.ts', 'core/embedding/reconcile.ts', 'core/search-index.ts',
   'core/registered-content.ts', 'core/content-budget.ts', 'core/relational-snapshot.ts', 'content/document-reader.ts',
 ]);
 
-const UNMOVED = [
-  "GET /api/github-app [handler]", "GET /api/github-app/installations [handler]", "GET /api/repositories [handler]", "POST /api/github-app/connect [handler]",
-  "GET /api/github-app/remote-projects [handler]", "GET /api/github-app/installations/{installationId}/repositories [handler]", "POST /api/github-app/accounts [handler]",
-  "DELETE /api/github-app/accounts/{accountId} [handler]"
-];
+const DATA = new Set(['authorization', 'pattern', 'textFields']);
 
-function dispatchArms(entry: { authorization: AuthorizationDeclaration }) {
-  return Object.entries(entry).filter(([, value]) => {
-    if (typeof value === 'function') return true;
-    if (!value || typeof value !== 'object' || !('invoke' in value)) return false;
-    if (!isOperationHandler(value, entry.authorization)) throw new Error('Mismatched registration');
-    return true;
-  });
-}
+const armsOf = (entry: object) => Object.entries(entry).filter(([key, value]) => !DATA.has(key) && (typeof value === 'function' || typeof value === 'object'));
 
-function broadArms(entry: { authorization: AuthorizationDeclaration }) {
-  const arms = dispatchArms(entry);
+/** What a registration can dispatch to. Each must be an operation its own declaration issued, and it must have one. */
+function dispatchArms(entry: { authorization: AuthorizationDeclaration }): string[] {
+  const arms = armsOf(entry);
   if (!arms.length) throw new Error('Missing dispatch arm');
-  return arms.filter(([, value]) => typeof value === 'function').map(([key]) => key).sort();
+  for (const [key, value] of arms) if (!isOperationHandler(value, entry.authorization)) throw new Error(`Raw registration: ${key}`);
+  return arms.map(([key]) => key);
 }
 
-const unmoved = (entry: { authorization: AuthorizationDeclaration }) => broadArms(entry).length > 0;
-const dispatchProperties = new Set(ROUTES.flatMap(route => dispatchArms(route).map(([name]) => name)));
+const dispatchProperties = new Set(ROUTES.flatMap(route => armsOf(route).map(([name]) => name)));
 
 function sources(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -100,7 +90,7 @@ function boundaryViolations(source: string, module: string): string[] {
     node = unwrap(node);
     if (ts.isIdentifier(node)) return dispatchCalls.has(node.text);
     const held = access(node);
-    if (held && (held.property === 'handler' || isRegistry(held.receiver) && (held.property === undefined || dispatchProperties.has(held.property)))) return true;
+    if (held && (held.property === 'handler' || held.property === 'invoke' || isRegistry(held.receiver) && (held.property === undefined || dispatchProperties.has(held.property)))) return true;
     if (held && (held.property === undefined || held.property === 'call' || held.property === 'apply') && isDispatchCall(held.receiver)) return true;
     return ts.isCallExpression(node) && access(node.expression)?.property === 'bind'
       && isDispatchCall(access(node.expression)!.receiver);
@@ -125,7 +115,7 @@ function boundaryViolations(source: string, module: string): string[] {
           if (name === 'blobs') blobAliases.add(item.name.text);
           if (name === 'route' && unwrap(node.initializer).getText(ast) === 'matched') registryAliases.add(item.name.text);
           if (isBlob(node.initializer) && (name === 'get' || name === undefined)) blobCalls.add(item.name.text);
-          if (isRegistry(node.initializer) && (name === undefined || dispatchProperties.has(name))) dispatchCalls.add(item.name.text);
+          if (name === 'invoke' || isRegistry(node.initializer) && (name === undefined || dispatchProperties.has(name))) dispatchCalls.add(item.name.text);
         }
       }
     }
@@ -164,7 +154,7 @@ function boundaryViolations(source: string, module: string): string[] {
       violations.push(`${module}: handler re-export outside declaring registry`);
     }
     if (ts.isCallExpression(node)) {
-      if (isDispatchCall(node.expression) && module !== 'pipeline.ts' && module !== 'mcp/server.ts') {
+      if (isDispatchCall(node.expression) && !DISPATCHING_MODULES.has(module)) {
         violations.push(`${module}: registry dispatch outside authorization chokepoint`);
       }
       if (isBlobCall(node.expression) && !RAW_READ_CAPABILITIES.has(module)) {
@@ -198,33 +188,26 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
 }
 
 describe('authorization registry and bypass boundary', () => {
-  it('pins exactly the registrations with any broad dispatch arm', () => {
-    const actual: string[] = [];
-    function collect(key: string, entry: { authorization: AuthorizationDeclaration }) {
-      const broad = broadArms(entry);
-      if (broad.length) actual.push(`${key} [${broad.join(' ')}]`);
-    }
-    for (const route of ROUTES) collect(`${route.method} ${route.path}`, route);
+  it('dispatches every route and served tool only to operations its own declaration issued', () => {
+    for (const { method, path, ...route } of ROUTES) expect(() => dispatchArms(route), `${method} ${path}`).not.toThrow();
     for (const registry of [TOOL_REGISTRY, RUN_TOOL_REGISTRY]) {
       for (const [tool, entry] of Object.entries(registry)) {
         for (const [op, operation] of Object.entries(entry.ops)) {
-          if (!('notServed' in operation)) collect(`${tool} ${op}`, operation);
+          if ('notServed' in operation) expect(() => dispatchArms(operation)).toThrow('Missing dispatch arm');
+          else expect(() => dispatchArms(operation), `${tool} ${op}`).not.toThrow();
         }
       }
     }
-    expect(new Set(UNMOVED).size).toBe(UNMOVED.length);
-    expect(actual.sort()).toEqual([...UNMOVED].sort());
   });
 
-  it('removes a typed registration from the inventory only once every arm is narrow', () => {
-    const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
-    const handler = operationHandler(policy, 'member', [], () => async () => new Response(), (_, port) => port.result());
-    const route = { method: 'GET', path: '/api/projects/{projectId}', auth: 'session', authority: 'member',
-      authorization: handler.declaration, handler } satisfies Route;
-    expect(unmoved(route)).toBe(false);
-    const mixed = { ...route, extra: async () => new Response() };
-    expect(unmoved(mixed)).toBe(true);
-    expect(broadArms(mixed)).toEqual(['extra']);
+  it('rejects a new raw registration with no list to add it to', () => {
+    const one = (path: string): Record<string, unknown> & Pick<Route, 'authorization'> => ROUTES.find(route => route.path === path)!;
+    const served = one('/api/github-app');
+    const raw = async () => new Response();
+    for (const entry of [{ handler: raw }, { extra: raw }, { extra: { invoke: raw } }, { handler: { ...served.handler as object } }, { handler: one('/api/backups').handler }])
+      expect(() => dispatchArms({ ...served, ...entry })).toThrow('Raw registration');
+    expect(() => dispatchArms({ authorization: served.authorization })).toThrow('Missing dispatch arm');
+    expect(dispatchArms(served)).toEqual(['handler']);
   });
 
   it('follows registry factories and deferred work to independent authority', () => {
@@ -241,8 +224,6 @@ describe('authorization registry and bypass boundary', () => {
 
   it('declares every live and retired HTTP route exactly once on the dispatch tables', () => {
     if (false) {
-      const one = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
-      const mine = httpPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', 'deployment');
       const self = httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment');
       const scope = ({} as Authorized).scope;
       if (scope.kind === 'one') {
@@ -253,27 +234,28 @@ describe('authorization registry and bypass boundary', () => {
       }
       // @ts-expect-error A relation alone cannot issue a Project set.
       ({ kind: 'set', relation: { kind: 'unrestricted' } }) satisfies ProjectSet;
-      type Reader = OperationHandler<typeof one, 'member', 'cursor', Response, Response>;
-      const read: Reader = async (input, port) => {
-        // @ts-expect-error A selector is not a decoded cursor.
-        input.projectId;
-        // @ts-expect-error An attempt cannot be supplied by the handler.
-        return port.result({ attempt: 1 });
-      };
-      const factory = () => async () => new Response();
-      operationHandler(one, 'member', ['cursor'], factory, read);
-      // @ts-expect-error This declaration admits members only.
-      operationHandler(one, 'grant', ['cursor'], factory, read);
-      // @ts-expect-error A self operation cannot satisfy a directory port.
-      operationHandler(self, 'member', [], factory, {} as OperationHandler<typeof mine, 'member', never, Response, Response>);
-      // @ts-expect-error A handler cannot require the environment.
-      (async (env: ServerEnv) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require a database.
-      (async (db: ServerEnv['db']) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require blob storage.
-      (async (blobs: ServerEnv['blobs']) => new Response()) satisfies Reader;
-      // @ts-expect-error A handler cannot require the original request.
-      (async (request: Request) => new Response()) satisfies Reader;
+      const none = () => undefined;
+      // @ts-expect-error A self operation cannot read one Project.
+      projectRead(self, none, ({ repository }) => repository);
+      // @ts-expect-error A read is given no environment.
+      projectRead(dashboardPolicies.processed, none, ({ env }) => async () => env);
+      // @ts-expect-error A decoder is given no database.
+      administerServer('storage', ({ db }) => void db);
+      // @ts-expect-error A decoder is given no blob storage.
+      administerServer('storage', ({ blobs }) => void blobs);
+      // @ts-expect-error A decoder is given no request.
+      administerServer('storage', ({ request }) => void request);
+      const spoken = protocolOperation(async () => new Response());
+      // @ts-expect-error The protocol is spoken under its own policy alone.
+      protocolOperation(self, async () => new Response());
+      // @ts-expect-error The protocol is spoken at one address.
+      ({ authorization: spoken.declaration, method: 'POST', path: '/planted', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: spoken }) satisfies Route;
+      // @ts-expect-error No other route speaks it.
+      spoken satisfies Extract<Route, { handler?: unknown }>['handler'];
+      // @ts-expect-error A route takes no handler of its own making.
+      (async () => new Response()) satisfies Extract<Route, { handler: unknown }>['handler'];
+      // @ts-expect-error Nothing outside the registration module issues an operation.
+      ({ invoke: async () => new Response(), declaration: self, subject: 'member' }) satisfies SessionOperation;
       const { source, ...withoutSource } = ROUTES[0]!.authorization;
       // @ts-expect-error Each operation requires an explicit source.
       withoutSource satisfies AuthorizationDeclaration;
@@ -409,6 +391,7 @@ describe('authorization registry and bypass boundary', () => {
       "export { handleSaveSpore } from './api/spores.js';",
       "const handler = await import('./api/spores.js');",
       'entry.handler(input, context);', 'route.handler(env, context);', 'route.protocol(env, context);',
+      'route.handler.invoke(decision, input, clock);', 'ROUTES.find(named)!.protocol.invoke(decision, input, clock);', 'const { invoke } = found.runner; invoke.call(found.runner, decision, input, clock);',
       'env.blobs.get(key);', 'blobs.get(key);', 'const raw = env.blobs; raw.get(key);',
       "route['handler'](env, ctx);", 'route[operation](env, ctx);', 'entry[operation](input, ctx);',
       "env.blobs['get'](key);", "env['blobs'].get(key);", "env['blobs']['get'](key);",
@@ -425,7 +408,7 @@ describe('authorization registry and bypass boundary', () => {
       'const current = route; current[operation](env, ctx);', "matched['route']['handler'](env, ctx);",
       'TOOL_REGISTRY[tool].ops[op][operation](input, ctx);',
     ]) expect(boundaryViolations(source, 'new-entry.ts').length).toBeGreaterThan(0);
-    expect(boundaryViolations("import type { MemberHandler } from './routes.js';", 'new-entry.ts')).toEqual([]);
+    expect(boundaryViolations("import type { Route } from './routes.js';", 'new-entry.ts')).toEqual([]);
     expect(boundaryViolations('env.blobs.get(key);', 'core/raw-resources.ts')).toEqual([]);
     expect(boundaryViolations("const raw = env['blobs']; raw['get'](key);", 'core/raw-resources.ts')).toEqual([]);
     expect(boundaryViolations("route['handler'](env, ctx);", 'pipeline.ts')).toEqual([]);

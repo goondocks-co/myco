@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { lastActivityAt } from '@myco-server-worker/core/activity.js';
-import { operationHandler } from '@myco-server-worker/auth/operation-handler.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
-import { renameProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { handleRevokeCredential } from '@myco-server-worker/api/access.js';
+import { handleRenameProject } from '@myco-server-worker/api/projects.js';
 import { handleSetStorageCleanup } from '@myco-server-worker/api/storage-cleanup.js';
 import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-refusal.js';
 import { changingAtStatement } from './helpers/store-faults.js';
@@ -85,19 +84,6 @@ describe('the request authorization snapshot', () => {
     expect(await read('absent')).toEqual({ kind: 'refused', code: 'no_project', message: 'Project not found' });
   });
 
-  it('binds the admitted destination and passes only the declared fields to the callback', async () => {
-    const { db, serverEnv: env } = await people();
-    const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
-    const detail = operationHandler(policy, 'member', ['cursor'], (_db, scope) => async () => projectKey(scope).projectId,
-      async (input, port) => ({ input, id: await port.result() }));
-    const decision = await authorizeOperation(db, detail.declaration, { kind: 'member', memberId: 'mem_lin' }, { params: { projectId: 'proj_1' } }, NOW);
-    if (decision.kind !== 'authorized') throw new Error(decision.code);
-    const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' }, form: 'object' as const };
-    const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, Date.now);
-    expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
-    await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
-  });
-
   it('hands the whole server only to a signed-in administrator asking about the server', async () => {
     const { db, serverEnv } = await people();
     const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
@@ -116,24 +102,24 @@ describe('the request authorization snapshot', () => {
     expect((await pause()).status).toBe(200);
   });
 
-  it('refuses an old dashboard write after demotion and promotion, allowing a fresh request', async () => {
+  it('writes to the admitted Project whatever the request names, and refuses a copied decision or one from before a demotion', async () => {
     const { db, serverEnv: env } = await people();
-    const policy = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
-    const rename = operationHandler(policy, 'member', [], (store, scope) => async () => renameProject(store, projectKey(scope).projectId, 'fresh'),
-      (_, port) => port.result());
+    const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('project=proj_2'), body: { name: 'fresh', project: 'proj_2' }, form: 'object' as const };
     const admit = async () => {
-      const decision = await authorizeOperation(db, rename.declaration, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' },
-        { params: { projectId: 'proj_1' } }, NOW);
+      const decision = await authorizeOperation(db, handleRenameProject.declaration, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' }, { params: { projectId: 'proj_1' } }, NOW);
       if (decision.kind !== 'authorized') throw new Error(decision.code);
-      return () => rename.invoke(decision, { env, now: NOW, origin: 'https://s', params: {}, searchParams: new URLSearchParams(), body: {}, form: 'object' }, Date.now);
+      return decision;
     };
-    const stale = await admit();
+    const rename = (decision: Awaited<ReturnType<typeof admit>>) => handleRenameProject.invoke(decision, untrusted, Date.now);
+    const names = async () => (await db.prepare("SELECT name FROM projects WHERE project_id IN ('proj_1','proj_2') ORDER BY project_id").all()).results;
+    const before = await names(), stale = await admit();
     const demoted = await changeMemberRole(db, 'mem_owner', 'mem_ada', 'member', '0', NOW);
     await changeMemberRole(db, 'mem_owner', 'mem_ada', 'admin', demoted.roleRevision, NOW + 1);
-    await expect(stale()).rejects.toThrow('write authority');
-    expect(await db.prepare("SELECT name FROM projects WHERE project_id='proj_1'").first()).toEqual({ name: 'a' });
-    const fresh = await admit();
-    expect(await fresh()).toBe('renamed');
+    await expect(rename(stale)).rejects.toThrow('write authority');
+    await expect(rename({ ...await admit() })).rejects.toThrow('Wrong operation admission');
+    expect(await names()).toEqual(before);
+    expect((await rename(await admit())).status).toBe(200);
+    expect(await names()).toEqual([{ name: 'fresh' }, before[1]]);
   });
 
   it('answers a Project race as a dashboard miss and leaves the old name intact', async () => {

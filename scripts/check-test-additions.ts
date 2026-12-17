@@ -204,19 +204,6 @@ async function refusals(files: Changes, mergeBase: string) {
   return { problems, count };
 }
 
-function broadArms(source: string): string[] | undefined {
-  const inventory = source.match(/^const UNMOVED = (\[[^;]+\]);$/m)?.[1];
-  if (!inventory) return undefined;
-  const pins: unknown = JSON.parse(inventory);
-  if (!Array.isArray(pins)) throw new Error('Invalid authorization inventory');
-  return pins.flatMap((pin: unknown) => {
-    if (typeof pin !== 'string') throw new Error('Expected a string authorization pin');
-    const match = /^(.+) \[([^\]]+)\]$/.exec(pin);
-    if (!match) throw new Error(`Invalid authorization pin: ${pin}`);
-    return match[2].split(' ').map((arm) => `${match[1]} [${arm}]`);
-  });
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const base = process.argv[2] || process.env.BASE_SHA || 'origin/main';
   if (process.env.GITHUB_ACTIONS && (!/^[a-f0-9]{40}$/.test(base) || /^0{40}$/.test(base))) {
@@ -236,18 +223,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   untrackedFiles(files);
   markMoves(files);
   const { problems, count } = await refusals(files, mergeBase);
-  const boundary = 'tests/meta/authorization-boundary.test.ts';
-  if (files.has(boundary)) {
-    const before = broadArms(git(['show', `${mergeBase}:${boundary}`]));
-    if (before) {
-      const allowed = new Set(before);
-      const current = broadArms(readFileSync(boundary, 'utf8'));
-      if (!current) problems.push('Missing authorization inventory');
-      else for (const key of current) {
-        if (!allowed.has(key)) problems.push(`${boundary}: new broad handler: ${key}`);
-      }
-    }
-  }
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
     console.error(`\n${problems.length} added statement${problems.length === 1 ? '' : 's'} since the merge base with ${base} (${mergeBase.slice(0, 12)}) `

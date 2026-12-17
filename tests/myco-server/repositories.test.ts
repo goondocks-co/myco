@@ -77,7 +77,9 @@ function rig(options: { key?: boolean } = {}) {
     return { connected, requests };
   };
   const connection = async (projectId: string) => (await call('GET', `/api/projects/${projectId}/repository`)).body.repository;
-  return { ...fixture, github, env, call, asMember, setup, returned, join, project, bind, passes, connection };
+  /** A request during which `change` lands as GitHub is first asked. */
+  const during = (change: () => void, ...request: Parameters<typeof call>) => { asked = change; return call(...request); };
+  return { ...fixture, github, env, call, during, asMember, setup, returned, join, project, bind, passes, connection };
 }
 
 const REPOSITORY = '/api/projects/proj_1/repository';
@@ -144,7 +146,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('GET', '/api/github-app/installations')).body).toMatchObject({ page: 1, more: true });
     expect((await r.call('GET', '/api/github-app/installations?page=2')).body).toMatchObject({ page: 2, more: false, installations: [{ installationId: 77, account: later.account }] });
     expect(r.github.state.requests.filter(line => line.startsWith('GET /app/installations?'))).toEqual(['GET /app/installations?per_page=100&page=1', 'GET /app/installations?per_page=100&page=2']);
-    expect((await r.call('GET', '/api/github-app/installations?page=0')).status).toBe(400);
+    for (const page of ['0', '101']) expect((await r.call('GET', `/api/github-app/installations?page=${page}`)).status).toBe(400);
     await r.call('POST', '/api/github-app/accounts', { installationId: OPERATOR.installationId });
     r.github.state.granted = { metadata: 'read' };
     expect(await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId))).toMatchObject({ status: 409, body: { failure: 'permissions_missing', reason: expect.stringContaining('Approve the App’s requested permissions') } });
@@ -209,6 +211,21 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect(await remote('proj_elsewhere')).toEqual({ match: { state: 'no_github_remote', remotes: ['gitlab.com/example/source'] } });
     expect(await remote('proj_source')).toEqual({ match: { state: 'readable', remote: 'github.com/example/source', installationId: OPERATOR.installationId,
       repositoryId: SOURCE.id, fullName: 'example/source', defaultBranch: 'main', automatic: true } });
+    // An administrator demoted or removed as GitHub is asked approves nothing, and connects nothing another one bound.
+    r.sqlite.run("INSERT INTO members(id,label,role,created_at) VALUES('mem_other','other','admin',1)");
+    r.sqlite.run("UPDATE project_remotes SET bound_by='mem_other'");
+    const held = () => [r.sqlite.query('SELECT * FROM github_app_accounts').all(), r.sqlite.query('SELECT * FROM project_repositories').all()];
+    for (const change of ["role='member'", 'revoked_at=1']) for (const [path, body] of [['accounts', { installationId: STRANGER.installationId }], ['connect', {}]] as const) {
+      expect(await r.during(() => r.sqlite.run(`UPDATE members SET ${change} WHERE id=?`, [PRINCIPAL.id]), 'POST', `/api/github-app/${path}`, body)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
+      expect(held()).toEqual([[], []]);
+      r.sqlite.run("UPDATE members SET role='admin', revoked_at=NULL WHERE id=?", [PRINCIPAL.id]);
+    }
+    // A pass starts after the Project it is given. An approval stands when its own pass cannot be asked of GitHub.
+    expect((await r.call('POST', '/api/github-app/connect', { after: 'proj_source' })).body).toEqual({ connected: [], next: null });
+    expect(await r.call('POST', '/api/github-app/accounts', { installationId: 999 })).toMatchObject({ status: 409, body: { failure: 'installation_unavailable' } });
+    r.github.state.appLimitedUntil = Date.now() / 1000 + 60;
+    expect((await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId })).body).toMatchObject({ account: { accountId: STRANGER.account.id }, connected: [], next: null, notConnected: expect.stringContaining('rate limit') });
+    r.github.state.appLimitedUntil = null;
     // Approving an account runs a pass, which connects each Project an administrator joined whose remote GitHub reads.
     const approved = await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId });
     expect(approved.body).toMatchObject({ connected: [{ projectId: 'proj_source', project: 'source', fullName: 'example/source' }], next: null });
@@ -224,7 +241,6 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     // One whose remote another administrator binds, or whose own administrator is demoted, as GitHub is asked stays unconnected.
     for (const [index, change] of ["UPDATE project_remotes SET bound_by='mem_other' WHERE remote LIKE '%/late-0'", `UPDATE members SET role='member' WHERE id='${PRINCIPAL.id}'`].entries()) {
       r.github.repositories.get(OPERATOR.installationId)!.push({ id: 4600000 + index, full_name: `example/late-${index}`, default_branch: 'main', private: true });
-      r.sqlite.run("INSERT OR IGNORE INTO members(id,label,role,created_at) VALUES('mem_other','other','admin',1)");
       const late = await r.join(`late ${index}`, `https://github.com/example/late-${index}`, PRINCIPAL, () => r.sqlite.run(change));
       expect(r.sqlite.query('SELECT COUNT(*) AS n FROM project_repositories WHERE project_id=?').get(late)).toEqual({ n: 0 });
       r.sqlite.run("UPDATE members SET role='admin' WHERE id=?", [PRINCIPAL.id]);
@@ -255,6 +271,12 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     ];
     expect((await r.call('GET', '/api/github-app/remote-projects')).body).toEqual({ next: null, remotes: listed });
     expect((await r.call('GET', `/api/github-app/remote-projects?after=${encodeURIComponent(listed[0]!.remote)}`)).body).toEqual({ next: null, remotes: listed.slice(1) });
+    // A hundred remotes fill one answer, and the next starts after the last of them.
+    for (let i = 100; i < 199; i += 1) r.bind('proj_member', `github.com/example/p${i}`, MEMBER_PRINCIPAL.id);
+    const full = (await r.call('GET', '/api/github-app/remote-projects')).body;
+    expect([full.remotes.length, full.next]).toEqual([100, full.remotes.at(-1).remote]);
+    expect((await r.call('GET', `/api/github-app/remote-projects?after=${encodeURIComponent(full.next)}`)).body).toMatchObject({ next: null, remotes: listed.slice(1) });
+    r.sqlite.run("DELETE FROM project_remotes WHERE remote LIKE 'github.com/example/p1__'");
     // An administrator's Connect saves it as that administrator's choice.
     const connected = await r.call('POST', '/api/projects/proj_unknown/repository/remote', {});
     expect(connected.body).toMatchObject({ match: { state: 'readable', fullName: PRIVATE.full_name }, repository: { url: 'https://github.com/Example/Private', branch: 'trunk', updatedBy: PRINCIPAL.id } });

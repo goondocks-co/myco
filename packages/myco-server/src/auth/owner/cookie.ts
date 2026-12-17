@@ -8,7 +8,7 @@ export const SESSION_COOKIE = '__Host-myco_session';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** `sub` is the numeric GitHub account id as text — never the login, which is display only and may be stale after a rename. */
-export interface OwnerSession {
+interface OwnerSession {
   aud: string;
   sub: string;
   login: string;

@@ -40,10 +40,6 @@ export function decodeBody(body: string): DecodedBody {
   return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { form: 'object', fields: parsed as Record<string, unknown> } : { form: 'json' };
 }
 
-export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  try { return parseJsonObject(await request.text()); } catch { return null; }
-}
-
 /** Decodes a runner's body that is a JSON object, and answers any other in the shape its routes share. */
 export const objectBody = <Ask>(decode: (fields: Record<string, unknown>) => Ask) => (body: DecodedBody): Ask | Response =>
   body.form === 'object' ? decode(body.fields) : ok({ persisted: false, code: 'parse', reason: 'body must be a JSON object' });
