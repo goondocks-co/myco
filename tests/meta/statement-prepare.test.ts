@@ -80,10 +80,8 @@ const runShapes = async (sqlite: ReturnType<typeof seededSqlite>): Promise<void>
   await pinMapRepositoryForRun(db, scope, run, { url: 'u', branch: 'b', commit: 'c' }, pin, lease);
   await recordKnowledgeRepositoryUnavailable(db, scope, run, { code: 'unavailable' } as never, lease);
   await pinMapSourceForRun(db, scope, run, pin);
-  for (const held of [undefined, caller]) {
-    await insertReport(db, scope, { runId: 'r', agentId: 'a', action: 'x', summary: 's', details: null, audit: null, createdAt: 0 }, held);
-    for (const code of Object.keys(RUN_CONTROL_REFUSAL_WORDS) as RunControlRefusalCode[]) await recordRunControlRefusal(db, 't', code, held);
-  }
+  for (const held of [undefined, caller]) await insertReport(db, scope, { runId: 'r', agentId: 'a', action: 'x', summary: 's', details: null, audit: null, createdAt: 0 }, held);
+  for (const code of Object.keys(RUN_CONTROL_REFUSAL_WORDS) as RunControlRefusalCode[]) await recordRunControlRefusal(db, 't', code);
   for (const projects of [undefined, 'p', ['p']]) taskRunFacts(['t'], 0, 'clock', projects);
 };
 

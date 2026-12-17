@@ -31,14 +31,15 @@ async function rig(context: string | null = JSON.stringify({ timeoutSeconds: 60 
 }
 
 describe('a worker lease is bounded by its run deadline', () => {
-  it('answers the expiry the shared renewal actually stored', async () => {
-    const r = await rig();
+  for (const path of ['lease', 'end', 'repository']) it(`answers /worker/${path} as lost once the lease lapsed by the server's clock after the request arrived`, async () => {
+    const r = await rig(), arrival = [NOW];
     try {
-      expect(await renewLease(r.e.serverEnv, { principal: runnerWorker(r.worker.tokenId, 'm1'), now: r.deadline - 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: r.attemptId }))
-        .toEqual({ held: true, expiresAt: r.deadline });
+      r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=? WHERE id=?', [NOW + 1000, RUN]);
+      const server = createServer({ now: () => arrival.pop() ?? NOW + 1000, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
+      const response = await server.handleRequest(memberPost(r.worker.token, { ...SCOPE, runId: RUN, attemptId: r.attemptId, status: 'failed' }, `/worker/${path}`), r.e.serverEnv);
+      expect({ body: await response.json(), expiry: r.expiry() }).toEqual({ expiry: NOW + 1000, body: { persisted: true, [path === 'end' ? 'ended' : 'held']: false, reason: 'the lease is no longer held' } });
     } finally { r.e.sqlite.close(); }
   });
-
   it('answers only the final millisecond of lease duration through the worker HTTP route', async () => {
     const r = await rig();
     const now = r.deadline - 1;

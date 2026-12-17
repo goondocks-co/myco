@@ -1,7 +1,8 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
 import { grantWriteStore, runnerWriteStore, telemetryWriteStore } from './write-authority-store.js';
-import { attemptOf, runDeadline } from '../core/run-deadline.js';
-import { runWriteStore } from '../core/run-write-store.js';
+import { attemptOf } from '../core/run-deadline.js';
+import type { RunControlName } from '../core/run-controls.js';
+import { attemptStore, runTransitionStore, runWriteStore } from '../core/run-write-store.js';
 import { runAccount, type RunAccount } from '../core/run-account.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
 import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
@@ -11,7 +12,7 @@ import { placementOf } from './placement.js';
 import type { Placement } from '../core/repository-placement.js';
 import type { NamedLease } from '../core/worker-lease.js';
 import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Principal, type Selectors, type AdmittedInput } from './operation-input.js';
-import { decideRunControl, isLiveRun } from '../api/run-admission.js';
+import { attemptCaller, decideRunControl, isLiveRun } from '../api/run-admission.js';
 import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
@@ -246,7 +247,7 @@ function refusedAction(declaration: AuthorizationDeclaration, action: Action, re
   return deny(action === 'admin' || action === 'admin.read' || action === 'erase' ? 'not_admin' : 'not_found');
 }
 
-const liveHeld = (snapshot: AuthorizationSnapshot, now: number, control?: string) => {
+const liveHeld = (snapshot: AuthorizationSnapshot, now: number, control?: RunControlName) => {
   const rows = control ? snapshot.heldRuns : snapshot.heldRuns.filter(run => isLiveRun(run, now));
   return rows.length === 1 ? rows[0] : undefined;
 };
@@ -481,6 +482,17 @@ export function runAdmission(decision: Authorized) {
   return { key: toolProject(decision.scope), run: caller.run, tokenId: caller.tokenId };
 }
 
+/**
+ * The run one of its own controls was decided for, and the authority its writes there hold. `credited` writes for that
+ * attempt alone, whatever becomes of it: what is recorded of the call outlives the ending it may have made.
+ */
+export function controlAdmission(decision: Authorized, now: number, clock: () => number) {
+  const credit = admissions.get(decision)?.account;
+  const caller = callerOf(decision);
+  if (caller.kind !== 'run' || decision.subject.transport !== 'http' || !credit) throw new Error('Expected a run at its own control');
+  return { run: caller.run, caller: attemptCaller(caller.run, caller.tokenId, now, clock), credited: credit(clock, () => {}) };
+}
+
 /** Where the run a call was decided for has that call recorded, whatever its Project's switches say by then; null for any other caller, whose calls are no run's work. */
 export function admittedAccount(decision: Authorized, env: Pick<ServerEnv, 'afterResponse'>, now: number, clock: () => number): RunAccount | null {
   const bind = admissions.get(decision)?.account;
@@ -562,13 +574,18 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = clock => runnerWriteStore(db, { ...principal, clock });
   } else if (principal.kind === 'telemetry' && db) {
     bind = clock => telemetryWriteStore(db, { keyId: principal.keyId, clock });
-  } else if (principal.kind === 'run' && db) {
-    const run = liveHeld(snapshot, now, selectors.control);
-    const { tool } = selectors;
-    const holding = run && ((work?: { capability: string | null }): WriteBinding => clock =>
-      runWriteStore(db, run.projectId, run.id, { tokenId: principal.tokenId, now, clock, deadline: runDeadline(run), attempt: attemptOf(run) }, work));
-    bind = holding?.(tool && isRunWork(tool) ? { capability: query.capability ?? null } : undefined);
-    account = tool && holding?.();
+  } else if (principal.kind === 'run' && db && !decision.settled) {
+    const { tool, control } = selectors;
+    const run = liveHeld(snapshot, now, control);
+    if (run) {
+      const { projectId, id } = run;
+      const caller = (clock: () => number) => attemptCaller(run, principal.tokenId, now, clock);
+      const holding = (work?: { capability: string | null }): WriteBinding => clock => runWriteStore(db, projectId, id, caller(clock), work);
+      if (control && control !== 'embedding-step') bind = clock => runTransitionStore(db, projectId, id, caller(clock), control);
+      else bind = holding(control || tool && isRunWork(tool) ? { capability: query.capability ?? null } : undefined);
+      if (control) account = () => attemptStore(db, projectId, id, principal.tokenId, attemptOf(run));
+      else if (tool) account = holding();
+    }
   }
   // Nobody's standing admits these, so none can end under them: each write they make names the account or the one-use key that proves it.
   if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || principal.kind === 'runner-registration' || decision.scope.kind === 'self')) bind = () => db;

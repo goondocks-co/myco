@@ -1,89 +1,41 @@
-import { maskWrite } from '../core/capture-mask.js';
-import { REPORT_TEXT_FIELDS } from '../core/run-postconditions.js';
-import { runStatus, finishedRun, terminalRun } from '@goondocks/myco-shared/vocabulary';
-import { deploymentSummary } from '../auth/operation-handler.js';
-import { runtimeCaller } from './run-admission.js';
-/** The authenticated in-process embedding channel; store mutations stay in core/runs.ts. */
+import { PROJECT_CAPABILITIES } from '../core/settings.js';
+import { STALE_CREDENTIAL_REFUSAL } from '../core/harness.js';
+import { deploymentSummary, runControl } from '../auth/operation-handler.js';
+/**
+ * The calls a run makes to drive itself, and the agents runs go by. A run claims, advances, reports and ends the one run
+ * its credential was admitted for: these handlers decode what it asks and present what came of it. The run, its Project
+ * and its attempt are the decision's, and `core/run-controls.ts` acts on them.
+ */
 import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext, RouteContext } from '../context.js';
-import { type RunInsert } from '../core/runs.js';
-import { RUN_UPDATE_COLUMNS, getRun, type RunUpdate } from '../db/runs/lifecycle.js';
-import { claimRun } from '../db/runs/claim.js';
+import type { OwnerContext } from '../context.js';
+import { RUN_UPDATE_COLUMNS } from '../db/runs/lifecycle.js';
 import { upsertAgent } from '../db/runs/state.js';
-import { PROJECT_CAPABILITIES, type ProjectCapability } from '../core/settings.js';
-import type { RunAdmissionGate } from '../core/runs.js';
-import type { RunRow } from '../db/runs/lifecycle.js';
-import { commitRunUpdate } from '../core/release.js';
-import { recordReport, decideRunEnd, runEndingContext, emitLateHarnessError } from '../core/run-postconditions.js';
-import { closeErrorCode, diagnosticErrorCode, type RunErrorCode } from '../core/reader-codes.js';
-import { drainQueue, STALE_CREDENTIAL_REFUSAL } from '../core/harness.js';
-import { HARNESS_MEMBER_ID } from '../constants.js';
-import { classify, emit, refusal } from '../telemetry.js';
-import { refused } from '../ingest/events.js';
+import { refusal } from '../telemetry.js';
 import { badRequest, ok } from './scope.js';
 
-import { BAD_BODY, RUN_UPDATE_FIELDS, decodeRunUpdate, endedAnswer, readRunFields } from './run-fields.js';
+import { RUN_UPDATE_FIELDS, decodeRunUpdate, readRunFields } from './run-fields.js';
 
-/**
- * Claim a run of a task: one row per run id, exactly once.
- *
- * `dispatchedBy` is taken from the authenticated credential and never from the
- * body: a caller that could name its own dispatcher could attribute its work to
- * another member.
- */
-export async function handleClaimRun(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  const body = readRunFields(ctx.body, '/runs/claim');
-  if (!body) return Response.json(refused(ctx, BAD_BODY));
-
-  const id = body.id;
-  const agentId = body.agentId;
-  const task = body.task;
+/** Claim the run its dispatch recorded. A claim names the capability its task needs or declares capture-driven work. */
+export const handleClaimRun = runControl('claim', (fields, _run, now) => {
+  const { id, agentId, task, capability, captureDriven, maxAgeSeconds, instruction, startedAt, harness, provider, model, runContext } = readRunFields(fields, '/runs/claim');
   // The claim guards the run id alone; a field that once named an age floor is refused rather than ignored.
-  if (body.maxAgeSeconds !== undefined) return Response.json(refused(ctx, refusal('claim takes no maxAgeSeconds', 'parse')));
-  // A claim names the capability its task needs or declares capture-driven work.
-  // Every claim must declare its admission.
-  const admission: RunAdmissionGate | null =
-    body.capability === undefined && body.captureDriven === true
-      ? { kind: 'capture' }
-      : (PROJECT_CAPABILITIES as readonly string[]).includes(body.capability as string)
-        ? { kind: 'capability', capability: body.capability as ProjectCapability }
-        : null;
+  if (maxAgeSeconds !== undefined) return refusal('claim takes no maxAgeSeconds', 'parse');
   // An instruction is the Deployment's own, written at dispatch; no runtime sends one.
-  if (body.instruction != null) return Response.json(refused(ctx, refusal('a claim carries no instruction: the Deployment writes a run\'s instruction when it dispatches it', 'field_retired')));
-  const startedAt = body.startedAt ?? ctx.now;
-  const harness = body.harness;
-  const provider = body.provider;
-  const model = body.model;
-  const runContext = body.runContext;
-  if (id === null || agentId === null || task === null || admission === null
+  if (instruction != null) return refusal('a claim carries no instruction: the Deployment writes a run\'s instruction when it dispatches it', 'field_retired');
+  const declared = capability === undefined ? captureDriven : (PROJECT_CAPABILITIES as readonly unknown[]).includes(capability);
+  if (id === null || agentId === null || task === null || !declared
     || harness === undefined || provider === undefined || model === undefined || runContext === undefined) {
-    return Response.json(refused(ctx, refusal('claim requires an id, agentId and task each an identifier, either a known capability or captureDriven, and a runContext that is a JSON object', 'parse')));
+    return refusal('claim requires an id, agentId and task each an identifier, either a known capability or captureDriven, and a runContext that is a JSON object', 'parse');
   }
-
-  const row: RunInsert = {
-    id, agentId, task, instruction: null, harness, provider, model,
-    dryRun: body.dryRun === true, startedAt, runContext, dispatchedBy: ctx.tokenId,
-  };
-  // A runtime claims only a run the server dispatched under this credential.
-  const embedding = task === 'embedding-reconcile';
-  const outcome = await claimRun(env.db, { projectId: ctx.projectId }, row, {
-    taskName: task, admission: embedding ? { kind: 'embedding' } : admission,
-    dispatchedOnly: true, caller: runtimeCaller(ctx),
-    ...(embedding ? { embeddingConfigured: env.vectors !== undefined && (await env.embeddingProvider?.()) != null } : {}),
-  }, ctx.now);
-  if (outcome.claimed) return Response.json({ persisted: true, claimed: true, runId: id });
-  // A Project not admitted to the capability is a settled answer, not contention:
-  // it names the capability so a caller reports what to enable rather than retrying.
-  if (outcome.notAdmitted !== undefined) {
-    return Response.json({ persisted: true, claimed: false, notAdmitted: outcome.notAdmitted });
-  }
-  // No provider configured is settled the same way: an operator supplies one, or
-  // this task does not run. A caller retrying would never see it clear.
-  if (outcome.noProvider === true) {
-    return Response.json({ persisted: true, claimed: false, noProvider: true });
-  }
-  return Response.json({ persisted: true, claimed: false, running: outcome.running });
-}
+  return { harness, provider, model, startedAt: startedAt ?? now };
+}, (outcome, { id }) => {
+  if (outcome.claimed) return { persisted: true, claimed: true, runId: id };
+  // A capability the Project does not hold and a provider nobody configured are settled answers, not contention: each
+  // says what to supply, and a caller retrying would never see it clear.
+  if (outcome.notAdmitted !== undefined) return { persisted: true, claimed: false, notAdmitted: outcome.notAdmitted };
+  if (outcome.noProvider === true) return { persisted: true, claimed: false, noProvider: true };
+  return { persisted: true, claimed: false, running: outcome.running };
+});
 
 /**
  * Register the agent identity this Deployment runs under.
@@ -125,137 +77,39 @@ export async function handleRegisterAgent(env: ServerEnv, ctx: OwnerContext): Pr
 /** Every agent identity this Deployment holds. */
 export const handleAgents = deploymentSummary('agents', () => undefined, agents => ok({ agents }));
 
-/** Terminal writes require the credential currently named by the run. */
-function foreignCredentialAnswer(ctx: RouteContext, before: RunRow | null): Response | null {
-  if (ctx.memberId === HARNESS_MEMBER_ID && before?.dispatchedBy === ctx.tokenId) return null;
-  return Response.json(refused(ctx, refusal(STALE_CREDENTIAL_REFUSAL, 'refused')));
-}
-
-/** Either the refusal a write is answered with, or how many rows it moved. */
-type RunWrite = { refused: Response } | { changed: number };
-
-/** Run status and retirement of its dispatch credential commit under the caller's authority. */
-async function endRunAsCaller(
-  env: ServerEnv, ctx: RouteContext, runId: string, before: RunRow | null,
-  update: RunUpdate, options: { errorCode?: RunErrorCode; refusalId?: string | null; context?: Readonly<Record<string, string>> } = {},
-): Promise<RunWrite> {
-  const foreign = foreignCredentialAnswer(ctx, before);
-  if (foreign !== null) return { refused: foreign };
-  const scope = { projectId: ctx.projectId };
-  const changed = await commitRunUpdate(env, scope, runId, update, {
-    now: ctx.now, context: options.context,
-    errorCode: options.errorCode ?? diagnosticErrorCode(typeof update.error === 'string' ? update.error : null),
-    caller: { ...runtimeCaller(ctx), ...(options.errorCode === undefined && options.refusalId != null ? { refusalId: options.refusalId } : {}) },
-  });
-  if (changed === 1) {
-    try {
-      if (before !== null) emitLateHarnessError(ctx.projectId, before, options.context);
-      if (terminalRun(update.status)) await drainQueue(env, ctx.now);
-    } catch (error) {
-      emit({ kind: 'run_close_followup_failed', runId, error_class: classify(error) });
-    }
-  }
-  return { changed };
-}
-
-/** Columns admitted by the in-process run update channel. Other store columns are refused. */
-const ROUTE_UPDATE_COLUMNS = Object.keys(RUN_UPDATE_FIELDS);
-
 /**
- * Apply a partial update to one run.
+ * Apply a partial update to the run.
  *
  * A column outside `RUN_UPDATE_COLUMNS` is a refusal rather than a silent
  * ignore: a caller that believes it moved a run to another Project must be told
  * it did not, and an ignored field reads exactly like an applied one.
- *
- * A run closing as completed is held to what its task owes
- * (`core/run-postconditions.ts`): a close the evidence does not support is
- * recorded as a failure with what is missing, and the caller is told its update
- * did not land as asked.
- *
- * A run that has already ended keeps the ending it has. The store refuses the
- * status change in its own WHERE clause; this route reads the row back on a
- * write that moved nothing and answers `terminal`, so a runtime posting a
- * second ending learns the row is closed rather than reading the refusal as a
- * run in another Project. Posting the ending the row already carries is applied
- * rather than refused — a retry must be safe. An update carrying no status still
- * applies to a terminal row.
  */
-export async function handleUpdateRun(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  const body = readRunFields(ctx.body, '/runs/update');
-  if (!body) return Response.json(refused(ctx, BAD_BODY));
-  const runId = body.runId;
-  const update = body.update;
-  if (body.refusalId === undefined || runId === null || typeof update !== 'object' || update === null || Array.isArray(update)) {
-    return Response.json(refused(ctx, refusal('update requires runId and an update object', 'parse')));
-  }
-  const settable = new Set<string>(RUN_UPDATE_COLUMNS);
-  const rejected = Object.keys(update).filter((k) => !settable.has(k));
-  if (rejected.length > 0) {
-    return Response.json(refused(ctx, refusal(`update names columns it may not set: ${rejected.sort().join(', ')}`, 'refused')));
-  }
-  const retired = Object.keys(update).filter((k) => !(ROUTE_UPDATE_COLUMNS as readonly string[]).includes(k));
-  if (retired.length > 0) {
-    return Response.json(refused(ctx, refusal(`update names columns no runtime sets in 2.0: ${retired.sort().join(', ')}`, 'field_retired')));
-  }
-  const scope = { projectId: ctx.projectId };
-  const guarded = 'status' in update;
-  const row = await getRun(env.db, scope, runId);
-  const before = row;
-  let runUpdate = decodeRunUpdate(update as Record<string, unknown>, row?.harness ?? null);
-  if (runUpdate === null) {
-    return Response.json(refused(ctx, refusal('update holds a value outside its column\'s shape: an error is text, usage and cost data are JSON objects, a cost source an identifier, and the rest numbers', 'invalid_field')));
-  }
-  // Before anything else this route answers: a caller holding a credential the
-  // row does not name learns that, rather than learning what the row ended as.
-  const foreign = foreignCredentialAnswer(ctx, before);
-  if (foreign !== null) return foreign;
-  const settled = guarded ? endedAnswer(before?.status, runUpdate.status) : null;
-  if (settled !== null) return settled;
-  let context: Record<string, string> | undefined;
-  if (before !== null && finishedRun(runUpdate.status)) {
-    const reportedError = typeof runUpdate.error === 'string' ? runUpdate.error : null;
-    const ending = await decideRunEnd(env.db, scope, before, runUpdate.status, reportedError);
-    context = runEndingContext(ending.endedNote, reportedError);
-    if (ending.unmet !== null) {
-      const written = await endRunAsCaller(env, ctx, runId, before, { ...runUpdate, status: runStatus.key.failed, completed_at: ctx.now, error: ending.unmet } as RunUpdate, { errorCode: closeErrorCode(ending.unmet), context });
-      if ('refused' in written) return written.refused;
-      const raced = written.changed === 0 ? endedAnswer((await getRun(env.db, scope, runId))?.status, 'failed') : null;
-      if (raced !== null) return raced;
-      return Response.json({ persisted: true, changed: written.changed, applied: false, reason: 'postcondition' });
-    }
-    runUpdate = { ...runUpdate, status: ending.status, ...(ending.endedNote === null ? {} : { error: null }) };
-  }
-  const written = await endRunAsCaller(env, ctx, runId, before, runUpdate, { refusalId: body.refusalId, context });
-  if ('refused' in written) return written.refused;
-  const changed = written.changed;
-  if (changed === 1) return Response.json({ persisted: true, changed, applied: true });
-  const raced = guarded ? endedAnswer((await getRun(env.db, scope, runId))?.status, runUpdate.status) : null;
-  if (raced !== null) return raced;
-  // A write that moved nothing says so: reporting a run as ended requires this
-  // route to say the write landed.
-  return Response.json({ persisted: true, changed, applied: false });
-}
+export const handleUpdateRun = runControl('update', (fields, run) => {
+  const { runId, update, refusalId } = readRunFields(fields, '/runs/update');
+  if (refusalId === undefined || runId === null || update === null) return refusal('update requires runId and an update object', 'parse');
+  const beyond = (columns: readonly string[]) => Object.keys(update).filter(key => !columns.includes(key)).sort();
+  const rejected = beyond(RUN_UPDATE_COLUMNS);
+  if (rejected.length > 0) return refusal(`update names columns it may not set: ${rejected.join(', ')}`, 'refused');
+  const retired = beyond(Object.keys(RUN_UPDATE_FIELDS));
+  if (retired.length > 0) return refusal(`update names columns no runtime sets in 2.0: ${retired.join(', ')}`, 'field_retired');
+  const decoded = decodeRunUpdate(update, run.harness);
+  return decoded === null
+    ? refusal('update holds a value outside its column\'s shape: an error is text, usage and cost data are JSON objects, a cost source an identifier, and the rest numbers', 'invalid_field')
+    : { refusalId, update: decoded };
+}, result => 'stale' in result ? refusal(STALE_CREDENTIAL_REFUSAL, 'refused') : { persisted: true, ...result });
 
-/**
- * Record a report for the dispatch admitted by the pipeline. The write rechecks
- * the credential and live attempt in the statement that inserts the report.
- */
-export async function handleWriteReport(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  const offer = readRunFields(ctx.body, '/runs/report');
-  if (!offer) return Response.json(refused(ctx, BAD_BODY));
-  const body = await maskWrite(env, offer, REPORT_TEXT_FIELDS);
-  const runId = body.runId;
-  const agentId = body.agentId;
-  const action = body.action;
-  const summary = body.summary;
-  const details = body.details;
+/** Record the report the run closes on. */
+export const handleWriteReport = runControl('report', fields => {
+  const { runId, agentId, action, summary, details, audit } = readRunFields(fields, '/runs/report');
   if (runId === null || agentId === null || action === null || summary === null || details === undefined) {
-    return Response.json(refused(ctx, refusal('a report requires a runId, agentId and action each an identifier, and a summary within bounds', 'parse')));
+    return refusal('a report requires a runId, agentId and action each an identifier, and a summary within bounds', 'parse');
   }
-  const recorded = await recordReport(env.db, { projectId: ctx.projectId }, { runId, agentId, action, summary, details, audit: body.audit, createdAt: ctx.now }, runtimeCaller(ctx));
-  if (!recorded.recorded) {
-    return Response.json(refused(ctx, refusal(recorded.reason === 'unaccepted' ? recorded.error : 'report names a run this Project does not hold, or an agent this Deployment does not know', 'parse')));
-  }
-  return Response.json({ persisted: true, recorded: true, ...(recorded.auditError === null ? {} : { auditError: recorded.auditError }) });
-}
+  return { agentId, action, summary, details, audit };
+}, outcome => outcome.recorded
+  ? { persisted: true, recorded: true, ...(outcome.auditError === null ? {} : { auditError: outcome.auditError }) }
+  : refusal(outcome.reason === 'unaccepted' ? outcome.error : 'report names a run this Project does not hold, or an agent this Deployment does not know', 'parse'));
+
+/** Advance the index of the run's Project by one step. */
+export const handleEmbeddingStep = runControl('embedding-step',
+  fields => readRunFields(fields, '/runs/embedding-step').runId === null ? refusal('embedding step requires runId', 'parse') : {},
+  step => step === null ? { persisted: true, held: false } : { persisted: true, held: true, ...step });

@@ -8,7 +8,7 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
-import { isOperationHandler, type CarriedInput, type ProtocolOperation, type SessionOperation } from './auth/operation-handler.js';
+import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
 import { admittedStore, registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
@@ -20,17 +20,16 @@ import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
-import { runControlRefusalCode } from '@goondocks/myco-shared/run-control';
+import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
 import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
 import { TURN_END_HEADER } from './ingest/turns.js';
 import { stampRequest, automaticRequest } from './core/activity.js';
-import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type MemberHandler, type Route, type Shape } from './routes.js';
+import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type Route, type Shape } from './routes.js';
 import { activateSuccessor, authenticateServerMemberToken, releasedRunCredential, detectLineageReplay, LINEAGE_REPLAY_REVOKER, MEMBER_LINEAGE_IDLE_MS, LINEAGE_REPLAYED_CODE, MEMBER_TOKEN_PATTERN, revokedForReplay, revokeMemberLineage, type ExpiryAdmission, type MemberAuth } from './auth/tokens.js';
-import { IN_PROCESS_SCOPE, CONTROL_CAPABILITIES, heldRunOfCredential, runDeadline, runtimeCaller } from './api/run-admission.js';
-import { runWriteStore, RunWriteExpired } from './core/run-write-store.js';
-import { recordRunCall, runCallResult, RUN_CALL_RESULT_CHARS } from './db/runs/evidence.js';
-import { recordRunControlRefusal, type HeldRun } from './db/runs/lifecycle.js';
+import { IN_PROCESS_SCOPE } from './api/run-admission.js';
+import { drainQueue } from './core/harness.js';
+import { recordRunControlRefusal } from './db/runs/lifecycle.js';
 import {
   HARNESS_MEMBER_ID,
   FEATURES_HEADER,
@@ -111,6 +110,8 @@ type MemberRoute = Extract<Route, { auth: 'member' }>;
 /** A route that speaks a protocol to whichever principal its declaration admits: a member, a run or an External Agent grant. */
 type ProtocolRoute = Extract<MemberRoute, { protocol: ProtocolOperation }>;
 const speaksProtocol = (route: Route): route is ProtocolRoute => 'protocol' in route;
+/** A route a run's credential drives its own run through. */
+type RunControlRoute = Extract<MemberRoute, { handler: RunControlOperation }>;
 /** A route scoped to the whole Deployment rather than to one Project. */
 type DeploymentRoute = Extract<MemberRoute, { scope: 'deployment' }>;
 const deploymentScoped = (route: MemberRoute): route is DeploymentRoute => 'scope' in route && route.scope === 'deployment';
@@ -226,53 +227,12 @@ function requestedProject(request: Request): string | null {
 }
 const PROTOCOL_VALUE = /^[0-9]+$/;
 
-/** A terminal refusal of the caller's own request: 200, never retried, in the route's refusal shape, carrying the classifier as its `code` beside the `reason`; telemetry carries the classifier only. */
-/**
- * Record one run route a container drove, against the run its credential holds.
- *
- * Both doors a run calls through record on one rule: a call the Deployment
- * ADMITTED and answered. A refused route answers `persisted: false` and writes
- * nothing at all, which is what keeps a credential from turning calls it may not
- * make into rows — the same rule the MCP door applies to a call off a run's
- * surface.
- *
- * The run is normally the one resolved before the handler ran. A claim is the
- * exception: it is the call that MAKES a run held, so nothing held it beforehand
- * and the run is resolved again once the claim has been answered. A container
- * that claims and then dies is then a run with one call against it rather than a
- * run that reads as never having reached this Deployment at all.
- */
-async function recordRunRoute(
-  env: ServerEnv,
-  auth: MemberAuth,
-  call: { path: string; answered: Response; heldBefore: HeldRun | null; now: number; durationMs: number | null },
-): Promise<void> {
-  const { path, answered, heldBefore, now, durationMs } = call;
-  let persisted = false;
-  let answer: Record<string, unknown> = {};
-  try {
-    const result = await answered.clone().json() as Record<string, unknown>;
-    answer = typeof result === 'object' && result !== null ? result : {};
-    persisted = result.persisted === true && result.claimed !== false && !(result.applied === false && result.changed === 0);
-  } catch {
-    persisted = false;
-  }
-  if (!persisted) return;
-  const held = heldBefore ?? await heldRunOfCredential(env, auth, now);
-  if (held === null) return;
-  // A step route names the step it took in `phase`; that is the call's operation, and the rest of its answer its result.
-  const op = typeof answer.phase === 'string' && answer.phase.length > 0 ? answer.phase.slice(0, RUN_CALL_RESULT_CHARS) : null;
-  await recordRunCall(env.db, { projectId: held.projectId }, { runId: held.id, toolName: path, op, durationMs, recordedAt: now, result: runCallResult(answer, ROUTE_ANSWER_ENVELOPE) });
-}
-
-/** The fields of a run route's answer that say whether it was admitted, never what it did. */
-const ROUTE_ANSWER_ENVELOPE: ReadonlySet<string> = new Set(['persisted', 'held', 'claimed', 'applied', 'phase']);
-
 /** Every worker route reports a subject that lost authority as an unheld lease. */
 function workerLivenessAnswer(path: string): Response {
   return Response.json({ persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: LEASE_UNHELD.stale });
 }
 
+/** A terminal refusal of the caller's own request: 200, never retried, in the route's refusal shape, carrying the classifier as its `code` beside the `reason`; telemetry carries the classifier only. */
 function refuse(auth: MemberAuth, shape: Shape, reason: string, classifier: Classifier, named: Record<string, string> = {}): Response {
   emit({ kind: shape === 'stored' ? 'blob_refused' : shape === 'answered' ? 'mcp_refused' : 'ingest_refused', memberId: auth.memberId, tokenId: auth.tokenId, reason: classifier, ...named });
   return refusalResponse(shape, classifier, reason, 'terminal');
@@ -542,7 +502,7 @@ export function createServer(deps: ServerDeps) {
           const body = await readBoundedBody(request, MAX_BODY_BYTES);
           if (projectId !== null && body.ok) {
             const admission = await authorizeHttp(env, matched.route.authorization, { kind: 'run', tokenId: released.tokenId, released: true },
-              { projectId, path: matched.route.path, body: parseJsonObject(body.text) ?? {} }, now);
+              { projectId, body: parseJsonObject(body.text) ?? {} }, now);
             if (admission.kind === 'authorized' && admission.settled) return withProtocol(admission.settled);
           }
           return anonymous();
@@ -919,45 +879,32 @@ export function createServer(deps: ServerDeps) {
     }
   }
 
-  /** The retained runtime channel receives only its credential-bound dispatch and Project. */
-  async function asRunControl(request: Request, env: ServerEnv, auth: MemberAuth, route: Extract<MemberRoute, { bodyMode: 'json'; handler: MemberHandler }>, now: number): Promise<Response> {
-    const receipt = async (response: Response): Promise<Response> => {
-      const result = await response.clone().json() as Record<string, unknown>;
-      const code = runControlRefusalCode(result.code);
-      if (result.persisted !== false || code === null) return response;
+  /**
+   * A run driving itself over the in-process channel. Its route's operation is given what it sent, and takes the run and
+   * its Project from the decision. A request refused before it was admitted to a run keeps its receipt on the one run the
+   * credential leaves open.
+   */
+  async function asRunControl(request: Request, env: ServerEnv, auth: MemberAuth, route: RunControlRoute, now: number): Promise<Response> {
+    const turnedAway = async (reason: string, code: Classifier & RunControlRefusalCode): Promise<Response> => {
+      const answer = refuse(auth, shapeOf(route), reason, code);
       const refusalId = await recordRunControlRefusal(env.db, auth.tokenId, code);
-      return refusalId === null ? response : Response.json({ ...result, refusalId }, { status: response.status, headers: response.headers });
+      return refusalId === null ? answer : Response.json({ ...await answer.json() as object, refusalId });
     };
     const projectId = requestedProject(request);
-    if (projectId === null) return receipt(refuse(auth, shapeOf(route), NO_PROJECT, 'no_project'));
+    if (projectId === null) return turnedAway(NO_PROJECT, 'no_project');
     const body = await readBoundedBody(request, MAX_BODY_BYTES);
-    if (!body.ok) return receipt(refuse(auth, shapeOf(route), body.reason, 'body_cap'));
-    if (auth.machineId === null) return receipt(refuse(auth, shapeOf(route), NO_MACHINE_IDENTITY, 'no_machine_identity'));
-    const context = { projectId, memberId: auth.memberId, machineId: auth.machineId,
-      tokenId: auth.tokenId, expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt,
-      runtime: auth.runtime, body: body.text, now, clock: deps.now, origin: new URL(request.url).origin };
-    const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId },
-      { projectId, path: route.path, body: parseJsonObject(body.text) ?? {} }, now);
+    if (!body.ok) return turnedAway(body.reason, 'body_cap');
+    if (auth.machineId === null) return turnedAway(NO_MACHINE_IDENTITY, 'no_machine_identity');
+    const fields = parseJsonObject(body.text) ?? {};
+    const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId }, { projectId, body: fields }, now);
     if (decision.kind === 'refused') {
-      if (decision.code === 'no_project') return receipt(refuse(auth, shapeOf(route), decision.message, decision.code));
-      if (decision.code === 'run_scope') return receipt(refuse(auth, shapeOf(route), IN_PROCESS_SCOPE, 'run_scope'));
-      return receipt(refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run'));
+      if (decision.code === 'no_project') return turnedAway(decision.message, decision.code);
+      return decision.code === 'run_scope' ? turnedAway(IN_PROCESS_SCOPE, 'run_scope') : turnedAway(NO_LIVE_RUN, 'no_run');
     }
     if (decision.settled) return decision.settled;
-    const admission = decision.scope;
-    if (admission.kind !== 'heldRun') return receipt(refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope'));
-    const principal = { ...context, runDeadline: runDeadline(admission.run) };
-    const guarded = CONTROL_CAPABILITIES[route.path]?.writeGuard === 'batch'
-      ? { ...env, db: runWriteStore(env.db, projectId, admission.run.id, runtimeCaller(principal)) } : env;
-    let answered: Response;
-    const started = deps.now();
-    try { answered = await route.handler(guarded, principal); }
-    catch (error) {
-      if (!(error instanceof RunWriteExpired)) throw error;
-      answered = refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run');
-    }
-    await recordRunRoute(env, auth, { path: route.path, answered, heldBefore: admission.run, now, durationMs: Math.max(0, deps.now() - started) });
-    return receipt(answered);
+    const { handler } = route;
+    return isOperationHandler(handler, route.authorization)
+      ? handler.invoke(decision, { env, fields, now, drain: () => drainQueue(env, now) }, deps.now) : unauthorized();
   }
 
   async function handleRequest(request: Request, env: ServerEnv): Promise<Response> {

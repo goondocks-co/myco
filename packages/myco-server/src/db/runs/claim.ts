@@ -149,6 +149,11 @@ export async function recordDispatch(db: RelationalStore, scope: ProjectKey, rec
   return writeDispatchRecord(db, statement, admission, [runInputSessionAvailable(scope.projectId, record.task, record.runContext, record.dispatchSpec ?? null)]);
 }
 
+/** The run as one that did not take it is told of it, or null where the Project holds none by that id. */
+export async function runReference(db: RelationalStore, scope: ProjectKey, runId: string): Promise<RunningRunRef | null> {
+  return (await readSet(db, runReferenceRead.bind(scope.projectId, runId)))[0][0] ?? null;
+}
+
 export async function claimRun(
   db: RelationalStore,
   scope: ProjectKey,
@@ -170,8 +175,7 @@ export async function claimRun(
   const failedClaim = async (): Promise<ClaimOutcome> => {
     const denied = await admissionRefusal();
     if (denied !== null) return denied;
-    const held = ((await readSet(db, runReferenceRead.bind(scope.projectId, row.id)))[0][0] ?? null);
-    return { claimed: false, running: held ?? null };
+    return { claimed: false, running: await runReference(db, scope, row.id) };
   };
   if (row.dispatchedBy !== null) {
     const caller = runCallerGuard(guard.caller, UNCLAIMED_RUN_STATUSES);

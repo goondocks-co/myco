@@ -8,11 +8,9 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { MaterialRead } from '../../core/material-pages.js';
 import type { RunErrorCode } from '../../core/reader-codes.js';
 import type { ProjectKey } from '../../read/scope.js';
-import { heldRuns } from './credential-runs.js';
 import { RUN_COLUMNS } from './run-columns.js';
 import { runDeadlineSql, SQL_NOW_MS } from '../../core/run-deadline.js';
 import { contextValue, DISPATCH_ACTOR_SQL } from '../run-context.js';
-import { runCallerGuard } from './claim.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 import { commit, first, read, readSet, write, type BindValue, type Statement } from '../index.js';
 import { shapedStatements } from './statement-shapes.js';
@@ -92,30 +90,24 @@ export async function getWorkerExecution(db: RelationalStore, scope: ProjectKey,
 /** A run row with the Project it belongs to: what a read keyed by credential answers; a credential spans every Project of its Deployment. */
 export type HeldRun = RunRow & { projectId: string };
 
-/** Every `running` row this credential dispatched whose runner parent keeps its authority, in any Project — read by the credential alone, which `idx_agent_runs_credential` serves. */
-export async function liveRunsOfCredential(db: RelationalStore, tokenId: string): Promise<HeldRun[]> {
-  const [rows] = await readSet(db, heldRuns.bind(tokenId, null));
-  return rows;
-}
-
 const controlRefusalReceipt = shapedStatements<Statement<BindValue[], { refusalId: string }, 'write'>>();
 const openCredentialRuns = read<[token: string], { projectId: string; id: string }>({ name: 'runs.openOfCredential', sql: `SELECT project_id AS projectId, id FROM agent_runs WHERE dispatched_by = ?1 AND ${LIVE_RUN_STATUSES}` });
 
-/** Record a server refusal receipt for the unique open run dispatched under this credential. */
-export async function recordRunControlRefusal(db: RelationalStore, tokenId: string, code: RunControlRefusalCode, caller?: RunCaller): Promise<string | null> {
-  const guard = runCallerGuard(caller);
+/** Record a server refusal receipt for the unique open run dispatched under this credential, and only where that is `admitted` once a request was admitted to one. */
+export async function recordRunControlRefusal(db: RelationalStore, tokenId: string, code: RunControlRefusalCode, admitted?: ProjectKey & { id: string }): Promise<string | null> {
   const key = `runControlRefusals.${code}`;
   // A non-object context is retained verbatim under unparsedRunContext.
   // One receipt per code bounds the record; repeated refusals of that code share it.
-  const receipt = controlRefusalReceipt(`${code.replace(/_(.)/g, (_, letter: string) => letter.toUpperCase())}${caller === undefined ? 'Any' : 'Caller'}`, shape => write<BindValue[], { refusalId: string }>({ name: `runs.controlRefusal.${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(${RUN_CONTEXT_OBJECT_SQL}, '$.${key}',
+  const receipt = controlRefusalReceipt(code.replace(/_(.)/g, (_, letter: string) => letter.toUpperCase()), shape => write<BindValue[], { refusalId: string }>({ name: `runs.controlRefusal.${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(${RUN_CONTEXT_OBJECT_SQL}, '$.${key}',
       CASE WHEN ${contextValue(`${key}.tokenId`)} = ? THEN ${contextValue(key)} ELSE json(?) END)
-    WHERE project_id = ? AND id = ? AND dispatched_by = ? AND ${LIVE_RUN_STATUSES}${guard.sql}
+    WHERE project_id = ? AND id = ? AND dispatched_by = ? AND ${LIVE_RUN_STATUSES}
       AND (SELECT COUNT(*) FROM agent_runs WHERE dispatched_by = ? AND ${LIVE_RUN_STATUSES}) = 1
     RETURNING ${contextValue(`${key}.id`)} AS refusalId` }));
   const [open] = await readSet(db, openCredentialRuns.bind(tokenId));
   if (open.length !== 1) return null;
   const run = open[0]!;
-  const row = await first(db, receipt.bind(tokenId, JSON.stringify({ tokenId, code, id: crypto.randomUUID() }), run.projectId, run.id, tokenId, ...guard.params, tokenId));
+  if (admitted !== undefined && (run.projectId !== admitted.projectId || run.id !== admitted.id)) return null;
+  const row = await first(db, receipt.bind(tokenId, JSON.stringify({ tokenId, code, id: crypto.randomUUID() }), run.projectId, run.id, tokenId, tokenId));
   return row?.refusalId ?? null;
 }
 
