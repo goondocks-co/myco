@@ -191,9 +191,17 @@ describe('credential lineage heads', () => {
       await insert(LIN, 'machine_2', 'NULL', '?3 - 1').run();
       const current = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_1' }, NOW);
       await build(db);
+      await db.prepare("UPDATE member_credentials SET purpose='sandbox', bound_project_id='proj_1', source_enrollment_id='e' WHERE id=?").bind(ADA + '-0').run();
       const meter = measuredStore(d1!);
+      const sandbox = async (cursor = '') => (await answer(meter.db, handleCredentials, ADA, 'purpose=sandbox&limit=1' + cursor)).json() as Promise<{ rows: { id: string }[]; cursor: string | null }>;
+      const first = await sandbox();
+      const sparse = meter.reads();
+      expect(first.rows).toEqual([]);
+      expect(first.cursor).toBeTruthy();
+      expect((await sandbox('&cursor=' + encodeURIComponent(first.cursor!))).rows.map(row => row.id)).toEqual([ADA + '-0']);
       const measured = async (work: () => Promise<unknown>) => { meter.reset(); await work(); return meter.reads(); };
       return {
+        sparse,
         tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')),
         members: await measured(() => answer(meter.db, handleMembers, ADA, '')),
         detail: await measured(() => answer(meter.db, handleCredentials, ADA, 'purpose=person&limit=5')),
