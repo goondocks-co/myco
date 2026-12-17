@@ -82,7 +82,7 @@ export const recoveryAdministration = {
     return env.recovery === undefined ? { schedule: await scheduleOf(env, now) } : standing(administrator, await env.recovery.status());
   },
 
-  /** Forgets an unsettled export on an administrator's word. The command records whose word it was, and the producer checks their standing again. */
+  /** Forgets an unsettled export on an administrator's word. The command is stored only while they may still act, and the producer applies each stored command once. */
   async forgetUnsettledExport({ env, memberId, now }: ServerAdministrator) {
     if (env.recovery === undefined) return { refused: 'unavailable' as const };
     if (env.recovery.forgetUnsettledExport === undefined) return { refused: 'unrecorded' as const };

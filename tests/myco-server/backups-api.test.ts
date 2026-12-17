@@ -59,13 +59,10 @@ describe('the backup routes', () => {
     const id = createdBody.backup.id;
 
     const listed = await worker.fetch(await asOwner(db, '/api/backups'), env);
-    const listedBody = await listed.json() as { backups: Array<{ id: string; verification: { state: string }; pinned: number }>; cursor: string | null };
-    expect(listedBody.backups.map((b) => ({ id: b.id, state: b.verification.state }))).toEqual([{ id, state: 'verified' }]);
-    expect(listedBody.cursor).toBeNull();
+    expect(await listed.json()).toMatchObject({ backups: [{ id, verification: { state: 'verified' } }], cursor: null });
 
     const preview = await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/restore-preview`, {}), env);
-    const previewBody = await preview.json() as { foreignLineage: boolean; header: { counts: Record<string, number> } };
-    expect({ status: preview.status, foreign: previewBody.foreignLineage }).toEqual({ status: 200, foreign: false });
+    expect([preview.status, await preview.json()]).toMatchObject([200, { foreignLineage: false }]);
 
     const pinned = await worker.fetch(await asOwnerPost(db, `/api/backups/${id}/pin`, { pinned: true }), env);
     expect({ status: pinned.status, body: await pinned.json() }).toEqual({ status: 200, body: { pinned: true } });
@@ -81,8 +78,7 @@ describe('the backup routes', () => {
   it('serves the artifact for download, and restores an uploaded artifact through the same gates', async () => {
     const { env, db } = setup();
     await bootstrapOwnership(db, 'mem_machine_1', 'mem_machine_1', '0', Date.now());
-    const created = await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env);
-    const id = ((await created.json()) as { backup: { id: string } }).backup.id;
+    const { backup: { id } } = await (await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env)).json() as { backup: { id: string } };
 
     const artifact = await worker.fetch(await asOwner(db, `/api/backups/${id}/artifact`), env);
     const text = await artifact.text();
@@ -92,7 +88,7 @@ describe('the backup routes', () => {
     const other = setup();
     await bootstrapOwnership(other.db, 'mem_machine_1', 'mem_machine_1', '0', Date.now());
     const refused = await worker.fetch(await asOwnerPost(other.db, '/api/backups/restore-upload', { artifact: text }), other.env);
-    expect({ status: refused.status, error: ((await refused.json()) as { error: string }).error }).toEqual({ status: 409, error: 'foreign_lineage' });
+    expect([refused.status, await refused.json()]).toMatchObject([409, { error: 'foreign_lineage' }]);
 
     const adopted = await worker.fetch(await asOwnerPost(other.db, '/api/backups/restore-upload', { artifact: text, allowForeignLineage: true }), other.env);
     expect({ status: adopted.status, applied: ((await adopted.json()) as { applied: boolean }).applied }).toEqual({ status: 200, applied: true });
@@ -102,10 +98,9 @@ describe('the backup routes', () => {
     expect({ status: garbage.status, body: await garbage.json() }).toMatchObject({ status: 400, body: { reason: 'the file is not an export this server can read' } });
   });
 
-  it('answers 409 artifact_integrity on preview, restore and download for a stored artifact changed after creation, and serves its exact bytes once intact', async () => {
+  it('answers 409 artifact_integrity on preview, restore and download for a stored artifact changed after creation, serves its exact bytes once intact, and restores it on another Deployment only by consent', async () => {
     const { env, bucket, sqlite, db } = setup();
-    const created = await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env);
-    const backup = ((await created.json()) as { backup: { id: string; key: string; sha256: string } }).backup;
+    const { backup } = await (await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env)).json() as { backup: { id: string; key: string; sha256: string } };
     const original = bucket.objects.get(backup.key)!;
     const changed = original.bytes.slice();
     changed[changed.indexOf(0x7b) + 1] ^= 0x20;
@@ -125,7 +120,13 @@ describe('the backup routes', () => {
 
     bucket.objects.set(backup.key, original);
     const artifact = await worker.fetch(await asOwner(db, `/api/backups/${backup.id}/artifact`), env);
-    const bytes = new Uint8Array(await artifact.arrayBuffer());
-    expect({ status: artifact.status, sha256: createHash('sha256').update(bytes).digest('hex') }).toEqual({ status: 200, sha256: backup.sha256 });
+    expect({ status: artifact.status, sha256: createHash('sha256').update(new Uint8Array(await artifact.arrayBuffer())).digest('hex') }).toEqual({ status: 200, sha256: backup.sha256 });
+
+    sqlite.run("UPDATE schema_meta SET value='elsewhere' WHERE key='deployment_id'");
+    for (const allowForeignLineage of [undefined, 'true']) {
+      const foreign = await worker.fetch(await asOwnerPost(db, `/api/backups/${backup.id}/restore`, { allowForeignLineage }), env);
+      expect([foreign.status, await foreign.json()]).toMatchObject([409, { error: 'foreign_lineage' }]);
+    }
+    expect(sqlite.query('SELECT COUNT(*) AS n FROM restore_jobs').get()).toEqual({ n: 0 });
   });
 });
