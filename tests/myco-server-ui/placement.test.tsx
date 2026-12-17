@@ -84,6 +84,7 @@ it('shows nothing of who is in which project until everyone has been placed', as
   await screen.findByRole('heading', { level: 1, name: 'Project settings' });
   await waitFor(() => expect([client.getQueryState(['placement'])?.status, client.isFetching()]).toEqual(['success', 0]));
   expect(screen.queryByRole('button', { name: 'Add a person' })).toBeNull();
+  expect(screen.queryByText(/who is in it/)).toBeNull();
   cleanup();
   mount('/settings/people/projects');
   expect(await screen.findByText('Myco hasn’t placed people in projects on this server yet.')).toBeTruthy();
@@ -136,6 +137,7 @@ it('adds a person on a project’s settings with that project picked, and not to
   const people = await screen.findByRole('group', { name: 'People' });
   await waitFor(() => expect(people.textContent).toContain('Olga'));
   expect(people.textContent).toContain('removed from this server');
+  expect(screen.getByText(/who is in it/)).toBeTruthy();
   press(people, 'Add a person');
   const dialog = await screen.findByRole('dialog');
   expect((await within(dialog).findByRole('combobox', { name: /^Project/ })).textContent).toContain('Atlas');

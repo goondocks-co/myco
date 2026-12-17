@@ -20,7 +20,8 @@ import { AdminPage, useAnchorScroll } from '../AdminFrame';
  */
 export function ProjectSettingsPage({ projectId, projectName }: { projectId: string; projectName: string | null }) {
   const [renaming, setRenaming] = useState(false);
-  const settled = [usePlacement(), useCapabilities(projectId), useRepository(projectId), useGrants(projectId), useReleaseProvenance(projectId)].every((q) => !q.isPending);
+  const placement = usePlacement();
+  const settled = [placement, useCapabilities(projectId), useRepository(projectId), useGrants(projectId), useReleaseProvenance(projectId)].every((q) => !q.isPending);
   useAnchorScroll(settled);
   return (
     <AdminPage
@@ -28,7 +29,7 @@ export function ProjectSettingsPage({ projectId, projectName }: { projectId: str
       scope="project"
       title="Project settings"
       actions={<Button size="sm" disabled={projectName === null} onClick={() => setRenaming(true)}>Rename project</Button>}
-      lede={`How Myco works in ${projectName ?? 'this project'}: what it does there, the repository it reads, who is in it, who outside this server may read it, and whether its work has shipped.`}
+      lede={`How Myco works in ${projectName ?? 'this project'}: what it does there, the repository it reads, ${placement.data?.phase === 'complete' ? 'who is in it, ' : ''}who outside this server may read it, and whether its work has shipped.`}
     >
       <RenameProjectDialog
         project={renaming && projectName !== null ? { projectId, name: projectName } : null}

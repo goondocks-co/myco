@@ -54,8 +54,12 @@ export interface UnresolvedKey { generation: number; after: string }
 
 /** A page position names the placement it was read from, so a later placement never continues an earlier one's list. */
 export function decodeUnresolved(cursor: string): UnresolvedKey | null {
-  const [, generation, after] = /^(\d{1,15}):(\[".*"\])$/.exec(cursor) ?? [];
-  return generation === undefined || after === undefined ? null : { generation: Number(generation), after };
+  const [, generation, after] = /^(\d{1,15}):(\[.*\])$/.exec(cursor) ?? [];
+  if (generation === undefined || after === undefined) return null;
+  try {
+    const key = JSON.parse(after) as unknown[];
+    return key.length > 0 && key.every(part => typeof part === 'string') ? { generation: Number(generation), after } : null;
+  } catch { return null; }
 }
 
 const unresolved = read<[source: string, after: string, limit: number], UnresolvedRow>({

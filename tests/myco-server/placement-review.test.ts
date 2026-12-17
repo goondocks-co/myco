@@ -71,7 +71,8 @@ it('tells any admin who a placement put where and what it could not match, each 
   for (const path of ['placement', 'memberships', 'projects/atlas/members', 'projects/absent/members', 'placement/unresolved?source=project_remotes']) {
     expect(await ask('mem_lin', path)).toMatchObject({ status: 403, error: 'not_admin' });
   }
-  for (const path of ['memberships?cursor=x', 'memberships?member=x', 'projects/atlas/members?cursor=x', 'placement/unresolved', 'placement/unresolved?source=project_remotes&cursor=x', 'placement/unresolved?source=project_remotes&cursor=0:["x"]']) {
+  for (const path of ['memberships?cursor=x', 'memberships?member=x', 'projects/atlas/members?cursor=x', 'placement/unresolved', 'placement/unresolved?source=project_remotes&cursor=x', 'placement/unresolved?source=project_remotes&cursor=0:["x"]',
+    ...['["a"b"]', '[]', '[1]'].map(key => `placement/unresolved?source=project_remotes&cursor=1:${encodeURIComponent(key)}`)]) {
     expect(await ask('mem_bea', path)).toMatchObject({ status: 400, error: 'bad_request' });
   }
 });
@@ -103,13 +104,15 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 1 })).toMatchObject({ status: 409, error: 'placement_changed' });
 });
 
-it('counts people’s projects for an admin’s command line and not for a member’s', async () => {
-  const { db, env } = await rig();
-  const counts = async (memberId: string) => {
-    const { token } = await issueMemberToken(db, { memberId, machineId: `m_${memberId}` }, Date.now());
+it('counts people’s projects for an admin’s command line and not for a member’s or a credential bound to one project', async () => {
+  const { db, env, sqlite } = await rig();
+  const counts = async (memberId: string, bound?: string) => {
+    const { token, tokenId } = await issueMemberToken(db, { memberId, machineId: `m_${memberId}` }, Date.now());
+    if (bound) sqlite.run("UPDATE member_credentials SET purpose='sandbox',source_enrollment_id=id,bound_project_id=? WHERE id=?", [bound, tokenId]);
     const { members } = await (await worker.fetch(new Request('https://s/members/roles', { headers: memberHeaders(token) }), env)).json() as { members: { projects: number | null }[] };
     return new Set(members.map(row => row.projects));
   };
   expect(await counts('mem_bea')).toEqual(new Set([0]));
   expect(await counts('mem_lin')).toEqual(new Set([null]));
+  expect(await counts('mem_bea', 'atlas')).toEqual(new Set([null]));
 });
