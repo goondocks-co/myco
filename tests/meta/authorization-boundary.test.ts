@@ -1,6 +1,7 @@
 import { authorityPaths, throughBarrel } from './boundaries/handler-authority.js';
-import { administerServer, isOperationHandler, projectRead, protocolOperation, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
+import { administerServer, administratorTool, isOperationHandler, projectRead, protocolOperation, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import { dashboardPolicies, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import type { Authorized, ReadScope, ProjectSet } from '@myco-server-worker/auth/authorization.js';
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
@@ -245,6 +246,9 @@ describe('authorization registry and bypass boundary', () => {
       administerServer('storage', ({ blobs }) => void blobs);
       // @ts-expect-error A decoder is given no request.
       administerServer('storage', ({ request }) => void request);
+      const tooled = toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']);
+      // @ts-expect-error An administrator's tool names its read, so no registration is handed the environment.
+      administratorTool(async (_input: unknown, { env }: { env: ServerEnv }) => env, tooled, {});
       const spoken = protocolOperation(async () => new Response());
       // @ts-expect-error The protocol is spoken under its own policy alone.
       protocolOperation(self, async () => new Response());

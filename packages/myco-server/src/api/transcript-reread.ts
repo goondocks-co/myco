@@ -8,7 +8,7 @@
  * reports its progress. The parse itself runs in the tick under its ordinary
  * budget, not in this request.
  */
-import { deploymentOperation } from '../auth/operation-handler.js';
+import { administerServer, deploymentOperation } from '../auth/operation-handler.js';
 import { REREAD_SESSION_DELETED } from '../db/documents/reread.js';
 import { refused } from '../db/index.js';
 import { parserFor } from '../ingest/parsers/registry.js';
@@ -29,4 +29,4 @@ export const handleRereadTranscripts = deploymentOperation('reread', ({ form, fi
   },
 });
 
-export const handleRereadJob = deploymentOperation('rereadJob', ({ params }) => params.jobId, job => job === null ? notFound() : ok({ job }));
+export const handleRereadJob = administerServer('rereadJob', ({ params }) => params.jobId, job => job === null ? notFound() : ok({ job }));

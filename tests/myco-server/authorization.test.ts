@@ -10,7 +10,8 @@ import { authorizeHttp, credentialListScope } from '@myco-server-worker/auth/htt
 import { listCredentials } from '@myco-server-worker/read/credentials.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { memberPost, sqliteEnv } from './helpers/fixtures.js';
+import worker from '@myco-server-worker/index.js';
 
 const DEPLOYMENT = 'deployment-a';
 const MEMBER = 'member-a';
@@ -88,14 +89,22 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
 }
 
 describe('Deployment authorization policy', () => {
-  it('admits only members to source-specific legacy completion reads', () => {
+  it('admits only members to legacy completion reads, of a Project that stands', async () => {
     const route = ROUTES.find(route => route.path === '/import/legacy-history');
-    expect(route?.authorization).toMatchObject({ resource: 'processed', action: 'read', resolver: 'project', subjects: ['member'], transport: 'http', source: { operation: 'existing' } });
-    expect(route).toMatchObject({ auth: 'member', capture: false });
     for (const [actor, subject] of Object.entries(SUBJECTS)) {
       expect({ actor, allowed: authorizeDeclaration(subject, route?.authorization, {}, resource('processed')) }).toEqual({ actor, allowed: ['owner', 'admin', 'member'].includes(actor) });
     }
+    const e = sqliteEnv();
+    try {
+      const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const projects = () => e.sqlite.query('SELECT project_id FROM projects ORDER BY project_id').all();
+      const before = projects();
+      const ask = async (projectId: string) => (await worker.fetch(memberPost(token, { eventGroups: [[crypto.randomUUID()]] }, '/import/legacy-history', { 'x-myco-project': projectId }), e.env)).json();
+      expect([await ask('proj_1'), await ask('proj_new')]).toEqual([{ persisted: true, confirmed: false }, { persisted: false, code: 'no_project', reason: 'Project not found' }]);
+      expect(projects()).toEqual(before);
+    } finally { e.sqlite.close(); }
   });
+
   it('declares each device route and refuses inactive, foreign and incompatible actors', () => {
     const rows = [
       ['/auth/device/start', 'protocol', 'protocol', 'protocol', ['enrollment']],

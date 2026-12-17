@@ -162,8 +162,7 @@ export function sessionRefusal(refusal: Denial, memberId?: string): Response {
     case 'owner_pending': case 'member_revoked': return Response.json({ error: refusal.code }, { status: 409 });
     case 'not_owner': return Response.json({ error: refusal.code }, { status: 403 });
     case 'credential_edit': return Response.json({ revoked: false, revokedBy: memberId });
-    case 'not_claimant': return Response.json({ applied: false, reason: 'forbidden', detail: 'only the member this machine belongs to reaches its settings' }, { status: 403 });
-    case 'no_selector': case 'write_target': case 'no_project': case 'lookup_miss':
+    case 'not_claimant': case 'no_selector': case 'write_target': case 'no_project': case 'lookup_miss':
     case 'not_found': case 'spore_import': case 'bootstrap': case 'no_run':
     case 'run_scope': case 'project_archived': case 'runner_removed':
       return notFound();

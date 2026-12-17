@@ -1,6 +1,6 @@
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { credentialOperation, deploymentOperation, deploymentSummary, projectCommand, projectRead, type CommandRequest } from '../auth/operation-handler.js';
+import { administerReset, administerSecrets, administerSettings, credentialOperation, deploymentOperation, deploymentSummary, projectCommand, projectRead, type ServerQuery } from '../auth/operation-handler.js';
 import { record } from '../core/deployment-settings.js';
 import { emptyBody } from '../auth/members.js';
 import { notFound, ok } from './scope.js';
@@ -110,12 +110,12 @@ export const handleSetSetting = deploymentOperation('setLeaf', request => {
 }, settingsAnswer);
 
 /** The embedding choice a request body names: a provider, and its model and endpoint where the body carries them. */
-const choiceOf = ({ fields }: CommandRequest): EmbeddingChoice | Response => !('provider' in fields)
+const choiceOf = ({ fields }: Pick<ServerQuery, 'fields'>): EmbeddingChoice | Response => !('provider' in fields)
   ? malformed('embedding.provider', 'body must be an object carrying a provider')
   : { provider: fields.provider, ...(fields.model == null ? {} : { model: fields.model }), ...(fields.endpoint == null ? {} : { endpoint: fields.endpoint }) };
 
 /** `PUT /api/embedding`: set the embedding provider, and its model and endpoint, in one write. */
-export const handleSetEmbedding = deploymentOperation('setEmbedding', request => {
+export const handleSetEmbedding = administerSettings('setEmbedding', request => {
   const revisions = revisionOf('embedding.provider', request.ifMatch, revisionsOf(EMBEDDING_SELECTION_LEAVES), EMBEDDING_REVISIONS);
   if (revisions instanceof Response) return revisions;
   const choice = choiceOf(request);
@@ -139,7 +139,7 @@ export const handleEmbeddingSwitch = deploymentSummary('embeddingSwitch', () => 
  * `POST /api/embedding/switch`: start switching search to the provider and model the body names. The body carries
  * `confirm: true`, the answer to the confirmation the page asks for: the switch rebuilds search in the background.
  */
-export const handleStartEmbeddingSwitch = deploymentOperation('startSwitch', request => {
+export const handleStartEmbeddingSwitch = administerSettings('startSwitch', request => {
   const choice = choiceOf(request);
   if (choice instanceof Response) return choice;
   return request.fields.confirm === true ? { choice } : malformed('embedding.model', 'a switch of the embedding model must be confirmed');
@@ -149,19 +149,19 @@ export const handleStartEmbeddingSwitch = deploymentOperation('startSwitch', req
  * `POST /api/embedding/switch/estimate`: what switching search to the provider and model the body names would read and
  * cost, judged as starting the switch is. The page shows it in the confirmation before the switch starts.
  */
-export const handleEstimateEmbeddingSwitch = deploymentOperation('estimateSwitch', request => {
+export const handleEstimateEmbeddingSwitch = administerSettings('estimateSwitch', request => {
   const choice = choiceOf(request);
   return choice instanceof Response ? choice : { choice };
 }, answer => answer.applied ? ok({ applied: true, estimate: answer.estimate }) : switchRefused(answer.refusal));
 
 /** `DELETE /api/embedding/switch/{switchId}`: cancel the switch; search keeps its current model. */
-export const handleCancelEmbeddingSwitch = deploymentOperation('cancelSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
+export const handleCancelEmbeddingSwitch = administerSettings('cancelSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
 
 /** `POST /api/embedding/switch/{switchId}/resume`: resume a paused switch once its model can be reached. */
-export const handleResumeEmbeddingSwitch = deploymentOperation('resumeSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
+export const handleResumeEmbeddingSwitch = administerSettings('resumeSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
 
 /** Clear one configured leaf so its built-in value applies. */
-export const handleResetSetting = deploymentOperation('resetLeaf', request => {
+export const handleResetSetting = administerReset('resetLeaf', request => {
   const { leaf } = request.params;
   const revision = leafRevision(leaf, request.ifMatch);
   return revision instanceof Response ? revision : { leaf, revision };
@@ -170,8 +170,8 @@ export const handleResetSetting = deploymentOperation('resetLeaf', request => {
 const QUICK_JOBS_REVISIONS = `an object of every quick-jobs revision, such as {${QUICK_JOBS_CHOICE_LEAVES.map(leaf => `"${leaf}":0`).join(',')}}`;
 
 /** A quick-jobs choice as its body names it, or null where the body names none. */
-function quickJobsChoice({ fields: body, unread }: CommandRequest): QuickJobsChoiceBody | null {
-  if (unread || Object.keys(body).length !== 1) return null;
+function quickJobsChoice({ fields: body }: Pick<ServerQuery, 'fields'>): QuickJobsChoiceBody | null {
+  if (Object.keys(body).length !== 1) return null;
   if ('provider' in body) return body.provider === null || typeof body.provider === 'string' ? { provider: body.provider } as QuickJobsChoiceBody : null;
   const address = record(body.address);
   return address !== null && typeof address.base_url === 'string' && typeof address.model === 'string'
@@ -183,7 +183,7 @@ function quickJobsChoice({ fields: body, unread }: CommandRequest): QuickJobsCho
  * revision. `{ provider: "<id>" }` stores a bundled provider; `{ address: { base_url, model } }` stores an address and
  * its model; `{ provider: null }` returns quick jobs to this server's own answerer. Each removes what the others store.
  */
-export const handleChooseQuickJobs = deploymentOperation('chooseQuickJobs', request => {
+export const handleChooseQuickJobs = administerSettings('chooseQuickJobs', request => {
   const revisions = revisionOf(QUICK_JOBS_CHOICE_LEAVES[0], request.ifMatch, revisionsOf(QUICK_JOBS_CHOICE_LEAVES), QUICK_JOBS_REVISIONS);
   if (revisions instanceof Response) return revisions;
   const choice = quickJobsChoice(request);
@@ -193,14 +193,14 @@ export const handleChooseQuickJobs = deploymentOperation('chooseQuickJobs', requ
 }, settingsAnswer);
 
 /** Remove task override entries and fields that no longer have a Deployment consumer. */
-export const handleRepairTaskDocument = deploymentOperation('repairTasks', ({ form, fields, unread, ifMatch }) => {
+export const handleRepairTaskDocument = administerSettings('repairTasks', ({ form, fields, ifMatch }) => {
   const revision = leafRevision('agent.tasks', ifMatch);
   if (revision instanceof Response) return revision;
-  return form !== 'object' || unread || Object.keys(fields).length !== 0 ? malformed('agent.tasks', 'body must be an empty JSON object') : { revision };
+  return form !== 'object' || Object.keys(fields).length !== 0 ? malformed('agent.tasks', 'body must be an empty JSON object') : { revision };
 }, settingsAnswer);
 
 /** Change one task tier while preserving the live task overrides document. */
-export const handleSetTaskTier = deploymentOperation('setTaskTier', ({ fields: { task, tier }, ifMatch }) => {
+export const handleSetTaskTier = administerSettings('setTaskTier', ({ fields: { task, tier }, ifMatch }) => {
   const revision = leafRevision('agent.tasks', ifMatch);
   if (revision instanceof Response) return revision;
   return typeof task !== 'string' || !(tier === null || typeof tier === 'string')
@@ -220,14 +220,14 @@ export const handleSetProjectCapability = projectCommand('setCapability', reques
 }, settingsAnswer);
 
 /** What is configured, never what it is. */
-export const handleSecrets = deploymentOperation('secrets', () => undefined, secrets => ok({ secrets }));
+export const handleSecrets = administerSecrets('secrets', () => undefined, secrets => ok({ secrets }));
 
 /** Store a provider credential. The answer is its description, what every other reader may learn about it. */
-export const handleSetSecret = deploymentOperation('storeSecret', ({ params: { name }, fields: { value } }) => {
+export const handleSetSecret = administerSecrets('storeSecret', ({ params: { name }, fields: { value } }) => {
   if (!isSecretSlotName(name)) return notFound();
   if (typeof value !== 'string' || value.length === 0) return malformed(`secret.${name}`, 'body must carry a non-empty string `value`');
   return value.length > MAX_SECRET_CHARS ? malformed(`secret.${name}`, `value must be at most ${MAX_SECRET_CHARS} characters`) : { name, value };
 }, stored => stored.refused !== undefined ? malformed(`secret.${stored.name}`, stored.refused) : ok(stored));
 
 /** Remove a stored provider credential, under the same authority as storing one: removal silences what reads it. */
-export const handleDeleteSecret = deploymentOperation('deleteSecret', ({ params: { name } }) => isSecretSlotName(name) ? { name } : notFound(), ok);
+export const handleDeleteSecret = administerSecrets('deleteSecret', ({ params: { name } }) => isSecretSlotName(name) ? { name } : notFound(), ok);

@@ -90,9 +90,10 @@ export const asOwnerPost = async (db: RelationalStore, path: string, body?: unkn
   });
 
 /** What a dashboard operation answers a member who is admitted to it, over an environment no server was started with. */
-export async function askedBy(operation: SessionOperation, environment: object, { now, memberId = PRINCIPAL.id, tokenId, params = {}, body = {} }: { now: number; memberId?: string; tokenId?: string; params?: Record<string, string>; body?: Record<string, unknown> }): Promise<Response> {
+export async function askedBy(operation: SessionOperation, environment: object, { now, memberId = PRINCIPAL.id, tokenId, params = {}, query = '', body = {} }: { now: number; memberId?: string; tokenId?: string; params?: Record<string, string>; query?: string; body?: Record<string, unknown> }): Promise<Response> {
   const env = environment as Parameters<typeof authorizeHttp>[0] & object;
-  const decision = await authorizeHttp(env, operation.declaration, { kind: 'member', memberId, tokenId }, { params, body }, now);
+  const searchParams = new URLSearchParams(query);
+  const decision = await authorizeHttp(env, operation.declaration, { kind: 'member', memberId, tokenId }, { params, query: searchParams, body }, now);
   if (decision.kind === 'refused') throw new Error(decision.code);
-  return operation.invoke(decision, { env, now, origin: 'https://s', params, searchParams: new URLSearchParams(), body, form: 'object' }, () => now);
+  return operation.invoke(decision, { env, now, origin: 'https://s', params, searchParams, body, form: 'object' }, () => now);
 }

@@ -166,7 +166,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   if (action === 'owner') return subject.transport === 'http' && subject.role === 'owner';
   if (action === 'bootstrap') return subject.transport === 'http' && admin && resource.bootstrapAllowed === true && resource.ownerMemberId === subject.memberId;
   // An administrator reads what they run the server by through a tool as on the dashboard; changing it stays on the dashboard.
-  if (action === 'admin.read') return admin;
+  // It spans every Project, so a credential bound to one reads none of it.
+  if (action === 'admin.read') return admin && !subject.boundProjectId;
   if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
   // Placing a person in a Project is any administrator's, whoever the person is; a credential bound to one Project places nobody.
   if (action === 'place') return subject.transport === 'http' && admin && !subject.boundProjectId;

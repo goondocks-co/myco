@@ -10,12 +10,14 @@
  * error, so a caller sees what is missing rather than an empty result. One list
  * of them serves this registry and the Cortex payload alike.
  */
+import type { ObjectSchema } from '@goondocks/myco-shared/contract';
+import { decisionContract } from '@goondocks/myco-shared/decision-contract';
+import { storageContract } from '@goondocks/myco-shared/storage-contract';
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
 import { administratorTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
 import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';
-import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity, storageToolOperation } from './tools/cortex.js';
-import { decisionStateTool } from './tools/decision.js';
+import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity } from './tools/cortex.js';
 import { handlePlans, handlePlanSave, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
@@ -58,9 +60,9 @@ const reads = (read: Parameters<typeof projectTool>[1], subjects?: readonly Subj
 const change = <const N extends ToolChangeName>(name: N, handler: Parameters<typeof projectChange<N>>[3], resource: ResourceKind, action: WriteAction,
   textFields: readonly string[], subjects?: readonly SubjectKind[]): RegistryEntry =>
   operated(projectChange(name, toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects), textFields, handler));
-/** A summary of the Deployment, for an administrator whose call names a Project. */
-const summary = (read: Parameters<typeof administratorTool>[1]): RegistryEntry =>
-  operated(administratorTool(toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), read));
+/** A named summary of the Deployment, for an administrator whose call names a Project. */
+const summary = (name: Parameters<typeof administratorTool>[0], { options, answer }: { options: ObjectSchema; answer: ObjectSchema }): RegistryEntry =>
+  operated(administratorTool(name, toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), { inputSchema: options, answerSchema: answer }));
 
 const planSaveAction: AuthorizationDeclaration['action'] = {
   actions: ['status', 'capture'],
@@ -79,8 +81,8 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       canopy_map: reads(handleCortexCanopyMap, ['member']),
       prompt_preview: reads(handleCortexPromptPreview, ['member']),
       projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
-      storage: summary(storageToolOperation),
-      decision_models: summary(decisionStateTool),
+      storage: summary('storage', storageContract),
+      decision_models: summary('decisionState', decisionContract),
       ...notServed('myco_cortex'),
     },
   },

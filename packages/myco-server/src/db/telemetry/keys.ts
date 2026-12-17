@@ -19,7 +19,7 @@ export interface TelemetryKeyRow {
   clock_skew_ms: number | null;
   cleanup_done: number;
 }
-export const liveTelemetryKey = (now: string) => `revoked_at IS NULL AND rotated_to IS NULL AND expires_at>${now}`;
+const liveTelemetryKey = (now: string) => `revoked_at IS NULL AND rotated_to IS NULL AND expires_at>${now}`;
 export const liveTelemetryCount = (now: string) => `(SELECT COUNT(*) FROM telemetry_keys WHERE ${liveTelemetryKey(now)})`;
 
 export const TELEMETRY_KEY_ENDED = refusalCode('telemetry_key_ended');

@@ -127,16 +127,19 @@ describe('a machine\'s settings', () => {
     expect(await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', ['docs/plans'], 'mem_a', NOW)).toEqual({ applied: true });
   });
 
-  it('answer an admin who does not own the machine 403 on the dashboard, read and write alike, and write the path\'s machine whatever the body names', async () => {
+  it('answer another member\'s machine word for word as a missing one, read and write alike, and write the path\'s machine whatever the body names', async () => {
     const e = rig();
     const env = { ...e.env, ...OWNER_ENV };
     const as = async (sub: string, method: string, path: string, body?: unknown) => worker.fetch(new Request(`https://s${path}`, {
       method, headers: { cookie: await ownerCookie(e.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     }), env);
-    expect((await as('9100', 'GET', '/api/machines/m_a/settings')).status).toBe(403);
-    expect((await as('9100', 'PUT', '/api/machines/m_a/settings/capture.plan_dirs', { value: ['plans'] })).status).toBe(403);
-    expect((await as('9102', 'GET', '/api/machines/m_a/settings')).status).toBe(403);
+    const told = async (...request: Parameters<typeof as>) => { const answer = await as(...request); return { status: answer.status, headers: [...answer.headers], body: await answer.text() }; };
+    for (const sub of ['9100', '9102']) for (const [method, leaf, body] of [['GET', '', undefined], ['PUT', '/capture.plan_dirs', { value: ['plans'] }], ['PUT', '/capture.plan_dirs', {}], ['PUT', '/no.such.leaf', { value: 1 }]] as const) {
+      const theirs = await told(sub, method, `/api/machines/m_a/settings${leaf}`, body);
+      expect(theirs).toMatchObject({ status: 404, body: '{"error":"not_found"}' });
+      expect(theirs).toEqual(await told(sub, method, `/api/machines/m_gone/settings${leaf}`, body));
+    }
     expect((await as('9101', 'PUT', '/api/machines/m_a/settings/capture.plan_dirs', { value: ['plans'], machineId: 'm_b' })).status).toBe(200);
     expect({ a: await machineBlockFor(e.db, 'mem_a', 'm_a'), b: await machineBlockFor(e.db, 'mem_b', 'm_b') })
       .toEqual({ a: { leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['plans'] } }, b: { leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } } });

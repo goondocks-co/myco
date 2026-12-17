@@ -6,7 +6,7 @@ import { RunnerSignInUnavailable, RUNNER_NAME_PATTERN } from '../auth/runners.js
 import { WORKER_HEARTBEAT_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { parseFleetPage } from '../core/fleet-page.js';
 import { namedDevice } from './device.js';
-import { objectBody, ok, type DecodedBody } from './scope.js';
+import { notFound, objectBody, ok, type DecodedBody } from './scope.js';
 /**
  * The runner protocol a runner credential speaks beside the worker control plane — its contact and its rotation —
  * and the dashboard's runner list and owner controls. Each route decodes its ask and words the answer.
@@ -62,7 +62,6 @@ function parseRemovedCursor(raw: string): { removedAt: number; id: string } | nu
 }
 
 const nothing = () => undefined;
-const notFound = () => Response.json({ error: 'not_found' }, { status: 404 });
 const found = <Result>(present: (result: Result) => unknown) => (result: Result | null) => result === null ? notFound() : ok(present(result));
 
 /** Every runner sign-in surface reports an unavailable chosen key as the same actionable refusal. */

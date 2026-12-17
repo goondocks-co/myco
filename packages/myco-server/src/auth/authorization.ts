@@ -243,7 +243,6 @@ function refusedAction(declaration: AuthorizationDeclaration, action: Action, re
   if (resource.kind === 'credential' && declaration.resolver === 'credential' && action === 'edit') return deny('credential_edit');
   if (!resource.exists || declaration.resolver === 'machine' && resource.kind === 'credential') return deny('not_found');
   if (action === 'owner') return deny(resource.ownerPending ? 'owner_pending' : 'not_owner');
-  if (resource.kind === 'machine-settings') return deny(declaration.source.kind === 'own' ? 'not_claimant' : 'not_found');
   return deny(action === 'admin' || action === 'admin.read' || action === 'erase' ? 'not_admin' : 'not_found');
 }
 
@@ -613,7 +612,7 @@ export function projectsAction(subject: AuthorizationSubject, declaration: Autho
   return actions.some(action => permittedAction(subject, declaration, resource, action));
 }
 
-export async function operationProjection(db: RelationalStore, principal: Principal, now: number) {
+async function operationProjection(db: RelationalStore, principal: Principal, now: number) {
   const snapshot = await readAuthorization(db, identityQuery(principal, now));
   const held = liveHeld(snapshot, now);
   const subject = subjectOf(principal, 'mcp', snapshot, held);

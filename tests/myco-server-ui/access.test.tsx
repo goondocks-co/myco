@@ -408,7 +408,7 @@ describe('machines', () => {
       ] }),
       '/api/machines/ada_5a2d54af/settings/capture.auto_join_roots': () => {
         puts.push('capture.auto_join_roots');
-        return Response.json({ error: 'bad_request', reason: 'expected at most 16 paths' }, { status: 400 });
+        return puts.length > 1 ? Response.json({ error: 'not_found' }, { status: 404 }) : Response.json({ error: 'bad_request', reason: 'expected at most 16 paths' }, { status: 400 });
       },
       '/api/machines/ada_5a2d54af/settings/capture.plan_dirs': (init) => {
         puts.push('capture.plan_dirs');
@@ -433,6 +433,8 @@ describe('machines', () => {
     // The refused list keeps what the viewer typed, ready to change and save again.
     expect(within(captured).getByRole('list', { name: 'Folders it captures' }).textContent).toBe('~/Repos~/work');
     expect((within(dialog).getByRole('button', { name: 'Save folders' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save folders' }));
+    await waitFor(() => expect(within(captured).getByRole('alert').textContent).toBe('Not saved: This is no longer here, or it isn’t yours to change.'));
   });
 
   it('lists an expired machine as a former one, closed until asked for, and offers it no Stop', async () => {

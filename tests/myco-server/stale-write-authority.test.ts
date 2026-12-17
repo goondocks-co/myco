@@ -188,7 +188,7 @@ describe('a member route whose authority ended after its authorization', () => {
         written(`their_event_${++moved}`, theirs.tokenId);
       };
       const settings = await read('settings');
-      expect([settings.status, settings.body.includes('their/plans'), r.state.fired]).toEqual([403, false, true]);
+      expect([settings.status, settings.body.includes('their/plans'), r.state.fired]).toEqual([404, false, true]);
       expect([await read('activity'), r.state.fired]).toEqual([{ status: 200, body: '{"rows":[],"cursor":null}' }, true]);
     } finally { r.fixture.sqlite.close(); }
   });
@@ -200,7 +200,7 @@ describe('a member route whose authority ended after its authorization', () => {
       r.state.change = f => { f.sqlite.run("UPDATE machine_claims SET member_id=? WHERE machine_id='machine_1'", [MEMBER]); };
       const response = await worker.fetch(new Request('https://s/api/machines/machine_1/settings/capture.plan_dirs', { method: 'PUT', body: '{"value":["docs/plans"]}',
         headers: { cookie: await ownerCookie(r.fixture.db, NOW), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });
-      expect([response.status, r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM machine_settings').get()]).toEqual([403, { n: 0 }]);
+      expect([response.status, r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM machine_settings').get()]).toEqual([404, { n: 0 }]);
     } finally { r.fixture.sqlite.close(); }
   });
 

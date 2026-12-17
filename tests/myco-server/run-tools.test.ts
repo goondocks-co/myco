@@ -685,3 +685,22 @@ it('repairs a missing report reasoning and an oversized title through the named 
   expectRunRefusal(report, 'audit is missing reasoning', { tool: 'myco_run', op: 'report' });
   expect((await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:RUN_AUDIT})).result).toMatchObject({recorded:true});
 });
+
+it('answers every run operation it refuses with what was refused, what it found and one next call that run may make', async () => {
+  const unrefused: string[] = [];
+  for (const [task, tools] of Object.entries(TASK_TOOLS)) {
+    using f = await setup();
+    await settingsWriter(f.db).setCapability('proj_1', 'spore_curation', true, 'test', NOW);
+    await f.dispatch('run_1', task, { sessionId: null });
+    const allow = runAllowlist(tools, { dryRun: false });
+    for (const [tool, ops] of allow) for (const op of ops) {
+      if (op === NO_OP) continue;
+      // Without the input it needs, from a run assigned nothing to read; a list needs none, so it is given a limit it cannot take.
+      const { result } = await f.call(f.harness.token, tool, op === 'list' ? { op, limit: 'many' } : { op });
+      if (result?.ok !== false) { unrefused.push(`${task} ${tool} ${op}`); continue; }
+      const [, next, args] = /^Not (?:saved|read): [^;]+; .+ Next call: (?:none; make no further call|(\w+) (\{.*\}))\.$/.exec(result.error) ?? [null, 'no call in: ' + result.error];
+      if (next !== undefined) expect({ task, tool, op, next, held: allow.get(next as 'myco_run')?.has(JSON.parse(args ?? '{}').op) }).toEqual({ task, tool, op, next, held: true });
+    }
+  }
+  expect(unrefused).toEqual([]);
+});

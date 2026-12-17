@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
+import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { listMembers, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { activateSuccessor, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
@@ -13,11 +13,12 @@ import { handleGrants } from '@myco-server-worker/api/grants.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { HARNESS_MEMBER_ID, MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/constants.js';
-import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { pruneRevokedCredentials } from '@myco-server-worker/db/credential-retention.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { asCaller } from './helpers/capture.js';
+import { askedBy } from './helpers/owner.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
@@ -78,11 +79,7 @@ const memberTool = (db: RelationalStore, tokenId: string, memberId: string, mach
   asCaller({ db }, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: NOW });
 const LIST = TOOL_REGISTRY.myco_spores.ops.list.authorization;
 /** What one dashboard page answers a member, through the decision its route makes. */
-async function answer(db: RelationalStore, page: typeof handleMembers | typeof handleInvitations | typeof handleCredentials, memberId: string, query: string, now = NOW): Promise<Response> {
-  const decision = await authorizeOperation(db, page.declaration, { kind: 'member', memberId }, {}, now);
-  if (decision.kind !== 'authorized') throw new Error(decision.code);
-  return page.invoke(decision as never, { env: { db } as unknown as ServerEnv, now, origin: 'https://s', params: {}, searchParams: new URLSearchParams(query), body: {}, form: 'text' }, () => now);
-}
+const answer = (db: RelationalStore, page: SessionOperation, memberId: string, query: string, now = NOW) => askedBy(page, { db }, { now, memberId, query });
 
 describe('credential lineage heads', () => {
   it.each(stores)('match the credential rows through issue, rotation, activation, revocation and pruning on %s', async target => {
@@ -216,7 +213,6 @@ describe('credential lineage heads', () => {
 describe('member, invitation and grant pages', () => {
   it('page by cursor with no total, and refuse a malformed cursor', async () => {
     await withStore('native', async db => {
-      const env = { db } as unknown as ServerEnv;
       const get = async (handler: typeof handleMembers | typeof handleInvitations, query: string) => {
         const response = await answer(db, handler, OWNER, query);
         return { status: response.status, body: await response.json() as Record<string, unknown> & { cursor?: string | null } };
@@ -237,13 +233,8 @@ describe('member, invitation and grant pages', () => {
       expect(rest.body.cursor).toBeNull();
 
       for (let n = 0; n < 3; n += 1) await issueExternalGrant(db, { projectId: 'proj_1' }, `key ${n}`, OWNER, NOW + n);
-      const params = { projectId: 'proj_1' };
-      const decision = await authorizeOperation(db, handleGrants.declaration, { kind: 'member', memberId: OWNER }, { params }, NOW);
-      if (decision.kind !== 'authorized') throw new Error(decision.code);
-      const grantPage = async (query: string) => {
-        const response = await handleGrants.invoke(decision, { env, now: NOW, origin: 'https://s', params, searchParams: new URLSearchParams(query), body: {}, form: 'text' }, () => NOW);
-        return await response.json() as { grants: unknown[]; cursor: string | null };
-      };
+      const grantPage = async (query: string) =>
+        await (await askedBy(handleGrants, { db }, { now: NOW, memberId: OWNER, params: { projectId: 'proj_1' }, query })).json() as { grants: unknown[]; cursor: string | null };
       const grants = await grantPage('limit=2');
       expect(grants.grants).toHaveLength(2);
       const last = await grantPage(`limit=2&cursor=${encodeURIComponent(grants.cursor!)}`);

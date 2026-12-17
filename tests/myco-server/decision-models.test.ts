@@ -168,20 +168,20 @@ describe('decision models', () => {
     expect([(await hosted.state()).answering, hosted.binding]).toEqual([null, []]);
   });
 
-  it('gives its state to an admin by page and tool alike, and refuses a member both', async () => {
+  it('gives its state, and the server’s storage, to an admin by page and tool alike, and refuses a member both', async () => {
     const f = sqliteEnv();
     seedMemberRoleAccount(f.sqlite);
-    const path = '/api/decision-models';
-    const read = async (sub?: string) => worker.fetch(await asOwner(f.db, path, sub), { ...f.env, ...OWNER_ENV });
-    const tool = async (memberId: string, machineId: string) => {
-      const { tokenId } = await issueMemberToken(f.db, { memberId, machineId }, Date.now());
-      return (await callTool(asCaller(f.serverEnv, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: Date.now() }), 'myco_cortex', { op: 'decision_models' })).result;
-    };
-    const page = servedAnswer({ path }, await (await read()).json() as Record<string, unknown>);
-    expect(page).toMatchObject({ answering: null });
-    const told = servedAnswer({ name: 'myco_cortex', args: { op: 'decision_models' } }, await tool('mem_machine_1', 'machine_1') as Record<string, unknown>);
-    expect(told.providers).toEqual(page.providers);
-    expect((await read(MEMBER_SUB)).status).toBe(403);
-    await expect(tool('mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
+    const tokens = { mem_machine_1: await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()), mem_machine_2: await issueMemberToken(f.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now()) };
+    for (const [path, op] of [['/api/decision-models', 'decision_models'], ['/api/storage', 'storage']] as const) {
+      const read = async (sub?: string) => worker.fetch(await asOwner(f.db, path, sub), { ...f.env, ...OWNER_ENV });
+      const tool = async (memberId: keyof typeof tokens, machineId: string) =>
+        (await callTool(asCaller(f.serverEnv, { kind: 'member', memberId, machineId, tokenId: tokens[memberId].tokenId }, { projectId: 'proj_1', now: Date.now() }), 'myco_cortex', { op })).result;
+      // Each read is stamped with its own instant.
+      const still = ({ asOf: _asked, spend: _since, ...answer }: Record<string, unknown>) => answer;
+      const page = servedAnswer({ path }, await (await read()).json() as Record<string, unknown>);
+      expect(still(servedAnswer({ name: 'myco_cortex', args: { op } }, await tool('mem_machine_1', 'machine_1') as Record<string, unknown>))).toEqual(still(page));
+      expect((await read(MEMBER_SUB)).status).toBe(403);
+      await expect(tool('mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
+    }
   });
 });

@@ -62,10 +62,14 @@ describe('MCP authorization declarations', () => {
     expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save']);
     expect(definitions.find((definition) => definition.name === 'myco_cortex')?.inputSchema.properties.op?.enum).toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview', 'storage', 'decision_models']);
     await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'invalid_input' });
-    sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
-    const reduced = await authorizedDefinitionsFor(ctx);
-    expect(reduced.find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)
-      .toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview']);
+    // An administrator's credential bound to one Project, then a member's bound to none.
+    for (const reduced of ["rotates=0, purpose='sandbox', bound_project_id='proj_1', source_enrollment_id='e'", "rotates=1, purpose='person', bound_project_id=NULL, source_enrollment_id=NULL"]) {
+      sqlite.run(`UPDATE member_credentials SET ${reduced}`);
+      if (reduced.startsWith('rotates=1')) sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
+      expect((await authorizedDefinitionsFor(ctx)).find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)
+        .toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview']);
+      for (const op of ['storage', 'decision_models']) await expect(callTool(ctx, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
+    }
     await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(callTool(ctx, 'myco_plans', { op: 'delete', id: 'nope' })).rejects.toMatchObject({ code: 'not_served' });
   });
@@ -84,6 +88,7 @@ describe('MCP authorization declarations', () => {
     // So is the writer: a save under that context is the grant's.
     await callTool({ ...scoped, principal: ctx.principal }, 'myco_spores', { op: 'save', type: 'gotcha', content: 'c', agent_line: 'When saving, name the writer.', provenance_kind: 'commit', provenance_ref: 'abc1234' });
     expect(sqlite.query('SELECT author FROM spores').all()).toEqual([{ author: grant.id }]);
+    for (const op of ['storage', 'decision_models']) await expect(callTool(scoped, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
     for (const principal of [ctx, scoped]) {
       await expect(callTool(principal, 'myco_run', { op: 'report' })).rejects.toMatchObject({ code: 'unknown_tool' });
       expect((await authorizedDefinitionsFor(principal)).some((definition) => definition.name.startsWith('myco_run'))).toBe(false);
@@ -104,6 +109,7 @@ describe('MCP authorization declarations', () => {
     const run = speaking();
     const declaration = RUN_TOOL_REGISTRY.myco_run.ops.report.authorization;
     await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).resolves.toMatchObject({ kind: 'authorized' });
+    for (const op of ['storage', 'decision_models']) await expect(callTool(run, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
     for (const other of [speaking({ id: 'other-run' }), speaking({}, ctx.principal.kind === 'member' ? ctx.principal.tokenId : ''), speaking({ resumedAt: now + 1 }), speaking({ startedAt: null })])
       await expect(authorizeTool(other, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(authorizeTool({ ...run, projectId: 'proj_2' }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'invalid_input' });
