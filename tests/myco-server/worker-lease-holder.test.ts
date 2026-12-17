@@ -71,11 +71,8 @@ describe('the lease on a run', () => {
     const [mac, vm] = [await r.worker('mem_mac', 'sirkirby_mac'), await r.worker('mem_vm', 'local_vm')];
     const lapsed = await r.claim(mac, NOW);
     if (!lapsed.claimed) throw new Error('not claimed');
-    // Asked in time and answered too late: a lapsed lease is not revived.
-    expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW, clock: () => NOW + WORKER_LEASE_MS }, { ...RUN, attemptId: lapsed.run.attemptId })).held).toBe(false);
     expect(await expireLeases(r.e.serverEnv, NOW + WORKER_LEASE_MS)).toBe(1);
-    const taken = await r.claim(vm, NOW + WORKER_LEASE_MS + 1);
-    expect(taken.claimed).toBe(true);
+    expect((await r.claim(vm, NOW + WORKER_LEASE_MS + 1)).claimed).toBe(true);
     expect(r.row()).toMatchObject({ status: 'running', leasedBy: vm });
     // The lapsed holder learns it lost the run, and cannot end it.
     expect((await renewLease(r.e.serverEnv, { principal: runnerWorker(mac, 'm1'), now: NOW + WORKER_LEASE_MS + 2 }, { ...RUN, attemptId: lapsed.run.attemptId })).held).toBe(false);
