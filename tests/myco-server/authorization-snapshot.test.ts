@@ -3,7 +3,7 @@ import { lastActivityAt } from '@myco-server-worker/core/activity.js';
 import { operationHandler } from '@myco-server-worker/auth/operation-handler.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
 import { renameProject } from '@myco-server-worker/db/storage/s2a3.js';
-import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
@@ -95,6 +95,20 @@ describe('the request authorization snapshot', () => {
     const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, Date.now);
     expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
     await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
+  });
+
+  it('hands the whole server only to a signed-in administrator asking about the server', async () => {
+    const { db } = await people();
+    const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
+    const server = httpPolicy({ kind: 'server' }, 'settings', 'read', 'deployment'), project = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
+    const admit = async (declaration: AuthorizationDeclaration, memberId: string, credential?: string) => {
+      const decision = await authorizeOperation(db, declaration, { kind: 'member', memberId, tokenId: credential }, { params: { projectId: 'proj_1' } }, NOW);
+      if (decision.kind !== 'authorized') throw new Error(decision.code);
+      return () => unrestrictedAdmission(decision);
+    };
+    expect((await admit(server, 'mem_ada'))()).toBe('mem_ada');
+    for (const refused of [await admit(server, 'mem_lin'), await admit(project, 'mem_ada'), await admit(server, 'mem_ada', tokenId)])
+      expect(refused).toThrow('Expected an administrator admission over the whole server');
   });
 
   it('refuses an old dashboard write after demotion and promotion, allowing a fresh request', async () => {

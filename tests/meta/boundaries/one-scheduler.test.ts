@@ -34,7 +34,7 @@ const WAKE_MECHANISMS: ReadonlyArray<{ what: string; pattern: RegExp; allowed: r
   { what: 'a process timer', pattern: /\b(setInterval|setTimeout|setImmediate|globalThis)\b|Bun\.sleep|scheduler\.wait/, allowed: ['platform/bun/wake-loop.ts'] },
   { what: 'a hosted alarm', pattern: /\b(setAlarm|getAlarm|deleteAlarm)\b/, allowed: ['platform/cloudflare/deployment-clock.ts'] },
   { what: 'a cron handler', pattern: /\bexport async function scheduled\b/, allowed: ['entry/cloudflare.ts'] },
-  { what: 'the tick itself', pattern: /\brunTick\s*\(/, allowed: ['core/tick.ts', 'api/wake.ts', 'platform/bun/wake.ts', 'platform/cloudflare/deployment-clock.ts'] },
+  { what: 'the tick itself', pattern: /\brunTick\s*\(/, allowed: ['core/tick.ts', 'core/server-administration.ts', 'platform/bun/wake.ts', 'platform/cloudflare/deployment-clock.ts'] },
   { what: "the clock's pass over every Project", pattern: /\brunScheduledTasks\s*\(/, allowed: ['core/tick.ts', 'core/scheduled-tasks.ts'] },
   { what: 'a dispatch attributed to the clock', pattern: /\bactor:\s*CLOCK_ACTOR\b/, allowed: ['core/scheduled-tasks.ts'] },
 ];

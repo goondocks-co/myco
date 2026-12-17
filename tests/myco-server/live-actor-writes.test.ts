@@ -33,6 +33,10 @@ const operations: Operation[] = [
   { name: 'task repair', method: 'POST', path: '/api/settings/agent.tasks/repair', body: {}, seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.tasks', '{"retired-task":{"enabled":true}}', 1, 'seed')` },
   { name: 'capability', method: 'PUT', path: '/api/projects/proj_1/capabilities/cortex', body: { enabled: true } },
   { name: 'titling switch', method: 'PUT', path: '/api/titling-backfill', body: { enabled: true } },
+  { name: 'cleanup pause', method: 'PATCH', path: '/api/storage-cleanup', body: { paused: true } },
+  { name: 'agent registration', method: 'PUT', path: '/api/agents/agent_2', body: { name: 'Agent two' } },
+  { name: 'maintenance run', method: 'POST', path: '/api/maintenance/optimize/run' },
+  { name: 'wake', method: 'POST', path: '/api/wake' },
   { name: 'project create', method: 'POST', path: '/api/projects', body: { name: 'new project', projectId: 'proj_new' }, status: 201 },
   { name: 'project rename', method: 'PATCH', path: '/api/projects/proj_1', body: { name: 'new name' } },
   { name: 'project archive', method: 'POST', path: '/api/projects/proj_1/archive', body: {} },
@@ -58,7 +62,7 @@ const operations: Operation[] = [
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
   return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands',
-    'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events']
+    'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events', 'storage_cleanup_state', "schema_meta WHERE key LIKE 'maintenance.%'"]
     .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY 1, 2`).all()])) };
 }
 
