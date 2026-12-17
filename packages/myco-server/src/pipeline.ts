@@ -720,7 +720,8 @@ export function createServer(deps: ServerDeps) {
   }
 
   /** Answers a protocol body for whichever principal the decision admitted. `projectId` is the default a member's request named, which a call may name past. */
-  function spoken(route: ProtocolRoute, decision: Authorized, env: ServerEnv, text: string, now: number, projectId?: string): Promise<Response> {
+  async function spoken(route: ProtocolRoute, decision: Authorized, env: ServerEnv, text: string, now: number, projectId?: string): Promise<Response> {
+    if (!isOperationHandler(route.protocol, route.authorization)) return refusalResponse(shapeOf(route), 'not_admin', NOT_ADMIN, 'terminal');
     let body: { json: unknown } | null;
     try { body = { json: JSON.parse(text) }; } catch { body = null; }
     const { db: _store, ...bindings } = env;

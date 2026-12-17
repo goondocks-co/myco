@@ -1,5 +1,5 @@
 import { authorityPaths, throughBarrel } from './boundaries/handler-authority.js';
-import { administerServer, isOperationHandler, projectRead, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
+import { administerServer, isOperationHandler, projectRead, protocolOperation, type SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import { dashboardPolicies, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import type { Authorized, ReadScope, ProjectSet } from '@myco-server-worker/auth/authorization.js';
 import { describe, expect, it } from 'bun:test';
@@ -17,6 +17,8 @@ import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/myco-server/src');
 const read = (file: string): string => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const DECLARING_MODULES = new Set(['routes.ts', 'mcp/registry.ts', 'mcp/run-surface.ts']);
+/** Where an operation is run, each over a decision it has just made. */
+const DISPATCHING_MODULES = new Set(['pipeline.ts', 'mcp/server.ts', 'core/telemetry-receiver.ts']);
 const RAW_READ_CAPABILITIES = new Set([
   'core/raw-resources.ts', 'ingest/parse.ts', 'core/stored-object.ts',
   'read/processed.ts', 'core/embedding/reconcile.ts', 'core/search-index.ts',
@@ -88,7 +90,7 @@ function boundaryViolations(source: string, module: string): string[] {
     node = unwrap(node);
     if (ts.isIdentifier(node)) return dispatchCalls.has(node.text);
     const held = access(node);
-    if (held && (held.property === 'handler' || isRegistry(held.receiver) && (held.property === undefined || dispatchProperties.has(held.property)))) return true;
+    if (held && (held.property === 'handler' || held.property === 'invoke' || isRegistry(held.receiver) && (held.property === undefined || dispatchProperties.has(held.property)))) return true;
     if (held && (held.property === undefined || held.property === 'call' || held.property === 'apply') && isDispatchCall(held.receiver)) return true;
     return ts.isCallExpression(node) && access(node.expression)?.property === 'bind'
       && isDispatchCall(access(node.expression)!.receiver);
@@ -113,7 +115,7 @@ function boundaryViolations(source: string, module: string): string[] {
           if (name === 'blobs') blobAliases.add(item.name.text);
           if (name === 'route' && unwrap(node.initializer).getText(ast) === 'matched') registryAliases.add(item.name.text);
           if (isBlob(node.initializer) && (name === 'get' || name === undefined)) blobCalls.add(item.name.text);
-          if (isRegistry(node.initializer) && (name === undefined || dispatchProperties.has(name))) dispatchCalls.add(item.name.text);
+          if (name === 'invoke' || isRegistry(node.initializer) && (name === undefined || dispatchProperties.has(name))) dispatchCalls.add(item.name.text);
         }
       }
     }
@@ -152,7 +154,7 @@ function boundaryViolations(source: string, module: string): string[] {
       violations.push(`${module}: handler re-export outside declaring registry`);
     }
     if (ts.isCallExpression(node)) {
-      if (isDispatchCall(node.expression) && module !== 'pipeline.ts' && module !== 'mcp/server.ts') {
+      if (isDispatchCall(node.expression) && !DISPATCHING_MODULES.has(module)) {
         violations.push(`${module}: registry dispatch outside authorization chokepoint`);
       }
       if (isBlobCall(node.expression) && !RAW_READ_CAPABILITIES.has(module)) {
@@ -238,11 +240,18 @@ describe('authorization registry and bypass boundary', () => {
       // @ts-expect-error A read is given no environment.
       projectRead(dashboardPolicies.processed, none, ({ env }) => async () => env);
       // @ts-expect-error A decoder is given no database.
-      administerServer('storage', ({ db }) => db);
+      administerServer('storage', ({ db }) => void db);
       // @ts-expect-error A decoder is given no blob storage.
-      administerServer('storage', ({ blobs }) => blobs);
+      administerServer('storage', ({ blobs }) => void blobs);
       // @ts-expect-error A decoder is given no request.
-      administerServer('storage', ({ request }) => request);
+      administerServer('storage', ({ request }) => void request);
+      const spoken = protocolOperation(async () => new Response());
+      // @ts-expect-error The protocol is spoken under its own policy alone.
+      protocolOperation(self, async () => new Response());
+      // @ts-expect-error The protocol is spoken at one address.
+      ({ authorization: spoken.declaration, method: 'POST', path: '/planted', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: spoken }) satisfies Route;
+      // @ts-expect-error No other route speaks it.
+      spoken satisfies Extract<Route, { handler?: unknown }>['handler'];
       // @ts-expect-error A route takes no handler of its own making.
       (async () => new Response()) satisfies Extract<Route, { handler: unknown }>['handler'];
       // @ts-expect-error Nothing outside the registration module issues an operation.
@@ -382,6 +391,7 @@ describe('authorization registry and bypass boundary', () => {
       "export { handleSaveSpore } from './api/spores.js';",
       "const handler = await import('./api/spores.js');",
       'entry.handler(input, context);', 'route.handler(env, context);', 'route.protocol(env, context);',
+      'route.handler.invoke(decision, input, clock);', 'ROUTES.find(named)!.protocol.invoke(decision, input, clock);', 'const { invoke } = found.runner; invoke.call(found.runner, decision, input, clock);',
       'env.blobs.get(key);', 'blobs.get(key);', 'const raw = env.blobs; raw.get(key);',
       "route['handler'](env, ctx);", 'route[operation](env, ctx);', 'entry[operation](input, ctx);',
       "env.blobs['get'](key);", "env['blobs'].get(key);", "env['blobs']['get'](key);",

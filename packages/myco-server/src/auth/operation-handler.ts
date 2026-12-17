@@ -18,7 +18,7 @@ import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
-import { controlPolicies, credentialListScope, dashboardPolicies, entryPolicies, leasePolicies, runnerPolicies } from './http-authorization.js';
+import { controlPolicies, credentialListScope, dashboardPolicies, entryPolicies, leasePolicies, protocolPolicy, runnerPolicies } from './http-authorization.js';
 import { runnerAdministrationOperations, type RunnerAdministrator } from './runner-administration.js';
 import { accountOperations, type SignedInAccount } from './account.js';
 import { enrollmentOperations, type EnrollingMachine } from './device.js';
@@ -313,11 +313,11 @@ export interface ProtocolInput {
   now: number;
 }
 
-export type ProtocolOperation = AdmittedOperation<MemberDeclaration, ProtocolInput, Response>;
+export type ProtocolOperation = AdmittedOperation<typeof protocolPolicy, ProtocolInput, Response>;
 
-/** One protocol route for every principal its declaration names. Its adapter holds no store: each call is decided, and writes, on its own. */
-export function protocolOperation(declaration: MemberDeclaration, speak: (admission: ProtocolAdmission, input: ProtocolInput, clock: () => number) => Promise<Response>): ProtocolOperation {
-  return new AdmittedOperation(issuer, declaration, (decision, input, clock) => speak(protocolAdmission(decision), input, clock), 'protocol');
+/** What the one protocol route speaks, always under its own policy; the route table takes it at `POST /mcp` alone. Its adapter holds no store: each call is decided, and writes, on its own. */
+export function protocolOperation(speak: (admission: ProtocolAdmission, input: ProtocolInput, clock: () => number) => Promise<Response>): ProtocolOperation {
+  return new AdmittedOperation(issuer, protocolPolicy, (decision, input, clock) => speak(protocolAdmission(decision), input, clock), 'protocol');
 }
 
 /** What a tool call carries past its decision: its arguments without the Project it names, which the decision settled. */

@@ -698,17 +698,21 @@ describe('gates', () => {
     expect({ member: await read(MEMBER_SUB), admin: await read() }).toEqual({ member: 'https://embed.example/v1', admin: secretUrl });
   });
 
-  it('refuses a signed-in administrator on a route whose handler no declaration issued, and never runs it', async () => {
+  it('refuses whoever a route admits when no declaration issued its handler, and never runs it', async () => {
     const { OWNER_ENV, asOwner } = await import('./helpers/owner.js');
     const e = sqliteEnv({ workerLogin: true });
-    const route = ROUTES.find((r) => r.path === '/api/storage-cleanup' && r.method === 'GET')!, { handler } = route as { handler: unknown };
+    const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     let ran = 0;
     const raw = async () => { ran += 1; return new Response('raw'); };
-    const ask = async () => (await worker.fetch(await asOwner(e.db, route.path), { ...e.env, ...OWNER_ENV })).status;
-    try {
-      for (const made of [raw, { invoke: raw }]) { Object.assign(route, { handler: made }); expect(await ask()).toBe(403); }
-    } finally { Object.assign(route, { handler }); }
-    expect([await ask(), ran]).toEqual([200, 0]);
+    const mcp = () => new Request('https://s/mcp', { method: 'POST', headers: memberHeaders(token), body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
+    for (const [path, arm, request, refused] of [['/api/storage-cleanup', 'handler', () => asOwner(e.db, '/api/storage-cleanup'), 403], ['/mcp', 'protocol', mcp, 400]] as const) {
+      const route = ROUTES.find((r) => r.path === path && arm in r)! as Record<string, unknown>, issued = route[arm];
+      const ask = async () => (await worker.fetch(await request(), { ...e.env, ...OWNER_ENV })).status;
+      try {
+        for (const made of [raw, { invoke: raw }]) { route[arm] = made; expect([path, await ask()]).toEqual([path, refused]); }
+      } finally { route[arm] = issued; }
+      expect([path, await ask(), ran]).toEqual([path, 200, 0]);
+    }
     e.sqlite.close();
   });
 

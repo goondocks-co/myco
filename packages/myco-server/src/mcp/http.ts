@@ -14,7 +14,6 @@
  * Nothing here holds a store: each call is decided, and writes, on its own.
  */
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
-import { httpPolicy } from '../auth/http-authorization.js';
 import { protocolOperation } from '../auth/operation-handler.js';
 import { SERVER_PROTOCOL } from '../constants.js';
 import { protocolContext } from './context.js';
@@ -31,9 +30,7 @@ function isJsonRpc(body: unknown): boolean {
   return typeof body === 'object' && body !== null && (body as { jsonrpc?: unknown }).jsonrpc === '2.0';
 }
 
-const speaks = httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['member', 'run', 'grant']);
-
-export const handleMcp = protocolOperation(speaks, async (admission, { env, projectId, body, now }, clock) => {
+export const handleMcp = protocolOperation(async (admission, { env, projectId, body, now }, clock) => {
   if (body === null) return jsonRpcRefusal('body is not JSON', 'parse', 400);
   if (!isJsonRpc(body.json)) return jsonRpcRefusal('body is not a JSON-RPC 2.0 message', 'parse', 400);
 

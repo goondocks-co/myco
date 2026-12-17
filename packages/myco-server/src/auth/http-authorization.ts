@@ -23,6 +23,9 @@ export const entryPolicies = {
   registration: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['runner-registration']),
 } as const;
 
+/** Who speaks to the Deployment's one protocol route. Each call made over it is decided again on its own. */
+export const protocolPolicy = httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['member', 'run', 'grant']);
+
 /** What a runner's own credential reaches for itself. The Project of the work it claims is the queue's to pick. */
 export const runnerPolicies = {
   contact: httpPolicy({ kind: 'self' }, 'runner', 'read', 'runner', ['runner']),

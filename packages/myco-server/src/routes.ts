@@ -112,7 +112,7 @@ export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
 export type Route = { authorization: AuthorizationDeclaration & { transport: 'http' } } & (
   | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicOperation }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority?: never; handler: RunControlOperation; legacyRunRoute: true }
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
+  | { method: 'POST'; path: '/mcp'; pattern?: never; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: SessionOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: RunnerOperation; handler?: never; legacyRunRoute?: never }

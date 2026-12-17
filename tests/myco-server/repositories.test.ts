@@ -222,6 +222,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     }
     // A pass starts after the Project it is given. An approval stands when its own pass cannot be asked of GitHub.
     expect((await r.call('POST', '/api/github-app/connect', { after: 'proj_source' })).body).toEqual({ connected: [], next: null });
+    expect(await r.call('POST', '/api/github-app/accounts', { installationId: 999 })).toMatchObject({ status: 409, body: { failure: 'installation_unavailable' } });
     r.github.state.appLimitedUntil = Date.now() / 1000 + 60;
     expect((await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId })).body).toMatchObject({ account: { accountId: STRANGER.account.id }, connected: [], next: null, notConnected: expect.stringContaining('rate limit') });
     r.github.state.appLimitedUntil = null;
