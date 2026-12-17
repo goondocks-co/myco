@@ -340,6 +340,7 @@ function trimTracked(state: SessionState): void {
     for (const key of siblingKeys.slice(0, siblingKeys.length - MAX_TRACKED)) delete state.siblings[key];
   }
   if (state.attachmentKeys.length > MAX_TRACKED) state.attachmentKeys = state.attachmentKeys.slice(-MAX_TRACKED);
+  if (state.contextAsks && state.contextAsks.length > MAX_TRACKED) state.contextAsks = state.contextAsks.slice(-MAX_TRACKED);
   if (state.delivered.length > MAX_TRACKED) state.delivered = state.delivered.slice(-MAX_TRACKED);
 }
 

@@ -106,6 +106,8 @@ describe('sessions', () => {
     const second = await (await read(`${base}?limit=2&cursor=${encodeURIComponent(first.cursor)}`)).json() as { rows: { kind: string }[]; cursor: string | null };
     expect(second.rows.map((r) => r.kind)).toEqual(['cortex-compact:2']);
     expect(second.cursor).toBeNull();
+    e.sqlite.run("DELETE FROM session_injections WHERE project_id = 'proj_1' AND session_id = 's1' AND kind = 'cortex-compact:1'");
+    expect((await read(`${base}?cursor=${encodeURIComponent(first.cursor)}`)).status).toBe(409);
     expect((await read(`${base}?cursor=garbage`)).status).toBe(400);
     expect((await read(base.replace('/s1/', '/missing/'))).status).toBe(404);
     expect((await worker.fetch(new Request(`https://s${base}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), { ...e.env, ...OWNER_ENV })).status).toBe(401);

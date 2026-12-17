@@ -259,8 +259,7 @@ export async function planEventWrite(
         if (attachment) bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
         let text: string | null = null;
         if (!attachment || registered.utf8 !== 0) {
-          const probe = attachment && registered.utf8 === null && !textAttachment(registered.media_type);
-          try { text = await documentText(env, ctx.projectId, key, registered, probe ? 'classify' : 'verify'); }
+          try { text = await documentText(env, ctx.projectId, key, registered); }
           catch (error) {
             if (!(error instanceof ContentTextInvalid)) throw error;
             if (registered.utf8 === 1) throw new StorageContractError('Registered UTF-8 content is invalid');

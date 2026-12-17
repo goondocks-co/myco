@@ -13,10 +13,10 @@ export const DOCUMENT_TEXT_FIELDS: Readonly<Record<string, Readonly<Record<strin
 };
 
 /** Registered document text is decoded only from its verified immutable generation. */
-export async function documentText(env: ContentStore, projectId: string, key: string, registration?: ContentRegistration, mode: 'verify' | 'classify' = 'verify'): Promise<string> {
+export async function documentText(env: ContentStore, projectId: string, key: string, registration?: ContentRegistration): Promise<string> {
   const blob = registration ?? await contentRegistration(env.db, projectId, key);
   if (blob === null) throw new DocumentFailure('document_event_body_missing');
-  return readVerifiedContentText(env, blobObjectKey(projectId, key, blob.generation), blob.size, key, mode);
+  return readVerifiedContentText(env, blobObjectKey(projectId, key, blob.generation), blob.size, key);
 }
 
 /** Only the catalogue's text and structured fields can contain prose. References keep their identity. */

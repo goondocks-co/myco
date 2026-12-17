@@ -71,9 +71,9 @@ export function inspectUpload(body: ReadableStream<Uint8Array> | null) {
   return { stream, verdict: () => utf8 };
 }
 
-/** Document failures require verified bytes. A binary probe can stop as soon as UTF-8 fails. */
+/** A stored encoding verdict requires the full digest even when decoding stops early. */
 export async function readVerifiedContentText(
-  env: Pick<ContentStore, 'blobs'>, physical: string, size: number, digest: string, mode: 'verify' | 'classify' = 'verify',
+  env: Pick<ContentStore, 'blobs'>, physical: string, size: number, digest: string,
 ): Promise<string> {
   const decoder = new TextDecoder('utf-8', { fatal: true }), parts: string[] = [];
   let invalid: ContentTextInvalid | undefined;
@@ -81,7 +81,7 @@ export async function readVerifiedContentText(
     if (invalid) return;
     try { parts.push(decode(decoder, bytes)); }
     catch (error) {
-      if (mode === 'classify' || !(error instanceof ContentTextInvalid)) throw error;
+      if (!(error instanceof ContentTextInvalid)) throw error;
       invalid = error;
     }
   });

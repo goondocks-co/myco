@@ -426,15 +426,17 @@ describe('a session start', () => {
     instructions('Keep it small.');
     const tx = transcript('sess-sub');
     await runHook('session-start', { session_id: 'sess-sub', transcript_path: tx, cwd: process.cwd() }, { helpers: 'run', fetch: rig.fetch });
-    const sub = (agentId: string, helpers: 'run' | 'record' = 'run') => runHook('subagent-start', { session_id: 'sess-sub', transcript_path: tx, agent_id: agentId, agent_type: 'Explore' }, { helpers, fetch: rig.fetch });
+    const sub = (agentId: string, helpers: 'run' | 'record' = 'run') => runHook('subagent-start', { session_id: 'sess-sub', transcript_path: tx, agent_id: agentId, agent_type: AWS_KEY_ID }, { helpers, fetch: rig.fetch });
     // The first delegation is told its Project, and asks; the block it fetched serves the next.
     const first = contextOf((await sub('a1')).stdout);
     expect(first).toBe(projectLine('proj_1'));
     expect((await sub('a2')).stdout).toContain('Keep it small.');
     expect((await sub('a2')).stdout).toBe('');
     expect((await sub(AWS_KEY_ID, 'record')).stdout).toContain('Keep it small.');
+    const label = '*'.repeat(AWS_KEY_ID.length);
+    expect(readSessionState(spool().dir, 'sess-sub').contextAsks).toMatchObject([{ kind: 'subagent', agentType: label }]);
     expect((await sub(AWS_KEY_ID.slice(0, -1) + 'Z')).stdout).toContain('Keep it small.');
-    const receipts = rig.env.sqlite.query("SELECT kind FROM session_injections WHERE agent_label='Explore'").all();
+    const receipts = rig.env.sqlite.query("SELECT kind FROM session_injections WHERE agent_label=?").all(label);
     expect(receipts).toHaveLength(4);
     expect(JSON.stringify(receipts)).not.toContain(AWS_KEY_ID);
   });
