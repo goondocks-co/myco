@@ -833,9 +833,10 @@ export function createServer(deps: ServerDeps) {
     };
     const body = await readBoundedBody(request, 'maxBodyBytes' in route ? route.maxBodyBytes ?? MAX_BODY_BYTES : MAX_BODY_BYTES);
     if (!body.ok) return refuseRunner(body.reason, 'body_cap');
+    const decoded = decodeBody(body.text);
     const expiry = route.auth === 'runner' && route.admitsLapsed === true ? 'lapsed' : 'live';
     const decision = await authorizeHttp(env, route.authorization,
-      { kind: 'runner', runnerId: auth.runnerId, credentialId: auth.credentialId, expiry }, { params, body: parseJsonObject(body.text) ?? {} }, now);
+      { kind: 'runner', runnerId: auth.runnerId, credentialId: auth.credentialId, expiry }, { params, body: decoded.form === 'object' ? decoded.fields : {} }, now);
     const removalRefusal = async (): Promise<Response | null> => {
       const runner = await readRunner(env.db, auth.runnerId);
       return runner?.state === 'removed' ? unauthorized({ code: RUNNER_REMOVED_CODE, removedAt: runner.removedAt }) : null;
@@ -848,7 +849,7 @@ export function createServer(deps: ServerDeps) {
     }
     const operation = route.auth === 'runner' ? route.runner : route.deployment;
     try {
-      return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decodeBody(body.text), now }, deps.now) : unauthorized();
+      return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decoded, now }, deps.now) : unauthorized();
     } catch (err) {
       if (err instanceof RunnerWriteRefused) return (await removalRefusal()) ?? refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
       throw err;

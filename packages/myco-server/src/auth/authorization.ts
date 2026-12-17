@@ -357,6 +357,13 @@ export function administrationAdmission(decision: Authorized) {
   return { memberId, tokenId, target, projectId: scope.kind === 'one' ? projectKey(scope).projectId : null };
 }
 
+/** A signed-in administrator's decision about the whole server. It is the only one that may reach an owner no Project bounds. */
+export function unrestrictedAdmission(decision: Authorized) {
+  const { scope, subject } = decision;
+  return admittedMember(decision, scope.kind === 'server' && !subject.tokenId && (subject.role === 'admin' || subject.role === 'owner'),
+    'an administrator admission over the whole server').memberId;
+}
+
 /** An administrator creating a Project from the dashboard, and the id their request asked for, if it named one. */
 export function requestedCreation(decision: Authorized) {
   const { scope } = decision;

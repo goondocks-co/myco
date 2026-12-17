@@ -1,15 +1,12 @@
 import { PROJECT_CAPABILITIES } from '../core/settings.js';
 import { STALE_CREDENTIAL_REFUSAL } from '../core/harness.js';
-import { deploymentSummary, runControl } from '../auth/operation-handler.js';
+import { administerServer, deploymentSummary, runControl } from '../auth/operation-handler.js';
 /**
  * The calls a run makes to drive itself, and the agents runs go by. A run claims, advances, reports and ends the one run
  * its credential was admitted for: these handlers decode what it asks and present what came of it. The run, its Project
  * and its attempt are the decision's, and `core/run-controls.ts` acts on them.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
 import { RUN_UPDATE_COLUMNS } from '../db/runs/lifecycle.js';
-import { upsertAgent } from '../db/runs/state.js';
 import { refusal } from '../telemetry.js';
 import { badRequest, ok } from './scope.js';
 
@@ -49,16 +46,8 @@ export const handleClaimRun = runControl('claim', (fields, _run, now) => {
  *
  * Idempotent: the installer and a later settings change both run the same write.
  */
-export async function handleRegisterAgent(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const id = ctx.params.agentId;
-  let body: unknown;
-  try {
-    body = await ctx.request.json();
-  } catch {
-    return badRequest('body is not json');
-  }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return badRequest('body is not an object');
-  const fields = body as Record<string, unknown>;
+export const handleRegisterAgent = administerServer('registerAgent', ({ params: { agentId }, form, fields }) => {
+  if (form !== 'object') return badRequest(form === 'text' ? 'body is not json' : 'body is not an object');
   const name = typeof fields.name === 'string' && fields.name.length > 0 && fields.name.length <= 192 ? fields.name : null;
   if (name === null) return badRequest('name is required');
   const optional = (key: string): string | null | undefined => {
@@ -69,10 +58,8 @@ export async function handleRegisterAgent(env: ServerEnv, ctx: OwnerContext): Pr
   const provider = optional('provider');
   const model = optional('model');
   if (provider === undefined || model === undefined) return badRequest('provider and model must be strings');
-
-  await upsertAgent(env.db, { id, name, provider, model, enabled: fields.enabled !== false }, ctx.now);
-  return ok({ registered: true, id });
-}
+  return { id: agentId!, name, provider, model, enabled: fields.enabled !== false };
+}, id => ok({ registered: true, id }));
 
 /** Every agent identity this Deployment holds. */
 export const handleAgents = deploymentSummary('agents', () => undefined, agents => ok({ agents }));

@@ -1,6 +1,7 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
+import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
 import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
@@ -56,7 +57,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -717,6 +718,22 @@ export function deploymentOperation<const N extends DeploymentOperation>(
     const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
     if (input instanceof Response) return input;
     return answered(() => run({ env: { ...transport.env, db }, scope, memberId, now: transport.now }, input), present, refuse);
+  }, answerSchema);
+}
+
+type ServerAdministration = typeof serverAdministration;
+type ServerAdministrationName = keyof ServerAdministration;
+const serverAdministrations: { readonly [N in ServerAdministrationName]: (actor: ServerAdministrator, input: AskOf<ServerAdministration, N>) => Promise<ResultOf<ServerAdministration, N>> } = serverAdministration;
+
+interface ServerQuery extends Pick<SessionInput, 'params' | 'searchParams' | 'form' | 'ifMatch'> { fields: Readonly<Record<string, unknown>> }
+
+/** An administrator's operation on the server itself. The decision is verified as theirs before anything no Project bounds is reached. */
+export function administerServer<const N extends ServerAdministrationName>(name: N, decode: (query: ServerQuery) => AskOf<ServerAdministration, N> | Response,
+  present: (result: ResultOf<ServerAdministration, N>) => Response = ok, answerSchema?: ObjectSchema) {
+  return new RegisteredOperation(issuer, dashboardPolicies.settings, 'member', async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
+    const memberId = unrestrictedAdmission(decision);
+    const input = decode({ params, searchParams: unselected(searchParams), form, fields: body, ifMatch });
+    return input instanceof Response ? input : present(await serverAdministrations[name]({ env: { ...env, db }, memberId, now }, input));
   }, answerSchema);
 }
 

@@ -114,8 +114,8 @@ const ANSWER_ENVELOPE: ReadonlySet<string> = new Set(['persisted', 'held', 'clai
  */
 export async function creditControl(db: RelationalStore, { run, tokenId, control, now, durationMs }:
   { run: Readonly<HeldRun>; tokenId: string; control: RunControlName; now: number; durationMs: number }, answer: ControlAnswer): Promise<ControlAnswer> {
-  const { persisted, claimed, applied, changed, phase } = answer;
-  if (persisted === true && claimed !== false && !(applied === false && changed === 0)) {
+  const { persisted, claimed, changed, phase } = answer;
+  if (persisted === true && claimed !== false && changed !== 0) {
     await recordRunCall(db, run, { runId: run.id, toolName: `/runs/${control}`, op: typeof phase === 'string' && phase.length > 0 ? phase.slice(0, RUN_CALL_RESULT_CHARS) : null,
       durationMs, recordedAt: now, result: runCallResult(answer, ANSWER_ENVELOPE) });
   }

@@ -7,22 +7,18 @@
  * Status page already reads. Live membership admission requires a readable
  * database; only failures after admission can produce a partial document.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { deploymentDiagnostics } from '../core/diagnostics.js';
+import { administerServer } from '../auth/operation-handler.js';
 
 /** The filename a browser saves, stamped so two downloads do not overwrite each other. */
 function filenameFor(now: number): string {
   return `myco-diagnostics-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`;
 }
 
-export async function handleDiagnostics(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const document = await deploymentDiagnostics(env, ctx.now);
-  return new Response(JSON.stringify(document, null, 2), {
+export const handleDiagnostics = administerServer('diagnostics', () => undefined, ({ document, now }) =>
+  new Response(JSON.stringify(document, null, 2), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
-      'content-disposition': `attachment; filename="${filenameFor(ctx.now)}"`,
+      'content-disposition': `attachment; filename="${filenameFor(now)}"`,
       'cache-control': 'no-store',
     },
-  });
-}
+  }));

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { SQLQueryBindings } from 'bun:sqlite';
 import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
 import { indexFixture } from './helpers/vector-index.js';
-import worker from '@myco-server-worker/index.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -20,7 +18,6 @@ const OFFERS = {
   '/runs/report': { runId: 'target', agentId: 'myco-agent', action: 'embedding', summary: 'done' },
   '/runs/embedding-step': { runId: 'target' },
 } as const;
-const TASKS: Record<string, string> = { '/runs/embedding-step': 'embedding-reconcile' };
 
 async function fixture(target: 'cloudflare' | 'native', path: string) {
   const f = sqliteEnv();
@@ -31,42 +28,38 @@ async function fixture(target: 'cloudflare' | 'native', path: string) {
   await ensureMember(f.db, HARNESS_MEMBER_ID, now, 'member', 'harness');
   f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Myco','built-in',1,0)");
   const mint = (memberId = HARNESS_MEMBER_ID) => issueMemberToken(f.db, { memberId, machineId: 'machine_1' }, now);
-  const holder = await mint();
-  const sibling = await mint();
-  const foreign = await mint();
-  const unheld = await mint();
-  const member = await mint('mem_machine_1');
-  const admin = await mint('mem_machine_2');
+  const [holder, sibling, foreign, unheld, member, admin] = [await mint(), await mint(), await mint(), await mint(), await mint('mem_machine_1'), await mint('mem_machine_2')];
   f.sqlite.run("UPDATE members SET role = 'admin' WHERE id = 'mem_machine_2'");
-  const task = TASKS[path] ?? 'embedding-reconcile';
   for (const [id, projectId, credential] of [['target', 'proj_1', holder], ['sibling', 'proj_1', sibling], ['foreign', 'proj_2', foreign]] as const) {
-    await recordDispatch(f.db, { projectId }, { id, agentId: 'myco-agent', task, provider: null, model: null,
+    await recordDispatch(f.db, { projectId }, { id, agentId: 'myco-agent', task: 'embedding-reconcile', provider: null, model: null,
       runContext: JSON.stringify({ timeoutSeconds: 120 }), startedAt: now, dispatchedBy: credential.tokenId, dryRun: true });
     if (path !== '/runs/claim') f.sqlite.run("UPDATE agent_runs SET status = 'running' WHERE id = ?", [id]);
   }
   const nativeBase = serverEnvFromBunConfig({ sqlite: f.sqlite, blobDir: '/unused-run-authority-blobs' });
   const native = { ...nativeBase, vectors: cloudflareVectorStore(indexFixture()), embeddingProvider: async () => ({ modelKey: 'fixture-model', embed: async () => [1, 0] }) };
   const bind = (store: RelationalStore) => { f.env.MYCO_DB = store; native.db = store; };
-  const pipeline = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
+  // Each request reads its arrival first, then what the server's clock has come to.
+  const clock = { arrivals: [] as number[], now };
+  const pipeline = createServer({ now: () => clock.arrivals.pop() ?? clock.now, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
   const post = async (token: string, body: unknown, project = 'proj_1', route = path) => {
     const request = memberPost(token, body, route, { 'x-myco-project': project });
-    const response = target === 'cloudflare' ? await worker.fetch(request, f.env)
-      : await pipeline.handleRequest(request, target === 'native' ? native : f.serverEnv);
+    const response = await pipeline.handleRequest(request, target === 'native' ? native : f.serverEnv);
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
   const snapshot = () => ({ runs: f.sqlite.query("SELECT *, json_remove(run_context, '$.runControlRefusals') AS run_context FROM agent_runs ORDER BY project_id,id").all(),
     reports: f.sqlite.query('SELECT * FROM agent_reports ORDER BY id').all(),
     calls: f.sqlite.query('SELECT * FROM agent_run_events ORDER BY project_id,run_id,id').all(), projects: f.sqlite.query('SELECT * FROM projects ORDER BY project_id').all() });
-  return { ...f, holder, sibling, foreign, unheld, member, admin, post, snapshot, bind, now };
+  return { ...f, holder, sibling, foreign, unheld, member, admin, post, snapshot, bind, clock, now };
 }
 
 type RouteFixture = Awaited<ReturnType<typeof fixture>>;
 
-function restoreTarget(f: RouteFixture, row: Record<string, unknown>) {
-  const columns = Object.keys(row);
-  f.sqlite.run(`UPDATE agent_runs SET ${columns.map((column) => `${column}=?`).join(',')} WHERE id='target'`, columns.map((column) => row[column]) as SQLQueryBindings[]);
-  f.sqlite.run("DELETE FROM agent_reports WHERE run_id='target'");
-  f.sqlite.run("DELETE FROM agent_run_events WHERE run_id='target'");
+/** Gives the target a real index step to take, and reads the index back. */
+function unindexed(f: RouteFixture) {
+  f.sqlite.run("UPDATE agent_runs SET dry_run = 0 WHERE id = 'target'");
+  f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','memory','myco-agent','A decision','decision',1)");
+  const tables = f.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'embedding_*'").all() as { name: string }[];
+  return () => tables.map(({ name }) => f.sqlite.query(`SELECT * FROM ${name}`).all());
 }
 
 for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run route authority`, () => {
@@ -100,6 +93,16 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       } finally { f.sqlite.close(); }
     });
   }
+  for (const [path, offer] of Object.entries(OFFERS)) it(`${path} stores nothing once the server's clock alone passes its credential's expiry`, async () => {
+    const f = await fixture(target, path);
+    try {
+      const index = unindexed(f), before = { ...f.snapshot(), index: index() };
+      const { expiry } = f.sqlite.query('SELECT expires_at AS expiry FROM member_credentials WHERE id = ?').get(f.holder.tokenId) as { expiry: number };
+      Object.assign(f.clock, { arrivals: [f.now], now: expiry });
+      await f.post(f.holder.token, offer);
+      expect({ ...f.snapshot(), index: index() }).toEqual(before);
+    } finally { f.sqlite.close(); }
+  });
   for (const path of Object.keys(OFFERS)) it(`${path} refuses a leased worker even with its rightful credential`, async () => {
     const f = await fixture(target, path);
     try {
@@ -127,11 +130,12 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       expect((await f.post(f.holder.token, offer)).body.refusalId).toBeUndefined();
     } finally { f.sqlite.close(); }
   });
-  for (const path of ['/runs/claim', ...Object.keys(TASKS)]) it(`${path} refuses active work after its Project is archived`, async () => {
+  for (const [path, state, change] of [['/runs/claim', 'its Project is archived', 'UPDATE projects SET archived_at = 1'], ['/runs/embedding-step', 'its Project is archived', 'UPDATE projects SET archived_at = 1'],
+    ['/runs/claim', 'its run has ended', "UPDATE agent_runs SET status = 'failed'"], ['/runs/embedding-step', 'its run waits for a claim', "UPDATE agent_runs SET status = 'pending'"]] as const) it(`${path} is refused once ${state}`, async () => {
     const f = await fixture(target, path);
     try {
-      f.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [f.now]);
-      expect((await f.post(f.holder.token, OFFERS[path as keyof typeof OFFERS])).body.persisted).toBe(false);
+      f.sqlite.run(change);
+      expect((await f.post(f.holder.token, OFFERS[path])).body.persisted).toBe(false);
     } finally { f.sqlite.close(); }
   });
 
@@ -152,10 +156,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
     for (let at = 3, landed = true; landed; at++) {
       const f = await fixture(target, '/runs/embedding-step');
       try {
-        f.sqlite.run("UPDATE agent_runs SET dry_run = 0 WHERE id = 'target'");
-        f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','memory','myco-agent','A decision','decision',1)");
-        const tables = f.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'embedding_*'").all() as { name: string }[];
-        const index = () => tables.map(({ name }) => f.sqlite.query(`SELECT * FROM ${name}`).all());
+        const index = unindexed(f);
         let held = index();
         const landing = changingAt(f.db, at, () => { held = index(); f.sqlite.run({ ended: "UPDATE agent_runs SET status = 'failed' WHERE id = 'target'",
           attempt: "UPDATE agent_runs SET resumed_at = started_at + 1 WHERE id = 'target'", archived: 'UPDATE projects SET archived_at = 1' }[change]); });
@@ -191,9 +192,9 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
         const landing = path === '/runs/claim'
           ? changingAtStatement(f.db, 'runs.dispatchedClaimCaller', lose)
           : await (async () => {
-            const before = f.sqlite.query("SELECT * FROM agent_runs WHERE id='target'").get() as Record<string, unknown>;
-            const at = await storingCall(f.db, async (store) => { f.bind(store); await f.post(f.holder.token, offer); }, () => path === '/runs/update' ? f.sqlite.query("SELECT tokens_used AS v FROM agent_runs WHERE id='target'").get() : f.sqlite.query("SELECT COUNT(*) AS v FROM agent_reports WHERE run_id='target'").get());
-            restoreTarget(f, before);
+            const probe = await fixture(target, path), stored = path === '/runs/update' ? "SELECT tokens_used AS v FROM agent_runs WHERE id='target'" : "SELECT COUNT(*) AS v FROM agent_reports WHERE run_id='target'";
+            const at = await storingCall(probe.db, async (store) => { probe.bind(store); await probe.post(probe.holder.token, offer); }, () => probe.sqlite.query(stored).get());
+            probe.sqlite.close();
             if (at < 1) throw new Error(`${path} stored nothing to race`);
             return changingAt(f.db, at, lose); })();
         f.bind(landing.store);
@@ -215,7 +216,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
     ["status = 'failed', error = 'ended first'", 'completed', { persisted: true, changed: 0, applied: true }], ['resumed_at = started_at + 1', 'failed', { persisted: false, code: 'refused' }]] as const) it(`answers a ${status} close that met ${change} from what the run then holds`, async () => {
     const close = { runId: 'target', update: { status } };
     const probe = await fixture(target, '/runs/update'), f = await fixture(target, '/runs/update');
-    const row = (x: typeof f) => x.sqlite.query("SELECT status, completed_at, tokens_used, resumed_at FROM agent_runs WHERE id = 'target'").get();
+    const row = (x: typeof f) => x.sqlite.query("SELECT status, completed_at, tokens_used, resumed_at, (SELECT COUNT(*) FROM agent_run_events) AS calls FROM agent_runs WHERE id = 'target'").get();
     try {
       const at = await storingCall(probe.db, async (store) => { probe.bind(store); await probe.post(probe.holder.token, close); }, () => row(probe));
       let held: unknown;

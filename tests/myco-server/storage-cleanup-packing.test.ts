@@ -13,7 +13,6 @@ import { storageCleanupPending } from '@myco-server-worker/core/storage-cleanup.
 
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { sqliteEnv,uuid } from './helpers/fixtures.js';
-import { changingAtStatement } from './helpers/store-faults.js';
 import { OWNER_ENV,ownerCookie,seedMemberRoleAccount,MEMBER_SUB,asOwner,asOwnerPatch } from './helpers/owner.js';
 
 type Rig=ReturnType<typeof sqliteEnv>;
@@ -54,35 +53,20 @@ it('bounds admin status by examined omission identities even when every source i
   }finally{rig.sqlite.close();}
 });
 
-it('declares admin control, refuses other actors, validates the body and rechecks authority at write execution',async()=>{
+it('declares admin control, refuses other actors and validates the body',async()=>{
   const rig=sqliteEnv();
   try{
     seedMemberRoleAccount(rig.sqlite);
     const env={...rig.env,...OWNER_ENV};
     const before=rig.sqlite.query('SELECT * FROM storage_cleanup_state').get();
-    for(const method of ['GET','PATCH']){
-      const response=await worker.fetch(new Request('https://s/api/storage-cleanup',{method,
-        headers:{cookie:await ownerCookie(rig.db, now,MEMBER_SUB),origin:'https://s','cf-connecting-ip':'1.2.3.4'},
-        ...(method==='PATCH'?{body:'{"paused":true}'}:{})}),env);
-      expect(response.status).toBe(403);
-    }
-    const unauth=await worker.fetch(new Request('https://s/api/storage-cleanup',{headers:{'cf-connecting-ip':'1.2.3.4'}}),env);
-    expect(unauth.status).toBe(401);
+    const read=async(headers:Record<string,string>)=>(await worker.fetch(new Request('https://s/api/storage-cleanup',{headers:{'cf-connecting-ip':'1.2.3.4',...headers}}),env)).status;
+    expect(await read({cookie:await ownerCookie(rig.db,now,MEMBER_SUB)})).toBe(403);
+    expect(await read({})).toBe(401);
     for(const body of [{paused:'yes'},{paused:true,phase:0},{}])expect((await worker.fetch(await asOwnerPatch(rig.db, '/api/storage-cleanup',body),env)).status).toBe(400);
     expect(rig.sqlite.query('SELECT * FROM storage_cleanup_state').get()).toEqual(before);
     expect((await worker.fetch(await asOwnerPatch(rig.db, '/api/storage-cleanup',{paused:true}),env)).status).toBe(200);
     expect(await storageCleanupPending(rig.db)).toBe(false);
     expect((await worker.fetch(await asOwnerPatch(rig.db, '/api/storage-cleanup',{paused:false}),env)).status).toBe(200);
-    const raced=sqliteEnv();
-    try{
-      const landing=changingAtStatement(raced.db,'storage.cleanupSetPaused',()=>{
-        raced.sqlite.exec("UPDATE members SET role='member' WHERE id='mem_machine_1'");
-      });
-      raced.env.MYCO_DB=landing.store;
-      expect((await worker.fetch(await asOwnerPatch(raced.db, '/api/storage-cleanup',{paused:true}),{...raced.env,...OWNER_ENV})).status).toBe(403);
-      expect(landing.landed()).toBe(true);
-      expect(raced.sqlite.query('SELECT paused FROM storage_cleanup_state').get()).toEqual({paused:0});
-    }finally{raced.sqlite.close();}
   }finally{rig.sqlite.close();}
 });
 

@@ -233,6 +233,7 @@ describe('POST /runs/report', () => {
     const ghost = await post('/runs/report', { runId: 'r1', agentId: 'agent_nobody_knows', action: 'embedding', summary: 's' });
     expect(ghost.persisted).toBe(false);
     await post('/runs/claim', { id: 'r2', agentId: AGENT, task: 'embedding-reconcile', capability: 'cortex' });
+    for (const summary of [undefined, '', 'x'.repeat(200_000)]) expect(await post('/runs/report', { runId: 'r1', agentId: AGENT, action: 'embedding', summary })).toMatchObject({ persisted: false, code: 'parse' });
     expect(await post('/runs/report', { runId: 'r2', agentId: AGENT, action: 'summary', summary: 's' })).toMatchObject({ persisted: false, reason: 'a embedding-reconcile run closes with action "embedding"' });
   });
 });
