@@ -68,6 +68,29 @@ describe('sessions', () => {
     expect(await res.json()).toMatchObject({ error: 'bad_request' });
   });
 
+  it.each([
+    ['context-injections', 'kind', '11:cortex:b'],
+    ['unplaced', 'id', '11:session_context:cortex:11.0'],
+  ] as const)('%s continues past the same delegation when an earlier one arrives in its millisecond', async (child, field, old) => {
+    const e = sqliteEnv();
+    seed(e);
+    const add = (n: number) => e.sqlite.run(`INSERT INTO session_injections(project_id,session_id,kind,created_at,agent_label)
+      VALUES ('proj_1','s1',?,11,?)`, ['cortex@00000000-0000-5000-8000-' + String(n).padStart(12, '0'), 'agent-' + n]);
+    add(2); add(3);
+    const read = async (cursor = '') => worker.fetch(await asOwner(e.db,
+      `/api/projects/proj_1/sessions/s1/${child}?limit=1${cursor && '&cursor=' + encodeURIComponent(cursor)}`), { ...e.env, ...OWNER_ENV });
+    const first = await (await read()).json() as { rows: Record<string, string>[]; cursor: string };
+    expect(first.rows[0]![field]).toBe('cortex:agent-2');
+    add(1);
+    expect(await (await read(first.cursor)).json()).toMatchObject({ rows: [{ [field]: 'cortex:agent-3' }], cursor: null });
+    for (const cursor of [old, first.cursor + 'unknown']) {
+      const stale = await read(cursor);
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toEqual({ error: 'stale_cursor' });
+    }
+    e.sqlite.close();
+  });
+
   it('pages context receipts within the requested project and session', async () => {
     const e = sqliteEnv();
     seed(e);

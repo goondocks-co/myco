@@ -5,7 +5,7 @@ import { readSlotted, slottedRead } from '../slotted-read.js';
 export interface AttachmentChildRow {
   prompt_id: string | null; attachment_id: string; blob_key: string; media_type: string; byte_size: number; description: string | null; created_at: number; order_at: number;
 }
-export interface ContextInjectionChildRow { agent_label: string | null; kind: string; created_at: number; delivery: 'unnamed_prompt' | 'not_delivered' | null; order_at: number }
+export interface ContextInjectionChildRow { record_key: string; agent_label: string | null; kind: string; created_at: number; delivery: 'unnamed_prompt' | 'not_delivered' | null; order_at: number }
 
 /** The prefix of an answer row's `kind` in the session's context records. */
 const SESSION_ANSWER_KIND_PREFIX = 'context:';
@@ -33,8 +33,8 @@ const INJECTIONS = `(SELECT project_id, session_id, kind, agent_label, created_a
          AND NOT EXISTS (SELECT 1 FROM prompt_context_answers a
                           WHERE a.project_id = r.project_id AND a.session_id = r.session_id AND a.receipt_id = r.id))`;
 const injection = (name: string, after: boolean) => slottedRead<ContextInjectionChildRow>(name,
-  `SELECT kind, agent_label, created_at, delivery, created_at AS order_at, kind FROM ${INJECTIONS}
-    WHERE project_id = {project} AND session_id = {session}${after ? KEYSET.replace('{key}', 'kind') : ''}
+  `SELECT kind, agent_label, created_at, delivery, created_at AS order_at, kind AS record_key FROM ${INJECTIONS}
+    WHERE project_id = {project} AND session_id = {session}${after ? ' AND (created_at, kind) >= ({at}, {afterKey})' : ''}
     ORDER BY created_at ASC, kind ASC LIMIT {limit}`);
 const injections = { first: injection('sessionChildren.contextFirst', false), after: injection('sessionChildren.contextAfter', true) };
 

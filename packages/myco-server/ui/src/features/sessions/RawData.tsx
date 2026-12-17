@@ -166,7 +166,7 @@ function ContextHistory({ projectId, sessionId, now }: { projectId: string; sess
       {context.rows.length === 0 ? <p className="t-small text-muted">Nothing was prepared for this session.</p> : (
         <ul aria-label="Context records" className="flex flex-col divide-y divide-line rounded-card border border-line bg-surface-1">
           {context.rows.map((record) => (
-            <li key={`${record.kind}/${record.createdAt}`} className="flex flex-wrap items-baseline justify-between gap-s2 px-s4 py-s2 t-small">
+            <li key={record.key} className="flex flex-wrap items-baseline justify-between gap-s2 px-s4 py-s2 t-small">
               <span className="text-ink-2">{contextLabel(record)}</span>
               <time dateTime={new Date(record.createdAt).toISOString()} className="text-muted">{dateTimeWords(record.createdAt, now)}</time>
             </li>
