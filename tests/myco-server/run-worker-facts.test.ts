@@ -14,7 +14,7 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const LEASE_UNTIL = NOW + 90_000;
 const SCOPE = { projectId: 'proj_1' };
 const CANDIDATE = { projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do the thing', dispatchSpec: null };

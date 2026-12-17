@@ -26,7 +26,7 @@ import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 
 let clock: { mockRestore(): void } | undefined;
 afterEach(() => clock?.mockRestore());
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const PATH = '/members/harnesses/report';

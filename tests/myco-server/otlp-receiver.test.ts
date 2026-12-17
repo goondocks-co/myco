@@ -34,15 +34,7 @@ const startedBy = async (db: Parameters<typeof unmasked>[0], projectId: string, 
 import { uuid, publishFixture, memberPost } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ownerCookie, seedMemberRoleAccount, MEMBER_SUB } from './helpers/owner.js';
-import {
-  telemetryAttribute,
-  telemetryBatch,
-  telemetryId,
-  telemetrySpan,
-  telemetryTrace,
-} from './helpers/telemetry.js';
-
-const NOW = 1_800_000_000_000;
+import { TELEMETRY_NOW as NOW, telemetryAttribute, telemetryBatch, telemetryId, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 
 describe('OpenTelemetry receiver', () => {
   it('ends intake on rotation and expiry and retains both senders’ reports until normal retention', async () => {

@@ -11,7 +11,7 @@ import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type SessionOperation } from './auth/operation-handler.js';
 import { admittedStore, registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
-import { credentialWriteStore } from './auth/write-authority-store.js';
+import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { ProjectNotRegistered } from './core/project-creation.js';
@@ -53,7 +53,7 @@ import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js'
 import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
 import { memberByGithubId } from './auth/identity-link.js';
-import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, runnerWriteStore, RunnerWriteRefused, type RunnerAuth } from './auth/runners.js';
+import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, type RunnerAuth } from './auth/runners.js';
 import type { WorkerPrincipal } from './core/worker-lease.js';
 
 /**
@@ -391,7 +391,6 @@ export function createServer(deps: ServerDeps) {
       const bounded = await boundedRequest(request, bodyBound);
       if (bounded === null) return refuseOversized(bodyBound);
       try {
-        if (typeof handler === 'function') return await handler(env, bounded, now, source);
         return isOperationHandler(handler, authorization) ? await handler.invoke(decision, { source, origin: url.origin, body: decodeBody(await bounded.text()) }, deps.now) : unauthorized();
       } catch (err) {
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
@@ -887,11 +886,11 @@ export function createServer(deps: ServerDeps) {
       if (decision.code === 'ended' && route.path.startsWith('/worker/')) return workerLivenessAnswer(route.path);
       return refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
     }
-    const guarded = { ...env, db: runnerWriteStore(env.db, auth.credentialId, expiry) };
+    const operation = route.auth === 'runner' ? route.runner : route.deployment;
     const worker: WorkerPrincipal = { kind: 'runner', runnerId: auth.runnerId, credentialId: auth.credentialId, machineId: null };
     try {
-      if (route.auth === 'runner') return await route.runner(guarded, { auth, body: body.text, now, origin: url.origin });
-      return await route.deployment(guarded, { worker, body: body.text, now, clock: deps.now });
+      if (typeof operation === 'function') return await operation({ ...env, db: admittedStore(decision, deps.now) }, { worker, body: body.text, now, clock: deps.now });
+      return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decodeBody(body.text), now }, deps.now) : unauthorized();
     } catch (err) {
       if (err instanceof RunnerWriteRefused) return (await removalRefusal()) ?? refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
       throw err;

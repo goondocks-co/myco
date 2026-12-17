@@ -25,7 +25,7 @@ import { RUN_AUDIT } from '../../helpers/run-audit.ts';
 import { publishDocuments } from './capture.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 
-export const NOW = 1_800_000_000_000;
+export const NOW = 4_000_000_000_000;
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const enable = "INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')";

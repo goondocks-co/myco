@@ -55,10 +55,10 @@ export const runnerAuthRow = (db: RelationalStore, digest: string): Promise<Runn
 /** A runner-admitted mutation lost its credential's authority; the JSON path SQLite reports stops the batch. */
 export const RUNNER_WRITE_REFUSED = '$[myco_runner_write_refused]';
 export const runnerWriteRefused = refusalCode('myco_runner_write_refused');
-const writeAuthority = (expiry: RunnerExpiry) => assertion<[credential: string]>({ name: `runners.writeAuthority${expiry === 'live' ? 'Live' : 'Lapsed'}`, refusal: runnerWriteRefused,
-  when: `EXISTS (SELECT 1 FROM runner_credentials c WHERE c.id = ?1 AND ${runnerCredentialAuthority('c', SQL_NOW_MS, expiry)})` });
+const writeAuthority = (expiry: RunnerExpiry) => assertion<[credential: string, now: number]>({ name: `runners.writeAuthority${expiry === 'live' ? 'Live' : 'Lapsed'}`, refusal: runnerWriteRefused,
+  when: `EXISTS (SELECT 1 FROM runner_credentials c WHERE c.id = ?1 AND ${runnerCredentialAuthority('c', `MAX(?2, ${SQL_NOW_MS})`, expiry)})` });
 const writeAuthorities: Readonly<Record<RunnerExpiry, ReturnType<typeof writeAuthority>>> = { live: writeAuthority('live'), lapsed: writeAuthority('lapsed') };
-export const runnerWriteAuthority = (credentialId: string, expiry: RunnerExpiry): Bound => writeAuthorities[expiry].bind(credentialId);
+export const runnerWriteAuthority = (credentialId: string, expiry: RunnerExpiry, now: number): Bound => writeAuthorities[expiry].bind(credentialId, now);
 
 const transferLeases = write<[successor: string, runner: string, predecessor: string]>({ name: 'runners.activateLeases', sql:
   `UPDATE agent_runs SET leased_runner_credential_id = ?1

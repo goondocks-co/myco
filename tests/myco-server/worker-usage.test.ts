@@ -18,7 +18,7 @@ import { listRuns } from '@myco-server-worker/read/runs.js';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { BASE64_SECRET, OPENAI_KEY } from '../helpers/secret-corpus.ts';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const scope = { projectId: 'proj_1' };
 const usage = { inputTokens: 100, outputTokens: 20, cachedTokens: 40, costUsd: null, estimatedCostUsd: 0.25 };
 

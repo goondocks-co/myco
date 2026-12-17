@@ -21,7 +21,7 @@ import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const UNRECOGNIZED = { total: 3, shapes: { 'system/hook_started': 2, rate_limit_event: 1 } };
 

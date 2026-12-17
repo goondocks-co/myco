@@ -25,7 +25,7 @@ import type { WorkerPrincipal } from '@myco-server-worker/core/worker-lease.js';
 import type { StepPage } from '@goondocks/myco-shared/worker-steps';
 import { schemaD1Root } from './helpers/schema-template.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const LONG_INSTRUCTION = 'read the prompts’ details\n'.repeat(1_000);
 const LONG_DETAILS = 'd'.repeat(RUN_BODY_INLINE_BYTES + 10);

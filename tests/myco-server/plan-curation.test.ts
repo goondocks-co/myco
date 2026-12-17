@@ -22,7 +22,7 @@ import { changingAtStatement } from './helpers/store-faults.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
 const ORIGIN = 'https://s';
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const STALE = NOW - PLAN_CURATION_STALE_MS - 86_400_000;
 const scope = { projectId: 'proj_1' };
 const cleanups: Array<() => void> = [];

@@ -54,7 +54,7 @@ async function rig() {
   const e = sqliteEnv({ workerLogin: true });
   cleanups.push(() => e.sqlite.close());
   e.env.SECRET_WRAP_KEY = { get: async () => btoa('r'.repeat(32)) };
-  let now = 1_800_000_000_000;
+  let now = 4_000_000_000_000;
   const clock = () => now;
   await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
   const attemptByRun = new Map<string, string>();

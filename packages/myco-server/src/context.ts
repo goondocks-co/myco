@@ -1,5 +1,4 @@
 import type { WorkerPrincipal } from './core/worker-lease.js';
-import type { RunnerAuth } from './auth/runners.js';
 import type { RuntimeClaims } from './auth/tokens.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
@@ -60,14 +59,6 @@ export interface DeploymentContext {
   now: number;
   /** The server clock for lease checks after asynchronous work. */
   clock: () => number;
-}
-
-/** Context for a route only a runner reaches: the authenticated runner credential and the consumed body. */
-export interface RunnerContext {
-  auth: RunnerAuth;
-  body: string;
-  now: number;
-  origin: string;
 }
 
 /** Decoders opt in to individual non-target values. */

@@ -32,7 +32,7 @@ import { changingAtStatement, failingStatement } from './helpers/store-faults.js
 import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
 import { enrollmentOperations } from '@myco-server-worker/auth/device.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const DAY = 86_400_000;
 const conditionalJobs = new Set<string>([SESSION_PACK_JOB, TELEMETRY_JOB]);
 const AGENT = 'myco-agent';

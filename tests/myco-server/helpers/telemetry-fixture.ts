@@ -7,7 +7,7 @@ import { TELEMETRY_RETENTION_MS } from '@myco-server-worker/core/telemetry-polic
 import { seedCredential } from './d1.js';
 import { sqliteEnv, envelope, noOutboundFetch, uuid } from './fixtures.js';
 import { OWNER_ENV, ownerCookie } from './owner.js';
-const NOW = 1_800_000_000_000;
+import { TELEMETRY_NOW as NOW } from './telemetry.js';
 export async function telemetryFixture(sqlite?: Database) {
   const e = sqliteEnv({ sqlite });
   Object.assign(e.env, OWNER_ENV);
@@ -23,7 +23,7 @@ export async function telemetryFixture(sqlite?: Database) {
           origin: 'https://s',
           'content-type': 'application/json',
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: body instanceof ReadableStream ? body : JSON.stringify(body) }),
       }),
       env,
     );

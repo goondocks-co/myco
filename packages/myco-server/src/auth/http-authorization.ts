@@ -14,11 +14,20 @@ export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['sou
   return { source, resource, action, resolver, subjects: (subjects ?? ['member']) as K, transport: 'http' as const };
 }
 
-/** Who reaches the Deployment ahead of any standing in it: anyone, a signed-in account, and a machine presenting an enrollment key. */
+/** Who reaches the Deployment ahead of any standing in it: anyone, a signed-in account, a machine presenting an enrollment key, and a runner asking to be registered. */
 export const entryPolicies = {
   anyone: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']),
   account: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']),
   enrollment: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']),
+  registration: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['runner-registration']),
+} as const;
+
+/** What a runner's own credential reaches for itself. The Project of the work it claims is the queue's to pick. */
+export const runnerPolicies = {
+  contact: httpPolicy({ kind: 'self' }, 'runner', 'read', 'runner', ['runner']),
+  rotate: httpPolicy({ kind: 'self' }, 'runner', 'edit', 'runner', ['runner']),
+  recordModels: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']),
+  claim: httpPolicy({ kind: 'runnerClaim' }, 'queue', 'claim', 'deployment', ['runner']),
 } as const;
 
 export const invitationAction = {
@@ -57,6 +66,7 @@ export const dashboardPolicies = {
   ownFacts: httpPolicy({ kind: 'self' }, 'processed', 'read', 'deployment'),
   taskStart: httpPolicy({ kind: 'query' }, 'processed', 'read', 'deployment'),
   runners: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'runner'),
+  runnerFleet: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'deployment'),
   telemetryKey: httpPolicy({ kind: 'path', parameter: 'keyId' }, 'settings', 'admin', 'deployment'),
   settings: httpPolicy({ kind: 'server' }, 'settings', 'admin', 'deployment'),
   keys: httpPolicy({ kind: 'server' }, 'secret', 'admin', 'deployment'),

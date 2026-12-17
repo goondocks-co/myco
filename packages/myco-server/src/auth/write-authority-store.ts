@@ -1,6 +1,7 @@
 import type { RelationalStore } from '../core/adapters.js';
 import { boundWriteGuardStore } from '../db/kernel/guarded-store.js';
 import { CREDENTIAL_ENDED, credentialWriteAuthority, GRANT_ENDED, grantWriteAuthority } from '../db/auth/write-authority.js';
+import { runnerWriteAuthority, runnerWriteRefused, type RunnerExpiry } from '../db/runners/credentials.js';
 import { TELEMETRY_KEY_ENDED, telemetryKeyAuthority } from '../db/telemetry/keys.js';
 import { refused } from '../db/index.js';
 import { TokenRevokedError } from '../telemetry.js';
@@ -21,8 +22,14 @@ export class TelemetryKeyEndedError extends Error {
   }
 }
 
+/** What a runner's request answers when its credential stopped carrying authority between its admission and a commit. */
+export class RunnerWriteRefused extends Error {
+  constructor() { super('runner credential holds no authority'); }
+}
+
 interface CredentialWriter { tokenId: string; memberId: string; clock: () => number }
 interface GrantWriter { grantId: string; projectId: string; clock: () => number }
+interface RunnerWriter { credentialId: string; expiry: RunnerExpiry; clock: () => number }
 
 export function credentialRefusal(error: unknown, tokenId: string): TokenRevokedError | null {
   return refused(error, CREDENTIAL_ENDED) ? new TokenRevokedError(tokenId) : null;
@@ -48,4 +55,13 @@ export function telemetryWriteStore(db: RelationalStore, { keyId, clock }: { key
   return boundWriteGuardStore(db, () => telemetryKeyAuthority.bind(keyId, clock()), error => {
     throw refused(error, TELEMETRY_KEY_ENDED) ? new TelemetryKeyEndedError(keyId) : error;
   });
+}
+
+export function runnerWriteRefusal(error: unknown): never {
+  throw refused(error, runnerWriteRefused) ? new RunnerWriteRefused() : error;
+}
+
+/** Every write through this store commits only while the runner credential still holds, under the expiry its route admitted it with: `lapsed` for a rotation alone. */
+export function runnerWriteStore(db: RelationalStore, { credentialId, expiry, clock }: RunnerWriter): RelationalStore {
+  return boundWriteGuardStore(db, () => runnerWriteAuthority(credentialId, expiry, clock()), runnerWriteRefusal);
 }

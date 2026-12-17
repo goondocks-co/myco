@@ -110,12 +110,12 @@ describe('device authorization', () => {
   it('refuses a key that expires while the request presenting it is still arriving', async () => {
     const r = rig();
     const join = await issueEnrollmentAuthority(r.e.db, NOW, { role: 'member', issuer: { kind: 'operator' } }), link = await issueIdentityLinkAuthority(r.e.db, MEMBER, NOW, { issuedBy: OWNER });
-    const device = await r.start();
+    const device = await r.start(), runner = await json(await r.post('/auth/runner/start', { name: 'late', machineId: 'rm_late', machineName: 'Mini', os: 'darwin', candidate: `mycorun_${'A'.repeat(43)}` }));
     await r.decide(device.user_code);
     const cookie = await ownerCookie(r.e.db, NOW, '99887766'), held = r.count();
     r.e.sqlite.run(`UPDATE members SET github_id = NULL WHERE id = '${MEMBER}'`);
     for (const [path, sent, refusal] of [['/members/join', { key: join.key, machineId: 'late' }, { joined: false, code: 'enrollment_expired' }],
-      ['/auth/link', { key: link!.key, confirm: true }, { error: 'link_denied' }], ['/auth/device/poll', { device_code: device.device_code }, { error: 'expired_token' }]] as const) {
+      ['/auth/link', { key: link!.key, confirm: true }, { error: 'link_denied' }], ['/auth/device/poll', { device_code: device.device_code }, { error: 'expired_token' }], ['/auth/runner/poll', { device_code: runner.device_code }, { error: 'expired_token' }]] as const) {
       const body = new ReadableStream({ pull: (c) => { r.advance(30 * 86_400_000); c.enqueue(new TextEncoder().encode(JSON.stringify(sent))); c.close(); } }, { highWaterMark: 0 });
       expect(await json(await r.post(path, body, cookie))).toMatchObject(refusal);
       r.advance(NOW - r.now());

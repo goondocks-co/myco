@@ -3,11 +3,11 @@ import { renewingLeaseAuthority } from '../runners/lease-authority.js';
 import { runnerCredentialAuthority, type RunnerExpiry } from '../runners/credentials.js';
 import type { LeaseHolder } from '../../core/worker-lease.js';
 
-export interface RunnerEvidence { id: string; removedAt: number | null; live: number }
+export interface RunnerEvidence { id: string; removedAt: number | null; live: number; expiresAt: number }
 export type RunnerQuery = LeaseHolder & { now: number; expiry: RunnerExpiry };
 const credential = (expiry: RunnerExpiry) => read<[runner: string, token: string, now: number], RunnerEvidence>({
   name: `authz.runner.${expiry}`,
-  sql: `SELECT r.id,r.removed_at AS removedAt,${runnerCredentialAuthority('c', '?3', expiry)} AS live
+  sql: `SELECT r.id,r.removed_at AS removedAt,${runnerCredentialAuthority('c', '?3', expiry)} AS live,c.expires_at AS expiresAt
     FROM runners r JOIN runner_credentials c ON c.runner_id=r.id WHERE r.id=?1 AND c.id=?2`,
 });
 const credentials = { live: credential('live'), lapsed: credential('lapsed') };

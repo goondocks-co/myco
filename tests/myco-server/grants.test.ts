@@ -19,7 +19,7 @@ import { SCHEMA_DDL } from '@myco-server-worker/db/schema.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, PRINCIPAL, asOwner, asOwnerPost } from './helpers/owner.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const DAY_MS = 86_400_000;
 
 /** The agent row a grant writes under, or null where the mint left none. */

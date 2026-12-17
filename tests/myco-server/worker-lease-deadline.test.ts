@@ -11,7 +11,7 @@ import { renewLease } from '@myco-server-worker/core/harness.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { changingAtStatement, observing, storingCall } from './helpers/store-faults.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const RUN = 'run_deadline';
 

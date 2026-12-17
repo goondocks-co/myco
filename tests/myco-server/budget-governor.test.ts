@@ -10,7 +10,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { runnerCredential } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { refreshEstimates,estimateForClaim,estimateKey } from '@myco-server-worker/core/budget-estimates.js';
 import { budgetStatusLine, budgetSummaryLine } from '@goondocks/myco-shared/budget-status';
 import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
@@ -212,6 +212,21 @@ it('inserts no credential when the budget refuses a queued claim before the leas
     await recordQueueHolder(f.db,{projectId:'proj_1'},manual.id,'budget',{usd:2,at:f.now});
     expect(f.sqlite.query("SELECT held_by FROM agent_runs WHERE id='manual-refusal-control'").get()).toEqual({held_by:null});
     expect(await f.claim(manual)).not.toBeNull();
+  }finally{f.sqlite.close();}
+});
+
+it('issues nothing to a claim whose subject another runner took first, and leaves its run queued',async()=>{
+  const f=await budgetFixture();
+  try {
+    const candidate=f.queue('second');f.queue('first');
+    const other=await runnerCredential(f.db,'other-machine',f.now);
+    const take=(run:typeof candidate,principal=f.principal)=>claimQueuedRun(f.serverEnv,run,{worker:principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:PROFILE,now:f.now,
+      input:{instruction:'fixture input',inputHash:'h',counts:{},subject:'one-subject'}});
+    expect(await take({...candidate,id:'first'},runnerWorker(other.tokenId,'other-machine'))).not.toBeNull();
+    const held=()=>['agent_runs','agent_run_attempts','member_credentials','members','runner_contacts','runners'].map(table=>f.sqlite.query(`SELECT * FROM ${table}`).all());
+    const before=held();
+    expect(await take(candidate)).toBeNull();
+    expect(held()).toEqual(before);
   }finally{f.sqlite.close();}
 });
 

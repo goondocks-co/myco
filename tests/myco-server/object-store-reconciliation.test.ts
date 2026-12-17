@@ -18,7 +18,7 @@ import { diskBlobStore } from '@myco-server-worker/platform/bun/blobs.js';
 import { memoryBlobStore, type MemoryBlobStore } from './helpers/fixtures.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const AGED = new Date(NOW - BLOB_RESERVATION_TTL_MS - 1);
 const YOUNG = new Date(NOW - 1_000);
 const key = (n: number) => n.toString(16).padStart(64, '0');

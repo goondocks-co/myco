@@ -22,8 +22,7 @@ import { cleanRevokedTelemetry, revokedTelemetryDue } from '@myco-server-worker/
 import { telemetrySessionChangesDue } from '@myco-server-worker/db/telemetry/changes.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
-import { telemetryBatch, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
-const NOW = 1_800_000_000_000;
+import { TELEMETRY_NOW as NOW, telemetryBatch, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 const route = { authorization: telemetryIngest.declaration, handler: telemetryIngest };
 const parseTraces = (raw: unknown) => parseAtReceipt(raw, String, NOW);
 

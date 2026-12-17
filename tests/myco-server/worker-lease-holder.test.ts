@@ -22,7 +22,7 @@ import { getRunDetail, listRuns } from '@myco-server-worker/read/runs.js';
 import worker_ from '@myco-server-worker/entry/cloudflare.js';
 import { memberHeaders } from './helpers/fixtures.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const OFFERED = [offeredHarness('claude-code')];
 const RUN = { projectId: 'proj_1', runId: 'run_1' };

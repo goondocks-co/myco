@@ -2,7 +2,7 @@
  * Meta gate: document reads stay behind publication and admitted work execution.
  *
  * Document content is read by request handlers, admitted run material endpoints and the publisher. The worker claim
- * (`api/worker.ts` short of the run tool surface it also serves, and `core/harness.ts`), every pulled stage's due, head, build and claim statements (the registry
+ * (`core/runner-operations.ts`, its route in `api/worker.ts` short of the run tool surface and other routes' operations, and `core/harness.ts`), every pulled stage's due, head, build and claim statements (the registry
  * `core/pulled-stages.ts` and each module whose source declares a `PulledStage`), card and learning state
  * (`core/turn-cards.ts`, `core/learning-sessions.ts`) and titling's eligibility and dispatch (`core/titling.ts`) must
  * stop at the admitted direct-titling executor and reach neither `content/` nor the publisher. The wake tick may reach `content/` through the publisher
@@ -23,7 +23,9 @@ const METADATA_PAGE = 'db/documents/metadata-catchup.ts';
 /** The admitted run's tool surface, which `api/worker.ts` serves beside the claim: run material endpoints may read pages. */
 const RUN_SURFACE = 'mcp/run-surface.ts';
 const DIRECT_TITLING = 'core/direct-titling.ts';
-const CATALOG_ONLY = ['api/worker.ts', 'core/harness.ts', 'core/pulled-stages.ts', 'core/turn-cards.ts', 'core/learning-sessions.ts', 'core/titling.ts'];
+/** Where every route's operation is bound. The claim's own, `core/runner-operations.ts`, is walked as an entry. */
+const OPERATIONS = 'auth/operation-handler.ts';
+const CATALOG_ONLY = ['api/worker.ts', 'core/runner-operations.ts', 'core/harness.ts', 'core/pulled-stages.ts', 'core/turn-cards.ts', 'core/learning-sessions.ts', 'core/titling.ts'];
 const transpiler = new Bun.Transpiler({ loader: 'ts', deadCodeElimination: false });
 const UNKNOWN_DYNAMIC = /(?<![\w$.])(?:import|require)\s*\(\s*(?!(?:"[^"\\\n]*"|'[^'\\\n]*'|`[^`\\$]*`)\s*[,)])/;
 
@@ -72,7 +74,7 @@ describe('session documents are read behind admitted execution', () => {
     const stages = sources().filter((file) => /\bPulledStage\b/.test(fs.readFileSync(path.join(SRC, file), 'utf8')));
     expect(stages).toContain('core/learning-stages.ts');
     for (const entry of [...CATALOG_ONLY, ...stages])
-      expect(offending(closure(entry, [DIRECT_TITLING, ...(entry === 'api/worker.ts' ? [RUN_SURFACE] : [])]), (file) => isContent(file) || file === PUBLISHER)).toEqual([]);
+      expect(offending(closure(entry, [DIRECT_TITLING, ...(entry === 'api/worker.ts' ? [RUN_SURFACE, OPERATIONS] : [])]), (file) => isContent(file) || file === PUBLISHER)).toEqual([]);
   });
 
   it('the tick reaches document code only through publication, metadata catch-up or direct titling', () => {

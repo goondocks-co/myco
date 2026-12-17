@@ -18,7 +18,7 @@ import { PROFILE_HARNESSES } from '@goondocks/myco-shared/execution-profile';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { PULLED_BUDGET_HOLD_MS } from '@myco-server-worker/db/runs/pulled-budget-hold.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 

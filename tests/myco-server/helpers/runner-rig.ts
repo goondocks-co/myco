@@ -13,7 +13,7 @@ import { offeredHarness } from './offered-harness.js';
 
 const HOUR = 3_600_000;
 /** The rig's clock at start: ten minutes into an hour. */
-export const NOW = 1_800_000_000_000 - (1_800_000_000_000 % HOUR) + 10 * 60_000;
+export const NOW = 4_000_000_000_000 - (4_000_000_000_000 % HOUR) + 10 * 60_000;
 const OWNER = 'mem_machine_1';
 const OWNER_SUB = '583231';
 const OFFERED: OfferedHarness[] = [offeredHarness('claude-code')];

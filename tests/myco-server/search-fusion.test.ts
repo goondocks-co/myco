@@ -8,7 +8,7 @@ import { asCaller } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { searchDeployment, searchFixture } from './helpers/search-fixture.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'search-a' };
 
 /** A Deployment whose provider finds each spore named in `scores` at that similarity by meaning, whatever is asked, and nothing else. */

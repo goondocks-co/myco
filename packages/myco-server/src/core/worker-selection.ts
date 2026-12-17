@@ -183,7 +183,7 @@ export async function selectExecution<L>(task: string, offers: readonly OfferedH
           : retryChoice === 'stored-first' && retry?.failedAgent === harness ? retry.reason : undefined;
         return { selected: { harness, profile: resolved.profile, login: opened.login, payer,
           ...(fallbackReason === undefined ? {} : { fallbackReason }), ...(fallback && payer === 'stored' ? { allowFallback: true } : {}),
-          ...(retryChoice !== undefined || fallback ? { observedChoice: retryChoice ?? 'stored-first' } : {}) }, reason: null };
+          ...(choices === undefined ? {} : { observedChoice: choices[harness] ?? 'own' }) }, reason: null };
       }
       reason ??= opened?.reason ?? null;
     } else reason ??= resolved.reason;

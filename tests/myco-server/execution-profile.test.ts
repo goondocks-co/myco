@@ -18,7 +18,7 @@ import { connectRepository, githubFixture, withApp } from './helpers/github-app.
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import { HARNESSES } from '@myco/runner/harnesses.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const OFFER = { id: 'claude-code', authenticated: true, profile: { model: 'flag' as const, efforts: ['low', 'medium', 'high', 'xhigh'] } };
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });

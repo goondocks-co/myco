@@ -35,7 +35,7 @@ import { settingsWriter } from '../../core/settings.js';
 import { PROJECT_WORK_SQL, CAPABILITY_ON_SQL } from '../../db/settings/admission.js';
 import { budgetClaimPredicate } from './budget-policy.js';
 import { runDeadlineSql, preparationAllowanceSql, SQL_NOW_MS } from '../../core/run-deadline.js';
-import { runnerWriteRefusal } from '../../auth/runners.js';
+import { runnerWriteRefusal } from '../../auth/write-authority-store.js';
 import { runnerCredentialAuthority, RUNNER_WRITE_REFUSED } from '../runners/credentials.js';
 import { runParentLive } from './run-parent.js';
 import type { WorkerPrincipal } from '../../core/worker-lease.js';
@@ -445,6 +445,15 @@ const skippedRunWrite = write<readonly unknown[], { id: string }>({ name: 'runs.
         WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)` });
 
 export function ensureAgentStatement(...args: Parameters<typeof ensureAgentWrite>): PreparedStatement { return prepareBound(args[0], ensureAgentWrite(...args)); }
+
+/**
+ * Runs last in a claim's batch: the run is this attempt's, on this runner's lease, with the credential minted for it. A claim
+ * whose run write took nothing is refused whole, so no credential or companion outlives a claim that was lost.
+ */
+export const claimComplete = assertion<[project: string, run: string, attempt: string, runner: string]>({ name: 'runs.claimComplete', refusal: CLAIM_SELECTION_REFUSED,
+  when: `EXISTS (SELECT 1 FROM agent_runs r JOIN agent_run_attempts a ON a.project_id = r.project_id AND a.run_id = r.id AND a.attempt_id = r.dispatched_by
+    JOIN member_credentials c ON c.id = r.dispatched_by
+    WHERE r.project_id = ?1 AND r.id = ?2 AND r.status = '${runStatus.key.running}' AND r.dispatched_by = ?3 AND r.leased_runner_id = ?4 AND a.runner_id = ?4)` });
 
 /** The guarded source write and every named assertion settle with the claim companions. */
 export async function commitWorkerClaim(db: RelationalStore, setup: readonly Bound[],
