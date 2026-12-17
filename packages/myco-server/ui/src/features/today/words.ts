@@ -15,7 +15,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -230,10 +230,11 @@ export interface NeedsYouWords {
 
 /**
  * Saying no to an item: a link to the setting that raises it; turning a named capability off for one project, here; or
- * turning off, for one project, whichever capability gates a failing task, named for that capability once it is read.
+ * turning off, for one project, whichever capability gates a failing task, named for that capability once it is read; or
+ * dismissing one placement of people in projects, by its generation.
  */
 export type Decline = { label: string; to: string } | { label: string; turnOff: { projectId: string; capability: string; done: string } }
-  | { turnOffTask: { projectId: string; task: string; projectName: string } };
+  | { turnOffTask: { projectId: string; task: string; projectName: string } } | { dismiss: number };
 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
@@ -345,7 +346,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       };
     }
     case 'people_placed':
-      return { title: placedWords(item), detail: placementDetail(item), action: null };
+      return { title: placedWords(item), detail: placementDetail(item), action: { label: 'Review', to: PLACEMENT_PATH }, decline: { dismiss: item.generation } };
     case 'unreadable_secrets':
       return {
         title: item.paused,

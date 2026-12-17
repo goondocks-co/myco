@@ -14,8 +14,9 @@ import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
  * succeeded yesterday, an index update that failed and then succeeded, a
  * skipped titling run, a learning run held off while learning was switched
  * off, and an earlier titling run with no record of what it
- * read), the sessions a run read, an access key about to expire, and a backup
- * four weeks old.
+ * read), the sessions a run read, an access key about to expire, a backup
+ * four weeks old, and a finished placement of people in projects nobody has
+ * dismissed.
  *
  * Capture goes through the real `/events` ingest and spores through the real
  * `myco_spores` tool or the historical import route, so the pages read rows
@@ -25,6 +26,7 @@ import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
  */
 import { Database } from 'bun:sqlite';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { placePeople } from '../myco-server/helpers/placement.js';
 import { revisionHeaders } from '../parity/settings-revision.ts';
 import { commit as commitWrites } from '@myco-server-worker/db/index.js';
 import { memberAccountBind } from '@myco-server-worker/db/identity/member-standing.js';
@@ -250,6 +252,7 @@ export async function seedIdentities(databasePath: string, now: number): Promise
       await commitWrites(db, memberAccountBind(member.id, member.githubSub));
     }
     await bootstrapOwnership(db, OWNER.id, OWNER.id, '0', now);
+    await seedPlacement(sqlite, db, now);
     const tokens: Record<string, string> = {};
     for (const machine of MACHINES) {
       sqlite.query('INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)').run(machine.id, machine.member.id, now - 50 * DAY);
@@ -263,6 +266,27 @@ export async function seedIdentities(databasePath: string, now: number): Promise
     sqlite.close();
   }
 }
+
+/** The projects whose people Myco placed. */
+const PLACED_PROJECTS: readonly ProjectKey[] = ['myco', 'atlas-web'];
+
+/**
+ * A finished placement, from repositories Ada and Lin had connected, with a repository and a session it could not match.
+ * What it read is taken out again, so no other page shows it; the session is captured later under the same id.
+ */
+async function seedPlacement(sqlite: Database, db: ReturnType<typeof sqliteRelationalStore>, now: number): Promise<void> {
+  for (const key of PLACED_PROJECTS) sqlite.query('INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, ?)').run(idOf(key), idOf(key), now);
+  for (const [remote, project, by] of [['atlas-web', 'atlas-web', READER.id], ['atlas-api', 'atlas-web', OWNER.id], ['myco', 'myco', OWNER.id], ['old-myco', 'myco', null]] as const) {
+    sqlite.query('INSERT INTO project_remotes (remote, project_id, first_seen_at, bound_by) VALUES (?, ?, ?, ?)').run(`github.com/acme/${remote}`, idOf(project), now, by);
+  }
+  const session = SESSIONS.findIndex((seed) => seed.project === 'atlas-web');
+  sqlite.query("INSERT INTO sessions (project_id, session_id, created_by_token_id, first_received_at, last_received_at) VALUES (?, ?, 'unknown', ?, ?)").run(idOf('atlas-web'), await sessionIdOf(session), now, now);
+  await placePeople(db, now);
+  sqlite.exec('DELETE FROM project_remotes; DELETE FROM sessions;');
+}
+
+/** A seeded session's id, by its place in SESSIONS. */
+const sessionIdOf = (index: number): Promise<string> => uuidv5('screens-session', SESSIONS[index]!.project, String(index));
 
 interface SeedContext {
   url: string;
@@ -293,7 +317,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   });
 
   for (const project of PROJECTS) {
-    await expectOk(await fetch(`${url}/api/projects`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ projectId: project.projectId, name: project.projectId }) }), `create ${project.projectId}`);
+    if (!PLACED_PROJECTS.includes(project.key)) await expectOk(await fetch(`${url}/api/projects`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ projectId: project.projectId, name: project.projectId }) }), `create ${project.projectId}`);
     await expectOk(await fetch(`${url}/api/projects/${project.projectId}`, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ name: project.name }) }), `rename ${project.projectId}`);
   }
 
@@ -313,7 +337,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   const turns: Array<{ projectId: string; sessionId: string; id: string; text: string; at: number }> = [];
   let liveSessionId = '';
   for (const [index, seed] of SESSIONS.entries()) {
-    const sessionId = await uuidv5('screens-session', seed.project, String(index));
+    const sessionId = await sessionIdOf(index);
     sessionIds.push(sessionId);
     const startedAt = now - seed.startedAgo * MINUTE;
     const lineage = {

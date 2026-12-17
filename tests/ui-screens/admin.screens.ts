@@ -240,6 +240,7 @@ async function expectProjectSettings(page: Page, name: string): Promise<void> {
   for (const id of ['capabilities', 'repository', 'access-keys', 'release-tracking']) await expect(page.locator(`section#${id}`)).toBeVisible();
   await expect(page.locator('section#capabilities').getByRole('switch').first()).toBeVisible();
   if (onFixture()) await expect(page.locator('section#access-keys')).toContainText('CI deploys');
+  if (onFixture()) await expect(page.locator('section#people')).toContainText('Ada');
 }
 
 async function expectHealth(page: Page): Promise<void> {
@@ -267,11 +268,22 @@ async function expectUpkeep(page: Page): Promise<void> {
   await expect(page.locator('section#maintenance')).toBeVisible();
 }
 
+/** The review opens on what Myco placed, and each record it could not match is one fold away. */
+async function expectPlacement(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { level: 1, name: 'Who is in which project' })).toBeInViewport();
+  if (!onFixture()) return;
+  await expect(page.locator('[data-placement]')).toContainText('Myco placed 2 people in 2 projects');
+  await expect(page.getByRole('list', { name: 'Lin: projects' })).toContainText('Atlas web');
+  for (const heading of ['Sessions (1)', 'Repository addresses (1)']) await page.getByRole('button', { name: heading }).click();
+  await expect(page.getByText('github.com/acme/old-myco')).toBeVisible();
+}
+
 const ADMIN_PAGES: ReadonlyArray<{ name: string; path: () => string; rendered: (page: Page, viewport: ViewportName) => Promise<void> }> = [
   { name: 'settings', path: () => '/settings', rendered: (page, viewport) => expectSettings(page, viewport) },
   { name: 'settings-models', path: () => '/settings/models', rendered: (page) => expectModels(page) },
   { name: 'settings-connections', path: () => '/settings/connections', rendered: (page) => expectConnections(page) },
   { name: 'settings-people', path: () => '/settings/people', rendered: (page) => expectPeopleSection(page) },
+  { name: 'placement-review', path: () => '/settings/people/projects', rendered: (page) => expectPlacement(page) },
   { name: 'settings-repositories', path: () => '/settings/repositories', rendered: (page) => expectRepositories(page) },
   { name: 'settings-storage', path: () => '/settings/storage', rendered: (page) => expectStorage(page) },
   { name: 'settings-advanced', path: () => '/settings/capture#import', rendered: (page) => expectAdvanced(page) },

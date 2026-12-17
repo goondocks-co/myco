@@ -1,5 +1,5 @@
-import { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, CODE_MAP_SUFFIX, SPORE_SUFFIX, PLAN_SUFFIX, WORK_SUFFIX, TASKS_SUFFIX, RUN_SUFFIX, PROJECT_SETTINGS_SUFFIX, RUNNERS_PATH, RUNS_PATH, SETTINGS_PATH, HEALTH_PATH, MACHINES_PATH, RUNNER_MACHINES_PATH, MEASURES_PATH, SETTINGS_SECTIONS, MOVED_SETTINGS_SECTIONS } from './declarations';
-export { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, CODE_MAP_SUFFIX, SPORE_SUFFIX, PLAN_SUFFIX, WORK_SUFFIX, TASKS_SUFFIX, RUN_SUFFIX, PROJECT_SETTINGS_SUFFIX, PEOPLE_PATH, RUNNERS_PATH, RUNS_PATH, SETTINGS_PATH, HEALTH_PATH, MY_MACHINES_PATH, MACHINES_PATH, RUNNER_MACHINES_PATH, MEASURES_PATH, SETTINGS_SECTIONS, MOVED_SETTINGS_SECTIONS } from './declarations';
+import { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, CODE_MAP_SUFFIX, SPORE_SUFFIX, PLAN_SUFFIX, SESSIONS_SUFFIX, WORK_SUFFIX, TASKS_SUFFIX, RUN_SUFFIX, PROJECT_SETTINGS_SUFFIX, RUNNERS_PATH, RUNS_PATH, SETTINGS_PATH, HEALTH_PATH, MACHINES_PATH, RUNNER_MACHINES_PATH, PLACEMENT_PATH, MEASURES_PATH, SETTINGS_SECTIONS, MOVED_SETTINGS_SECTIONS } from './declarations';
+export { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, CODE_MAP_SUFFIX, SPORE_SUFFIX, PLAN_SUFFIX, SESSIONS_SUFFIX, WORK_SUFFIX, TASKS_SUFFIX, RUN_SUFFIX, PROJECT_SETTINGS_SUFFIX, PEOPLE_PATH, RUNNERS_PATH, RUNS_PATH, SETTINGS_PATH, HEALTH_PATH, MY_MACHINES_PATH, MACHINES_PATH, RUNNER_MACHINES_PATH, PLACEMENT_PATH, MEASURES_PATH, SETTINGS_SECTIONS, MOVED_SETTINGS_SECTIONS } from './declarations';
 import {
   Activity, Bot, FolderKanban, MessageSquare, Settings2, SlidersHorizontal, Sprout, Sun, type LucideIcon,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ export interface ProjectPage {
 
 /** Where each part of a project's settings sits on its page. */
 export const PROJECT_SETTINGS_ANCHORS = {
+  people: 'people',
   capabilities: 'capabilities',
   repository: 'repository',
   accessKeys: 'access-keys',
@@ -31,7 +32,7 @@ export const PROJECT_SETTINGS_ANCHORS = {
 /** The pages under a project, in nav order. */
 export const PROJECT_PAGES: readonly ProjectPage[] = [
   { label: 'Today', icon: Sun, suffix: '' },
-  { label: 'Sessions', icon: MessageSquare, suffix: '/sessions' },
+  { label: 'Sessions', icon: MessageSquare, suffix: SESSIONS_SUFFIX },
   { label: 'Knowledge', icon: Sprout, suffix: KNOWLEDGE_SUFFIX, also: [PLANS_SUFFIX, CODE_MAP_SUFFIX, SPORE_SUFFIX, PLAN_SUFFIX], server: [MEASURES_PATH] },
   { label: 'Myco’s work', icon: Bot, suffix: WORK_SUFFIX, also: [RUN_SUFFIX, TASKS_SUFFIX], server: [RUNS_PATH, RUNNERS_PATH] },
   { label: 'Project settings', icon: SlidersHorizontal, suffix: PROJECT_SETTINGS_SUFFIX, admin: true, unlisted: true },
@@ -290,7 +291,7 @@ export function titleOf(pathname: string): string {
   }
   const path = pathname.replace(/\/+$/, '');
   if (path.startsWith(`${RUNNERS_PATH}/`)) return 'Myco’s work';
-  if (path.startsWith(`${MACHINES_PATH}/`) || path.startsWith(`${RUNNER_MACHINES_PATH}/`)) return 'Settings';
+  if (path.startsWith(`${MACHINES_PATH}/`) || path.startsWith(`${RUNNER_MACHINES_PATH}/`) || path === PLACEMENT_PATH) return 'Settings';
   return SERVER_TITLES[path] ?? 'Not found';
 }
 

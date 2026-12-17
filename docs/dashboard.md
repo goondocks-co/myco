@@ -62,6 +62,7 @@ Every member can run a task in a project. A member who is not an administrator c
 
 An administrator sets what Myco does in each project under **Project settings**:
 
+- **People.** Who is in the project and how each was added, with **Add a person**. An archived project takes nobody new until it is unarchived. It appears once Myco has placed everyone in projects.
 - **What Myco does here.** Its switches are **Learning**, **Code map** and **Context for sessions**. They are described in [Configuration](configuration.md).
 - **Repository.** The repository Myco reads to build the code map and learn from the code.
 - **Access keys.** Keys for agents that are not members, such as a hosted code reviewer. See [External agents](external-agents.md).
@@ -98,6 +99,9 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
 - **Remove** ends a member's access. Their history stays, and their machines stay theirs.
+- **Projects** lists the projects a person is in and how each began, with **Add to a project**.
+
+**Review who is in which project** opens once Myco has placed everyone in projects from the work they had already recorded. It lists the people in no project, each person's projects, and the records Myco couldn't match to anyone. **Add to a project** and **Add someone** put a person in an active project. The same review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. **Projects** and the review appear only after that placement.
 
 > **Coming in beta.1:** inviting a teammate from the command line, for an owner whose GitHub sign-in is not set up yet ([#1551](https://github.com/goondocks-co/myco/issues/1551)). Until then, invitations are made here.
 

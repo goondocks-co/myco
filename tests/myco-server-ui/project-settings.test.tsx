@@ -76,6 +76,7 @@ const base = (extra: Record<string, (init?: RequestInit) => Response | Promise<R
   '/auth/me': () => Response.json(dashboardMe(ADMIN)),
   '/api/projects': () => Response.json(PROJECTS),
   '/api/members': () => Response.json(MEMBERS),
+  '/api/placement': () => Response.json({ phase: 'fresh' }),
   '/api/status': () => Response.json({ target: 'bun' }),
   '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS }),
   [`${api}/capabilities`]: () => Response.json({ revisions: {}, capabilityRevisions: {}, settings: { 'agent.spore_curation.daily_runs': 5 }, capabilities: { cortex: true, canopy: false, skills: false, vault_evolution: true } }),

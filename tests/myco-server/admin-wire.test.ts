@@ -13,6 +13,8 @@ import type { MemberRow } from '../../packages/myco-server/src/auth/members-admi
 import type { InvitationRow } from '../../packages/myco-server/src/auth/enrollment.ts';
 import type { GrantRow } from '../../packages/myco-server/src/auth/grants.ts';
 import type { ActivityRow, CredentialRow, credentialActivity, listCredentials } from '../../packages/myco-server/src/read/credentials.ts';
+import type { membershipPage } from '../../packages/myco-server/src/db/identity/membership-pages.ts';
+import type { PlacementSummary, unresolvedPage } from '../../packages/myco-server/src/db/identity/placement-review.ts';
 import type { machineActivity } from '../../packages/myco-server/src/read/machines.ts';
 import type { DashboardMachineAnswer, DashboardMachineRow, DashboardMachinesAnswer } from '../../packages/myco-server/src/api/machines.ts';
 
@@ -48,7 +50,10 @@ const READS: [
   Reads<DashboardMachineAnswer, Ui.MachineAnswer>,
   Reads<MachineActivityAnswer, Ui.ActivityPage>,
   Reads<{ grants: GrantRow[] }, Ui.GrantsAnswer>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true];
+  Reads<Awaited<ReturnType<typeof membershipPage>>, Ui.MembershipsAnswer>,
+  Reads<PlacementSummary, Ui.PlacementAnswer>,
+  Reads<NonNullable<Awaited<ReturnType<typeof unresolvedPage>>>['rows'], readonly Ui.UnresolvedRow[]>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 describe("the admin pages' shared wire shapes", () => {
   it('are held to the server declarations by the tests typecheck', () => {

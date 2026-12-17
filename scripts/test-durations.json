@@ -367,6 +367,7 @@
     "tests/myco-server-ui/moved.test.tsx": 532,
     "tests/myco-server-ui/operations.test.tsx": 2000,
     "tests/myco-server-ui/people.test.tsx": 1447,
+    "tests/myco-server-ui/placement.test.tsx": 3600,
     "tests/myco-server-ui/plans.test.tsx": 800,
     "tests/myco-server-ui/project-settings.test.tsx": 1966,
     "tests/myco-server-ui/projects.test.tsx": 545,

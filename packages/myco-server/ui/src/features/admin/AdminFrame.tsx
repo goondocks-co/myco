@@ -141,6 +141,29 @@ export function RowCard({ label, children, className }: { label?: string; childr
   );
 }
 
+/** One row of a list: a name, a line about it, and its state and actions at the right. */
+export function ListRow({ id, name, line, children, data }: { id?: string; name: ReactNode; line: ReactNode; children?: ReactNode; data?: string }) {
+  return (
+    <div id={id} className="flex scroll-mt-s6 flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-start sm:justify-between sm:gap-s6" data-list-row={data}>
+      <div className="flex min-w-0 flex-col gap-s1">
+        <span className="t-body font-medium text-ink break-words">{name}</span>
+        <div className="t-small text-muted">{line}</div>
+      </div>
+      {children != null && <div className="flex shrink-0 flex-wrap items-center gap-s2">{children}</div>}
+    </div>
+  );
+}
+
+/** The closing row of a list: one line on what adding means, and the button that adds. */
+export function AddRow({ words, children }: { words: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
+      <p className="max-w-measure t-small text-muted">{words}</p>
+      {children != null && <div className="shrink-0">{children}</div>}
+    </div>
+  );
+}
+
 /** What a member who is not an admin sees in place of a page that only an admin uses. */
 export const ADMIN_ONLY_WORDS = 'This page is for an admin of this server. Ask one to make the change.';
 

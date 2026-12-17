@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
 import { ActionLink, Button, Disclosure, ErrorState, Link, LoadingState, ShowMore, StatusChip, type Tone } from '../../../design';
 import { useInvitations, useMembers } from '../../../hooks/use-access';
@@ -6,13 +6,14 @@ import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useRunnerPages } from '../../../hooks/use-fleet';
 import type { RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
-import { machinePath, runnerMachinePath, SETTINGS_SECTIONS } from '../../../routes/nav';
-import { AdminSection, RowCard } from '../AdminFrame';
+import { machinePath, PLACEMENT_PATH, runnerMachinePath, SETTINGS_SECTIONS } from '../../../routes/nav';
+import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
 import { useMachines, type Machine } from '../machines';
 import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
 import { Invitations, PeopleList, personName, RunCredentials } from '../people/PeoplePage';
+import { usePlacement } from '../people/placement';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
@@ -20,29 +21,6 @@ export const SIGN_IN_ANCHOR = 'sign-in';
 export const PEOPLE_ANCHORS = { signIn: SIGN_IN_ANCHOR, invitations: 'invitations', machines: 'machines', runs: 'runs' } as const;
 const OWNER_ACTIONS = `${SETTINGS_SECTIONS.find((section) => section.id === 'advanced')!.to}#owner-actions`;
 const VERDICT_TONE: Readonly<Record<string, Tone>> = { ok: 'ok', warn: 'warn', bad: 'bad' };
-
-/** One row of a list: a name, a line about it, and its state and actions at the right. */
-function ListRow({ id, name, line, children, data }: { id?: string; name: ReactNode; line: ReactNode; children: ReactNode; data?: string }) {
-  return (
-    <div id={id} className="flex scroll-mt-s6 flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-start sm:justify-between sm:gap-s6" data-list-row={data}>
-      <div className="flex min-w-0 flex-col gap-s1">
-        <span className="t-body font-medium text-ink break-words">{name}</span>
-        <span className="t-small text-muted">{line}</span>
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-s2">{children}</div>
-    </div>
-  );
-}
-
-/** The closing row of a list: one line on what adding means, and the button that adds. */
-function AddRow({ words, children }: { words: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
-      <p className="max-w-measure t-small text-muted">{words}</p>
-      {children != null && <div className="shrink-0">{children}</div>}
-    </div>
-  );
-}
 
 /** "Who can sign in?": each person with their role and how they sign in, managed from their row, and inviting another. */
 function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddMachine: (memberId: string) => void }) {
@@ -54,6 +32,7 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
   const nameOf = useMemberNames();
   const people = peopleOf(members.data?.members ?? []);
   const live = people.filter((m) => m.revokedAt === null);
+  const placement = usePlacement();
   return (
     <AdminSection id={SIGN_IN_ANCHOR} title="Who can sign in?" description="Myco’s own work signs in as Myco, which is not listed.">
       {members.isError && <ErrorState error={members.error} onRetry={() => void members.refetch()} />}
@@ -73,6 +52,8 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
             : <AddRow words="An admin invites a teammate and changes who can do what." />}
         />
       )}
+      {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}
+      {placement.data?.phase === 'complete' && <ActionLink to={PLACEMENT_PATH}>Review who is in which project →</ActionLink>}
     </AdminSection>
   );
 }
