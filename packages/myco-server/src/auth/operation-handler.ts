@@ -5,6 +5,7 @@ import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
 import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
+import { settingsOperations } from '../core/settings-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
 import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
@@ -384,13 +385,18 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
   }, answer.name, answer, textFields);
 }
 
-/** A summary of the Deployment for an administrator. Its call still names a Project the caller may see, which the summary is not about. */
-export function administratorTool(declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'admin.read'; source: { kind: 'server'; selector: 'requireTenancy' } },
-  read: ToolAnswer<{ env: ServerEnv; now: number }>): ToolOperation {
-  return new AdmittedOperation(issuer, declaration, (decision, { env, now, input }, clock) => {
-    if (decision.scope.kind !== 'server' || !dashboardAdmin(decision)) throw new Error('Expected an administrator admission');
-    return read(input, { env: { ...env, db: admittedStore(decision, clock) }, now });
-  }, read.name, read);
+/** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
+const administratorReads = { storage: serverAdministration.storage, decisionState: settingsOperations.decisionState };
+type AdministratorRead = keyof typeof administratorReads;
+
+/** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */
+export function administratorTool(name: AdministratorRead, declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'admin.read'; source: { kind: 'server'; selector: 'requireTenancy' } },
+  schemas: ToolSchemas): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, async (decision, { env, now }, clock) => {
+    const { scope, subject: { memberId } } = decision;
+    if (scope.kind !== 'server' || !dashboardAdmin(decision) || !memberId) throw new Error('Expected an administrator admission');
+    return administratorReads[name]({ env: { ...env, db: admittedStore(decision, clock) }, memberId, now });
+  }, name, schemas);
 }
 
 type ProjectDeclaration = MemberDeclaration & {

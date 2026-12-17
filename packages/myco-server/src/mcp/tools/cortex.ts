@@ -22,16 +22,12 @@ import type { sessions_listProjects as listProjects } from '../../read/catalog/s
 import { instructionsTemplate } from '../../core/settings.js';
 import { failure } from '../context.js';
 import type { ToolInput } from '../validate.js';
-import type { ServerEnv } from '../../core/adapters.js';
 import type { ToolReader } from '../../auth/operation-handler.js';
 import { PROMPT_PREVIEW_MAX_CHARS, previewPromptItems } from '../../core/injection.js';
 import { readRecallLeaves } from '../../core/recall.js';
 import { settingsWriter } from '../../core/settings.js';
 import { ContextTimings } from '../../core/context-timing.js';
 import { snake } from '../shape.js';
-import { storageContract } from '@goondocks/myco-shared/storage-contract';
-import { readStorage } from '../../core/storage-report.js';
-import { toolOperation } from '../operation.js';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 
 const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -90,9 +86,6 @@ export const projectsActivity = (projects: Readonly<Awaited<ReturnType<typeof li
     active: p.lastActivityAt !== null && now - p.lastActivityAt <= ACTIVE_WINDOW_MS,
   })),
 });
-
-/** How full the database is, for an administrator: the answer Settings › Storage shows. */
-export const storageToolOperation = toolOperation(storageContract.options, storageContract.answer, {})(async () => ({ input: {} }), (_input, { env, now }: { env: ServerEnv; now: number }) => readStorage(env, now));
 
 /** A valid preview call, named by every preview refusal. */
 export const PROMPT_PREVIEW_EXAMPLE = { op: 'prompt_preview', prompt: 'How do we retry a stalled delivery?' };
