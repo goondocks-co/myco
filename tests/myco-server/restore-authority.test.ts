@@ -3,6 +3,7 @@ import worker from '@myco-server-worker/index.js';
 import { BACKUP_FORMAT, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
+import { acceptUploadedRestore } from '@myco-server-worker/core/restore-job.js';
 import { RestoreAuthorizationError } from '@myco-server-worker/core/restore-authorization.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -94,6 +95,20 @@ it('an owner restores authority and a non-owner admin restores ordinary data', a
     expect(f.sqlite.query("SELECT name FROM projects WHERE project_id='proj_restore_allowed'").get()).toEqual({ name: 'Allowed' });
   } finally { f.sqlite.close(); }
 });
+
+for (const [change, sql] of [['demoted', "UPDATE members SET role='member' WHERE id=?"], ['removed', 'UPDATE members SET revoked_at=1 WHERE id=?']] as const) {
+  it(`refuses the rest of a restore once the admin who asked for it is ${change}, though the owner continues it`, async () => {
+    const f = await fixture();
+    try {
+      const asked = { allowForeignLineage: false, memberId: ADMIN, now: Date.now() };
+      const { id } = await acceptUploadedRestore(f.serverEnv, artifact(f, [{ t: 'projects', r: { project_id: 'proj_unfinished', name: 'Unfinished', created_at: 1 } }]), asked);
+      f.sqlite.run(sql, [ADMIN]);
+      const continued = await post(f, `/api/backups/restores/${id}/continue`, {}, '583231');
+      expect([continued.status, (await continued.json() as { error: string }).error]).toEqual([409, 'not_admin']);
+      expect(f.sqlite.query("SELECT 1 FROM projects WHERE project_id='proj_unfinished'").get()).toBeNull();
+    } finally { f.sqlite.close(); }
+  });
+}
 
 it('previews stored restore permission from artifact rows even when header counts disagree', async () => {
   const f = await fixture();

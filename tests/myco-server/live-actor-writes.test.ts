@@ -54,6 +54,9 @@ const operations: Operation[] = [
   { name: 'model switch cancel', method: 'DELETE', path: '/api/embedding/switch/sw1', seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'building', 1, 1, 'seed', 1)` },
   { name: 'model switch resume', method: 'POST', path: '/api/embedding/switch/sw1/resume', body: {}, seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'paused', 1, 1, 'seed', 1)` },
   { name: 'backup', method: 'POST', path: '/api/backups', body: {} },
+  { name: 'backup pin', method: 'POST', path: '/api/backups/bk_1/pin', body: { pinned: true }, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed')` },
+  { name: 'restore stop', method: 'POST', path: '/api/backups/restores/rs_1/stop', body: {}, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed');
+    INSERT INTO restore_jobs(id,backup_id,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at) VALUES ('rs_1','bk_1','${'a'.repeat(64)}','mem_machine_1',0,'{}',1,'{}',1,1)` },
   { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
   { name: 'runtime dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: 'embedding-reconcile', projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
   { name: 'dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: TASK, projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
@@ -61,7 +64,7 @@ const operations: Operation[] = [
 
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
-  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands',
+  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'restore_jobs', 'recovery_forget_commands',
     'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events', 'storage_cleanup_state', "schema_meta WHERE key LIKE 'maintenance.%'"]
     .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY 1, 2`).all()])) };
 }
@@ -86,7 +89,7 @@ async function send(f: ReturnType<typeof sqliteEnv>, operation: Operation, sub =
   }), { ...f.env, ...OWNER_ENV, VECTORIZE: indexFixture(), AI: { run: async () => ({ data: [[1, 0]] }) }, HARNESS_LAUNCH_MODE: 'record', SECRET_WRAP_KEY: { get: async () => WRAP_KEY },
     RECOVERY_BUCKET: f.env.BUCKET,
     RECOVERY: { idFromName: () => 'fixture', get: () => ({ status: async () => ({ unsettledExport: null }), forgetUnsettledExport: async (id: string) => {
-      expect(f.sqlite.query('SELECT id FROM recovery_forget_commands WHERE id=?').get(id)).not.toBeNull();
+      expect(f.sqlite.query('SELECT actor_id AS asker FROM recovery_forget_commands WHERE id=?').get(id)).toEqual({ asker: ADMIN });
       return { forgotten: null };
     } }) },
   });
@@ -98,7 +101,7 @@ type Fixture = Awaited<ReturnType<typeof setup>>;
 function stored(f: Fixture) {
   return {
     ...snapshot(f).rows,
-    ...Object.fromEntries(['members', 'deployment_ownership', 'deployment_ownership_audit', 'member_role_audit', 'restore_jobs'].map(table => [table, f.sqlite.query(`SELECT * FROM ${table} ORDER BY rowid`).all()])),
+    ...Object.fromEntries(['members', 'deployment_ownership', 'deployment_ownership_audit', 'member_role_audit'].map(table => [table, f.sqlite.query(`SELECT * FROM ${table} ORDER BY rowid`).all()])),
   };
 }
 

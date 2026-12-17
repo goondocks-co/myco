@@ -14,6 +14,7 @@ import { repairPublicationMetadata } from '@myco-server-worker/db/documents/meta
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk } from '@myco-server-worker/content/document.js';
 import { withDocumentStores, captureDocumentTranscript } from './helpers/document-stores.js';
+import { askedBy } from './helpers/owner.js';
 import { memoryBlobStore, envelope, uuid } from './helpers/fixtures.js';
 import { limits, MIN, one, user, reply, tx } from './helpers/document-publication.js';
 
@@ -372,8 +373,7 @@ test('both restore endpoints answer a named retryable conflict while pin initial
     await db.prepare(`INSERT INTO backups(id,key,created_at,size_bytes,schema_version,counts_json,producer,pinned)
       VALUES('building',?,1,?,92,'{"transcripts":1}','publication test',0)`).bind(key,bytes.length).run();
     for(const handler of [handleRestoreBackup,handleRestoreUpload]){
-      const response=await handler(env,{request:new Request('https://fixture/restore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({artifact:text})}),
-        params:{backupId:'building'},member:{id:'member'},now:at} as never);
+      const response=await askedBy(handler,env,{now:at,memberId:'member',params:{backupId:'building'},body:{artifact:text}});
       expect(response.status,target).toBe(409);
       expect(await response.json(),target).toMatchObject({complete:false,error:'publication_restore_building',retryable:true,message:expect.stringContaining('retry the same restore')});
     }

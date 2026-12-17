@@ -26,10 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /api/recovery/exports [handler]", "GET /api/recovery/exports [handler]", "POST /api/recovery/exports/forget-unsettled [handler]",
-  "POST /api/backups [handler]", "GET /api/backups [handler]", "POST /api/backups/{backupId}/restore-preview [handler]", "POST /api/backups/{backupId}/restore [handler]",
-  "POST /api/backups/{backupId}/pin [handler]", "POST /api/backups/{backupId}/verify [handler]", "GET /api/backups/{backupId}/artifact [handler]", "GET /api/backups/restores/{restoreId} [handler]",
-  "POST /api/backups/restores/{restoreId}/stop [handler]", "POST /api/backups/restores/{restoreId}/continue [handler]", "POST /api/backups/restore-upload [handler]",
   "GET /api/github-app [handler]", "GET /api/github-app/installations [handler]", "GET /api/repositories [handler]", "POST /api/github-app/connect [handler]",
   "GET /api/github-app/remote-projects [handler]", "GET /api/github-app/installations/{installationId}/repositories [handler]", "POST /api/github-app/accounts [handler]",
   "DELETE /api/github-app/accounts/{accountId} [handler]"

@@ -1,6 +1,6 @@
 import { RecoveryProducer as ProductProducer } from '@myco-server-worker/platform/cloudflare/recovery-producer-object.js';
 import { capturedDefinitions, PRODUCER_STALL_MS, type ProducerLimits } from '@myco-server-worker/core/recovery-producer.js';
-import { handleRecoveryExportStatus } from '@myco-server-worker/api/recovery.js';
+import { recoveryAdministration } from '@myco-server-worker/core/recovery-administration.js';
 import { serverEnvFromBindings, type CloudflareBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { events, writes } from './recovery-alarm-observer.js';
 
@@ -107,7 +107,8 @@ export default {
     if (path === '/stream-checks') return Response.json(streamChecks);
     if (path === '/writes') return Response.json(writes);
     if (path === '/api/recovery/exports') {
-      return handleRecoveryExportStatus(serverEnvFromBindings(env), { now: Date.now(), member: { role: 'admin' } } as never);
+      const held = await recoveryAdministration.recovery({ env: serverEnvFromBindings(env), memberId: 'admin', now: Date.now() });
+      return Response.json('status' in held ? held.status : held);
     }
     return new Response('not found', { status: 404 });
   },

@@ -36,8 +36,9 @@ member package uses.
 2. Admit the request once and pass the typed value to the same core handler from each transport.
    Return fallbacks as data and expected refusals as tagged values. Give every refusal code a status
    in one complete table. The registration helpers translate refusals. Let unexpected errors propagate.
-3. Bind the schemas and status table with `ownerOperation` or `toolOperation` in the operation module
-   (see `myco-server/src/api/search.ts` and `mcp/tools/search.ts`). Reference the bound export in
+3. Bind the schemas and status table in the operation module (see `myco-server/src/api/search.ts` and
+   `mcp/tools/search.ts`). A route uses the registration helper in `myco-server/src/auth/operation-handler.ts`
+   that fits its caller and scope; a tool uses `toolOperation`. Reference the bound export in
    `routes.ts` or `mcp/registry.ts`. Require published keys, enums and bounds in `mcp/definitions.ts`.
    Serve the original result. Server fixtures and parity clients use `tests/helpers/served-answer.ts`
    to check successful replies against the registered schema automatically.
