@@ -1,3 +1,5 @@
+import { DELEGATION_LABEL_STEP } from './schema-steps-delegation-label.js';
+import { BLOB_ENCODING_STEP } from './schema-steps-blob-encoding.js';
 import { TOKEN_KINDS_STEP } from './schema-steps-token-kinds.js';
 import { STORE_SIZE_DAYS_STEP } from './schema-steps-store-size-days.js';
 import { DECISION_MODELS_STEP } from './schema-steps-decision-models.js';
@@ -2497,6 +2499,8 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(DECISION_MODELS_STEP),
   stamp(ERASED_SPORES_STEP),
   stamp(TOKEN_KINDS_STEP),
+  stamp(BLOB_ENCODING_STEP),
+  stamp(DELEGATION_LABEL_STEP),
 ];
 
 /** Every statement of every step, in application order. */

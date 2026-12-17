@@ -27,12 +27,12 @@ const columns = `id,member_id,machine_id,COALESCE((SELECT mc.label FROM machine_
   (${credentialLive('', '?1')}) AS live,${PURPOSE} AS purpose`;
 const order = 'ORDER BY lineage_started_at DESC,id DESC';
 
-type Own = [now: number, harness: string, member: string, purpose: CredentialPurpose | null, limit: number];
+type Own = [now: number, harness: string, member: string, limit: number];
 type OwnAfter = [...Own, startedAt: number, id: string];
 /** A null `purpose` keeps every credential. */
 const ofPurpose = `(?4 IS NULL OR ${PURPOSE}=?4)`;
-const ownFirst = read<Own, CredentialPageRow>({ name: 'credentialPage.ownFirst', sql: `SELECT ${columns} FROM member_credentials INDEXED BY idx_member_credentials_member_started WHERE member_id=?3 AND ${ofPurpose} ${order} LIMIT ?5` });
-const ownAfter = read<OwnAfter, CredentialPageRow>({ name: 'credentialPage.ownAfter', sql: `SELECT ${columns} FROM member_credentials INDEXED BY idx_member_credentials_member_started WHERE member_id=?3 AND ${ofPurpose} AND (lineage_started_at,id)<(?6,?7) ${order} LIMIT ?5` });
+const ownFirst = read<Own, CredentialPageRow>({ name: 'credentialPage.ownFirst', sql: `SELECT ${columns} FROM member_credentials INDEXED BY idx_member_credentials_member_started WHERE member_id=?3 ${order} LIMIT ?4` });
+const ownAfter = read<OwnAfter, CredentialPageRow>({ name: 'credentialPage.ownAfter', sql: `SELECT ${columns} FROM member_credentials INDEXED BY idx_member_credentials_member_started WHERE member_id=?3 AND (lineage_started_at,id)<(?5,?6) ${order} LIMIT ?4` });
 
 /** `excluded` removes one member. */
 const filtered = `(?3 IS NULL OR member_id<>?3) AND ${ofPurpose}`;
@@ -51,14 +51,14 @@ interface CredentialPageQuery {
   excludedMemberId?: string;
 }
 
-/** One member's credentials read their own index, so a page costs the page at any history size, plus the rows a `purpose` passes over. */
+/** A member reads a window of candidates. The reader filters purpose after advancing the cursor. */
 export async function credentialPage(db: RelationalStore, query: CredentialPageQuery): Promise<CredentialPageRow[]> {
   const { now, fetch, after, memberId } = query;
   const purpose = query.purpose ?? null;
   if (memberId !== undefined) {
     // Run credentials are the harness identity's alone, so a page of the other side's reads nothing.
     if (purpose !== null && (purpose === credentialPurpose.key.run) !== (memberId === HARNESS_MEMBER_ID)) return [];
-    const [rows] = await readSet(db, after === null ? ownFirst.bind(now, HARNESS_MEMBER_ID, memberId, purpose, fetch) : ownAfter.bind(now, HARNESS_MEMBER_ID, memberId, purpose, fetch, after.createdAt, after.id));
+    const [rows] = await readSet(db, after === null ? ownFirst.bind(now, HARNESS_MEMBER_ID, memberId, fetch) : ownAfter.bind(now, HARNESS_MEMBER_ID, memberId, fetch, after.createdAt, after.id));
     return rows;
   }
   const excluded = query.excludedMemberId ?? null;

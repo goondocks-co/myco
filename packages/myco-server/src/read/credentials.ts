@@ -45,7 +45,8 @@ export async function listCredentials(
   const after = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return { rows: [], cursor: null };
   const results = await credentialPage(db, { now: nowMs, fetch: limit + 1, after, purpose: opts.purpose, memberId: opts.memberId, excludedMemberId: opts.excludedMemberId });
-  const rows = results.map((r): CredentialRow => ({
+  const window = page(results, limit, r => ({ createdAt: r.lineage_started_at, id: r.id }));
+  const rows = window.rows.filter(r => opts.purpose === undefined || r.purpose === opts.purpose).map((r): CredentialRow => ({
     id: r.id,
     memberId: r.member_id,
     machineId: r.machine_id,
@@ -61,7 +62,7 @@ export async function listCredentials(
     live: r.live === 1,
     purpose: r.purpose,
   }));
-  return page(rows, limit, (r) => ({ createdAt: r.lineageStartedAt, id: r.id }));
+  return { rows, cursor: window.cursor };
 }
 
 /**

@@ -32,7 +32,7 @@ describe('raw capture privacy regression gate', () => {
       const sender = await (await worker.fetch(await asOwnerPost(e.db, '/api/telemetry/keys', { label: 'sender' }), e.env)).json() as { key: string };
       const block = { sessionId: 'sess_1', kind: 'subagent', agentType: `c ${SERVER_VALUE}` };
       expect(await (await worker.fetch(memberPost(token.token, block, '/context/session'), e.env)).json()).toMatchObject({ persisted: true });
-      expect(e.sqlite.query("SELECT kind FROM session_injections WHERE kind LIKE 'cortex:c%'").all()).toEqual([{ kind: `cortex:c ${MASKED_SERVER_VALUE}` }]);
+      expect(e.sqlite.query("SELECT agent_label FROM session_injections WHERE agent_label IS NOT NULL").all()).toEqual([{ agent_label: `c ${MASKED_SERVER_VALUE}` }]);
       // A name stored before it was masked is masked when read, and no page, key or cursor carries it.
       for (const [child, field] of [['context-injections', 'kind'], ['unplaced', 'id']] as const) {
         const shown: string[] = [];
@@ -42,7 +42,7 @@ describe('raw capture privacy regression gate', () => {
           shown.push(...page.rows.map(row => row[field]!));
           cursor = page.cursor;
         }
-        expect(shown.filter(kind => kind.startsWith('cortex:'))).toEqual(['a', 'b', 'c'].map(name => `cortex:${name} ${MASKED_SERVER_VALUE}`));
+        expect(shown.filter(kind => kind.startsWith('cortex:')).sort()).toEqual(['a', 'b', 'c'].map(name => `cortex:${name} ${MASKED_SERVER_VALUE}`));
       }
       key = btoa('b'.repeat(32));
       const now = Date.now();
@@ -55,7 +55,9 @@ describe('raw capture privacy regression gate', () => {
       expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
       // The family still opens; a label that cannot be masked is withheld.
       expect(await read('projects/proj_1/sessions/sess_1/family')).toMatchObject({ threads: { rows: [{ source: 'hook', label: null }] } });
-      expect(await read('projects/proj_1/sessions/sess_1/context-injections')).toMatchObject({ rows: ['cortex:', 'cortex:', 'cortex:'].map(kind => ({ kind })) });
+      const withheld = await read('projects/proj_1/sessions/sess_1/context-injections') as { rows: { key: string; kind: string }[] };
+      expect(withheld.rows.map(row => row.kind)).toEqual(['cortex:', 'cortex:', 'cortex:']);
+      expect(new Set(withheld.rows.map(row => row.key)).size).toBe(3);
       const saved = await worker.fetch(memberPost(token.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores',
         arguments: { project: 'proj_1', op: 'save', type: 'gotcha', content: 'held text', agent_line: 'When a save waits, read why.' } } }, '/mcp'), e.env);
       expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/Capture, .*saves.* are paused.*Settings › Provider keys/s) } } } });

@@ -1,7 +1,6 @@
 import type { RelationalStore as children_import_RelationalStore } from "../../core/adapters.js";
 import { clampLimit as children_import_clampLimit, decodeCursor as children_import_decodeCursor } from "../scope.js";
-import { subagentContextKinds } from '../../db/sessions/hook-placement.js';
-import { readableKinds, subagentContextKeys } from '../hook-placement.js';
+import { hookPage, readableKinds } from '../hook-placement.js';
 import type { MaskedSource } from '../scope.js';
 import { attachmentChildRows, contextInjectionChildRows } from "../../db/sessions/session-children.js";
 import { page as children_import_page } from "../scope.js";
@@ -20,7 +19,7 @@ interface children_AttachmentRow { attachmentId: string; promptId: string | null
  * id>`): an answer, or a receipt no answer names, which outlives the answers' retention. `delivery` says whether it
  * reached the agent with no matching prompt in this session, or has no reported delivery.
  */
-interface children_ContextInjectionRow { kind: string; createdAt: number; orderedAt: number; delivery: 'unnamed_prompt' | 'not_delivered' | null }
+interface children_ContextInjectionRow { key: string; kind: string; createdAt: number; orderedAt: number; delivery: 'unnamed_prompt' | 'not_delivered' | null }
 
 /** Paging alone, for a table with no prompt column to narrow by. */
 type children_PagingOptions = Pick<children_ChildOptions, 'limit' | 'cursor'>;
@@ -33,17 +32,14 @@ function children_paging(opts: children_ChildOptions): { limit: number; after: {
   return after === null ? null : { limit, after };
 }
 
-async function children_listContextInjections({ db, mask }: MaskedSource, scope: children_import_ReadScope, sessionId: string, opts: children_PagingOptions = {}): Promise<children_import_Page<children_ContextInjectionRow>> {
-  const paging = children_paging(opts);
-  if (paging === null) return { rows: [], cursor: null };
-  const keys = subagentContextKeys(await subagentContextKinds(db, scope.projectId, sessionId));
-  const afterKind = paging.after === null ? null : keys.kindOf(paging.after.id);
-  if (paging.after !== null && afterKind === null) return { rows: [], cursor: null };
-  const after = paging.after === null ? null : { createdAt: paging.after.createdAt, id: afterKind! };
-  const results = await contextInjectionChildRows(db, { project: scope.projectId, session: sessionId, after, limit: paging.limit + 1 });
-  const paged = children_import_page(results, paging.limit, (r) => ({ createdAt: r.order_at, id: keys.keyOf(r.kind) }));
-  const readable = await readableKinds(paged.rows.map((r) => r.kind), mask);
-  return { rows: paged.rows.map((r) => ({ kind: readable(r.kind), createdAt: r.created_at, delivery: r.delivery ?? null, orderedAt: r.order_at })), cursor: paged.cursor };
+async function children_listContextInjections({ db, mask }: MaskedSource, scope: children_import_ReadScope, sessionId: string, opts: children_PagingOptions = {}) {
+  const result = await hookPage('context', { db, project: scope.projectId, session: sessionId }, opts, window =>
+    contextInjectionChildRows(db, { project: scope.projectId, session: sessionId, ...window }));
+  const readable = await readableKinds(result.rows.map(r => r.kind), mask);
+  const rows: children_ContextInjectionRow[] = result.rows.map(r => ({
+    key: r.record_key, kind: readable(r.kind, r.agent_label), createdAt: r.created_at, delivery: r.delivery, orderedAt: r.order_at,
+  }));
+  return { ...result, rows };
 }
 
 async function children_listAttachments(db: children_import_RelationalStore, scope: children_import_ReadScope, sessionId: string, opts: children_ChildOptions = {}): Promise<children_import_Page<Omit<children_AttachmentRow, 'orderedAt'> & { orderedAt: number }>> {

@@ -1,3 +1,5 @@
+import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
+import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { refusingWrites } from './helpers/refusing-writes.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { Database } from 'bun:sqlite';
@@ -76,6 +78,56 @@ const declaring = (token: string, key: string, body: Uint8Array<ArrayBuffer>, de
 });
 
 describe('blob route', () => {
+  it('reuses a binary registration across attachment events without reading the object', async () => {
+    const e = sqliteEnv();
+    try {
+      const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const content = Uint8Array.of(255, 1, 2), blob = await keyOf(content);
+      expect(await json(await worker.fetch(blobPost(token, blob, content, 'application/octet-stream'), e.env))).toMatchObject({ stored: true });
+      for (let i = 0; i < 2; i++) {
+        const event = envelope({ eventId: crypto.randomUUID(), kind: 'attachment', payload: { attachmentId: crypto.randomUUID(), blob } });
+        expect(await json(await worker.fetch(memberPost(token, event), e.env))).toMatchObject({ persisted: true });
+      }
+      expect(e.bucket.gets).toEqual([]);
+    } finally { e.sqlite.close(); }
+  });
+
+  it.each([
+    ['application/octet-stream', 'split'], ['application/octet-stream', 'damaged'],
+    ['image/png', 'uploaded'], ['image/png', 'historical'],
+  ] as const)('masks UTF-8 in reused %s attachments (%s)', async (mediaType, scenario) => {
+    const e = sqliteEnv();
+    try {
+      const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const content = utf8(`é ${AWS_KEY_ID}`), blob = await keyOf(content);
+      const upload = blobPost(token, blob, content, mediaType);
+      const request = scenario === 'split' ? new Request(upload, { body: new ReadableStream({
+        start(c) { c.enqueue(content.slice(0, 1)); c.enqueue(content.slice(1)); c.close(); },
+      }) }) : upload;
+      expect(await json(await worker.fetch(request, e.env))).toMatchObject({ stored: true });
+      const encoding = () => e.sqlite.query('SELECT utf8 FROM blobs WHERE key = ?').get(blob);
+      if (scenario === 'historical' || scenario === 'damaged') e.sqlite.run('UPDATE blobs SET utf8 = NULL WHERE key = ?', [blob]);
+      else expect(encoding()).toEqual({ utf8: 1 });
+      const attach = (attachmentId: string) => worker.fetch(memberPost(token, envelope({
+        eventId: crypto.randomUUID(), kind: 'attachment', payload: { attachmentId, blob },
+      })), e.env);
+      if (scenario === 'damaged') {
+        const stored = e.bucket.objects.get(registeredObject(e.sqlite, 'proj_1', blob)!)!;
+        stored.bytes[0] = 0xff;
+        expect((await attach(crypto.randomUUID())).status).toBe(503);
+        expect(encoding()).toEqual({ utf8: null });
+        stored.bytes[0] = content[0]!;
+      }
+      for (let i = 0; i < 2; i++) {
+        const id = crypto.randomUUID();
+        expect(await json(await attach(id))).toMatchObject({ persisted: true });
+        const response = await worker.fetch(await asOwner(e.db, '/api/projects/proj_1/processed/attachment/' + id), { ...e.env, ...OWNER_ENV });
+        expect(await response.text()).toBe('é ' + '*'.repeat(AWS_KEY_ID.length));
+      }
+      expect(encoding()).toEqual({ utf8: 1 });
+    } finally { e.sqlite.close(); }
+  });
+
   it('canonicalizes media types and refuses anything outside the RFC 7231 grammar', () => {
     expect(canonicalMediaType('text/plain; charset=utf-8')).toBe('text/plain; charset=utf-8');
     expect(canonicalMediaType('Text/Plain;charset=UTF-8')).toBe('text/plain; charset=utf-8');

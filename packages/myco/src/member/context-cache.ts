@@ -46,7 +46,7 @@ export interface ProjectContextCache {
 export type ContextAskRequest =
   | { kind: 'start'; remote?: string; remoteFrom?: string; at: number }
   | { kind: 'compact'; compaction: number; remote?: string; remoteFrom?: string; at: number }
-  | { kind: 'subagent'; agentId?: string; agentType?: string; at: number }
+  | { kind: 'subagent'; subagentId?: string; agentId?: string; agentType?: string; at: number }
   /**
    * A `v1` ask (`identity` set) names its prompt by the id the agent's declaration derives, with the scheme it derived
    * it by for a Deployment that names `prompt-scheme`, or says why it names none (`scopeReason`); an ask without the
@@ -283,6 +283,7 @@ export function featureAdvertised(deployment: Deployment, mycoHome: string, feat
  * latest prompt is worth asking about, and a block is asked for once per kind.
  */
 export function withAsk(asks: readonly ContextAsk[] | undefined, ask: ContextAskRequest): ContextAsk[] {
-  const kept = (asks ?? []).filter((held) => held.kind !== ask.kind);
+  const kept = (asks ?? []).filter(held => held.kind !== ask.kind ||
+    (held.kind === 'subagent' && ask.kind === 'subagent' && held.subagentId !== ask.subagentId));
   return [...kept, { ...ask, id: crypto.randomUUID() }];
 }

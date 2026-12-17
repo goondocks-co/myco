@@ -17,7 +17,7 @@ import { issueMemberToken } from '../myco-server/helpers/member-token.js';
  * it names, whatever the machine's own time.
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -436,7 +436,9 @@ describe('the session reading page', () => {
     '/api/projects/x/sessions/s1/plans': () => page([]),
     '/api/projects/x/sessions/s1/family': () => Response.json(FAMILY),
     '/api/projects/x/sessions/s1/unplaced': () => page([]),
-    '/api/projects/x/sessions/s1/context-injections': () => page([{ kind: 'cortex', createdAt: NOW - HOUR, orderedAt: NOW - HOUR, delivery: null }]),
+    '/api/projects/x/sessions/s1/context-injections': () => page(['cortex', 'cortex:', 'cortex:'].map((kind, index) => ({
+      key: String(index), kind, createdAt: NOW - HOUR, orderedAt: NOW - HOUR, delivery: null,
+    }))),
     '/api/projects/x/sessions/s1/attachments': () => page([
       { attachmentId: 'a1', promptId: P1, blobKey: KEY_IMG, mediaType: 'image/png', byteSize: 1234, description: 'a screenshot', createdAt: NOW, orderedAt: NOW },
       { attachmentId: 'a3', promptId: '00000000-0000-7000-8000-000000000009', blobKey: KEY_IMG, mediaType: 'image/png', byteSize: 10, description: 'on a steering prompt', createdAt: NOW, orderedAt: NOW },
@@ -2151,13 +2153,18 @@ describe('the session reading page', () => {
     mount('/p/x/sessions/s1?about=1');
     const raw = await screen.findByRole('region', { name: 'Raw data' });
     expect(requested.some((p) => p.endsWith('/transcript'))).toBe(false);
-    fireEvent.click(within(raw).getByRole('button', { name: 'Raw data' }));
-    const transcript = await within(raw).findByRole('region', { name: 'Transcript files' });
-    expect(await within(transcript).findByText('The session’s transcript')).toBeTruthy();
-    expect(transcript.textContent).toContain('7.0 MB · 2 pieces');
-    expect(within(transcript).getAllByRole('link', { name: /^bytes / }).map((a) => a.getAttribute('href'))).toEqual([BLOB(KEY_SEG), BLOB(KEY_SEG)]);
-    expect(requested).not.toContain(BLOB(KEY_SEG));
-    expect(await within(raw).findByText('At the session’s start')).toBeTruthy();
+    const errors = spyOn(console, 'error');
+    try {
+      fireEvent.click(within(raw).getByRole('button', { name: 'Raw data' }));
+      const transcript = await within(raw).findByRole('region', { name: 'Transcript files' });
+      expect(await within(transcript).findByText('The session’s transcript')).toBeTruthy();
+      expect(transcript.textContent).toContain('7.0 MB · 2 pieces');
+      expect(within(transcript).getAllByRole('link', { name: /^bytes / }).map((a) => a.getAttribute('href'))).toEqual([BLOB(KEY_SEG), BLOB(KEY_SEG)]);
+      expect(requested).not.toContain(BLOB(KEY_SEG));
+      expect(await within(raw).findByText('At the session’s start')).toBeTruthy();
+      expect(within(raw).getAllByText('For a sub-agent')).toHaveLength(2);
+      expect(errors.mock.calls.flat().some(value => String(value).includes('same key'))).toBe(false);
+    } finally { errors.mockRestore(); }
     // Attachments sit under the prompt that carried them; those on prompts the conversation does not list share one group, and untied ones sit last.
     const attachments = within(raw).getByRole('region', { name: 'Attachments' });
     await within(attachments).findByRole('img', { name: 'a screenshot' });

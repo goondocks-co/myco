@@ -1,3 +1,4 @@
+import { canonicalSubagentId } from '@goondocks/myco-shared/record-identity';
 import { expiredPromptAnswers, pruneSelectedPromptAnswers } from '../db/prompt-answer-retention.js';
 import { promptAnswerWrite, sessionRecordWrite } from '../db/context-records.js';
 import { rows } from '../db/index.js';
@@ -33,12 +34,12 @@ import { rows } from '../db/index.js';
  * The nudge is recorded LAST, after the spore selection has committed: a
  * failure in the spore half then leaves the nudge unburned for the next prompt.
  */
-import type { ErrorClassifier, RelationalStore } from './adapters.js';
+import type { CaptureMask, ErrorClassifier, RelationalStore } from './adapters.js';
 import type { ContextTimings } from './context-timing.js';
 import { INJECTION_LEAVES, InjectionFailure, emptyInjectionCounts, injectionLeaves, selectSporesForPrompt, type AskNaming, type InjectionCounts, type InjectionLeaves, type InjectionSkip } from './injection.js';
 import type { embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingTexts } from './settings.js';
-import { sha256Hex } from '../hash.js';
+import { sha256Hex, uuidv5 } from '../hash.js';
 import type { ProjectKey } from '../read/scope.js';
 import type { SessionWriteAdmission } from '../ingest/projections.js';
 import type { Refusal } from '../telemetry.js';
@@ -141,11 +142,12 @@ export async function recordSessionInjection(
   db: RelationalStore,
   scope: ProjectKey,
   sessionId: string,
-  kind: string,
+  receipt: string | { kind: string; label: string },
   now: number,
   admission: SessionWriteAdmission,
 ): Promise<SessionRecordWrite> {
-  const written = await rows(db, sessionRecordWrite({ project: scope.projectId, session: sessionId, kind, now }, admission.admission));
+  const record = typeof receipt === 'string' ? { kind: receipt } : receipt;
+  const written = await rows(db, sessionRecordWrite({ project: scope.projectId, session: sessionId, ...record, now }, admission.admission));
   if (written.length === 1) return { outcome: 'recorded' };
   const refusal = await admission.refusal(db);
   return refusal === null ? { outcome: 'repeat' } : { outcome: 'refused', refusal };
@@ -410,6 +412,20 @@ export const SUBAGENT_CORTEX_GUIDANCE = [
 /** The session lifecycle event requesting context. */
 export type SessionContextKind = SessionContextIdentity['kind'];
 
+/** Older asks supply a harness id and expect the masked display kind in the reply. */
+async function sessionReceipt(input: SessionContextRequest, openMask?: () => Promise<CaptureMask>) {
+  if (input.kind !== 'subagent') {
+    const kind = sessionInjectionKind(input.kind === 'compact' ? input : { kind: 'start' });
+    return { receipt: kind, answer: kind };
+  }
+  const original = input.agentId || input.agentType || 'unknown';
+  const subagentId = input.subagentId ?? await canonicalSubagentId(uuidv5, input.sessionId, original);
+  const kind = sessionInjectionKind({ kind: 'subagent', subagentId });
+  const name = input.subagentId ? input.agentType ?? '' : original;
+  const label = name && openMask ? (await openMask())(name) : name;
+  return { receipt: { kind, label }, answer: input.subagentId ? kind : 'cortex:' + label };
+}
+
 /**
  * The block served at session start, after compaction, or at subagent start.
  *
@@ -438,9 +454,10 @@ export async function composeSessionContext(
    * asks for when it joins a project, to have the block cached before its first session starts. A block that is
    * recorded carries the session's write admission.
    */
-  opts: ({ preview: true } | { preview?: false; admission: SessionWriteAdmission }) & { classifyError?: ErrorClassifier },
+  opts: ({ preview: true } | { preview?: false; admission: SessionWriteAdmission }) & { mask?: () => Promise<CaptureMask>; classifyError?: ErrorClassifier },
 ): Promise<RecallSessionBlock> {
-  const recordKind = sessionInjectionKind(input);
+  const identity = await sessionReceipt(input, opts.mask);
+  const recordKind = identity.answer;
   const skipped: RecallSkip[] = [];
   const contributions: Contribution<SessionContextPart>[] = [];
 
@@ -471,7 +488,7 @@ export async function composeSessionContext(
   if (kept.length === 0) return { context: '', parts: [], skipped, kind: recordKind };
 
   if (opts.preview !== true) {
-    const record = await recordSessionInjection(db, scope, input.sessionId, recordKind, input.now, opts.admission);
+    const record = await recordSessionInjection(db, scope, input.sessionId, identity.receipt, input.now, opts.admission);
     if (record.outcome === 'refused') return { context: '', parts: [], skipped, kind: recordKind, refusal: record.refusal };
     if (record.outcome === 'repeat') return { context: '', parts: [], skipped: [...skipped, 'repeat'], kind: recordKind };
   }

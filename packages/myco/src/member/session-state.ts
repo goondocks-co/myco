@@ -111,7 +111,7 @@ export interface SessionState {
   attachmentKeys: string[];
   /**
    * The recall kinds this session has already been served — `cortex` for its
-   * start, `cortex:<agentType>` for a subagent's. A hook that finds its kind
+   * start, `cortex@<subagentId>` for a subagent's. A hook that finds its kind
    * here asks the Deployment for nothing, so a symbiont running session-start
    * on every invocation spends the budget once.
    */
@@ -340,6 +340,7 @@ function trimTracked(state: SessionState): void {
     for (const key of siblingKeys.slice(0, siblingKeys.length - MAX_TRACKED)) delete state.siblings[key];
   }
   if (state.attachmentKeys.length > MAX_TRACKED) state.attachmentKeys = state.attachmentKeys.slice(-MAX_TRACKED);
+  if (state.contextAsks && state.contextAsks.length > MAX_TRACKED) state.contextAsks = state.contextAsks.slice(-MAX_TRACKED);
   if (state.delivered.length > MAX_TRACKED) state.delivered = state.delivered.slice(-MAX_TRACKED);
 }
 
@@ -362,6 +363,9 @@ export function writeSessionStateUnlocked(store: SessionStore, sessionId: string
   if (state.promptRecall || state.contextAsks) {
     const mask = memberMask(mycoHome);
     const prepare = <T extends ContextAskRequest>(ask: T): T => {
+      if (ask.kind === 'subagent' && ask.subagentId !== undefined) {
+        return { ...ask, agentType: ask.agentType && mask(ask.agentType) };
+      }
       const safe = maskedValue(ask, mask);
       if (safe.kind === 'prompt') safe.text = safe.text.slice(0, PROMPT_ASK_MAX_CHARS);
       return safe;

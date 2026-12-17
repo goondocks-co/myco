@@ -1,5 +1,5 @@
 import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
-import { promptPlanKey } from '@goondocks/myco-shared/record-identity';
+import { canonicalSubagentId, promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -114,7 +114,7 @@ export function deriveId(...parts: string[]): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export const subagentIdFor = (sessionId: string, agentId: string): string => deriveId('subagent', sessionId, agentId);
+export const subagentIdFor = (sessionId: string, agentId: string): string => canonicalSubagentId(deriveId, sessionId, agentId);
 export const planKeyForPath = (projectId: string, planPath: string): string => deriveId('plan', projectId, planPath);
 export const planKeyForTag = (sessionId: string, tag: string, position: number): string => deriveId('plan-tag', sessionId, tag, String(position));
 /** A plan a person pasted inside a tag envelope in a prompt, keyed by the prompt and tag occurrence: the Deployment's parse counts positions over assistant text only, so this key never meets one it derives. */
@@ -321,21 +321,19 @@ export function responseEvent(ctx: EnvelopeContext, facts: { text: string; promp
   }, spilled.blobSource);
 }
 
-function subagentPayload(ctx: EnvelopeContext, input: NormalizedHookInput, parentPromptId: string | undefined): Record<string, unknown> {
-  const agentId = typeof input.raw.agent_id === 'string' && input.raw.agent_id.length > 0 ? input.raw.agent_id : mintId();
-  return {
-    subagentId: subagentIdFor(ctx.sessionId, agentId),
-    agentType: trunc(ctx, input.raw.agent_type, BOUNDS.agentType),
-    parentPromptId,
-  };
+/** A harness without delegation ids identifies its sub-agent by type. Only the label is masked and bounded. */
+export function subagentIdentity(ctx: EnvelopeContext, input: NormalizedHookInput) {
+  const { agent_id: id, agent_type: type } = input.raw;
+  const original = typeof id === 'string' && id.length > 0 ? id : typeof type === 'string' && type.length > 0 ? type : 'unknown';
+  return { subagentId: subagentIdFor(ctx.sessionId, original), agentType: trunc(ctx, type, BOUNDS.agentType) };
 }
 
-export function subagentStartEvent(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { parentPromptId?: string } = {}): OutboundEvent {
-  return envelope(ctx, 'subagent.start', subagentPayload(ctx, input, opts.parentPromptId));
+export function subagentStartEvent(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { parentPromptId?: string; identity?: ReturnType<typeof subagentIdentity> } = {}): OutboundEvent {
+  return envelope(ctx, 'subagent.start', { ...opts.identity ?? subagentIdentity(ctx, input), parentPromptId: opts.parentPromptId });
 }
 
 export function subagentStopEvent(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { parentPromptId?: string } = {}): OutboundEvent {
-  return envelope(ctx, 'subagent.stop', subagentPayload(ctx, input, opts.parentPromptId));
+  return envelope(ctx, 'subagent.stop', { ...subagentIdentity(ctx, input), parentPromptId: opts.parentPromptId });
 }
 
 /**

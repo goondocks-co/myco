@@ -179,7 +179,10 @@ export const handleSessionChildren = sessionCollection((query, projectId, sessio
     const rows = await documentUnplacedRecords(content, key, sessionId, page.cursor);
     return rows === null ? badRequest('malformed cursor') : rows === 'stale' ? staleCursor() : rows;
   }
-  if (child === 'unplaced' || child === 'context-injections') return CHILDREN[child]({ db, mask }, key, sessionId, page);
+  if (child === 'unplaced' || child === 'context-injections') {
+    const result = await CHILDREN[child]({ db, mask }, key, sessionId, page);
+    return result.stale ? staleCursor() : result;
+  }
   return CHILDREN[child](db, key, sessionId, page);
 });
 

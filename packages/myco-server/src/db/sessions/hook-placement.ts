@@ -1,3 +1,4 @@
+import { DELEGATION_PREFIX } from '@goondocks/myco-shared/recall';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { placedPromptSql } from '../documents/live-generation.js';
@@ -5,42 +6,48 @@ import { readSlotted, slottedRead, type SlottedRead } from '../slotted-read.js';
 
 /** A hook record a turn does not hold: the record, the prompt it named, and what the read labels it. */
 export interface UnplacedHookRow {
-  project_id: string; session_id: string; record_key: string; record_kind: string; record_id: string; prompt_hint: string | null; label: string; created_at: number;
+  agent_label: string | null; project_id: string; session_id: string; record_key: string; record_kind: string; record_id: string; prompt_hint: string | null; label: string; created_at: number;
 }
 
-/**
- * The context records a session received with the prompt each places on: a sub-agent's start (the parent its start event
- * names, when every start of that agent names one) or a plan reminder's delivered prompt. `identities` is a JSON array
- * of the session's sub-agent context records with their canonical sub-agent ids; slot names are the caller's.
- */
+/** A delegation places only when every start agrees on one parent. Name-keyed history supplies its original ids separately. */
 const contextHintsSql = (slots: { identities: string; project: string; session: string }): string => `SELECT si.*, (SELECT MAX(json_extract(e.payload, '$.parentPromptId')) FROM events e INDEXED BY idx_events_subagent_start
       WHERE e.project_id = si.project_id AND e.session_id = si.session_id AND e.kind = 'subagent.start'
-        AND json_extract(e.payload, '$.subagentId') = json_extract(agent.value, '$.subagent_id')
+        AND json_extract(e.payload, '$.subagentId') = si.subagent_id
       HAVING COUNT(DISTINCT json_extract(e.payload, '$.parentPromptId')) = 1
         AND COUNT(*) = COUNT(json_extract(e.payload, '$.parentPromptId'))) AS placement_hint
-      FROM json_each(${slots.identities}) agent CROSS JOIN session_injections si
-      WHERE si.project_id = json_extract(agent.value, '$.project_id') AND si.session_id = json_extract(agent.value, '$.session_id')
-        AND si.kind = json_extract(agent.value, '$.kind')
-      UNION ALL SELECT si.*, si.delivered_prompt_id AS placement_hint FROM (SELECT r.* FROM projects pr CROSS JOIN session_injections r
-        WHERE r.project_id = pr.project_id AND r.project_id = ${slots.project} AND r.session_id = ${slots.session}) si
-      WHERE si.kind = 'plan-nudge' AND si.delivered_at IS NOT NULL`;
+      FROM (
+        SELECT r.*, substr(r.kind,${DELEGATION_PREFIX.length + 1}) AS subagent_id FROM session_injections r
+          WHERE r.project_id=${slots.project} AND r.session_id=${slots.session} AND r.kind GLOB '${DELEGATION_PREFIX}*'
+        UNION ALL
+        SELECT r.*, json_extract(agent.value, '$.subagent_id') AS subagent_id
+          FROM json_each(${slots.identities}) agent CROSS JOIN session_injections r
+          WHERE r.project_id=${slots.project} AND r.session_id=${slots.session} AND r.kind=json_extract(agent.value, '$.kind')
+      ) si
+      UNION ALL SELECT r.*, NULL AS subagent_id, r.delivered_prompt_id AS placement_hint FROM session_injections r
+      WHERE r.project_id=${slots.project} AND r.session_id=${slots.session} AND r.kind='plan-nudge' AND r.delivered_at IS NOT NULL`;
 
-interface SubagentContextRow { project_id: string; session_id: string; kind: string; created_at: number }
+const cortexKinds = read<[project: string, session: string], { kind: string }>({ name: 'hookPlacement.cortexKinds', sql:
+  `SELECT kind FROM session_injections WHERE project_id=?1 AND session_id=?2 AND kind >= 'cortex:' AND kind < 'cortex;'` });
 
-const cortexKinds = read<[project: string, session: string], SubagentContextRow>({ name: 'hookPlacement.cortexKinds', sql:
-  `SELECT r.project_id, r.session_id, r.kind, r.created_at FROM (SELECT r.* FROM projects pr CROSS JOIN session_injections r
-      WHERE r.project_id = pr.project_id AND r.project_id = ?1 AND r.session_id = ?2) r
-    WHERE r.kind >= 'cortex:' AND r.kind < 'cortex;'` });
-
-/** The sub-agent context records a session holds, before their canonical sub-agent ids are derived. */
-export async function subagentContextKinds(db: RelationalStore, project: string, session: string): Promise<SubagentContextRow[]> {
+export async function legacyContextKinds(db: RelationalStore, project: string, session: string) {
   const [rows] = await readSet(db, cortexKinds.bind(project, session));
+  return rows;
+}
+
+const contextAt = read<[project: string, session: string, at: number], { kind: string }>({
+  name: 'hookPlacement.contextAt',
+  sql: `SELECT kind FROM session_injections WHERE project_id=?1 AND session_id=?2 AND created_at=?3
+    AND (kind GLOB 'cortex:*' OR kind GLOB '${DELEGATION_PREFIX}*')`,
+});
+
+export async function subagentKindsAt(db: RelationalStore, project: string, session: string, at: number) {
+  const [rows] = await readSet(db, contextAt.bind(project, session, at));
   return rows;
 }
 
 const turnContexts = slottedRead<{ prompt_id: string | null; n: number }>('hookPlacement.turnContexts',
   `SELECT r.placement_hint AS prompt_id, COUNT(*) AS n FROM (${contextHintsSql({ identities: '{identities}', project: '{project}', session: '{session}' })}) r
-    WHERE r.project_id = {project} AND r.session_id = {session} AND r.kind LIKE 'cortex:%'
+    WHERE r.project_id = {project} AND r.session_id = {session} AND r.kind <> 'plan-nudge'
       AND ${placedPromptSql({ project: 'r.project_id', session: 'r.session_id', prompt: 'r.placement_hint' })}
     GROUP BY r.placement_hint`);
 
@@ -72,6 +79,7 @@ function unplacedSourceSql(source: HookSource, relation: string): string {
   const table = `${relation} r${source.index === undefined ? '' : ` INDEXED BY ${source.index}`}`;
   const placed = (prompt: string) => placedPromptSql({ project: 'r.project_id', session: 'r.session_id', prompt });
   return `SELECT project_id, session_id, '${source.kind}:' || ${source.id} AS record_key,
+    ${source.table === 'session_injections' ? 'agent_label' : 'NULL'} AS agent_label,
     '${source.kind}' AS record_kind, ${source.id} AS record_id, ${source.hint} AS prompt_hint,
     ${source.label} AS label, created_at FROM ${table}
     WHERE ${source.where}${source.unplacedPrompt === undefined ? '' : `\n    AND NOT ${placed(source.unplacedPrompt)}`}
@@ -84,13 +92,13 @@ const sourcePage = (index: number, after: boolean): SlottedRead<UnplacedHookRow>
   const relation = source.table === 'session_injections'
     ? `(${contextHintsSql({ identities: '{identities}', project: '{project}', session: '{session}' })})` : source.table;
   return slottedRead<UnplacedHookRow>(`hookPlacement.unplaced${index}${after ? 'After' : 'First'}`, `SELECT * FROM (${unplacedSourceSql(source, relation)})
-    WHERE project_id = {project} AND session_id = {session}${after ? ' AND created_at >= {at} AND (created_at > {at} OR (created_at = {at} AND record_key > {afterKey}))' : ''}
+    WHERE project_id = {project} AND session_id = {session}${after ? ' AND created_at >= {at} AND (created_at > {at} OR (created_at = {at} AND record_key >= {afterKey}))' : ''}
     ORDER BY created_at, record_key LIMIT {limit}`);
 };
 const firstPages = SOURCES.map((_, index) => sourcePage(index, false));
 const nextPages = SOURCES.map((_, index) => sourcePage(index, true));
 
-/** Up to `limit` unplaced records of each hook source, each source's own page after the key `(createdAt, key)` when given. */
+/** Up to `limit` unplaced records of each hook source, each source's own page starting at the key `(createdAt, key)` when given. */
 export async function unplacedHookRows(db: RelationalStore, request: { project: string; session: string; identities: string; after: { createdAt: number; id: string } | null; limit: number }): Promise<UnplacedHookRow[][]> {
   const { project, session, identities, after, limit } = request;
   const values = { project, session, identities, limit, at: after?.createdAt ?? null, afterKey: after?.id ?? null };

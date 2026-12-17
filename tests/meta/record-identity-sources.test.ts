@@ -38,11 +38,10 @@ const resolvedSymbol = (checker: ts.TypeChecker, node: ts.Node): ts.Symbol | und
       : ts.isShorthandPropertyAssignment(parent) ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node);
   return symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
 };
-const RECORD_ENTRIES = new Set(['canonicalRecordId', 'deriveLegacyRecordId', 'canonicalPromptId', 'promptPlanKey'].map(name => `myco-shared/src/record-identity.ts#${name}`));
+const RECORD_ENTRIES = new Set(['canonicalRecordId', 'deriveLegacyRecordId', 'canonicalPromptId', 'canonicalSubagentId', 'promptPlanKey'].map(name => `myco-shared/src/record-identity.ts#${name}`));
 
 /** Non-parser identity owners and their fixed domains. */
 const NON_PARSER_ENTRIES: Readonly<Record<string, readonly string[]>> = {
-  'myco/src/member/envelope.ts#subagentIdFor': ['subagent'],
   'myco/src/member/envelope.ts#planKeyForPath': ['plan'],
   'myco/src/member/envelope.ts#planKeyForTag': ['plan-tag'],
   'myco/src/member/envelope.ts#planKeyForPromptTag': ['plan-tag'],
@@ -50,7 +49,6 @@ const NON_PARSER_ENTRIES: Readonly<Record<string, readonly string[]>> = {
   'myco/src/member/legacy-import.ts#legacyPlanKey': ['plan-key'],
   'myco/src/hooks/user-prompt-submit.ts#main': ['thread'],
   'myco/src/member/transcript.ts#deriveTranscriptCapture': ['attachment'],
-  'myco-server/src/read/hook-placement.ts#subagentContextIdentities': ['subagent'],
   'myco-server/src/ingest/parse.ts#envelopeFor': ['transcript-event'],
   'myco-server/src/ingest/legacy-replies.ts#legacyReplies': ['transcript-event'],
   'myco-server/src/core/plans.ts#planKeyFor': ['plan', 'plan-key'],

@@ -15,14 +15,19 @@ import { clearSettledIntent, beginUploadIntentStatement } from './object-lifecyc
 const contentReservationRefused = refusalCode('content_reservation_refused');
 export const contentRegistrationGone = refusalCode('content_registration_gone');
 
-export interface ContentRegistration { size: number; media_type: string; generation: string | null }
+export interface ContentRegistration { utf8: number | null; size: number; media_type: string; generation: string | null }
 const registration = read<[project: string, key: string], ContentRegistration>({ name: 'storage.contentRegistration', sql:
-  'SELECT size,media_type,generation FROM blobs WHERE project_id=?1 AND key=?2' });
+  'SELECT size,media_type,generation,utf8 FROM blobs WHERE project_id=?1 AND key=?2' });
 /** What registers `key` in the Project now, or null. */
 export async function contentRegistration(db: RelationalStore, project: string, key: string): Promise<ContentRegistration | null> {
   const [[row]] = await readSet(db, registration.bind(project, key));
   return row ?? null;
 }
+
+export const classifyBlob = write<[project: string, key: string, generation: string | null, size: number, utf8: number]>({
+  name: 'storage.classifyBlob',
+  sql: 'UPDATE blobs SET utf8=?5 WHERE project_id=?1 AND key=?2 AND generation IS ?3 AND size=?4 AND utf8 IS NULL',
+});
 
 const durableProof = read<[project: string, key: string, generation: string | null, size: number], { held: number }>({ name: 'storage.contentDurableProof', sql:
   'SELECT 1 AS held FROM registered_content_proofs WHERE project_id=?1 AND key=?2 AND generation IS ?3 AND digest=?2 AND size=?4 AND durable=1 LIMIT 1' });
@@ -38,9 +43,9 @@ const authorityStands = (slots: { reservation: string; project: string; key: str
     AND token_id=${slots.token} AND size=${slots.size} AND expires_at>${slots.at})`;
 
 /** The one registration statement: while the authority stands it registers the bytes under the authority's own generation, and a key already registered keeps its row. */
-const registerContent = write<[project: string, key: string, size: number, mediaType: string, token: string, at: number, reservation: string]>({ name: 'storage.registerContent', sql:
-  `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE ${authorityStands({ reservation: '?7', project: '?1', key: '?2', token: '?5', size: '?3', at: '?6' })}
+const registerContent = write<[project: string, key: string, size: number, mediaType: string, token: string, at: number, reservation: string, utf8: number | null]>({ name: 'storage.registerContent', sql:
+  `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation,utf8)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE ${authorityStands({ reservation: '?7', project: '?1', key: '?2', token: '?5', size: '?3', at: '?6' })}
     ON CONFLICT(project_id,key) DO NOTHING` });
 const proof = write<[project: string, key: string, generation: string | null, sourceKind: string, sourceId: string, eventId: string, envelopeHash: string, session: string, size: number, at: number]>({ name: 'storage.recordContentProof', sql:
   `INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
@@ -61,7 +66,7 @@ const journalUnpublished = write<[physical: string, at: number, reservation: str
   objectJournalSql(`SELECT ?1,'upload',?2 WHERE EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?3)
     AND (NOT ${authorityStands({ reservation: '?3', project: '?4', key: '?5', token: '?6', size: '?7', at: '?2' })} OR EXISTS(SELECT 1 FROM blobs WHERE project_id=?4 AND key=?5))`) });
 
-export interface MemberUpload { physical: string; reservation: string; projectId: string; key: string; size: number; mediaType: string; tokenId: string; at: number }
+export interface MemberUpload { utf8: number | null; physical: string; reservation: string; projectId: string; key: string; size: number; mediaType: string; tokenId: string; at: number }
 
 /**
  * Publishes a stored member upload: registers it and consumes its authority, or journals its bytes when another upload
@@ -72,7 +77,7 @@ export async function publishMemberUpload(db: RelationalStore, upload: MemberUpl
   const { physical, reservation, projectId, key, size, mediaType, tokenId, at } = upload;
   const { current } = await commitNamed(db, {
     journal: journalUnpublished.bind(physical, at, reservation, projectId, key, tokenId, size),
-    register: registerContent.bind(projectId, key, size, mediaType, tokenId, at, reservation),
+    register: registerContent.bind(projectId, key, size, mediaType, tokenId, at, reservation, upload.utf8),
     bytes: creditBytes.bind(size, tokenId, projectId, key, reservation),
     provenance: blobRawReference.bind(projectId, key, tokenId, reservation, at, size),
     consume: consumeAuthority.bind(reservation),
@@ -120,7 +125,7 @@ export async function publishDerivedUpload(db: RelationalStore, guards: readonly
   const { projectId, key, size, tokenId, sessionId, sourceKind, sourceId, eventId, envelopeHash } = authority;
   await commitAfter(db, guards,
     reservationStands.bind(generation, projectId, key, size, tokenId, sessionId, liveAt, sourceKind, sourceId, eventId, envelopeHash),
-    registerContent.bind(projectId, key, size, 'application/json', tokenId, now, generation),
+    registerContent.bind(projectId, key, size, 'application/json', tokenId, now, generation, null),
     blobRegistered.bind(projectId, key, generation, size),
     proof.bind(projectId, key, generation, sourceKind, sourceId, eventId, envelopeHash, sessionId, size, now),
     consumeAuthority.bind(generation),
