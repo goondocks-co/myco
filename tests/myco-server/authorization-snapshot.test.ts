@@ -4,6 +4,7 @@ import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
 import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { handleRevokeCredential } from '@myco-server-worker/api/access.js';
@@ -96,10 +97,25 @@ describe('the request authorization snapshot', () => {
     expect((await admit(server, 'mem_ada'))()).toBe('mem_ada');
     for (const refused of [await admit(server, 'mem_lin'), await admit(project, 'mem_ada'), await admit(server, 'mem_ada', tokenId)])
       expect(refused).toThrow('Expected an administrator admission over the whole server');
-    const pause = (credential?: string) => askedBy(handleSetStorageCleanup, serverEnv, { now: NOW, memberId: 'mem_ada', tokenId: credential, body: { paused: true } });
-    await expect(pause(tokenId)).rejects.toThrow('Expected an administrator admission over the whole server');
-    expect(await db.prepare('SELECT paused FROM storage_cleanup_state').first()).toEqual({ paused: 0 });
-    expect((await pause()).status).toBe(200);
+    expect((await askedBy(handleSetStorageCleanup, serverEnv, { now: NOW, memberId: 'mem_ada', body: { paused: true } })).status).toBe(200);
+  });
+
+  it('serves no administrator operation over the server to an administrator\'s credential', async () => {
+    const { db, sqlite, serverEnv } = await people();
+    sqlite.run("INSERT INTO runners(id,name,created_at) VALUES ('rn_1','one',1)");
+    sqlite.run("INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at) VALUES ('tk_1','h','one','mem_ada',1,90,?)", [NOW * 2]);
+    const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
+    const stored = sqlite.serialize(), served: string[] = [];
+    for (const route of ROUTES) {
+      if (route.auth !== 'session' || route.handler.declaration.action !== 'admin') continue;
+      const { source } = route.handler.declaration;
+      if (source.kind !== 'server' && !(source.kind === 'path' && source.parameter === 'keyId')) continue;
+      const params = { runnerId: 'rn_1', keyId: 'tk_1', memberId: 'mem_lin', leaf: 'agent.scheduled_tasks_enabled', name: 'openai' };
+      const answer = await askedBy(route.handler as SessionOperation, serverEnv, { now: NOW, memberId: 'mem_ada', tokenId, params }).catch((error: Error) => error);
+      if (!(answer instanceof Error) || !/^Expected an? (administrator|session) admission/.test(answer.message)) served.push(`${route.method} ${route.path}`);
+    }
+    expect(served).toEqual([]);
+    expect(sqlite.serialize().equals(stored)).toBe(true);
   });
 
   it('writes to the admitted Project whatever the request names, and refuses a copied decision or one from before a demotion', async () => {

@@ -5,7 +5,7 @@ import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
 import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
-import { settingsOperations } from '../core/settings-operations.js';
+import { secretOperations, settingReset, settingsOperations } from '../core/settings-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
 import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
@@ -97,40 +97,14 @@ function frozen<D extends AuthorizationDeclaration>(declaration: D): D {
     action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }) });
 }
 
-class RegisteredOperation<D extends MemberDeclaration> {
-  readonly #serve: Serve;
-  readonly declaration: D;
-  declare readonly answerSchema?: ObjectSchema;
-
-  constructor(key: typeof issuer, declaration: D, readonly subject: 'member', serve: Serve, answerSchema?: ObjectSchema) {
-    if (key !== issuer || !validOperation(declaration) || declaration.transport !== 'http'
-      || subject !== 'member' || !declaration.subjects.includes(subject)) throw new Error('Invalid session operation');
-    this.declaration = frozen(declaration);
-    this.#serve = serve;
-    if (answerSchema) this.answerSchema = answerSchema;
-    Object.freeze(this);
-  }
-
-  async invoke(decision: Authorized, input: SessionInput, clock: () => number, onRefused?: (error: DecisionRefusal) => void): Promise<Response> {
-    if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
-      throw new Error('Wrong operation admission');
-    const db = admittedStore(decision, clock, onRefused);
-    return this.#serve(db, decision, decision.subject.memberId, input, clock);
-  }
-
-  static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
-    return value instanceof RegisteredOperation && #serve in value && value.declaration === declaration;
-  }
-}
-
-export type SessionOperation = RegisteredOperation<MemberDeclaration>;
-
 interface ToolSchemas { inputSchema?: ObjectSchema; answerSchema?: ObjectSchema }
 /** The fields of a tool's input that carry text, masked before its handler reads them. */
 type TextFields = readonly string[];
-type Answer<Input, Output> = (decision: Authorized, input: Input, clock: () => number) => Promise<Output>;
+/** `onRefused` tells whoever dispatched the operation of a write its store refused because whom it admitted no longer holds. */
+type OnRefused = (error: DecisionRefusal) => void;
+type Answer<Input, Output> = (decision: Authorized, input: Input, clock: () => number, onRefused?: OnRefused) => Promise<Output>;
 
-/** The same for any principal its declaration admits: what a protocol route speaks, and what one of its calls answers. */
+/** The one form a registered operation takes: it answers only a decision issued for its own declaration, whoever that admits. */
 class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
   readonly #answer: Answer<Input, Output>;
   readonly declaration: D;
@@ -146,9 +120,9 @@ class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
     Object.freeze(this);
   }
 
-  async invoke(decision: Authorized, input: Input, clock: () => number): Promise<Output> {
+  async invoke(decision: Authorized, input: Input, clock: () => number, onRefused?: OnRefused): Promise<Output> {
     if (!admittedFor(decision, this.declaration)) throw new Error('Wrong operation admission');
-    return this.#answer(decision, input, clock);
+    return this.#answer(decision, input, clock, onRefused);
   }
 
   static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
@@ -156,8 +130,19 @@ class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
   }
 }
 
-export const isOperationHandler = (value: unknown, declaration: AuthorizationDeclaration): boolean =>
-  RegisteredOperation.registered(value, declaration) || AdmittedOperation.registered(value, declaration);
+export const isOperationHandler = (value: unknown, declaration: AuthorizationDeclaration): boolean => AdmittedOperation.registered(value, declaration);
+
+export type SessionOperation = AdmittedOperation<MemberDeclaration, SessionInput, Response>;
+
+/** What a member does, over a dashboard session or the credential they present. It is served the store that carries their writes. */
+function memberOperation<const D extends MemberDeclaration>(declaration: D, serve: Serve, answerSchema?: ObjectSchema) {
+  if (declaration.transport !== 'http' || !declaration.subjects.includes('member')) throw new Error('Invalid member operation');
+  return new AdmittedOperation<D, SessionInput, Response>(issuer, declaration, async (decision, input, clock, onRefused) => {
+    const { kind, memberId } = decision.subject;
+    if (kind !== 'member' || !memberId) throw new Error('Wrong operation admission');
+    return serve(admittedStore(decision, clock, onRefused), decision, memberId, input, clock);
+  }, 'member', { answerSchema });
+}
 
 type Operations = Record<string, (actor: never, input: never) => Promise<unknown>>;
 type AskOf<O extends Operations, N extends keyof O> = Parameters<O[N]> extends [unknown, infer Input] ? Input : undefined;
@@ -475,7 +460,7 @@ export function projectRead<const D extends ProjectReadDeclaration & { action: '
   present: (result: Result, input: Input) => Response = ok,
   answerSchema?: ObjectSchema,
 ) {
-  return new RegisteredOperation<D>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
+  return memberOperation<D>(declaration, async (db, decision, _memberId, transport) => {
     const bindings = readBindings(db, decision, transport);
     const input = decode({ params: childParams(transport.params), searchParams: unselected(transport.searchParams) }, bindings.key.projectId);
     if (input instanceof Response) return input;
@@ -514,7 +499,7 @@ export function projectSetRead<const D extends SetDeclaration, Input, Result>(
   present: (result: Result) => Response = ok,
   answerSchema?: ObjectSchema,
 ) {
-  return new RegisteredOperation<D>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
+  return memberOperation<D>(declaration, async (db, decision, _memberId, transport) => {
     const bindings = setBindings(db, decision, transport);
     const { projects, now } = bindings;
     const input = decode(unselected(transport.searchParams), { named: projects.all ? 'all' : projects.projectIds, now });
@@ -554,7 +539,6 @@ const COMMAND_FIELDS = [
   'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
   'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
-  'task', 'tier', 'provider', 'address', 'model', 'endpoint', 'confirm',
 ] as const;
 
 /** `form` tells an object body from other JSON and from text that is not JSON. A field the body leaves out is absent. */
@@ -562,13 +546,11 @@ export interface CommandRequest {
   params: ChildParams;
   form: BodyForm;
   fields: Readonly<Partial<Record<typeof COMMAND_FIELDS[number], unknown>>>;
-  /** The body also carries a field no command reads, for a command that takes nothing but its own. */
-  unread: boolean;
   ifMatch?: string;
 }
 
 const commandRequest = ({ params, form, body, ifMatch }: SessionInput): CommandRequest => ({
-  params: childParams(params), form, ifMatch, unread: Object.keys(body).some(name => !(COMMAND_FIELDS as readonly string[]).includes(name)),
+  params: childParams(params), form, ifMatch,
   fields: Object.fromEntries(COMMAND_FIELDS.filter(name => Object.hasOwn(body, name)).map(name => [name, body[name]])),
 });
 
@@ -596,7 +578,7 @@ export function projectCommand<const N extends ProjectCommand>(
   { refuse, answerSchema }: CommandAnswers = {},
 ) {
   const run = commands[name];
-  return new RegisteredOperation<(typeof commandPolicies)[N]>(issuer, commandPolicies[name], 'member', async (db, decision, memberId, transport) => {
+  return memberOperation<(typeof commandPolicies)[N]>(commandPolicies[name], async (db, decision, memberId, transport) => {
     const { env, origin, now } = transport;
     const { scope } = dashboardProject(decision);
     const { projectId } = projectKey(scope);
@@ -614,26 +596,12 @@ type DeploymentResult<N extends DeploymentOperation> = Awaited<ReturnType<Deploy
 const deploymentPolicies = {
   attention: dashboardPolicies.attention,
   setLeaf: dashboardPolicies.setting,
-  resetLeaf: dashboardPolicies.settingReset,
   reread: dashboardPolicies.reread,
-  rereadJob: dashboardPolicies.settings,
-  repairTasks: dashboardPolicies.settings,
-  setTaskTier: dashboardPolicies.settings,
-  chooseQuickJobs: dashboardPolicies.settings,
-  decisionState: dashboardPolicies.settings,
-  setEmbedding: dashboardPolicies.settings,
-  startSwitch: dashboardPolicies.settings,
-  estimateSwitch: dashboardPolicies.settings,
-  cancelSwitch: dashboardPolicies.settings,
-  resumeSwitch: dashboardPolicies.settings,
-  secrets: dashboardPolicies.keys,
-  storeSecret: dashboardPolicies.keys,
-  deleteSecret: dashboardPolicies.keys,
 } as const satisfies Record<DeploymentOperation, MemberDeclaration>;
 
 const operations: { readonly [N in DeploymentOperation]: (actor: DeploymentActor, input: DeploymentInput<N>) => Promise<DeploymentResult<N>> } = deploymentOperations;
 
-/** The same for an operation on the Deployment. `target` says whether the decision admitted one Project of it instead. */
+/** The same for an operation a request points at the Deployment or at one Project of it. `target` says which the decision admitted. */
 export function deploymentOperation<const N extends DeploymentOperation>(
   name: N,
   decode: (request: CommandRequest, target: 'project' | 'deployment') => DeploymentInput<N> | Response,
@@ -641,7 +609,7 @@ export function deploymentOperation<const N extends DeploymentOperation>(
   { refuse, answerSchema }: CommandAnswers = {},
 ) {
   const run = operations[name];
-  return new RegisteredOperation<(typeof deploymentPolicies)[N]>(issuer, deploymentPolicies[name], 'member', async (db, decision, memberId, transport) => {
+  return memberOperation<(typeof deploymentPolicies)[N]>(deploymentPolicies[name], async (db, decision, memberId, transport) => {
     const scope = decision.scope.kind === 'server' ? null : dashboardProject(decision).scope;
     const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
     if (input instanceof Response) return input;
@@ -649,18 +617,23 @@ export function deploymentOperation<const N extends DeploymentOperation>(
   }, answerSchema);
 }
 
-interface ServerQuery extends Pick<SessionInput, 'params' | 'searchParams' | 'form' | 'ifMatch'> { fields: Readonly<Record<string, unknown>> }
+export interface ServerQuery extends Pick<SessionInput, 'params' | 'searchParams' | 'form' | 'ifMatch'> { fields: Readonly<Record<string, unknown>> }
 
 /** An administrator's operations on the server itself. The decision is verified as theirs before anything no Project bounds is reached. */
 const administers = <D extends MemberDeclaration, O extends Operations>(declaration: D, operations: { readonly [N in keyof O]: (actor: ServerAdministrator, input: AskOf<O, N>) => Promise<ResultOf<O, N>> }) =>
   <const N extends keyof O>(name: N, decode: (query: ServerQuery) => AskOf<O, N> | Response, present: (result: ResultOf<O, N>) => Response = ok, answerSchema?: ObjectSchema) =>
-    new RegisteredOperation<D>(issuer, declaration, 'member', async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
+    memberOperation<D>(declaration, async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
       const memberId = unrestrictedAdmission(decision);
       const input = decode({ params, searchParams: unselected(searchParams), form, fields: body, ifMatch });
       return input instanceof Response ? input : present(await operations[name]({ env: { ...env, db }, memberId, now }, input));
     }, answerSchema);
 
 export const administerServer = administers<typeof dashboardPolicies.settings, typeof serverAdministration>(dashboardPolicies.settings, serverAdministration);
+
+/** The same for how it runs: its task overrides, its models, one leaf put back to its built-in value, and its provider credentials. */
+export const administerSettings = administers<typeof dashboardPolicies.settings, typeof settingsOperations>(dashboardPolicies.settings, settingsOperations);
+export const administerReset = administers<typeof dashboardPolicies.settingReset, typeof settingReset>(dashboardPolicies.settingReset, settingReset);
+export const administerSecrets = administers<typeof dashboardPolicies.keys, typeof secretOperations>(dashboardPolicies.keys, secretOperations);
 
 /** The same for its backups, its restores and its recovery producer. A restore keeps its own checks of whoever asked for it. */
 const backupOperations = { ...backupAdministration, ...recoveryAdministration };
@@ -684,7 +657,8 @@ const telemetryKeys: { readonly [N in TelemetryKeyName]: (actor: TelemetryKeyAct
 /** The same for the keys orchestrators send telemetry with, at the time the request's body had arrived by. The key a path names is the decision's, so it is never decoded. */
 export function telemetryKeyOperation<const N extends TelemetryKeyName>(name: N, decode: (body: DecodedBody) => AskOf<TelemetryKeys, N> | Response,
   present: (result: ResultOf<TelemetryKeys, N>) => Response, answerSchema?: ObjectSchema) {
-  return new RegisteredOperation<(typeof telemetryKeyPolicies)[N]>(issuer, telemetryKeyPolicies[name], 'member', async (db, decision, memberId, { origin, form, body }, clock) => {
+  return memberOperation<(typeof telemetryKeyPolicies)[N]>(telemetryKeyPolicies[name], async (db, decision, _memberId, { origin, form, body }, clock) => {
+    const memberId = unrestrictedAdmission(decision);
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     return input instanceof Response ? input
       : present(await telemetryKeys[name]({ db, memberId, now: clock(), endpoint: origin, keyId: () => admittedTelemetryKey(decision) }, input));
@@ -712,7 +686,8 @@ const runnerAdministrations: { readonly [N in RunnerAdministrationName]: (actor:
 /** The same for the Deployment's runners, at the time the request's body had arrived by. The runner a path names is the decision's, so it is never decoded. */
 export function runnerAdministration<const N extends RunnerAdministrationName>(name: N, decode: (body: DecodedBody) => AskOf<RunnerAdministration, N> | Response,
   present: (result: ResultOf<RunnerAdministration, N>) => Response, refuse?: (error: unknown) => Response) {
-  return new RegisteredOperation<(typeof runnerAdministrationPolicies)[N]>(issuer, runnerAdministrationPolicies[name], 'member', async (db, decision, memberId, { env, form, body }, clock) => {
+  return memberOperation<(typeof runnerAdministrationPolicies)[N]>(runnerAdministrationPolicies[name], async (db, decision, _memberId, { env, form, body }, clock) => {
+    const memberId = unrestrictedAdmission(decision);
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     if (input instanceof Response) return input;
     return answered(() => runnerAdministrations[name]({ env: { ...env, db }, memberId, now: clock(), runnerId: () => namedRunner(decision) }, input), present, refuse);
@@ -748,7 +723,7 @@ export function deploymentSummary<const N extends SummaryName>(
   present: (result: SummaryResult<N>, facts: { admin: boolean; input: SummaryInput<N> }) => Response = ok,
 ) {
   const read = summaries[name];
-  return new RegisteredOperation<(typeof summaryPolicies)[N]>(issuer, summaryPolicies[name], 'member', async (db, decision, _memberId, { env, now, params, searchParams }) => {
+  return memberOperation<(typeof summaryPolicies)[N]>(summaryPolicies[name], async (db, decision, _memberId, { env, now, params, searchParams }) => {
     const { projects, memberId, tokenId } = summaryViewer(decision);
     if (tokenId) throw new Error('Expected a dashboard admission');
     const input = decode({ runnerId: params.runnerId ?? '', searchParams: unselected(searchParams) });
@@ -767,7 +742,7 @@ export function credentialSummary<const N extends keyof CredentialSummaries>(
   name: N, refuse: (body: DecodedBody) => Response | undefined, present: (result: Awaited<ReturnType<CredentialSummaries[N]>>) => Response,
 ) {
   const read = ownSummaries[name];
-  return new RegisteredOperation<(typeof credentialPolicies)[N]>(issuer, credentialPolicies[name], 'member', async (db, decision, _memberId, { env, form, body }) => {
+  return memberOperation<(typeof credentialPolicies)[N]>(credentialPolicies[name], async (db, decision, _memberId, { env, form, body }) => {
     const { projects, tokenId } = summaryViewer(decision);
     if (!tokenId) throw new Error('Expected a credential admission');
     const refusal = refuse(form === 'object' ? { form, fields: body } : { form });
@@ -809,7 +784,7 @@ export function ownResource<const N extends OwnResource>(
   name: N, decode: (query: OwnQuery) => OwnInput<N> | Response, present: (result: OwnResult<N>) => Response = ok,
 ) {
   const run = resources[name], policy = ownPolicies[name];
-  return new RegisteredOperation<(typeof ownPolicies)[N]>(issuer, policy, 'member', async (db, decision, _memberId, transport) => {
+  return memberOperation<(typeof ownPolicies)[N]>(policy, async (db, decision, _memberId, transport) => {
     const { memberId, target, tokenId } = ownAdmission(decision);
     if (tokenId) throw new Error('Expected a dashboard admission');
     const { form, fields, params: { leaf } } = commandRequest(transport);
@@ -851,7 +826,7 @@ export function credentialOperation<const N extends CredentialOperation>(
   name: N, decode: (body: DecodedBody) => CredentialInput<N> | Response, present: (result: CredentialResult<N>) => Response,
 ) {
   const run = presentedOperations[name];
-  return new RegisteredOperation<(typeof presentedPolicies)[N]>(issuer, presentedPolicies[name], 'member', async (db, decision, _memberId, { env, now, form, body, credential }, clock) => {
+  return memberOperation<(typeof presentedPolicies)[N]>(presentedPolicies[name], async (db, decision, _memberId, { env, now, form, body, credential }, clock) => {
     const { memberId, tokenId, machineId } = ownAdmission(decision);
     if (!tokenId || !machineId || !credential) throw new Error('Expected a credential admission');
     const input = decode(form === 'object' ? { form, fields: body } : { form });
@@ -912,7 +887,7 @@ const administrationOver = (transport: 'session' | 'credential') => <const N ext
   refuse?: (error: unknown) => Response,
 ) => {
   const run = administrations[name], policy = administrationPolicies[name];
-  return new RegisteredOperation<(typeof administrationPolicies)[N]>(issuer, policy, 'member', async (db, decision, _memberId, { env, now, params, searchParams, body, form, visitor }) => {
+  return memberOperation<(typeof administrationPolicies)[N]>(policy, async (db, decision, _memberId, { env, now, params, searchParams, body, form, visitor }) => {
     const { memberId, tokenId, target, projectId } = administrationAdmission(decision);
     if ((transport === 'credential') !== (tokenId !== undefined)) throw new Error(`Expected a ${transport} admission`);
     const { memberId: named, projectId: _project, ...fields } = body;
@@ -946,7 +921,7 @@ interface CreationFields { form: BodyForm; name: unknown }
 /** Creates a Project from the dashboard. The id asked for is the decision's: the route learns only that none was named. */
 export function createProjectOperation(decode: (fields: CreationFields & { unnamed: boolean }) => { name: string } | Response,
   present: (result: Awaited<ReturnType<typeof createRequestedProject>>) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.projectCreate, 'member', async (db, decision, _memberId, { now, form, body }) => {
+  return memberOperation(dashboardPolicies.projectCreate, async (db, decision, _memberId, { now, form, body }) => {
     const { memberId, requestedId } = requestedCreation(decision);
     const input = decode({ form, name: body.name, unnamed: requestedId === undefined });
     if (input instanceof Response) return input;
@@ -957,7 +932,7 @@ export function createProjectOperation(decode: (fields: CreationFields & { unnam
 /** Creates a Project over a member's credential, under an id nothing in the request chooses. */
 export function joinProjectOperation(decode: (fields: CreationFields) => { name: string },
   present: (result: Awaited<ReturnType<typeof createJoinedProject>>) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.joinCreate, 'member', async (db, decision, _memberId, { now, form, body }) =>
+  return memberOperation(dashboardPolicies.joinCreate, async (db, decision, _memberId, { now, form, body }) =>
     present(await createJoinedProject({ db, memberId: joinCreation(decision).memberId, now }, decode({ form, name: body.name }))));
 }
 
@@ -985,7 +960,7 @@ export function repositoryOperation<const N extends PlacementName>(
   present: (result: PlacementResult<N>, named: { machineId: string; rootKey: string }) => Response,
 ) {
   const run = placements[name];
-  return new RegisteredOperation<(typeof placementPolicies)[N]>(issuer, placementPolicies[name], 'member', async (db, decision, _memberId, { env, now, form, body }, clock) => {
+  return memberOperation<(typeof placementPolicies)[N]>(placementPolicies[name], async (db, decision, _memberId, { env, now, form, body }, clock) => {
     const { memberId, tokenId = null, placed } = placementAdmission(decision);
     const input = decode({ form, fields: body });
     if (input instanceof Response) return input;
@@ -999,7 +974,7 @@ export function repositoryOperation<const N extends PlacementName>(
 
 /** Names the Project the decision found behind a remote, while it accepts capture. `refuse` judges a remote nothing was looked up for. */
 export function remoteLookupOperation(refuse: () => Response, present: (project: { projectId: string; name: string } | null) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.remoteLookup, 'member', async (db, decision) => {
+  return memberOperation(dashboardPolicies.remoteLookup, async (db, decision) => {
     const key = lookupDestination(decision);
     return key === null ? refuse() : present(await capturingProject(db, key.projectId));
   });
@@ -1010,7 +985,7 @@ export function remoteLookupOperation(refuse: () => Response, present: (project:
  * write, from preparing a body to the commit that publishes it. The envelope arrives as sent, since its digest covers it.
  */
 export function eventOperation(present: (result: IngestResult) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.events, 'member', async (db, decision, _memberId, { env, now, form, body, delivery }) => {
+  return memberOperation(dashboardPolicies.events, async (db, decision, _memberId, { env, now, form, body, delivery }) => {
     const { writer, settle } = captureAdmission(decision);
     if (!delivery) throw new Error('Expected a delivered event');
     return present(await captureEvent({ ...env, db, settle }, { ...writer, ...delivery, now }, form === 'object' ? body : form === 'json' ? null : undefined));
@@ -1023,7 +998,7 @@ export function eventOperation(present: (result: IngestResult) => Response) {
  * store already holds are published only under authority that still stands. Null when the upload outlived its reservation.
  */
 export function uploadOperation(present: (result: BlobResult | null) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.upload, 'member', async (db, decision, _memberId, { env, now, upload }, clock) => {
+  return memberOperation(dashboardPolicies.upload, async (db, decision, _memberId, { env, now, upload }, clock) => {
     const { memberId, writer: { projectId, tokenId }, settle } = captureAdmission(decision);
     if (!upload) throw new Error('Expected an upload');
     return present(await storeUpload({ db, blobs: env.blobs, platform: env.platform, settle }, { projectId, tokenId, memberId, now, clock }, upload));
@@ -1051,7 +1026,7 @@ function machineBody({ form, body: { projectId: _project, ...fields } }: Session
 
 /** What a machine reads or settles at the Project its request named. */
 export function machineOperation<const D extends MachineDeclaration>(declaration: D, serve: (machine: ProjectMachine, body: DecodedBody) => Promise<Response>) {
-  return new RegisteredOperation<D>(issuer, declaration, 'member', (db, decision, _memberId, input) => serve(projectMachine(db, decision, input), machineBody(input)));
+  return memberOperation<D>(declaration, (db, decision, _memberId, input) => serve(projectMachine(db, decision, input), machineBody(input)));
 }
 
 /** The same with the Project's one spore writer, bound to who is writing. A decision that admitted an import admitted an administrator. */
@@ -1067,7 +1042,7 @@ function sporeMachine(db: RelationalStore, decision: Authorized, input: SessionI
 export type SporeMachine = ReturnType<typeof sporeMachine>;
 
 export function sporeOperation(serve: (machine: SporeMachine, body: DecodedBody) => Promise<Response>) {
-  return new RegisteredOperation(issuer, dashboardPolicies.machineSporeWrites, 'member', (db, decision, _memberId, input) => serve(sporeMachine(db, decision, input), machineBody(input)));
+  return memberOperation(dashboardPolicies.machineSporeWrites, (db, decision, _memberId, input) => serve(sporeMachine(db, decision, input), machineBody(input)));
 }
 
 /**
@@ -1099,12 +1074,12 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
 export type ContextMachine = ReturnType<typeof contextMachine>;
 
 export function contextOperation(serve: (machine: ContextMachine, body: DecodedBody) => Promise<Response>) {
-  return new RegisteredOperation(issuer, dashboardPolicies.machineMemory, 'member', (db, decision, _memberId, input, clock) => serve(contextMachine(db, decision, input, clock), machineBody(input)));
+  return memberOperation(dashboardPolicies.machineMemory, (db, decision, _memberId, input, clock) => serve(contextMachine(db, decision, input, clock), machineBody(input)));
 }
 
 /** Mints the key that links the first administrator's account. The Project its request is first to name is created with it. */
 export function firstLinkOperation(present: (issued: { key: string; expiresAt: number } | null) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.firstLink, 'member', async (db, decision, _memberId, { now }) => {
+  return memberOperation(dashboardPolicies.firstLink, async (db, decision, _memberId, { now }) => {
     const { memberId, tokenId, registers } = bootstrapAdmission(decision);
     const issued = await issueIdentityLinkAuthority(db, memberId, now, { registers });
     if (issued === null) emit({ kind: 'ingest_refused', memberId, tokenId, reason: 'link_requires_admin' });
@@ -1118,7 +1093,7 @@ function dashboardAdmin({ subject }: Authorized) {
 
 /** Ends the admitted run. The queue it frees is drained through a store of its own. */
 export function cancelOperation(present: (runId: string | null) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.runsCancel, 'member', async (db, decision, memberId, { env, now }, clock) => {
+  return memberOperation(dashboardPolicies.runsCancel, async (db, decision, memberId, { env, now }, clock) => {
     const { runId } = decision.resource;
     if (!runId) return present(null);
     const key = projectKey(dashboardProject(decision).scope);
@@ -1135,7 +1110,7 @@ type DispatchFields = Record<'task' | 'timeoutSeconds' | 'dryRun' | 'fresh' | 'g
 /** The route decodes every field but the Project and the spending authority, which the decision supplies. */
 export function dispatchOperation(decode: (fields: DispatchFields) => MemberDispatch | Response,
   present: (result: Awaited<ReturnType<typeof dispatchForMember>>) => Response) {
-  return new RegisteredOperation(issuer, dashboardPolicies.dispatch, 'member', async (db, decision, memberId, transport) => {
+  return memberOperation(dashboardPolicies.dispatch, async (db, decision, memberId, transport) => {
     const { env, origin, now, body: { task, timeoutSeconds, dryRun, fresh, group, continuation } } = transport;
     const input = decode({ task, timeoutSeconds, dryRun, fresh, group, continuation });
     if (input instanceof Response) return input;

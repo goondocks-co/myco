@@ -36,7 +36,7 @@ const embedding = {
 };
 
 /** Provider credentials. A stored value is written and never returned: every answer is its description. */
-const secrets = {
+export const secretOperations = {
   /** The fixed slot set rather than whatever happens to be stored, so an absent credential is visibly absent. */
   secrets({ env }: SettingsAdministrator) {
     const store = deploymentSecretStore(env.db, env.wrappingKey);
@@ -59,4 +59,9 @@ const secrets = {
   },
 };
 
-export const settingsOperations = { ...taskDocument, ...models, ...embedding, ...secrets };
+export const settingsOperations = { ...taskDocument, ...models, ...embedding };
+
+/** Puts one of the Deployment's leaves back to its built-in value. */
+export const settingReset = {
+  resetLeaf: ({ env, memberId, now }: SettingsAdministrator, { leaf, revision }: { leaf: string; revision: number }) => writerFor(env).resetLeaf(leaf, memberId, now, revision),
+};

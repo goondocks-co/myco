@@ -1,4 +1,5 @@
 import type { CleanupOmissionCursor } from '../db/storage/cleanup.js';
+import { rereadJob } from '../db/documents/reread.js';
 import { upsertAgent, type AgentIdentity } from '../db/runs/state.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
@@ -50,6 +51,7 @@ export const serverAdministration = {
     return result.applied ? { applied: true as const, progress: await titlingBackfillProgress(env, now) } : result;
   },
 
+  rereadJob: ({ env }: ServerAdministrator, id: string) => rereadJob(env.db, id),
   diagnostics: async ({ env, now }: ServerAdministrator) => ({ document: await deploymentDiagnostics(env, now), now }),
 
   async registerAgent({ env, now }: ServerAdministrator, agent: AgentIdentity) {
