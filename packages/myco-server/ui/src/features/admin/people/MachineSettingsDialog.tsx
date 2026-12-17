@@ -21,7 +21,7 @@ const settingsPath = (machineId: string) => `/api/machines/${encodeURIComponent(
 
 function refusalWords(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 403 || err.status === 404) return 'Only the member this machine belongs to can change its settings.';
+    if (err.status === 404) return 'This is no longer here, or it isn’t yours to change.';
     if (err.status === 400) return 'The server could not accept those folders.';
     if (err.status === 409) return 'This changed since the page read it. Review the current value before saving again.';
     return `The server refused (${err.status}).`;

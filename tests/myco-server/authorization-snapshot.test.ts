@@ -109,7 +109,7 @@ describe('the request authorization snapshot', () => {
     for (const route of ROUTES) {
       if (route.auth !== 'session' || route.handler.declaration.action !== 'admin') continue;
       const { source } = route.handler.declaration;
-      if (source.kind !== 'server' && !(source.kind === 'path' && source.parameter === 'keyId')) continue;
+      if (source.kind !== 'server' && source.kind !== 'oneOrServer' && !(source.kind === 'path' && source.parameter === 'keyId')) continue;
       const params = { runnerId: 'rn_1', keyId: 'tk_1', memberId: 'mem_lin', leaf: 'agent.scheduled_tasks_enabled', name: 'openai' };
       const answer = await askedBy(route.handler as SessionOperation, serverEnv, { now: NOW, memberId: 'mem_ada', tokenId, params }).catch((error: Error) => error);
       if (!(answer instanceof Error) || !/^Expected an? (administrator|session) admission/.test(answer.message)) served.push(`${route.method} ${route.path}`);

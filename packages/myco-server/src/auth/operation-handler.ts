@@ -601,7 +601,7 @@ const deploymentPolicies = {
 
 const operations: { readonly [N in DeploymentOperation]: (actor: DeploymentActor, input: DeploymentInput<N>) => Promise<DeploymentResult<N>> } = deploymentOperations;
 
-/** The same for an operation a request points at the Deployment or at one Project of it. `target` says which the decision admitted. */
+/** The same for an operation a request points at the Deployment, where the decision is verified as an unrestricted administrator's, or at one Project of it. `target` says which the decision admitted. */
 export function deploymentOperation<const N extends DeploymentOperation>(
   name: N,
   decode: (request: CommandRequest, target: 'project' | 'deployment') => DeploymentInput<N> | Response,
@@ -610,6 +610,7 @@ export function deploymentOperation<const N extends DeploymentOperation>(
 ) {
   const run = operations[name];
   return memberOperation<(typeof deploymentPolicies)[N]>(deploymentPolicies[name], async (db, decision, memberId, transport) => {
+    if (decision.scope.kind === 'server') unrestrictedAdmission(decision);
     const scope = decision.scope.kind === 'server' ? null : dashboardProject(decision).scope;
     const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
     if (input instanceof Response) return input;

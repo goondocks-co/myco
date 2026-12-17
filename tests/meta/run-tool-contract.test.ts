@@ -1,14 +1,11 @@
-import { MAP_LIMITS, MAX_MAP_BYTES } from '@goondocks/myco-shared/canopy';
-import { MAX_AUDIT_CHARS, MAX_STEPS, MAX_LISTED, MAX_FAILURES, MAX_REASONING_CHARS } from '@myco-server-worker/core/run-audit.js';
-import { runDefinitions, runAllowlist } from '@myco-server-worker/mcp/run-surface.js';
+import { MAP_LIMITS, MAX_MAP_BYTES, parseMapArtifact } from '@goondocks/myco-shared/canopy';
+import { MAX_AUDIT_CHARS, MAX_STEPS, MAX_LISTED, MAX_FAILURES, MAX_REASONING_CHARS, parseRunAudit } from '@myco-server-worker/core/run-audit.js';
+import { runDefinitions, runAllowlist, RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
-import { readWindowFor } from '@myco-server-worker/core/read-window.js';
+import { CARD_MAX_CHARS, readWindowFor } from '@myco-server-worker/core/read-window.js';
 import { parseCardWrites } from '@myco-server-worker/core/turn-cards.js';
-import { parseMapArtifact } from '@goondocks/myco-shared/canopy';
-import { parseRunAudit } from '@myco-server-worker/core/run-audit.js';
-import { RUN_EXAMPLES } from '@myco-server-worker/mcp/run-definitions.js';
+import { RUN_DEFINITIONS, RUN_EXAMPLES } from '@myco-server-worker/mcp/run-definitions.js';
 import { expect, it } from 'bun:test';
-import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 import { definitionOf, type ToolDefinition } from '@myco-server-worker/mcp/definitions.js';
 import { validateInput } from '@myco-server-worker/mcp/validate.js';
 import {
@@ -32,9 +29,33 @@ import {
 import { MAX_REPORT_DETAILS_CHARS, MAX_REPORT_SUMMARY_CHARS } from '@myco-server-worker/core/run-postconditions.js';
 import { TITLE_MAX_CHARS, SUMMARY_MAX_CHARS } from '@myco-server-worker/core/titling-params.js';
 import { HANDOFF_MAX_BYTES } from '@myco-server-worker/core/learning-sessions.js';
-import { CARD_MAX_CHARS } from '@myco-server-worker/core/read-window.js';
 import { CURATION_CLUSTER_CAP, CURATION_REASON_CHARS } from '@myco-server-worker/core/spore-curation-contract.js';
 import { OPTIONAL_TEXT_BOUNDS } from '@myco-server-worker/core/spore-input-contract.js';
+import { bypasses, callsAndExports, importedNames, read, refusalScope, registryFile, scopedBypasses } from './boundaries/run-refusals.js';
+
+it('routes run refusals through the mandatory what, actual and next-call helper, including mutations', () => {
+  expect([...refusalScope(read).handlerNames].sort()).toEqual([...new Set(Object.values(RUN_TOOL_REGISTRY).flatMap(tool =>
+    Object.values(tool.ops).flatMap(entry => 'handler' in entry && 'name' in entry.handler ? [entry.handler.name] : [])))].sort());
+  for (const [file, violations] of scopedBypasses(read)) expect({ file, violations }).toEqual({ file, violations: [] });
+  for (const expression of ['false', 'false as const', '(false satisfies boolean)', '!true', 'disabled', 'true && false', 'false || false']) {
+    const mutation = `\nconst disabled = false; const bypass = () => ({ok:${expression},error:"try again"});`;
+    expect(scopedBypasses(file => read(file) + (file === 'mcp/tools/run-learning.ts' ? mutation : '')).get('mcp/tools/run-learning.ts')).toContain('inline refusal');
+  }
+  const virtual: Record<string, string> = {
+    [registryFile]: 'import {handleFuture} from "./tools/future-handler.js"; const RUN_TOOL_REGISTRY = {future:{ops:{read:runOperation(handleFuture)}}};',
+    'mcp/tools/future-handler.ts': 'import type {Port} from "../../core/future-port.js"; export function handleFuture(input: unknown, port: Port<"read">){return port.ask();}',
+    'core/future-port.ts': 'import {futureRefusal} from "./future-helper.js"; export const ports = {read: () => ({ask: () => futureRefusal()})};',
+    'core/future-helper.ts': 'export function futureRefusal(){return {ok:false as const,error:"bad"};}',
+  };
+  expect(scopedBypasses(file => virtual[file]!).get('core/future-helper.ts')).toContain('inline refusal');
+  expect(bypasses('const success = {ok:true as const};')).toEqual([]);
+  expect(bypasses('const ok = false; const refused = {ok};')).toContain('inline refusal');
+  expect(bypasses('import {failure as refuse} from "./context"; refuse("bad");')).toContain('failure call');
+  const writer = callsAndExports('core/spore-admission.ts', 'writeSpore');
+  expect(bypasses(writer.body)).toEqual([]);
+  expect(writer.calls).toContain('runRefusal');
+  expect(writer.exported).toEqual(['writeSpore']);
+});
 
 type Bound = [string, string, number];
 const bounds: Bound[] = [
@@ -122,6 +143,9 @@ it('publishes the enforced numeric bounds, schemas and a valid example, and catc
     const example = report.inputSchema.examples![0]!;
     if (report.inputSchema.properties.action!.enum) expect(report.inputSchema.properties.action!.enum).toContain(example.action);
   }
+  const metadata = read('mcp/run-definitions.ts');
+  for (const name of [...refusalScope(read).handlers].flatMap(importedNames))
+    if (/^(RUN_.*_(?:CHARS|BYTES)|MAX_REPORT_.*|TITLE_MAX_CHARS|SUMMARY_MAX_CHARS|HANDOFF_MAX_BYTES)$/.test(name)) expect(metadata).toContain(name);
 });
 
 it('gives learning, curation, seeding and spore tools the same measured drafting target', () => {
