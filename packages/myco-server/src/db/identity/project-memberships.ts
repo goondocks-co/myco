@@ -121,6 +121,17 @@ export function membershipChange(change: Change) {
   }
 }
 
+/** Commits one change and answers the pair as it then stands. */
+export async function changeMembership(db: RelationalStore, change: Change): Promise<MembershipState> {
+  const results = await commit(db, ...membershipChange(change));
+  const held = results.at(-1)?.results[0] as MembershipState | undefined;
+  if (!held) throw new Error('A membership change answered no state');
+  return held;
+}
+
+/** Why a commit carrying a membership change was refused by the change itself, or null when something else stopped it. */
+export const membershipRefusedAs = (error: unknown) => membershipRefusal.values.find(code => refused(error, refusalCode(code))) ?? null;
+
 /** Bulk placement for the membership migration driver. */
 function membershipUpgrade(pairs: readonly ProvenPair[], now: number) {
   return compose({ via: via.upgrade, pairs, now });

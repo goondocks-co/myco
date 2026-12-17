@@ -142,7 +142,7 @@ function renewedCredential<T extends { token: string; serverUrl?: string }>(init
 export async function openDeploymentRequests(source: CredentialSource, deps: MemberVerbDeps & {
   /** The credential read for a registry mutation that may remove its membership before the request. */
   membershipSnapshot?: { serverUrl: string; token: string };
-} = {}, server?: string): Promise<DeploymentOutcome<Pick<DeploymentHandle, 'serverUrl' | 'get' | 'post'>>> {
+} = {}, server?: string): Promise<DeploymentOutcome<Pick<DeploymentHandle, 'serverUrl' | 'get' | 'post'> & { put: (path: string, body: Record<string, unknown>) => Promise<DeploymentOutcome<Record<string, unknown>>> }>> {
   const home = source === 'registry' ? homeOf(deps) : undefined;
   const budget = budgetOf(deps);
   const env = envOf(deps);
@@ -177,6 +177,7 @@ export async function openDeploymentRequests(source: CredentialSource, deps: Mem
     serverUrl: serverUrl.replace(/\/+$/, ''),
     get: (path) => credential.run((at) => requestRoute(client(at), budget, 'GET', path)),
     post: (path, body, options) => credential.run((at) => postRoute(client(at), budget, path, body, options)),
+    put: (path, body) => credential.run((at) => requestRoute(client(at), budget, 'PUT', path, body)),
   } };
 }
 
@@ -186,7 +187,7 @@ export async function postRoute(client: ServerClient, budget: RequestBudget, pat
 }
 
 /** A Deployment-scoped JSON route, under the shared transport and refusal contract. */
-async function requestRoute(client: ServerClient, budget: RequestBudget, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, options?: PostOptions): Promise<DeploymentOutcome<Record<string, unknown>>> {
+async function requestRoute(client: ServerClient, budget: RequestBudget, method: 'GET' | 'POST' | 'PUT', path: string, body?: Record<string, unknown>, options?: PostOptions): Promise<DeploymentOutcome<Record<string, unknown>>> {
   const raw = await client.request(method, path, { ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }), budget, scope: 'deployment' });
   if (raw.kind === 'timeout') return { ok: false, error: { code: 'timeout', message: `no answer within ${budget.requestTimeoutMs} ms` } };
   if (raw.kind === 'transport') return { ok: false, error: { code: 'unreachable', message: raw.detail } };

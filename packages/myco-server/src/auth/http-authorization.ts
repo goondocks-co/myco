@@ -90,6 +90,7 @@ export const dashboardPolicies = {
   keys: httpPolicy({ kind: 'server' }, 'secret', 'admin', 'deployment'),
   people: httpPolicy({ kind: 'server' }, 'member', 'admin', 'member'),
   roles: httpPolicy({ kind: 'server' }, 'member', 'owner', 'member'),
+  placeMember: httpPolicy({ kind: 'path' }, 'member', 'place', 'member'),
   projects: httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project'),
   projectConnections: httpPolicy({ kind: 'path' }, 'secret', 'admin', 'project'),
   attention: httpPolicy({ kind: 'oneOrServer', selector: 'attention' }, 'settings', 'admin', 'deployment'),

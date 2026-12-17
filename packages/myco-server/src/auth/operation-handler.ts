@@ -865,6 +865,7 @@ const administrationPolicies = {
   everyMember: dashboardPolicies.ownership,
   revokeMember: dashboardPolicies.memberRemoval,
   linkMember: dashboardPolicies.people,
+  addProjectMember: dashboardPolicies.placeMember,
   invitations: dashboardPolicies.invitations,
   invite: dashboardPolicies.invite,
   revokeInvitation: dashboardPolicies.invitations,

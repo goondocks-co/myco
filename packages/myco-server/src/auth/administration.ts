@@ -1,15 +1,18 @@
+import { membershipRefusal, membershipVia, projectMemberRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { ownershipOperations } from '../core/ownership-operations.js';
+import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
 import { emit } from '../telemetry.js';
 import { approveDevice, denyDevice, previewDevice } from './device.js';
 import { issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
 import { isSystemMember } from './member-kind.js';
+import { ResourceWriteRefused } from './member-write-refusal.js';
 import { everyMember, listMembers, revokeMember } from './members-admin.js';
 import type { MemberRole } from './roles.js';
 
 /** A member the decision read as the target of a request, as they stood when it was decided. */
-export interface AdmittedMember { id: string; revoked: boolean; linked: boolean }
+export interface AdmittedMember { id: string; revoked: boolean; linked: boolean; membershipRevision: number }
 
 /** Who made a dashboard request and from where: what a device decision records and shows. */
 export interface Visitor { source: string; sub: string; login: string }
@@ -24,10 +27,12 @@ export interface Administrator {
   target: () => AdmittedMember;
   /** The existing member an invitation is for, or null for a new one. */
   recipient: AdmittedMember | null;
-  /** The one Project an invitation binds to, or null. */
+  /** The one Project a request names: the one an invitation binds to or a person is added to, or null. */
   projectId: string | null;
   visitor: () => Visitor;
 }
+
+const refusal = projectMemberRefusal.key;
 
 interface PageAsk { limit?: number; cursor?: string }
 
@@ -47,6 +52,28 @@ export const administrationOperations = {
     if (issued === null) return null;
     emit({ kind: 'identity_link_issued', memberId: id, issuedBy: memberId });
     return { key: issued.key, expiresAt: issued.expiresAt };
+  },
+  /** The membership the request leaves the person with, whether this request added them or found them there. */
+  async addProjectMember({ env, memberId, now, target, projectId }: Administrator) {
+    const refuse = (code: ProjectMemberRefusal) => ({ refused: code });
+    const person = target();
+    if (projectId === null) throw new Error('Expected an admission to one Project');
+    if (isSystemMember(person.id)) return refuse(refusal.member_is_runtime);
+    if (person.revoked) return refuse(refusal.member_revoked);
+    const revision = person.membershipRevision;
+    let membership;
+    try {
+      membership = await changeMembership(env.db, { via: membershipVia.key.add, actorId: memberId, memberId: person.id, projectId, revision, now });
+    } catch (error) {
+      if (error instanceof ResourceWriteRefused) return refuse(refusal.member_changed);
+      const refused = membershipRefusedAs(error);
+      if (refused === membershipRefusal.key.project_archived) return refuse(refusal.project_archived);
+      if (refused === membershipRefusal.key.stale_revision) return refuse(refusal.revision_conflict);
+      throw error;
+    }
+    const written = membership.startRevision === revision + 1 && membership.addedBy === memberId && membership.addedAt === now;
+    if (written) emit({ kind: 'project_member_added', memberId: person.id, projectId, actor: memberId });
+    return { membership };
   },
   invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
   async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role: MemberRole; ttlMs: number }) {

@@ -212,6 +212,11 @@ export async function memberRouteFixtures(sqlite: Database, issuedAt: number, pe
       malformed: (token) => new Request('https://s/members/roles', { method: 'POST', headers: memberHeaders(token), body: '{}' }),
       wellFormed: (token) => new Request('https://s/members/roles', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ member_id: 'mem_machine_3', role: 'member', expected_revision: '0' }) }),
     },
+    'PUT /members/projects/{projectId}/members/{memberId}': {
+      shape: 'persisted',
+      malformed: (token) => new Request('https://s/members/projects/proj_1/members/mem_machine_3', { method: 'PUT', headers: memberHeaders(token), body: JSON.stringify({ role: 'admin' }) }),
+      wellFormed: (token) => new Request('https://s/members/projects/proj_1/members/mem_machine_3', { method: 'PUT', headers: memberHeaders(token), body: '{}' }),
+    },
     'POST /members/ownership/transfer': {
       shape: 'persisted',
       malformed: (token) => new Request('https://s/members/ownership/transfer', { method: 'POST', headers: memberHeaders(token), body: '{}' }),

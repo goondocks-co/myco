@@ -167,7 +167,7 @@ describe('every route that mints an authority able to outlive the credential (#1
 
   it('is declared in the route table: the refresh and the member authority routes, and no other member route', () => {
     const declared = ROUTES.filter((r) => r.auth === 'member' && 'mintsAuthority' in r && r.mintsAuthority === true).map((r) => `${r.method} ${r.path}`);
-    expect(declared).toEqual(['POST /tokens/refresh', 'POST /members/link-github', 'POST /members/ownership', 'POST /members/ownership/transfer', 'POST /members/roles']);
+    expect(declared).toEqual(['POST /tokens/refresh', 'POST /members/link-github', 'POST /members/ownership', 'POST /members/ownership/transfer', 'POST /members/roles', 'PUT /members/projects/{projectId}/members/{memberId}']);
   });
 
   it('refuses every authority door before its handler for a non-rotating credential', async () => {
@@ -176,7 +176,7 @@ describe('every route that mints an authority able to outlive the credential (#1
       const doors = ROUTES.filter(route => route.auth === 'member' && 'mintsAuthority' in route && route.mintsAuthority);
       expect(doors.length).toBeGreaterThan(0);
       for (const route of doors) {
-        const response = await worker.fetch(new Request('https://s' + route.path, {
+        const response = await worker.fetch(new Request('https://s' + route.path.replace('{projectId}', 'proj_1').replace('{memberId}', 'mem_machine_2'), {
           method: route.method, headers: memberHeaders(issued.token), body: '{}',
         }), e.env);
         expect(await jsonBody(response), route.path).toMatchObject({ code: 'non_rotating' });
