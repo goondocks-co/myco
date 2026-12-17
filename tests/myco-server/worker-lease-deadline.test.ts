@@ -6,7 +6,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { renewRunLease } from '@myco-server-worker/db/runs/leases.js';
-import { runDeadline } from '@myco-server-worker/api/run-admission.js';
+import { runDeadline } from '@myco-server-worker/core/run-deadline.js';
 import { renewLease } from '@myco-server-worker/core/harness.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { changingAtStatement, observing, storingCall } from './helpers/store-faults.js';

@@ -143,7 +143,7 @@ export interface UploadExit { reservation: string; physical?: string; authorityC
  * journaled, and the settlement intent is resolved when the store answered the PUT and retained when it did not. Whatever fails
  * here leaves the reservation or the intent standing for the drain.
  */
-export async function settleUpload(db: RelationalStore, exit: UploadExit, now: number): Promise<void> {
+async function settleUpload(db: RelationalStore, exit: UploadExit, now: number): Promise<void> {
   const { reservation, physical, authorityConsumed, stored } = exit;
   await commit(db,
     ...(authorityConsumed ? [] : physical === undefined ? [removedAuthority.bind(reservation)] : uploadAuthorityBindings(reservation,now)),

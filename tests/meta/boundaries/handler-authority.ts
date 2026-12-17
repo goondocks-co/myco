@@ -85,7 +85,7 @@ export function authorityPaths(entries: string[], overrides: Record<string, stri
       for (const name of names ?? ['*']) {
         if (name !== '*' && !sensitive.includes(name)) continue;
         if (from === 'pipeline.ts' && name === 'matchRoute') continue;
-        if (['pipeline.ts', 'auth/operation-handler.ts', 'auth/mcp-authorization.ts'].includes(from) && name === 'admittedStore') continue;
+        if (from === 'auth/operation-handler.ts' && name === 'admittedStore') continue;
         if (from === 'mcp/server.ts' && (name === 'entryFor' || name === 'RUN_TOOL_REGISTRY')) continue;
         if (from === 'mcp/http.ts' && name === 'createProtocolServer') continue;
         fail();

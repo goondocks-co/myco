@@ -612,7 +612,7 @@ export function projectsAction(subject: AuthorizationSubject, declaration: Autho
   return actions.some(action => permittedAction(subject, declaration, resource, action));
 }
 
-export async function operationProjection(db: RelationalStore, principal: Principal, now: number) {
+async function operationProjection(db: RelationalStore, principal: Principal, now: number) {
   const snapshot = await readAuthorization(db, identityQuery(principal, now));
   const held = liveHeld(snapshot, now);
   const subject = subjectOf(principal, 'mcp', snapshot, held);

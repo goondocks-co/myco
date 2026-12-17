@@ -1,7 +1,6 @@
 import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 /** Shared admission for the live run principal and the retained runtime protocol. */
 import { attemptOf, runDeadline } from '../core/run-deadline.js';
-export { runDeadline } from '../core/run-deadline.js';
 import type { HeldRun, RunRow, RunCaller } from '../db/runs/lifecycle.js';
 import type { RunControlName } from '../core/run-controls.js';
 import { endedAnswer } from '../core/run-postconditions.js';
