@@ -876,10 +876,10 @@ async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPri
  * Take the oldest queued run this worker can run.
  *
  * The queue is peeked before anything is minted, so an idle poll costs no
- * credential; a mint whose claim then loses the race is retired at once, through
- * the one function allowed to revoke a harness credential. The row reaches
- * `running` and names its credential in the same statement, so a claim never
- * answers a credential the MCP surface cannot yet resolve.
+ * credential. A claim and its credential commit together or not at all, so one
+ * that loses the race stores neither. The row reaches `running` and names its
+ * credential in the same statement, so a claim never answers a credential the
+ * MCP surface cannot yet resolve.
  */
 export async function claimNextRun(
   env: ServerEnv,
@@ -1084,7 +1084,7 @@ export async function claimNextRun(
  * Create the best due pulled run for this worker, or answer null when none is admitted. Each distinct stage switch is
  * read once first, and a claim with every stage switched off probes nothing more. The first selection uses the
  * settings and limits the claim already read. The selection is reasserted inside the claim's write; a refused write
- * reselects against fresh settings, at most `PULL_RESELECTIONS` times.
+ * reselects against fresh settings and sign-in choices, at most `PULL_RESELECTIONS` times.
  * When the selected head does not fit the budget nothing is pulled: cheaper work never overtakes it.
  */
 async function pullAtClaim(
@@ -1097,6 +1097,7 @@ async function pullAtClaim(
   const stages = (await switchedOnStages(env.db, pulledStages())).filter((stage) => !excluded.includes(stage.task));
   if (stages.length === 0) return null;
   for (let attempt = 0; attempt < PULL_RESELECTIONS; attempt += 1) {
+    if (attempt > 0) select = workerSelector(env, worker.harnesses, worker.now, worker.principal);
     const policy = attempt === 0 ? read.policy : await observedSettingsGuard(env.db, [...CLAIM_SETTING_LEAVES, ...Object.values(LIMIT_LEAVES)], true);
     const settings = attempt === 0 ? read.settings : await claimSettings({ ...env, db: policy.view });
     const executions = new Map<string, SelectedExecution>();
