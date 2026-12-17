@@ -18,7 +18,7 @@ import { discardContextReceipt } from '../db/context/discard.js';
 import { contextOperation, machineOperation, type ContextMachine } from '../auth/operation-handler.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { composePromptContext, composeSessionContext, readRecallLeaves } from '../core/recall.js';
-import { parseSessionContextIdentity, type SessionContextIdentity } from '@goondocks/myco-shared/recall';
+import { parseSessionContextIdentity } from '@goondocks/myco-shared/recall';
 import { settingsWriter } from '../core/settings.js';
 import { refusal } from '../telemetry.js';
 import { sessionWriteAdmission } from '../ingest/projections.js';
@@ -112,14 +112,6 @@ export const handleDiscardContext = machineOperation(dashboardPolicies.machineMe
   return Response.json({ persisted: true });
 });
 
-/** A sub-agent's block is recorded under its name, which every reader of the Project sees: the name is masked first, as a prompt's text is. */
-async function maskedIdentity(machine: ContextMachine, identity: SessionContextIdentity): Promise<SessionContextIdentity> {
-  const { agentId, agentType } = identity;
-  if (identity.kind !== 'subagent' || (agentId === undefined && agentType === undefined)) return identity;
-  const mask = await machine.mask();
-  return { ...identity, agentId: agentId && mask(agentId), agentType: agentType && mask(agentType) };
-}
-
 export const handleSessionContext = contextOperation(async (machine, request) => {
   if (request.form !== 'object') return machine.refuse(BAD_BODY);
   const { db, projectId, now } = machine, body = request.fields;
@@ -162,11 +154,10 @@ export const handleSessionContext = contextOperation(async (machine, request) =>
     if (remote !== null) await machine.bindRemote(remote);
   }
 
-  const asked = await maskedIdentity(machine, identity);
   const [leaves, capabilityOn] = await recallPolicy(machine);
   const [served, settings] = await Promise.all([
-    composeSessionContext(db, { projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...asked, now },
-      { ...(admission === null ? { preview: true as const } : { admission }), classifyError: machine.classifyError }),
+    composeSessionContext(db, { projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...identity, now },
+      { mask: machine.mask, ...(admission === null ? { preview: true as const } : { admission }), classifyError: machine.classifyError }),
     // The machine's own settings, where the member asking claims it; a machine keeps them from its session start.
     machine.settings(),
   ]);

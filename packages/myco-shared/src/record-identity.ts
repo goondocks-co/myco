@@ -289,3 +289,8 @@ export function promptPlanKey<R>(hash: PromptIdHasher<R>, sessionId: string, tag
   return occurrence === 0 ? hash('plan-tag', sessionId, tag, 'prompt', promptId)
     : hash('plan-tag', sessionId, tag, 'prompt', promptId, String(occurrence));
 }
+
+/** One delegation in a session, named from the harness id before display masking. */
+export function canonicalSubagentId<R>(hash: PromptIdHasher<R>, sessionId: string, agentId: string): R {
+  return hash('subagent', sessionId, agentId);
+}

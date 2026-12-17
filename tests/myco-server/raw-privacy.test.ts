@@ -32,7 +32,7 @@ describe('raw capture privacy regression gate', () => {
       const sender = await (await worker.fetch(await asOwnerPost(e.db, '/api/telemetry/keys', { label: 'sender' }), e.env)).json() as { key: string };
       const block = { sessionId: 'sess_1', kind: 'subagent', agentType: `c ${SERVER_VALUE}` };
       expect(await (await worker.fetch(memberPost(token.token, block, '/context/session'), e.env)).json()).toMatchObject({ persisted: true });
-      expect(e.sqlite.query("SELECT kind FROM session_injections WHERE kind LIKE 'cortex:c%'").all()).toEqual([{ kind: `cortex:c ${MASKED_SERVER_VALUE}` }]);
+      expect(e.sqlite.query("SELECT agent_label FROM session_injections WHERE agent_label IS NOT NULL").all()).toEqual([{ agent_label: `c ${MASKED_SERVER_VALUE}` }]);
       // A name stored before it was masked is masked when read, and no page, key or cursor carries it.
       for (const [child, field] of [['context-injections', 'kind'], ['unplaced', 'id']] as const) {
         const shown: string[] = [];

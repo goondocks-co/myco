@@ -29,7 +29,7 @@ import {
   type RecallSkip,
   type SessionContextKind,
 } from '@myco-server-worker/core/recall.js';
-import { projectLine, sessionInjectionKind } from '@goondocks/myco-shared/recall';
+import { projectLine } from '@goondocks/myco-shared/recall';
 import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js';
 import { hookRecordPages } from '@myco-server-worker/db/documents/turn-hooks.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingsWriter } from '@myco-server-worker/core/settings.js';
@@ -38,12 +38,14 @@ import { type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
-import { memberHeaders, noOutboundFetch, sqliteEnv } from './helpers/fixtures.js';
+import { memberHeaders, noOutboundFetch, sqliteEnv, envelope, memberPost, publishFixtureDocuments } from './helpers/fixtures.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { indexFixture } from './helpers/vector-index.js';
 import { resolveSemanticSearch } from '@myco-server-worker/core/search.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
-import { planKeyForPath } from '@myco/member/envelope.js';
+import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
+import { turns_sessionTurnContexts as sessionTurnContexts } from '@myco-server-worker/read/catalog/turns.js';
+import { planKeyForPath, subagentIdFor } from '@myco/member/envelope.js';
 import { normalizePlanPath } from '@myco/member/plan-files.js';
 import { vectorNamespace } from '@myco-server-worker/core/embedding/vectors.js';
 import { classifyD1Error } from '@myco-server-worker/platform/cloudflare/env.js';
@@ -736,15 +738,7 @@ describe('a subagent start', () => {
     expect((await forSession(db, { kind: 'subagent', agentType: 'explorer' })).kind).toBe('cortex:explorer');
     expect((await forSession(db, { kind: 'subagent' })).kind).toBe('cortex:unknown');
     expect((await forSession(db, { kind: 'start' })).parts).toEqual([{ kind: 'project' }, { kind: 'instructions' }]);
-    expect(sessionRows(sqlite).map((r) => r.kind))
-      .toEqual(['cortex:a1', 'cortex:a2', 'cortex:explorer', 'cortex:unknown', 'cortex']);
-  });
-
-  it('names the delegation the way the record does, trimming what the harness sent', () => {
-    expect(sessionInjectionKind({ kind: 'start', agentId: 'a1', agentType: 'code-reviewer' })).toBe('cortex');
-    expect(sessionInjectionKind({ kind: 'subagent', agentId: ' a1 ', agentType: 'code-reviewer' })).toBe('cortex:a1');
-    expect(sessionInjectionKind({ kind: 'subagent', agentId: '  ', agentType: ' code-reviewer ' })).toBe('cortex:code-reviewer');
-    expect(sessionInjectionKind({ kind: 'subagent' })).toBe('cortex:unknown');
+    expect(sessionRows(sqlite)).toHaveLength(5);
   });
 
   it('holds the instructions back where the Deployment switched the subagent surface off', async () => {
@@ -1087,16 +1081,21 @@ describe('POST /context/session', () => {
     expect(await answer(e, token, { sessionId: 's1', kind: 'start' }))
       .toEqual({ persisted: true, context: '', parts: [], skipped: ['repeat'], kind: 'cortex' });
 
-    // Two delegations of one type: the id keys them apart and each is served.
-    for (const agentId of ['a1', 'a2']) {
-      const delegated = await answer(e, token, { sessionId: 's1', kind: 'subagent', agentId, agentType: 'code-reviewer' });
-      expect({ agentId, parts: delegated.parts, kind: delegated.kind })
-        .toEqual({ agentId, parts: [{ kind: 'project' }, { kind: 'instructions' }], kind: `cortex:${agentId}` });
-      expect(String(delegated.context).startsWith(projectLine('proj_1'))).toBe(true);
-      expect(String(delegated.context)).toContain(SUBAGENT_CORTEX_GUIDANCE);
+    const parents = [crypto.randomUUID(), crypto.randomUUID()];
+    const sessionId = 's1';
+    const send = async (kind: string, payload: Record<string, unknown>) => {
+      const event = envelope({ sessionId, eventId: crypto.randomUUID(), kind, payload });
+      expect(await (await worker.fetch(memberPost(token, event), e.env)).json()).toMatchObject({ persisted: true });
+    };
+    for (const [i, agentId] of [AWS_KEY_ID, AWS_KEY_ID.slice(0, -1) + 'Z'].entries()) {
+      await send('prompt', { promptId: parents[i], origin: 'user', text: 'Delegate' });
+      await send('subagent.start', { subagentId: subagentIdFor(sessionId, agentId), parentPromptId: parents[i] });
+      const delegated = await answer(e, token, { sessionId, kind: 'subagent', agentId, agentType: 'code-reviewer' });
+      expect(delegated.kind).toBe('cortex:' + '*'.repeat(agentId.length));
+      expect(delegated.context).toContain(SUBAGENT_CORTEX_GUIDANCE);
     }
-
-    expect(e.sqlite.query(`SELECT kind FROM session_injections ORDER BY kind`).all())
-      .toEqual([{ kind: 'cortex' }, { kind: 'cortex:a1' }, { kind: 'cortex:a2' }]);
+    await publishFixtureDocuments(e.serverEnv, Date.now());
+    expect(await sessionTurnContexts(e.db, { projectId: 'proj_1' }, sessionId))
+      .toEqual(Object.fromEntries(parents.map(id => [id, { subagents: 1 }])));
   });
 });

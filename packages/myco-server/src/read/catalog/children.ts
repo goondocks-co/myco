@@ -43,7 +43,7 @@ async function children_listContextInjections({ db, mask }: MaskedSource, scope:
   const results = await contextInjectionChildRows(db, { project: scope.projectId, session: sessionId, after, limit: paging.limit + 1 });
   const paged = children_import_page(results, paging.limit, (r) => ({ createdAt: r.order_at, id: keys.keyOf(r.kind) }));
   const readable = await readableKinds(paged.rows.map((r) => r.kind), mask);
-  return { rows: paged.rows.map((r) => ({ kind: readable(r.kind), createdAt: r.created_at, delivery: r.delivery ?? null, orderedAt: r.order_at })), cursor: paged.cursor };
+  return { rows: paged.rows.map((r) => ({ kind: readable(r.kind, r.agent_label), createdAt: r.created_at, delivery: r.delivery ?? null, orderedAt: r.order_at })), cursor: paged.cursor };
 }
 
 async function children_listAttachments(db: children_import_RelationalStore, scope: children_import_ReadScope, sessionId: string, opts: children_ChildOptions = {}): Promise<children_import_Page<Omit<children_AttachmentRow, 'orderedAt'> & { orderedAt: number }>> {

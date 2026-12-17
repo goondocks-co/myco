@@ -56,7 +56,7 @@ function requestFor(sessionId: string, ask: Exclude<ContextAsk, { kind: 'prompt'
   return {
     sessionId, kind: ask.kind,
     ...(ask.kind === 'subagent'
-      ? { agentId: ask.agentId, agentType: ask.agentType }
+      ? { subagentId: ask.subagentId, agentId: ask.agentId, agentType: ask.agentType }
       : { ...remoteOf(ask), ...(ask.kind === 'compact' ? { compaction: ask.compaction } : {}) }),
   };
 }

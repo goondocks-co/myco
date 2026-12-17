@@ -111,7 +111,7 @@ export interface SessionState {
   attachmentKeys: string[];
   /**
    * The recall kinds this session has already been served — `cortex` for its
-   * start, `cortex:<agentType>` for a subagent's. A hook that finds its kind
+   * start, `cortex@<subagentId>` for a subagent's. A hook that finds its kind
    * here asks the Deployment for nothing, so a symbiont running session-start
    * on every invocation spends the budget once.
    */
@@ -362,6 +362,9 @@ export function writeSessionStateUnlocked(store: SessionStore, sessionId: string
   if (state.promptRecall || state.contextAsks) {
     const mask = memberMask(mycoHome);
     const prepare = <T extends ContextAskRequest>(ask: T): T => {
+      if (ask.kind === 'subagent' && ask.subagentId !== undefined) {
+        return { ...ask, agentType: ask.agentType && mask(ask.agentType) };
+      }
       const safe = maskedValue(ask, mask);
       if (safe.kind === 'prompt') safe.text = safe.text.slice(0, PROMPT_ASK_MAX_CHARS);
       return safe;

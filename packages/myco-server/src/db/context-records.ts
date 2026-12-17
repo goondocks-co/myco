@@ -20,9 +20,9 @@ const promptAnswer = write<[string, string, string, string | null, string | null
   name: 'context.promptAnswer', sql: `INSERT INTO prompt_context_answers (project_id,session_id,id,prompt_id,scope_reason,ask_protocol,asked_at,receipt_id,outcome,context_chars,parts,skipped,failures,selection,created_at)
     SELECT ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER), ?, ?, CAST(? AS INTEGER), ?, ?, ?, ?, CAST(? AS INTEGER) WHERE ${CONTEXT_ADMISSION_SQL} RETURNING id`,
 });
-const sessionRecord = write<[string, string, string, number, ...ContextAdmission['params']], { kind: string }>({
-  name: 'context.sessionRecord', sql: `INSERT OR IGNORE INTO session_injections (project_id,session_id,kind,created_at)
-    SELECT ?, ?, ?, CAST(? AS INTEGER) WHERE ${CONTEXT_ADMISSION_SQL} RETURNING kind`,
+const sessionRecord = write<[string, string, string, number, string | null, ...ContextAdmission['params']], { kind: string }>({
+  name: 'context.sessionRecord', sql: `INSERT OR IGNORE INTO session_injections (project_id,session_id,kind,created_at,agent_label)
+    SELECT ?, ?, ?, CAST(? AS INTEGER), ? WHERE ${CONTEXT_ADMISSION_SQL} RETURNING kind`,
 });
 
 /** A receipt this session holds for the named prompt under other text: why a receipt for the prompt was not written. */
@@ -58,10 +58,10 @@ export function promptAnswerWrite(
 
 /** A session record is unique within its Project and session, independent of prompt capture. */
 export function sessionRecordWrite(
-  record: { project: string; session: string; kind: string; now: number },
+  record: { project: string; session: string; kind: string; now: number; label?: string },
   admission: ContextAdmission,
 ): Bound<{ kind: string }, 'write'> {
   integerFields([record.now]);
-  return sessionRecord.bind(record.project, record.session, record.kind, record.now, ...admission.params);
+  return sessionRecord.bind(record.project, record.session, record.kind, record.now, record.label ?? null, ...admission.params);
 }
 

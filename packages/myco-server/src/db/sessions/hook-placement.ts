@@ -5,7 +5,7 @@ import { readSlotted, slottedRead, type SlottedRead } from '../slotted-read.js';
 
 /** A hook record a turn does not hold: the record, the prompt it named, and what the read labels it. */
 export interface UnplacedHookRow {
-  project_id: string; session_id: string; record_key: string; record_kind: string; record_id: string; prompt_hint: string | null; label: string; created_at: number;
+  agent_label: string | null; project_id: string; session_id: string; record_key: string; record_kind: string; record_id: string; prompt_hint: string | null; label: string; created_at: number;
 }
 
 /**
@@ -30,7 +30,7 @@ interface SubagentContextRow { project_id: string; session_id: string; kind: str
 const cortexKinds = read<[project: string, session: string], SubagentContextRow>({ name: 'hookPlacement.cortexKinds', sql:
   `SELECT r.project_id, r.session_id, r.kind, r.created_at FROM (SELECT r.* FROM projects pr CROSS JOIN session_injections r
       WHERE r.project_id = pr.project_id AND r.project_id = ?1 AND r.session_id = ?2) r
-    WHERE r.kind >= 'cortex:' AND r.kind < 'cortex;'` });
+    WHERE r.kind GLOB 'cortex:*' OR r.kind GLOB 'cortex@*'` });
 
 /** The sub-agent context records a session holds, before their canonical sub-agent ids are derived. */
 export async function subagentContextKinds(db: RelationalStore, project: string, session: string): Promise<SubagentContextRow[]> {
@@ -40,7 +40,7 @@ export async function subagentContextKinds(db: RelationalStore, project: string,
 
 const turnContexts = slottedRead<{ prompt_id: string | null; n: number }>('hookPlacement.turnContexts',
   `SELECT r.placement_hint AS prompt_id, COUNT(*) AS n FROM (${contextHintsSql({ identities: '{identities}', project: '{project}', session: '{session}' })}) r
-    WHERE r.project_id = {project} AND r.session_id = {session} AND r.kind LIKE 'cortex:%'
+    WHERE r.project_id = {project} AND r.session_id = {session} AND r.kind <> 'plan-nudge'
       AND ${placedPromptSql({ project: 'r.project_id', session: 'r.session_id', prompt: 'r.placement_hint' })}
     GROUP BY r.placement_hint`);
 
@@ -72,6 +72,7 @@ function unplacedSourceSql(source: HookSource, relation: string): string {
   const table = `${relation} r${source.index === undefined ? '' : ` INDEXED BY ${source.index}`}`;
   const placed = (prompt: string) => placedPromptSql({ project: 'r.project_id', session: 'r.session_id', prompt });
   return `SELECT project_id, session_id, '${source.kind}:' || ${source.id} AS record_key,
+    ${source.table === 'session_injections' ? 'agent_label' : 'NULL'} AS agent_label,
     '${source.kind}' AS record_kind, ${source.id} AS record_id, ${source.hint} AS prompt_hint,
     ${source.label} AS label, created_at FROM ${table}
     WHERE ${source.where}${source.unplacedPrompt === undefined ? '' : `\n    AND NOT ${placed(source.unplacedPrompt)}`}

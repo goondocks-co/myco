@@ -40,7 +40,7 @@ async function hook_placement_listUnplacedHookRecords({ db, mask }: MaskedSource
   const readable = await readableKinds(results.filter(isContext).map(row => row.record_id), mask);
   const rows: hook_placement_UnplacedHookRecord[] = results.map(row => ({
     key: isContext(row) ? SESSION_CONTEXT_KEY + keys.keyOf(row.record_id) : row.record_key, kind: row.record_kind,
-    id: isContext(row) ? readable(row.record_id) : row.record_id, promptHint: row.prompt_hint, label: row.label, createdAt: row.created_at,
+    id: isContext(row) ? readable(row.record_id, row.agent_label) : row.record_id, promptHint: row.prompt_hint, label: row.label, createdAt: row.created_at,
     placement: row.prompt_hint === null ? 'unnamed' as const : 'unavailable' as const }));
   return hook_placement_import_page(rows, limit, row => ({ createdAt: row.createdAt, id: row.key }));
 }
