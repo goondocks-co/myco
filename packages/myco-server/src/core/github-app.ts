@@ -68,7 +68,7 @@ export const githubAppConfigured = (env: Pick<ServerEnv, 'secrets'>): boolean =>
   Boolean(env.secrets.GITHUB_APP_PRIVATE_KEY) && Boolean(env.secrets.GITHUB_CLIENT_ID);
 
 /** Explicit admin refresh, with no persisted identity or token. */
-export async function githubAppStatus(env: ServerEnv, now: number): Promise<GitHubAppStatus> {
+export async function githubAppStatus(env: Pick<ServerEnv, 'secrets' | 'outbound'>, now: number): Promise<GitHubAppStatus> {
   const privateKey = env.secrets.GITHUB_APP_PRIVATE_KEY;
   if (!privateKey) return { state: 'key_absent' };
   const clientId = env.secrets.GITHUB_CLIENT_ID;

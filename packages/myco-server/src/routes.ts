@@ -17,7 +17,7 @@ import {
 import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
-import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
+import { httpPolicy } from './auth/http-authorization.js';
 import { publicOperation, telemetryIngest, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type RunControlOperation, type RunnerOperation, type SessionOperation, type SignInOperation, type TelemetryOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
@@ -338,14 +338,14 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleFinishedRuns.declaration, method: 'GET', path: '/api/runs/finished', auth: 'session', authority: 'member', handler: handleFinishedRuns },
   { authorization: handlePresence.declaration, method: 'GET', path: '/api/presence', auth: 'session', authority: 'member', handler: handlePresence },
   { authorization: handleAttention.declaration, method: 'GET', path: '/api/attention', auth: 'session', authority: 'admin', handler: handleAttention },
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/github-app/connect', auth: 'session', authority: 'admin', handler: handleConnectByRemote },
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/github-app/remote-projects', auth: 'session', authority: 'admin', handler: handleRemoteProjects },
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/github-app/installations/{installationId}/repositories', pattern: /^\/api\/github-app\/installations\/(?<installationId>[A-Za-z0-9._-]{1,64})\/repositories$/, auth: 'session', authority: 'admin', handler: handleGitHubAppRepositories },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/github-app/accounts', auth: 'session', authority: 'admin', handler: handleApproveGitHubAccount },
-  { authorization: dashboardPolicies.settings, method: 'DELETE', path: '/api/github-app/accounts/{accountId}', pattern: /^\/api\/github-app\/accounts\/(?<accountId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleWithdrawGitHubAccount },
+  { authorization: handleGitHubApp.declaration, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
+  { authorization: handleGitHubAppInstallations.declaration, method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
+  { authorization: handleProjectRepositories.declaration, method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },
+  { authorization: handleConnectByRemote.declaration, method: 'POST', path: '/api/github-app/connect', auth: 'session', authority: 'admin', handler: handleConnectByRemote },
+  { authorization: handleRemoteProjects.declaration, method: 'GET', path: '/api/github-app/remote-projects', auth: 'session', authority: 'admin', handler: handleRemoteProjects },
+  { authorization: handleGitHubAppRepositories.declaration, method: 'GET', path: '/api/github-app/installations/{installationId}/repositories', pattern: /^\/api\/github-app\/installations\/(?<installationId>[A-Za-z0-9._-]{1,64})\/repositories$/, auth: 'session', authority: 'admin', handler: handleGitHubAppRepositories },
+  { authorization: handleApproveGitHubAccount.declaration, method: 'POST', path: '/api/github-app/accounts', auth: 'session', authority: 'admin', handler: handleApproveGitHubAccount },
+  { authorization: handleWithdrawGitHubAccount.declaration, method: 'DELETE', path: '/api/github-app/accounts/{accountId}', pattern: /^\/api\/github-app\/accounts\/(?<accountId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleWithdrawGitHubAccount },
   { authorization: handleSettings.declaration, method: 'GET', path: '/api/settings', auth: 'session', authority: 'member', handler: handleSettings },
   { authorization: handleSetSetting.declaration, method: 'PUT', path: '/api/settings/{leaf}', pattern: /^\/api\/settings\/(?<leaf>[A-Za-z0-9._-]{1,96})$/, auth: 'session', authority: 'admin', handler: handleSetSetting },
   { authorization: handleRepairTaskDocument.declaration, method: 'POST', path: '/api/settings/agent.tasks/repair', auth: 'session', authority: 'admin', handler: handleRepairTaskDocument },

@@ -3,6 +3,7 @@ import { projectCommands, type CommandInput, type CommandResult, type ProjectAct
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
+import { repositoryAdministration } from '../core/repository-administration.js';
 import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
@@ -739,6 +740,9 @@ export const administerServer = administers<typeof dashboardPolicies.settings, t
 /** The same for its backups, its restores and its recovery producer. A restore keeps its own checks of whoever asked for it. */
 const backupOperations = { ...backupAdministration, ...recoveryAdministration };
 export const administerBackups = administers<typeof dashboardPolicies.backups, typeof backupOperations>(dashboardPolicies.backups, backupOperations);
+
+/** The same for its GitHub App and the repositories that connects. */
+export const administerRepositories = administers<typeof dashboardPolicies.settings, typeof repositoryAdministration>(dashboardPolicies.settings, repositoryAdministration);
 
 type TelemetryKeys = typeof telemetryKeyOperations;
 type TelemetryKeyName = keyof TelemetryKeys;

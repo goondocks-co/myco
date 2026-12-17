@@ -25,29 +25,19 @@ const RAW_READ_CAPABILITIES = new Set([
   'core/registered-content.ts', 'core/content-budget.ts', 'core/relational-snapshot.ts', 'content/document-reader.ts',
 ]);
 
-const UNMOVED = [
-  "GET /api/github-app [handler]", "GET /api/github-app/installations [handler]", "GET /api/repositories [handler]", "POST /api/github-app/connect [handler]",
-  "GET /api/github-app/remote-projects [handler]", "GET /api/github-app/installations/{installationId}/repositories [handler]", "POST /api/github-app/accounts [handler]",
-  "DELETE /api/github-app/accounts/{accountId} [handler]"
-];
+const DATA = new Set(['authorization', 'pattern', 'raw', 'textFields']);
 
-function dispatchArms(entry: { authorization: AuthorizationDeclaration }) {
-  return Object.entries(entry).filter(([, value]) => {
-    if (typeof value === 'function') return true;
-    if (!value || typeof value !== 'object' || !('invoke' in value)) return false;
-    if (!isOperationHandler(value, entry.authorization)) throw new Error('Mismatched registration');
-    return true;
-  });
-}
+const armsOf = (entry: object) => Object.entries(entry).filter(([key, value]) => !DATA.has(key) && (typeof value === 'function' || typeof value === 'object'));
 
-function broadArms(entry: { authorization: AuthorizationDeclaration }) {
-  const arms = dispatchArms(entry);
+/** What a registration can dispatch to. Each must be an operation its own declaration issued, and it must have one. */
+function dispatchArms(entry: { authorization: AuthorizationDeclaration }): string[] {
+  const arms = armsOf(entry);
   if (!arms.length) throw new Error('Missing dispatch arm');
-  return arms.filter(([, value]) => typeof value === 'function').map(([key]) => key).sort();
+  for (const [key, value] of arms) if (!isOperationHandler(value, entry.authorization)) throw new Error(`Raw registration: ${key}`);
+  return arms.map(([key]) => key);
 }
 
-const unmoved = (entry: { authorization: AuthorizationDeclaration }) => broadArms(entry).length > 0;
-const dispatchProperties = new Set(ROUTES.flatMap(route => dispatchArms(route).map(([name]) => name)));
+const dispatchProperties = new Set(ROUTES.flatMap(route => armsOf(route).map(([name]) => name)));
 
 function sources(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -198,33 +188,26 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
 }
 
 describe('authorization registry and bypass boundary', () => {
-  it('pins exactly the registrations with any broad dispatch arm', () => {
-    const actual: string[] = [];
-    function collect(key: string, entry: { authorization: AuthorizationDeclaration }) {
-      const broad = broadArms(entry);
-      if (broad.length) actual.push(`${key} [${broad.join(' ')}]`);
-    }
-    for (const route of ROUTES) collect(`${route.method} ${route.path}`, route);
+  it('dispatches every route and served tool only to operations its own declaration issued', () => {
+    for (const { method, path, ...route } of ROUTES) expect(() => dispatchArms(route), `${method} ${path}`).not.toThrow();
     for (const registry of [TOOL_REGISTRY, RUN_TOOL_REGISTRY]) {
       for (const [tool, entry] of Object.entries(registry)) {
         for (const [op, operation] of Object.entries(entry.ops)) {
-          if (!('notServed' in operation)) collect(`${tool} ${op}`, operation);
+          if ('notServed' in operation) expect(() => dispatchArms(operation)).toThrow('Missing dispatch arm');
+          else expect(() => dispatchArms(operation), `${tool} ${op}`).not.toThrow();
         }
       }
     }
-    expect(new Set(UNMOVED).size).toBe(UNMOVED.length);
-    expect(actual.sort()).toEqual([...UNMOVED].sort());
   });
 
-  it('removes a typed registration from the inventory only once every arm is narrow', () => {
-    const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
-    const handler = operationHandler(policy, 'member', [], () => async () => new Response(), (_, port) => port.result());
-    const route = { method: 'GET', path: '/api/projects/{projectId}', auth: 'session', authority: 'member',
-      authorization: handler.declaration, handler } satisfies Route;
-    expect(unmoved(route)).toBe(false);
-    const mixed = { ...route, extra: async () => new Response() };
-    expect(unmoved(mixed)).toBe(true);
-    expect(broadArms(mixed)).toEqual(['extra']);
+  it('rejects a new raw registration with no list to add it to', () => {
+    const one = (path: string): Record<string, unknown> & Pick<Route, 'authorization'> => ROUTES.find(route => route.path === path)!;
+    const served = one('/api/github-app');
+    const raw = async () => new Response();
+    for (const entry of [{ handler: raw }, { extra: raw }, { extra: { invoke: raw } }, { handler: { ...served.handler as object } }, { handler: one('/api/backups').handler }])
+      expect(() => dispatchArms({ ...served, ...entry })).toThrow('Raw registration');
+    expect(() => dispatchArms({ authorization: served.authorization })).toThrow('Missing dispatch arm');
+    expect(dispatchArms(served)).toEqual(['handler']);
   });
 
   it('follows registry factories and deferred work to independent authority', () => {

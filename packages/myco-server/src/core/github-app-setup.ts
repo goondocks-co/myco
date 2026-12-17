@@ -10,7 +10,7 @@ const READ_PROBES = 3;
  * Every live fact the setup checklist is derived from, asked of GitHub on an admin's check: the App's identity from its
  * key, its installations, and whether a connected Project's repository can be read now. Nothing is stored.
  */
-export async function githubAppSetup(env: ServerEnv, now: number): Promise<GitHubAppSetup> {
+export async function githubAppSetup(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbound' | 'platform' | 'origin'>, now: number): Promise<GitHubAppSetup> {
   const clientId = env.secrets.GITHUB_CLIENT_ID && env.secrets.GITHUB_CLIENT_SECRET ? env.secrets.GITHUB_CLIENT_ID : null;
   const key = await githubAppStatus(env, now);
   const keyWorks = key.state === 'ready' || key.state === 'permissions_missing';

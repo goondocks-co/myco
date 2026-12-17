@@ -57,6 +57,7 @@ const operations: Operation[] = [
   { name: 'backup pin', method: 'POST', path: '/api/backups/bk_1/pin', body: { pinned: true }, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed')` },
   { name: 'restore stop', method: 'POST', path: '/api/backups/restores/rs_1/stop', body: {}, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed');
     INSERT INTO restore_jobs(id,backup_id,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at) VALUES ('rs_1','bk_1','${'a'.repeat(64)}','mem_machine_1',0,'{}',1,'{}',1,1)` },
+  { name: 'account withdrawal', method: 'DELETE', path: '/api/github-app/accounts/9001', seed: `INSERT INTO github_app_accounts (account_id,login,account_type,approved_by,approved_at) VALUES (9001,'operator-org','Organization','seed',1)` },
   { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
   { name: 'runtime dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: 'embedding-reconcile', projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
   { name: 'dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: TASK, projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
@@ -64,7 +65,7 @@ const operations: Operation[] = [
 
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
-  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'restore_jobs', 'recovery_forget_commands',
+  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'restore_jobs', 'github_app_accounts', 'recovery_forget_commands',
     'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events', 'storage_cleanup_state', "schema_meta WHERE key LIKE 'maintenance.%'"]
     .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY 1, 2`).all()])) };
 }
