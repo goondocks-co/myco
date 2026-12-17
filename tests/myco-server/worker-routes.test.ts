@@ -80,11 +80,12 @@ describe('the worker control plane', () => {
       .toEqual({ persisted: true, ended: false, reason: expect.any(String) });
   });
 
-  it('reports its cadence and refuses a claimed attempt under a different Project', async () => {
+  it('reports its cadence, records an idle claim as contact, and gives a claim the queue\'s Project whatever Project the request names', async () => {
     const r = await rig();
     const runnerToken = (await runnerCredential(r.e.db, 'worker', Date.now())).token;
     const idle = await r.json(post(runnerToken, '/worker/claim', { harnesses: [] }));
-    expect(idle.body.pollAfterMs).toEqual(expect.any(Number));
+    expect(idle.body).toEqual({ persisted: true, claimed: false, reason: 'no_work', pollAfterMs: expect.any(Number) });
+    expect(r.e.sqlite.query('SELECT last_reason FROM runner_contacts').all()).toEqual([{ last_reason: 'no_work' }]);
 
     // A claimed answer carries how often to renew; an idle one carries how long
     // to wait. Both are the Deployment's to change.
@@ -94,19 +95,11 @@ describe('the worker control plane', () => {
        VALUES ('proj_1', 'run_c', 'myco-agent', 'title-summary', 'queued', ?, 'worker', ?, ?, 'do it')`,
       [NOW, JSON.stringify({ params: { session_id: 'fixture-session', mode: 'claim' }, serverUrl: 'https://s', actor: 'deployment', timeoutSeconds: 300 }), JSON.stringify({ timeoutSeconds: 300 })],
     );
-    const claimed = await r.json(post(runnerToken, '/worker/claim', { harnesses: [offeredHarness('claude-code')] }));
-    expect(claimed.body.claimed).toBe(true);
+    const claimed = await r.json(post(runnerToken, '/worker/claim', { harnesses: [offeredHarness('claude-code')], projectId: 'proj_2', runId: 'run_x' }, { [PROJECT_HEADER]: 'proj_2' }));
+    expect(claimed.body).toMatchObject({ claimed: true, run: { projectId: 'proj_1', id: 'run_c' } });
     expect(claimed.body.heartbeatMs).toEqual(expect.any(Number));
     const run = claimed.body.run as { id: string; attemptId: string };
     expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'proj_2', runId: run.id, attemptId: run.attemptId })))
       .toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
-  });
-
-  it('ignores a Project header a worker sends: the Project is the run\'s, never the caller\'s', async () => {
-    const r = await rig();
-    const runnerToken = (await runnerCredential(r.e.db, 'worker', Date.now())).token;
-    const answered = await r.json(post(runnerToken, '/worker/claim', { harnesses: [] }, { [PROJECT_HEADER]: 'proj_elsewhere' }));
-    expect(answered.status).toBe(200);
-    expect(answered.body.persisted).toBe(true);
   });
 });

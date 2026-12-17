@@ -1,8 +1,8 @@
 import type { Bound } from '../db/index.js';
-import { workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
+import { claimComplete, workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
 import { knowledgeInputForExecution } from './knowledge-execution.js';
 import { reserveForStage } from './budget-policy.js';
-import { mintWrite, NO_RUNTIME_CLAIMS, revokeCredentialOfMember } from '../auth/tokens.js';
+import { mintWrite, NO_RUNTIME_CLAIMS } from '../auth/tokens.js';
 import { ensureMemberWrite } from '../auth/enrollment.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { ensureAgentWrite, claimedInputWrite, commitWorkerClaim } from '../db/runs/claim.js';
@@ -58,9 +58,10 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
     ...(claim.storedKey === undefined ? [] : [reserveRunnerSecretProbe(claim.storedKey, claim.now, { id: dispatchedBy, project: candidate.projectId, run: candidate.id })]),
     contact,
     runnerAssignmentWrite.bind(claim.now, claim.worker.runnerId, candidate.projectId, candidate.id, dispatchedBy),
+    claimComplete.bind(candidate.projectId, candidate.id, dispatchedBy, claim.worker.runnerId),
   ], [...workerClaimAssertions(form, claim, admission),
     ...(claim.storedKey === undefined ? [] : [admitRunnerSecret(claim.storedKey, claim.now)]),
     ...(form.kind === 'pulled' ? form.pull.assertions : [])]);
-  if(row===undefined) { await revokeCredentialOfMember(db,HARNESS_MEMBER_ID,dispatchedBy,claim.now);return null; }
+  if (row === undefined) return null;
   return {row,issued:mint.issued,input:selectedInput};
 }

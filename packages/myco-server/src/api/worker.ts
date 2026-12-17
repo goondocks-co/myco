@@ -1,4 +1,5 @@
 import { namedWorkerRun } from '../auth/operation-input.js';
+import { runnerOperation, workClaim } from '../auth/operation-handler.js';
 import { finishedRun } from '@goondocks/myco-shared/vocabulary';
 import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
@@ -22,17 +23,13 @@ import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/
  */
 import type { ServerEnv } from '../core/adapters.js';
 import type { DeploymentContext } from '../context.js';
-import { claimNextRun, endLeasedRun, renewLease } from '../core/harness.js';
+import { endLeasedRun, renewLease } from '../core/harness.js';
 import { agentVersionOf, type OfferedHarness } from '../core/worker-selection.js';
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
-import { ok } from './scope.js';
+import { objectBody, ok } from './scope.js';
 import { prepareWorkerRepository } from '../core/worker-repository.js';
-import { runnerContactWrite, type ContactOutcome } from '../core/worker-contacts.js';
-import { commit } from '../db/index.js';
-import type { WorkerPrincipal } from '../core/worker-lease.js';
 import { RepositoryInputError } from '@goondocks/myco-shared/repository';
 import { parseModelCatalog, parseProfileRefusal, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
-import { recordModelCatalog } from '../core/model-catalogs.js';
 import { parseStepPage, WorkerStepsError } from '@goondocks/myco-shared/worker-steps';
 import { MYCO_TOOL_OPS } from '../mcp/run-surface.js';
 import { storeStepPage } from '../db/runs/steps.js';
@@ -74,11 +71,6 @@ function offeredProfile(value: unknown): ProfileCapability | undefined {
   return { model, efforts };
 }
 
-/** Record a claim's contact under the runner that made it. */
-async function recordContact(env: ServerEnv, worker: WorkerPrincipal, report: { offers?: OfferedHarness[]; capabilities?: string[]; reason?: ContactOutcome; now: number }): Promise<void> {
-  await commit(env.db, runnerContactWrite(env.db, { runnerId: worker.runnerId, ...report }));
-}
-
 /**
  * Take the next run this worker can run, or answer that there is none.
  *
@@ -86,17 +78,10 @@ async function recordContact(env: ServerEnv, worker: WorkerPrincipal, report: { 
  * harness credential the run's child reads. Both are the Deployment's authority
  * and are issued only to the authenticated runner holding the attempt.
  */
-export async function handleWorkerClaim(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const harnesses = offered(asked.harnesses);
-  const capabilities = Array.isArray(asked.capabilities) ? asked.capabilities.filter((value): value is string => typeof value === 'string') : [];
-  // Profile resolution consumes the offers admitted by this claim.
-  await recordContact(env, ctx.worker, { offers: harnesses, capabilities, now: ctx.now });
-  const outcome = await claimNextRun(env, { principal: ctx.worker, harnesses, capabilities, now: ctx.now });
-  // An authenticated claim is contact whatever it answers: a worker told
-  // `no_work` is attached and idle, which nothing else in the schema records.
-  if (!outcome.claimed) await recordContact(env, ctx.worker, { reason: outcome.reason, now: ctx.now });
+export const handleWorkerClaim = workClaim(objectBody((asked) => ({
+  harnesses: offered(asked.harnesses),
+  capabilities: Array.isArray(asked.capabilities) ? asked.capabilities.filter((value): value is string => typeof value === 'string') : [],
+})), (outcome) => {
   // The Deployment decides the cadence and says it on every answer: a worker
   // carries none of its own, so a lease changed here changes what every
   // attached worker does without shipping one.
@@ -105,7 +90,7 @@ export async function handleWorkerClaim(env: ServerEnv, ctx: DeploymentContext):
   // counts it down on its own clock from when it sent the claim, so the two
   // machines' clocks never have to agree.
   return ok({ persisted: true, claimed: true, heartbeatMs: WORKER_HEARTBEAT_MS, leaseMs: WORKER_LEASE_MS, run: outcome.run });
-}
+});
 
 /** Extend the lease on a run this worker holds. `held: false` tells a worker another holds its run now, so it stops driving it. */
 export async function handleWorkerLease(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
@@ -173,18 +158,10 @@ export async function handleWorkerRepository(env: ServerEnv, ctx: DeploymentCont
  * harness whose models Settings configures — is answered `recorded: false` with why, in the route's own shape: the
  * worker drops it and lists again later.
  */
-export async function handleWorkerModels(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
-  const asked = body(ctx);
-  if (asked === null) return unreadable();
-  const catalog = parseModelCatalog(asked.catalog);
-  if (catalog === null) return ok({ persisted: true, recorded: false, reason: 'the list names no agent whose models Settings sets, or no source, sign-in, listing time or models' });
-  const result = await recordModelCatalog(env.db, {
-    owner: { kind: 'runner', runnerId: ctx.worker.runnerId },
-    catalog, now: ctx.now,
-  });
-  return ok(result.recorded ? { persisted: true, recorded: true, models: catalog.models.length }
-    : { persisted: true, ...result, reason: 'List the models again; this list is no longer current.' });
-}
+export const handleWorkerModels = runnerOperation('recordModels', objectBody((asked) => parseModelCatalog(asked.catalog)
+  ?? ok({ persisted: true, recorded: false, reason: 'the list names no agent whose models Settings sets, or no source, sign-in, listing time or models' })),
+(result, { models }) => ok(result.recorded ? { persisted: true, recorded: true, models: models.length }
+  : { persisted: true, ...result, reason: 'List the models again; this list is no longer current.' }));
 
 /**
  * Store one page of the step log a worker observed for an attempt it drove (`core/run-steps.ts`). The attempt, not a

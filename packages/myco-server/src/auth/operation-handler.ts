@@ -14,7 +14,8 @@ import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
-import { credentialListScope, dashboardPolicies, entryPolicies } from './http-authorization.js';
+import { credentialListScope, dashboardPolicies, entryPolicies, runnerPolicies } from './http-authorization.js';
+import { runnerAdministrationOperations, type RunnerAdministrator } from './runner-administration.js';
 import { accountOperations, type SignedInAccount } from './account.js';
 import { enrollmentOperations, type EnrollingMachine } from './device.js';
 import { readCookie } from './owner/cookie.js';
@@ -30,6 +31,7 @@ import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/s
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
+import { claimWork, runnerOperations, type RunnerCaller, type WorkOffer } from '../core/runner-operations.js';
 import { telemetryKeyOperations, type TelemetryKeyActor } from '../core/telemetry-key-operations.js';
 import type { ParsedTraces } from '../core/otlp.js';
 import { storeTelemetrySpans, type StoredTelemetry } from '../db/telemetry/ingest.js';
@@ -50,7 +52,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -228,14 +230,40 @@ interface EnrollmentInput extends Omit<EnrollingMachine, 'db' | 'now'> { body: D
 export type EnrollmentOperation = AdmittedOperation<MemberDeclaration, EnrollmentInput, Response>;
 type EnrollmentName = keyof typeof enrollmentOperations;
 const enrollments: { readonly [N in EnrollmentName]: (machine: EnrollingMachine, input: AskOf<typeof enrollmentOperations, N>) => Promise<ResultOf<typeof enrollmentOperations, N>> } = enrollmentOperations;
+const enrollmentPolicies = {
+  startDevice: entryPolicies.enrollment, pollDevice: entryPolicies.enrollment, join: entryPolicies.enrollment,
+  startRunner: entryPolicies.registration, pollRunner: entryPolicies.registration,
+} as const satisfies Record<EnrollmentName, MemberDeclaration>;
 
-/** One step of a machine becoming a member's, before it holds a credential. What it presents is decoded once, and the operation spends it at the time its body had arrived by. */
+/** One step of a machine becoming a member's or a runner, before it holds a credential. What it presents is decoded once, and the operation spends it at the time its body had arrived by. */
 export function enrollmentOperation<const N extends EnrollmentName>(name: N, decode: (body: DecodedBody) => AskOf<typeof enrollmentOperations, N> | Response,
   present: (result: ResultOf<typeof enrollmentOperations, N>) => Response): EnrollmentOperation {
-  return new AdmittedOperation(issuer, entryPolicies.enrollment, async (decision, { body, ...machine }, clock) => {
+  return new AdmittedOperation(issuer, enrollmentPolicies[name], async (decision, { body, ...machine }, clock) => {
     const input = decode(body);
     return input instanceof Response ? input : present(await enrollments[name]({ ...machine, now: clock(), db: admittedStore(decision, clock) }, input));
   }, name);
+}
+
+interface RunnerInput { env: Omit<ServerEnv, 'db'>; body: DecodedBody; now: number }
+export type RunnerOperation = AdmittedOperation<MemberDeclaration, RunnerInput, Response>;
+type RunnerOperationName = keyof typeof runnerOperations;
+const ofRunner: { readonly [N in RunnerOperationName]: (caller: RunnerCaller, input: AskOf<typeof runnerOperations, N>) => Promise<ResultOf<typeof runnerOperations, N>> } = runnerOperations;
+
+/** What a runner does for itself. Who it is comes from the decision, and its handler is given what it sent and no credential. */
+export function runnerOperation<const N extends RunnerOperationName>(name: N, decode: (body: DecodedBody) => AskOf<typeof runnerOperations, N> | Response,
+  present: (result: ResultOf<typeof runnerOperations, N>, input: AskOf<typeof runnerOperations, N>) => Response): RunnerOperation {
+  return new AdmittedOperation(issuer, runnerPolicies[name], async (decision, { body, now }, clock) => {
+    const input = decode(body);
+    return input instanceof Response ? input : present(await ofRunner[name]({ ...runnerCaller(decision), db: admittedStore(decision, clock), now }, input), input);
+  }, name);
+}
+
+/** A runner's claim on the Deployment's queue, the one operation of its own that may open a stored key for the run it takes. */
+export function workClaim(decode: (body: DecodedBody) => WorkOffer | Response, present: (outcome: Awaited<ReturnType<typeof claimWork>>) => Response): RunnerOperation {
+  return new AdmittedOperation(issuer, runnerPolicies.claim, async (decision, { env, body, now }, clock) => {
+    const offer = decode(body);
+    return offer instanceof Response ? offer : present(await claimWork({ ...env, db: admittedStore(decision, clock) }, { ...runnerCaller(decision), now }, offer));
+  }, 'claim');
 }
 
 /** One signal as its receiver decoded it. */
@@ -652,6 +680,34 @@ export function telemetryKeyOperation<const N extends TelemetryKeyName>(name: N,
     return input instanceof Response ? input
       : present(await telemetryKeys[name]({ db, memberId, now: clock(), endpoint: origin, keyId: () => admittedTelemetryKey(decision) }, input));
   }, answerSchema);
+}
+
+type RunnerAdministration = typeof runnerAdministrationOperations;
+type RunnerAdministrationName = keyof RunnerAdministration;
+const runnerAdministrationPolicies = {
+  approve: dashboardPolicies.runnerFleet,
+  signInEverywhere: dashboardPolicies.runnerFleet,
+  payers: dashboardPolicies.runnerFleet,
+  workCheck: dashboardPolicies.runnerFleet,
+  recredential: dashboardPolicies.runners,
+  pause: dashboardPolicies.runners,
+  resume: dashboardPolicies.runners,
+  remove: dashboardPolicies.runners,
+  rename: dashboardPolicies.runners,
+  requestUpdate: dashboardPolicies.runners,
+  signIn: dashboardPolicies.runners,
+} as const satisfies Record<RunnerAdministrationName, MemberDeclaration>;
+
+const runnerAdministrations: { readonly [N in RunnerAdministrationName]: (actor: RunnerAdministrator, input: AskOf<RunnerAdministration, N>) => Promise<ResultOf<RunnerAdministration, N>> } = runnerAdministrationOperations;
+
+/** The same for the Deployment's runners, at the time the request's body had arrived by. The runner a path names is the decision's, so it is never decoded. */
+export function runnerAdministration<const N extends RunnerAdministrationName>(name: N, decode: (body: DecodedBody) => AskOf<RunnerAdministration, N> | Response,
+  present: (result: ResultOf<RunnerAdministration, N>) => Response, refuse?: (error: unknown) => Response) {
+  return new RegisteredOperation<(typeof runnerAdministrationPolicies)[N], Response>(issuer, runnerAdministrationPolicies[name], 'member', async (db, decision, memberId, { env, form, body }, clock) => {
+    const input = decode(form === 'object' ? { form, fields: body } : { form });
+    if (input instanceof Response) return input;
+    return answered(() => runnerAdministrations[name]({ env: { ...env, db }, memberId, now: clock(), runnerId: () => namedRunner(decision) }, input), present, refuse);
+  });
 }
 
 type DeploymentSummaries = typeof deploymentSummaries;

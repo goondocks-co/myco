@@ -3,11 +3,10 @@ import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goo
 import { tryNameMemberFromLogin } from './members-admin.js';
 import { AUTH_SETUP_CODES, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { hasLinkedAdmin } from './identity-link.js';
-import type { RelationalStore, ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
+import type { RelationalStore } from '../core/adapters.js';
 import { toBase64Url } from '../base64.js';
 import { sha256Hex } from '../hash.js';
-import { badRequest, readJsonObject, withRunnerSignInRefusal } from '../api/scope.js';
+import { badRequest } from '../api/scope.js';
 import type { Bound } from '../db/index.js';
 import { enrollmentMintWrite, ENROLLMENT_IDENTITY_PATTERN } from './enrollment.js';
 import { commitNamed, refused } from '../db/index.js';
@@ -20,7 +19,7 @@ import { joinMember, type JoinRequest } from './join.js';
 import { memberWriteOutcome } from './member-write-refusal.js';
 import type { Administrator } from './administration.js';
 import { deploymentIdentity } from './authorization.js';
-import { registerRunner, runnerOfRegistration, RUNNER_NAME_PATTERN, RUNNER_TOKEN_PATTERN } from './runners.js';
+import { runnerOfRegistration } from './runners.js';
 
 export const DEVICE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_POLL_SECONDS = 5;
@@ -75,29 +74,23 @@ export function metadata(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_METADATA_LENGTH && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
 }
 
-/**
- * Starts a runner registration: a device request of the runner subject, carrying the runner's name and the digest of
- * the bearer its client generated. The approval binds that digest; the bearer itself never reaches this store.
- */
-export async function handleRunnerDeviceStart(env: ServerEnv, request: Request, now: number, source: string): Promise<Response> {
-  const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => !['name', 'machineId', 'machineName', 'os', 'candidate', 'replace', 'runnerId', 'credentialChoices'].includes(k))
-    || (body.replace !== undefined && typeof body.replace !== 'boolean')
-    || (body.runnerId !== undefined && (body.replace !== true || typeof body.runnerId !== 'string' || !ENROLLMENT_IDENTITY_PATTERN.test(body.runnerId)))
-    || typeof body.name !== 'string' || !RUNNER_NAME_PATTERN.test(body.name)
-    || typeof body.machineId !== 'string' || !ENROLLMENT_IDENTITY_PATTERN.test(body.machineId) || !metadata(body.machineName) || !metadata(body.os)
-    || typeof body.candidate !== 'string' || !RUNNER_TOKEN_PATTERN.test(body.candidate)) {
-    return badRequest('name, machineId, machineName, os and candidate are required');
-  }
-  let credentialChoices: RunnerCredentialChoices;
-  try { credentialChoices = parseRunnerCredentialChoices(JSON.stringify(body.credentialChoices === undefined ? {} : body.credentialChoices)); }
-  catch { return badRequest('choose this machine or a stored key for each named agent'); }
-  const targets = body.replace === true ? await runnersNamed(env.db, body.name, body.runnerId) : [];
-  if (body.replace === true && targets.length !== 1) return deviceError(targets.length === 0 ? 'runner_not_found' : 'runner_name_ambiguous', 409);
-  const candidateHash = await sha256Hex(body.candidate);
-  if (await candidateDigestKnown(env.db, candidateHash)) return badRequest('stage a fresh candidate');
-  return deviceAnswer(await startDeviceRequest({ db: env.db, now, source, origin: new URL(request.url).origin },
-    { machineId: body.machineId, machineName: body.machineName, os: body.os, runner: { name: body.name, candidateHash, credentialChoices, replacingId: targets[0] ?? null } }));
+/** What a runner asks to be registered as. Only the digest of the bearer its client generated is stored. */
+export interface RunnerRegistration extends DeviceMachine {
+  name: string;
+  candidate: string;
+  credentialChoices: RunnerCredentialChoices;
+  /** The runner it replaces, by name and where given by id, or undefined for a new one. */
+  replacing?: { runnerId: string | undefined };
+}
+
+/** A runner registration is a device request of the runner subject. The approval binds the candidate's digest. */
+async function startRunner(machine: EnrollingMachine, { name, candidate, credentialChoices, replacing, ...device }: RunnerRegistration) {
+  const { db } = machine;
+  const targets = replacing ? await runnersNamed(db, name, replacing.runnerId) : [];
+  if (replacing && targets.length !== 1) return { refused: targets.length === 0 ? 'runner_not_found' : 'runner_name_ambiguous', status: 409 } satisfies DeviceRefused;
+  const candidateHash = await sha256Hex(candidate);
+  if (await candidateDigestKnown(db, candidateHash)) return { candidateKnown: true as const };
+  return startDeviceRequest(machine, { ...device, runner: { name, candidateHash, credentialChoices, replacingId: targets[0] ?? null } });
 }
 
 interface DeviceMachine { machineId: string; machineName: string; os: string }
@@ -136,31 +129,30 @@ async function pollDevice({ db, now }: EnrollingMachine, { deviceCode }: { devic
   return answer.joined ? answer : { refused: answer.code === 'identity_claimed' ? 'identity_claimed' : 'invalid_grant' } satisfies DeviceRefused;
 }
 
-/** What a machine does to become a member's: ask, wait for a person's answer, or spend the invitation it was handed. */
-export const enrollmentOperations = {
-  startDevice: (machine: EnrollingMachine, device: DeviceMachine) => startDeviceRequest(machine, { ...device, runner: null }),
-  pollDevice,
-  join: (machine: EnrollingMachine, invitation: JoinRequest) => joinMember(machine, invitation),
-};
-
 /**
  * A runner registration's poll. The approval already committed the runner and bound its candidate, so an approved
  * request answers the runner it created, as often as it is asked, and mints nothing. A member request is never
  * answered here.
  */
-export async function handleRunnerDevicePoll(env: ServerEnv, request: Request, now: number): Promise<Response> {
-  const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string') return deviceError('invalid_request');
-  if (!MYCO_TOKENS.registration.pattern.test(body.device_code)) return deviceError('invalid_grant');
-  const hash = await sha256Hex(MYCO_TOKENS.registration.digestInput(body.device_code));
-  const row = await runnerPollRow(env.db, hash);
-  if (row === null) return deviceError('invalid_grant');
-  const paced = await pacePoll(env.db, row, hash, now);
-  if (paced !== null) return deviceAnswer(paced);
-  const runner = await runnerOfRegistration(env.db, row.id);
-  if (runner === null) return deviceError('invalid_grant');
-  return Response.json({ registered: true, runnerId: runner.id, name: runner.name, deploymentId: await deploymentIdentity(env.db) });
+async function pollRunner({ db, now }: EnrollingMachine, { deviceCode }: { deviceCode: string }) {
+  if (!MYCO_TOKENS.registration.pattern.test(deviceCode)) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  const hash = await sha256Hex(MYCO_TOKENS.registration.digestInput(deviceCode));
+  const row = await runnerPollRow(db, hash);
+  if (row === null) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  const paced = await pacePoll(db, row, hash, now);
+  if (paced !== null) return paced;
+  const runner = await runnerOfRegistration(db, row.id);
+  if (runner === null) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  return { registered: true, runnerId: runner.id, name: runner.name, deploymentId: await deploymentIdentity(db) };
 }
+
+/** What a machine does before it holds a credential: ask, wait for a person's answer, or spend the invitation it was handed. */
+export const enrollmentOperations = {
+  startDevice: (machine: EnrollingMachine, device: DeviceMachine) => startDeviceRequest(machine, { ...device, runner: null }),
+  pollDevice,
+  join: (machine: EnrollingMachine, invitation: JoinRequest) => joinMember(machine, invitation),
+  startRunner, pollRunner,
+};
 
 /** The poll's answer while the request is not yet redeemable, or null once it is approved. */
 async function pacePoll(db: RelationalStore, row: DeviceRow, hash: string, now: number): Promise<DeviceRefused | null> {
@@ -179,19 +171,15 @@ export function deviceUserCode(body: Record<string, unknown> | null): string | R
   const code = body.user_code.trim().toUpperCase().replace('-', '');
   return code.length !== USER_CODE_LENGTH || [...code].some(c => !USER_ALPHABET.includes(c)) ? deviceError('invalid_user_code', 404) : code;
 }
-const requestOf = async (db: RelationalStore, code: string): Promise<DeviceRow | null> => requestByUserHash(db, await sha256Hex(code));
-
-export async function requestByUserCode(env: ServerEnv, request: Request): Promise<DeviceRow | Response> {
-  const code = deviceUserCode(await readJsonObject(request));
-  return code instanceof Response ? code : await requestOf(env.db, code) ?? deviceError('invalid_user_code', 404);
-}
+/** The request a typed code names. Only the code's digest is looked up. */
+export const deviceRequest = async (db: RelationalStore, code: string): Promise<DeviceRow | null> => requestByUserHash(db, await sha256Hex(code));
 
 type DeviceAsk = { userCode: string };
 const UNKNOWN_CODE: DeviceRefused = { refused: 'invalid_user_code', status: 404 };
 
 /** The dashboard sees requesting metadata and the request's subject — a membership or a runner and its name — never a device secret or digest. */
 export async function previewDevice({ env, memberId, role, now, visitor }: Administrator, { userCode }: DeviceAsk) {
-  const row = await requestOf(env.db, userCode);
+  const row = await deviceRequest(env.db, userCode);
   if (row === null) return UNKNOWN_CODE;
   if (row.expires_at <= now) return { refused: 'expired_token' } satisfies DeviceRefused;
   if (row.decision !== null) return { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
@@ -219,7 +207,7 @@ async function decideDevice({ env, memberId, now }: Administrator, row: DeviceRo
 /** Approval records the approving member and enrolls only that same member, at the role the decision read. */
 export async function approveDevice(actor: Administrator, { userCode }: DeviceAsk) {
   const { env, memberId, role, now, visitor } = actor;
-  const row = await requestOf(env.db, userCode);
+  const row = await deviceRequest(env.db, userCode);
   if (row === null) return UNKNOWN_CODE;
   const { sub, login } = visitor();
   await tryNameMemberFromLogin(env.db, memberId, sub, login, env.platform.classifyError);
@@ -229,20 +217,7 @@ export async function approveDevice(actor: Administrator, { userCode }: DeviceAs
 
 /** A decision is single-use and attributed; an expired request receives no decision. */
 export async function denyDevice(actor: Administrator, { userCode }: DeviceAsk) {
-  const row = await requestOf(actor.env.db, userCode);
+  const row = await deviceRequest(actor.env.db, userCode);
   if (row === null) return UNKNOWN_CODE;
   return await decideDevice(actor, row, 'denied') ? { denied: true } : { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
 }
-
-/**
- * An owner or administrator registers the runner a pending runner request names: the runner and its first credential,
- * bound to the candidate digest the request carries, commit with the decision while the approver's standing holds.
- * A member request is never approved here.
- */
-export const handleRunnerDeviceApprove = withRunnerSignInRefusal(async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
-  const row = await requestByUserCode(env, ctx.request);
-  if (row instanceof Response) return row;
-  const registered = await registerRunner(env.db, ctx.member.id, row.id, await sha256Hex(row.source_ip), ctx.now, row.replacing_runner_id ?? undefined, env.wrappingKey);
-  if (registered === null) return deviceError('approval_refused', 409);
-  return Response.json({ approved: true, runnerId: registered.runnerId });
-});

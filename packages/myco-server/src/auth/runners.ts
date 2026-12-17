@@ -4,10 +4,9 @@ import type { SecretWrappingKey } from '../core/adapters.js';
 import { runnerContactInvalidations } from '../db/runners/contacts.js';
 import { runnerCatalogInvalidation } from '../db/runners/catalogs.js';
 import { runnerUpdateInvalidations } from '../db/runners/updates.js';
-import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, runnerWriteAuthority, runnerWriteRefused, type RunnerExpiry } from '../db/runners/credentials.js';
+import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, type RunnerExpiry } from '../db/runners/credentials.js';
 import { commitRegistration, commitRunnerControl, commitRunnerRename, commitSignInChanges, readRunnerRecord, registeredRunner, requestedCredentialChoices, runnerAcceptsNewWork, runnerEpoch, signInChange, storedChoices, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
 import type { Bound } from '../db/index.js';
-import { refused } from '../db/index.js';
 /**
  * Runners: the Deployment's own execution identities, and the one module that issues, rotates, revokes and
  * controls them.
@@ -30,7 +29,6 @@ import { refused } from '../db/index.js';
  */
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
-import { boundWriteGuardStore } from '../db/kernel/guarded-store.js';
 import { storedRunnerCredentialChoices, parseRunnerCredentialChoices, type StoredRunnerCredentialChoices, type RunnerCredentialChoices, type RunnerCredentialChoice } from '@goondocks/myco-shared/runner-fleet';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import { sha256Hex } from '../hash.js';
@@ -90,23 +88,6 @@ export async function authenticateRunner(db: RelationalStore, digest: string, no
   };
 }
 
-export class RunnerWriteRefused extends Error {
-  constructor() { super('runner credential holds no authority'); }
-}
-
-export function runnerWriteRefusal(error: unknown): never {
-  if (refused(error, runnerWriteRefused)) throw new RunnerWriteRefused();
-  throw error;
-}
-
-/**
- * The request's mutations commit only while its runner credential still carries authority, under the same expiry its
- * route admitted it with — `lapsed` on the rotation route alone — in the same atomic batch.
- */
-export function runnerWriteStore(db: RelationalStore, credentialId: string, expiry: RunnerExpiry = 'live'): RelationalStore {
-  return boundWriteGuardStore(db, () => runnerWriteAuthority(credentialId, expiry), runnerWriteRefusal);
-}
-
 /**
  * A successor's first authenticated use, once: the runner's live lease attribution moves to it, its first use is
  * stamped and its predecessor is revoked, only while that successor is still live and unused. The runner, its leases' attempts and their history stay as they are.
@@ -125,7 +106,7 @@ type RunnerRotation =
  * the successor it already bound, so a lost reply is recovered by asking again. A fresh candidate replaces any
  * successor the predecessor banked and never used, while the predecessor still carries authority at the write.
  */
-export async function rotateRunnerCredential(db: RelationalStore, auth: RunnerAuth, candidate: unknown, now: number): Promise<RunnerRotation> {
+export async function rotateRunnerCredential(db: RelationalStore, auth: Pick<RunnerAuth, 'runnerId' | 'credentialId' | 'expiresAt'>, candidate: unknown, now: number): Promise<RunnerRotation> {
   if (typeof candidate !== 'string' || !RUNNER_TOKEN_PATTERN.test(candidate)) return { rotated: false, code: 'parse', reason: 'candidate must be a runner bearer' };
   const digest = await sha256Hex(candidate);
   const bound = await boundRunnerCandidate(db, digest);

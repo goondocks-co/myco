@@ -1,5 +1,5 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
-import { grantWriteStore, telemetryWriteStore } from './write-authority-store.js';
+import { grantWriteStore, runnerWriteStore, telemetryWriteStore } from './write-authority-store.js';
 import { attemptOf, runDeadline } from '../core/run-deadline.js';
 import { runWriteStore } from '../core/run-write-store.js';
 import { runAccount, type RunAccount } from '../core/run-account.js';
@@ -297,7 +297,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
   declaration: AuthorizationDeclaration; bind?: WriteBinding; account?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
-  settle?: UploadSettlement; again?: () => Promise<Decision>; telemetryKey?: string;
+  settle?: UploadSettlement; again?: () => Promise<Decision>; telemetryKey?: string; runnerExpiresAt?: number;
 }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
@@ -499,6 +499,21 @@ export function admittedTelemetryKey(decision: Authorized): string {
   return key;
 }
 
+/** The runner a request speaks for: the credential that proved it, and the Deployment it is registered with. */
+export function runnerCaller(decision: Authorized) {
+  const { kind, runnerId, tokenId: credentialId, deploymentId } = decision.subject;
+  const expiresAt = admissions.get(decision)?.runnerExpiresAt;
+  if (kind !== 'runner' || !runnerId || !credentialId || expiresAt === undefined) throw new Error('Expected a runner admission');
+  return { runnerId, credentialId, expiresAt, deploymentId };
+}
+
+/** The one runner an administrator's path names, as the decision found it. */
+export function namedRunner(decision: Authorized): string {
+  const { resource } = decision;
+  if (admissions.get(decision)?.declaration.resolver !== 'runner' || decision.subject.kind !== 'member' || !resource.id) throw new Error('Expected an admission to one runner');
+  return resource.id;
+}
+
 /** Only the serving store that answered this operation can carry its writes, and only while whom it admitted still holds. */
 export function admittedStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
@@ -533,6 +548,8 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   } else if (principal.kind === 'grant' && db) {
     bind = clock => grantWriteStore(db, { ...principal, clock });
+  } else if (principal.kind === 'runner' && db) {
+    bind = clock => runnerWriteStore(db, { ...principal, clock });
   } else if (principal.kind === 'telemetry' && db) {
     bind = clock => telemetryWriteStore(db, { keyId: principal.keyId, clock });
   } else if (principal.kind === 'run' && db) {
@@ -544,10 +561,10 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     account = tool && holding?.();
   }
   // Nobody's standing admits these, so none can end under them: each write they make names the account or the one-use key that proves it.
-  if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || decision.scope.kind === 'self')) bind = () => db;
+  if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || principal.kind === 'runner-registration' || decision.scope.kind === 'self')) bind = () => db;
   const { targetMember: target } = snapshot;
   const telemetryKey = principal.kind === 'telemetry' ? principal.keyId : declaration.source.kind === 'path' && declaration.source.parameter === 'keyId' ? selectors.params.keyId : undefined;
-  admissions.set(decision, { declaration, bind, account, placement, telemetryKey, settle: db && uploadSettlement(db),
+  admissions.set(decision, { declaration, bind, account, placement, telemetryKey, runnerExpiresAt: snapshot.worker?.expiresAt, settle: db && uploadSettlement(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;

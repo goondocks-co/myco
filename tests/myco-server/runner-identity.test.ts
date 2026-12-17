@@ -38,7 +38,8 @@ import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
-import { renameRunner, controlRunner, registerRunner, runnerWriteStore, RunnerWriteRefused, RUNNER_LINEAGE_IDLE_MS } from '@myco-server-worker/auth/runners.js';
+import { renameRunner, controlRunner, registerRunner, RUNNER_LINEAGE_IDLE_MS } from '@myco-server-worker/auth/runners.js';
+import { runnerWriteStore, RunnerWriteRefused } from '@myco-server-worker/auth/write-authority-store.js';
 import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -467,7 +468,7 @@ describe('capacity, pause and removal', () => {
       await r.queueTitling();
       const credentialId = r.row('SELECT id FROM runner_credentials')!.id as string;
       r.e.sqlite.run(`UPDATE runner_credentials SET revoked_at = ?, revoked_by = 'test' WHERE id = ?`, [r.now(), credentialId]);
-      const guarded = { ...r.e.serverEnv, db: runnerWriteStore(r.e.db, credentialId) };
+      const guarded = { ...r.e.serverEnv, db: runnerWriteStore(r.e.db, { credentialId, expiry: 'live', clock: r.now }) };
       await expect(claimNextRun(guarded, { principal: { kind: 'runner', runnerId, credentialId, machineId: null }, harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: r.now() }))
         .rejects.toBeInstanceOf(RunnerWriteRefused);
       expect(r.row(`SELECT status, dispatched_by FROM agent_runs WHERE task = 'title-summary'`)).toEqual({ status: 'queued', dispatched_by: null });
@@ -674,28 +675,33 @@ describe('the guards that decide a runner\'s authority', () => {
   });
 
   for (const surface of ['http', 'core'] as const) it(`lands nothing of a ${surface} claim when runner authority changes after admission and before commit`, async () => {
-    for (const late of ['removed', 'revoked', 'expired', 'epoch', 'paused', 'busy'] as const) {
+    for (const late of ['removed', 'revoked', 'expired', 'epoch', 'paused', 'busy', 'taken', 'clock'] as const) {
+      if (late === 'clock' && surface === 'core') continue;
       const r = rig();
       try {
         const { token, runnerId } = await r.register();
         await r.queueTitling();
         if (late === 'busy') await r.queueTitling();
+        const other = late === 'taken' ? (await r.register('vm')).runnerId : runnerId;
         const inputs = r.e.sqlite.query('SELECT id, instruction, run_context FROM agent_runs ORDER BY id').all();
         const contacts = r.e.sqlite.query('SELECT * FROM runner_contacts ORDER BY runner_id').all();
         let busyRun: string | null = null;
+        const at = late === 'clock' ? /SELECT credential_choices FROM runners/ : /SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/;
         r.arm((sql) => {
-          if (!/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) return;
+          if (!at.test(sql)) return;
           r.arm(undefined);
           if (late === 'removed') r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]);
           if (late === 'revoked') r.e.sqlite.run(`UPDATE runner_credentials SET revoked_at = ?, revoked_by = 'test' WHERE runner_id = ?`, [r.now(), runnerId]);
           if (late === 'expired') r.e.sqlite.run(`UPDATE runner_credentials SET expires_at = 1 WHERE runner_id = ?`, [runnerId]);
           if (late === 'epoch') r.e.sqlite.run(`UPDATE runners SET credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [runnerId]);
           if (late === 'paused') r.e.sqlite.run(`UPDATE runners SET state = 'paused', revision = revision + 1 WHERE id = ?`, [runnerId]);
-          if (late === 'busy') {
+          // The term runs out on this server's clock alone: the store's own still stands before it.
+          if (late === 'clock') r.at(Number(r.row('SELECT expires_at FROM runner_credentials')!.expires_at) + 1);
+          if (late === 'busy' || late === 'taken') {
             busyRun = String(r.row(`SELECT id FROM agent_runs WHERE status = 'queued' ORDER BY queued_at DESC LIMIT 1`)!.id);
-            const credential = String(r.row('SELECT id FROM runner_credentials')!.id);
+            const credential = String(r.row('SELECT id FROM runner_credentials WHERE runner_id = ?', other)!.id);
             r.e.sqlite.run(`UPDATE agent_runs SET status = 'running', leased_runner_id = ?, leased_runner_credential_id = ?, lease_expires_at = ?, started_at = ? WHERE id = ?`,
-              [runnerId, credential, r.now() + WORKER_LEASE_MS, r.now(), busyRun]);
+              [other, credential, r.now() + WORKER_LEASE_MS, r.now(), busyRun]);
           }
         });
         const answered = surface === 'http'
@@ -1576,6 +1582,12 @@ describe('runner agent sign-in choice', () => {
       const answer = await r.json(r.asRunner(token, '/worker/claim', { harnesses: signedOut, capabilities: WORKER_CAPABILITIES }));
       expect(answer.claimed).toBe(true);
       expect(answer.run.credentialEnv).toEqual(credentialEnvFor('claude-code', key));
+      // Back to the runner's own sign-in while a claim still holds the key it opened: the claim is lost, and the key stays here.
+      await expireLeases(r.e.serverEnv, r.now() + WORKER_LEASE_MS + 1);
+      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET credential_choices = '{}' WHERE id = ?`, [runnerId]); });
+      const switched = await r.json(r.asRunner(token, '/worker/claim', { harnesses: signedOut, capabilities: WORKER_CAPABILITIES }));
+      r.arm(undefined);
+      expect({ claimed: switched.claimed, keyed: JSON.stringify(switched).includes(key), running: r.row("SELECT COUNT(*) AS n FROM agent_runs WHERE status = 'running'") }).toEqual({ claimed: false, keyed: false, running: { n: 0 } });
       const report = { offers: signedOut, capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { 'claude-code': 'stored' as const } };
       const fleet = await fleetExecution(r.e.serverEnv, 'title-summary', [report], await claimSettings(r.e.serverEnv));
       expect(fleet.holder).toBe('worker');

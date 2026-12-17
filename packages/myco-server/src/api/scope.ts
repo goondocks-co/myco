@@ -1,5 +1,3 @@
-import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
-import { RunnerSignInUnavailable } from '../auth/runners.js';
 import { sessions_sessionInScope as coreSessionInScope } from '../read/catalog/sessions.js';
 
 /** True when the session exists inside the already-resolved scope. Sessions are addressed with their project (`sessions` is keyed `(project_id, session_id)`, so a session id alone is not unique), which is what makes this a containment check rather than a lookup that could pick the wrong project's row. */
@@ -46,11 +44,6 @@ export async function readJsonObject(request: Request): Promise<Record<string, u
   try { return parseJsonObject(await request.text()); } catch { return null; }
 }
 
-/** Every runner sign-in surface reports an unavailable chosen key as the same actionable refusal. */
-export const withRunnerSignInRefusal = <A extends unknown[]>(handler: (...args: A) => Promise<Response>) => async (...args: A): Promise<Response> => {
-  try { return await handler(...args); }
-  catch (error) {
-    if (error instanceof RunnerSignInUnavailable) return Response.json({ error: agentSignInRefusal.key.credential_unavailable }, { status: 409 });
-    throw error;
-  }
-};
+/** Decodes a runner's body that is a JSON object, and answers any other in the shape its routes share. */
+export const objectBody = <Ask>(decode: (fields: Record<string, unknown>) => Ask) => (body: DecodedBody): Ask | Response =>
+  body.form === 'object' ? decode(body.fields) : ok({ persisted: false, code: 'parse', reason: 'body must be a JSON object' });

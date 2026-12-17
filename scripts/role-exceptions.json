@@ -20,11 +20,6 @@
     "reason": "Link redemption uses the dashboard member and refusal union declared with identity linking."
   },
   {
-    "file": "packages/myco-server/src/db/runs/claim.ts",
-    "rule": "families -> transport (value)",
-    "reason": "Claim maps the guarded write refusal to the runner credential error at the transaction boundary."
-  },
-  {
     "file": "packages/myco-server/src/content/transcript-diagnostic.ts",
     "rule": "contracts and pure policy -> use cases (type)",
     "reason": "Transcript diagnostics report the publication refusal union from admission."
