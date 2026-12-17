@@ -72,7 +72,7 @@ import {
   handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation,
   handleRevokeCredential, handleRevokeInvitation, handleRevokeMember,
 } from './api/access.js';
-import { handleAddProjectMember, handleCredentialAddProjectMember } from './api/memberships.js';
+import { handleAddProjectMember, handleCredentialAddProjectMember, handleDismissPlacement, handleMemberships, handlePlacement, handleProjectMembers, handleUnresolvedPlacements } from './api/memberships.js';
 import { handleGrants, handleMintGrant, handleRevokeGrant, handleRotateGrant } from './api/grants.js';
 import { CHILD_SEGMENTS, handleSessionDeletion, handleEndSession, handleProjectActivity, handleProjectSessions, handleSession, handleSessionChildren, handleSessionCommits, handleSessionArtifacts, handleSessionFamily, handleSessionTurn, handleSessionTurnToolCalls, handleSessionFiles, handleSessionTurns, handleSetPlanStatus, handleTitleSession, handleTombstoneSession, handleTranscript } from './api/sessions.js';
 import { handleProjectRun, handleProjectRunCalls, handleProjectRunSteps, handleProjectRuns } from './api/agent-runs.js';
@@ -237,6 +237,11 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleCredentialMemberRole.declaration, method: 'POST', path: '/members/roles', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleCredentialMemberRole },
   { authorization: handleCredentialAddProjectMember.declaration, method: 'PUT', path: '/members/projects/{projectId}/members/{memberId}', pattern: new RegExp(`^/members/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members/(?<memberId>${MEMBER_ID_SEGMENT})$`), auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleCredentialAddProjectMember },
   { authorization: handleAddProjectMember.declaration, method: 'PUT', path: '/api/projects/{projectId}/members/{memberId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members/(?<memberId>${MEMBER_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleAddProjectMember },
+  { authorization: handleProjectMembers.declaration, method: 'GET', path: '/api/projects/{projectId}/members', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members$`), auth: 'session', authority: 'admin', handler: handleProjectMembers },
+  { authorization: handleMemberships.declaration, method: 'GET', path: '/api/memberships', auth: 'session', authority: 'admin', handler: handleMemberships },
+  { authorization: handlePlacement.declaration, method: 'GET', path: '/api/placement', auth: 'session', authority: 'admin', handler: handlePlacement },
+  { authorization: handleUnresolvedPlacements.declaration, method: 'GET', path: '/api/placement/unresolved', auth: 'session', authority: 'admin', handler: handleUnresolvedPlacements },
+  { authorization: handleDismissPlacement.declaration, method: 'POST', path: '/api/placement/dismiss', auth: 'session', authority: 'admin', handler: handleDismissPlacement },
   { authorization: handleOwnershipTransfer.declaration, method: 'POST', path: '/api/ownership/transfer', auth: 'session', authority: 'admin', handler: handleOwnershipTransfer },
   { authorization: handleMemberRole.declaration, method: 'POST', path: '/api/members/{memberId}/role', pattern: new RegExp(`^/api/members/(?<memberId>${MEMBER_ID_SEGMENT})/role$`), auth: 'session', authority: 'admin', handler: handleMemberRole },
   { authorization: handleRawClaimPreview.declaration, method: 'GET', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaimPreview },

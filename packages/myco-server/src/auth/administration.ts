@@ -1,6 +1,8 @@
 import { membershipRefusal, membershipVia, projectMemberRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { ownershipOperations } from '../core/ownership-operations.js';
+import { membershipPage } from '../db/identity/membership-pages.js';
+import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
 import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
 import { emit } from '../telemetry.js';
 import { approveDevice, denyDevice, previewDevice } from './device.js';
@@ -39,8 +41,8 @@ interface PageAsk { limit?: number; cursor?: string }
 /** What people do to membership: invite, link, remove, sign a machine in, and hand over the Deployment. */
 export const administrationOperations = {
   ...ownershipOperations,
-  members: ({ env, now }: Administrator, ask: PageAsk) => listMembers(env.db, now, ask),
-  everyMember: ({ env, now }: Administrator) => everyMember(env.db, now),
+  members: ({ env, now, role }: Administrator, ask: PageAsk) => listMembers(env.db, now, { ...ask, role }),
+  everyMember: ({ env, now, role }: Administrator) => everyMember(env.db, now, role),
   revokeMember: async ({ env, memberId, now, target }: Administrator) => ({ ...await revokeMember(env.db, target().id, memberId, now), actor: memberId }),
   /** Creating a key withdraws the member's earlier unspent ones. It binds only while its issuer is still a live, linked admin. */
   async linkMember({ env, memberId, now, target }: Administrator) {
@@ -75,6 +77,14 @@ export const administrationOperations = {
     if (written) emit({ kind: 'project_member_added', memberId: person.id, projectId, actor: memberId });
     return { membership };
   },
+  memberships: ({ env }: Administrator, { memberId, ...ask }: { memberId?: string } & Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),
+  projectMembers({ env, projectId }: Administrator, ask: Parameters<typeof membershipPage>[2]) {
+    if (projectId === null) throw new Error('Expected an admission to one Project');
+    return membershipPage(env.db, { projectId }, ask);
+  },
+  placement: ({ env }: Administrator) => placementSummary(env.db),
+  unresolvedPlacements: ({ env }: Administrator, { source, ...ask }: { source: PlacementSource } & Parameters<typeof unresolvedPage>[2]) => unresolvedPage(env.db, source, ask),
+  dismissPlacement: ({ env, memberId, now }: Administrator, { generation }: { generation: number }) => dismissPlacement(env.db, generation, memberId, now),
   invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
   async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role: MemberRole; ttlMs: number }) {
     const invited = recipient?.id ?? null;

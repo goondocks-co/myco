@@ -145,7 +145,7 @@ describe('members and invitations', () => {
     for (const member of members) {
       expect(Object.keys(member).sort()).toEqual([
         'awaitingAdmission', 'createdAt', 'effectiveRole', 'id', 'label', 'linked', 'liveCredentials', 'liveMachines',
-        'revokedAt', 'revokedBy', 'role', 'roleRevision', 'runtimeFreshness', 'system',
+        'projects', 'revokedAt', 'revokedBy', 'role', 'roleRevision', 'runtimeFreshness', 'system',
       ]);
       for (const [field, value] of Object.entries(member)) {
         if (field !== 'createdAt' && field !== 'revokedAt') expect(String(value)).not.toContain(LINKED_SUB);

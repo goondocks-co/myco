@@ -22,12 +22,14 @@ export interface MemberPageRow {
   revoked_by: string | null;
   live_lineages: number;
   live_machines: number;
+  projects: number;
 }
 
 const LIVE_HEADS = `FROM credential_lineages l INDEXED BY idx_credential_lineages_member_live WHERE l.member_id=m.id AND l.live_tokens>0 AND l.live_until>?1`;
 const memberColumns = `m.id,m.label,m.role,m.role_revision,${deploymentOwnerSql('m.id')} AS owner,m.github_id IS NOT NULL AS linked,m.created_at,m.revoked_at,m.revoked_by,
   CASE WHEN m.revoked_at IS NULL THEN (SELECT COUNT(*) ${LIVE_HEADS}) ELSE 0 END AS live_lineages,
-  CASE WHEN m.revoked_at IS NULL THEN (SELECT COUNT(DISTINCT l.machine_id) ${LIVE_HEADS}) ELSE 0 END AS live_machines`;
+  CASE WHEN m.revoked_at IS NULL THEN (SELECT COUNT(DISTINCT l.machine_id) ${LIVE_HEADS}) ELSE 0 END AS live_machines,
+  (SELECT COUNT(*) FROM project_memberships c WHERE c.member_id=m.id) AS projects`;
 const membersFirst = read<[now: number, limit: number], MemberPageRow>({
   name: 'memberPage.first', sql: `SELECT ${memberColumns} FROM members m INDEXED BY idx_members_created ORDER BY m.created_at ASC,m.id ASC LIMIT ?2`,
 });

@@ -22,7 +22,8 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - session reads were refused for inconsistent saved sources within the outcome window.
  * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer;
  * - a decision model provider is held, whether or not Myco asks it again by itself, and for a removed key only within
- *   the outcome window.
+ *   the outcome window;
+ * - the server placed people in projects, whatever it found, and no administrator has said that is reviewed.
  *
  * A failure Myco tries again by itself says so in `retrying`, decided from recorded state by the admission the work
  * itself passes (`failuresRetrying`), or a repository failure that is not a settings one.
@@ -41,6 +42,7 @@ import type { ServerEnv } from './adapters.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
+import { placementSummary } from '../db/identity/placement-review.js';
 import { statusMetadata, type StatusMetadata } from '../db/documents/failure-head.js';
 import { memberNamingFailures, type MemberNamingFailure } from '../db/meta/member-naming-failure.js';
 import { OUTCOME_LOOKBACK_MS } from './attention-state.js';
@@ -63,7 +65,7 @@ import type { StorageAnswer, StorageNotice, StorageSummary } from '@goondocks/my
 import { readStorage, storageNotice, storageSummary } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
-import { keyDecisionHold, type DecisionHold, type DecisionProvider } from '@goondocks/myco-shared/vocabulary';
+import { keyDecisionHold, membershipUpgradePhase, type DecisionHold, type DecisionProvider } from '@goondocks/myco-shared/vocabulary';
 import { heldDecisionProviders } from './decision/decisions.js';
 
 const MINUTE_MS = 60_000;
@@ -101,6 +103,7 @@ export type AttentionItem =
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
+  | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
@@ -284,6 +287,14 @@ const RULES: readonly Rule[] = [
     read: async (env) => {
       const page = await memberNamingFailures(env.db);
       return page.members.length === 0 ? [] : [{ kind: 'member_naming_failed', tone: 'warn', ...page }];
+    },
+  },
+  {
+    kind: 'people_placed',
+    read: async (env) => {
+      const { phase, dismissedAt, generation, people, projects, unresolved, endedSignIns, endedCodes } = await placementSummary(env.db);
+      return phase !== membershipUpgradePhase.key.complete || dismissedAt !== null ? []
+        : [{ kind: 'people_placed', tone: 'warn', generation, people, projects, unresolved, endedSignIns, endedCodes }];
     },
   },
   {

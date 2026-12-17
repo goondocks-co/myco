@@ -344,6 +344,8 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: null,
       };
     }
+    case 'people_placed':
+      return { title: placedWords(item), detail: placementDetail(item), action: null };
     case 'unreadable_secrets':
       return {
         title: item.paused,
@@ -442,6 +444,22 @@ export function repositoryWords(item: UncapturedRootItem, now: number, viewerId:
   };
 }
 
+type Placed = Pick<Extract<AttentionItem, { kind: 'people_placed' }>, 'people' | 'projects' | 'unresolved' | 'endedSignIns' | 'endedCodes'>;
+
+/** What placing people in projects came to, in one line. */
+export const placedWords = ({ people, projects }: Placed): string =>
+  people === 0 ? 'Myco placed nobody in a project' : `Myco placed ${count(people, 'person', 'people')} in ${count(projects, 'project')}`;
+
+/** How it placed them, what it left and what it ended, naming only what there was. */
+export function placementDetail({ people, unresolved, endedSignIns, endedCodes }: Placed): string {
+  const ended = [...(endedSignIns > 0 ? [count(endedSignIns, 'earlier sign-in')] : []), ...(endedCodes > 0 ? [count(endedCodes, 'unused code')] : [])];
+  return [
+    people === 0 ? 'It found no recorded work to place anyone by.' : 'It used the work each person had already recorded.',
+    ...(unresolved === 0 ? [] : [`${count(unresolved, 'record')} couldn’t be matched to a person.`]),
+    ...(ended.length === 0 ? [] : [`${endedSignIns > 0 ? 'Every machine needs a new sign-in: ' : ''}${listed(ended)} ${endedSignIns + endedCodes === 1 ? 'was' : 'were'} ended.`]),
+  ].join(' ');
+}
+
 /** What each attention check reads, for the line naming the checks that could not be read. */
 export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   repository_missing: 'project repositories',
@@ -458,6 +476,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   access_key_expiring: 'access keys',
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
+  people_placed: 'who is in which project',
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',

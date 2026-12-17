@@ -98,6 +98,8 @@ export const PROJECT_MEMBER_REFUSALS: Readonly<Record<ProjectMemberRefusal, stri
 };
 /** The dashboard's words where the server answers only that something is not there: the project, the person or the viewer's own access. */
 export const PROJECT_MEMBER_GONE = 'Nothing was added. The project or the person is no longer here, or your own access changed. Try again.';
+/** Said to whoever dismisses a placement that is no longer the one that stands. */
+export const PLACEMENT_CHANGED = 'A new placement started. Review it before dismissing.';
 export const membershipVia = vocabulary('create', 'invite', 'add', 'request', 'upgrade', 'leave', 'remove');
 export const membershipStart = membershipVia.select({
   create: true, invite: true, add: true, request: true, upgrade: true, leave: false, remove: false,

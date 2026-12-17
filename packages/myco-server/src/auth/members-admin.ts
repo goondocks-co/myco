@@ -49,11 +49,13 @@ export interface MemberRow {
   liveMachines: number | null;
   /** The instant `liveCredentials` and `liveMachines` describe and whether it is counted yet. */
   runtimeFreshness: RuntimeFreshness;
+  /** How many projects this member is in, or null where the reader is not an admin. */
+  projects: number | null;
   /** Whether this member is the Deployment's own, the account the runs it starts sign in as, rather than a person. */
   system: boolean;
 }
 
-function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean): MemberRow {
+function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean, role?: MemberRole): MemberRow {
   return {
     id: r.id,
     label: r.label,
@@ -68,22 +70,23 @@ function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean): Membe
     liveCredentials: countsReady ? r.live_lineages : null,
     liveMachines: countsReady ? r.live_machines : null,
     runtimeFreshness: { state: countsReady ? 'ready' : 'building', asOf: now },
+    projects: role === 'admin' ? r.projects : null,
     system: isSystemMember(r.id),
   };
 }
 
-/** One page of the Deployment's members, oldest first, with no total. */
-export async function listMembers(db: RelationalStore, nowMs: number, opts: { limit?: number; cursor?: string } = {}): Promise<Page<MemberRow>> {
+/** One page of the Deployment's members as a reader of that role sees them, oldest first, with no total. */
+export async function listMembers(db: RelationalStore, nowMs: number, opts: { limit?: number; cursor?: string; role?: MemberRole } = {}): Promise<Page<MemberRow>> {
   const { rows, cursor, countsReady } = await memberPage(db, nowMs, opts);
-  return { rows: rows.map((row) => memberRowOf(row, nowMs, countsReady)), cursor };
+  return { rows: rows.map((row) => memberRowOf(row, nowMs, countsReady, opts.role)), cursor };
 }
 
 /** Every member, one bounded page at a time: the command-line view of a Deployment's people, which is not paged. */
-export async function everyMember(db: RelationalStore, nowMs: number): Promise<MemberRow[]> {
+export async function everyMember(db: RelationalStore, nowMs: number, role: MemberRole): Promise<MemberRow[]> {
   const members: MemberRow[] = [];
   let cursor: string | undefined;
   do {
-    const next = await listMembers(db, nowMs, { limit: MAX_PAGE, cursor });
+    const next = await listMembers(db, nowMs, { limit: MAX_PAGE, cursor, role });
     members.push(...next.rows);
     cursor = next.cursor ?? undefined;
   } while (cursor !== undefined);
