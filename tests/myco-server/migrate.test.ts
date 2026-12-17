@@ -282,7 +282,7 @@ describe('versioned schema steps', () => {
   it('adds the object lifecycle to v41: an existing blob keeps its legacy object name, and every new table and guard admits only its grammar', async () => {
     using sqlite = upgraded.copy();
     expect(upgraded.applied.slice(41)).toEqual(schemaVersionsFrom(42));
-    expect(sqlite.query('SELECT * FROM blobs').get()).toEqual({ ...upgraded.blob, generation: null });
+    expect(sqlite.query('SELECT * FROM blobs').get()).toEqual({ ...upgraded.blob, generation: null, utf8: null });
     expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
     const generation = (value: string) => sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at, generation)
       VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1, ?)`, [`${value.length}`.padStart(64, 'b'), value]);

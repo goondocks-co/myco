@@ -42,18 +42,51 @@ export class ContentTextInvalid extends DocumentFailure {
   constructor(cause: unknown) { super('content_text_invalid', { cause }); }
 }
 
-/** Complete text is returned only after its registered size and digest are verified. */
-export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,physical:string,size:number,digest:string):Promise<string>{
-  const decoder=new TextDecoder('utf-8',{fatal:true}),parts:string[]=[];
-  let invalid: TypeError | undefined;
-  const decode=(bytes?:Uint8Array,stream=false)=>{
-    if(invalid!==undefined)return '';
-    try{return decoder.decode(bytes,{stream});}
-    catch(error){if(!(error instanceof TypeError))throw error;invalid=error;return '';}
+function decode(decoder: TextDecoder, bytes?: Uint8Array): string {
+  try { return decoder.decode(bytes, { stream: bytes !== undefined }); }
+  catch (error) {
+    if (error instanceof TypeError) throw new ContentTextInvalid(error);
+    throw error;
+  }
+}
+
+/** Inspect the upload as the store verifies its digest. A binary suffix passes through untouched. */
+export function inspectUpload(body: ReadableStream<Uint8Array> | null) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let utf8: number | null = null;
+  const inspect = (bytes?: Uint8Array) => {
+    if (utf8 === 0) return;
+    try {
+      decode(decoder, bytes);
+      if (bytes === undefined) utf8 = 1;
+    } catch (error) {
+      if (!(error instanceof ContentTextInvalid)) throw error;
+      utf8 = 0;
+    }
   };
-  await visitVerifiedContent(env,physical,size,digest,bytes=>parts.push(decode(bytes,true)));
-  parts.push(decode());
-  if(invalid!==undefined)throw new ContentTextInvalid(invalid);
+  const stream = body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(bytes, controller) { inspect(bytes); controller.enqueue(bytes); },
+    flush() { inspect(); },
+  })) ?? null;
+  return { stream, verdict: () => utf8 };
+}
+
+/** Document failures require verified bytes. A binary probe can stop as soon as UTF-8 fails. */
+export async function readVerifiedContentText(
+  env: Pick<ContentStore, 'blobs'>, physical: string, size: number, digest: string, mode: 'verify' | 'classify' = 'verify',
+): Promise<string> {
+  const decoder = new TextDecoder('utf-8', { fatal: true }), parts: string[] = [];
+  let invalid: ContentTextInvalid | undefined;
+  await visitVerifiedContent(env, physical, size, digest, bytes => {
+    if (invalid) return;
+    try { parts.push(decode(decoder, bytes)); }
+    catch (error) {
+      if (mode === 'classify' || !(error instanceof ContentTextInvalid)) throw error;
+      invalid = error;
+    }
+  });
+  if (invalid) throw invalid;
+  parts.push(decode(decoder));
   return parts.join('');
 }
 
@@ -70,8 +103,8 @@ async function visitVerifiedContent(env:Pick<ContentStore,'blobs'>,physical:stri
       if (next.done) break;
       bytes += next.value.byteLength;
       if (bytes > size) throw new DocumentFailure('content_archive_size_mismatch');
-      hash.update(next.value);
       chunk?.(next.value);
+      hash.update(next.value);
     }
     const actual = [...hash.digest()].map(value => value.toString(16).padStart(2, '0')).join('');
     if (bytes !== size || actual !== digest) throw new DocumentFailure('content_archive_digest_mismatch');

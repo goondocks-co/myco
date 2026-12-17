@@ -76,6 +76,20 @@ const declaring = (token: string, key: string, body: Uint8Array<ArrayBuffer>, de
 });
 
 describe('blob route', () => {
+  it('reuses a binary registration across attachment events without reading the object', async () => {
+    const e = sqliteEnv();
+    try {
+      const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const content = Uint8Array.of(255, 1, 2), blob = await keyOf(content);
+      expect(await json(await worker.fetch(blobPost(token, blob, content, 'application/octet-stream'), e.env))).toMatchObject({ stored: true });
+      for (let i = 0; i < 2; i++) {
+        const event = envelope({ eventId: crypto.randomUUID(), kind: 'attachment', payload: { attachmentId: crypto.randomUUID(), blob } });
+        expect(await json(await worker.fetch(memberPost(token, event), e.env))).toMatchObject({ persisted: true });
+      }
+      expect(e.bucket.gets).toEqual([]);
+    } finally { e.sqlite.close(); }
+  });
+
   it('canonicalizes media types and refuses anything outside the RFC 7231 grammar', () => {
     expect(canonicalMediaType('text/plain; charset=utf-8')).toBe('text/plain; charset=utf-8');
     expect(canonicalMediaType('Text/Plain;charset=UTF-8')).toBe('text/plain; charset=utf-8');

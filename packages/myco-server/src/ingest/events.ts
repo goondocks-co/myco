@@ -1,7 +1,7 @@
 import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { ContentTextInvalid, prepareDerivedContent } from '../core/registered-content.js';
-import { blobRegistered, contentRegistration } from '../db/storage/content-lifecycle.js';
+import { blobRegistered, classifyBlob, contentRegistration } from '../db/storage/content-lifecycle.js';
 import { provePlans, proveAttachments } from '../db/documents/session-rows.js';
 import { planSections } from '../core/search-sections.js';
 import { sectionWrites } from '../db/search/sections.js';
@@ -19,7 +19,7 @@ import { searchBlobsDue } from '../db/search/blob-index.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '../constants.js';
 import { RecordSchemeError } from './record-scheme.js';
 import { checkRefusal, planKind, type KindPlan, type ReadRows, type WriteContext } from './projections.js';
-import { DOCUMENT_TEXT_FIELDS, carriesText, documentText, imageAttachment, maskPayload, textAttachment } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, carriesText, documentText, maskPayload, textAttachment } from './document-text.js';
 
 import {
   CONTEXT_DELIVERED_KIND,
@@ -256,14 +256,20 @@ export async function planEventWrite(
           const limit = planTextRefusal(registered.size);
           if (limit) return { ok: false, ...refusal(limit.reason, limit.code) };
         }
-        if (attachment) {
-          bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
-          if (imageAttachment(registered.media_type)) continue;
+        if (attachment) bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
+        let text: string | null = null;
+        if (!attachment || registered.utf8 !== 0) {
+          const probe = attachment && registered.utf8 === null && !textAttachment(registered.media_type);
+          try { text = await documentText(env, ctx.projectId, key, registered, probe ? 'classify' : 'verify'); }
+          catch (error) {
+            if (!(error instanceof ContentTextInvalid)) throw error;
+            if (registered.utf8 === 1) throw new StorageContractError('Registered UTF-8 content is invalid');
+          }
         }
-        let text: string;
-        try { text = await documentText(env, ctx.projectId, key, registered); }
-        catch (error) {
-          if (!(error instanceof ContentTextInvalid)) throw error;
+        if (attachment && registered.utf8 === null) {
+          bodyProof.push(classifyBlob.bind(ctx.projectId, key, registered.generation, registered.size, text === null ? 0 : 1));
+        }
+        if (text === null) {
           if (attachment && !textAttachment(registered.media_type)) continue;
           return { ok: false, ...refusal('Referenced document text must be valid UTF-8', 'invalid_field') };
         }

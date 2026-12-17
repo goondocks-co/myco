@@ -196,6 +196,7 @@
         "db/schema-vNEXT-store-size-days.ts",
         "db/schema-vNEXT-decision-models.ts",
         "db/schema-vNEXT-erased-spores.ts",
+        "db/schema-vNEXT-blob-encoding.ts",
         "db/schema-vNEXT-token-kinds.ts",
         "db/schema-vNEXT-session-activity.ts",
         "db/schema-vNEXT-session-content.ts",

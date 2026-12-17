@@ -1,3 +1,4 @@
+import { inspectUpload } from '../core/registered-content.js';
 import { admitBlobUpload, reconcileBlobUpload } from '../db/storage/blob-admission.js';
 import { beginUploadIntent, type UploadSettlement } from '../db/storage/object-lifecycle.js';
 import { contentRegistration, publishMemberUpload } from '../db/storage/content-lifecycle.js';
@@ -98,11 +99,14 @@ export async function storeUpload(env: UploadEnv, uploader: Uploader, upload: Up
     if (existing && await memberAdmitted(db, projectId, 'blob', key, memberId)) return duplicate(existing);
 
     let storedSize: number;
+    let utf8: number | null;
     try {
       physical = await beginUploadIntent(db, reservation, clock());
-      const object = await env.blobs.put(physical, upload.body, { sha256: key, httpMetadata: { contentType: mediaType } });
+      const inspected = inspectUpload(upload.body);
+      const object = await env.blobs.put(physical, inspected.stream, { size, sha256: key, httpMetadata: { contentType: mediaType } });
       stored = true;
       storedSize = object.size;
+      utf8 = inspected.verdict();
     } catch (err) {
       if (classifyBlobStore(err, env.platform?.classifyBlobFailure) === 'digest') return refuse(uploader, 'digest mismatch', 'digest_mismatch');
       throw err;
@@ -114,7 +118,7 @@ export async function storeUpload(env: UploadEnv, uploader: Uploader, upload: Up
       return expired();
     }
 
-    const row = await publishMemberUpload(db, { physical, reservation, projectId, key, size: storedSize, mediaType, tokenId, at: clock() });
+    const row = await publishMemberUpload(db, { utf8, physical, reservation, projectId, key, size: storedSize, mediaType, tokenId, at: clock() });
     settled = true;
     if (row?.generation === reservation) return { stored: true, duplicate: false, key, size: storedSize, mediaType };
     return row === null ? expired() : duplicate(row);
