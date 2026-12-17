@@ -30,7 +30,7 @@ import { takeTitleCandidates as listTitleCandidates, untitledReason, type TitleW
 import { count, withHarness, publishFixture } from './helpers/fixtures.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const DAY = 86_400_000;
 const ORIGIN = 'https://s';
 const HOUR = 3_600_000;

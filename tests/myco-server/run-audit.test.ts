@@ -31,7 +31,7 @@ import { publishFixture, memberHeaders, memberPost, turnOnGatedCapabilities } fr
 import { offeredHarness } from './helpers/offered-harness.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const ORIGIN = 'https://s';
 const SCOPE = { projectId: 'proj_1' };
 

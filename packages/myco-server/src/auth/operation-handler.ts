@@ -644,13 +644,13 @@ const telemetryKeyPolicies = {
 
 const telemetryKeys: { readonly [N in TelemetryKeyName]: (actor: TelemetryKeyActor, input: AskOf<TelemetryKeys, N>) => Promise<ResultOf<TelemetryKeys, N>> } = telemetryKeyOperations;
 
-/** The same for the keys orchestrators send telemetry with. The key a path names is the decision's, so it is never decoded. */
+/** The same for the keys orchestrators send telemetry with, at the time the request's body had arrived by. The key a path names is the decision's, so it is never decoded. */
 export function telemetryKeyOperation<const N extends TelemetryKeyName>(name: N, decode: (body: DecodedBody) => AskOf<TelemetryKeys, N> | Response,
   present: (result: ResultOf<TelemetryKeys, N>) => Response, answerSchema?: ObjectSchema) {
-  return new RegisteredOperation<(typeof telemetryKeyPolicies)[N], Response>(issuer, telemetryKeyPolicies[name], 'member', async (db, decision, memberId, { now, origin, form, body }) => {
+  return new RegisteredOperation<(typeof telemetryKeyPolicies)[N], Response>(issuer, telemetryKeyPolicies[name], 'member', async (db, decision, memberId, { origin, form, body }, clock) => {
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     return input instanceof Response ? input
-      : present(await telemetryKeys[name]({ db, memberId, now, endpoint: origin, keyId: () => admittedTelemetryKey(decision) }, input));
+      : present(await telemetryKeys[name]({ db, memberId, now: clock(), endpoint: origin, keyId: () => admittedTelemetryKey(decision) }, input));
   }, answerSchema);
 }
 

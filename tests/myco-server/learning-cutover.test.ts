@@ -12,7 +12,7 @@ import { learningHolds } from '@myco-server-worker/db/learning/hold.js';
 import { runScheduledTasks } from '@myco-server-worker/core/scheduled-tasks.js';
 import { dispatchTask } from '@myco-server-worker/core/harness.js';
 
-const NOW=1_800_000_000_000;
+const NOW=4_000_000_000_000;
 const DAY=86_400_000;
 const WINDOW=5*60_000;
 

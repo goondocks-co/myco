@@ -56,7 +56,7 @@ import { runWorker } from '@myco/runner/loop.js';
 import { RUNNER_CONTACT_PATH } from '@myco/runner/runner-routes.js';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const OWNER = 'mem_machine_1';
 const MEMBER = 'mem_machine_2';
 const ADMIN = 'mem_machine_3';

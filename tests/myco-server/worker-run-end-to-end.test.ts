@@ -43,7 +43,7 @@ const claimNextRun = claimPrePauseExtraction;
 const dispatchTask = (...args: Parameters<typeof currentDispatch>) =>
   args[1] === EXTRACTION_TASK ? queuePrePauseExtraction(args[0],args[2],args[3],args[4]) : currentDispatch(...args);
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const ORIGIN = 'https://s';
 const OFFERED = [offeredHarness('claude-code')];
 

@@ -2,13 +2,7 @@ import { publishFixture, uuid } from './helpers/fixtures.js';
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { expect, it } from 'bun:test';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
-import {
-  telemetryAttribute,
-  telemetryBatch,
-  telemetrySpan,
-  telemetryTrace,
-  telemetryId,
-} from './helpers/telemetry.js';
+import { TELEMETRY_NOW as NOW, telemetryAttribute, telemetryBatch, telemetrySpan, telemetryTrace, telemetryId } from './helpers/telemetry.js';
 import {
   TELEMETRY_BODY_BYTES,
   TELEMETRY_REQUESTS_PER_KEY,
@@ -16,6 +10,7 @@ import {
   TELEMETRY_SPAN_LIMIT,
   TELEMETRY_FUTURE_MS,
   TELEMETRY_MATCH_WAIT_MS,
+  TELEMETRY_RETENTION_MS,
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
@@ -23,7 +18,6 @@ import { unmasked } from './helpers/d1.js';
 import { sweepChange } from './helpers/store-faults.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { eachUnit } from './helpers/two-scale.js';
-const NOW = 1_800_000_000_000;
 
 it('bounds streaming bodies and coalesces new spans behind one deferred work wake', async () => {
   const f = await fixture(),
@@ -111,8 +105,8 @@ it('checks the smaller key bucket first and recomputes live-key quotas', async (
     dailySpans: Math.floor(quota / 30),
     quotaReached: true,
   });
-  expect(await (await f.send(telemetryBatch([telemetrySpan(1, { trace: 99999 })]))).json()).toMatchObject({
-    partialSuccess: { errorMessage: expect.stringContaining('key span quota') },
+  expect(await (await f.send(telemetryBatch([telemetrySpan(1, { trace: 99999 }), telemetrySpan(1, { trace: 99999 })]))).json()).toMatchObject({
+    partialSuccess: { rejectedSpans: '2', errorMessage: expect.stringContaining('key span quota') },
   });
   expect(
     await (
@@ -197,8 +191,9 @@ it('stores an export whole or not at all when its key ends at any point of the r
     await sweepChange(f.e.db, {
       request: (db) => { f.env.db = db; return f.send(telemetryBatch([telemetrySpan(1), { ...telemetrySpan(2), name: '' }])); },
       change, undo, stored: () => JSON.stringify(stored()) !== JSON.stringify(nothing),
-      check: async (answer) => {
+      check: async (answer, { landed }) => {
         seen.add(answer.status);
+        if (change !== ends[2]) expect(answer.status).toBe(landed ? 401 : 200);
         expect(stored()).toEqual(answer.status === 200 ? whole : nothing);
         if (answer.status !== 200) expect([answer.headers.get('www-authenticate'), await answer.json()]).toEqual(['Bearer realm="myco-telemetry"', { code: 16, message: 'telemetry key required' }]);
       },
@@ -206,5 +201,14 @@ it('stores an export whole or not at all when its key ends at any point of the r
     expect([...seen].sort()).toEqual([200, 401]);
     undo();
   }
+  f.env.db = f.e.db;
+  // A rotation still arriving when its key ends finds no live key to rotate.
+  const late = new ReadableStream<Uint8Array>({ pull: (c) => { f.advance(NOW + TELEMETRY_RETENTION_MS * 4); c.enqueue(new TextEncoder().encode('{}')); c.close(); } }, { highWaterMark: 0 });
+  expect((await f.owner(`/api/telemetry/keys/${f.id}/rotate`, late)).status).toBe(404);
+  // The store's clock ends a key as well: it expired there an hour ago, and this server's clock is two hours behind.
+  f.advance(Date.now() - 7_200_000);
+  sqlite.run('UPDATE telemetry_keys SET created_at=1,expires_at=?', [Date.now() - 3_600_000]);
+  expect((await f.send(telemetryBatch([telemetrySpan(1, { at: Date.now() - 7_200_000 })]))).status).toBe(401);
+  expect(stored()).toEqual(nothing);
   sqlite.close();
 });

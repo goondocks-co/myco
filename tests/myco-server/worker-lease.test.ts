@@ -35,7 +35,7 @@ import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { TASK_RUN_TIMEOUT_SECONDS } from '@myco-server-worker/core/task-catalogue.js';
 import { RUN_OVERRUN_MARGIN_MS } from '@myco-server-worker/core/run-deadline.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const OFFERED = [offeredHarness('claude-code')];
 

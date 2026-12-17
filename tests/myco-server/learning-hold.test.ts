@@ -8,7 +8,7 @@ import { withDocumentStores, captureDocumentSession } from './helpers/document-s
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 const BEFORE_PAUSE_RETIREMENT = 694;
 
 it('holds unpublished sessions and archives live unlearned source without losing card material on both stores', async () => {

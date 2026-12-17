@@ -1,3 +1,5 @@
+/** The server's fixed time in the telemetry tests. A commit also asks the store's own clock, which must stay behind every key these tests issue. */
+export const TELEMETRY_NOW = 4_000_000_000_000;
 export const telemetryAttribute = (key: string, value: string | number) => ({
   key,
   value: typeof value === 'string' ? { stringValue: value } : { intValue: String(value) },
@@ -15,7 +17,7 @@ export function telemetrySpan(
     attributes?: ReturnType<typeof telemetryAttribute>[];
   } = {},
 ) {
-  const at = options.at ?? 1_800_000_000_000;
+  const at = options.at ?? TELEMETRY_NOW;
   return {
     traceId: telemetryId(options.trace ?? 1, 32),
     spanId: telemetryId(number),

@@ -13,7 +13,7 @@ import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 
 /** Fixtures for restore jobs: backups to restore, a destination with an owner, and the tick's walk. */
 export const OWNER = 'mem_machine_1';
-export const NOW = 1_800_000_000_000;
+export const NOW = 4_000_000_000_000;
 export type Fixture = ReturnType<typeof sqliteEnv>;
 
 /** A Deployment holding sessions, a run, and insertion-ordered history several chunks long, backed up as one artifact. */

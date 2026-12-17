@@ -13,7 +13,7 @@ import { handleConnectUncaptured } from '@myco-server-worker/api/uncaptured.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
-const NOW = 1_800_000_000_000;
+const NOW = 4_000_000_000_000;
 /** A root key for each run of a case: the warm-up, the small size and the large. */
 const keyOf = (scale: number) => ['b', 'c', 'd'][scale + 1]!.repeat(16);
 
