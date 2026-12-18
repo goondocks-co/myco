@@ -21,7 +21,7 @@
  * repair; a batch is atomic by contract, so the pair commits or neither does.
  */
 import type { RelationalStore } from './adapters.js';
-import { decodeCursor, encodeCursor, MAX_PAGE, type ProjectFilter, type ProjectKey } from '../read/scope.js';
+import { decodeCursor, encodeCursor, MAX_PAGE, projectFilterOf, type AdmittedProjects, type ProjectKey } from '../read/scope.js';
 import { decodeProjectCursor, encodeProjectCursor } from '../read/project-cursor.js';
 import { countEmbeddedCurrentSpores, readSporePage, type SporeBrowseFilters, type SporePageKey } from '../db/spores/browse.js';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
@@ -251,15 +251,16 @@ export async function listSporeOriginPage(db: RelationalStore, scope: ProjectKey
  * Project also carries `promptMemory`: how many of its current spores hold a vector, counted up to the minimum prompt-time
  * memory needs before it attaches any, and that minimum. Null for a cursor this list did not issue.
  */
-export async function listSporePageAcross(db: RelationalStore, set: ProjectFilter, o: ListSporesOptions = {}):
+export async function listSporePageAcross(db: RelationalStore, admitted: AdmittedProjects, o: ListSporesOptions = {}):
   Promise<(SporeListPage<SporeAcrossRow> & { facets?: SporeFacets; promptMemory?: PromptMemoryReadiness }) | null> {
   const after = o.cursor === undefined ? null : decodeProjectCursor(o.cursor);
   if (o.cursor !== undefined && after === null) return null;
   const limit = limitOf(o.limit);
   const count = counted(o);
+  const set = projectFilterOf(admitted);
   const only = after === null && !set.all && set.projectIds.length === 1 ? set.projectIds[0]! : null;
   const [rows, first, later, embedded] = await Promise.all([
-    readSporePage(db, { scope: set, filters: filtersOf(o), after, limit }),
+    readSporePage(db, { scope: admitted, filters: filtersOf(o), after, limit }),
     count === null || after !== null ? null : sporeTotalAndFacets(db, set, count),
     count === null || after === null ? null : sporeTotal(db, set, count),
     only === null ? null : countEmbeddedCurrentSpores(db, only, SPORE_MIN_CALIBRATION),

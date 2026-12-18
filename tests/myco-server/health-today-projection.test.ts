@@ -42,9 +42,9 @@ describe('maintained Health and Today contracts', () => {
       f.sqlite.run("UPDATE sessions SET summary='edited' WHERE session_id='generated'");
       expect(await passedOverHealth(f.db, ['m'], NOW)).toMatchObject({ count: 0 });
       f.run('generated', 'running');
-      const before = await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false);
+      const before = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       f.sqlite.run("UPDATE agent_runs SET status='completed',completed_at=? WHERE id='generated'", [NOW]);
-      const after = await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false);
+      const after = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(after.running).toEqual([]);
       expect(after.marks.runs).not.toBe(before.marks.runs);
     } finally { f.sqlite.close(); }
@@ -98,7 +98,7 @@ describe('maintained Health and Today contracts', () => {
       for (let i = 0; i < 205; i++) f.run(`q${i}`, 'queued', NOW + i);
       f.run('z_oldest', 'queued', NOW - 1);
       expect(await todayQueued(f.db, { all: true })).toMatchObject([{ count: 206, since: NOW - 1, oldest_id: 'z_oldest' }]);
-      const result = await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false);
+      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(result.waiting.find(row => row.what === 'Learn from sessions')?.count).toBe(206);
     } finally { f.sqlite.close(); }
   });
@@ -107,8 +107,11 @@ describe('maintained Health and Today contracts', () => {
     const f = fixture();
     try {
       for (let i = 0; i < 23; i++) f.run(`r${i}`, 'running', NOW + i, i === 22 ? 'retired-task' : 'extract-curate');
-      const page = await todayRunning(f.db, { all: true });
-      expect(page.rows).toHaveLength(20);
+      // A run of an archived Project, queued first, is not running work of any open Project.
+      f.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) SELECT 'proj_2','r_archived','a','extract-curate','running',?1,?1`, [NOW - 1]);
+      f.sqlite.run(`UPDATE projects SET archived_at = ? WHERE project_id = 'proj_2'`, [NOW]);
+      const page = await todayRunning(f.db, { kind: 'unrestricted' });
+      expect({ listed: page.rows.length, archived: page.rows.some(row => row.id === 'r_archived') }).toEqual({ listed: 20, archived: false });
       expect(page).toMatchObject({ total: 23, hasMore: true });
     } finally { f.sqlite.close(); }
   });
@@ -121,12 +124,12 @@ describe('maintained Health and Today contracts', () => {
       f.sqlite.run("INSERT INTO project_capabilities VALUES('proj_1','spore_curation',1,1,'fixture')");
       for (let i = 0; i < 55; i++) f.sqlite.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at) VALUES('proj_1',?,'[]',?)", [`ok${i}`, NOW - 100]);
       f.sqlite.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at,failures,run_id) VALUES('proj_1','bad','[]',?,1,'failed')", [NOW + 100]);
-      const result = await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false);
+      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(result.unavailable).toEqual([]);
       expect(result.needsYou.map(row => row.key)).toContain('failed:proj_1:extract-curate');
       expect(result.needsYou.map(row => row.key)).toContain('curation-group:proj_1:bad');
       f.run('success', 'completed', NOW);
-      expect((await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false)).needsYou.map(row => row.key)).not.toContain('failed:proj_1:extract-curate');
+      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou.map(row => row.key)).not.toContain('failed:proj_1:extract-curate');
     } finally { f.sqlite.close(); }
   });
 
@@ -216,7 +219,7 @@ describe('maintained Health and Today contracts', () => {
       f.run('queued', 'queued', NOW - 10);
       expect((await failQueuedRun(f.db, { projectId: 'proj_1' }, 'queued', NOW, 'Could not start the task.', 'task_start_failed')).applied).toBe(true);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toMatchObject([{ runId: 'queued', failures: 2 }]);
-      expect((await readWorkNow(f.serverEnv, { projectId: 'proj_1' }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'Could not start the task.' }]);
+      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'Could not start the task.' }]);
       f.run('success', 'completed', NOW + 1);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toEqual([]);
     } finally { f.sqlite.close(); }
@@ -267,9 +270,9 @@ describe('maintained Health and Today contracts', () => {
       for (let i = 0; i < 30; i++) f.sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,?)', [`p${i}`, `p${i}`, NOW]);
       f.run('failure', 'failed', NOW);
       f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at) VALUES('p0','q','a','retired-task','queued',1)");
-      const first = await todayProjects(f.db, { all: true });
+      const first = await todayProjects(f.db, { kind: 'unrestricted' });
       expect(first.read.slice(0, 2).sort()).toEqual(['p0', 'proj_1']);
-      const next = await todayProjects(f.db, { all: true }, first.cursor);
+      const next = await todayProjects(f.db, { kind: 'unrestricted' }, first.cursor);
       expect(new Set([...first.read, ...next.read]).size).toBe(first.total);
     } finally { f.sqlite.close(); }
   });

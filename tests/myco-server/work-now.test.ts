@@ -38,7 +38,7 @@ function harness() {
     sqlite.run(`INSERT INTO agent_run_events (project_id, run_id, event_type, tool_name, outcome, payload, recorded_at) VALUES (?, ?, 'run_tool', ?, ?, ?, ?)`,
       [project, runId, tool, outcome, JSON.stringify(payload), at]);
   const read = (scope: { projectId: string } | { all: true } = { projectId: 'proj_1' }, now = NOW) =>
-    readWorkNow(fixture.serverEnv as never, scope, now, true);
+    readWorkNow(fixture.serverEnv as never, 'projectId' in scope ? { kind: 'named', projectIds: [scope.projectId] } : { kind: 'unrestricted' }, now, true);
   return { fixture, sqlite, run, call, read };
 }
 
@@ -306,13 +306,13 @@ describe('Myco’s work now', () => {
 
     let stage = 'export';
     const recovery = { status: async () => ({ attempt: 7, stage, form: 'staging', startedAt: NOW - MINUTE, recoverable: false, staged: { prefix: 'p', sqlBytes: null, downloadedBytes: 0, parts: 0 } }) };
-    const read = () => readWorkNow({ ...h.fixture.serverEnv, recovery } as never, { all: true }, NOW, true);
+    const read = () => readWorkNow({ ...h.fixture.serverEnv, recovery } as never, { kind: 'unrestricted' }, NOW, true);
     const copying = await read();
     expect(copying.waiting.find((item) => item.key === 'backup')?.why).toBe('A backup is copying the database. Work that reads it waits until the copy finishes.');
     stage = 'complete';
     const done = await read();
     expect(done.marks.recovery).not.toBe(copying.marks.recovery);
-    const unread = await readWorkNow({ ...h.fixture.serverEnv, recovery: { status: async () => { throw new Error('no answer'); } } } as never, { all: true }, NOW, true);
+    const unread = await readWorkNow({ ...h.fixture.serverEnv, recovery: { status: async () => { throw new Error('no answer'); } } } as never, { kind: 'unrestricted' }, NOW, true);
     expect({ copying: copying.unavailable, unread: unread.unavailable }).toEqual({ copying: [], unread: ['waiting'] });
     expect(done.waiting.find((item) => item.key === 'backup')).toBeUndefined();
   });
@@ -337,7 +337,7 @@ describe('Myco’s work now', () => {
     const answer = await h.read({ all: true });
     expect(answer.needsYou.map(item => item.key)).toEqual(['failed:proj_2:extract-curate']);
     expect(answer.projects).toMatchObject({ read: 25, total: 32, hasMore: true });
-    const next = await readWorkNow(h.fixture.serverEnv as never, { all: true }, NOW, true, answer.projects.cursor);
+    const next = await readWorkNow(h.fixture.serverEnv as never, { kind: 'unrestricted' }, NOW, true, answer.projects.cursor);
     expect(next.needsYou).toEqual([]);
     expect(next.projects).toMatchObject({ read: 7, total: 32, hasMore: false });
     expect((await h.read()).projects).toEqual({ read: 1, total: 1, hasMore: false, cursor: null });

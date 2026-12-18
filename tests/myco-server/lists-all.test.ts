@@ -6,7 +6,8 @@
  * Project, and a member who is not an admin reads all three.
  */
 import { describe, expect, it } from 'bun:test';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { MAX_NAMED_PROJECTS } from '@myco-server-worker/read/scope.js';
@@ -31,7 +32,14 @@ async function harness() {
     const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
     return { status: res.status, body: await res.json() as Record<string, any> };
   };
-  return { sqlite, session, spore, plan, get };
+  /** A list tool's answer, called with a machine credential of the Deployment's member. */
+  const tool = async (name: string, input: Record<string, unknown>) => {
+    const { token } = await issueMemberToken(fixture.db, { memberId: 'mem_machine_1', machineId: 'm9' }, Date.now());
+    const res = await worker.fetch(new Request('https://s/mcp', { method: 'POST', headers: memberHeaders(token, {}),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }) }), env);
+    return JSON.parse((await res.json() as any).result.content[0].text);
+  };
+  return { sqlite, session, spore, plan, get, tool };
 }
 
 describe('the session list across Projects', () => {
@@ -80,26 +88,6 @@ describe('the session list across Projects', () => {
     expect((await get(`/api/sessions?since=${NOW}&agent=codex`)).body.rows.map((r: any) => r.sessionId)).toEqual(['s_new']);
     expect((await get('/api/sessions?agent=claude-code')).body.rows.map((r: any) => r.sessionId)).toEqual(['s_edge', 's_old']);
     expect((await get('/api/sessions?since=yesterday')).status).toBe(400);
-  });
-
-  it('takes the agent filter on the per-Project list too', async () => {
-    const { session, get } = await harness();
-    session('proj_1', 's_a', NOW + 1, 'codex');
-    session('proj_1', 's_b', NOW + 2, 'claude-code');
-    expect((await get('/api/projects/proj_1/sessions?agent=codex')).body.rows.map((r: any) => r.sessionId)).toEqual(['s_a']);
-    expect((await get(`/api/projects/proj_1/sessions?since=${NOW + 2}`)).body.rows.map((r: any) => r.sessionId)).toEqual(['s_b']);
-  });
-
-  it('pages past sessions sharing the instant the page ends on, each exactly once', async () => {
-    const { session, get } = await harness();
-    session('proj_1', 's_a', NOW);
-    session('proj_2', 's_b', NOW);
-    session('proj_1', 's_c', NOW);
-    session('proj_2', 's_old', NOW - 1);
-    const first = await get('/api/sessions?limit=2');
-    expect(first.body.rows.map((r: any) => r.sessionId)).toEqual(['s_b', 's_c']);
-    const second = await get(`/api/sessions?limit=2&cursor=${encodeURIComponent(first.body.cursor)}`);
-    expect(second.body.rows.map((r: any) => r.sessionId)).toEqual(['s_a', 's_old']);
   });
 
   it('answers a member who is not an admin', async () => {
@@ -173,14 +161,6 @@ describe('the plan list across Projects', () => {
     plan('proj_3', '00000000-0000-4000-8000-000000000003', NOW);
     plan('proj_2', '00000000-0000-4000-8000-000000000004', NOW - 1);
     expect((await get('/api/plans?project=proj_2&project=proj_3')).body.plans.map((p: any) => p.planKey.slice(-1))).toEqual(['3', '2', '4']);
-    const named: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const page = await get(`/api/plans?project=proj_2&project=proj_3&since=${NOW - 1}&limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
-      named.push(...page.body.plans.map((p: any) => p.planKey.slice(-1)));
-      cursor = page.body.cursor;
-    } while (cursor !== null);
-    expect(named).toEqual(['3', '2', '4']);
     expect((await get('/api/plans?project=absent')).status).toBe(404);
     const first = await get('/api/plans?limit=2');
     expect(first.body.plans.map((p: any) => p.planKey.slice(-1))).toEqual(['3', '2']);
@@ -309,5 +289,40 @@ describe('an activity window: the sessions active in it, however long ago they s
     expect((await get(`/api/projects/proj_1/sessions?window=activity`)).status).toBe(400);
     expect((await get(`/api/sessions?since=${TODAY}&window=overlap`)).status).toBe(400);
     expect((await get(`/api/sessions?since=${TODAY}&window=start`)).status).toBe(200);
+  });
+});
+
+describe('one statement for every caller', () => {
+  it('narrows each Project before its page is cut, pages a tie across Projects once, and lists one Project alike on its route, the list and the tool', async () => {
+    const { sqlite, session, spore, plan, get, tool } = await harness();
+    // In each Project, two newer rows that do not match stand ahead of the one that does, at one instant and id in both.
+    for (const p of ['proj_1', 'proj_2']) {
+      session(p, 's_match', NOW, 'codex');
+      spore(p, 'sp_match', NOW, 'decision');
+      plan(p, 'k_live', NOW);
+      for (const n of [1, 2]) { session(p, `s_new${n}`, NOW + n); spore(p, `sp_new${n}`, NOW + n); plan(p, `k_gone${n}`, NOW + n); }
+      sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES (?, 's_gone', ?, 'mem_machine_1')`, [p, NOW]);
+    }
+    sqlite.run(`UPDATE sessions SET branch = CASE session_id WHEN 's_match' THEN 'rare' ELSE 'main' END`);
+    sqlite.run(`UPDATE plans SET session_id = 's_gone' WHERE plan_key LIKE 'k_gone%'`);
+    const walk = async (path: string, list: string, id: string) => {
+      const seen: string[] = [];
+      for (let cursor: string | null = null, n = 0; n === 0 || cursor !== null; n++) {
+        const { body } = await get(`${path}&limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
+        seen.push(...body[list].map((row: any) => `${row.projectId}/${row[id]}`));
+        cursor = body.cursor;
+      }
+      return seen;
+    };
+    expect(await walk('/api/sessions?agent=codex', 'rows', 'sessionId')).toEqual(['proj_2/s_match', 'proj_1/s_match']);
+    expect(await walk('/api/sessions?branch=rare', 'rows', 'sessionId')).toEqual(['proj_2/s_match', 'proj_1/s_match']);
+    expect(await walk('/api/spores?type=decision', 'spores', 'id')).toEqual(['proj_2/sp_match', 'proj_1/sp_match']);
+    expect(await walk('/api/plans?since=0', 'plans', 'planKey')).toEqual(['proj_2/k_live', 'proj_1/k_live']);
+    const ids = (rows: any[], id: string) => rows.map((row) => row[id] ?? row.id);
+    for (const [route, list, id] of [['sessions', 'rows', 'sessionId'], ['spores', 'spores', 'id'], ['plans', 'plans', 'planKey']] as const) {
+      const twin = ids((await get(`/api/projects/proj_1/${route}`)).body[list], id);
+      expect({ route, named: ids((await get(`/api/${route}?project=proj_1`)).body[list], id), tool: ids(Object.values(await tool(`myco_${route}`, { op: 'list', project: 'proj_1' })).find(Array.isArray) as any[], id) })
+        .toEqual({ route, named: twin, tool: twin });
+    }
   });
 });

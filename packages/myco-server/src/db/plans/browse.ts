@@ -1,16 +1,17 @@
 import { supersededColumnsSql } from './resolution.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { binaryOrder, type ProjectFilter } from '../../read/scope.js';
-import { read, readSet, type Bound } from '../index.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { read, readSet, type BindValue, type Bound } from '../index.js';
+import { admittedPageSql, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 
 /**
  * Plan lists: a plan's metadata, its stored preview and progress, and never its body, which only the plan's own read
- * answers. Each contribution walks an index in its own order and starts a later page after the last row's key:
- * - one Project, newest edit first, by `(updated_at, plan_key)`; with a status, on that status's index;
+ * answers. Each walks an index in its own order and starts a later page after the last row's key:
  * - one session, newest or oldest edit first, by `(updated_at, plan_key)` on the session index;
- * - across Projects, newest edit first, by `(updated_at, project_id, plan_key)`; named Projects merge bounded
- *   Project-led contributions, and the all-Project list uses the timestamp-led index, optionally under one status.
+ * - one or more admitted Projects, newest edit first, by `(updated_at, project_id, plan_key)`: each Project seeks its
+ *   own next plans on its own index, with a status on that status's index, and the page merges them.
  */
 
 /** A listed plan as stored: metadata, with progress null until the plan's metadata has been derived. */
@@ -40,43 +41,30 @@ const PLAN_LIST_COLUMNS = `p.project_id,p.plan_key,p.session_id,p.prompt_id,p.ti
   m.preview,m.progress_done,m.progress_total,${supersededColumnsSql('p')}`;
 const FROM = (index: string) => `FROM plans p INDEXED BY ${index} LEFT JOIN plan_metadata m ON m.project_id=p.project_id AND m.plan_key=p.plan_key`;
 const SHOWN = notTombstonedSql('p');
-/** After `(updated_at, plan_key)` at slots `at` and `key`. */
-const afterInProject = (at: string, key: string) => `AND (p.updated_at,p.plan_key)<(${at},${key})`;
-/** After `(updated_at, project_id, plan_key)` at slots `at`, `project` and `key`. */
-const afterAcross = (at: string, project: string, key: string) => `AND (p.updated_at,p.project_id,p.plan_key)<(${at},${project},${key})`;
 const IN_PROJECT_ORDER = 'ORDER BY p.updated_at DESC,p.plan_key DESC';
-const ACROSS_ORDER = 'ORDER BY p.updated_at DESC,p.project_id DESC,p.plan_key DESC';
-const LIVE_PROJECT = 'EXISTS (SELECT 1 FROM projects x WHERE x.project_id=p.project_id AND x.archived_at IS NULL)';
 /** The earliest edit instant bounds the walk; none starts from the earliest. */
 const since = (slot: string) => `p.updated_at>=COALESCE(${slot},${Number.MIN_SAFE_INTEGER})`;
 
-type ProjectPage = [project: string, limit: number, since: number | null];
-type ProjectAfter = [...ProjectPage, at: number, key: string];
-type ProjectRead = { projectId: string; limit: number; since: number | null; status: string | null; after: PlanPageKey | null };
-const projectPages = (position: 'first' | 'after' | 'earlier' | 'through') => {
-  const boundary = position === 'first' ? '' : position === 'after' ? afterInProject('?4', '?5')
-    : `AND p.updated_at${position === 'earlier' ? '<' : '<='}?4`;
-  const sql = (index: string, filter: string) => `SELECT ${PLAN_LIST_COLUMNS} ${FROM(index)} WHERE p.project_id=?1 AND ${since('?3')}
-    ${boundary} ${filter} AND ${SHOWN} ${IN_PROJECT_ORDER} LIMIT ?2`;
-  type Keys = ProjectPage | ProjectAfter | [...ProjectPage, at: number];
-  const any = read<Keys, PlanListRow>({ name: `planPages.project${position}`, sql: sql('idx_plans_project_updated', '') });
-  const filtered = read<[...Keys, status: string], PlanListRow>({ name: `planPages.projectStatus${position}`,
-    sql: sql('idx_plans_project_status_updated', `AND p.status=?${position === 'first' ? 4 : position === 'after' ? 6 : 5}`) });
-  return (request: ProjectRead): Bound<PlanListRow, 'read'> => {
-    const { projectId, limit, since, status, after } = request;
-    const base: ProjectPage = [projectId, limit, since];
-    const keys: Keys = position === 'first' ? base : position === 'after' ? [...base, after!.updatedAt, after!.planKey] : [...base, after!.updatedAt];
-    return status === null ? any.bind(...keys) : filtered.bind(...keys, status);
-  };
+/**
+ * Every admitted Project's next plans along its own index, newest edit first, merged by the edit, the Project and the
+ * plan: one statement for one Project and for every Project, optionally under one status and from an earliest edit.
+ */
+const admittedPages = (status: boolean, after: boolean) => {
+  const conditions = ['p.project_id=v.project_id', since('{since}'), ...(status ? ['p.status={status}'] : []), SHOWN];
+  if (after) conditions.push(seekBefore('p.updated_at', '{at}', '{afterProject}'),
+    '(p.updated_at<{at} OR (p.updated_at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND p.plan_key<{afterKey}))))');
+  return namedStatement<PlanListRow>(`planPages.admitted${status ? 'Status' : ''}${after ? 'After' : ''}`, admittedPageSql({
+    archived: false,
+    keys: [['p.updated_at', 'k_at'], ['p.plan_key', 'k_id']],
+    seek: `FROM plans p INDEXED BY ${status ? 'idx_plans_project_status_updated' : 'idx_plans_project_updated'} WHERE ${conditions.join(' AND ')}`,
+    within: 'p.updated_at DESC,p.plan_key DESC',
+    order: 'k_at DESC,k_project DESC,k_id DESC',
+    take: '{limit}',
+    select: `SELECT ${PLAN_LIST_COLUMNS} FROM top CROSS JOIN plans p ON p.project_id=top.k_project AND p.plan_key=top.k_id
+      LEFT JOIN plan_metadata m ON m.project_id=p.project_id AND m.plan_key=p.plan_key`,
+  }));
 };
-const PROJECT = { first: projectPages('first'), after: projectPages('after'), earlier: projectPages('earlier'), through: projectPages('through') };
-/** One Project's bounded contribution to a merged page; the cross-Project cursor orders Project before plan. */
-function projectPage(request: ProjectRead): Bound<PlanListRow, 'read'> {
-  const { projectId, after } = request;
-  const page = after === null ? PROJECT.first : after.projectId === undefined || after.projectId === projectId ? PROJECT.after
-    : binaryOrder(projectId, after.projectId) < 0 ? PROJECT.through : PROJECT.earlier;
-  return page(request);
-}
+const ADMITTED = [false, true].map(status => [false, true].map(after => admittedPages(status, after)));
 
 /** A session's tab reads oldest first; its filtered lists read through the same complete key under one status. */
 const sessionPages = (order: 'newest' | 'oldest', position: 'first' | 'after') => {
@@ -98,23 +86,6 @@ const SESSION = {
   newest: { first: sessionPages('newest', 'first'), after: sessionPages('newest', 'after') },
   oldest: { first: sessionPages('oldest', 'first'), after: sessionPages('oldest', 'after') },
 };
-type AcrossPage = [limit: number, since: number | null];
-type AcrossAfter = [...AcrossPage, at: number, project: string, key: string];
-const ACROSS = {
-  first: read<AcrossPage, PlanListRow>({ name: 'planPages.acrossFirst',
-    sql: `SELECT ${PLAN_LIST_COLUMNS} ${FROM('idx_plans_across')} WHERE ${since('?2')} AND ${LIVE_PROJECT} AND ${SHOWN} ${ACROSS_ORDER} LIMIT ?1` }),
-  after: read<AcrossAfter, PlanListRow>({ name: 'planPages.acrossAfter',
-    sql: `SELECT ${PLAN_LIST_COLUMNS} ${FROM('idx_plans_across')} WHERE ${since('?2')} ${afterAcross('?3', '?4', '?5')} AND ${LIVE_PROJECT} AND ${SHOWN}
-      ${ACROSS_ORDER} LIMIT ?1` }),
-};
-const ACROSS_STATUS = {
-  first: read<[...AcrossPage, status: string], PlanListRow>({ name: 'planPages.acrossStatusFirst',
-    sql: `SELECT ${PLAN_LIST_COLUMNS} ${FROM('idx_plans_across_status')} WHERE p.status=?3 AND ${since('?2')} AND ${LIVE_PROJECT} AND ${SHOWN} ${ACROSS_ORDER} LIMIT ?1` }),
-  after: read<[...AcrossAfter, status: string], PlanListRow>({ name: 'planPages.acrossStatusAfter',
-    sql: `SELECT ${PLAN_LIST_COLUMNS} ${FROM('idx_plans_across_status')} WHERE p.status=?6 AND ${since('?2')} ${afterAcross('?3', '?4', '?5')} AND ${LIVE_PROJECT}
-      AND ${SHOWN} ${ACROSS_ORDER} LIMIT ?1` }),
-};
-
 /** The tags of named plans, by Project and plan, in one statement over `[[projectId, planKey], …]`. */
 const TAGS = read<[keys: string], { project_id: string; plan_key: string; tag: string }>({ name: 'planPages.tags',
   sql: `SELECT t.project_id,t.entity_id AS plan_key,t.tag FROM json_each(?1) k CROSS JOIN tags t
@@ -122,9 +93,8 @@ const TAGS = read<[keys: string], { project_id: string; plan_key: string; tag: s
 
 /** A plan list's request: where it reads, its structured filters, the key it starts after, and at most how many rows. */
 export type PlanPageRequest =
-  | { scope: { projectId: string }; status?: string; after: PlanPageKey | null; limit: number }
   | { scope: { projectId: string; sessionId: string }; order: 'newest' | 'oldest'; status?: string; after: PlanPageKey | null; limit: number }
-  | { scope: ProjectFilter; status?: string; since?: number; after: PlanPageKey | null; limit: number };
+  | { scope: ProjectKey | AdmittedProjects; status?: string; since?: number; after: PlanPageKey | null; limit: number };
 
 /** One plan page of at most `limit` + 1 rows, most recently edited first. A set naming one Project reads as that Project. */
 export async function readPlanPage(db: RelationalStore, request: PlanPageRequest): Promise<PlanListRow[]> {
@@ -137,21 +107,14 @@ export async function readPlanPage(db: RelationalStore, request: PlanPageRequest
     const [rows] = await readSet(db, page({ projectId, sessionId, limit: limit + 1, status, after }));
     return rows;
   }
-  const since = 'since' in request ? request.since ?? null : null;
   const scope = request.scope;
-  if ('projectId' in scope) {
-    const [rows] = await readSet(db, projectPage({ projectId: scope.projectId, limit: limit + 1, since, status, after }));
-    return rows;
-  }
-  if (!scope.all) {
-    const pages = await readSet(db, ...[...new Set(scope.projectIds)].map(projectId => projectPage({ projectId, limit: limit + 1, since, status, after })));
-    return pages.flat().sort((a, b) => b.updated_at - a.updated_at || binaryOrder(b.project_id, a.project_id) || binaryOrder(b.plan_key, a.plan_key)).slice(0, limit + 1);
-  }
-  const key = after === null ? null : [after.updatedAt, after.projectId ?? '', after.planKey] as const;
-  const page = status === null
-    ? (key === null ? ACROSS.first.bind(limit + 1, since) : ACROSS.after.bind(limit + 1, since, ...key))
-    : (key === null ? ACROSS_STATUS.first.bind(limit + 1, since, status) : ACROSS_STATUS.after.bind(limit + 1, since, ...key, status));
-  const [rows] = await readSet(db, page);
+  const values: Record<string, BindValue> = {
+    ...admittedProjectsBinds(scope), since: 'since' in request ? request.since ?? null : null, status, limit: limit + 1,
+    // A one-Project cursor names no Project: it is a position inside the Project read.
+    at: after?.updatedAt ?? null, afterProject: after === null ? null : after.projectId ?? ('projectId' in scope ? scope.projectId : null),
+    afterKey: after?.planKey ?? null,
+  };
+  const [rows] = await readSet(db, bindNamed(ADMITTED[Number(status !== null)]![Number(after !== null)]!, values));
   return rows;
 }
 

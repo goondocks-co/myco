@@ -1,7 +1,7 @@
 import { PROJECT_ID_PATTERN, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { PLAN_STATUSES } from '../../ingest/kinds.js';
-import { clampLimit, decodeCursor, encodeCursor, type Page, type ProjectFilter, type ProjectKey } from '../scope.js';
+import { clampLimit, decodeCursor, encodeCursor, type AdmittedProjects, type Page, type ProjectKey } from '../scope.js';
 import { readPlanPage, readPlanTags, type PlanListRow, type PlanPageKey } from '../../db/plans/browse.js';
 import { planInSession, readPlanDetail, readPlanSummary } from '../../db/plans/detail.js';
 import { planStatusTotals } from '../../db/plans/counts.js';
@@ -187,7 +187,7 @@ function plans_decodeAcrossCursor(text: string): PlanPageKey | null {
  * the last edit; null for a cursor this list did not issue. Plans order by the edit, the Project and the plan, so plans
  * of two Projects sharing an instant and a key each keep their own place across a page boundary.
  */
-async function plans_pagePlansAcross(db: RelationalStore, set: ProjectFilter,
+async function plans_pagePlansAcross(db: RelationalStore, set: AdmittedProjects,
   opts: { status?: string; since?: number; limit?: number; cursor?: string } = {}): Promise<Page<plans_PlanAcrossRow> | null> {
   const limit = clampLimit(opts.limit);
   const after = opts.cursor === undefined ? null : plans_decodeAcrossCursor(opts.cursor);

@@ -121,19 +121,20 @@ it('Today reads and an actor\'s task entries cost D1 the same as the Deployment\
 
 it('answers every across-Projects read naming the most Projects a read may and every filter it takes, on both stores', async () => {
   const most: ProjectFilter = { all: false, projectIds: Array.from({ length: MAX_NAMED_PROJECTS }, (_, i) => `proj_${i}`) };
+  const admitted = { kind: 'named', projectIds: most.projectIds } as const;
   await withDocumentStores(async (db, target) => {
     for (const projectId of most.projectIds) await createProject(db, projectId, projectId, 1);
     await db.prepare("INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a', 'a', 'built-in', 1, 0)").run();
     await db.prepare(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, created_at) VALUES ('proj_63', 'sp_last', 'a', 't', 's', 'x', 10)`).run();
     const cursor = encodeProjectCursor({ createdAt: 1, projectId: 'proj_0', id: 'k' });
     const reads = await Promise.all([
-      listSessionsAcross(db, most, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
-      listSessionsAcross(db, most, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, window: 'activity', branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
-      listSporePageAcross(db, most, { observationType: 't', status: 's', sessionId: 's', createdFrom: 1, createdTo: 2, limit: 50, cursor }),
-      listSporePageAcross(db, most, { observationType: 't', status: 's', createdFrom: 0, createdTo: DAY, limit: 50 }),
-      pagePlansAcross(db, most, { status: 'active', since: 1, limit: 50, cursor: 'plans1:1789000000000:proj_0:k' }),
+      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
+      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, window: 'activity', branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
+      listSporePageAcross(db, admitted, { observationType: 't', status: 's', sessionId: 's', createdFrom: 1, createdTo: 2, limit: 50, cursor }),
+      listSporePageAcross(db, admitted, { observationType: 't', status: 's', createdFrom: 0, createdTo: DAY, limit: 50 }),
+      pagePlansAcross(db, admitted, { status: 'active', since: 1, limit: 50, cursor: 'plans1:1789000000000:proj_0:k' }),
       planTotals(db, most),
-      readWork(db, most, 0, DAY, undefined, 1),
+      readWork(db, admitted, 0, DAY, undefined, 1),
     ]);
     const spores = reads[3] as Awaited<ReturnType<typeof listSporePageAcross>>;
     expect({ target, ids: spores?.rows.map((row) => row.id), total: spores?.total, facets: spores?.facets?.project })

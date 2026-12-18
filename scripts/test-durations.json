@@ -585,6 +585,7 @@
     "tests/myco-server/owner-auth.test.ts": 1335,
     "tests/myco-server/owner-lifecycle.test.ts": 23000,
     "tests/myco-server/owner-review-probe.test.ts": 36517,
+    "tests/myco-server/page-relation-cost.test.ts": 11500,
     "tests/myco-server/parser-continuity.test.ts": 125,
     "tests/myco-server/parser-payload-bounds.test.ts": 785,
     "tests/myco-server/parsers.test.ts": 374,

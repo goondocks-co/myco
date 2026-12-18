@@ -198,6 +198,7 @@
         "db/schema-vNEXT-erased-spores.ts",
         "db/schema-vNEXT-blob-encoding.ts",
         "db/schema-vNEXT-delegation-label.ts",
+        "db/schema-vNEXT-admitted-pages.ts",
         "db/schema-vNEXT-token-kinds.ts",
         "db/schema-vNEXT-session-activity.ts",
         "db/schema-vNEXT-session-content.ts",

@@ -38,8 +38,8 @@ export const handleSessionsAcross = projectSetRead(dashboardPolicies.processedAc
   if (page instanceof Response) return page;
   const filters = sessionFilters({ searchParams }, named);
   return filters instanceof Response ? filters : { ...page, ...filters };
-}, ({ db, projects, memberId, now }) => async options => {
-  const listed = await listSessionSummariesAcross(db, projects, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
+}, ({ db, admitted, memberId, now }) => async options => {
+  const listed = await listSessionSummariesAcross(db, admitted, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
   return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId, now)) };
 });
 
@@ -69,8 +69,8 @@ export const handleSporesAcross = projectSetRead(dashboardPolicies.sporesAcross,
     limit: clampLimit(searchParams.get('limit')),
     cursor: searchParams.get('cursor') ?? undefined,
   };
-}, ({ db, projects }) => async options => {
-  const listed = await listSporePageAcross(db, projects, options);
+}, ({ db, admitted }) => async options => {
+  const listed = await listSporePageAcross(db, admitted, options);
   if (listed === null) return badRequest(PROJECT_CURSOR_REFUSAL);
   const { rows, ...page } = listed;
   return { spores: rows, ...page, maxPage: MAX_PAGE };
@@ -103,9 +103,9 @@ export const handlePlansAcross = projectSetRead(dashboardPolicies.plansAcross, (
     limit: clampLimit(searchParams.get('limit')),
     ...(cursor === null ? {} : { cursor }),
   };
-}, ({ db, projects }) => async options => {
+}, ({ db, projects, admitted }) => async options => {
   const [page, totals] = await Promise.all([
-    pagePlansAcross(db, projects, options),
+    pagePlansAcross(db, admitted, options),
     options.cursor === undefined && options.since === undefined ? planTotals(db, projects) : Promise.resolve(undefined),
   ]);
   if (page === null) return badRequest(ACROSS_CURSOR_REFUSAL);

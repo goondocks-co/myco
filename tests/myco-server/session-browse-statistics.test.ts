@@ -61,8 +61,8 @@ describe('the session list across Projects', () => {
       envelope({ sessionId: 'resume', eventId: uuid(id), createdAt: NOW, kind, payload }));
     const lists = async () => Promise.all([
       listSessionSummaries(r.db, scope, {}, NOW),
-      listAcross(r.db, { all: true }, {}, NOW),
-      listAcross(r.db, { all: true }, { window: 'activity', since: NOW - MINUTE }, NOW),
+      listAcross(r.db, { kind: 'unrestricted' }, {}, NOW),
+      listAcross(r.db, { kind: 'unrestricted' }, { window: 'activity', since: NOW - MINUTE }, NOW),
     ]).then(pages => pages.map(page => page.rows.map(row => row.sessionId)));
     await send(1, 'session.start', { agent: 'claude-code', startedAt: NOW });
     await send(2, 'session.end', { endedAt: NOW });
@@ -115,7 +115,7 @@ describe('the session list across Projects', () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     do {
-      const page = await listAcross(r.db, { all: true }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }, NOW);
+      const page = await listAcross(r.db, { kind: 'unrestricted' }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }, NOW);
       seen.push(...page.rows.map(row => `${row.projectId}/${row.sessionId}`));
       cursor = page.cursor ?? undefined;
     } while (cursor !== undefined);
@@ -125,10 +125,10 @@ describe('the session list across Projects', () => {
   it('never skips or repeats a row when sessions arrive between two pages', async () => {
     const r = rig();
     for (const id of ['a', 'b', 'c']) r.session('proj_1', id, { at: NOW - 100 });
-    const first = await listAcross(r.db, { all: true }, { limit: 2 }, NOW);
+    const first = await listAcross(r.db, { kind: 'unrestricted' }, { limit: 2 }, NOW);
     r.session('proj_2', 'newer', { at: NOW });
     r.session('proj_2', 'same-instant', { at: NOW - 100 });
-    const rest = await listAcross(r.db, { all: true }, { limit: 50, cursor: first.cursor! }, NOW);
+    const rest = await listAcross(r.db, { kind: 'unrestricted' }, { limit: 50, cursor: first.cursor! }, NOW);
     expect(first.rows.map(row => row.sessionId)).toEqual(['c', 'b']);
     expect(rest.rows.map(row => row.sessionId)).toEqual(['a']);
   });
@@ -136,7 +136,7 @@ describe('the session list across Projects', () => {
   it('reads nothing for a cursor from before the list ordered by the Project first', async () => {
     const r = rig();
     r.session('proj_1', 'a');
-    expect(await listAcross(r.db, { all: true }, { cursor: `p1:${NOW}:proj_1:a` }, NOW)).toEqual({ rows: [], cursor: null });
+    expect(await listAcross(r.db, { kind: 'unrestricted' }, { cursor: `p1:${NOW}:proj_1:a` }, NOW)).toEqual({ rows: [], cursor: null });
   });
 
   it('keeps what each view always showed: no deleted session, archived Projects out of the all-Projects view, imported sessions in, a named Project in', async () => {
@@ -148,8 +148,8 @@ describe('the session list across Projects', () => {
     r.session('proj_2', 'archived');
     await archiveProject(r.db, 'proj_2', 'mem_1', NOW);
     const ids = (rows: readonly { sessionId: string }[]) => rows.map(row => row.sessionId);
-    expect(ids((await listAcross(r.db, { all: true }, {}, NOW)).rows)).toEqual(['live', 'imported']);
-    expect(ids((await listAcross(r.db, { all: false, projectIds: ['proj_1', 'proj_2'] }, {}, NOW)).rows).sort()).toEqual(['archived', 'imported', 'live']);
+    expect(ids((await listAcross(r.db, { kind: 'unrestricted' }, {}, NOW)).rows)).toEqual(['live', 'imported']);
+    expect(ids((await listAcross(r.db, { kind: 'named', projectIds: ['proj_1', 'proj_2'] }, {}, NOW)).rows).sort()).toEqual(['archived', 'imported', 'live']);
     expect(ids((await listSessionSummaries(r.db, { projectId: 'proj_1' }, {}, NOW)).rows)).toEqual(['live', 'imported']);
   });
 
@@ -164,12 +164,12 @@ describe('the session list across Projects', () => {
     const read = async (state?: 'open' | 'ended') => (await listSessionSummaries(r.db, { projectId: 'proj_1' }, { state, quietBefore }, NOW)).rows.map(row => [row.sessionId, row.live, row.liveUntil]);
     const open = [['talking', true, 2 * NOW - MINUTE - quietBefore], ['resumed', true, 2 * NOW - 2 * MINUTE - quietBefore]], ended = [['ended', false, null], ['quiet', false, null]];
     expect({ all: await read(), open: await read('open'), ended: await read('ended') }).toEqual({ all: [open[0], ended[0], ended[1], open[1]], open, ended });
-    const across = async (filters: { state?: 'open'; since?: number }) => (await listAcross(r.db, { all: true }, { ...filters, window: 'activity', quietBefore }, NOW)).rows.map(row => row.sessionId);
+    const across = async (filters: { state?: 'open'; since?: number }) => (await listAcross(r.db, { kind: 'unrestricted' }, { ...filters, window: 'activity', quietBefore }, NOW)).rows.map(row => row.sessionId);
     expect({ liveNow: await across({ state: 'open' }), today: await across({ since: NOW - 60 * MINUTE }) }).toEqual({ liveNow: ['talking', 'resumed'], today: ['talking', 'ended', 'resumed'] });
     for (const [id, at] of [['e_old', NOW - 2 * DAY], ['e_back', NOW - 40 * MINUTE], ['e_later', NOW - 5 * MINUTE]] as const)
       r.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
         VALUES ('proj_1', ?, 'resumed', 'tok_1', 'session.start', 'live', '{}', ?, ?, ?)`, [id, id, at, at]);
-    const resumed = (await listAcross(r.db, { all: true }, { since: NOW - 60 * MINUTE, window: 'activity', quietBefore }, NOW)).rows.find(row => row.sessionId === 'resumed');
+    const resumed = (await listAcross(r.db, { kind: 'unrestricted' }, { since: NOW - 60 * MINUTE, window: 'activity', quietBefore }, NOW)).rows.find(row => row.sessionId === 'resumed');
     expect(resumed?.activeFrom).toBe(NOW - 40 * MINUTE);
     expect(await getSession(r.db, { projectId: 'proj_1' }, 'quiet', NOW, quietBefore)).toMatchObject({ endedAt: quietBefore, live: false, liveUntil: null });
   });

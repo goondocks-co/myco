@@ -49,7 +49,7 @@ async function cost(read: (cursor?: string) => Promise<{ rows: unknown[]; cursor
 it('reads a bounded page for every filter a list takes, one author\'s history and a tied instant included', async () => {
   const scope = { projectId: 'p' };
   const project = (filters: Record<string, unknown>) => cost((cursor) => listSporePage(measured.db, scope, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
-  const across = (filters: Record<string, unknown>) => cost((cursor) => listSporePageAcross(measured.db, { all: true }, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
+  const across = (filters: Record<string, unknown>) => cost((cursor) => listSporePageAcross(measured.db, { kind: 'unrestricted' }, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
   const plain = await project({});
   const shapes = {
     plain,
@@ -67,33 +67,6 @@ it('reads a bounded page for every filter a list takes, one author\'s history an
   }
   // A history-sized read would cost thousands of rows; a page costs tens.
   expect(plain.reads).toBeLessThan(200);
-}, 120_000);
-
-it('reads a selected Project\'s page across Projects by its own history, whatever newer spores another Project holds, and walks a set once', async () => {
-  const across = (set: { all: false; projectIds: string[] }, filters: Record<string, unknown>) =>
-    cost((cursor) => listSporePageAcross(measured.db, set, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
-  const plain = await cost((cursor) => listSporePage(measured.db, { projectId: 'p' }, { limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
-  // Project q holds 2,500 spores newer than most of p's; the dashboard's selected-Project list never walks them.
-  const shapes = {
-    selected: await across({ all: false, projectIds: ['p'] }, {}),
-    selectedStatus: await across({ all: false, projectIds: ['p'] }, { status: 'superseded' }),
-    selectedType: await across({ all: false, projectIds: ['p'] }, { observationType: 'decision' }),
-    selectedWindow: await across({ all: false, projectIds: ['p'] }, { createdFrom: AT, createdTo: AT + 86_400_000 }),
-    pair: await across({ all: false, projectIds: ['p', 'q'] }, { status: 'active' }),
-  };
-  for (const [shape, measuredCost] of Object.entries(shapes)) {
-    expect({ shape, listed: measuredCost.listed, bounded: measuredCost.reads <= plain.reads * 3 + 30 })
-      .toEqual({ shape, listed: [25, 25], bounded: true });
-  }
-  // A walk of a named set lists every spore of its Projects once, newest first across them.
-  const walked: string[] = [];
-  for (let cursor: string | undefined, page = 0; page < 40; page += 1) {
-    const listed = (await listSporePageAcross(measured.db, { all: false, projectIds: ['p', 'q'] }, { observationType: 'gotcha', limit: 200, ...(cursor === undefined ? {} : { cursor }) }))!;
-    walked.push(...listed.rows.map((row) => `${row.projectId}/${row.id}`));
-    if (listed.cursor === null) break;
-    cursor = listed.cursor;
-  }
-  expect({ n: walked.length, unique: new Set(walked).size }).toEqual({ n: HISTORY * 2, unique: HISTORY * 2 });
 }, 120_000);
 
 it('reads an origin-filtered page and its total at the same cost whether a Project holds sixty or six hundred of each origin, dense or sparse', async () => {

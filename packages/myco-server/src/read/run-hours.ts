@@ -8,7 +8,7 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
  * nothing here reads a run.
  */
 import type { RelationalStore } from '../core/adapters.js';
-import type { ProjectFilter } from './scope.js';
+import type { AdmittedProjects, ProjectFilter } from './scope.js';
 import { endedRuns, runHourWindow, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
 
@@ -130,11 +130,11 @@ export interface FinishedRun {
 }
 
 /**
- * A page of the runs that finished in the window, newest first, and the cursor of the next page; null when none is left.
- * A page that stopped at its inspection bound may list fewer rows than asked, none included, and still give a cursor.
+ * A page of the runs that finished in the window, newest first, and the cursor of the next page: the last run listed
+ * when another match follows, else null.
  */
-export async function readFinishedRuns(db: RelationalStore, set: ProjectFilter, page: EndedRunPage, includeSignIn = false) {
-  const { rows, next } = await endedRuns(db, set, page);
+export async function readFinishedRuns(db: RelationalStore, admitted: AdmittedProjects, page: EndedRunPage, includeSignIn = false) {
+  const { rows, next } = await endedRuns(db, admitted, page);
   const endings = await interruptedEndings(db, rows.map(row => ({ projectId: row.project_id, runId: row.id })));
   return {
     rows: rows.map((row): FinishedRun => {

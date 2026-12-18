@@ -29,7 +29,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK } from '../core/task-catalogue.js';
 import { EMBEDDING_TASK } from '../core/embedding/task.js';
-import type { ProjectFilter } from './scope.js';
+import { projectFilterOf, type AdmittedProjects, type ProjectFilter } from './scope.js';
 
 /** What an outcome task produces, in the words the dashboard groups work by. */
 /** Each outcome task and the kind of work it is. */
@@ -281,11 +281,12 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
 }
 
 /** What the Deployment's runs produced in the set's Projects over the window, its end excluded. */
-export async function readWork(db: RelationalStore, set: ProjectFilter, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
+export async function readWork(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
   const window = supportedUtcWindow(since, until);
+  const set = projectFilterOf(admitted);
   const [summary, timeline, maps, upkeep, ready] = await Promise.all([
     window === null || cursor !== undefined ? Promise.resolve(null) : summaryOf(db, set, window, now),
-    workTimeline(db, set, since, until, cursor, includeRoutine),
+    workTimeline(db, admitted, since, until, cursor, includeRoutine),
     currentMaps(db, set),
     readUpkeep(db, set, since, until),
     window === null || cursor !== undefined ? workHistoryReady(db) : Promise.resolve(true),

@@ -68,7 +68,7 @@ it('pages, windows and turns a session at the same D1 cost as the Deployment\'s 
       { name: 'sessions working now', run: async (db) => {
         const open = await listSessions(db, { projectId: 'proj_0' }, window);
         expect(open.rows.filter((row) => row.sessionId.startsWith('working-'))).toHaveLength(WORKING);
-        await listSessionsAcross(db, { all: true }, window);
+        await listSessionsAcross(db, { kind: 'unrestricted' }, window);
       } },
       { name: 'turn start and end', run: async (db, { scale, store, restart }) => {
         // A session received a day ago, outside the working window, and the turn-end event this request stored.

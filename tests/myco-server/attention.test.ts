@@ -321,7 +321,7 @@ describe('Needs you', () => {
 
     it('moves only the attention mark when a notice appears, repeats and clears', () => quietly(async () => {
       const h = naming();
-      const marks = async () => (await readWorkNow(h.fixture.serverEnv as never, { all: true }, NOW, true)).marks;
+      const marks = async () => (await readWorkNow(h.fixture.serverEnv as never, { kind: 'unrestricted' }, NOW, true)).marks;
       const noticed = async () => (await h.read()).items.some((item) => item.kind === 'member_naming_failed');
       h.refuse();
       const before = await marks();

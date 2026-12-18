@@ -3,8 +3,8 @@
  * its hour (measured first, in place of the small size's run, so every later read sees the same runs at both sizes), its
  * hourly counts over a day, a week or one Project, and the due work no machine took. Its pages of finished runs cost the
  * same when the window holds ten times the runs: whole, or narrowed to a runner, a cause, no runner or one Project, a
- * narrowed page reads only the runs that match its first filter, and a page narrowed twice inspects a bounded number of
- * them however many other runs share its first filter. Each runner's check-ins and the runs that waited, which a quiet
+ * narrowed page reads only the runs that match its first filter, and a page narrowed twice costs the same however many
+ * runs of Projects it cannot read share its filters. Each runner's check-ins and the runs that waited, which a quiet
  * spell is read from, cost the same when a Deployment holds ten times their history outside the window, and so does
  * a runner's contact counting its check-in. One Project's waiting work costs the same however many other Projects'
  * queues hold work.
@@ -69,7 +69,7 @@ it('pulled work costs D1 the same as unrelated live runs, its ready backlog and 
     cases: [
       { name: 'one Project with all pulled stages on', run: async db => {
         const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() } as never);
-        const answer = await readWorkNow(env, { projectId: page[0]! }, NOW, true);
+        const answer = await readWorkNow(env, { kind: 'named', projectIds: [page[0]!] }, NOW, true);
         expect(answer.unavailable).toEqual([]);
         const rows = answer.needsYou.filter(row => row.key.startsWith('pulled:'));
         expect(rows).toHaveLength(3);
@@ -131,15 +131,15 @@ it('the Runs page reads and a finishing run cost D1 the same as run history grow
   }));
 }, 240_000);
 
-/** Runs `[from, to)` that finished in the last six days in `proj_0` on `rn_0` or `rn_2`: none matches a narrowed page below. */
-const others = (db: RelationalStore, from: number, to: number) => eachUnit(db, from, to, `INSERT INTO agent_runs
+/** Runs `[from, to)` that finished in the last six days in `project` on `rn_0` or `rn_2`: none matches a narrowed page below. */
+const others = (project: string) => (db: RelationalStore, from: number, to: number) => eachUnit(db, from, to, `INSERT INTO agent_runs
     (project_id,id,agent_id,task,status,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id)
-  SELECT 'proj_0','other-'||i,'agent','title-summary',CASE WHEN i%2=0 THEN 'failed' ELSE 'completed' END,'claude-code',CASE WHEN i%2=0 THEN 'lease_lapsed' END,
-    ?3-i*?4-60000,?3-i*?4,?3-i*?4+1000,'rn_'||(2*(i%2)),'rc_'||(2*(i%2)) FROM n`, NOW - HOUR, (6 * DAY) / 5_000);
+  SELECT ?5,'other-'||i,'agent','title-summary',CASE WHEN i%2=0 THEN 'failed' ELSE 'completed' END,'claude-code',CASE WHEN i%2=0 THEN 'lease_lapsed' END,
+    ?3-i*?4-60000,?3-i*?4,?3-i*?4+1000,'rn_'||(2*(i%2)),'rc_'||(2*(i%2)) FROM n`, NOW - HOUR, (6 * DAY) / 5_000, project);
 
 it('a page of finished runs, whole or narrowed, costs D1 the same as the window fills with other runs', async () => {
   const week = runWindow('week', NOW);
-  const page = (filters: object, set: Parameters<typeof readFinishedRuns>[1] = ALL) => (db: RelationalStore) => readFinishedRuns(db, set, { ...week, filters, limit: FINISHED_RUNS_PAGE });
+  const page = (filters: object, set: Parameters<typeof readFinishedRuns>[1] = { kind: 'unrestricted' }) => (db: RelationalStore) => readFinishedRuns(db, set, { ...week, filters, limit: FINISHED_RUNS_PAGE });
   expectTwoScale(await d1TwoScale({
     sizes: [500, 5_000],
     setup: async (db) => {
@@ -147,14 +147,32 @@ it('a page of finished runs, whole or narrowed, costs D1 the same as the window 
       await eachUnit(db, 0, 5, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,error_code,queued_at,started_at,completed_at)
         SELECT 'proj_1','nobody-'||i,'agent','canopy-map','failed','run_cancelled',?3-i*?4-1000,?3-i*?4,?3-i*?4+1 FROM n`, NOW - 2 * HOUR, HOUR);
     },
-    grow: others,
+    grow: others('proj_0'),
     cases: [
       { name: 'a whole page', run: async (db) => expect((await page({})(db)).rows).toHaveLength(FINISHED_RUNS_PAGE) },
       { name: 'one runner’s failed runs', run: async (db) => expect((await page({ runnerId: 'rn_1', outcome: 'failed' })(db)).rows.length).toBeGreaterThan(0) },
       { name: 'a cause no run recorded', run: async (db) => expect((await page({ errorCode: 'agent_crashed' })(db)).rows).toEqual([]) },
-      { name: 'a cause many runs recorded, on one runner', run: async (db) => expect((await page({ errorCode: 'lease_lapsed', runnerId: 'rn_1' })(db)).cursor).not.toBeNull() },
       { name: 'runs that recorded no runner', run: async (db) => expect((await page({ runnerId: '' })(db)).rows).toHaveLength(5) },
-      { name: 'one Project’s runs', run: async (db) => expect((await page({}, { all: false, projectIds: ['proj_1'] })(db)).rows.length).toBeGreaterThan(0) },
+      { name: 'one Project’s runs', run: async (db) => expect((await page({}, { kind: 'named', projectIds: ['proj_1'] })(db)).rows.length).toBeGreaterThan(0) },
+    ],
+  }));
+}, 240_000);
+
+it('a page narrowed twice costs D1 the same as runs of a Project it cannot read, sharing its filters, fill the window', async () => {
+  const week = runWindow('week', NOW);
+  expectTwoScale(await d1TwoScale({
+    sizes: [500, 5_000],
+    setup: async (db) => {
+      await setup(db);
+      await db.prepare("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('proj_hidden','hidden',1,1)").run();
+    },
+    grow: others('proj_hidden'),
+    cases: [
+      { name: 'a cause many runs recorded, on one runner', run: async (db) => {
+        const { rows } = await readFinishedRuns(db, { kind: 'unrestricted' }, { ...week, filters: { errorCode: 'lease_lapsed', runnerId: 'rn_1' }, limit: FINISHED_RUNS_PAGE });
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.every((row) => row.errorCode === 'lease_lapsed' && row.runner?.id === 'rn_1' && row.projectId !== 'proj_hidden')).toBe(true);
+      } },
     ],
   }));
 }, 240_000);

@@ -53,13 +53,13 @@ it('Needs you, the session list, its Open filter, Live now and Today cost D1 the
       expect(ids(await list(db, { projectId: 'proj_1' }, { quietBefore: await sessionQuietBefore({ db }, NOW) }, NOW)).slice(0, 3)).toEqual(LIVE);
     } },
     { name: 'the across-Project session list first page, behind another Project of older history', run: async (db) => {
-      expect(ids(await across(db, { all: true }, { quietBefore: await sessionQuietBefore({ db }, NOW) }, NOW)).slice(0, 3)).toEqual(LIVE);
+      expect(ids(await across(db, { kind: 'unrestricted' }, { quietBefore: await sessionQuietBefore({ db }, NOW) }, NOW)).slice(0, 3)).toEqual(LIVE);
     } },
     { name: 'open sessions, live now and today', run: async (db) => {
       const quietBefore = await sessionQuietBefore({ db }, NOW);
       expect(ids(await list(db, { projectId: 'proj_1' }, { state: 'open', quietBefore }, NOW))).toEqual(LIVE);
-      expect(ids(await across(db, { all: true }, { state: 'open', window: 'activity', quietBefore }, NOW))).toEqual(LIVE);
-      expect(ids(await across(db, { all: true }, { window: 'activity', since: NOW - DAY, until: NOW + DAY, quietBefore }, NOW))).toEqual(LIVE);
+      expect(ids(await across(db, { kind: 'unrestricted' }, { state: 'open', window: 'activity', quietBefore }, NOW))).toEqual(LIVE);
+      expect(ids(await across(db, { kind: 'unrestricted' }, { window: 'activity', since: NOW - DAY, until: NOW + DAY, quietBefore }, NOW))).toEqual(LIVE);
     } },
   ] }));
 }, 300_000);

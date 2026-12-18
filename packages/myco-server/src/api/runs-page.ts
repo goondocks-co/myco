@@ -69,7 +69,7 @@ export const handleFinishedRuns = projectSetRead(dashboardPolicies.processedAcro
   const cursor = rawCursor === null ? undefined : cursorKey(rawCursor);
   if (cursor === null) return badRequest('cursor is not one this route answered; pass the cursor of the previous page, or omit it for the newest page');
   return { window, page: { filters, limit, ...(cursor === undefined ? {} : { cursor }) } };
-}, ({ db, projects, now, admin }) => async ({ window, page }) => {
-  const { rows, cursor } = await readFinishedRuns(db, projects, { ...runWindow(window, now), ...page }, admin);
+}, ({ db, admitted, now, admin }) => async ({ window, page }) => {
+  const { rows, cursor } = await readFinishedRuns(db, admitted, { ...runWindow(window, now), ...page }, admin);
   return { rows, cursor: cursor === null ? null : JSON.stringify([cursor.completedAt, cursor.projectId, cursor.runId]) };
 });

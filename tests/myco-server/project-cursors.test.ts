@@ -38,8 +38,8 @@ it('pages sessions, plans and credential activity across Projects one row at a t
     e.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
       VALUES (?, 'shared-event', 'shared', ?, 'prompt', 'cli', '{}', 'h', 50, 50)`, [project, token]);
   }
-  const sessions = await walk(cursor => listSessionsAcross(e.db, { all: true }, { limit: 1, fidelity: 'any', ...(cursor === undefined ? {} : { cursor }) }));
-  const plans = await walk(async cursor => (await pagePlansAcross(e.db, { all: true }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }))!);
+  const sessions = await walk(cursor => listSessionsAcross(e.db, { kind: 'unrestricted' }, { limit: 1, fidelity: 'any', ...(cursor === undefined ? {} : { cursor }) }));
+  const plans = await walk(async cursor => (await pagePlansAcross(e.db, { kind: 'unrestricted' }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }))!);
   const events = await walk(cursor => credentialActivity(e.db, token, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
   expect({
     sessions: sessions.map(row => `${row.projectId}/${row.sessionId}`),
