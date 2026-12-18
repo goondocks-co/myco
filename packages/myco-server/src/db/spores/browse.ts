@@ -3,7 +3,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { admittedPageSql, bindNamed, namedStatement, type NamedStatement } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
-import { first, read, readSet, type BindValue, type Statement } from '../index.js';
+import { first, read, readSet, type BindValue } from '../index.js';
 import { ACTIVE_MODELS_INDEX, sporeCuratedSql, sporeSourcesSql } from './origin-sql.js';
 
 /**

@@ -4,7 +4,7 @@ import { sessionMaterialReadySql } from './material.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { admittedPageSql, bindNamed, namedStatement, seekBefore, type NamedStatement } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
-import { read, readSet, type BindValue, type Statement } from '../index.js';
+import { read, readSet, type BindValue } from '../index.js';
 import { activityAt, occurredAt, presentedEndedAt, presentedCompletionAt, presentedLive, presentedOpen, presentedStartedAt } from '../session-dates.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { liveGenerationSql } from '../documents/live-generation.js';
