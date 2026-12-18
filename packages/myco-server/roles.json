@@ -176,7 +176,6 @@
         "db/schema-vNEXT-curation-answer.ts",
         "db/schema-vNEXT-curation-undo.ts",
         "db/schema-vNEXT-event-refs-session-index-retirement.ts",
-        "db/schema-vNEXT-finished-run-indexes.ts",
         "db/schema-vNEXT-github-app-projects.ts",
         "db/schema-vNEXT-instruction-turn-index.ts",
         "db/schema-vNEXT-machine-live-index-retirement.ts",
