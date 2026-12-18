@@ -24,7 +24,7 @@ export function pathMatches(pattern: string, file: string): boolean {
   return pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -2)) : file === pattern;
 }
 
-const PARITY_INPUTS = { tests: [PARITY_TEST], paths: ['tests/parity/**'] };
+const PARITY_INPUTS = { tests: [PARITY_TEST], paths: ['tests/parity/**', 'scripts/test-durations.json', 'scripts/test-shards.ts'] };
 const CLI_AND_HOOKS = ['packages/myco/src/cli/**', 'packages/myco/src/hooks/**', 'packages/myco/src/symbionts/**'];
 /** What a compiled hook runs and how CI builds and measures it. */
 const HOOK_BINARY = ['packages/myco/src/**', 'packages/myco-shared/src/**', 'packages/myco/scripts/build-single-target.mjs',

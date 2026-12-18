@@ -298,33 +298,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: node, shard: '1/17' }
-          - { kind: node, shard: '2/17' }
-          - { kind: node, shard: '3/17' }
-          - { kind: node, shard: '4/17' }
-          - { kind: node, shard: '5/17' }
-          - { kind: node, shard: '6/17' }
-          - { kind: node, shard: '7/17' }
-          - { kind: node, shard: '8/17' }
-          - { kind: node, shard: '9/17' }
-          - { kind: node, shard: '10/17' }
-          - { kind: node, shard: '11/17' }
-          - { kind: node, shard: '12/17' }
-          - { kind: node, shard: '13/17' }
-          - { kind: node, shard: '14/17' }
-          - { kind: node, shard: '15/17' }
-          - { kind: node, shard: '16/17' }
-          - { kind: node, shard: '17/17' }
+          - { kind: node, shard: '1/18' }
+          - { kind: node, shard: '2/18' }
+          - { kind: node, shard: '3/18' }
+          - { kind: node, shard: '4/18' }
+          - { kind: node, shard: '5/18' }
+          - { kind: node, shard: '6/18' }
+          - { kind: node, shard: '7/18' }
+          - { kind: node, shard: '8/18' }
+          - { kind: node, shard: '9/18' }
+          - { kind: node, shard: '10/18' }
+          - { kind: node, shard: '11/18' }
+          - { kind: node, shard: '12/18' }
+          - { kind: node, shard: '13/18' }
+          - { kind: node, shard: '14/18' }
+          - { kind: node, shard: '15/18' }
+          - { kind: node, shard: '16/18' }
+          - { kind: node, shard: '17/18' }
+          - { kind: node, shard: '18/18' }
           - { kind: dom, shard: '1/2' }
           - { kind: dom, shard: '2/2' }
     env:
+      MYCO_TEST_RUN_BUDGET_MS: 780000
       MYCO_TEST_KIND: ${{ matrix.kind }}
       MYCO_TEST_SHARD: ${{ matrix.shard }}
     steps:
       # The test runner ends the group still running 13 minutes into the job, naming its file and test, and starts no other;
       # the job's reporting steps run in the time left of its limit.
       - name: Set the test run deadline
-        run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + 780000 ))" >> "$GITHUB_ENV"
+        run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + MYCO_TEST_RUN_BUDGET_MS ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
         with:
