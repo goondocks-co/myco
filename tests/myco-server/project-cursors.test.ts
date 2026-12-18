@@ -40,7 +40,7 @@ it('pages sessions, plans and credential activity across Projects one row at a t
   }
   const sessions = await walk(cursor => listSessionsAcross(e.db, { kind: 'unrestricted' }, { limit: 1, fidelity: 'any', ...(cursor === undefined ? {} : { cursor }) }));
   const plans = await walk(async cursor => (await pagePlansAcross(e.db, { kind: 'unrestricted' }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }))!);
-  const events = await walk(cursor => credentialActivity(e.db, token, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
+  const events = await walk(cursor => credentialActivity(e.db, token, { kind: 'unrestricted' }, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
   expect({
     sessions: sessions.map(row => `${row.projectId}/${row.sessionId}`),
     plans: plans.map(row => `${row.projectId}/${row.planKey}`),

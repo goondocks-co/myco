@@ -144,7 +144,7 @@ describe('the dashboard', () => {
     return r;
   }
 
-  it('lists a member their own machines\' repositories alone, with their own machine named, and an admin every machine\'s', async () => {
+  it('lists each member, an administrator too, their own machines\' repositories alone, with the machine named', async () => {
     const r = await seeded();
     const mine = await r.dashboard('GET', '/api/uncaptured', MEMBER_SUB);
     expect(mine.status).toBe(200);
@@ -152,9 +152,8 @@ describe('the dashboard', () => {
       machineId: 'machine_2', machineName: 'machine_2-laptop', member: { id: MEMBER_PRINCIPAL.id, label: MEMBER_PRINCIPAL.label },
       rootKey: KEY_B, label: 'members-repo', remote: 'github.com/acme/members-repo', reason: 'outside_folders', misses: 1,
     })]);
-    const all = await r.dashboard('GET', '/api/uncaptured', undefined);
-    expect(all.body.items.map((i: { label: string; machineName: string | null }) => [i.label, i.machineName]).sort())
-      .toEqual([['admins-repo', 'machine_1-laptop'], ['members-repo', null]]);
+    const admins = await r.dashboard('GET', '/api/uncaptured', undefined);
+    expect(admins.body.items.map((i: { label: string; machineName: string | null }) => [i.label, i.machineName])).toEqual([['admins-repo', 'machine_1-laptop']]);
   });
 
   it('answers an exhausted connection edit with 409 and keeps the repository waiting', async () => {

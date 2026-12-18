@@ -6,8 +6,8 @@ import { live } from '../lib/live';
 export type { UncapturedAnswer, UncapturedRootItem } from '../features/today/wire';
 
 /**
- * The repositories a member's machine is not capturing yet: an admin reads every machine's, any other member their own
- * machines' alone, so every viewer asks.
+ * The repositories the viewer's own machines are not capturing yet. Only a machine's member can connect or dismiss one,
+ * so every viewer asks and an admin reads no one else's.
  */
 export function useUncaptured({ enabled }: { enabled: boolean }) {
   return useQuery({

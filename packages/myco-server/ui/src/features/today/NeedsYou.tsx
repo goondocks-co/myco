@@ -105,7 +105,6 @@ export interface NeedsYouProps {
   repositories: RepositoriesRead;
   /** What the dashboard reads beside the attention answer: store checks, stored keys and automatic backups; an admin's alone. */
   server: ServerItemsRead;
-  viewerId: string | null;
   /** The projects a repository can be connected to. */
   projects: readonly ConnectTarget[];
   now: number;
@@ -131,7 +130,7 @@ export function needsYouCount(answer: AttentionAnswer | undefined, repositories:
 /** The attention items a person must act on: those Myco still tries again by itself are Myco's work, stuck or failing. */
 export const needsPerson = (answer: AttentionAnswer | undefined): AttentionItem[] => (answer?.items ?? []).filter((item) => !retrying(item));
 
-function rowsOf({ admin, answer, repositories, server, now, projectName, viewerId }: NeedsYouProps): Row[] {
+function rowsOf({ admin, answer, repositories, server, now, projectName }: NeedsYouProps): Row[] {
   const items = needsItems(needsPerson(answer), server.items);
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
@@ -150,8 +149,8 @@ function rowsOf({ admin, answer, repositories, server, now, projectName, viewerI
   const roots = repositories.items ?? [];
   // One repository is its own line; more are one line that opens to each, so a machine with many never floods the list.
   const waiting: Row[] = roots.length === 0 ? [] : roots.length === 1
-    ? [{ key: 'repository', tone: repositoryWords(roots[0]!, now, viewerId).tone, title: repositoryWords(roots[0]!, now, viewerId).title, render: (connect) => <RepositoryItem key="repository" item={roots[0]!} now={now} viewerId={viewerId} admin={admin} onConnect={connect} /> }]
-    : [{ key: 'repositories', tone: losingWork(roots) ? 'bad' : 'warn', title: repositoriesTitle(roots), render: (connect) => <RepositoryGroup key="repositories" items={roots} now={now} viewerId={viewerId} admin={admin} onConnect={connect} /> }];
+    ? [{ key: 'repository', tone: repositoryWords(roots[0]!, now).tone, title: repositoryWords(roots[0]!, now).title, render: (connect) => <RepositoryItem key="repository" item={roots[0]!} now={now} admin={admin} onConnect={connect} /> }]
+    : [{ key: 'repositories', tone: losingWork(roots) ? 'bad' : 'warn', title: repositoriesTitle(roots), render: (connect) => <RepositoryGroup key="repositories" items={roots} now={now} admin={admin} onConnect={connect} /> }];
   return [...attention, ...read, ...waiting];
 }
 
@@ -177,7 +176,7 @@ function Failed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
 }
 
 /** Connecting a repository from "Needs you": the one being connected, and what the viewer is told once it is. */
-function useConnecting(viewerId: string | null) {
+function useConnecting() {
   const [target, setTarget] = useState<UncapturedRootItem | null>(null);
   const [done, setDone] = useState<string | null>(null);
   return {
@@ -185,7 +184,7 @@ function useConnecting(viewerId: string | null) {
     done,
     open: (item: UncapturedRootItem) => { setDone(null); setTarget(item); },
     close: () => setTarget(null),
-    connected: (item: UncapturedRootItem) => setDone(connectedWords(item, viewerId)),
+    connected: (item: UncapturedRootItem) => setDone(connectedWords(item)),
   };
 }
 
@@ -241,8 +240,8 @@ function EmptyChecks({ props, connected, dialog, phone = false }: { props: Needs
 
 /** "Needs you" on a wide screen: every item, or one line when there is nothing. */
 export function NeedsYouPanel(props: NeedsYouProps) {
-  const { admin, answer, error, onRetry, viewerId, projects } = props;
-  const connecting = useConnecting(viewerId);
+  const { admin, answer, error, onRetry, projects } = props;
+  const connecting = useConnecting();
   if (waiting(props)) {
     if (!admin) return null;
     return (
@@ -254,7 +253,7 @@ export function NeedsYouPanel(props: NeedsYouProps) {
   }
   const rows = rowsOf(props);
   if (!shown(props, rows, connecting.done)) return null;
-  const dialog = <ConnectDialog item={connecting.target} viewerId={viewerId} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
+  const dialog = <ConnectDialog item={connecting.target} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
   if (admin && answer === undefined && rows.length === 0) {
     return <Card data-needs-you=""><Failed error={error} onRetry={onRetry} /></Card>;
   }
@@ -278,12 +277,12 @@ export function NeedsYouPanel(props: NeedsYouProps) {
 
 /** "Needs you" on a phone: one line at the top of the page that opens to the items. */
 export function NeedsYouSummary(props: NeedsYouProps) {
-  const { admin, answer, error, onRetry, viewerId, projects } = props;
-  const connecting = useConnecting(viewerId);
+  const { admin, answer, error, onRetry, projects } = props;
+  const connecting = useConnecting();
   if (waiting(props)) return null;
   const rows = rowsOf(props);
   if (!shown(props, rows, connecting.done)) return null;
-  const dialog = <ConnectDialog item={connecting.target} viewerId={viewerId} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
+  const dialog = <ConnectDialog item={connecting.target} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
   if (admin && answer === undefined && rows.length === 0) return <Card data-needs-you=""><Failed error={error} onRetry={onRetry} /></Card>;
   if (rows.length === 0) return <EmptyChecks props={props} connected={connecting.done} dialog={dialog} phone />;
 

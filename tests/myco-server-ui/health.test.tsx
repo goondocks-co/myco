@@ -308,7 +308,7 @@ describe('Health', () => {
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    await within(needsYou).findByText(/widget/);
+    await within(needsYou).findByText('widget isn’t being captured yet');
     expect(needsYou.querySelector('h2')!.parentElement!.textContent).toBe('What needs you2');
     expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 2 things need you' })).toBeTruthy();
   });

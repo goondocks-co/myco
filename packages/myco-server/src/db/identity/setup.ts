@@ -15,7 +15,7 @@ import { readWorkerFleet } from '../../core/worker-contacts.js';
 import { statedStoragePlan } from '../../core/storage-report.js';
 import { harnessKeyState } from '../../core/secrets.js';
 import type { AdmittedProjects, MachineScope } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedStatement, bindNamed, namedStatement } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
 import { visibleProjectSql } from '../storage/visible-projects.js';
 
@@ -41,8 +41,8 @@ export interface SetupObservations {
 
 /** Current claims and authority gate capture; retained history alone establishes no machine's progress. */
 export async function readSetupProgress(env: ServerEnv, scope: MachineScope, admitted: AdmittedProjects, now: number): Promise<SetupObservations> {
-  const statements = scope.all ? adminSetup.bind(now, now, SETUP_CAPTURE_HARNESS_IDS)
-    : memberSetup.bind(scope.memberId, now, scope.memberId, now, SETUP_CAPTURE_HARNESS_IDS);
+  const statements = bindNamed(scope.all ? adminSetup : memberSetup, { ...admittedProjectsBinds(admitted), now, harnesses: SETUP_CAPTURE_HARNESS_IDS,
+    ...(scope.all ? {} : { member: scope.memberId }) });
   const [observations, [held], outputs] = await readSet(env.db, statements, bindNamed(queuedWork, admittedProjectsBinds(admitted)), ...(scope.all ? [producedRead.bind(now, RUN_ID_PREFIX, RUN_ID_PREFIX_END)] : []));
   const row = observations[0];
   if (row === undefined) throw new Error('Setup observations unavailable');
@@ -75,26 +75,29 @@ const queuedWork = admittedStatement<{ queued: number }>('identity.setupQueued',
     ON a.project_id = v.project_id AND a.status = '${runStatus.key.queued}' AND a.${IN_FLIGHT_RUN_STATUSES}) AS queued`);
 function setupStatement(all: boolean) {
   const liveClaim = `EXISTS (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_machine
-    WHERE c.machine_id = mc.machine_id AND c.member_id = mc.member_id AND ${credentialLive('c')})`;
+    WHERE c.machine_id = mc.machine_id AND c.member_id = mc.member_id AND ${credentialLive('c', '{now}')})`;
   const claims = `machine_claims mc INDEXED BY ${all ? 'idx_machine_claims_claimed' : 'idx_machine_claims_member'}`;
-  const claimScope = all ? 'mc.claimed_at >= 0' : 'mc.member_id = ?';
+  const claimScope = all ? 'mc.claimed_at >= 0' : 'mc.member_id = {member}';
+  // A member's newest captures are chosen among the Projects they may see; an administrator's are every one.
+  const admitted = all ? '' : ' AND s.project_id IN (SELECT project_id FROM v)';
   // Sessions whose agent isn't a known harness don't count.
   const capture = `EXISTS (SELECT 1 FROM ${claims} WHERE ${claimScope} AND ${liveClaim}
-    AND EXISTS (SELECT 1 FROM json_each(?) h WHERE EXISTS (SELECT 1 FROM (
+    AND EXISTS (SELECT 1 FROM json_each({harnesses}) h WHERE EXISTS (SELECT 1 FROM (
         SELECT s.project_id, s.session_id, s.created_by_token_id FROM sessions s INDEXED BY idx_sessions_harness_live
         WHERE s.machine_id = mc.machine_id AND s.agent = h.value
-          AND s.last_live_received_at IS NOT NULL AND s.last_live_received_at >= mc.claimed_at
+          AND s.last_live_received_at IS NOT NULL AND s.last_live_received_at >= mc.claimed_at${admitted}
         ORDER BY s.last_live_received_at DESC LIMIT ${SETUP_CAPTURE_CANDIDATES_PER_HARNESS}
       ) s WHERE EXISTS (SELECT 1 FROM member_credentials source WHERE source.id = s.created_by_token_id
           AND source.member_id = mc.member_id AND source.machine_id = mc.machine_id)
         AND ${visibleProjectSql('s')}
         AND NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id = s.project_id AND t.session_id = s.session_id))))`;
 
-  return read<Array<string | number>, SetupRow>({ name: all ? 'identity.setupAdmin' : 'identity.setupMember', sql: `SELECT
+  const select = `SELECT
     (SELECT COUNT(*) FROM ${claims} WHERE ${claimScope} AND ${liveClaim}) AS signed_in,
     ${all ? `(SELECT COUNT(*) FROM projects p INDEXED BY sqlite_autoindex_projects_1 WHERE p.project_id > '' AND p.archived_at IS NULL)` : '0'} AS projects,
     ${capture} AS live_capture,
-    EXISTS (SELECT 1 FROM runners WHERE id > '' AND state = 'enabled') AS enabled_runner` });
+    EXISTS (SELECT 1 FROM runners WHERE id > '' AND state = 'enabled') AS enabled_runner`;
+  return all ? namedStatement<SetupRow>('identity.setupAdmin', select) : admittedStatement<SetupRow>('identity.setupMember', select, { archived: true });
 }
 const adminSetup = setupStatement(true);
 const memberSetup = setupStatement(false);

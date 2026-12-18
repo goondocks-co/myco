@@ -18,10 +18,16 @@ import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { readWork } from '@myco-server-worker/read/work.js';
 import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
+import { captureRecency } from '@myco-server-worker/read/capture.js';
+import { credentialActivity } from '@myco-server-worker/read/credentials.js';
+import { listMachines, machineActivity, machineSummary } from '@myco-server-worker/read/machines.js';
+import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
+import { seedCredential } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 const NOW = 1_800_000_000_000;
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SEEN: AdmittedProjects = { kind: 'named', projectIds: ['a', 'b'] };
 type Fixture = ReturnType<typeof sqliteEnv>;
@@ -36,7 +42,10 @@ function project(f: Fixture, id: string, n: number) {
   run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('eg_'||?1,?1,'grant',1,1)", id);
   run("INSERT INTO external_grants(id,project_id,label,key_hash,created_by,created_at) VALUES('eg_'||?1,?1,?1,?1,'mem_machine_1',1)", id);
   for (let i = 0; i < n; i++) {
-    run(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at) VALUES(1,?1,?1||?2,'m','t',?3,?3,'codex',?3)`, id, i, at + i);
+    run(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,last_live_received_at)
+      VALUES(1,?1,?1||?2,'m','t',?3,?3,'codex',?3,?3)`, id, i, at + i * MINUTE);
+    run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+      SELECT ?1,?1||?2||value,?1||?2,value,'prompt','cli','{}','h',?3,?3 FROM json_each(json_array('t','t_a','t_b','t_hidden'))`, id, i, at + i * MINUTE);
     run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,session_id,created_at) VALUES(?1,?1||?2,'a1','type-'||?1,'active','x',?1||'0',?3)", id, i, at);
     run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,title,content,created_at,updated_at,token_id,received_at)
       VALUES(?1,?1||?2,?1||'0','e'||?1||?2,'m','h','active','t','x',?3,?3,'t',1)`, id, i, at);
@@ -61,6 +70,8 @@ function fixture(...projects: [id: string, n: number][]): Fixture {
   f.sqlite.run('PRAGMA foreign_keys=OFF');
   f.sqlite.run('DELETE FROM projects');
   f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a1','a1','built-in',1,1)");
+  f.sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_machine_1',1)");
+  for (const id of ['t', 't_a', 't_b', 't_hidden']) seedCredential(f.sqlite, { id, machineId: 'm', memberId: 'mem_machine_1', expiresAt: NOW + DAY });
   for (const [id, n] of projects) project(f, id, n);
   return f;
 }
@@ -68,6 +79,12 @@ function fixture(...projects: [id: string, n: number][]): Fixture {
 /** Each aggregate over `admitted`, by name. */
 const aggregates = (f: Fixture, admitted: AdmittedProjects): Record<string, () => Promise<unknown>> => {
   const { db, serverEnv: env } = f;
+  const own = { all: false, memberId: 'mem_machine_1' } as const;
+  /** The first page of two and the one after it. */
+  const pages = async (read: (ask: { limit: number; cursor?: string }) => Promise<{ rows: readonly unknown[]; cursor: string | null }>) => {
+    const first = await read({ limit: 2 });
+    return [first.rows, (await read({ limit: 2, cursor: first.cursor! })).rows];
+  };
   return {
     'spore total and types': () => sporeTotalAndFacets(db, admitted, admitted, {}),
     'spore total in days': () => sporeTotal(db, admitted, { fromDay: 0 }),
@@ -83,6 +100,13 @@ const aggregates = (f: Fixture, admitted: AdmittedProjects): Record<string, () =
     'Projects needing a repository': () => projectsNeedingRepository(db, { requests: [{ capability: 'canopy', scheduled: true }], projects: admitted, limit: 5 }),
     'setup\'s queue': () => readSetupProgress(env, { all: false, memberId: 'nobody' }, admitted, NOW).then(progress => progress.queuedWithoutRunner),
     agents: () => listAgents(db, admitted),
+    'a member\'s capture': () => captureRecency(db, NOW, 'mem_machine_1', admitted, own),
+    'an administrator\'s capture': () => captureRecency(db, NOW, 'mem_machine_1', admitted, { all: true }),
+    machines: () => listMachines(db, NOW, own, admitted),
+    'one machine': () => machineSummary(db, NOW, own, admitted, 'm'),
+    'credential activity': () => pages(ask => credentialActivity(db, 't', admitted, ask)),
+    'machine activity': () => pages(ask => machineActivity(db, 'm', own, admitted, ask)),
+    'newest live capture': () => todayMarks(db, admitted).then(marks => marks[1]!.split('|')[0]),
   };
 };
 
@@ -98,6 +122,7 @@ it('answers every aggregate the same beside one more Project outside the reader\
     // The extra Project does reach a read that covers it, so leaving it out is what kept the answer.
     if (!['setup\'s queue', 'spore total of a session'].includes(name)) expect(await whole[name]!(), `${name}, every Project`).not.toEqual(answer);
   }
+  expect((await machineActivity(beside.db, 'm', { all: false, memberId: 'another' }, SEEN)).rows, 'a machine someone else holds').toEqual([]);
   expect((await todayQueued(beside.db, SEEN)).map(row => row.project_id), 'the queue, by task and then Project').toEqual(['b', 'a']);
 });
 

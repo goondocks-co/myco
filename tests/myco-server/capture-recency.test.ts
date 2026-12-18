@@ -12,11 +12,12 @@ import { seedCredential } from './helpers/d1.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { Database } from 'bun:sqlite';
-import { CAPTURE_RECEIPT_GRAIN_MS, namedCaptureHeadSelect, unnamedCaptureHeadSelect } from '@myco-server-worker/db/schema-v708.js';
+import { CAPTURE_RECEIPT_GRAIN_MS } from '@myco-server-worker/db/schema-v708.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import type { CaptureRecencyRow } from '@myco-server-worker/db/capture/recency.js';
-import { captureRecencyWindow, CAPTURE_WINDOW_MS } from '@myco-server-worker/read/capture.js';
+import { captureRecencyRows, type CaptureRecencyRow } from '@myco-server-worker/db/capture/recency.js';
+import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
+import { CAPTURE_WINDOW_MS, captureRecency } from '@myco-server-worker/read/capture.js';
 
 /** The member-role account the tests act as, as the capture rows name it. */
 const LAPTOP_MEMBER = { id: 'mem_machine_2', label: 'machine_2' };
@@ -63,6 +64,10 @@ describe('capture recency', () => {
       ['laptop', null, LAPTOP_MEMBER], ['laptop', null, LAPTOP_MEMBER], ['desktop', null, LAPTOP_MEMBER],
     ]);
     expect(JSON.stringify(seen)).not.toContain('studio');
+    // A capture the reader may not see brings no older one of the same agent back into the window.
+    session('proj_2', 's7', 'desktop', 'pi', now);
+    expect((await captureRecency(fixture.db, now, LAPTOP_MEMBER.id, { kind: 'named', projectIds: ['proj_1'] }, { all: false, memberId: LAPTOP_MEMBER.id })).map(row => [row.agent, row.lastEventAt]))
+      .toEqual([['claude-code', now - 2 * CAPTURE_RECEIPT_GRAIN_MS], ['codex', now - 3_600_000]]);
   });
 
   it('keeps session upserts writable after each Health schema step', () => {
@@ -86,32 +91,28 @@ describe('capture recency', () => {
     } finally { sqlite.close(); }
   });
 
-  it('maintains the unrestricted receipt contract through upgrade, reclassification and head removal', async () => {
+  it('answers the newest receipt of every set of Projects through upgrade, reclassification and head removal', async () => {
     const sqlite = new Database(':memory:');
     sqlite.exec('PRAGMA foreign_keys=ON');
     try {
       for (const step of SCHEMA_STEPS.filter(step => step.version < 708)) for (const sql of step.statements) sqlite.exec(sql);
-      sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('first','First',1),('second','Second',1)");
+      sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('first','First',1),('second','Second',1),('newer','Newer',1)");
       sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent)
         VALUES ('first','old','new-machine','token',1,10,NULL),('first','imported','new-machine','token',2,20,NULL),
           ('first','custom','new-machine','token',3,30,'unreported'),('first','named-null','new-machine','token',4,35,'null'),
-          ('second','other-project','new-machine','token',5,40,NULL)`);
+          ('second','other-project','new-machine','token',5,40,NULL),
+          ('newer','unnamed','new-machine','token',6,90000,NULL),('newer','named','new-machine','token',6,90001,'unreported')`);
       for (const step of SCHEMA_STEPS.filter(step => step.version >= 708)) for (const sql of step.statements) sqlite.exec(sql);
       const db = sqliteRelationalStore(sqlite);
-      const plan = sqlite.query<{ detail: string }, [string]>(`EXPLAIN QUERY PLAN ${unnamedCaptureHeadSelect('?')}`).all('new-machine');
-      expect(plan.map(row => row.detail).join('\n')).toContain('SEARCH s USING INDEX idx_sessions_unnamed_machine (machine_id=?)');
-      const namedPlan = sqlite.query<{ id: number; parent: number; detail: string }, [string, string, string, string]>(
-        `EXPLAIN QUERY PLAN ${namedCaptureHeadSelect('?', '?')}`,
-      ).all('new-machine', 'unreported', 'new-machine', 'unreported');
-      expect(namedPlan.map(row => row.detail).join('\n')).toContain('SEARCH s USING INDEX idx_sessions_capture (last_received_at>?)');
-      const latest = namedPlan.find(row => /SCAN t USING (?:COVERING )?INDEX idx_sessions_capture/.test(row.detail));
-      expect(latest).toBeDefined();
-      expect(namedPlan.some(row => row.parent === latest?.parent && row.detail.includes('TEMP B-TREE'))).toBe(false);
       const matches = async () => {
-        const expected = sqlite.query<CaptureRecencyRow, [number]>(`SELECT machine_id,agent,last_received_at AS last_event_at,project_id FROM (
-          SELECT *,ROW_NUMBER() OVER (PARTITION BY machine_id,agent ORDER BY last_received_at / ? DESC,project_id,session_id) AS position
-          FROM sessions WHERE machine_id IS NOT NULL) WHERE position=1 ORDER BY last_event_at DESC,machine_id,agent`).all(CAPTURE_RECEIPT_GRAIN_MS);
-        expect(await captureRecencyWindow(db, 100)).toEqual(expected);
+        // A server-wide head outside the named Projects never stands in for their own newest, nor hides it.
+        for (const projectIds of [['first', 'second', 'newer'], ['first', 'second'], ['second'], ['first']]) for (const admitted of [{ kind: 'named', projectIds }, { kind: 'unrestricted' }] satisfies AdmittedProjects[]) {
+          const expected = sqlite.query<CaptureRecencyRow, [number, string]>(`SELECT machine_id,agent,last_received_at AS last_event_at,last_received_at-last_received_at%?1 AS minute,project_id FROM (
+            SELECT *,ROW_NUMBER() OVER (PARTITION BY machine_id,agent ORDER BY last_received_at/?1 DESC,project_id,session_id) AS position
+            FROM sessions WHERE machine_id IS NOT NULL AND project_id IN (SELECT project_id FROM projects JOIN json_each(?2) ON value=project_id)) WHERE position=1 ORDER BY last_event_at DESC,machine_id,agent`)
+            .all(CAPTURE_RECEIPT_GRAIN_MS, JSON.stringify(admitted.kind === 'named' ? projectIds : ['first', 'second', 'newer']));
+          expect(await captureRecencyRows(db, admitted, { all: true })).toEqual(expected);
+        }
         expect(sqlite.query<{ n: number }, [number]>(`SELECT COUNT(*) AS n FROM machine_capture_heads h WHERE NOT EXISTS (
           SELECT 1 FROM sessions s WHERE s.project_id=h.project_id AND s.session_id=h.session_id
             AND s.machine_id=h.machine_id AND json_quote(s.agent)=h.agent_json
@@ -149,8 +150,8 @@ describe('capture recency', () => {
         expect(f.sqlite.query("SELECT * FROM machine_capture_heads WHERE machine_id='order-machine'").get())
           .toEqual({ project_id: 'proj_1', machine_id: 'order-machine', agent_json: '"codex"', session_id: 'a', last_received_at: 0,
             last_live_received_at: null, last_trust_start_at: null });
-        expect(await captureRecencyWindow(f.db, CAPTURE_RECEIPT_GRAIN_MS))
-          .toEqual([{ machine_id: 'order-machine', agent: 'codex', last_event_at: 50_000, project_id: 'proj_1' }]);
+        expect(await captureRecencyRows(f.db, { kind: 'unrestricted' }, { all: true }))
+          .toEqual([{ machine_id: 'order-machine', agent: 'codex', last_event_at: 50_000, minute: 0, project_id: 'proj_1' }]);
       } finally { f.sqlite.close(); }
     }
   });

@@ -3,7 +3,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { credentialEvents } from '../db/credentials/activity.js';
 import { credentialPage } from '../db/identity/credential-pages.js';
 import { decodeProjectCursor, projectPage } from './project-cursor.js';
-import { clampLimit, decodeCursor, page, type Page } from './scope.js';
+import { clampLimit, decodeCursor, page, type AdmittedProjects, type Page } from './scope.js';
 
 export interface CredentialRow {
   id: string;
@@ -66,15 +66,15 @@ export async function listCredentials(
 }
 
 /**
- * What one credential wrote across every Project, newest first, over `idx_events_token_only (token_id, created_at,
+ * What one credential wrote in the Projects its reader is admitted to, newest first, over `idx_events_token_only (token_id, created_at,
  * event_id, project_id)`. An event is keyed by its Project and its id, so the cursor carries both; a cursor this list
  * did not issue reads nothing, and the route refuses it first.
  */
-export async function credentialActivity(db: RelationalStore, tokenId: string, opts: { limit?: number; cursor?: string } = {}): Promise<Page<ActivityRow>> {
+export async function credentialActivity(db: RelationalStore, tokenId: string, admitted: AdmittedProjects, opts: { limit?: number; cursor?: string } = {}): Promise<Page<ActivityRow>> {
   const limit = clampLimit(opts.limit);
   const after = opts.cursor === undefined ? null : decodeProjectCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return { rows: [], cursor: null };
-  const rows = (await credentialEvents(db, tokenId, after, limit + 1)).map((r) => ({
+  const rows = (await credentialEvents(db, tokenId, admitted, after, limit + 1)).map((r) => ({
     eventId: r.event_id,
     projectId: r.project_id,
     sessionId: r.session_id,

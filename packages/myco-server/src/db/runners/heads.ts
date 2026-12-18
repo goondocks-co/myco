@@ -1,8 +1,7 @@
 import { FINISHED_SQL } from '../run-statuses.js';
 import { finishedRun, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
-import type { RelationalStore } from '../../core/adapters.js';
 import { trigger, type Trigger } from '../ddl.js';
-import { read, readSet, write } from '../index.js';
+import { write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 
 const MACHINE_HEAD_PROJECTION = 'machine_head';
@@ -13,8 +12,6 @@ const RUNNER_PHASE = 'runnerHeads';
 const everyPhase = (projection: string, phases: readonly string[]) =>
   `(SELECT COUNT(*) FROM projection_catchup WHERE projection='${projection}' AND done=1)=${phases.length}`;
 
-/** Whether the machine heads have caught up with capture. */
-export const MACHINE_HEADS_READY_SQL = `EXISTS(SELECT 1 FROM projection_catchup WHERE projection='${MACHINE_HEAD_PROJECTION}' AND phase='${CAPTURE_PHASE}' AND done=1)`;
 export const RUNNER_HEADS_READY_SQL = everyPhase(RUNNER_HEAD_PROJECTION, [RUNNER_PHASE]);
 
 const mergeCapture = (insert: string): string => `${insert}
@@ -117,17 +114,4 @@ export function headSchemaStatements(): string[] {
     phaseSeed(MACHINE_HEAD_PROJECTION, CAPTURE_PHASE, 'machine_capture_heads'),
     phaseSeed(RUNNER_HEAD_PROJECTION, RUNNER_PHASE, 'runners'),
   ];
-}
-
-interface MachineHeadRow {
-  machine_id: string;
-  latest_capture_at: number | null;
-}
-const pageHeads = read<[machines: string], MachineHeadRow>({ name: 'runnerHeads.machines', sql: `SELECT machine_id,latest_capture_at FROM machine_head WHERE machine_id IN (SELECT value FROM json_each(?1))` });
-const machineReady = read<[], { ready: number }>({ name: 'runnerHeads.machineReady', sql: `SELECT ${MACHINE_HEADS_READY_SQL} AS ready` });
-
-/** The page's machine heads and whether they are complete, in one snapshot. */
-export async function machineHeadPage(db: RelationalStore, machineIds: readonly string[]) {
-  const [heads, [ready]] = await readSet(db, pageHeads.bind(JSON.stringify(machineIds)), machineReady.bind());
-  return { heads, building: ready?.ready !== 1 };
 }

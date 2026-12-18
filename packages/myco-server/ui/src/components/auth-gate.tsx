@@ -1,8 +1,9 @@
 import { useLocation } from 'react-router-dom';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Button, ReadState } from '../design';
 import { useMe } from '../hooks/use-me';
 import { ApiError, SignedOutError } from '../lib/api';
+import { viewerOf } from '../lib/query-client';
 import { readPendingLink } from '../lib/pending-link';
 import { SignedOut } from '../pages/SignedOut';
 
@@ -39,7 +40,8 @@ function Unreachable({ retry }: { retry: () => void }) {
  * whatever the answer: `/link` holds an identity-link key that must survive the
  * sign-in the visitor is about to do, and decides its own states from the same
  * query; `/join` hands an invitation to a machine, which needs no sign-in, so
- * the session is not even asked there.
+ * the session is not even asked there. When the viewer's role changes, the pages mount anew, so none keeps what the
+ * role before it was shown.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -49,5 +51,5 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (me.error instanceof SignedOutError) return <SignedOut />;
   if ((me.error ?? me.failureReason) && me.data === undefined) return <Unreachable retry={() => { void me.refetch(); }} />;
   if (me.isPending) return <Splash />;
-  return <ReadState data={me.data} pending={me.isPending} error={me.error} onRetry={() => void me.refetch()} label="sign-in">{() => children}</ReadState>;
+  return <ReadState data={me.data} pending={me.isPending} error={me.error} onRetry={() => void me.refetch()} label="sign-in">{held => <Fragment key={viewerOf(held)}>{children}</Fragment>}</ReadState>;
 }

@@ -1,3 +1,6 @@
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { read } from '../index.js';
 
 export const LIVE_CAPTURE_FIELDS = ['last_live_received_at', 'last_trust_start_at'] as const;
@@ -20,4 +23,11 @@ const latest = read<[], { at: number | null }>({ name: 'meta.captureMark', sql: 
   UNION ALL SELECT MAX(last_live_received_at) AS at FROM sessions INDEXED BY idx_sessions_unclaimed_live
     WHERE machine_id IS NULL AND last_live_received_at IS NOT NULL)` });
 
-export const latestLiveCapture = () => latest.bind();
+/** The same over the admitted Projects, one seek in each. */
+const latestAdmitted = admittedStatement<{ at: number | null }>('meta.captureMarkAdmitted', `SELECT MAX((SELECT s.last_live_received_at
+  FROM sessions s INDEXED BY idx_sessions_project_live WHERE s.project_id=v.project_id AND s.last_live_received_at IS NOT NULL
+  ORDER BY s.last_live_received_at DESC LIMIT 1)) AS at FROM v`, { archived: true });
+
+/** The newest live capture a reader may know of. One who reads every Project reads the heads, which cover them all. */
+export const latestLiveCapture = (admitted: AdmittedProjects) =>
+  admitted.kind === 'unrestricted' ? latest.bind() : bindNamed(latestAdmitted, admittedProjectsBinds(admitted));

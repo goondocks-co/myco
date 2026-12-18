@@ -12,7 +12,7 @@ import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.j
 import { capturingRead, creationRefusal, creationStillAllowed, joinRepository, requireProjectCreation } from '../db/storage/projects.js';
 import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
 import { ownMachineNames } from '../read/capture.js';
-import type { MachineScope } from '../read/scope.js';
+import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
 import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
@@ -192,8 +192,8 @@ export const repositoryReports = {
 };
 
 /** One page of the repositories the machines in scope could not capture, with the viewer's own machines named. */
-export async function uncapturedRepositories({ db, memberId, now, machines }: Member & { machines: MachineScope }, { cursor }: { cursor?: string }) {
+export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor }: { cursor?: string }) {
   if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
-  const page = await listUncaptured(db, machines, now, { cursor });
+  const page = await listUncaptured(db, { memberId, admitted, now }, { cursor });
   return { ...page, names: await ownMachineNames(db, memberId, now, [...new Set(page.rows.map(row => row.machineId))]) };
 }

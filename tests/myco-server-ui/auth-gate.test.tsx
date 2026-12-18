@@ -13,6 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
+import { fetchJson } from '../../packages/myco-server/ui/src/lib/api';
 import { createQueryClient } from '../../packages/myco-server/ui/src/lib/query-client';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 
@@ -113,6 +114,24 @@ describe('the auth gate', () => {
     expect(await screen.findByText('Sign in with GitHub')).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(asked.filter((p) => p === '/auth/me')).toEqual(['/auth/me', '/auth/me']);
+  });
+
+  it.each(['read', 'change'])('drops what an administrator was shown once a refused %s shows the viewer is one no longer', async (kind) => {
+    let role: 'admin' | 'member' = 'admin';
+    const client = createQueryClient({ retryDelay: 0 });
+    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: { ...ME.member, role } })), '/api/projects': () => Response.json({ projects: [] }),
+      '/api/admin-read': () => role === 'admin' ? Response.json({ secret: 'kept' }) : Response.json({ error: 'not_admin' }, { status: 403 }) });
+    render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects']}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+    const before = await screen.findByRole('heading', { name: 'Projects', level: 1 });
+    const read = (key: string) => client.fetchQuery({ queryKey: [key], staleTime: 0, queryFn: () => fetchJson('/api/admin-read') });
+    await read('shown');
+    expect(client.getQueryData(['shown'])).toEqual({ secret: 'kept' });
+    role = 'member';
+    const change = () => client.getMutationCache().build(client, { mutationFn: () => fetchJson('/api/admin-read') }).execute(undefined);
+    await act(async () => { await (kind === 'read' ? read('refused') : change()).catch(() => undefined); });
+    await waitFor(() => expect(client.getQueryData(['shown'])).toBeUndefined());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Projects', level: 1 }) === before).toBe(false));
+    client.clear();
   });
 
   it('a member reaches the application', async () => {

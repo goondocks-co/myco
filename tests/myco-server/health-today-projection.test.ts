@@ -126,19 +126,19 @@ describe('maintained Health and Today contracts', () => {
     const f = fixture();
     try {
       f.run('r', 'running');
-      let marks = await todayMarks(f.db);
+      let marks = await todayMarks(f.db, { kind: 'unrestricted' });
       for (const sql of ["UPDATE agent_runs SET status='completed',completed_at=1 WHERE id='r'", "UPDATE agent_runs SET held_by='worker',completed_at=1 WHERE id='r'", "DELETE FROM agent_runs WHERE id='r'"]) {
-        f.sqlite.run(sql); const next = await todayMarks(f.db); expect(next[0]).not.toBe(marks[0]); marks = next;
+        f.sqlite.run(sql); const next = await todayMarks(f.db, { kind: 'unrestricted' }); expect(next[0]).not.toBe(marks[0]); marks = next;
       }
       f.sqlite.run("INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at) VALUES('proj_1','p','s','e','m','p','body','h','active',1,1,'tok_1',1)");
-      marks = await todayMarks(f.db);
+      marks = await todayMarks(f.db, { kind: 'unrestricted' });
       for (const sql of ["UPDATE plans SET title='changed',updated_at=1 WHERE plan_key='p'", "DELETE FROM plans WHERE plan_key='p'"]) {
-        f.sqlite.run(sql); const next = await todayMarks(f.db); expect(next[3]).not.toBe(marks[3]); marks = next;
+        f.sqlite.run(sql); const next = await todayMarks(f.db, { kind: 'unrestricted' }); expect(next[3]).not.toBe(marks[3]); marks = next;
       }
       f.sqlite.run("INSERT INTO spore_curation_changes(project_id,revision,dirty) VALUES('proj_1',1,1) ON CONFLICT(project_id) DO UPDATE SET revision=revision+1");
-      marks = await todayMarks(f.db);
+      marks = await todayMarks(f.db, { kind: 'unrestricted' });
       f.sqlite.run("DELETE FROM spore_curation_changes WHERE project_id='proj_1'");
-      expect((await todayMarks(f.db))[2]).not.toBe(marks[2]);
+      expect((await todayMarks(f.db, { kind: 'unrestricted' }))[2]).not.toBe(marks[2]);
     } finally { f.sqlite.close(); }
   });
 
@@ -163,9 +163,9 @@ describe('maintained Health and Today contracts', () => {
     try {
       const record = { id: 'recorded', agentId: 'a', task: 'extract-curate', provider: null, model: null, runContext: null, dispatchedBy: null, startedAt: NOW };
       expect(await recordDispatch(f.db, { projectId: 'proj_1' }, record)).toBe(true);
-      const marks = await todayMarks(f.db);
+      const marks = await todayMarks(f.db, { kind: 'unrestricted' });
       expect(await recordDispatch(f.db, { projectId: 'proj_1' }, record)).toBe(false);
-      expect(await todayMarks(f.db)).toEqual(marks);
+      expect(await todayMarks(f.db, { kind: 'unrestricted' })).toEqual(marks);
       expect(f.sqlite.query("SELECT id FROM agent_runs WHERE id='recorded'").all()).toEqual([{ id: 'recorded' }]);
     } finally { f.sqlite.close(); }
   });
@@ -220,17 +220,17 @@ describe('maintained Health and Today contracts', () => {
       f.run('q', 'queued');
       await recordQueueHolder(f.db, { projectId: 'proj_1' }, 'q', 'worker');
       const before = f.sqlite.query("SELECT * FROM agent_runs WHERE id='q'").get();
-      const marks = await todayMarks(f.db);
+      const marks = await todayMarks(f.db, { kind: 'unrestricted' });
       await recordQueueHolder(f.db, { projectId: 'proj_1' }, 'q', 'worker');
       expect(f.sqlite.query("SELECT * FROM agent_runs WHERE id='q'").get()).toEqual(before);
-      expect(await todayMarks(f.db)).toEqual(marks);
+      expect(await todayMarks(f.db, { kind: 'unrestricted' })).toEqual(marks);
       f.sqlite.run("UPDATE agent_runs SET status=status,held_by=held_by,completed_at=completed_at WHERE id='q'");
-      expect(await todayMarks(f.db)).toEqual(marks);
+      expect(await todayMarks(f.db, { kind: 'unrestricted' })).toEqual(marks);
       f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin) VALUES('proj_1','budget','a','extract-curate','queued','automatic')");
       await recordQueueHolder(f.db, { projectId: 'proj_1' }, 'budget', 'budget', { usd: 1, at: NOW });
-      const budgetMarks = await todayMarks(f.db);
+      const budgetMarks = await todayMarks(f.db, { kind: 'unrestricted' });
       await recordQueueHolder(f.db, { projectId: 'proj_1' }, 'budget', 'budget', { usd: 2, at: NOW + 1 });
-      expect(await todayMarks(f.db)).toEqual(budgetMarks);
+      expect(await todayMarks(f.db, { kind: 'unrestricted' })).toEqual(budgetMarks);
       expect(f.sqlite.query("SELECT json_extract(run_context,'$.budgetEstimateUsd') AS usd FROM agent_runs WHERE id='budget'").get()).toEqual({ usd: 2 });
     } finally { f.sqlite.close(); }
   });

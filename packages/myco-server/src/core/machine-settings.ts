@@ -17,14 +17,10 @@ import { leafRuleViolation, type LeafSpec } from './settings.js';
 import {
   acknowledgeMachineRevision, clearMachineLeaf, commitLeafEdits, invalidateMachineCache, noteMachineContract, publishMachineSnapshot, putMachineLeaf,
   reportMachineUpdates, readClaimant, readMachineLeaf, readMachineRows, readRootDocuments, repairMachineLeaf,
-  type LeafEdit, type MachineSettingRow,
+  type ClaimedMachine, type LeafEdit, type MachineSettingRow,
 } from '../db/settings/machines.js';
+import { CONNECT_ROOTS_LEAF } from '../db/settings/admission.js';
 
-/**
- * The repositories a machine is told to connect from "Needs you", by key: each names the project it joins, or `''` for
- * the project it resolves by its remote or creates. Written by the connect, read by the machine's next hook there.
- */
-const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
 /** The folders whose repositories the machine never asks about: the member's own setting, which the machine applies. */
 const QUIET_ROOTS_LEAF = 'capture.quiet_roots';
 
@@ -62,15 +58,15 @@ export async function machineAccess(db: RelationalStore, actorId: string, machin
   return claim.member_id === actorId ? 'allowed' : 'forbidden';
 }
 
-/** Stored values and the revision their member last confirmed, read in one database snapshot. */
-export async function readMachineSettings(db: RelationalStore, machineId: string): Promise<MachineLeaf[]> {
-  return resolveMachineSettings(await readMachineRows(db, machineId));
-}
-
-/** The same for the member who claims the machine, in that one read, or null where the claim is no longer theirs. */
-export async function readClaimedMachineSettings(db: RelationalStore, machineId: string, memberId: string): Promise<MachineLeaf[] | null> {
-  const held = await readMachineRows(db, machineId);
-  return held[0]?.member_id === memberId ? resolveMachineSettings(held) : null;
+/**
+ * Stored values and the revision the machine last confirmed, in one snapshot, or null where the claim is not theirs.
+ * Each of the machine's sign-ins may be sent different connections, so the settings are applied when the machine holds
+ * what any one of them is sent.
+ */
+export async function readClaimedMachineSettings(db: RelationalStore, machine: ClaimedMachine): Promise<MachineLeaf[] | null> {
+  const held = await readMachineRows(db, machine);
+  const sent = await Promise.all([...new Set(held.map(row => row.bound))].map(bound => resolveMachineSettings(held.filter(row => row.bound === bound))));
+  return sent.find(([leaf]) => leaf!.application === 'applied') ?? sent[0] ?? null;
 }
 
 async function resolveMachineSettings(results: MachineSettingRow[]): Promise<MachineLeaf[]> {
@@ -194,14 +190,16 @@ export async function resetMachineLeaf(db: RelationalStore, machineId: string, l
 
 /**
  * The settings a machine is answered with: its own leaves, keyed by leaf, when the member asking claims the machine,
- * and null for any other: a credential that joined no machine (a run's) is told nothing about any.
+ * and null for any other: a credential that joined no machine (a run's) is told nothing about any. It is told to connect
+ * a repository only to a Project its credential reaches.
  */
 export async function machineBlockFor(
-  db: RelationalStore, memberId: string, machineId: string, support: { machineSettingsFeature?: boolean; machineSettingsRevision?: string; machineSettingsOrder?: number; machineSettingsInvalidated?: boolean; machineUpdateReport?: MachineUpdateReport; clock?: () => number; answer?: 'changes' } = {},
+  db: RelationalStore, machine: ClaimedMachine, support: { machineSettingsFeature?: boolean; machineSettingsRevision?: string; machineSettingsOrder?: number; machineSettingsInvalidated?: boolean; machineUpdateReport?: MachineUpdateReport; clock?: () => number; answer?: 'changes' } = {},
 ): Promise<MachineSettingsBlock | null> {
-  let snapshot = await readMachineRows(db, machineId);
+  const { memberId, machineId } = machine;
+  let snapshot = await readMachineRows(db, machine);
   const claim = snapshot[0];
-  if (claim?.member_id !== memberId) return null;
+  if (claim === undefined) return null;
   let changed = false;
   if (support.machineSettingsFeature === true && claim.settings_contract_supported !== 1) {
     await noteMachineContract(db, machineId, memberId); changed = true;
@@ -222,9 +220,9 @@ export async function machineBlockFor(
       changed = true;
     }
   }
-  if (changed) snapshot = await readMachineRows(db, machineId);
+  if (changed) snapshot = await readMachineRows(db, machine);
   for (let attempt = 0; attempt < MACHINE_SETTINGS_SNAPSHOT_ATTEMPTS; attempt += 1) {
-    if (snapshot[0]?.member_id !== memberId) return null;
+    if (snapshot.length === 0) return null;
     const settings = await resolveMachineSettings(snapshot);
     const leaves = Object.fromEntries(settings.filter(leaf => MACHINE_LEAVES.includes(leaf.leaf)).map((leaf) => [leaf.leaf, leaf.nextEffective]));
     if (support.machineSettingsFeature !== true) return { leaves };
@@ -238,7 +236,7 @@ export async function machineBlockFor(
       ));
       return { leaves, feature: MACHINE_SETTINGS_FEATURE, revision, ...(snapshot[0]?.settings_cached_revision === revision ? { cacheConfirmed: true as const } : {}), ...(support.machineUpdateReport === undefined ? {} : { updateRequests: updates, serverNow: (support.clock ?? Date.now)() }) };
     }
-    snapshot = await readMachineRows(db, machineId);
+    snapshot = await readMachineRows(db, machine);
   }
   throw new Error('Machine settings changed while preparing their revision.');
 }

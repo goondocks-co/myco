@@ -47,9 +47,9 @@ export const uncaptured: ParityScenario = {
         return ((await res.json()) as { items: Array<{ machineId: string; label: string; member: { id: string } }> }).items
           .filter((item) => item.machineId === otherMachine || item.machineId === MACHINE_ID).map((item) => item.label).sort();
       };
-      // The other member reads their own machine's repository alone; an administrator reads both.
+      // Each reads their own machine's repository alone, an administrator too.
       expect(await listed(asOther)).toEqual(['theirs']);
-      expect(await listed(owner)).toEqual(['mine', 'theirs']);
+      expect(await listed(owner)).toEqual(['mine']);
 
       // The other member cannot connect this machine's repository, and can connect their own.
       const connect = (headers: Record<string, string>, machineId: string, rootKey: string) =>

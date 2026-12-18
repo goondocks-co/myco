@@ -1,25 +1,61 @@
 import { MACHINE_UPDATE_LEAVES } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
-import { rootDocumentsOf, rootDocumentsRead } from './admission.js';
+import { CONNECT_ROOTS_LEAF, rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
 /** The machine's claimant is still the actor and still a live member: a claim revoked mid-request never writes. */
 const claimedBy = (machine: string, member: string): string => `EXISTS (SELECT 1 FROM machine_claims claim JOIN members member ON member.id = claim.member_id
   WHERE claim.machine_id = ${machine} AND claim.member_id = ${member} AND member.revoked_at IS NULL)`;
 
 export interface MachineSettingRow {
-  member_id: string; settings_report_order: number;
+  /** The one Project the sign-in these rows are for may be told of, or null for every one its reader sees. */
+  bound: string | null;
+  settings_report_order: number;
   leaf: string | null; value: string | null; updated_at: number | null; updated_by: string | null;
   settings_revision: number; settings_cached_revision: string | null; settings_cached_values: string | null; settings_contract_supported: number;
 }
 
 const claimant = read<[machine: string], { member_id: string }>({ name: 'machineSettings.claimant', sql: 'SELECT member_id FROM machine_claims WHERE machine_id=?1' });
-const all = read<[machine: string], MachineSettingRow>({ name: 'machineSettings.read', sql: `SELECT s.leaf,s.value,s.updated_at,s.updated_by,c.member_id,c.settings_report_order,c.settings_revision,c.settings_cached_revision,c.settings_cached_values,c.settings_contract_supported
-  FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id WHERE c.machine_id=?1` });
+
+const unseen = (entry: string) => `NOT EXISTS (SELECT 1 FROM v WHERE v.project_id=${entry}.value)`;
+/** The connections in `document` without those to a Project `withheld`; the stored text itself where there is none, so one that cannot be read still reads so. */
+function connectionsIn(document: string, withheld: (entry: string) => string): string {
+  const outside = `j.type='text' AND j.value<>'' AND (${withheld('j')})`;
+  return `CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(${document}) THEN ${document} END) j WHERE typeof(j.key)='text' AND ${outside})
+    THEN (SELECT json_group_object(j.key,json(CASE WHEN j.type IN ('object','array') THEN j.value WHEN j.type IN ('true','false') THEN j.type ELSE json_quote(j.value) END))
+      FROM json_each(${document}) j WHERE NOT (${outside})) ELSE ${document} END`;
+}
+const applied = `json_extract(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')`;
+/**
+ * What the member's own machine is set to, and what it last confirmed, naming only the Projects the reader may see. A
+ * machine can hold several sign-ins at once and is sent a connection only to a Project the one it presents reaches: the
+ * rows come once for each Project `bound` names, and once where it names none.
+ */
+const claimed = (name: string, bound: string) => admittedStatement<MachineSettingRow>(`machineSettings.${name}`, `,
+  sent(bound) AS MATERIALIZED (${bound})
+  SELECT sent.bound,s.leaf,CASE WHEN s.leaf='${CONNECT_ROOTS_LEAF}' THEN ${connectionsIn('s.value', entry => `${unseen(entry)} OR (sent.bound IS NOT NULL AND ${entry}.value<>sent.bound)`)} ELSE s.value END AS value,
+    s.updated_at,s.updated_by,c.settings_report_order,c.settings_revision,c.settings_cached_revision,c.settings_contract_supported,
+    CASE WHEN json_type(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')='object'
+      THEN json_set(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"',json(${connectionsIn(applied, unseen)})) ELSE c.settings_cached_values END AS settings_cached_values
+  FROM machine_claims c LEFT JOIN sent LEFT JOIN machine_settings s ON s.machine_id=c.machine_id WHERE c.machine_id={machine} AND c.member_id={member} ORDER BY sent.bound`, { archived: true });
+const presented = claimed('presented', 'SELECT bound_project_id FROM member_credentials WHERE id={token}');
+const LIVE = 'member_id={member} AND machine_id={machine} AND revoked_at IS NULL AND expires_at>{now} AND binding_ended_at IS NULL';
+/** What every live sign-in of the machine is bound to: the newest one bound to none answers for all of those. */
+const everySignin = claimed('read', `SELECT DISTINCT bound_project_id FROM member_credentials INDEXED BY idx_member_bindings WHERE bound_project_id>'' AND ${LIVE}
+    UNION ALL SELECT NULL WHERE EXISTS (SELECT 1 FROM member_credentials INDEXED BY idx_member_credentials_machine WHERE bound_project_id IS NULL AND ${LIVE})`);
 const leafRow = read<[machine: string, leaf: string], { value: string }>({ name: 'machineSettings.leaf', sql: 'SELECT value FROM machine_settings WHERE machine_id=?1 AND leaf=?2' });
 
 export const readClaimant = (db: RelationalStore, machine: string) => first(db, claimant.bind(machine));
-export const readMachineRows = (db: RelationalStore, machine: string) => rows(db, all.bind(machine));
+/** A machine as one member reads it: whose it must be, the Projects its settings may name, and the sign-in they are sent to, or the time at which every live one counts. */
+export type ClaimedMachine = { machineId: string; memberId: string; admitted: AdmittedProjects } & ({ tokenId: string } | { now: number });
+/** The machine's settings as each sign-in is sent them, or no row where the member does not claim it. */
+export const readMachineRows = (db: RelationalStore, { machineId, memberId, admitted, ...to }: ClaimedMachine) => {
+  const values = { ...admittedProjectsBinds(admitted), machine: machineId, member: memberId };
+  return rows(db, 'tokenId' in to ? bindNamed(presented, { ...values, token: to.tokenId }) : bindNamed(everySignin, { ...values, now: to.now }));
+};
 /** The stored text of the leaves that place a machine's repositories, by leaf, or null where the member does not claim the machine. */
 export const readRootDocuments = async (db: RelationalStore, machine: string, member: string) => rootDocumentsOf(await rows(db, rootDocumentsRead(machine, member)));
 export const readMachineLeaf = (db: RelationalStore, machine: string, leaf: string) => first(db, leafRow.bind(machine, leaf));

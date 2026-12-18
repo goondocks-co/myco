@@ -5,7 +5,9 @@ export const CAPTURE_RECEIPT_GRAIN_MS = 60_000;
 
 const groupOf = (row: string) => `machine_id=${row}.machine_id AND agent_json=json_quote(${row}.agent)`;
 const columns = 'project_id,machine_id,agent_json,session_id,last_received_at';
-const receiptMinuteOf = (row: string) => `(${row}.last_received_at - ((${row}.last_received_at % ${CAPTURE_RECEIPT_GRAIN_MS} + ${CAPTURE_RECEIPT_GRAIN_MS}) % ${CAPTURE_RECEIPT_GRAIN_MS}))`;
+/** The minute an instant falls in, which is the grain receipts are ranked by. */
+export const receiptMinuteSql = (at: string) => `(${at} - ((${at} % ${CAPTURE_RECEIPT_GRAIN_MS} + ${CAPTURE_RECEIPT_GRAIN_MS}) % ${CAPTURE_RECEIPT_GRAIN_MS}))`;
+const receiptMinuteOf = (row: string) => receiptMinuteSql(`${row}.last_received_at`);
 const valuesOf = (row: string) => `${row}.project_id,${row}.machine_id,json_quote(${row}.agent),${row}.session_id,${receiptMinuteOf(row)}`;
 
 /** Receipt minutes order heads; equal minutes choose the canonical project and session. */

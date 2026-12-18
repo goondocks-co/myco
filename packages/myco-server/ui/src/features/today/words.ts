@@ -401,12 +401,8 @@ const HARNESS_REPAIR_TITLE: Readonly<Record<Extract<AttentionItem, { kind: 'harn
 };
 
 
-/** The machine a repository sits on, as the viewer reads it: theirs by its name, anyone else's by its member. */
-export function repositoryMachine(item: Pick<UncapturedRootItem, 'machineName' | 'member'>, viewerId: string | null): string {
-  if (item.member.id === viewerId) return item.machineName !== null && item.machineName.trim() !== '' ? item.machineName.trim() : 'your machine';
-  const who = memberLabel(item.member);
-  return who === null ? 'a member’s machine' : `${who}’s machine`;
-}
+/** The viewer's own machine a repository sits on, by the name they gave it. */
+export const repositoryMachine = (item: Pick<UncapturedRootItem, 'machineName'>): string => item.machineName?.trim() || 'your machine';
 
 const REASON_WORDS: Readonly<Record<UncapturedReason, (machine: string) => string>> = {
   outside_folders: (machine) => `It’s outside the folders ${machine} captures.`,
@@ -424,7 +420,7 @@ const HELD_WORDS: Readonly<Record<HeldState, (machine: string) => string>> = {
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** One repository a member's machine is not capturing yet: what it is, why, what its machine keeps meanwhile, and when its machine last met it. */
+/** One repository the viewer's own machine is not capturing yet: what it is, why, what its machine keeps meanwhile, and when its machine last met it. */
 export interface RepositoryWords {
   title: string;
   detail: string;
@@ -434,8 +430,8 @@ export interface RepositoryWords {
   tone: 'warn' | 'bad';
 }
 
-export function repositoryWords(item: UncapturedRootItem, now: number, viewerId: string | null): RepositoryWords {
-  const machine = repositoryMachine(item, viewerId);
+export function repositoryWords(item: UncapturedRootItem, now: number): RepositoryWords {
+  const machine = repositoryMachine(item);
   return {
     title: `${item.label} isn’t being captured yet`,
     detail: REASON_WORDS[item.reason](machine),

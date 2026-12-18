@@ -248,7 +248,7 @@ describe('what a Project holds', () => {
 });
 
 describe('the repositories machines could not capture', () => {
-  it('pages ties by machine and root without skipping or repeating one, for an administrator and for a member, from machines in contact alone', async () => {
+  it('pages ties by machine and root without skipping or repeating one, a member\'s own, from machines in contact alone', async () => {
     const r = rig();
     for (const id of ['mem_a', 'mem_b']) r.sqlite.run(`INSERT INTO members (id, role, created_at) VALUES (?, 'member', 1)`, [id]);
     for (const machineId of ['m1', 'm2']) await issueMemberToken(r.db, { memberId: 'mem_a', machineId }, NOW);
@@ -256,20 +256,37 @@ describe('the repositories machines could not capture', () => {
     const root = (machine: string, key: string, member: string, seen: number) => r.sqlite.run(`INSERT INTO uncaptured_roots
       (machine_id, root_key, member_id, label, remote, reason, misses, held, first_seen_at, last_seen_at) VALUES (?, ?, ?, 'repo', NULL, 'no_remote', 1, 'held', 1, ?)`, [machine, key, member, seen]);
     root('m2', 'k1', 'mem_a', 100); root('m1', 'k2', 'mem_a', 100); root('m1', 'k1', 'mem_a', 100); root('m1', 'k3', 'mem_b', 50); root('m_former', 'k4', 'mem_a', 200);
-    const walk = async (scope: Parameters<typeof listUncaptured>[1]) => {
+    const walk = async () => {
       const seen: string[] = [];
       let cursor: string | undefined;
       do {
-        const page = await listUncaptured(r.db, scope, NOW, cursor === undefined ? {} : { cursor });
+        const page = await listUncaptured(r.db, { memberId: 'mem_a', admitted: { kind: 'unrestricted' }, now: NOW }, cursor === undefined ? {} : { cursor });
         seen.push(...page.rows.map(row => `${row.machineId}/${row.rootKey}`));
         cursor = page.cursor ?? undefined;
       } while (cursor !== undefined);
       return seen;
     };
-    expect(await walk({ all: true })).toEqual(['m2/k1', 'm1/k2', 'm1/k1', 'm1/k3']);
-    expect(await walk({ all: false, memberId: 'mem_a' })).toEqual(['m2/k1', 'm1/k2', 'm1/k1']);
+    expect(await walk()).toEqual(['m2/k1', 'm1/k2', 'm1/k1']);
     await issueMemberToken(r.db, { memberId: 'mem_a', machineId: 'm_former' }, NOW);
-    expect(await walk({ all: false, memberId: 'mem_a' })).toEqual(['m_former/k4', 'm2/k1', 'm1/k2', 'm1/k1']);
+    expect(await walk()).toEqual(['m_former/k4', 'm2/k1', 'm1/k2', 'm1/k1']);
+  });
+
+  it('says a Project is archived only where the reader may see that Project, whether it holds the remote or the machine was told to join it', async () => {
+    const r = rig();
+    await issueMemberToken(r.db, { memberId: 'mem_machine_1', machineId: 'm1' }, NOW);
+    r.sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m1','mem_machine_1',1)");
+    r.sqlite.run("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('held','h',1,1),('told','t',1,1)");
+    r.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/held','held',1)");
+    r.sqlite.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('m1','capture.connect_roots','{"k-told":"told"}',1,'mem_machine_1')`);
+    for (const [key, remote] of [['k-held', 'github.com/Acme/Held'], ['k-told', null]]) r.sqlite.run(`INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,remote,reason,first_seen_at,last_seen_at)
+      VALUES('m1',?,'mem_machine_1','repo',?,'archived',1,1)`, [key!, remote!]);
+    const reasons = async (...projectIds: string[]) => Object.fromEntries((await listUncaptured(r.db, { memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds }, now: NOW })).rows.map(row => [row.rootKey, row.reason]));
+    expect(await reasons('held', 'told')).toEqual({ 'k-held': 'archived', 'k-told': 'archived' });
+    expect(await reasons('held')).toEqual({ 'k-held': 'archived', 'k-told': 'refused' });
+    expect(await reasons('told')).toEqual({ 'k-held': 'refused', 'k-told': 'archived' });
+    // With the connection cleared, nothing says which Project it was.
+    r.sqlite.run("UPDATE machine_settings SET value='{}'");
+    expect(await reasons('held', 'told')).toEqual({ 'k-held': 'archived', 'k-told': 'refused' });
   });
 
   it('refuses a cursor it did not issue', async () => {

@@ -216,6 +216,7 @@ const PLANS: Array<{ project: ProjectKey; session: number; status: (typeof PLAN_
  */
 export const WAITING_REPOSITORIES = [
   { machine: 'studio', rootKey: 'a1b2c3d4e5f60718', label: 'gadget', remote: 'github.com/acme/gadget', reason: 'outside_folders', held: 'held', sessions: 4, seenAgo: 25, firstAgo: 3 * 24 * 60 },
+  { machine: 'studio', rootKey: '07182930a4b5c6d7', label: 'scratch-pad', remote: null, reason: 'no_remote', held: 'held', sessions: 1, seenAgo: 4 * 60, firstAgo: 2 * 24 * 60 },
   { machine: 'buildbox', rootKey: 'b2c3d4e5f6071829', label: 'field-notes', remote: null, reason: 'no_remote', held: 'full', sessions: 2, seenAgo: 6 * 60, firstAgo: 9 * 24 * 60 },
   { machine: 'buildbox', rootKey: 'c3d4e5f60718293a', label: 'sketches', remote: 'gitlab.com/lin/sketches', reason: 'outside_folders', held: 'expired', sessions: 1, seenAgo: 2 * 24 * 60, firstAgo: 12 * 24 * 60 },
 ] as const satisfies ReadonlyArray<{ machine: MachineKey; rootKey: string; label: string; remote: string | null; reason: string; held: string; sessions: number; seenAgo: number; firstAgo: number }>;

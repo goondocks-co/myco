@@ -328,6 +328,8 @@ describe('Renaming a machine', () => {
     expect(sent).toEqual([{ method: 'PATCH', body: { label: 'build-02' } }]);
     expect(await screen.findByRole('heading', { level: 1, name: 'build-02' })).toBeTruthy();
     expect(asked.slice(before)).toEqual(expect.arrayContaining(['GET /api/machines/lin_77aa00bb', 'GET /api/status']));
+    // The shell asks once what waits on the viewer's own machines; another's page asks nothing more.
+    expect(asked.filter((line) => line === 'GET /api/uncaptured')).toHaveLength(1);
   });
 
   it('says what is wrong with a name before sending it, and sends nothing', async () => {
