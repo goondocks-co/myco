@@ -31,6 +31,9 @@ it('ingest, reported invocations and an unchanged wake remain bounded as settled
     sizes: [40, 400],
     setup: async (db) => {
       await db
+        .prepare("INSERT INTO members(id,label,role,created_at) VALUES('member','Cost Admin','admin',1)")
+        .run();
+      await db
         .prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_otel','Telemetry',1)")
         .run();
       await db
@@ -162,6 +165,9 @@ it('revocation writes one authority row and cleanup takes a fixed page', async (
   const costs = await d1TwoScale({
     sizes: [100, 700],
     setup: async (db) => {
+      await db
+        .prepare("INSERT INTO members(id,label,role,created_at) VALUES('member','Cost Admin','admin',1)")
+        .run();
       await db
         .prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_rev','Revocation',1)")
         .run();

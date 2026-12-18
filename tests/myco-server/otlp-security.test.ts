@@ -13,9 +13,12 @@ import {
   TELEMETRY_RETENTION_MS,
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
+import { runTelemetryWork } from '@myco-server-worker/core/telemetry-work.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
+import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
+import { drainTelemetryRequeue } from '@myco-server-worker/db/telemetry/requeue.js';
 import { unmasked } from './helpers/d1.js';
-import { sweepChange } from './helpers/store-faults.js';
+import { changingAtStatement, sweepChange } from './helpers/store-faults.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { eachUnit } from './helpers/two-scale.js';
 
@@ -211,4 +214,56 @@ it('stores an export whole or not at all when its key ends at any point of the r
   expect((await f.send(telemetryBatch([telemetrySpan(1, { at: Date.now() - 7_200_000 })]))).status).toBe(401);
   expect(stored()).toEqual(nothing);
   sqlite.close();
+});
+
+it('leaves a trace due rather than publishing when its Project or creator changes between matching and commit', async () => {
+  const f = await fixture();
+  try {
+    await f.start('race-worker', 'proj_1');
+    await f.start('race-member', 'proj_1');
+    await f.send(telemetryBatch([telemetrySpan(1, { trace: 50, conversation: 'race-worker', operation: 'invoke_agent' })]));
+    const archived = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => {
+      expect((await f.owner('/api/projects/proj_1/archive', {})).status).toBe(200);
+    });
+    expect(await reconcileTelemetry(archived.store, NOW)).toBe(0);
+    expect(archived.landed()).toBe(true);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-worker')).rows).toEqual([]);
+    expect((await runTelemetryWork(f.e.db, NOW)).more).toBe(false);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-worker')).rows).toEqual([]);
+
+    expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    await f.send(telemetryBatch([telemetrySpan(1, { trace: 51, conversation: 'race-member', operation: 'invoke_agent' })]));
+    const changedMembership = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => {
+      await changeMembership(f.e.db, { via: 'add', actorId: 'mem_machine_1', memberId: 'mem_machine_1', projectId: 'proj_1', revision: 0, now: NOW });
+    });
+    expect(await reconcileTelemetry(changedMembership.store, NOW)).toBe(0);
+    expect(changedMembership.landed()).toBe(true);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toEqual([]);
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(1);
+
+    // Overlapping wakes: a slow wake ending an old requeue cannot drop a newer request from unarchive.
+    await f.start('overlap', 'proj_1');
+    await f.send(
+      telemetryBatch(
+        Array.from({ length: 10 }, (_, i) =>
+          telemetrySpan(1, { trace: 60 + i, conversation: 'overlap', operation: 'invoke_agent' }),
+        ),
+      ),
+    );
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'overlap')).rows).toHaveLength(10);
+    expect((await f.owner('/api/projects/proj_1/archive', {})).status).toBe(200);
+    const overlap = changingAtStatement(f.e.db, 'telemetryRequeue.end', async () => {
+      while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+      expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
+    });
+    await drainTelemetryRequeue(overlap.store);
+    expect(overlap.landed()).toBe(true);
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'overlap')).rows).toHaveLength(10);
+  } finally {
+    f.e.sqlite.close();
+  }
 });

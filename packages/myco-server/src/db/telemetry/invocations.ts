@@ -1,7 +1,7 @@
-import { liveResolution } from './authority.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, rows } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
+import { readSlotted, slottedRead } from '../slotted-read.js';
+import { eligibleInvocationKeysCte } from './authority.js';
 
 export interface InvocationFact {
   traceId: string;
@@ -14,21 +14,21 @@ export interface InvocationFact {
   endAt: number;
   matchedBy: 'exact';
 }
-const invocations = read<
-  [project: string, session: string, after: number, trace: string, span: string, key: string, limit: number],
-  InvocationFact
->({
-  name: 'telemetryInvocations.session',
-  sql: `SELECT r.trace_id AS traceId,r.span_id AS spanId,r.key_id AS keyId,k.label AS keyLabel,s.service_name AS serviceName,s.agent_name AS agentName,
-    s.start_ms AS startAt,s.end_ms AS endAt,r.matched_by AS matchedBy
-    FROM telemetry_resolutions r JOIN telemetry_spans s ON s.key_id=r.key_id AND s.trace_id=r.trace_id AND s.span_id=r.span_id
-    JOIN sessions session ON session.project_id=r.project_id AND session.session_id=r.session_id
-    JOIN telemetry_keys k ON k.id=r.key_id
-    WHERE r.project_id=?1 AND r.session_id=?2 AND r.invocation=1 AND ${liveResolution('r')} AND ${notTombstonedSql('session')}
-      AND (r.started_at,r.trace_id,r.span_id,r.key_id)>(?3,?4,?5,?6) ORDER BY r.started_at,r.trace_id,r.span_id,r.key_id LIMIT ?7`,
-});
+const invocations = slottedRead<InvocationFact>(
+  'telemetryInvocations.session',
+  `WITH ${eligibleInvocationKeysCte('{project}', '{session}')}
+    SELECT r.trace_id AS traceId,r.span_id AS spanId,r.key_id AS keyId,ek.label AS keyLabel,s.service_name AS serviceName,s.agent_name AS agentName,
+      s.start_ms AS startAt,s.end_ms AS endAt,r.matched_by AS matchedBy
+    FROM telemetry_resolutions r INDEXED BY idx_telemetry_invocation_window
+    CROSS JOIN eligible_keys ek ON ek.key_id=r.key_id
+    CROSS JOIN telemetry_spans s ON s.key_id=r.key_id AND s.trace_id=r.trace_id AND s.span_id=r.span_id
+    CROSS JOIN sessions session ON session.project_id=r.project_id AND session.session_id=r.session_id
+    WHERE r.project_id={project} AND r.session_id={session} AND r.invocation=1 AND ${notTombstonedSql('session')}
+      AND (r.started_at,r.trace_id,r.span_id,r.key_id)>({after},{trace},{span},{key})
+    ORDER BY r.started_at,r.trace_id,r.span_id,r.key_id LIMIT {limit}`,
+);
 
-/** Stored invocations, in sender time, for this exact Project/session. No prompt text or person identity. */
+/** Stored invocations, in sender time, for this exact Project/session. No prompt text, key totals or person identity. */
 export async function invocationRows(
   db: RelationalStore,
   request: {
@@ -41,16 +41,13 @@ export async function invocationRows(
     limit: number;
   },
 ): Promise<InvocationFact[]> {
-  return rows(
-    db,
-    invocations.bind(
-      request.projectId,
-      request.sessionId,
-      request.after,
-      request.trace,
-      request.span,
-      request.key,
-      request.limit,
-    ),
-  );
+  return readSlotted(db, invocations, {
+    project: request.projectId,
+    session: request.sessionId,
+    after: request.after,
+    trace: request.trace,
+    span: request.span,
+    key: request.key,
+    limit: request.limit,
+  });
 }

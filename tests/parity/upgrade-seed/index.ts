@@ -45,6 +45,9 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
     if (issued.status !== 201) throw new Error('Could not issue a pending member link');
     link = String(issued.body.key);
   }
+  const me = await owner(target, '/auth/me');
+  const memberAdded = await owner(target, `/api/projects/${target.projectId}/members/${String(me.body.member.id)}`, { method: 'PUT', body: '{}' });
+  if (memberAdded.status !== 200) throw new Error('Could not seed a Project membership');
   const { id, key } = await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
   const seeded = { telemetry: { id, key, beforeUpgrade: Date.now() }, link, sessions, knowledge, machines, runs, release };

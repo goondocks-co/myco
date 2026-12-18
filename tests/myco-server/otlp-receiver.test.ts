@@ -5,9 +5,11 @@ import { schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { seedCredential, sqliteD1, unmasked } from './helpers/d1.js';
 import { LAST_TELEMETRY } from '@myco-server-worker/db/schema-vNEXT-telemetry.js';
+import { LAST_ADMITTED_RETIREMENTS } from '@myco-server-worker/db/schema-vNEXT-admitted-retirements.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { PROJECT_MEMBERSHIP_STEP } from '@myco-server-worker/db/schema-steps-project-membership.js';
 import { TELEMETRY_EXACT_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-exact.js';
+import { TELEMETRY_SCOPE_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-scope.js';
 import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
 import { describe, expect, it } from 'bun:test';
@@ -18,10 +20,12 @@ import { invocationsForSession } from '@myco-server-worker/core/telemetry-invoca
 import { pruneTelemetry } from '@myco-server-worker/db/telemetry/retention.js';
 import {
   TELEMETRY_SPAN_LIMIT,
+  TELEMETRY_DAY_MS,
   TELEMETRY_HOUR_MS,
   TELEMETRY_BODY_BYTES,
   TELEMETRY_INVOCATIONS_PER_PAGE,
   TELEMETRY_MATCH_WAIT_MS,
+  TELEMETRY_REQUEUE_PAGE,
   TELEMETRY_RETENTION_MS,
   TELEMETRY_SPANS_PER_REQUEST,
   TELEMETRY_SPANS_PER_TRACE,
@@ -31,9 +35,9 @@ import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/fami
 /** Where a session came from, as its family answers it. */
 const startedBy = async (db: Parameters<typeof unmasked>[0], projectId: string, sessionId: string) =>
   ((await sessionFamily(unmasked(db), { projectId }, sessionId, { quietBefore: null })) as SessionFamily).startedBy;
-import { uuid, publishFixture, memberPost } from './helpers/fixtures.js';
+import { memberPost, uuid, publishFixture } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ownerCookie, seedMemberRoleAccount, MEMBER_SUB } from './helpers/owner.js';
+import { ownerCookie, seedMemberRoleAccount, MEMBER_PRINCIPAL, MEMBER_SUB } from './helpers/owner.js';
 import { TELEMETRY_NOW as NOW, telemetryAttribute, telemetryBatch, telemetryId, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 
 describe('OpenTelemetry receiver', () => {
@@ -216,7 +220,11 @@ describe('OpenTelemetry receiver', () => {
       expect.objectContaining({ agentName: 'worker', startAt: NOW, endAt: NOW + 1000, matchedBy: 'exact' }),
     ]);
     const path = '/api/projects/proj_2/sessions/worker%20%2F%CE%B2/invocations';
-    expect(await (await f.owner(path)).json()).toEqual(facts);
+    const response = await (await f.owner(path)).json() as typeof facts;
+    expect(response).toEqual(facts);
+    expect(Object.keys(response.rows[0]!).sort()).toEqual([
+      'agentName', 'endAt', 'keyId', 'keyLabel', 'matchedBy', 'serviceName', 'spanId', 'startAt', 'traceId',
+    ]);
     expect((await f.owner(`${path}?cursor=invalid`)).status).toBe(400);
     expect((await f.owner('/api/projects/proj_1/sessions/worker%20%2F%CE%B2/invocations')).status).toBe(404);
     expect(
@@ -336,8 +344,7 @@ describe('OpenTelemetry receiver', () => {
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
-    // Current key issuance requires member authority evidence alongside the pre-upgrade telemetry tables.
-    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP]);
+    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP, ...TELEMETRY_SCOPE_STEPS]);
     sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');
@@ -371,35 +378,148 @@ describe('OpenTelemetry receiver', () => {
     f.e.sqlite.close();
   });
 
-  it('drops a named session that never arrives after the bounded match wait', async () => {
+  it('keeps live-session spans hidden until retention while dropping unknown spans past wait expiry, and restores eight-day-old reports on unarchive', async () => {
     const f = await fixture();
+    const settle = async (at = NOW) => {
+      while ((await runTelemetryWork(f.e.db, at)).more) {}
+    };
+    const day8 = NOW + TELEMETRY_MATCH_WAIT_MS + TELEMETRY_DAY_MS;
     await f.start('lead');
-    await f.send(telemetryTrace('lead', 'never-arrives'));
-    await reconcileTelemetry(f.e.db, NOW + TELEMETRY_MATCH_WAIT_MS + 1);
+    await f.start('ambig-hold', 'proj_1');
+    await f.start('ambig-hold', 'proj_2');
+    await f.start('kept', 'proj_1');
+    await f.start('kept', 'proj_2');
+    await f.start('archived-hold', 'proj_2');
+    await f.start('day8-return', 'proj_1');
+    await f.send(telemetryBatch([
+      telemetrySpan(5, { trace: 13, conversation: 'ambig-hold', operation: 'invoke_agent' }),
+      telemetrySpan(6, { trace: 14, conversation: 'day8-return', operation: 'invoke_agent' }),
+    ]));
+    await settle();
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'day8-return')).rows).toHaveLength(1);
+    expect((await f.owner('/api/projects/proj_2/archive', {})).status).toBe(200);
+    await f.send(telemetryBatch([
+      telemetrySpan(1, { trace: 10, conversation: 'lead' }),
+      telemetrySpan(2, { trace: 10, parent: 1, conversation: 'never-arrives', operation: 'invoke_agent' }),
+      telemetrySpan(3, { trace: 11, conversation: 'kept', operation: 'invoke_agent' }),
+      telemetrySpan(4, { trace: 12, conversation: 'archived-hold', operation: 'invoke_agent' }),
+    ]));
+    await reconcileTelemetry(f.e.db, day8);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'kept')).rows).toHaveLength(1);
+    expect((await invocationsForSession(f.e.db, 'proj_2', 'archived-hold')).rows).toEqual([]);
+    expect((await invocationsForSession(f.e.db, 'proj_2', 'ambig-hold')).rows).toEqual([]);
     expect(
       f.e.sqlite
-        .query('SELECT conversation_id FROM telemetry_spans WHERE conversation_id=?')
-        .all('never-arrives'),
-    ).toEqual([]);
+        .query('SELECT conversation_id FROM telemetry_spans WHERE conversation_id IN (?,?,?,?) ORDER BY conversation_id')
+        .all('ambig-hold', 'archived-hold', 'kept', 'never-arrives'),
+    ).toEqual([{ conversation_id: 'ambig-hold' }, { conversation_id: 'archived-hold' }, { conversation_id: 'kept' }]);
+    // Archive an eight-day-old settled report: hidden before any wake, cleared on drain, restored on unarchive.
+    expect((await f.owner('/api/projects/proj_1/archive', {})).status).toBe(200);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'day8-return')).rows).toEqual([]);
+    await settle(day8);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'day8-return')).rows).toEqual([]);
+    expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
+    await settle(day8);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'day8-return')).rows).toHaveLength(1);
     f.e.sqlite.close();
   });
 
-  it('revisits exact identities after a duplicate is tombstoned', async () => {
+  it('ignores ineligible duplicates, refuses active ambiguity, withdraws on archive or creator revocation and prioritizes new spans over multi-page requeue', async () => {
     const f = await fixture();
-    const settle = async () => {
-      while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    const settle = async (at = NOW) => {
+      while ((await runTelemetryWork(f.e.db, at)).more) {}
     };
     await f.start('lead');
-    await f.start('duplicate');
+    await f.start('duplicate', 'proj_1');
     await f.start('duplicate', 'proj_2');
     const exact = telemetryTrace('lead', 'duplicate');
     for (const span of exact.resourceSpans[0]!.scopeSpans[0]!.spans) span.traceId = telemetryId(99, 32);
     await f.send(exact);
     await settle();
     expect((await invocationsForSession(f.e.db, 'proj_1', 'duplicate')).rows).toEqual([]);
+    expect((await invocationsForSession(f.e.db, 'proj_2', 'duplicate')).rows).toEqual([]);
+    expect((await f.owner('/api/projects/proj_2/archive', {})).status).toBe(200);
+    // Ambiguous trace wrote no resolution, so proj_1 stays empty until the requeue settles it.
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'duplicate')).rows).toEqual([]);
+    await settle();
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'duplicate')).rows).toHaveLength(1);
+    expect((await invocationsForSession(f.e.db, 'proj_2', 'duplicate')).rows).toEqual([]);
+    expect((await f.owner('/api/projects/proj_2/unarchive', {})).status).toBe(200);
+    // Immediate read-time withdrawal before requeue finishes.
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'duplicate')).rows).toEqual([]);
+    await settle();
     await tombstoneSession(f.env, { projectId: 'proj_2' }, 'duplicate', 'mem_fixture', NOW, 'test deletion');
     await settle();
     expect((await invocationsForSession(f.e.db, 'proj_1', 'duplicate')).rows).toHaveLength(1);
+    // Multi-page requeue (>= 65 traces) yields immediately to a new span on the next wake and completes every page.
+    await f.start('backlog', 'proj_1');
+    await f.start('fresh-target', 'proj_1');
+    const backlogCount = Math.max(66, TELEMETRY_REQUEUE_PAGE + 2);
+    expect((await f.owner('/api/projects/proj_1/archive', {})).status).toBe(200);
+    await f.send(
+      telemetryBatch(
+        Array.from({ length: backlogCount }, (_, i) =>
+          telemetrySpan(1, { trace: 200 + i, conversation: 'backlog', operation: 'invoke_agent' }),
+        ),
+      ),
+    );
+    await settle();
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'backlog')).rows).toEqual([]);
+    expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
+    await f.send(telemetryBatch([telemetrySpan(1, { trace: 999, conversation: 'fresh-target', operation: 'invoke_agent' })]));
+    await reconcileTelemetry(f.e.db, NOW);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'fresh-target')).rows).toHaveLength(1);
+    await settle();
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'backlog')).rows).toHaveLength(backlogCount);
+    // Revoked creator withdraws invocations immediately and drops spans at expiry.
+    f.e.sqlite.query("UPDATE members SET github_id=?,role='admin' WHERE id=?").run(MEMBER_SUB, MEMBER_PRINCIPAL.id);
+    const secondAdmin = async (path: string, body: unknown) => f.server.handleRequest(
+      new Request(`https://s${path}`, {
+        method: 'POST',
+        headers: { cookie: await ownerCookie(f.e.db, NOW, MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      f.env,
+    );
+    const issued = await (await secondAdmin('/api/telemetry/keys', { label: 'second admin sender' })).json() as IssuedTelemetryKey;
+    await f.start('rev-target', 'proj_1');
+    await f.send(
+      telemetryBatch([telemetrySpan(1, { trace: 101, conversation: 'rev-target', operation: 'invoke_agent' })]),
+      '/v1/traces',
+      { authorization: `Bearer ${issued.key}` },
+    );
+    await settle();
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'rev-target')).rows).toHaveLength(1);
+    const ownership = await (await f.owner('/api/ownership')).json() as { revision: string };
+    expect((await f.owner('/api/ownership', { revision: ownership.revision, ownerMemberId: 'mem_machine_1' })).status).toBe(200);
+    expect((await f.owner(`/api/members/${MEMBER_PRINCIPAL.id}/revoke`, {})).status).toBe(200);
+    expect((await invocationsForSession(f.e.db, 'proj_1', 'rev-target')).rows).toEqual([]);
+    await settle(NOW + TELEMETRY_MATCH_WAIT_MS + 1);
+    expect(f.e.sqlite.query('SELECT span_id FROM telemetry_spans WHERE key_id=?').all(issued.id)).toEqual([]);
     f.e.sqlite.close();
+  });
+
+  it('requeues archived Projects on upgrade and restores reports over seven days old on unarchive', async () => {
+    const sqlite = schemaSqlite({ through: LAST_ADMITTED_RETIREMENTS });
+    const day8 = NOW + TELEMETRY_MATCH_WAIT_MS + TELEMETRY_DAY_MS;
+    seedCredential(sqlite, { id: 'mt_up_requeue', expiresAt: NOW + TELEMETRY_RETENTION_MS });
+    sqlite.query('UPDATE members SET github_id=? WHERE id=?').run('583231', 'mem_machine_1');
+    sqlite.query("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('proj_1','Active',?,NULL),('proj_2','Archived',?,?)").run(NOW, NOW, NOW);
+    sqlite.query("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-active','m','mt_up_requeue',?,?),('proj_2','s-arch','m','mt_up_requeue',?,?)").run(NOW, NOW, NOW, NOW);
+    sqlite.query("INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at) VALUES('tk_up','h','up','mem_machine_1',?,90,?)").run(NOW, NOW + 90 * KEY_DAY_MS);
+    sqlite.query("INSERT INTO telemetry_spans(trace_id,span_id,key_id,name,kind,start_ns,end_ns,start_ms,end_ms,conversation_id,operation,attributes,status,received_at) VALUES(?1,'0000000000000001','tk_up','n',3,'0','0',0,1,'s-active','invoke_agent','{}',0,?3),(?2,'0000000000000002','tk_up','n',3,'0','0',0,1,'s-arch','invoke_agent','{}',0,?3)").run(telemetryId(1, 32), telemetryId(2, 32), NOW);
+    sqlite.query("INSERT INTO telemetry_dependency_ids(trace_id,key_id,session_id) VALUES(?1,'tk_up','s-active'),(?2,'tk_up','s-arch')").run(telemetryId(1, 32), telemetryId(2, 32));
+    sqlite.query("INSERT INTO telemetry_resolutions(trace_id,span_id,key_id,project_id,session_id,matched_by,invocation) VALUES(?1,'0000000000000001','tk_up','proj_1','s-active','exact',1),(?2,'0000000000000002','tk_up','proj_2','s-arch','exact',1)").run(telemetryId(1, 32), telemetryId(2, 32));
+    sqlite.query('UPDATE telemetry_trace_keys SET next_check=NULL').run();
+    const db = sqliteD1(sqlite);
+    await applySchemaSteps(db, TELEMETRY_SCOPE_STEPS);
+    while ((await runTelemetryWork(db, day8)).more) {}
+    expect((await invocationsForSession(db, 'proj_1', 's-active')).rows).toHaveLength(1);
+    expect((await invocationsForSession(db, 'proj_2', 's-arch')).rows).toEqual([]);
+    expect(sqlite.query("SELECT project_id FROM telemetry_resolutions WHERE key_id='tk_up'").all()).toEqual([{ project_id: 'proj_1' }]);
+    sqlite.query("UPDATE projects SET archived_at=NULL WHERE project_id='proj_2'").run();
+    while ((await runTelemetryWork(db, day8)).more) {}
+    expect((await invocationsForSession(db, 'proj_2', 's-arch')).rows).toHaveLength(1);
+    sqlite.close();
   });
 });

@@ -28,6 +28,12 @@ export const TELEMETRY_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'async', job: 'telemetry-reconcile' }] },
   },
   {
+    table: 'telemetry_requeue', owner: 'db/telemetry', key: ['key_id', 'project_id'],
+    nature: 'local', scope: { kind: 'deployment' },
+    export: { kind: 'destination', reason: 'The destination collects and reconciles its own telemetry.' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'telemetry_resolutions', owner: 'db/telemetry', key: ['key_id', 'trace_id', 'span_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     sessionReferences: [{ column: 'parent_session_id', handled: { kind: 'async', job: 'telemetry-reconcile' } }],
