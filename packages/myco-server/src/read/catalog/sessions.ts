@@ -14,7 +14,7 @@ import {
   WORKING_CAP_MS as sessions_import_WORKING_CAP_MS,
 } from "../../db/sessions/browse.js";
 import type { Page as sessions_import_Page } from "../scope.js";
-import type { ProjectFilter as sessions_import_ProjectSet } from "../scope.js";
+import type { AdmittedProjects, ProjectFilter as sessions_import_ProjectSet } from "../scope.js";
 import type { ProjectKey as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
@@ -305,11 +305,11 @@ async function sessions_listSessions(db: sessions_import_RelationalStore, scope:
 }
 
 /**
- * Sessions of every Project in the set, newest first, one keyset page at a time: the read walks
- * `idx_sessions_listed_project` and stops at its page. A session is keyed by its Project and its id, so the page orders
- * by the instant, the Project and then the id, and the cursor carries all three.
+ * Sessions of every admitted Project, newest first, one keyset page at a time: each Project seeks its own next sessions
+ * and the page merges them. A session is keyed by its Project and its id, so the page orders by the instant, the
+ * Project and then the id, and the cursor carries all three.
  */
-async function sessions_listSessionsAcross(db: sessions_import_RelationalStore, set: sessions_import_ProjectSet, opts: { limit?: number; cursor?: string } & sessions_SessionFilters = {}): Promise<sessions_import_Page<sessions_SessionRow & { projectId: string }>> {
+async function sessions_listSessionsAcross(db: sessions_import_RelationalStore, set: AdmittedProjects, opts: { limit?: number; cursor?: string } & sessions_SessionFilters = {}): Promise<sessions_import_Page<sessions_SessionRow & { projectId: string }>> {
   return sessions_selectSessions(db, set, opts);
 }
 
@@ -336,7 +336,7 @@ function sessions_openWindow<T extends sessions_SessionFilters>(opts: T): T {
  */
 async function sessions_selectSessions(
   db: sessions_import_RelationalStore,
-  scope: { projectId: string } | sessions_import_ProjectSet,
+  scope: { projectId: string } | AdmittedProjects,
   requested: { limit?: number; cursor?: string } & sessions_SessionFilters,
 ): Promise<sessions_import_Page<sessions_SessionRow & { projectId: string }>> {
   const opts = sessions_openWindow(requested);
@@ -469,7 +469,7 @@ type sessions_SessionAcrossRow = sessions_SessionSummaryRow & { projectId: strin
  */
 const sessions_listSessionSummariesAcross = sessions_listSessionSummariesAcrossImpl;
 
-async function sessions_listSessionSummariesAcrossImpl(db: sessions_import_RelationalStore, set: sessions_import_ProjectSet, opts: { limit?: number; cursor?: string } & sessions_SessionFilters, nowMs: number): Promise<sessions_import_Page<sessions_SessionAcrossRow>> {
+async function sessions_listSessionSummariesAcrossImpl(db: sessions_import_RelationalStore, set: AdmittedProjects, opts: { limit?: number; cursor?: string } & sessions_SessionFilters, nowMs: number): Promise<sessions_import_Page<sessions_SessionAcrossRow>> {
   const listed = await sessions_listSessionsAcross(db, set, { fidelity: 'any', now: nowMs, ...opts });
   const byProject = new Map<string, string[]>();
   for (const row of listed.rows) byProject.set(row.projectId, [...(byProject.get(row.projectId) ?? []), row.sessionId]);

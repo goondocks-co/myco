@@ -39,8 +39,8 @@ export const handleWork = projectSetRead(dashboardPolicies.processedAcross, (sea
   if (until - since > MAX_WORK_WINDOW_MS) return badRequest(`a window spans at most ${MAX_WORK_WINDOW_MS / 86_400_000} days`);
   const cursor = workCursor(searchParams.get('cursor'));
   return cursor instanceof Response ? cursor : { since, until, cursor, includeRoutine: searchParams.get('timeline') === 'today' };
-}, ({ db, projects, now, admin }) => ({ since, until, cursor, includeRoutine }) =>
-  readWork(db, projects, since, until, cursor, now, { includeSignIn: admin, includeRoutine }));
+}, ({ db, admitted, now, admin }) => ({ since, until, cursor, includeRoutine }) =>
+  readWork(db, admitted, since, until, cursor, now, { includeSignIn: admin, includeRoutine }));
 
 /**
  * `GET /api/presence`: a person is using the dashboard. It answers nothing else; the request pipeline records the

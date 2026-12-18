@@ -107,8 +107,8 @@ it('a page of a runner’s runs costs D1 the same as its history grows', async (
     },
     grow,
     cases: [
-      { name: 'newest page of a runner’s runs', run: async (db) => expect(await runnerAttempts(db, 'rn_mini', RUNNER_RUNS_PAGE + 1)).toHaveLength(RUNNER_RUNS_PAGE + 1) },
-      { name: 'a later page of a runner’s runs', run: async (db) => expect(await runnerAttempts(db, 'rn_mini', RUNNER_RUNS_PAGE + 1,
+      { name: 'newest page of a runner’s runs', run: async (db) => expect(await runnerAttempts(db, { kind: 'unrestricted' }, 'rn_mini', RUNNER_RUNS_PAGE + 1)).toHaveLength(RUNNER_RUNS_PAGE + 1) },
+      { name: 'a later page of a runner’s runs', run: async (db) => expect(await runnerAttempts(db, { kind: 'unrestricted' }, 'rn_mini', RUNNER_RUNS_PAGE + 1,
         { claimedAt: NOW - 2 * RUNNER_RUNS_PAGE * MINUTE - 100 * MINUTE, attemptId: 'old-100', projectId: 'proj_0', runId: 'old-100' })).toHaveLength(RUNNER_RUNS_PAGE + 1) },
       { name: 'the runner and its last check-in', run: async (db) => expect(await runnerFacts(db, 'rn_mini')).toMatchObject({ last_seen_at: NOW }) },
     ],

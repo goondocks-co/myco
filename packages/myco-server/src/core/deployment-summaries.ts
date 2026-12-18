@@ -3,7 +3,7 @@ import { runnerAttempts, runnerFacts, type RunnerAttemptKey } from '../db/runner
 import { readFleetProjection } from '../db/runs/fleet.js';
 import { listAgents } from '../db/runs/state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
-import type { ProjectFilter } from '../read/scope.js';
+import type { AdmittedProjects, ProjectFilter } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
 import { deploymentSettings } from './deployment-settings.js';
 import { readCredentialStatus, readDeploymentStatus } from './deployment-status.js';
@@ -20,6 +20,8 @@ export interface SummaryViewer {
   owner: boolean;
   admin: boolean;
   projects: ProjectFilter;
+  /** The Projects the viewer is admitted to, as a paged list reads them. */
+  admitted: AdmittedProjects;
   now: number;
 }
 
@@ -49,8 +51,8 @@ export const deploymentSummaries = {
   removedRunners: ({ env, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
     readRemovedRunners(env.db, now, limit, after),
   /** One row past the page says whether another page follows. */
-  async runnerRuns({ env }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
-    const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, runnerId, limit + 1, cursor)]);
+  async runnerRuns({ env, admitted }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
+    const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, admitted, runnerId, limit + 1, cursor)]);
     return { runner, rows };
   },
   embeddingSwitch: ({ env, now }: SummaryViewer) => embeddingSwitchStatus(env, now),

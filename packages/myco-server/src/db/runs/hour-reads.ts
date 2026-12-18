@@ -4,8 +4,10 @@
  * window, never the history a Deployment holds.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectFilter } from '../../read/scope.js';
-import { read, readSet } from '../index.js';
+import type { AdmittedProjects, ProjectFilter } from '../../read/scope.js';
+import { read, readSet, type BindValue } from '../index.js';
+import { admittedPageSql, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { runNotRetiring } from './evidence-schema.js';
 import type { RunResult as OutputResult } from './run-output.js';
 import { RUN_HOUR_PROJECTION, type FactFilter } from './run-hours.js';
@@ -63,63 +65,51 @@ export interface EndedRunRow {
 
 /** Each filter's field, in the order a page leads by the first one given. */
 const FILTER_FIELDS: ReadonlyArray<[keyof EndedRunFilters, FactFilter]> = [['errorCode', 'error_code'], ['runnerId', 'runner_id'], ['harness', 'harness'], ['task', 'task'], ['outcome', 'outcome']];
-/** Slot of each filter: ?4 onward, in `FILTER_FIELDS` order. */
-const slot = (index: number) => `?${index + 4}`;
-const RESIDUAL = FILTER_FIELDS.map(([, column], i) => `(${slot(i)} IS NULL OR c.${column}=${slot(i)})`).join(' AND ');
-type EndedBinds = [projects: string, since: number, until: number, errorCode: string | null, runner: string | null, harness: string | null, task: string | null, outcome: RunOutcome | null, candidates: number];
-type EndedAfterBinds = [...EndedBinds, completedAt: number, projectId: string, runId: string];
-/** The index a page leads by: a filter's, the one Project's, or when the run ended. */
-type Lead = FactFilter | 'project' | 'at';
-const leadSql = (lead: Lead) => lead === 'at' ? '1' : lead === 'project' ? "f.project_id=json_extract(?1,'$[0]')" : `f.${lead}=${slot(FILTER_FIELDS.findIndex(([, column]) => column === lead))}`;
 /**
- * The page's candidates: at most ?9 facts along the lead index inside the window, after the cursor. Each candidate says
- * whether it matches every filter and is a run a reader may reach; only a match carries its names.
+ * Each admitted Project's next finished runs inside the window, along its own index led by the first filter given (or
+ * by the Project alone), with every filter, the run's row and its standing inside the seek, so a seek's candidates are
+ * all matches; merged newest end first by the end, the Project and the run, with each final run's names.
  */
-const endedSql = (all: boolean, lead: Lead, keyed: boolean) => `WITH c AS (SELECT f.* FROM run_finished f INDEXED BY idx_run_finished_${lead}
-    WHERE ${leadSql(lead)} AND f.at>=?2 AND f.at<?3 ${keyed ? 'AND f.at<=?10 AND (f.at,f.project_id,f.run_id)<(?10,?11,?12)' : ''}
-    ORDER BY f.at DESC,f.project_id DESC,f.run_id DESC LIMIT ?9)
-  SELECT x.*,CASE WHEN x.matched=1 THEN (SELECT p.name FROM projects p WHERE p.project_id=x.project_id) END AS project_name,
-    CASE WHEN x.matched=1 THEN (SELECT n.name FROM runners n WHERE n.id=x.runner_id) END AS runner_name
-  FROM (SELECT c.project_id,c.run_id AS id,c.task,c.result,c.error_code,c.harness,c.runner_id,c.at AS completed_at,r.dry_run,r.model,r.queued_at,r.started_at,
+const endedSql = (lead: FactFilter | null, keyed: boolean) => {
+  const conditions = ['f.project_id=v.project_id', 'f.at>={since}', 'f.at<{until}',
+    ...FILTER_FIELDS.map(([field, column]) => column === lead ? `f.${column}={${field}}` : `({${field}} IS NULL OR f.${column}={${field}})`),
+    'EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=f.project_id AND r.id=f.run_id)', runNotRetiring('f.project_id', 'f.run_id')];
+  if (keyed) conditions.push(seekBefore('f.at', '{at}', '{afterProject}'),
+    '(f.at<{at} OR (f.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND f.run_id<{afterId}))))');
+  return admittedPageSql({
+    v: { every: '{every}', named: '{named}', archived: false },
+    keys: [['f.at', 'k_at'], ['f.run_id', 'k_id']],
+    seek: `FROM run_finished f INDEXED BY idx_run_finished_project${lead === null ? '' : `_${lead}`} WHERE ${conditions.join(' AND ')}`,
+    within: 'f.at DESC,f.run_id DESC',
+    order: 'k_at DESC,k_project DESC,k_id DESC',
+    take: '{take}',
+    select: `SELECT c.project_id,c.run_id AS id,c.task,c.result,c.error_code,c.harness,c.runner_id,c.at AS completed_at,r.dry_run,r.model,r.queued_at,r.started_at,
       r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,CASE WHEN json_valid(r.run_context) THEN json_extract(r.run_context,'$.fallbackRunId') END AS fallback_run_id,
-      CASE WHEN r.id IS NOT NULL AND ${visible(all, 'c.project_id')} AND ${RESIDUAL} AND ${runNotRetiring('c.project_id', 'c.run_id')} THEN 1 ELSE 0 END AS matched
-    FROM c LEFT JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id) x
-  ORDER BY x.completed_at DESC,x.project_id DESC,x.id DESC`;
-const LEADS: readonly Lead[] = [...FILTER_FIELDS.map(([, column]) => column), 'project', 'at'];
-const leadName = (lead: Lead) => lead.split('_').map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join('');
-type Candidate = EndedRunRow & { matched: number };
-const endedPages = new Map(LEADS.flatMap((lead) => [true, false].map((all) => [`${lead}:${all}`, {
-  first: read<EndedBinds, Candidate>({ name: `runHours.endedBy${leadName(lead)}${all ? 'All' : 'Named'}`, sql: endedSql(all, lead, false) }),
-  after: read<EndedAfterBinds, Candidate>({ name: `runHours.endedBy${leadName(lead)}${all ? 'All' : 'Named'}After`, sql: endedSql(all, lead, true) }),
-}] as const)));
-
-/** How many candidates a page inspects at most, per row it may list. */
-export const CANDIDATES_PER_ROW = 4;
+      (SELECT p.name FROM projects p WHERE p.project_id=c.project_id) AS project_name,(SELECT n.name FROM runners n WHERE n.id=c.runner_id) AS runner_name
+    FROM top CROSS JOIN run_finished c ON c.project_id=top.k_project AND c.run_id=top.k_id CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id`,
+  });
+};
+const LEADS: readonly (FactFilter | null)[] = [...FILTER_FIELDS.map(([, column]) => column), null];
+const leadName = (lead: FactFilter | null) => (lead ?? 'project').split('_').map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join('');
+const endedPages = new Map(LEADS.map((lead) => [lead, [false, true].map((keyed) =>
+  namedStatement<EndedRunRow>(`runHours.endedBy${leadName(lead)}${keyed ? 'After' : ''}`, endedSql(lead, keyed)))] as const));
 
 /** One page of finished runs: the window [since, until), the filters, how many rows, and the run the page continues after. */
 export interface EndedRunPage { since: number; until: number; filters: EndedRunFilters; limit: number; cursor?: EndedRunCursor }
 
 /**
- * Up to `limit` runs of the visible Projects that finished in the window, newest end first, after `cursor` where one is
- * given, and where the next page starts: after the last row listed when more matches follow, after the last run
- * inspected when the page stopped at its bound, or null when the window holds no more. The page seeks by its first
- * filter given, else by its one Project, else by when runs ended. A page with other filters beside its seek inspects at
- * most `CANDIDATES_PER_ROW` x `limit` runs along it, so it costs the same however sparse they are; one that stops at
- * that bound may list fewer than `limit` rows, none included, and still continue.
+ * Up to `limit` runs of the admitted Projects that finished in the window, newest end first, after `cursor` where one
+ * is given, and where the next page starts: after the last row listed when another match follows, else null. Each
+ * Project seeks by the first filter given, else by its own ends, and the other filters narrow inside that seek.
  */
-export async function endedRuns(db: RelationalStore, set: ProjectFilter, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
-  const values = FILTER_FIELDS.map(([field]) => filters[field] ?? null);
+export async function endedRuns(db: RelationalStore, admitted: AdmittedProjects, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
   const first = FILTER_FIELDS.find(([field]) => filters[field] !== undefined);
-  const lead: Lead = first !== undefined ? first[1] : !set.all && set.projectIds.length === 1 ? 'project' : 'at';
-  // With no filter beside the lead, nearly every candidate matches: one past the page tells whether more follow.
-  const residual = FILTER_FIELDS.filter(([field]) => filters[field] !== undefined).length > (first === undefined ? 0 : 1);
-  const candidates = residual ? CANDIDATES_PER_ROW * limit : limit + 1;
-  const binds: EndedBinds = [setValue(set), since, until, values[0]!, values[1]!, values[2]!, values[3]!, values[4] as RunOutcome | null, candidates];
-  const pages = endedPages.get(`${lead}:${set.all}`)!;
-  const [inspected] = await readSet(db, cursor === undefined ? pages.first.bind(...binds) : pages.after.bind(...binds, cursor.completedAt, cursor.projectId, cursor.runId));
-  const matched = inspected.filter((row) => row.matched === 1);
-  const at = (row: EndedRunRow): EndedRunCursor => ({ completedAt: Number(row.completed_at), projectId: row.project_id, runId: row.id });
-  const rows = matched.slice(0, limit);
-  if (matched.length > limit) return { rows, next: at(rows.at(-1)!) };
-  return { rows, next: inspected.length === candidates ? at(inspected.at(-1)!) : null };
+  const page = endedPages.get(first?.[1] ?? null)![Number(cursor !== undefined)]!;
+  const values: Record<string, BindValue> = { ...admittedProjectsBinds(admitted), since, until, take: limit + 1,
+    ...Object.fromEntries(FILTER_FIELDS.map(([field]) => [field, filters[field] ?? null])),
+    at: cursor?.completedAt ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null };
+  const [found] = await readSet(db, bindNamed(page, values));
+  const rows = found.slice(0, limit);
+  const last = rows.at(-1);
+  return { rows, next: found.length > limit && last !== undefined ? { completedAt: Number(last.completed_at), projectId: last.project_id, runId: last.id } : null };
 }

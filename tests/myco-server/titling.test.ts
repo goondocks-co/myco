@@ -552,7 +552,7 @@ describe('direct session titles', () => {
     await runStaleSweep(h.env, NOW + DIRECT_TITLE_BUDGET_MS + DIRECT_TITLE_SETTLEMENT_MS + 1);
     expect(h.runRow(run.runId!)).toMatchObject({ status: 'skipped', error: 'The direct model call ended without recording a result; the work stays due' });
     expect(h.row('direct')).toMatchObject({ title: null, summary: null });
-    const work = () => readWork(h.env.db, {all:false,projectIds:['proj_1']}, NOW - 1, NOW + 86_400_000);
+    const work = () => readWork(h.env.db, {kind:'named',projectIds:['proj_1']}, NOW - 1, NOW + 86_400_000);
     expect((await work()).timeline).toEqual([]);
     const minuteMs = 60_000;
     for (let tick = 1; tick <= 24 * 60; tick++) {

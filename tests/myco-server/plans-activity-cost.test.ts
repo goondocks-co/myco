@@ -95,7 +95,7 @@ const CASES: CostCase[] = [
     expect((await pageSessionPlans(db, A, 'target', { limit: 2, cursor: encodeCursor(NOW, 'tied-000200') })).rows.length).toBeGreaterThan(0);
   } },
   { name: 'plan pages across Projects: every Project, named Projects, one named Project, with and without a status', run: async (db) => {
-    for (const set of [{ all: true } as const, { all: false, projectIds: ['proj_a', 'proj_b'] } as const, { all: false, projectIds: ['proj_b'] } as const]) {
+    for (const set of [{ kind: 'unrestricted' } as const, { kind: 'named', projectIds: ['proj_a', 'proj_b'] } as const, { kind: 'named', projectIds: ['proj_b'] } as const]) {
       for (const status of [undefined, 'abandoned']) {
         await twoPages(cursor => pagePlansAcross(db, set, { limit: PAGE, since: NOW - 10_000, ...(status === undefined ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) }));
       }

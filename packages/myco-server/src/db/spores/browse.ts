@@ -1,6 +1,8 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { binaryOrder, type ProjectFilter } from '../../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedPageSql, bindNamed, namedStatement, type NamedStatement } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { first, read, readSet, type BindValue, type Statement } from '../index.js';
 import { ACTIVE_MODELS_INDEX, sporeCuratedSql, sporeSourcesSql } from './origin-sql.js';
 
@@ -58,8 +60,6 @@ export interface SporeBrowseFilters {
 /** The key after which a page starts: within one Project the instant and the id; across Projects the Project too. */
 export interface SporePageKey { createdAt: number; projectId?: string; id: string }
 
-/** One Project; every visible Project; or one Project of a named set, read in the order across Projects. */
-type Scope = 'project' | 'all' | 'member';
 const FILTERS = ['agent', 'author', 'type', 'status', 'session', 'from', 'to', 'settled', 'after'] as const;
 type Flag = (typeof FILTERS)[number];
 const CONDITION: Record<Exclude<Flag, 'after'>, string> = {
@@ -76,13 +76,11 @@ const CONDITION: Record<Exclude<Flag, 'after'>, string> = {
 };
 
 /**
- * The index a page walks, led by its most selective structured filter and ending in the page's own order (instant, id,
- * and across Projects the Project), so a page reads its rows and the ones its other filters pass over and never sorts:
- * within one Project, also one Project of a named set, a session, author, status or type index, or the Project's own
- * order; across every Project a status or type index, or the Deployment-wide order.
+ * The index each Project's seek walks, led by its most selective structured filter and ending in the page's own order
+ * (instant, id), so a seek reads its rows and the ones its other filters pass over and never sorts: a session, author,
+ * status or type index, or the Project's own order.
  */
-function indexOf(scope: Scope, flags: ReadonlySet<Flag>): string {
-  if (scope === 'all') return flags.has('status') ? 'idx_spores_status_deployment' : flags.has('type') ? 'idx_spores_type_deployment' : 'idx_spores_created_deployment';
+function indexOf(flags: ReadonlySet<Flag>): string {
   if (flags.has('session')) return 'idx_spores_session';
   if (flags.has('author')) return 'idx_spores_author';
   if (flags.has('status')) return 'idx_spores_status';
@@ -90,49 +88,50 @@ function indexOf(scope: Scope, flags: ReadonlySet<Flag>): string {
   return 'idx_spores_project_created';
 }
 
-interface Variant { statement: Statement<BindValue[], Record<string, unknown>, 'read'>; slots: readonly string[] }
-const VARIANTS = new Map<string, Variant>();
+const VARIANTS = new Map<string, NamedStatement>();
 
 /** One statement per filter shape, defined the first time a list asks for that shape: `{name}` markers become numbered slots. */
-function variant(scope: Scope, flags: ReadonlySet<Flag>): Variant {
-  const key = `${scope}${FILTERS.filter(f => flags.has(f)).map(f => f[0]!.toUpperCase() + f.slice(1)).join('')}`;
+function variant(flags: ReadonlySet<Flag>): NamedStatement {
+  const key = FILTERS.filter(f => flags.has(f)).map(f => f[0]!.toUpperCase() + f.slice(1)).join('') || 'Any';
   const held = VARIANTS.get(key);
   if (held !== undefined) return held;
-  const across = scope !== 'project';
   const conditions = [
-    scope === 'all' ? 'EXISTS (SELECT 1 FROM projects p WHERE p.project_id = spores.project_id AND p.archived_at IS NULL)' : 'project_id = {project}',
+    'spores.project_id = v.project_id',
     ...FILTERS.filter((f): f is Exclude<Flag, 'after'> => f !== 'after' && flags.has(f)).map(f => CONDITION[f]),
   ];
-  if (flags.has('after')) conditions.push(across
-    ? 'created_at <= {at} AND (created_at < {at} OR (created_at = {at} AND (id < {afterId} OR (id = {afterId} AND project_id < {afterProject}))))'
-    : 'created_at <= {at} AND (created_at < {at} OR (created_at = {at} AND id < {afterId}))');
-  const template = `SELECT project_id AS projectId, ${SPORE_READ_COLUMNS} FROM spores INDEXED BY ${indexOf(scope, flags)}
-    WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id DESC${across ? ', project_id DESC' : ''} LIMIT {limit}`;
-  const slots: string[] = [];
-  const sql = template.replace(/\{([a-z]+)\}/gi, (_, slot: string) => {
-    if (!slots.includes(slot)) slots.push(slot);
-    return `?${slots.indexOf(slot) + 1}`;
+  // The Project breaks a tie last: inside a Project the instant and the id order the seek.
+  if (flags.has('after')) conditions.push('created_at <= {at}',
+    '(created_at < {at} OR (created_at = {at} AND (id < {afterId} OR (id = {afterId} AND v.project_id < {afterProject}))))');
+  const template = admittedPageSql({
+    v: { every: '{every}', named: '{named}', archived: false },
+    keys: [['spores.created_at', 'k_at'], ['spores.id', 'k_id']],
+    seek: `FROM spores INDEXED BY ${indexOf(flags)} WHERE ${conditions.join(' AND ')}`,
+    within: 'spores.created_at DESC, spores.id DESC',
+    order: 'k_at DESC, k_id DESC, k_project DESC',
+    take: '{limit}',
+    select: `SELECT spores.project_id AS projectId, ${SPORE_READ_COLUMNS} FROM top CROSS JOIN spores ON spores.project_id = top.k_project AND spores.id = top.k_id`,
   });
-  const made = { statement: read<BindValue[], Record<string, unknown>>({ name: `sporeBrowse.${key}`, sql }), slots };
+  const made = namedStatement(`sporeBrowse.${key}`, template);
   VARIANTS.set(key, made);
   return made;
 }
 
 /**
- * One spore page as stored rows with their Project, at most `limit` + 1 of them, newest first with the id (and across
- * Projects the Project) breaking a tie. Across every Project the read walks a Deployment-wide index and stops at its
- * page. A named set of Projects reads each Project's own next page through that Project's indexes, all in one read
- * set, and merges them in the order across Projects: the work is the set's pages, whatever other Projects hold.
+ * One spore page as stored rows with their Project, at most `limit` + 1 of them, newest first with the id and then the
+ * Project breaking a tie. Each admitted Project reads its own next page through its own indexes and the page merges
+ * them, in one statement: the work is the admitted Projects' pages, whatever other Projects hold.
  */
 export async function readSporePage(db: RelationalStore, request: {
-  scope: { projectId: string } | ProjectFilter; filters: SporeBrowseFilters; after: SporePageKey | null; limit: number;
+  scope: ProjectKey | AdmittedProjects; filters: SporeBrowseFilters; after: SporePageKey | null; limit: number;
 }): Promise<Record<string, unknown>[]> {
   const { scope, filters: f, after, limit } = request;
   const values: Record<string, BindValue> = {
-    project: 'projectId' in scope ? scope.projectId : null,
+    ...admittedProjectsBinds(scope),
     agent: f.agentId ?? null, author: f.author ?? null, type: f.observationType ?? null, status: f.status ?? null,
     session: f.sessionId ?? null, from: f.createdFrom ?? null, to: f.createdTo ?? null,
-    at: after?.createdAt ?? null, afterId: after?.id ?? null, afterProject: after?.projectId ?? null, limit: limit + 1,
+    // A one-Project cursor names no Project: it is a position inside the Project read.
+    at: after?.createdAt ?? null, afterId: after?.id ?? null,
+    afterProject: after === null ? null : after.projectId ?? ('projectId' in scope ? scope.projectId : null), limit: limit + 1,
   };
   const flags = new Set<Flag>();
   if (f.agentId !== undefined) flags.add('agent');
@@ -144,19 +143,8 @@ export async function readSporePage(db: RelationalStore, request: {
   if (f.createdTo !== undefined) flags.add('to');
   if (f.includeActive === false && f.sessionId === undefined) flags.add('settled');
   if (after !== null) flags.add('after');
-  if ('projectId' in scope || scope.all) {
-    const { statement, slots } = variant('projectId' in scope ? 'project' : 'all', flags);
-    const [rows] = await readSet(db, statement.bind(...slots.map(slot => values[slot]!)));
-    return rows;
-  }
-  if (scope.projectIds.length === 0) return [];
-  const { statement, slots } = variant('member', flags);
-  const pages = await readSet(db, ...scope.projectIds.map(projectId => statement.bind(...slots.map(slot => (slot === 'project' ? projectId : values[slot]!)))));
-  const at = (row: Record<string, unknown>) => ({ createdAt: Number(row.createdAt), id: String(row.id), projectId: String(row.projectId) });
-  return pages.flat().sort((left, right) => {
-    const a = at(left), b = at(right);
-    return b.createdAt - a.createdAt || binaryOrder(b.id, a.id) || binaryOrder(b.projectId, a.projectId);
-  }).slice(0, limit + 1);
+  const [rows] = await readSet(db, bindNamed(variant(flags), values));
+  return rows;
 }
 
 /**

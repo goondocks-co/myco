@@ -1,7 +1,8 @@
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
-import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
+import { todayProjects, todayRunning, todayQueued, todayScopeOf, type ProjectCursor } from '../db/runs/now.js';
+import type { AdmittedProjects } from './scope.js';
 import { failureReasons, unresolvedFailures, NOW_WATCHED_TASKS } from '../db/runs/outcomes.js';
 import { unclaimedDue } from '../db/runs/unclaimed.js';
 import { readPulledWaiting } from './pulled-waiting.js';
@@ -149,8 +150,8 @@ function latestStep(step: Record<string, unknown> | null, call: Record<string, u
   return fromCall.at > fromStep.at ? fromCall : fromStep;
 }
 
-async function readRunning(db: RelationalStore, scope: WorkNowScope) {
-  const data = await todayRunning(db, scope);
+async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
+  const data = await todayRunning(db, admitted);
   const rows = data.rows.map((row): NowRunning => {
     const key = `${String(row.project_id)}\0${String(row.id)}`;
     const attempt = data.profiles.get(key);
@@ -379,7 +380,8 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
 }
 
 /** Every section, each read on its own so one that fails is named and the rest still answer. */
-export async function readWorkNow(env: ServerEnv, scope: WorkNowScope, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
+export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
+  const scope: WorkNowScope = todayScopeOf(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await read(); } catch { if (!unavailable.includes(section)) unavailable.push(section); return fallback; }
@@ -392,13 +394,13 @@ export async function readWorkNow(env: ServerEnv, scope: WorkNowScope, now: numb
       return rows;
     }, [] as WorkerFleetRow[]),
     todayMarks(env.db).catch(() => Array.from({ length: 5 }, () => `unread:${now}`)),
-    settle('running', () => readRunning(env.db, scope), { rows: [] as NowRunning[], total: 0, hasMore: false }),
+    settle('running', () => readRunning(env.db, admitted), { rows: [] as NowRunning[], total: 0, hasMore: false }),
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
   ]);
   const running = runningPage.rows;
   const queued = await settle('waiting', () => readQueued(env, scope, fleet, now, includeSignIn), [] as NowWaiting[]);
   const live = new Set([...running.map((r) => `${r.projectId}\u0000${r.task}`), ...queued.map((q) => q.key.slice('queued:'.length).split('\u0000').slice(0, 2).join('\u0000'))]);
-  const projects = await settle('needsYou', () => todayProjects(env.db, scope, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
+  const projects = await settle('needsYou', () => todayProjects(env.db, admitted, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
   const [scheduled, holds] = await Promise.all([
     settle('waiting', () => readScheduled(env, projects.read, 'projectId' in scope, live, now), { waiting: [], failingGroups: [] as FailingGroup[] }),
     settle('waiting', () => readHolds(env, scope, fleet, live, now, includeSignIn, recovery), [] as NowWaiting[]),

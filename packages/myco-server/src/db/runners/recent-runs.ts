@@ -1,10 +1,13 @@
 /**
- * One runner's recent runs, newest claim first, read from its attempts across Projects through
- * `idx_runner_attempt_history`, and the runner's own facts: its name, state and last check-in.
+ * One runner's recent runs, newest claim first, read from its attempts in each admitted Project, and the runner's own
+ * facts: its name, state and last check-in.
  */
 import type { RelationalStore } from '../../core/adapters.js';
 import { runResultSql } from '../runs/run-output.js';
 import { first, read, readSet } from '../index.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedPageSql, bindNamed, namedStatement } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { runNotRetiring } from '../runs/evidence-schema.js';
 import { requestedProfileValue } from '../run-profile.js';
 import { attemptHarnessSql } from '../runs/attempt-harness.js';
@@ -38,12 +41,24 @@ const columns = `a.runner_payer,a.runner_fallback_reason,a.attempt_id,a.claimed_
   a.runner_version,a.agent_version,${attemptHarnessSql('a')} AS harness,${requestedProfileValue('r.')} AS requested_profile,r.usage_data,
   NOT EXISTS(SELECT 1 FROM agent_run_attempts l WHERE l.project_id=a.project_id AND l.run_id=a.run_id
     AND (l.claimed_at>a.claimed_at OR (l.claimed_at=a.claimed_at AND l.attempt_id>a.attempt_id))) AS latest`;
-const attempts = (keyed: boolean) => `SELECT ${columns}
-  FROM agent_run_attempts a INDEXED BY idx_runner_attempt_history CROSS JOIN agent_runs r ON r.project_id=a.project_id AND r.id=a.run_id
-  WHERE a.runner_id=?1 ${keyed ? 'AND a.claimed_at<=?3 AND (a.claimed_at,a.attempt_id,a.project_id,a.run_id)<(?3,?4,?5,?6)' : ''} AND ${runNotRetiring('a.project_id', 'a.run_id')}
-  ORDER BY a.claimed_at DESC,a.attempt_id DESC,a.project_id DESC,a.run_id DESC LIMIT ?2`;
-const firstPage = read<[runner: string, limit: number], RunnerAttemptRow>({ name: 'runners.recentRuns', sql: attempts(false) });
-const laterPage = read<[runner: string, limit: number, claimedAt: number, attemptId: string, projectId: string, runId: string], RunnerAttemptRow>({ name: 'runners.recentRunsAfter', sql: attempts(true) });
+/**
+ * Each admitted Project's next attempts of the runner, along the runner's attempts in that Project, merged newest claim
+ * first by the claim, the attempt, the Project and the run. Archived Projects count: a runner's history keeps them.
+ */
+const attempts = (keyed: boolean) => namedStatement<RunnerAttemptRow>(`runners.recentRuns${keyed ? 'After' : ''}`, admittedPageSql({
+  v: { every: '{every}', named: '{named}', archived: true },
+  keys: [['a.claimed_at', 'k_at'], ['a.attempt_id', 'k_attempt'], ['a.run_id', 'k_id']],
+  seek: `FROM agent_run_attempts a INDEXED BY idx_runner_attempt_project WHERE a.runner_id={runner} AND a.project_id=v.project_id
+    AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=a.project_id AND r.id=a.run_id) AND ${runNotRetiring('a.project_id', 'a.run_id')}
+    ${keyed ? `AND a.claimed_at<={at} AND (a.claimed_at<{at} OR (a.claimed_at={at} AND (a.attempt_id<{attempt}
+      OR (a.attempt_id={attempt} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND a.run_id<{afterId}))))))` : ''}`,
+  within: 'a.claimed_at DESC,a.attempt_id DESC,a.run_id DESC',
+  order: 'k_at DESC,k_attempt DESC,k_project DESC,k_id DESC',
+  take: '{limit}',
+  select: `SELECT ${columns} FROM top CROSS JOIN agent_run_attempts a ON a.project_id=top.k_project AND a.run_id=top.k_id AND a.attempt_id=top.k_attempt
+    CROSS JOIN agent_runs r ON r.project_id=a.project_id AND r.id=a.run_id`,
+}));
+const pages = [attempts(false), attempts(true)];
 
 /**
  * One claim's place in a runner's history. An attempt id is the claiming credential's, shared by every run that
@@ -51,10 +66,10 @@ const laterPage = read<[runner: string, limit: number, claimedAt: number, attemp
  */
 export interface RunnerAttemptKey { claimedAt: number; attemptId: string; projectId: string; runId: string }
 
-/** Up to `limit` of a runner's attempts, newest claim first, after `cursor` where one is given. */
-export async function runnerAttempts(db: RelationalStore, runnerId: string, limit: number, cursor?: RunnerAttemptKey): Promise<RunnerAttemptRow[]> {
-  const [rows] = await readSet(db, cursor === undefined ? firstPage.bind(runnerId, limit)
-    : laterPage.bind(runnerId, limit, cursor.claimedAt, cursor.attemptId, cursor.projectId, cursor.runId));
+/** Up to `limit` of a runner's attempts in the admitted Projects, newest claim first, after `cursor` where one is given. */
+export async function runnerAttempts(db: RelationalStore, admitted: AdmittedProjects, runnerId: string, limit: number, cursor?: RunnerAttemptKey): Promise<RunnerAttemptRow[]> {
+  const [rows] = await readSet(db, bindNamed(pages[Number(cursor !== undefined)]!, { ...admittedProjectsBinds(admitted), runner: runnerId, limit,
+    at: cursor?.claimedAt ?? null, attempt: cursor?.attemptId ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null }));
   return rows;
 }
 

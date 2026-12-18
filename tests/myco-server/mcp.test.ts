@@ -615,7 +615,7 @@ describe('POST /mcp', () => {
     // nothing.
     const e = sqliteEnv();
     const t1 = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const fault = failingStatementCall(e.db, 'sessionBrowse.projectStart', 1, { error: () => new Error('storage is away') });
+    const fault = failingStatementCall(e.db, 'sessionBrowse.start', 1, { error: () => new Error('storage is away') });
     e.env.MYCO_DB = fault.store;
     const res = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: {} })), e.env);
     expect(fault.failures()).toBeGreaterThan(0);
@@ -775,7 +775,7 @@ describe('POST /mcp over an External Agent grant', () => {
     console.log = (line: unknown) => { lines.push(String(line)); };
     try {
       const faulty = await grantSetup();
-      const sessions = failingStatementCall(faulty.db, 'sessionBrowse.projectStart', 1, { error: () => new Error('storage is away') });
+      const sessions = failingStatementCall(faulty.db, 'sessionBrowse.start', 1, { error: () => new Error('storage is away') });
       faulty.env.MYCO_DB = sessions.store;
       const fault = await worker.fetch(grantRequest(faulty.grant.key, rpc('tools/call', { name: 'myco_sessions', arguments: {} })), faulty.env);
       expect(sessions.failures()).toBeGreaterThan(0);
