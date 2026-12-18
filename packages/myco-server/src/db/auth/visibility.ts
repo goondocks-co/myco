@@ -2,6 +2,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { rawMemberResourceSql } from '../raw/resources.js';
 import { read } from '../index.js';
 import { projectRemoteName, projectRemoteNameSql } from '../storage/project-remote-name.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 
 export interface VisibilitySubject {
   memberId?: string;
@@ -79,4 +80,21 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
   return selected.bind(JSON.stringify(ids.length ? ids : [null]), remote ? projectRemoteName(remote) : null,
     member ?? null, token ?? null, grant ?? null, run ?? null, blob ?? null, cancel ?? null,
     directive?.machine ?? null, directive?.root ?? null, uncaptured?.machine ?? null, uncaptured?.root ?? null, selection.runId ?? null);
+}
+
+/**
+ * V: the Projects a paged list reads, one row per Project, in a single statement text for every caller, chosen by
+ * binds: `every` (1 or 0) admits every Project, active ones only unless `archived` (a list's own choice, inlined);
+ * `named` (a JSON array) admits the Projects named, archived or not. A person's own Projects are every Project while
+ * Projects are open to every person on the server; that arm is the one the membership rule replaces.
+ */
+export function admittedProjectsSql(every: string, named: string, archived: boolean): string {
+  return `SELECT p.project_id FROM projects p WHERE ${every}=1${archived ? '' : ' AND p.archived_at IS NULL'}
+    UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each(${named})) n CROSS JOIN projects p ON p.project_id=n.value`;
+}
+
+/** The binds of `admittedProjectsSql` for an admitted relation or one admitted Project. */
+export function admittedProjectsBinds(admitted: AdmittedProjects | ProjectKey): { every: 0 | 1; named: string } {
+  if ('projectId' in admitted) return { every: 0, named: JSON.stringify([admitted.projectId]) };
+  return admitted.kind === 'named' ? { every: 0, named: JSON.stringify(admitted.projectIds) } : { every: 1, named: '[]' };
 }

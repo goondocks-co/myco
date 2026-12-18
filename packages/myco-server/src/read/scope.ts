@@ -13,6 +13,22 @@ export type ProjectFilter =
   | { readonly all: false; readonly projectIds: readonly string[] };
 
 /**
+ * The Projects a paged list may read, as the access decision admitted them: every Project, the caller's own, or the
+ * Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it, and only
+ * `admittedProjectsSql` turns it into rows.
+ */
+export type AdmittedProjects = Readonly<
+  | { kind: 'unrestricted' }
+  | { kind: 'mine'; memberId: string }
+  | { kind: 'named'; projectIds: readonly string[] }>;
+
+/** The same Projects as the filter the reads that do not yet start from the relation take: totals, facets and maps. */
+export function projectFilterOf(admitted: AdmittedProjects | ProjectKey): ProjectFilter {
+  if ('projectId' in admitted) return { all: false, projectIds: [admitted.projectId] };
+  return admitted.kind === 'named' ? { all: false, projectIds: admitted.projectIds } : { all: true };
+}
+
+/**
  * A LIKE pattern matching `text` anywhere, with the pattern's own metacharacters escaped; the statement names `\` as
  * its escape (`LIKE ? ESCAPE '\'`). SQLite's LIKE folds case for ASCII letters only.
  */

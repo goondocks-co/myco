@@ -17,7 +17,7 @@ import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
 import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
-import type { ProjectFilter, ProjectKey } from '../read/scope.js';
+import type { AdmittedProjects, ProjectFilter, ProjectKey } from '../read/scope.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
@@ -82,6 +82,18 @@ export function projectFilter(scope: ProjectSet): ProjectFilter {
   if (relation.kind === 'bound') return { all: false, projectIds: [relation.projectId] };
   if (relation.kind === 'mine' && relation.restriction != null) return { all: false, projectIds: [relation.restriction] };
   return { all: true };
+}
+
+/** The relation a paged list reads from: the Projects named, the one a credential is bound to, or the viewer's own or every Project. */
+export function admittedProjects(scope: ProjectSet): AdmittedProjects {
+  const named = SelectedProjects.destinations(scope);
+  if (named) return Object.freeze({ kind: 'named', projectIds: Object.freeze(named.map(row => row.projectId)) });
+  const { relation } = scope;
+  if (relation.kind === 'bound') return Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.projectId]) });
+  if (relation.kind === 'mine') return relation.restriction != null
+    ? Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.restriction]) })
+    : Object.freeze({ kind: 'mine', memberId: relation.memberId });
+  return Object.freeze({ kind: 'unrestricted' });
 }
 
 type Scope = ReadScope | ProjectSet | Readonly<
