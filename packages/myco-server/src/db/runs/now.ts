@@ -4,29 +4,21 @@ import { taskHoldSql } from './queue.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { NOW_WATCHED_TASKS, unresolvedFailureRows } from './outcomes.js';
 import { RUN_TOOL_EVENT } from './evidence.js';
-import { read, readSet } from '../index.js';
-import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedPageSql, bindNamed, namedStatement } from '../auth/admitted-page.js';
-import { admittedProjectsBinds, admittedProjectsSql } from '../auth/visibility.js';
+import { readSet } from '../index.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedPageSql, admittedStatement, bindNamed, namedStatement } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { latestListedSessionReceipt } from '../sessions/last-receipt.js';
 
 export const NOW_PROJECTS_MAX = 25;
 const NOW_RUNNING_MAX = 20;
-type TodayScope = { projectId: string } | { all: true };
-/** The admitted Projects as the reads Today keeps whole take them: one Project, or every Project; never another set. */
-export function todayScopeOf(admitted: AdmittedProjects): TodayScope {
-  if (admitted.kind !== 'named') return { all: true };
-  if (admitted.projectIds.length !== 1) throw new Error('Work now covers one Project or every Project');
-  return { projectId: admitted.projectIds[0]! };
-}
 export interface ProjectCursor { priority: number; activity: number; projectId: string }
 type Row = Record<string, unknown>;
 /**
  * Each admitted Project once, with whether work of it is running or failing unresolved (priority) and its latest
  * listed session's receipt (activity), after the cursor, at most a page and one more.
  */
-const projects = namedStatement<{ project_id: string; priority: number; activity: number }>('runs.todayProjects', `WITH v(project_id) AS (${admittedProjectsSql(false)})
-  SELECT * FROM (SELECT p.project_id,CASE WHEN EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_project_live
+const projects = admittedStatement<{ project_id: string; priority: number; activity: number }>('runs.todayProjects', `SELECT * FROM (SELECT p.project_id,CASE WHEN EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_project_live
       WHERE r.project_id=p.project_id AND r.${IN_FLIGHT_RUN_STATUSES})
     OR EXISTS(SELECT 1 FROM json_each('${JSON.stringify(NOW_WATCHED_TASKS)}') t
       WHERE EXISTS(SELECT 1 FROM (${unresolvedFailureRows('p.project_id', 't.value')}))) THEN 1 ELSE 0 END AS priority,
@@ -34,14 +26,11 @@ const projects = namedStatement<{ project_id: string; priority: number; activity
     FROM v CROSS JOIN projects p ON p.project_id=v.project_id)
   WHERE {priority} IS NULL OR priority<{priority} OR (priority={priority} AND (activity<{activity} OR (activity={activity} AND project_id>{after})))
   ORDER BY priority DESC,activity DESC,project_id LIMIT ${NOW_PROJECTS_MAX + 1}`);
-const projectScope = ({ all }: { all: boolean }) => all ? '?1 IS NULL AND p.archived_at IS NULL' : 'p.project_id=?1';
-const projectTotal = [true, false].map(all => read<[project: string | null], { n: number }>({ name: `runs.todayProjectTotal${all ? 'All' : 'Named'}`, sql: `SELECT COUNT(*) AS n FROM projects p WHERE ${projectScope({ all })}` }));
+const projectTotal = admittedStatement<{ n: number }>('runs.todayProjectTotal', 'SELECT COUNT(*) AS n FROM v');
 export async function todayProjects(db: RelationalStore, admitted: AdmittedProjects, cursor: ProjectCursor | null = null) {
-  const scope = todayScopeOf(admitted);
-  const id = 'projectId' in scope ? scope.projectId : null;
-  const [rows, total] = await readSet(db, bindNamed(projects, { ...admittedProjectsBinds(admitted),
-    priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }),
-    projectTotal['projectId' in scope ? 1 : 0]!.bind(id));
+  const within = admittedProjectsBinds(admitted);
+  const [rows, total] = await readSet(db, bindNamed(projects, { ...within,
+    priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }), bindNamed(projectTotal, within));
   const page = rows.slice(0, NOW_PROJECTS_MAX);
   const last = page.at(-1);
   const hasMore = rows.length > NOW_PROJECTS_MAX;
@@ -74,19 +63,18 @@ const RUNNING_SQL = admittedPageSql({
     SELECT id FROM agent_run_events WHERE project_id=r.project_id AND run_id=r.id AND event_type='${RUN_TOOL_EVENT}' ORDER BY recorded_at DESC LIMIT 1)`,
 });
 const runningPage = namedStatement('runs.todayRunning', RUNNING_SQL);
-const scopeSql = ({ all }: { all: boolean }) => all ? '?1 IS NULL AND EXISTS(SELECT 1 FROM projects p WHERE p.project_id=r.project_id AND p.archived_at IS NULL)' : 'r.project_id=?1';
-const runningCount = [true, false].map(all => read<[project: string | null], { n: number }>({ name: `runs.todayRunningCount${all ? 'All' : 'Named'}`, sql: `SELECT COUNT(*) AS n
-  FROM agent_runs r INDEXED BY ${all ? 'idx_agent_runs_claimable' : 'idx_agent_runs_project_live'} WHERE r.status='${runStatus.key.running}' ${all ? '' : `AND r.${IN_FLIGHT_RUN_STATUSES}`} AND ${scopeSql({ all })}` }));
+const runningCount = admittedStatement<{ n: number }>('runs.todayRunningCount', `SELECT COUNT(*) AS n
+  FROM v CROSS JOIN agent_runs r INDEXED BY idx_agent_runs_project_live ON r.project_id=v.project_id AND r.status='${runStatus.key.running}' AND r.${IN_FLIGHT_RUN_STATUSES}`);
 export async function todayRunning(db: RelationalStore, admitted: AdmittedProjects) {
-  const scope = todayScopeOf(admitted);
-  const [rows, total] = await readSet(db, bindNamed(runningPage, admittedProjectsBinds(admitted)),
-    runningCount['projectId' in scope ? 1 : 0]!.bind('projectId' in scope ? scope.projectId : null));
+  const within = admittedProjectsBinds(admitted);
+  const [rows, total] = await readSet(db, bindNamed(runningPage, within), bindNamed(runningCount, within));
   return { rows, total: total[0]!.n, hasMore: total[0]!.n > rows.length };
 }
-const queued = [true, false].map(all => read<[project: string | null], Row>({ name: `runs.todayQueued${all ? 'All' : 'Named'}`, sql: `SELECT r.project_id,NULLIF(r.task,'') AS task,${taskHoldSql('r.hold_reason', 'r.origin')} AS held_by,r.queued_count AS count,
+/** The queue heads of the admitted Projects, by task, then Project, then origin. */
+const queued = admittedStatement('runs.todayQueued', `SELECT r.project_id,NULLIF(r.task,'') AS task,${taskHoldSql('r.hold_reason', 'r.origin')} AS held_by,r.queued_count AS count,
   r.oldest_queued_at AS since,r.oldest_run_id AS oldest_id
-  FROM task_runtime r WHERE r.queued_count>0 AND ${scopeSql({ all })}` }));
-export async function todayQueued(db: RelationalStore, scope: TodayScope): Promise<Row[]> {
-  const [rows] = await readSet(db, queued['projectId' in scope ? 1 : 0]!.bind('projectId' in scope ? scope.projectId : null));
+  FROM v CROSS JOIN task_runtime r ON r.project_id=v.project_id WHERE r.queued_count>0 ORDER BY r.task,r.project_id,r.origin`);
+export async function todayQueued(db: RelationalStore, admitted: AdmittedProjects | ProjectKey): Promise<Row[]> {
+  const [rows] = await readSet(db, bindNamed(queued, admittedProjectsBinds(admitted)));
   return rows;
 }

@@ -101,7 +101,7 @@ const queuedHeads = read<[], { projectId: string; task: string; count: number; o
 /** Each Project/task/origin head supplies its exact queue size and oldest run. */
 async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[], now: number, selection = fleetSelectionContext(env)): Promise<FleetQueue> {
   if (!(await admissionReady(env.db))) {
-    const queued = await queuedWorkExists(env.db, { all: true });
+    const queued = await queuedWorkExists(env.db, { kind: 'unrestricted' });
     return { observedAt: now, state: 'building', count: queued ? null : 0, oldestAt: null,
       reasons: queued ? [{ reason: 'queue_building', count: null }] : [],
       nativeNeedsRunner: queued && env.platform?.name === 'bun' && !fleet.some(row => row.runner?.state === 'enabled') };

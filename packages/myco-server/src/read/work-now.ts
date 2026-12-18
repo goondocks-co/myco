@@ -1,7 +1,7 @@
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
-import { todayProjects, todayRunning, todayQueued, todayScopeOf, type ProjectCursor } from '../db/runs/now.js';
+import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
 import type { AdmittedProjects } from './scope.js';
 import { failureReasons, unresolvedFailures, NOW_WATCHED_TASKS } from '../db/runs/outcomes.js';
 import { unclaimedDue } from '../db/runs/unclaimed.js';
@@ -127,8 +127,12 @@ interface WorkNowAnswer {
   unavailable: WorkNowSection[];
 }
 
-/** One Project, or every Project the dashboard lists. */
-type WorkNowScope = { projectId: string } | { all: true };
+/** The one Project a page of Today covers, or null where it covers every Project its reader may see; never another set. */
+function oneProject(admitted: AdmittedProjects): string | null {
+  if (admitted.kind !== 'named') return null;
+  if (admitted.projectIds.length !== 1) throw new Error('Work now covers one Project or every Project');
+  return admitted.projectIds[0]!;
+}
 
 const taskName = (task: string | null): string => (task !== null && task in TASK_WORDS ? TASK_WORDS[task as keyof typeof TASK_WORDS].name : task ?? 'A task');
 const num = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
@@ -165,10 +169,10 @@ async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
 }
 
 /** Queued runs grouped by Project and task, each with its stored holder's sentence or the fleet's current wait. */
-async function readQueued(env: ServerEnv, scope: WorkNowScope, fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowWaiting[]> {
-  if (!(await admissionReady(env.db))) return (await queuedWorkExists(env.db, scope)) ? [{ key: 'queued:building', projectId: 'projectId' in scope ? scope.projectId : null,
+async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowWaiting[]> {
+  if (!(await admissionReady(env.db))) return (await queuedWorkExists(env.db, admitted)) ? [{ key: 'queued:building', projectId: oneProject(admitted),
     what: 'Queued work', count: null, why: QUEUE_REASON_WORDS.queue_building, since: null, nextAt: null }] : [];
-  const results = await todayQueued(env.db, scope);
+  const results = await todayQueued(env.db, admitted);
   const groups = new Map<string, { projectId: string; task: string | null; held: string | null; count: number; since: number | null }>();
   for (const row of results) {
     const held = visibleRunHolder(str(row.held_by), includeSignIn);
@@ -215,8 +219,8 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
   if (projects.length === 0) return { waiting: [], failingGroups };
   const mapCapability = capabilityOf(MAP_TASK);
   const capabilities: ProjectCapability[] = ['spore_curation', ...(mapCapability === null ? [] : [mapCapability])];
-  const [enabled, leaves] = await Promise.all([enabledCapabilities(env.db, capabilities, projects.length === 1 ? projects[0] : undefined), scheduleLeaves(env)]);
-  const has = new Set(enabled.filter((row) => projects.includes(row.projectId)).map((row) => `${row.projectId}\u0000${row.capability}`));
+  const [enabled, leaves] = await Promise.all([enabledCapabilities(env.db, capabilities, projects), scheduleLeaves(env)]);
+  const has = new Set(enabled.map((row) => `${row.projectId}\u0000${row.capability}`));
   const curating = projects.filter((projectId) => has.has(`${projectId}\u0000spore_curation`));
   const mapping = leaves.enabled && leaves.mapRefresh.enabled ? projects.filter((projectId) => mapCapability === null || has.has(`${projectId}\u0000${mapCapability}`)) : [];
   const answers = await todaySchedules(env.db, curating, mapping, now);
@@ -271,7 +275,7 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
 }
 
 /** Deployment-wide holds: the rolling budget spent, learning's backlog, and a backup that holds the database. */
-async function readHolds(env: ServerEnv, scope: WorkNowScope, fleet: readonly WorkerFleetRow[], live: ReadonlySet<string>, now: number, includeSignIn: boolean,
+async function readHolds(env: ServerEnv, projectId: string | null, fleet: readonly WorkerFleetRow[], live: ReadonlySet<string>, now: number, includeSignIn: boolean,
   recovery: RecoveryProducerStatus | null): Promise<NowWaiting[]> {
   const waiting: NowWaiting[] = [];
   const holds = await readBudgetHolds(env.db);
@@ -285,7 +289,6 @@ async function readHolds(env: ServerEnv, scope: WorkNowScope, fleet: readonly Wo
         ? `The next ${taskName(tooSmall.task).toLowerCase()} run needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget in Settings.`
         : 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
   }
-  const projectId = 'projectId' in scope ? scope.projectId : null;
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
@@ -380,7 +383,7 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
 
 /** Every section, each read on its own so one that fails is named and the rest still answer. */
 export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
-  const scope: WorkNowScope = todayScopeOf(admitted);
+  const only = oneProject(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await read(); } catch { if (!unavailable.includes(section)) unavailable.push(section); return fallback; }
@@ -397,17 +400,17 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, no
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
   ]);
   const running = runningPage.rows;
-  const queued = await settle('waiting', () => readQueued(env, scope, fleet, now, includeSignIn), [] as NowWaiting[]);
+  const queued = await settle('waiting', () => readQueued(env, admitted, fleet, now, includeSignIn), [] as NowWaiting[]);
   const live = new Set([...running.map((r) => `${r.projectId}\u0000${r.task}`), ...queued.map((q) => q.key.slice('queued:'.length).split('\u0000').slice(0, 2).join('\u0000'))]);
   const projects = await settle('needsYou', () => todayProjects(env.db, admitted, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
   const [scheduled, holds] = await Promise.all([
-    settle('waiting', () => readScheduled(env, projects.read, 'projectId' in scope, live, now), { waiting: [], failingGroups: [] as FailingGroup[] }),
-    settle('waiting', () => readHolds(env, scope, fleet, live, now, includeSignIn, recovery), [] as NowWaiting[]),
+    settle('waiting', () => readScheduled(env, projects.read, only !== null, live, now), { waiting: [], failingGroups: [] as FailingGroup[] }),
+    settle('waiting', () => readHolds(env, only, fleet, live, now, includeSignIn, recovery), [] as NowWaiting[]),
   ]);
   const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, includeSignIn), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
-    observedAt: now, scope: 'projectId' in scope ? 'project' : 'deployment', running, waiting, needsYou, unavailable,
+    observedAt: now, scope: only === null ? 'deployment' : 'project', running, waiting, needsYou, unavailable,
     projects: { read: projects.read.length, total: projects.total, hasMore: projects.hasMore, cursor: projects.cursor },
     runningTotal: runningPage.total, runningHasMore: runningPage.hasMore,
     marks: {

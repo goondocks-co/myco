@@ -807,9 +807,9 @@ export async function taskWorkEnabled(db: RelationalStore, projectId: string, ta
     : projectWorkEnabled(db, projectId);
 }
 
-/** Enabled capabilities for every stored Project or the Project named, in one statement. */
-export function enabledCapabilities(db: RelationalStore, capabilities: readonly ProjectCapability[], projectId?: string): Promise<EnabledCapability[]> {
-  return rows(db, enabledCapabilitiesRead(capabilities, projectId));
+/** Enabled capabilities for every stored Project or the Projects named, in one statement. */
+export function enabledCapabilities(db: RelationalStore, capabilities: readonly ProjectCapability[], projects?: string | readonly string[]): Promise<EnabledCapability[]> {
+  return rows(db, enabledCapabilitiesRead(capabilities, projects));
 }
 
 /**
