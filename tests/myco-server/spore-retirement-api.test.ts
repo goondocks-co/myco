@@ -175,8 +175,9 @@ describe('erasing a spore', () => {
     const h = await harness();
     const at = { env: h.serverEnv, projectId: 'proj_1', now: NOW, principal: { kind: 'member' as const, memberId: PRINCIPAL.id, machineId: null } };
     h.sqlite.run(`UPDATE spores SET content='the ${WORD} cobalt', agent_line='Say ${WORD}.', context='${WORD} context', tags='["${WORD}"]', file_path='${WORD}.md', properties='{"w":"${WORD}"}', content_hash='${WORD}' WHERE id='sp1'`);
-    const tool = async (args: Record<string, unknown>, memberId = PRINCIPAL.id, machineId = 'machine_1') => {
+    const tool = async (args: Record<string, unknown>, memberId = PRINCIPAL.id, machineId = 'machine_1', bound = false) => {
       const { tokenId } = await issueMemberToken(h.db, { memberId, machineId }, Date.now());
+      if (bound) h.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [tokenId]);
       return (await callTool(asCaller(h.serverEnv, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: NOW }), 'myco_spores', { project: 'proj_1', ...args })).result as Record<string, any>;
     };
     const backup = async () => (await backupArtifact(h.db, h.bucket, (await createBackup(h.db, h.bucket, { producer: 'test', now: NOW })).id))!.text;
@@ -230,7 +231,7 @@ describe('erasing a spore', () => {
     await expect(h.tool({ op: 'erase', id: 'no-such', expect_revision: 0 })).rejects.toThrow('spore_not_found');
   });
 
-  it('refuses a member who is not an administrator by page and tool alike, and changes nothing', async () => {
+  it('refuses a member who is not an administrator by page and tool alike, and an administrator’s credential bound to its Project, and changes nothing', async () => {
     const h = await erasable();
     seedMemberRoleAccount(h.sqlite);
     const before = await h.read();
@@ -241,6 +242,7 @@ describe('erasing a spore', () => {
     }), h.env);
     expect(res.status).toBe(403);
     await expect(h.tool({ op: 'erase', id: 'sp1', expect_revision: revision }, 'mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
+    await expect(h.tool({ op: 'erase', id: 'sp1', expect_revision: revision }, PRINCIPAL.id, 'machine_1', true)).rejects.toMatchObject({ code: 'unknown_tool' });
     expect(await h.read()).toEqual(before);
   });
 

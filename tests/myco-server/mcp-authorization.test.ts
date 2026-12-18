@@ -68,6 +68,7 @@ describe('MCP authorization declarations', () => {
       if (reduced.startsWith('rotates=1')) sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
       expect((await authorizedDefinitionsFor(ctx)).find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)
         .toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview']);
+      expect((await authorizedDefinitionsFor(ctx)).find(d => d.name === 'myco_spores')?.inputSchema.properties.op?.enum).not.toContain('erase');
       for (const op of ['storage', 'decision_models']) await expect(callTool(ctx, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
     }
     await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'unknown_tool' });

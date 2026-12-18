@@ -79,7 +79,7 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
   const administrator = actor === 'owner' || actor === 'admin';
   // Through a tool an administrator reads the server's own state and erases a spore; every other administrator's change stays with the dashboard.
   const tooled = { settings: 'admin.read', member: 'admin.read', spore: 'erase' } as const;
-  const shared = administrator && (kind === 'settings' || kind === 'member' || kind === 'spore') ? [...base, tooled[kind]] : actor === 'bound' && kind === 'spore' ? [...base, 'erase' as const] : base;
+  const shared = administrator && (kind === 'settings' || kind === 'member' || kind === 'spore') ? [...base, tooled[kind]] : base;
   if (transport === 'mcp') return shared;
   return [
     ...shared,

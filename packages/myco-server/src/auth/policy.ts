@@ -172,8 +172,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   if (action === 'admin') return subject.transport === 'http' && admin && unbound && (resource.protectedOwner !== true || subject.role === 'owner');
   // Placing a person in a Project is any administrator's, whoever the person is.
   if (action === 'place') return subject.transport === 'http' && admin && unbound;
-  // Erasing a spore's words is an administrator's, from the dashboard or a tool; no key and no run holds it.
-  if (action === 'erase') return admin;
+  // Erasing a spore's words cannot be undone: it is an administrator's, from the dashboard or a tool; no key, no run and no bound credential holds it.
+  if (action === 'erase') return admin && unbound;
   if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';
   if (resource.kind === 'raw') return action === 'append' ? subject.transport === 'http' && resource.ownerMemberId === subject.memberId : (action === 'read' || action === 'enumerate') && resource.uploader === true;
