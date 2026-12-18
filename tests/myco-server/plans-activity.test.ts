@@ -185,9 +185,9 @@ describe('the activity feed', () => {
       expect((await walk(feedPage(r))).sort()).toEqual([`plan:${kept}`, 'session:sess_b'].sort());
       expect((await r.get(`/api/projects/${PROJECT}/activity`)).body).toMatchObject({ building: false,
         stats: { state: 'ready', sessions: 1, prompts: 0, attachments: 0, plans: null } });
-      expect(await planTotals(r.db, { all: true })).toEqual({ state: 'ready', value: { active: 1 } });
+      expect(await planTotals(r.db, { kind: 'unrestricted' })).toEqual({ state: 'ready', value: { active: 1 } });
       expect(await planTotals(r.db, { projectId: 'proj_2' })).toEqual({ state: 'ready', value: { active: 1 } });
-      expect(await planTotals(r.db, { all: false, projectIds: [PROJECT, 'proj_2'] })).toEqual({ state: 'building' });
+      expect(await planTotals(r.db, { kind: 'named', projectIds: [PROJECT, 'proj_2'] })).toEqual({ state: 'building' });
       expect(await planTotals(r.db, SCOPE)).toEqual({ state: 'building' });
     };
     const hold = crypto.randomUUID();
@@ -199,7 +199,7 @@ describe('the activity feed', () => {
     expect([await r.setStatus(id, 'completed'), r.sqlite.query('SELECT plan_key,status FROM plans WHERE project_id=?1 AND session_id=?2').all(PROJECT, 'sess_a')]).toEqual([{ ok: false, error: 'Plan not found' }, [{ plan_key: id, status: 'active' }]]);
     await visible();
     await drainSessionDeletions({ db: r.db }, Date.now());
-    expect(await planTotals(r.db, { all: true })).toEqual({ state: 'ready', value: { active: 2 } });
+    expect(await planTotals(r.db, { kind: 'unrestricted' })).toEqual({ state: 'ready', value: { active: 2 } });
     expect((await r.get(`/api/projects/${PROJECT}/activity`)).body).toMatchObject({ building: false, stats: { state: 'ready', plans: 1 } });
     expect((await pageProjectPlans(r.db, SCOPE))!.rows.map(row => row.planKey)).toEqual([kept]);
     expect((await r.get('/api/plans')).body.plans.map((plan: { planKey: string }) => plan.planKey).sort()).toEqual([kept, other].sort());

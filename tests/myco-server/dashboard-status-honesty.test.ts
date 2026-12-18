@@ -14,7 +14,7 @@ import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { counting, failingAt } from './helpers/store-faults.js';
 
 const viewer = (role: 'admin' | 'member' = 'admin') =>
-  ({ memberId: (role === 'admin' ? PRINCIPAL : MEMBER_PRINCIPAL).id, admin: role === 'admin', projects: { all: true } as const, now: Date.now() });
+  ({ memberId: (role === 'admin' ? PRINCIPAL : MEMBER_PRINCIPAL).id, admin: role === 'admin', admitted: { kind: 'unrestricted' } as const, now: Date.now() });
 const statusOf = async <T = StatusResponse>(env: ServerEnv, who = viewer()) => jsonBody<T>(Response.json(await readDeploymentStatus(env, who)));
 
 describe('dashboard status and scope honesty on both store adapters', () => {

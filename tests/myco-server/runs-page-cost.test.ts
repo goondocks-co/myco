@@ -69,7 +69,7 @@ it('pulled work costs D1 the same as unrelated live runs, its ready backlog and 
     cases: [
       { name: 'one Project with all pulled stages on', run: async db => {
         const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() } as never);
-        const answer = await readWorkNow(env, { kind: 'named', projectIds: [page[0]!] }, NOW, true);
+        const answer = await readWorkNow(env, { kind: 'named', projectIds: [page[0]!] }, { kind: 'named', projectIds: [page[0]!] }, NOW, true);
         expect(answer.unavailable).toEqual([]);
         const rows = answer.needsYou.filter(row => row.key.startsWith('pulled:'));
         expect(rows).toHaveLength(3);
@@ -109,7 +109,7 @@ async function grow(db: RelationalStore, from: number, to: number) {
     SELECT 'proj_'||(i%2),'queued-'||i,'agent','embedding-reconcile','queued',?3-i,'worker' FROM n WHERE i%10=0`, NOW - 2 * DAY);
 }
 
-const ALL = { all: true } as const;
+const ALL = { kind: 'unrestricted' } as const;
 it('the Runs page reads and a finishing run cost D1 the same as run history grows', async () => {
   expectTwoScale(await d1TwoScale({
     sizes: [500, 5_000],
@@ -125,7 +125,7 @@ it('the Runs page reads and a finishing run cost D1 the same as run history grow
       } },
       { name: 'a day of hourly counts', run: async (db) => expect((await readRunHours(db, ALL, 'day', NOW)).lanes.length).toBe(3) },
       { name: 'a week of hourly counts', run: async (db) => expect((await readRunHours(db, ALL, 'week', NOW)).failures.cause.length).toBe(2) },
-      { name: 'one Project’s hourly counts', run: async (db) => expect((await readRunHours(db, { all: false, projectIds: ['proj_1'] }, 'week', NOW)).totals.failed).toBeGreaterThan(0) },
+      { name: 'one Project’s hourly counts', run: async (db) => expect((await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW)).totals.failed).toBeGreaterThan(0) },
       { name: 'due work no machine took', run: async (db) => expect(await unclaimedDue(db, ['proj_0', 'proj_1'], NOW - HOUR / 2)).toHaveLength(2) },
     ],
   }));
@@ -215,7 +215,7 @@ it('check-ins and waits on the Runs page, and a contact counting its check-in, c
         expect(week.lanes.every((lane) => lane.runnerId === null || lane.checkins.length > 0)).toBe(true);
         expect(week.recordedSince).not.toBeNull();
       } },
-      { name: 'one Project’s waits', run: async (db) => expect((await readRunHours(db, { all: false, projectIds: ['proj_1'] }, 'week', NOW)).waits.length).toBeGreaterThan(0) },
+      { name: 'one Project’s waits', run: async (db) => expect((await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW)).waits.length).toBeGreaterThan(0) },
     ],
   }));
 }, 240_000);
@@ -234,7 +234,7 @@ it('one Project’s waiting work on the Runs page costs D1 the same as other Pro
     grow: unrelatedQueues,
     cases: [
       { name: 'one Project’s still-waiting work and waits', run: async (db) => {
-        const week = await readRunHours(db, { all: false, projectIds: ['proj_1'] }, 'week', NOW);
+        const week = await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW);
         expect(week.stillWaiting.length).toBeGreaterThan(0);
         expect(week.waits.length).toBeGreaterThan(0);
       } },

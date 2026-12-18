@@ -16,7 +16,7 @@ function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
   const f = sqliteEnv({ onSql }); fixtures.push(f);
   const sql = (text: string, ...args: (string | number | null)[]) => f.sqlite.run(text, args);
   const read = (memberId?: string) => readSetupProgress(f.serverEnv,
-    memberId ? { all: false, memberId } : { all: true }, at);
+    memberId ? { all: false, memberId } : { all: true }, { kind: 'unrestricted' }, at);
   const claim = (machine = 'machine_1', member = 'mem_machine_1') => {
     sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', machine, member, at - DAY);
     seedCredential(f.sqlite, { id: `mt_${machine}`, machineId: machine, memberId: member, expiresAt: at + DAY });

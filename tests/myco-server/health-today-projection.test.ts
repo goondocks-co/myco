@@ -42,9 +42,9 @@ describe('maintained Health and Today contracts', () => {
       f.sqlite.run("UPDATE sessions SET summary='edited' WHERE session_id='generated'");
       expect(await passedOverHealth(f.db, ['m'], NOW)).toMatchObject({ count: 0 });
       f.run('generated', 'running');
-      const before = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
+      const before = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       f.sqlite.run("UPDATE agent_runs SET status='completed',completed_at=? WHERE id='generated'", [NOW]);
-      const after = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
+      const after = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(after.running).toEqual([]);
       expect(after.marks.runs).not.toBe(before.marks.runs);
     } finally { f.sqlite.close(); }
@@ -97,8 +97,8 @@ describe('maintained Health and Today contracts', () => {
     try {
       for (let i = 0; i < 205; i++) f.run(`q${i}`, 'queued', NOW + i);
       f.run('z_oldest', 'queued', NOW - 1);
-      expect(await todayQueued(f.db, { all: true })).toMatchObject([{ count: 206, since: NOW - 1, oldest_id: 'z_oldest' }]);
-      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
+      expect(await todayQueued(f.db, { kind: 'unrestricted' })).toMatchObject([{ count: 206, since: NOW - 1, oldest_id: 'z_oldest' }]);
+      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(result.waiting.find(row => row.what === 'Learn from sessions')?.count).toBe(206);
     } finally { f.sqlite.close(); }
   });
@@ -124,12 +124,12 @@ describe('maintained Health and Today contracts', () => {
       f.sqlite.run("INSERT INTO project_capabilities VALUES('proj_1','spore_curation',1,1,'fixture')");
       for (let i = 0; i < 55; i++) f.sqlite.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at) VALUES('proj_1',?,'[]',?)", [`ok${i}`, NOW - 100]);
       f.sqlite.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at,failures,run_id) VALUES('proj_1','bad','[]',?,1,'failed')", [NOW + 100]);
-      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
+      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
       expect(result.unavailable).toEqual([]);
       expect(result.needsYou.map(row => row.key)).toContain('failed:proj_1:extract-curate');
       expect(result.needsYou.map(row => row.key)).toContain('curation-group:proj_1:bad');
       f.run('success', 'completed', NOW);
-      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou.map(row => row.key)).not.toContain('failed:proj_1:extract-curate');
+      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou.map(row => row.key)).not.toContain('failed:proj_1:extract-curate');
     } finally { f.sqlite.close(); }
   });
 
@@ -219,7 +219,7 @@ describe('maintained Health and Today contracts', () => {
       f.run('queued', 'queued', NOW - 10);
       expect((await failQueuedRun(f.db, { projectId: 'proj_1' }, 'queued', NOW, 'Could not start the task.', 'task_start_failed')).applied).toBe(true);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toMatchObject([{ runId: 'queued', failures: 2 }]);
-      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'Could not start the task.' }]);
+      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'Could not start the task.' }]);
       f.run('success', 'completed', NOW + 1);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toEqual([]);
     } finally { f.sqlite.close(); }
@@ -255,12 +255,12 @@ describe('maintained Health and Today contracts', () => {
           VALUES('proj_1',?,'a','gotcha','active','Member knowledge',?,?)`, [author, author, NOW]);
       }
       for (let i = 0; i < 205; i++) f.run(`empty-${i}`, 'completed', NOW - i);
-      expect((await readSetupProgress(f.serverEnv, { all: true }, NOW)).workProduced).toBe(false);
+      expect((await readSetupProgress(f.serverEnv, { all: true }, { kind: 'unrestricted' }, NOW)).workProduced).toBe(false);
       f.sqlite.run(`INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,author,created_at)
         VALUES('proj_1','output','a','gotcha','active','retained output','run_old-output',?)`, [NOW - 90 * DAY]);
-      expect((await readSetupProgress(f.serverEnv, { all: true }, NOW)).workProduced).toBe(true);
+      expect((await readSetupProgress(f.serverEnv, { all: true }, { kind: 'unrestricted' }, NOW)).workProduced).toBe(true);
       f.sqlite.run("DELETE FROM spores WHERE id='output'");
-      expect((await readSetupProgress(f.serverEnv, { all: true }, NOW)).workProduced).toBe(false);
+      expect((await readSetupProgress(f.serverEnv, { all: true }, { kind: 'unrestricted' }, NOW)).workProduced).toBe(false);
     } finally { f.sqlite.close(); }
   });
 

@@ -49,7 +49,7 @@ async function cost(read: (cursor?: string) => Promise<{ rows: unknown[]; cursor
 it('reads a bounded page for every filter a list takes, one author\'s history and a tied instant included', async () => {
   const scope = { projectId: 'p' };
   const project = (filters: Record<string, unknown>) => cost((cursor) => listSporePage(measured.db, scope, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
-  const across = (filters: Record<string, unknown>) => cost((cursor) => listSporePageAcross(measured.db, { kind: 'unrestricted' }, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
+  const across = (filters: Record<string, unknown>) => cost((cursor) => listSporePageAcross(measured.db, { kind: 'unrestricted' }, { kind: 'unrestricted' }, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
   const plain = await project({});
   const shapes = {
     plain,

@@ -298,7 +298,7 @@ describe('one server product, two deployment targets', () => {
   it('names its own target on the status surface, so the dashboard can advise per target', async () => {
     const said: string[] = [];
     for (const t of TARGETS) {
-      said.push((await readDeploymentStatus(t.env, { memberId: 'mem_owner', admin: true, projects: { all: true }, now: Date.now() })).target as string);
+      said.push((await readDeploymentStatus(t.env, { memberId: 'mem_owner', admin: true, admitted: { kind: 'unrestricted' }, now: Date.now() })).target as string);
     }
     expect(said).toEqual(['cloudflare', 'bun']);
   });
@@ -307,7 +307,7 @@ describe('one server product, two deployment targets', () => {
     const said: unknown[] = [];
     for (const t of TARGETS) {
       const broken = { ...t.env, db: { prepare: () => { throw new Error('not a database'); } } } as unknown as ServerEnv;
-      const { schema, target } = await readDeploymentStatus(broken, { memberId: 'mem_owner', admin: true, projects: { all: true }, now: Date.now() });
+      const { schema, target } = await readDeploymentStatus(broken, { memberId: 'mem_owner', admin: true, admitted: { kind: 'unrestricted' }, now: Date.now() });
       said.push([schema.found, target]);
     }
     expect(said).toEqual([[null, 'cloudflare'], [null, 'bun']]);

@@ -59,7 +59,7 @@ for (const runtime of ['bun', 'cloudflare'] as const) {
         const code = route === '/runs/claim' ? 'parse' : 'invalid_field';
         const row = await f.server.env.db.prepare('SELECT id, status, error, error_code FROM agent_runs').first();
         expect(row).toMatchObject({ status: 'failed', error_code: code, error: shapeRunError(`the server refused run control (${code})`, runtime === 'bun' ? 'deterministic' : null) });
-        const upkeep = await readUpkeep(f.server.env.db, { all: true }, 0, Date.now() + 1);
+        const upkeep = await readUpkeep(f.server.env.db, { kind: 'unrestricted' }, 0, Date.now() + 1);
         expect(upkeep.unrecovered?.latestFailure).toMatchObject({ projectId: 'proj_1', runId: row!.id, code });
       } finally { await f.close(); }
     });

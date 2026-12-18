@@ -50,7 +50,7 @@ describe('runner heads and deleted runs', () => {
     const a = r.runnerHead('rn_a');
     expect({ attempted: r.runId(a.last_attempted), completed: a.last_completed, failed: r.runId(a.last_failed) }).toEqual({ attempted: 'run_fail', completed: null, failed: 'run_fail' });
     expect(r.runnerHead('rn_b')).toEqual({ last_attempted: null, last_completed: null, last_failed: null });
-    const details = (await readWorkerFleet(r.e.db, NOW)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
+    const details = (await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, NOW)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
     expect(details).toMatchObject({ lastCompleted: null, lastFailed: { runId: 'run_fail' } });
   });
 
@@ -70,7 +70,7 @@ describe('the removed-runner view', () => {
     const seen: string[] = [];
     let after: { removedAt: number; id: string } | null = null;
     do {
-      const page: Awaited<ReturnType<typeof readRemovedRunners>> = await readRemovedRunners(r.e.db, NOW, 2, after);
+      const page: Awaited<ReturnType<typeof readRemovedRunners>> = await readRemovedRunners(r.e.db, { kind: 'unrestricted' }, NOW, 2, after);
       seen.push(...page.runners.map(runner => runner.id));
       after = page.cursor;
     } while (after !== null);

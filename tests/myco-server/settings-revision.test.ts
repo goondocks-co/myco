@@ -188,7 +188,7 @@ it('resets only configured embedding parts during selection writes and switch co
         VALUES('deployment','switch','workers-ai','@cf/baai/bge-m3',NULL,'new','old',0,0,1,'building',1,'owner',1)`);
       const sw = await readSwitch(r.db);
       // Completion takes its calibration authority from a check of every Project, as the switch's completion runs it.
-      for (const { projectId } of await listProjects(r.db)) expect(await calibrationPending(r.db, projectId, sw!.modelKey, now)).toBe(false);
+      for (const { projectId } of await listProjects(r.db, { kind: 'unrestricted' })) expect(await calibrationPending(r.db, projectId, sw!.modelKey, now)).toBe(false);
       return writeSwitchedEmbedding(r.db, { 'embedding.provider': 'workers-ai', 'embedding.model': sw!.model }, 'owner', now, sw!);
     };
     expect(await write(1)).toBe(true);

@@ -138,6 +138,6 @@ it('starts a recovered database on its own sizes, whichever way it was recovered
 
 it('asks a self-hosted server for no plan', async () => {
   const s = server(MB, 'disk');
-  const steps = setupSteps({ ...await readSetupProgress(s.env, { all: true }, NOW), ownerLinked: true }, true);
+  const steps = setupSteps({ ...await readSetupProgress(s.env, { all: true }, { kind: 'unrestricted' }, NOW), ownerLinked: true }, true);
   expect(steps.map(({ id }) => id)).not.toContain('storage-plan');
 });

@@ -1,8 +1,8 @@
 /**
- * Every paged list reads the Projects its reader is admitted to and nothing else: a page costs D1 the same however much
- * history an archived Project holds, and a page of named Projects the same however much another Project holds, for its
- * first page, a page narrowed to a rare value and one narrowed to none. A read across every Project still bounds each
- * Project's own seek, so history older than its page adds nothing either.
+ * Every paged list, count and summary reads the Projects its reader is admitted to and nothing else: it costs D1 the same
+ * however much history an archived Project holds, and over named Projects the same however much another Project holds. A
+ * page is measured whole, narrowed to a rare value and narrowed to none. A page across every Project still bounds each
+ * Project's own seek, so history older than it adds nothing either; a summary does read the days it covers.
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -11,9 +11,16 @@ import { readSessionPage } from '@myco-server-worker/db/sessions/browse.js';
 import { readSporePage } from '@myco-server-worker/db/spores/browse.js';
 import { readPlanPage } from '@myco-server-worker/db/plans/browse.js';
 import { workTimeline } from '@myco-server-worker/db/runs/history.js';
-import { todayProjects, todayRunning } from '@myco-server-worker/db/runs/now.js';
+import { todayProjects, todayQueued, todayRunning } from '@myco-server-worker/db/runs/now.js';
 import { endedRuns } from '@myco-server-worker/db/runs/hour-reads.js';
 import { runnerAttempts } from '@myco-server-worker/db/runners/recent-runs.js';
+import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
+import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
+import { listAgents } from '@myco-server-worker/db/runs/state.js';
+import { sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
+import { sessions_listProjects as listProjects } from '@myco-server-worker/read/catalog/sessions.js';
+import { readRunHours } from '@myco-server-worker/read/run-hours.js';
+import { readWork } from '@myco-server-worker/read/work.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const T = 1_800_000_000_000;
@@ -80,6 +87,37 @@ function pages(admitted: AdmittedProjects, label: string) {
     ['sessions of no agent held', db => sessions(db, { agent: 'none' }), true], ['a runner\'s runs', db => runnerAttempts(db, admitted, 'rn_0', L + 1), false]);
   return reads.map(([name, read, empty]) => ({ name: `${label}: ${name}`, run: async (db: RelationalStore) => expect((await read(db)).length === 0).toBe(empty) }));
 }
+
+/** The archived Project alone fills with history, in every day and hour the summaries cover. */
+async function growOutside(db: RelationalStore, from: number, to: number) {
+  await history(db, 'h', 'hidden', from, to, T - 6 * DAY, 120_000);
+  await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','extract-curate','queued','automatic',?3-i FROM n`, T);
+}
+
+/** Each count and summary over `admitted`. */
+function summaries(admitted: AdmittedProjects, label: string) {
+  const reads: [string, (db: RelationalStore) => Promise<unknown>][] = [
+    ['spore total and facets', db => sporeTotalAndFacets(db, admitted, admitted, {})],
+    ['spores by day', db => sporeTotalAndFacets(db, admitted, admitted, { fromDay: 1 })],
+    ['plan totals', db => planStatusTotals(db, admitted)],
+    ['work of a week', db => readWork(db, admitted, T - 7 * DAY, T + 1, undefined, T)],
+    ['Projects on Today', db => todayProjects(db, admitted)],
+    ['running total', db => todayRunning(db, admitted)],
+    ['queue heads', db => todayQueued(db, admitted)],
+    ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],
+    ['Project directory', db => listProjects(db, admitted)],
+    ['agents', db => listAgents(db, admitted)],
+    ['fleet', db => readWorkerFleet(db, admitted, T)],
+  ];
+  return reads.map(([name, run]) => ({ name: `${label}: ${name}`, run }));
+}
+
+it('every count and summary costs D1 the same as a Project outside its reader\'s admission fills with history', async () => {
+  expectTwoScale(await d1TwoScale({
+    sizes: [200, 2_000], setup, grow: growOutside,
+    cases: [...summaries(EVERY, 'every Project'), ...summaries(NAMED, 'one named Project')],
+  }));
+}, 240_000);
 
 it('every list\'s page costs D1 the same as Projects outside its reader\'s admission fill with history', async () => {
   expectTwoScale(await d1TwoScale({
