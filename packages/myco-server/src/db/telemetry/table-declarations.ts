@@ -21,13 +21,6 @@ export const TELEMETRY_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
-    table: 'telemetry_lineage_reports', owner: 'db/schema-telemetry-reports.ts', key: ['project_id', 'session_id', 'key_id'],
-    nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    sessionReferences: [{ column: 'parent_session_id', handled: { kind: 'async', job: 'telemetry-reconcile' } }],
-    export: { kind: 'notCarried', loss: 'Prior telemetry lineage reports are omitted.' },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'async', job: 'telemetry-reconcile' }] },
-  },
-  {
     table: 'telemetry_requeue', owner: 'db/telemetry', key: ['key_id', 'project_id'],
     nature: 'local', scope: { kind: 'deployment' },
     export: { kind: 'destination', reason: 'The destination collects and reconciles its own telemetry.' },

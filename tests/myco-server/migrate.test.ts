@@ -601,7 +601,6 @@ describe('versioned schema steps', () => {
     writerRows.set('project_memberships', { member_id: 'person', added_by: 'person', added_at: 1, via: 'create', start_revision: 1 });
     writerRows.set('project_membership_history', { member_id: 'person', revision: 1, kind: 'start', via: 'create', actor_id: 'person', at: 1, start_revision: 1 });
     writerRows.set('telemetry_session_changes', { session_id: 'grammar-session', scope: 'session', revision: 1, cursor_trace: '', cursor_key: '' });
-    writerRows.set('telemetry_lineage_reports', { session_id: 'grammar-session', parent_project_id: 'proj_test', parent_session_id: 'parent', key_id: 'key', matched_by: 'exact', service_name: 'sender', trace_id: '1'.repeat(32), span_id: '1'.repeat(16) });
     writerRows.set('object_settlement_intents', { physical: 'fixture', kind: 'upload', key: 'key', generation: 'generation', expires_at: 0 });
     writerRows.set('session_title_work', { session_id: 'grammar-session', mode: 'claim' });
     writerRows.set('release_check_due', { next_at: 0, revision: 'r' });
@@ -707,7 +706,7 @@ describe('versioned schema steps', () => {
     }
     expect(checked.sort()).toEqual([
       'project_memberships', 'project_membership_history',
-      'telemetry_lineage_reports', 'telemetry_requeue', 'telemetry_session_changes', 'telemetry_resolutions', 'context_delivery_anchors', 'tool_prompt_links', 'spore_origin_facts', 'spore_origin_counts',
+      'telemetry_requeue', 'telemetry_session_changes', 'telemetry_resolutions', 'context_delivery_anchors', 'tool_prompt_links', 'spore_origin_facts', 'spore_origin_counts',
       'publication_dependencies','session_lifecycle_facts','session_temperature','session_packs','session_pack_parts','session_pack_rechecks','session_pack_failures','session_title_work','session_statistics','session_attachment_counts','context_placement_days','session_user_prompt_firsts','document_locator_repair',
       'document_owners','document_continuations','document_plan_keys','document_metadata_ready','document_metadata_progress',
       'document_transcript_pins','document_group_pins','document_pin_totals','document_failure_contributions','document_failure_totals','document_rebuild_receipts',
