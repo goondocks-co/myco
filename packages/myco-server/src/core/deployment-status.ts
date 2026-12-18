@@ -53,6 +53,9 @@ interface StatusViewer { memberId: string; admin: boolean; admitted: AdmittedPro
  * half-migrated database answers 401 or 503 to every member while a dashboard that only
  * reads its own routes looks perfectly healthy. This is the one surface where that
  * divergence is visible, which is why the parent spec assigns it to this plan.
+ *
+ * What the server spends, learns, queues, stores and holds back is an administrator's: for a member none of it is
+ * read, so neither its value nor its failure is told.
  */
 export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, admitted, now }: StatusViewer) {
   const capabilities = deploymentCapabilities(env);
@@ -68,43 +71,44 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
       return undefined;
     }
   };
+  const forAdmin = async <T>(name: string, read: () => Promise<T>): Promise<T | undefined> => admin ? readFact(name, read) : undefined;
   const machines: MachineScope = admin ? { all: true } : { all: false, memberId };
   const [metadata, transcriptBacklog, projects, workerFacts, capture, harnesses] = await Promise.all([
-    readFact('schema', () => statusMetadata(env.db)),
-    readFact('transcriptBacklog', () => pendingTranscripts(env.db)),
+    readFact('schema', async () => admin ? statusMetadata(env.db) : { version: await schemaVersion(env.db), documentPublishFailure: null }),
+    forAdmin('transcriptBacklog', () => pendingTranscripts(env.db)),
     readFact('projects', () => listProjects(env.db, admitted, { includeArchived: true })),
-    readFact('workers', async () => {
-      const projection = await readFleetProjection(env, admitted, now, admin);
+    forAdmin('workers', async () => {
+      const projection = await readFleetProjection(env, admitted, now);
       return { available: true, workersBusy: projection.fleet.filter(row => row.busy !== null).length, runsQueued: projection.queue.count, recentWithinMs: CONTACT_RECENT_MS, ...projection };
     }),
     readFact('capture', () => captureRecency(env.db, now, memberId, admitted, machines)),
     readFact('installedAgents', () => provisionedHarnessHealth(env.db, memberId, machines)),
   ]);
-  const unreadable = admin ? await readFact('unreadable_secrets', () => unreadableSecrets(env)) : null;
+  const unreadable = await forAdmin('unreadable_secrets', () => unreadableSecrets(env));
   const publishFailure = metadata === undefined ? undefined
-    : await readFact('document_publish_failed', async () => documentPublishFailureFinding(metadata.documentPublishFailure, now));
-  const publicationStopped = await readFact('document_publication_stopped', () => documentPublicationStoppedFinding(env.db));
-  const budget=await readFact('budget',()=>readBudgetStatus(env.db,now));
-  const learning=await readFact('learning',async()=>{
+    : await forAdmin('document_publish_failed', async () => documentPublishFailureFinding(metadata.documentPublishFailure, now));
+  const publicationStopped = await forAdmin('document_publication_stopped', () => documentPublicationStoppedFinding(env.db));
+  const budget=await forAdmin('budget',()=>readBudgetStatus(env.db,now));
+  const learning=await forAdmin('learning',async()=>{
     const status=await readLearningStatus(env.db,now);
     let waitingForSignIn = false;
     if (workerFacts !== undefined && (status.dueSessions > 0 || status.turnsAwaitingCards > 0)) {
       const [settings, limits] = await Promise.all([claimSettings(env), readDispatchLimits(env)]);
       const reason = await fleetTaskReason(env, status.turnsAwaitingCards > 0 ? CARD_TASK : EXTRACTION_TASK, workerFacts.fleet,
-        now, settings, limits, undefined, fleetSelectionContext(env, admin));
+        now, settings, limits, undefined, fleetSelectionContext(env, true));
       waitingForSignIn = reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason);
     }
     return {...status,line:learningStatusLine(status,budget??null,waitingForSignIn)};
   });
-  const documents=await readFact('documents',()=>readDocumentStatus(env.db));
+  const documents=await forAdmin('documents',()=>readDocumentStatus(env.db));
   return {
     database: await databaseReadStatus(env.db, env.platform?.classifyError), readFailures,
-    budget,
-    learning:learning??null,
-    documents:documents??null,
+    ...(admin ? { budget, learning: learning ?? null, documents: documents ?? null } : {}),
     schema: schemaCheck(metadata?.version ?? null), target, capabilities,
-    workers: workerFacts ?? { available: false, observedAt: now, workersBusy: null, runsQueued: null, recentWithinMs: CONTACT_RECENT_MS, fleet: null },
-    transcriptBacklog: transcriptBacklog ?? null,
+    ...(admin ? {
+      workers: workerFacts ?? { available: false, observedAt: now, workersBusy: null, runsQueued: null, recentWithinMs: CONTACT_RECENT_MS, fleet: null },
+      transcriptBacklog: transcriptBacklog ?? null,
+    } : {}),
     projects: (projects ?? []).map((p) => ({ projectId: p.projectId, lastActivityAt: p.lastActivityAt, sessionCount: p.sessionCount, archivedAt: p.archivedAt })),
     capture: capture ?? [], harnesses: harnesses ?? [], unavailable,
     ...(publishFailure == null && publicationStopped == null && unreadable == null ? {} : { findings: [publishFailure, publicationStopped, unreadable].filter((held) => held != null) }),
@@ -136,19 +140,19 @@ async function storageFacts(env: ServerEnv): Promise<StorageFact[]> {
 
 /**
  * `POST /members/status`: the Deployment's health as a member credential reads it, over a body that is the empty
- * object. Deployment-wide facts — the target, the schema check, the transcript retention window and the storage
- * measurements store maintenance last recorded — and the bytes the presented credential has stored, as information:
- * capture is never refused for volume. No Project is read or created, and nothing names another member, machine or
- * worker.
+ * object: the target, the schema check and the transcript retention window. An administrator's is also answered the
+ * storage measurements store maintenance last recorded and the bytes the presented credential has stored, as
+ * information: capture is never refused for volume. No Project is read or created, and nothing names another member,
+ * machine or worker.
  */
-export async function readCredentialStatus(env: ServerEnv, { tokenId, deploymentId }: { tokenId: string; deploymentId: string }) {
-  const stored = await storedBytes(env.db, tokenId);
+export async function readCredentialStatus(env: ServerEnv, { tokenId, deploymentId, admin }: { tokenId: string; deploymentId: string; admin: boolean }) {
+  const stored = admin ? await storedBytes(env.db, tokenId) : null;
   return {
     deploymentId,
     target: deploymentTarget(env),
     schema: schemaCheck(await schemaVersion(env.db)),
-    stored: stored === null ? { state: 'unavailable', reason: 'no saved access key matches this token' } satisfies ByteFact : bytes(stored),
+    ...(admin ? { stored: stored === null ? { state: 'unavailable', reason: 'no saved access key matches this token' } satisfies ByteFact : bytes(stored) } : {}),
     retention: { transcripts: await transcriptRetentionFact(env.db) },
-    storage: await storageFacts(env),
+    ...(admin ? { storage: await storageFacts(env) } : {}),
   };
 }

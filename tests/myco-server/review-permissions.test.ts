@@ -17,11 +17,11 @@ import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import { OWNER_ENV, asOwnerPost, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
-async function rig() {
+async function rig(role: 'admin' | 'member' = 'member') {
   const f = sqliteEnv();
   const now = Date.now();
   const token = await issueMemberToken(f.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
-  f.sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_2'");
+  f.sqlite.run("UPDATE members SET role=? WHERE id='mem_machine_2'", [role]);
   const server = createServer({ now: () => now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('unexpected outbound request'); } });
   const post = async (path: string, body: unknown) => (await worker.fetch(memberPost(token.token, body, path), f.env)).json() as Promise<any>;
   const rpc = async (key: string, name: string, args: Record<string, unknown>) => {
@@ -43,8 +43,8 @@ test('run prose masks values after punctuated secret connectors', () => {
   }
 });
 
-test('settings recursively strip bare and prefixed credential shapes for member reads', async () => {
-  const f = await rig();
+test('settings recursively strip bare and prefixed credential shapes from an administrator\'s credential read', async () => {
+  const f = await rig('admin');
   try {
     const urls = ['user:syntheticvalue@host', 'DATABASE_URL=postgres://user:syntheticvalue@host/db', '[https://user:syntheticvalue@host/path?token=hidden]', 'postgres://user:syntheticvalue@[::1]:5432/db', 'https://syntheticvalue@host/path', 'user:syntheticvalue@host/path?token=querysecret', 'https://user:syntheticvalue@[::1]/path?token=querysecret'];
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.tasks',?,0,'test')", [JSON.stringify({ nested: urls })]);
@@ -235,7 +235,7 @@ test('secret connectors preserve surrounding prose and admit line breaks', async
 });
 
 test('settings remove complete userinfo with reserved password separators', async () => {
-  const f = await rig();
+  const f = await rig('admin');
   try {
     const separators = ['/', '@', '?', '#', ',', '(', ')', "'", '"', '\\', ';', '=', '&', ':'];
     const nested = separators.flatMap(separator => [`postgres://user:pa${separator}ss@host/db`, `user:pa${separator}ss@host/db`, `DATABASE_URL=postgres://user:pa${separator}ss@host/db`]);
@@ -249,7 +249,7 @@ test('settings remove complete userinfo with reserved password separators', asyn
 });
 
 test('settings preserve URL boundaries and withhold ambiguous credentials', async () => {
-  const f = await rig();
+  const f = await rig('admin');
   try {
     const shapes = [
       ['https://host/db?user=me@x.com&password=hunter2', 'https://host/db'],

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { membershipUpgradeSource } from '@goondocks/myco-shared/vocabulary';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, Breadcrumbs, Button, Card, Disclosure, EmptyState, ErrorState, LoadingState, ReadState, ShowMore } from '../../../design';
-import { refusalText, useAccessActions, useMembers } from '../../../hooks/use-access';
+import { refusalText, useAccessActions, useManagedMembers } from '../../../hooks/use-access';
 import { usePaged } from '../../../hooks/use-paged';
 import { machinePath, PEOPLE_SETTINGS_PATH, PLAN_SUFFIX, projectPath, SESSIONS_SUFFIX, SETTINGS_PATH, SPORE_SUFFIX } from '../../../routes/nav';
 import { count, placedWords, placementDetail } from '../../today/words';
@@ -59,7 +59,7 @@ const AddThem = ({ memberId, onAdd }: { memberId: string; onAdd: OnAdd }) => <Bu
 
 /** Everyone who can sign in and is in no project. */
 function InNoProject({ onAdd }: { onAdd: OnAdd }) {
-  const members = useMembers();
+  const members = useManagedMembers();
   const nameOf = usePersonName();
   return (
     <AdminSection id="no-project" title="People in no project" description="Myco found no recorded work to place them by, or they haven’t been added since.">

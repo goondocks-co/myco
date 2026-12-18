@@ -317,6 +317,26 @@ describe('Myco’s work now', () => {
     expect(done.waiting.find((item) => item.key === 'backup')).toBeUndefined();
   });
 
+  it('names the server’s own holds and notices to an administrator alone, for every Project and for one', async () => {
+    const h = harness();
+    await completeBudgetMigration(h.fixture.db, NOW);
+    h.run('proj_1', 'run_held', 'title-summary', 'queued', NOW - HOUR, { heldBy: 'budget' });
+    h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,'no_harness',?3,?3)",
+      [JSON.stringify([{ ...offeredHarness('claude-code'), authenticated: false }]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
+    h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','waiting','m1','tok_1',?1,?1)", [NOW - 1000]);
+    h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,pending_cards) VALUES('proj_1','waiting','ready',?,1)", [NOW - 1000]);
+    const backup = async () => ({ attempt: 7, stage: 'export', form: 'staging', startedAt: NOW - MINUTE, recoverable: false, staged: { prefix: 'p', sqlBytes: null, downloadedBytes: 0, parts: 0 } });
+    for (const projectIds of [undefined, ['proj_1']]) for (const admin of [true, false]) {
+      const everything = admin ? { kind: 'unrestricted' } as const : { kind: 'mine', memberId: 'mem_machine_2' } as const;
+      // A member's answer does not depend on what only an administrator's reads, even when that cannot be read.
+      const recovery = { status: admin ? backup : async () => { throw new Error('no answer'); } };
+      const answer = await readWorkNow({ ...h.fixture.serverEnv, recovery } as never, projectIds === undefined ? everything : { kind: 'named', projectIds }, everything, NOW, admin);
+      expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|sign-in|paid)/.test(key)).sort() }).toEqual({
+        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery'] : [])].sort(), server: admin ? ['backup', 'budget', 'learning', 'sign-in:rn_mini'] : [],
+      });
+    }
+  });
+
   it('settles a curation failure once its group is decided, and keeps a group curation gave up on', async () => {
     const h = harness();
     h.sqlite.run("INSERT INTO project_capabilities VALUES ('proj_1','spore_curation',1,1,'fixture')");

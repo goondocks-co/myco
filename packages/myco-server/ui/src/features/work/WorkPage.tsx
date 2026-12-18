@@ -69,7 +69,8 @@ export interface WorkPageProps {
  * Myco's work: what Myco did in the background, told as outcomes rather than
  * run records. Each kind of work is a card with its evidence, its latest runs
  * and any failure beside it; search upkeep is one quiet line and the cost sits
- * in the rail. Every member reads all of it and can start a task by hand.
+ * in the rail. Every member reads all of it and can start a task by hand; the
+ * server's budget is an admin's to read.
  */
 export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
   const now = useNow();
@@ -117,7 +118,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
       </header>
       <WorkTabs projectId={projectId} section="overview" />
       <WorkNow answer={workNow.data} pending={workNow.isPending} error={workNow.error} onRetry={() => { void workNow.refetch(); }} now={now} projectName={projectName} />
-      <BudgetLine />
+      {admin && <BudgetLine />}
       {started !== null && <StartedLine started={started} />}
       <FilterBar
         searchLabel="Search what Myco did"

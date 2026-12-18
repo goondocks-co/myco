@@ -292,8 +292,12 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
   if (action === null) return declaration.resolver === 'enrollment' ? deny('malformed', 'role must be admin or member') : deny('unserved');
   if (action === 'never' || !declaration.subjects.includes(subject.kind)) return deny('unserved');
   const allowed = permittedAction(subject, declaration, resource, action);
-  if (!allowed && subject.role === 'member' && action === 'admin' && resource.kind === 'spore') return deny('spore_import');
-  if (!allowed && subject.role === 'member' && (action === 'admin' || action === 'admin.read' || action === 'erase' || (action === 'owner' && !subject.tokenId)))
+  // A credential bound to one Project is refused as a member's, whoever holds it.
+  const bound = Boolean(subject.boundProjectId);
+  const asMember = subject.role === 'member' || bound;
+  if (!allowed && asMember && action === 'admin' && resource.kind === 'spore') return deny('spore_import');
+  if (!allowed && (asMember && (action === 'admin' || action === 'admin.read' || action === 'erase' || (action === 'owner' && !subject.tokenId))
+    || bound && (action === 'owner' || action === 'create')))
     return deny(declaration.resource === 'run' && declaration.source.kind === 'body' ? 'fresh_needs_admin' : 'not_admin');
   // Whoever may place nobody learns neither the Project nor the person from the refusal.
   if (!allowed && action === 'place' && !permittedAction(subject, declaration, { ...resource, exists: true }, action)) return deny('not_admin');

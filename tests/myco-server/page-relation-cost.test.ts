@@ -117,7 +117,7 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
     ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'named' ? 'a' : 'h'])],
-    ['newest live capture', db => todayMarks(db, admitted)],
+    ['marks', db => todayMarks(db, admitted)],
   ];
   // Every Project's agents include the archived one's access keys, so its list grows with them.
   if (admitted.kind === 'named') reads.push(['agents', db => listAgents(db, admitted)]);

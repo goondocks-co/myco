@@ -1094,7 +1094,7 @@ describe('shared runner fleet projection', () => {
       const paused = await r.json(r.asSession('/api/runners', {}, MEMBER_SUB, 'GET'));
       expect(paused.runners.find((row: Json) => row.id === busy.runnerId)).toMatchObject({ display: 'Paused', busy: { runId: run.id } });
       expect((await r.asRunner(busy.token, '/worker/lease', { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId })).status).toBe(200);
-      const status = await r.json(r.asSession('/api/status', {}, MEMBER_SUB, 'GET'));
+      const status = await r.json(r.asSession('/api/status', {}, OWNER_SUB, 'GET'));
       expect(status.workers.fleet.find((row: Json) => row.runner?.id === busy.runnerId).runnerDetails.display).toBe('Paused');
     } finally { r.e.sqlite.close(); }
   });
@@ -1667,16 +1667,9 @@ describe('runner agent sign-in choice', () => {
       expect(admin.runners[0].credentialChoices).toEqual({ 'claude-code': 'stored' });
       expect(admin.runners[0].readiness.code).toBe('credential_unavailable');
       expect(admin.queue.reasons).toContainEqual({ reason: 'credential_unavailable', count: 1 });
-      for (const route of ['/api/runners', '/api/status']) {
-        const member = await r.json(r.asSession(route, {}, MEMBER_SUB, 'GET'));
-        const projection = route === '/api/status' ? member.workers : member;
-        expect(projection.runners[0]).not.toHaveProperty('credentialChoices');
-        expect(projection.runners[0]).not.toHaveProperty('credentialChoices');
-        expect(projection.runners[0].readiness.code).toBe('ready');
-        expect(projection.queue.reasons).toEqual([{ reason: 'ready', count: 1 }]);
-        expect(JSON.stringify(member)).not.toContain('credential_unavailable');
-        expect(member).not.toHaveProperty('storedCredentials');
-      }
+      const member = await r.json(r.asSession('/api/runners', {}, MEMBER_SUB, 'GET'));
+      expect(member.runners[0].readiness.code).toBe('ready');
+      for (const fact of ['credentialChoices', 'credential_unavailable', 'storedCredentials', 'queue']) expect(JSON.stringify(member)).not.toContain(fact);
       for (const route of ['/api/tasks/start?project=proj_1&task=canopy-map', '/api/projects/proj_1/runs', `/api/projects/proj_1/runs/${id}`]) {
         const memberResponse = await r.asSession(route, {}, MEMBER_SUB, 'GET');
         expect(memberResponse.status).toBe(200);

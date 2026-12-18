@@ -18,7 +18,7 @@ import type { CatchupFamily } from '../projections/family.js';
  * A fact equals f(its run and that run's output) after every statement, and a rollup row equals the sum of its facts.
  * In-flight runs have no fact: live state answers for them.
  */
-const WORK_HISTORY_PROJECTION = 'work_history';
+export const WORK_HISTORY_PROJECTION = 'work_history';
 const LEGACY_WORK_PHASE = 'workRuns';
 export const WORK_HISTORY_RETAINED_PHASE = 'workRetainedRuns';
 export const WORK_HISTORY_READY_SQL = `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='${WORK_HISTORY_RETAINED_PHASE}' AND done=1)`;

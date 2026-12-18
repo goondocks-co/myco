@@ -15,6 +15,8 @@ import { counting, failingAt } from './helpers/store-faults.js';
 
 const viewer = (role: 'admin' | 'member' = 'admin') =>
   ({ memberId: (role === 'admin' ? PRINCIPAL : MEMBER_PRINCIPAL).id, admin: role === 'admin', admitted: { kind: 'unrestricted' } as const, now: Date.now() });
+/** What a member's Status may say it could not read. */
+const MEMBER_FACTS = ['schema', 'projects', 'capture', 'installedAgents'];
 const statusOf = async <T = StatusResponse>(env: ServerEnv, who = viewer()) => jsonBody<T>(Response.json(await readDeploymentStatus(env, who)));
 
 describe('dashboard status and scope honesty on both store adapters', () => {
@@ -38,7 +40,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
           if (kept('schema')) expect({ at, schema: body.schema }).toEqual({ at, schema: { expected: SERVER_SCHEMA_VERSION, found: SERVER_SCHEMA_VERSION, matches: true } });
           if (kept('projects')) expect({ at, projects: body.projects }).toEqual({ at, projects: healthy.projects });
           if (kept('transcriptBacklog')) expect({ at, backlog: body.transcriptBacklog }).toEqual({ at, backlog: healthy.transcriptBacklog });
-          if (kept('workers')) expect({ at, workers: body.workers.available }).toEqual({ at, workers: true });
+          if (kept('workers')) expect({ at, workers: body.workers?.available }).toEqual({ at, workers: true });
           if (kept('capture')) expect({ at, capture: body.capture }).toEqual({ at, capture: healthy.capture });
         }
         expect([...named]).toEqual(expect.arrayContaining(['schema', 'transcriptBacklog', 'projects', 'workers', 'capture']));
@@ -66,7 +68,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
         expect((await read()).availabilityNote).toBeNull();
       } finally { f.sqlite.close(); }
     });
-    it(`finding 6: ${target} never widens a member's machine scope, wherever one read fails`, async () => {
+    it(`finding 6: ${target} never widens a member's machine scope or names an administrator's fact, wherever one read fails`, async () => {
       const f = sqliteEnv();
       try {
         const inner = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
@@ -77,6 +79,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
         for (let at = 1; at <= counter.calls(); at++) {
           const body = await read(failingAt(inner, at, 'before').store);
           const unavailable = body.unavailable ?? [];
+          expect({ at, facts: Object.keys(body).sort(), unavailable: unavailable.filter(fact => !MEMBER_FACTS.includes(fact)) }).toEqual({ at, facts: Object.keys(healthy).sort(), unavailable: [] });
           expect({ at, schema: body.schema.matches }).toEqual({ at, schema: !unavailable.includes('schema') });
           expect({ at, capture: body.capture, harnesses: body.harnesses }).toEqual({
             at, capture: unavailable.includes('capture') ? [] : healthy.capture, harnesses: unavailable.includes('installedAgents') ? [] : healthy.harnesses,
@@ -136,7 +139,7 @@ it('reports readable storage and identifies worker and learning query failures w
     expect(body.unavailable).toEqual(expect.arrayContaining(['workers', 'learning']));
     expect(body.readFailures.workers).toMatchObject({ read_failure: 'query_invalid' });
     expect(body.readFailures.learning).toMatchObject({ read_failure: 'query_invalid' });
-    expect(body.workers.available).toBe(false);
+    expect(body.workers?.available).toBe(false);
     expect(body.learning).toBeNull();
     expect(JSON.stringify(body)).not.toContain('private-settings-detail');
   } finally { f.sqlite.close(); }

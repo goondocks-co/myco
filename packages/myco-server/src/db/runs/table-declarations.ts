@@ -113,6 +113,13 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'project_change_marks', owner: 'db/runs', key: ['project_id'],
+    nature: 'local', scope: { kind: 'project' },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
+    export: { kind: 'destination', reason: 'Writes on the destination advance its change marks.' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'run_bodies', owner: 'db/runs', key: ['project_id', 'run_id', 'body_kind', 'item_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'body' },
     objects: [{ column: 'key', sinceSchema: 731, family: 'blob', held: 'row', order: 9 }],

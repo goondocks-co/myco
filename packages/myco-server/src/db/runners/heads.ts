@@ -62,12 +62,17 @@ export function runnerHeadTriggers(): Trigger[] {
   ];
 }
 
-/** The newest terminal run of `status` the runner actually drove, read from history for the catch-up and while it builds. */
-export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
-    FROM agent_runs h INDEXED BY idx_runner_run_terminal WHERE h.leased_runner_id=${runner} AND h.status='${status}' AND ${heldTerminal('h', runner)}
+/**
+ * The newest terminal run of `status` the runner actually drove in the Projects of `projects`: the newest of each one's
+ * own newest, one seek a Project, so a run in any other Project adds no work.
+ */
+export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string, projects: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
+    FROM ${projects} p CROSS JOIN agent_runs h ON h.rowid=(SELECT n.rowid FROM agent_runs n INDEXED BY idx_agent_runs_runner_finished
+      WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND ${heldTerminal('n', runner)}
+      ORDER BY n.completed_at DESC,n.id DESC LIMIT 1)
     ORDER BY h.completed_at DESC,h.id DESC LIMIT 1)`;
-/** The newest attempt the runner claimed: the newest of each Project's own newest, one seek a Project. */
-export const runnerAttemptHistory = (runner: string): string => `(SELECT ${attemptJson('h')} FROM projects p CROSS JOIN agent_run_attempts h
+/** The newest attempt the runner claimed in the Projects of `projects`, by the same seeks. */
+export const runnerAttemptHistory = (runner: string, projects: string): string => `(SELECT ${attemptJson('h')} FROM ${projects} p CROSS JOIN agent_run_attempts h
     ON h.rowid=(SELECT n.rowid FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project WHERE n.runner_id=${runner} AND n.project_id=p.project_id
       ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1)
     ORDER BY h.claimed_at DESC,h.attempt_id DESC,h.project_id DESC,h.run_id DESC LIMIT 1)`;
@@ -79,7 +84,7 @@ const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCa
 
 const pick = (column: string): string => `CASE WHEN ${later(column)} THEN excluded.${column} ELSE runner_head.${column} END`;
 const reconcileRunners = write<[keys: string]>({ name: 'runnerHeads.reconcileRunners', sql: `INSERT INTO runner_head(runner_id,${seededColumns.join(',')},seeded)
-  SELECT r.id,${runnerAttemptHistory('r.id')},${runnerTerminalHistory('completed', 'r.id')},${runnerTerminalHistory('failed', 'r.id')},1
+  SELECT r.id,${runnerAttemptHistory('r.id', 'projects')},${runnerTerminalHistory('completed', 'r.id', 'projects')},${runnerTerminalHistory('failed', 'r.id', 'projects')},1
     FROM (SELECT json_extract(value,'$[0]') AS id FROM json_each(?1)) k CROSS JOIN runners r ON r.id=k.id WHERE 1
   ON CONFLICT(runner_id) DO UPDATE SET ${seededColumns.map(column => `${column}=${pick(column)}`).join(',')},seeded=1` });
 

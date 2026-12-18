@@ -21,7 +21,8 @@ export interface MachineRow {
   claimedAt: number;
   credentialCount: number;
   liveCredentialCount: number;
-  bytesWritten: number;
+  /** The bytes it stored, across every Project: told to an administrator alone. */
+  bytesWritten?: number;
   firstSeenAt: number;
   standing: MachineStanding;
   stoppedBy: string | null;
@@ -44,7 +45,7 @@ export async function listMachines(
   const claims = await claimPage(db, scope, limit + 1, after);
   const visible = claims.slice(0, limit);
   if (visible.length === 0) return { machines: [], cursor: null, contactFacts: 'ready' };
-  const machines = await summarize(db, nowMs, visible, admitted);
+  const machines = await summarize(db, nowMs, visible, admitted, scope.all);
   const last = visible[visible.length - 1]!;
   return { machines, cursor: claims.length > limit ? encodeCursor(last.claimed_at, last.machine_id) : null, contactFacts: 'ready' };
 }
@@ -53,15 +54,15 @@ export async function listMachines(
 export async function machineSummary(db: RelationalStore, nowMs: number, scope: MachineScope, admitted: AdmittedProjects, machineId: string): Promise<{ machine: MachineRow; contactFacts: MachineFacts } | null> {
   const claim = await claimOf(db, scope, machineId);
   if (claim === null) return null;
-  const [machine] = await summarize(db, nowMs, [claim], admitted);
+  const [machine] = await summarize(db, nowMs, [claim], admitted, scope.all);
   return { machine: machine!, contactFacts: 'ready' };
 }
 
 /** Each claim with its credentials' standing and what it captured lately in the admitted Projects. */
-async function summarize(db: RelationalStore, nowMs: number, visible: readonly ClaimRow[], admitted: AdmittedProjects): Promise<MachineRow[]> {
+async function summarize(db: RelationalStore, nowMs: number, visible: readonly ClaimRow[], admitted: AdmittedProjects, volume: boolean): Promise<MachineRow[]> {
   const ids = visible.map((row) => row.machine_id);
   const [credentials, { recent, older }] = await Promise.all([
-    machineCredentialFacts(db, nowMs, ids),
+    machineCredentialFacts(db, nowMs, ids, volume),
     captureRecencyWindow(db, nowMs, admitted, { machineIds: ids }),
   ]);
   const byId = new Map(credentials.map((row) => [row.machine_id, row]));
@@ -88,7 +89,7 @@ async function summarize(db: RelationalStore, nowMs: number, visible: readonly C
       live: liveCredentialCount > 0,
       member: { id: row.member_id, label: row.member_label, revoked: row.member_revoked_at != null },
       claimedAt: row.claimed_at, credentialCount: Number(cred?.credential_count ?? 0), liveCredentialCount,
-      bytesWritten: Number(cred?.bytes_written ?? 0), firstSeenAt: Number(cred?.first_seen_at ?? row.claimed_at), standing,
+      ...(volume ? { bytesWritten: Number(cred?.bytes_written ?? 0) } : {}), firstSeenAt: Number(cred?.first_seen_at ?? row.claimed_at), standing,
       stoppedBy: standing === 'stopped' && cred?.newest_revoked_at != null && cred.newest_revoked_by != null ? String(cred.newest_revoked_by) : null,
       capture: captured, lastCaptureAt: captured[0]?.lastEventAt ?? silentSince.get(machineId) ?? null,
     };

@@ -123,26 +123,6 @@ describe('maintained Health and Today contracts', () => {
     } finally { f.sqlite.close(); }
   });
 
-  it('advances opaque marks on completion, same-millisecond updates and deletion of the max', async () => {
-    const f = fixture();
-    try {
-      f.run('r', 'running');
-      let marks = await todayMarks(f.db, { kind: 'unrestricted' });
-      for (const sql of ["UPDATE agent_runs SET status='completed',completed_at=1 WHERE id='r'", "UPDATE agent_runs SET held_by='worker',completed_at=1 WHERE id='r'", "DELETE FROM agent_runs WHERE id='r'"]) {
-        f.sqlite.run(sql); const next = await todayMarks(f.db, { kind: 'unrestricted' }); expect(next[0]).not.toBe(marks[0]); marks = next;
-      }
-      f.sqlite.run("INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at) VALUES('proj_1','p','s','e','m','p','body','h','active',1,1,'tok_1',1)");
-      marks = await todayMarks(f.db, { kind: 'unrestricted' });
-      for (const sql of ["UPDATE plans SET title='changed',updated_at=1 WHERE plan_key='p'", "DELETE FROM plans WHERE plan_key='p'"]) {
-        f.sqlite.run(sql); const next = await todayMarks(f.db, { kind: 'unrestricted' }); expect(next[3]).not.toBe(marks[3]); marks = next;
-      }
-      f.sqlite.run("INSERT INTO spore_curation_changes(project_id,revision,dirty) VALUES('proj_1',1,1) ON CONFLICT(project_id) DO UPDATE SET revision=revision+1");
-      marks = await todayMarks(f.db, { kind: 'unrestricted' });
-      f.sqlite.run("DELETE FROM spore_curation_changes WHERE project_id='proj_1'");
-      expect((await todayMarks(f.db, { kind: 'unrestricted' }))[2]).not.toBe(marks[2]);
-    } finally { f.sqlite.close(); }
-  });
-
   it('reports the latest live receipt for each recently active machine', async () => {
     const f = fixture();
     try {

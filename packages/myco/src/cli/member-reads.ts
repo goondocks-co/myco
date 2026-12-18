@@ -7,10 +7,9 @@ import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
  * `myco_sessions`, `myco_cortex`, `myco_agent`) called on the Deployment's
  * `/mcp` with the member credential, the same chokepoint an agent's tool call
  * reaches, so a person and an agent asking the same question get the same
- * answer. `stats` also reads the Deployment's health — schema, the bytes this
- * credential stored, the transcript retention window and storage — from the
- * member route `POST /members/status`,
- * which no MCP tool serves. Nothing here opens a vault, a database or the local
+ * answer. `stats` also reads the Deployment's health — schema and the transcript
+ * retention window, and for an administrator the bytes this credential stored and
+ * storage — from the member route `POST /members/status`, which no MCP tool serves. Nothing here opens a vault, a database or the local
  * daemon, and `tests/meta/boundaries/member-read-boundary.test.ts` holds the import
  * closure to that.
  *
@@ -248,10 +247,10 @@ type RetentionFact = { state: 'forever'; configured: boolean } | { state: 'days'
 interface DeploymentHealth {
   target: string | null;
   schema: { expected: number; found: number | null };
-  /** Bytes this machine's credential has stored: information, never a limit. */
-  stored: ByteFact;
+  /** Bytes this machine's credential has stored, as an administrator is answered: information, never a limit. */
+  stored?: ByteFact;
   retention: { transcripts: RetentionFact };
-  storage: StorageFact[];
+  storage?: StorageFact[];
 }
 
 /** The Deployment's health over its member route, or why it is unavailable and whether that is a failure. */
@@ -263,8 +262,8 @@ async function readHealth(reader: DeploymentHandle): Promise<{ ok: true; health:
       : { ok: false, reason: `${reader.serverUrl} did not answer (${answer.error.code}): ${answer.error.message}`, failed: true };
   }
   const health = answer.value as Partial<DeploymentHealth>;
-  if (health.schema === undefined || health.stored === undefined || health.retention === undefined || !Array.isArray(health.storage)) {
-    return { ok: false, reason: `${reader.serverUrl} answered without its schema, stored bytes, retention and storage; update it`, failed: true };
+  if (health.schema === undefined || health.retention === undefined) {
+    return { ok: false, reason: `${reader.serverUrl} answered without its schema and retention; update it`, failed: true };
   }
   return { ok: true, health: health as DeploymentHealth };
 }
@@ -310,9 +309,9 @@ async function runStats(reader: DeploymentHandle, out: Out, err: Out): Promise<b
   } else {
     const { schema, stored, retention, storage } = read.health;
     out(healthLine('Schema', `expected ${schema.expected}, found ${schema.found ?? 'unavailable: the store answered no version'}`));
-    out(healthLine('Stored', `${fact(stored)} by this machine`));
+    if (stored !== undefined) out(healthLine('Stored', `${fact(stored)} by this machine`));
     out(healthLine('Transcripts', retentionWords(retention.transcripts)));
-    for (const m of storage) {
+    for (const m of storage ?? []) {
       out(healthLine(MEASUREMENT_LABEL[m.name] ?? m.name, `${fact(m)}${typeof m.measuredAt === 'number' ? ` (measured ${iso(m.measuredAt)})` : ''}`));
     }
   }

@@ -50,17 +50,17 @@ export interface CredentialFactsRow {
   machine_id: string;
   credential_count: number;
   live_count: number;
-  bytes_written: number;
+  bytes_written?: number;
   first_seen_at: number;
   newest_revoked_at: number | null;
   newest_revoked_by: string | null;
   live_label: string | null;
 }
 
-const credentialFacts = read<[now: number, machines: string], CredentialFactsRow>({ name: 'runners.machineCredentialFacts', sql:
+const credentialFacts = (name: string, volume: boolean) => read<[now: number, machines: string], CredentialFactsRow>({ name, sql:
   `SELECT c.machine_id, COUNT(*) AS credential_count,
       SUM(CASE WHEN ${credentialLive('c', '?1')} THEN 1 ELSE 0 END) AS live_count,
-      SUM(CASE WHEN c.lineage_rank = 1 THEN c.bytes_written ELSE 0 END) AS bytes_written,
+      ${volume ? 'SUM(CASE WHEN c.lineage_rank = 1 THEN c.bytes_written ELSE 0 END) AS bytes_written,' : ''}
       MIN(c.lineage_started_at) AS first_seen_at,
       (SELECT n.revoked_at FROM member_credentials n WHERE n.machine_id = c.machine_id ORDER BY n.issued_at DESC, n.id DESC LIMIT 1) AS newest_revoked_at,
       (SELECT n.revoked_by FROM member_credentials n WHERE n.machine_id = c.machine_id ORDER BY n.issued_at DESC, n.id DESC LIMIT 1) AS newest_revoked_by,
@@ -69,8 +69,11 @@ const credentialFacts = read<[now: number, machines: string], CredentialFactsRow
       ROW_NUMBER() OVER (PARTITION BY c.machine_id, c.lineage_root ORDER BY c.issued_at DESC, c.id DESC) AS lineage_rank
      FROM member_credentials c INDEXED BY idx_member_credentials_machine
      WHERE c.machine_id IN (SELECT value FROM json_each(?2))) c GROUP BY c.machine_id` });
-export const machineCredentialFacts = async (db: RelationalStore, now: number, machineIds: readonly string[]): Promise<CredentialFactsRow[]> =>
-  (await readSet(db, credentialFacts.bind(now, JSON.stringify(machineIds))))[0];
+const factsWithVolume = credentialFacts('runners.machineCredentialFacts', true);
+const factsAlone = credentialFacts('runners.machineCredentialStanding', false);
+/** Each machine's credentials in one row; the bytes they stored only where `volume` asks. */
+export const machineCredentialFacts = async (db: RelationalStore, now: number, machineIds: readonly string[], volume: boolean): Promise<CredentialFactsRow[]> =>
+  (await readSet(db, (volume ? factsWithVolume : factsAlone).bind(now, JSON.stringify(machineIds))))[0];
 
 export interface MachineEventRow { event_id: string; project_id: string; session_id: string; kind: string; created_at: number; received_at: number }
 

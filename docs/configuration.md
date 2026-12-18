@@ -104,7 +104,7 @@ To inspect effective settings from a connected repository:
 myco config get
 ```
 
-It shows server, machine and member settings. The configuration CLI is read-only in member mode; use the dashboard to change settings. Personal settings such as a log level may be shown without being consumed by the 2.0 runtime.
+It shows machine and member settings, and the server's settings when an administrator runs it. The configuration CLI is read-only in member mode; use the dashboard to change settings. Personal settings such as a log level may be shown without being consumed by the 2.0 runtime.
 
 ## Sandboxes and CI
 

@@ -9,10 +9,14 @@
  */
 import type { CredentialPurpose, membershipStart, membershipUpgradePhase, membershipUpgradeSource } from '@goondocks/myco-shared/vocabulary';
 
-/** `GET /api/members`: one member of the Deployment. */
-export interface MemberRow {
+/** `GET /api/members`, as every member reads it: one of the people on the server now, by name. */
+export interface PersonRow {
   id: string;
   label: string | null;
+}
+
+/** `GET /api/members`, as an administrator reads it: one member of the Deployment, removed ones included. */
+export interface MemberRow extends PersonRow {
   /** What this member may do. A worker's credential must belong to an admin, which is what makes a claim from it admissible. */
   role: 'admin' | 'member';
   /** The server's current ownership reference, when one is recorded. */
@@ -85,8 +89,8 @@ export interface UnresolvedRow {
   projectName: string | null;
 }
 
-export interface MembersAnswer {
-  members: MemberRow[];
+export interface MembersAnswer<Row extends PersonRow = PersonRow> {
+  members: Row[];
   cursor?: string | null;
 }
 
@@ -123,7 +127,8 @@ export interface CredentialRow {
   expiresAt: number;
   revokedAt: number | null;
   revokedBy: string | null;
-  bytesWritten: number;
+  /** The bytes it stored in all; sent to an administrator alone. */
+  bytesWritten?: number;
   /** The first credential of this one's line of refreshes. */
   lineageRoot: string;
   lineageStartedAt: number;
@@ -151,7 +156,8 @@ export interface MachineRow {
   /** Whether this viewer may stop a live credential on this machine. */
   canStop: boolean;
   stopReason: string | null;
-  bytesWritten: number;
+  /** The bytes it stored in all; sent to an administrator alone. */
+  bytesWritten?: number;
   firstSeenAt: number;
   standing: 'allowed' | 'stopped' | 'replayed' | 'expired';
   stoppedBy: string | null;

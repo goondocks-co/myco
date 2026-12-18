@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
 import { ActionLink, Button, Disclosure, ErrorState, Link, LoadingState, ShowMore, StatusChip, type Tone } from '../../../design';
-import { useInvitations, useMembers } from '../../../hooks/use-access';
+import { useInvitations, useManagedMembers, useMembers } from '../../../hooks/use-access';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useRunnerPages } from '../../../hooks/use-fleet';
 import type { RunnerRow } from '../../../lib/api';
@@ -12,7 +12,7 @@ import { useMachines, type Machine } from '../machines';
 import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
-import { Invitations, PeopleList, personName, RunCredentials } from '../people/PeoplePage';
+import { Invitations, PeopleList, PeopleNames, personName, RunCredentials } from '../people/PeoplePage';
 import { usePlacement } from '../people/placement';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
@@ -26,9 +26,8 @@ const VERDICT_TONE: Readonly<Record<string, Tone>> = { ok: 'ok', warn: 'warn', b
 function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddMachine: (memberId: string) => void }) {
   const me = useMe();
   const viewerId = me.data?.member?.id ?? null;
-  const isAdmin = permissionOf(me.data, 'people').allowed;
   const isOwner = permissionOf(me.data, 'roles').allowed;
-  const members = useMembers();
+  const members = useManagedMembers();
   const nameOf = useMemberNames();
   const people = peopleOf(members.data?.members ?? []);
   const live = people.filter((m) => m.revokedAt === null);
@@ -42,18 +41,28 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
           held={people.filter((m) => m.revokedAt !== null && m.awaitingAdmission === true)}
           removed={people.filter((m) => m.revokedAt !== null && m.awaitingAdmission !== true)}
           viewerId={viewerId}
-          isAdmin={isAdmin}
           isOwner={isOwner}
           ownerMemberId={people.find((member) => member.effectiveRole === 'owner')?.id ?? null}
           nameOf={nameOf}
           onAddMachine={onAddMachine}
-          footer={isAdmin
-            ? <AddRow words="A teammate signs in with their own GitHub account from a link you send."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>
-            : <AddRow words="An admin invites a teammate and changes who can do what." />}
+          footer={<AddRow words="A teammate signs in with their own GitHub account from a link you send."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
         />
       )}
       {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}
       {placement.data?.phase === 'complete' && <ActionLink to={PLACEMENT_PATH}>Review who is in which project →</ActionLink>}
+    </AdminSection>
+  );
+}
+
+/** "Who is on this server?": the same list as a member reads it, by name. */
+function WhoIsHere() {
+  const members = useMembers();
+  return (
+    <AdminSection id={SIGN_IN_ANCHOR} title="Who is on this server?" description="The people whose sessions and machines share this memory.">
+      {members.isError && <ErrorState error={members.error} onRetry={() => void members.refetch()} />}
+      {members.isPending ? <RowCard><LoadingState label="Reading the members" count={2} /></RowCard> : members.isSuccess && (
+        <PeopleNames people={peopleOf(members.data.members)} footer={<AddRow words="An admin invites a teammate and changes who can do what." />} />
+      )}
     </AdminSection>
   );
 }
@@ -141,14 +150,14 @@ function Machines({ onAdd }: { onAdd: () => void }) {
 }
 
 /**
- * People and machines: who can sign in and the machines that write here or run Myco's work, each leading to what
- * manages it; to an admin, the open invitations and the sign-ins Myco's own runs used.
+ * People and machines: the machines that write here or run Myco's work, each leading to what manages it, and who is
+ * on the server; to an admin, who can sign in and as what, the open invitations and the sign-ins Myco's own runs used.
  */
 export function PeopleAndMachines() {
   const me = useMe();
   const viewerId = me.data?.member?.id ?? null;
   const isAdmin = permissionOf(me.data, 'people').allowed;
-  const members = useMembers();
+  const members = useManagedMembers();
   const invitations = useInvitations({ enabled: isAdmin });
   const nameOf = useMemberNames();
   const [invite, setInvite] = useState<InviteTarget | null>(null);
@@ -158,7 +167,7 @@ export function PeopleAndMachines() {
     .sort((a, b) => Number(b.id === viewerId) - Number(a.id === viewerId));
   return (
     <>
-      <WhoCanSignIn onInvite={() => setInvite({ kind: 'invite' })} onAddMachine={(memberId) => setInvite({ kind: 'machine', memberId })} />
+      {isAdmin ? <WhoCanSignIn onInvite={() => setInvite({ kind: 'invite' })} onAddMachine={(memberId) => setInvite({ kind: 'machine', memberId })} /> : <WhoIsHere />}
       {isAdmin && (
         <AdminSection id={PEOPLE_ANCHORS.invitations} title="Open invitations" description="Links made here that nobody has used yet. Each works once.">
           <Invitations invitations={invitations} viewerId={viewerId} nameOf={nameOf} people={all} />

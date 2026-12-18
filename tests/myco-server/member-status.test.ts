@@ -87,12 +87,14 @@ describe('POST /members/status', () => {
 
   it('names blob bytes and the database size unavailable on a target with no store maintenance', async () => {
     const e = sqliteEnv();
-    const { storage } = await readCredentialStatus({ ...e.serverEnv, storeMaintenance: undefined }, { tokenId: 'tok_1', deploymentId: 'dep' });
+    const { storage } = await readCredentialStatus({ ...e.serverEnv, storeMaintenance: undefined }, { tokenId: 'tok_1', deploymentId: 'dep', admin: true });
     const reason = 'this target has no store maintenance to measure it';
     expect(storage).toEqual([
       { name: 'blob_bytes', state: 'unavailable', reason, measuredAt: null },
       { name: 'size', state: 'unavailable', reason, measuredAt: null },
     ]);
+    const member = await readCredentialStatus(e.serverEnv, { tokenId: 'tok_1', deploymentId: 'dep', admin: false });
+    expect(['stored' in member, 'storage' in member]).toEqual([false, false]);
   });
 
   it('refuses a body that is not the empty object, a run\'s credential and a grant, and creates no Project whatever the request names', async () => {

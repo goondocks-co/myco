@@ -279,10 +279,10 @@ describe('explicit initial ownership', () => {
     expect(within(held).queryByRole('button', { name: 'Re-admit' })).toBeNull();
   });
 
-  it('shows roles read-only to an ordinary member through the People route', async () => {
+  it('shows an ordinary member the names alone through the People route', async () => {
     const { requests } = deployment({ owner: false, role: 'member', path: '/people' });
     const people = await screen.findByRole('list', { name: 'Members' });
-    expect(people.textContent).toContain(' · Member');
+    expect(people.textContent).not.toContain(' · ');
     expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings/people');
     expect(within(people).queryByRole('button', { name: 'Manage' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Transfer server ownership' })).toBeNull();

@@ -51,10 +51,10 @@ const MAX_SECRET_CHARS = 4096;
 export const handleSettings = deploymentSummary('settings', () => undefined, settings => ok({ persisted: true, ...settings }));
 
 /**
- * The same leaves to a member credential, Deployment-wide, over a member json
- * route whose body is the empty object, with the asking machine's own settings
- * where its member claims it: what `myco login`, `member join` and `cutover`
- * cache. Every URL a string value holds, at any depth and anywhere in the
+ * The asking machine's own settings, where its member claims it, over a member
+ * json route whose body is the empty object: what `myco login`, `member join`
+ * and `cutover` cache. An administrator's credential is also answered the same
+ * leaves, Deployment-wide. Every URL a string value holds, at any depth and anywhere in the
  * string, leaves without its userinfo, query and fragment.
  */
 export const handleMemberSettings = credentialOperation('settings', emptyBody,

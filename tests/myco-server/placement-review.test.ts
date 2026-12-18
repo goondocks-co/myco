@@ -57,11 +57,11 @@ it('tells any admin who a placement put where and what it could not match, each 
   expect(await every('placement/unresolved?source=project_remotes&')).toEqual(['x', 'y', 'z'].map(key => ({ key: [key], projectId: null, projectName: null })));
   expect(await every('placement/unresolved?source=sessions&')).toEqual([{ key: ['atlas', 's1'], projectId: 'atlas', projectName: 'Atlas' }]);
 
-  const counted = async (as: Reader) => Object.fromEntries((await ask(as, 'members')).members.map((row: { id: string; projects: number | null }) => [row.id, row.projects]));
+  const counted = async (as: Reader) => Object.fromEntries((await ask(as, 'members')).members.map((row: { id: string; projects?: number }) => [row.id, row.projects]));
   expect(await counted('mem_bea')).toMatchObject({ mem_ada: 0, mem_bea: 0, mem_lin: 2, mem_sam: 1 });
   await ask('mem_bea', 'projects/notes/members/mem_bea', 'PUT', {});
   expect((await counted('mem_ada')).mem_bea).toBe(1);
-  expect(new Set(Object.values(await counted('mem_lin')))).toEqual(new Set([null]));
+  expect(new Set(Object.values(await counted('mem_lin')))).toEqual(new Set([undefined]));
   expect((await ask('mem_ada', 'memberships?member=mem_bea')).rows).toMatchObject([{ projectId: 'notes', via: 'add', addedBy: 'mem_bea' }]);
 
   sqlite.run("UPDATE members SET revoked_at=5,revoked_by=? WHERE id='mem_sam'", [FOREIGN_LINEAGE_REVOKER]);
@@ -104,15 +104,9 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 1 })).toMatchObject({ status: 409, error: 'placement_changed' });
 });
 
-it('counts people’s projects for an admin’s command line and not for a member’s or a credential bound to one project', async () => {
-  const { db, env, sqlite } = await rig();
-  const counts = async (memberId: string, bound?: string) => {
-    const { token, tokenId } = await issueMemberToken(db, { memberId, machineId: `m_${memberId}` }, Date.now());
-    if (bound) sqlite.run("UPDATE member_credentials SET purpose='sandbox',source_enrollment_id=id,bound_project_id=? WHERE id=?", [bound, tokenId]);
-    const { members } = await (await worker.fetch(new Request('https://s/members/roles', { headers: memberHeaders(token) }), env)).json() as { members: { projects: number | null }[] };
-    return new Set(members.map(row => row.projects));
-  };
-  expect(await counts('mem_bea')).toEqual(new Set([0]));
-  expect(await counts('mem_lin')).toEqual(new Set([null]));
-  expect(await counts('mem_bea', 'atlas')).toEqual(new Set([null]));
+it('counts people’s projects for an admin’s command line', async () => {
+  const { db, env } = await rig();
+  const { token } = await issueMemberToken(db, { memberId: 'mem_bea', machineId: 'm_mem_bea' }, Date.now());
+  const { members } = await (await worker.fetch(new Request('https://s/members/roles', { headers: memberHeaders(token) }), env)).json() as { members: { projects: number }[] };
+  expect(new Set(members.map(row => row.projects))).toEqual(new Set([0]));
 });

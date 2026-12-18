@@ -44,7 +44,7 @@ export const memberDispatch: ParityScenario = {
       expect(refused).not.toBeNull();
       expect(refused!.body).toMatchObject({ error: 'daily_limit', task: TASK });
       expect(started.length).toBe(refused!.body.perDay);
-      if (started.length > 0) expect(typeof refused!.body.resetsAt).toBe('number');
+      expect(refused!.body).not.toHaveProperty('resetsAt');
       const listed = await (await fetch(`${target.url}/api/projects/${target.projectId}/runs?task=${TASK}`, { headers: member })).json() as { rows: Array<{ id: string; startedBy: string | null }> };
       for (const id of started) expect(listed.rows.find((r) => r.id === id)?.startedBy).toBe(joined.memberId);
 

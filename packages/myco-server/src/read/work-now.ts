@@ -9,7 +9,7 @@ import { readPulledWaiting } from './pulled-waiting.js';
 import { currentPulledBudgetHold } from '../db/runs/pulled-budget-hold.js';
 import { pulledStages } from '../core/pulled-stages.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
-import { todayMarks } from '../db/meta/marks.js';
+import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { heldRun, QUEUE_REASON_WORDS, runnerFallbackWords, runnerFallbackReasonWords, storedKeyFailureTitle, storedKeyFailureWords } from '@goondocks/myco-shared/runner-fleet';
@@ -110,10 +110,11 @@ interface WorkNowAnswer {
   needsYou: NowNeed[];
   /**
    * What moved between answers: `runs` changes when a run starts, finishes, queues or fails; `sessions` when
-   * any session receives capture; `knowledge` when a spore is written, edited, retired or deleted (the per-Project
-   * spore revision the spore triggers keep) or a plan changes; `recovery` when a backup attempt starts, advances or
-   * settles; `fleet` when a runner comes, goes, pauses or takes a run. The dashboard re-reads a page's other reads only
-   * when the mark they follow moves.
+   * any session receives capture or closes unlearned; `knowledge` when a spore is written, edited, retired or deleted
+   * (the per-Project spore revision the spore triggers keep) or a plan changes; `recovery` when a backup attempt starts,
+   * advances or settles and `attention` when a notice of the server's appears or clears, both told to an administrator
+   * alone; `fleet` when a runner comes, goes, pauses or takes a run. A member's move only for the Projects they may see.
+   * The dashboard re-reads a page's other reads only when the mark they follow moves.
    */
   marks: Marks;
   /**
@@ -274,8 +275,8 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
   return { waiting, failingGroups };
 }
 
-/** Deployment-wide holds: the rolling budget spent, learning's backlog, and a backup that holds the database. */
-async function readHolds(env: ServerEnv, projectId: string | null, fleet: readonly WorkerFleetRow[], live: ReadonlySet<string>, now: number, includeSignIn: boolean,
+/** Deployment-wide holds, an administrator's alone to read: the rolling budget spent, learning's backlog, and a backup that holds the database. */
+async function readHolds(env: ServerEnv, projectId: string | null, fleet: readonly WorkerFleetRow[], live: ReadonlySet<string>, now: number,
   recovery: RecoveryProducerStatus | null): Promise<NowWaiting[]> {
   const waiting: NowWaiting[] = [];
   const holds = await readBudgetHolds(env.db);
@@ -293,7 +294,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
     const task = learning.turnsAwaitingCards > 0 ? CARD_TASK : EXTRACTION_TASK;
-    const waits = await fleetWaits(env, [task], now, includeSignIn, fleet);
+    const waits = await fleetWaits(env, [task], now, true, fleet);
     const reason = [...waits.values()][0]?.reason;
     const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
       held.some((head) => head.task === task));
@@ -349,7 +350,8 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
         : `${taskName(f.task)} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
       why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.at, runId: f.runId, retryAt: null,
     })),
-    ...fleet.flatMap((row): NowNeed[] => {
+    // Which runner can't sign in, or pays another way, is an administrator's to know.
+    ...(includeSignIn ? fleet : []).flatMap((row): NowNeed[] => {
       const runner = row.runnerDetails;
       const code = runner?.readiness.code;
       if (runner === undefined || row.runner?.state !== 'enabled') return [];
@@ -384,44 +386,46 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
 /**
  * Every section, each read on its own so one that fails is named and the rest still answer. The sections cover the
  * admitted Projects; the runners serve every Project, so their runs and the change marks follow all the reader may see (`readable`).
+ * What holds the whole server back, and a runner's sign-ins, are read for an administrator alone.
  */
-export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
+export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, admin: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
   const only = oneProject(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await read(); } catch { if (!unavailable.includes(section)) unavailable.push(section); return fallback; }
   };
-  const producer = env.recovery;
+  const producer = admin ? env.recovery : undefined;
+  const unread = `unread:${now}`;
   const [fleet, marks, runningPage, recovery] = await Promise.all([
     settle('waiting', async () => {
-      const rows = await fleetAvailability(env, readable, now, includeSignIn);
-      if (includeSignIn) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
+      const rows = await fleetAvailability(env, readable, now, admin);
+      if (admin) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
       return rows;
     }, [] as WorkerFleetRow[]),
-    todayMarks(env.db, readable).catch(() => Array.from({ length: 5 }, () => `unread:${now}`)),
+    todayMarks(env.db, readable).catch((): ChangeMarks => ({ runs: unread, sessions: unread, knowledge: unread, ...(admin ? { attention: unread } : {}) })),
     settle('running', () => readRunning(env.db, admitted), { rows: [] as NowRunning[], total: 0, hasMore: false }),
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
   ]);
   const running = runningPage.rows;
-  const queued = await settle('waiting', () => readQueued(env, admitted, fleet, now, includeSignIn), [] as NowWaiting[]);
+  const queued = await settle('waiting', () => readQueued(env, admitted, fleet, now, admin), [] as NowWaiting[]);
   const live = new Set([...running.map((r) => `${r.projectId}\u0000${r.task}`), ...queued.map((q) => q.key.slice('queued:'.length).split('\u0000').slice(0, 2).join('\u0000'))]);
   const projects = await settle('needsYou', () => todayProjects(env.db, admitted, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
   const [scheduled, holds] = await Promise.all([
     settle('waiting', () => readScheduled(env, projects.read, only !== null, live, now), { waiting: [], failingGroups: [] as FailingGroup[] }),
-    settle('waiting', () => readHolds(env, only, fleet, live, now, includeSignIn, recovery), [] as NowWaiting[]),
+    admin ? settle('waiting', () => readHolds(env, only, fleet, live, now, recovery), [] as NowWaiting[]) : [],
   ]);
-  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, includeSignIn), [] as NowNeed[]);
+  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, admin), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
     observedAt: now, scope: only === null ? 'deployment' : 'project', running, waiting, needsYou, unavailable,
     projects: { read: projects.read.length, total: projects.total, hasMore: projects.hasMore, cursor: projects.cursor },
     runningTotal: runningPage.total, runningHasMore: runningPage.hasMore,
     marks: {
-      runs: [marks[0], ...running.map((r) => r.runId), ...waiting.map((w) => `${w.key}=${w.count ?? ''}`), ...needsYou.map((n) => n.key)].join('|'),
-      sessions: marks[1]!,
-      knowledge: `${marks[2]}|${marks[3]}|${marks[5]}`,
-      attention: marks[4]!,
-      recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}`,
+      runs: [marks.runs, ...running.map((r) => r.runId), ...waiting.map((w) => `${w.key}=${w.count ?? ''}`), ...needsYou.map((n) => n.key)].join('|'),
+      sessions: marks.sessions,
+      knowledge: marks.knowledge,
+      ...(marks.attention === undefined ? {} : { attention: marks.attention }),
+      ...(admin ? { recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}` } : {}),
       fleet: fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}`).join('|'),
     },
   };

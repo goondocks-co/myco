@@ -708,9 +708,9 @@ const summaryPolicies = {
   fleet: dashboardPolicies.fleet,
   removedRunners: dashboardPolicies.fleet,
   runnerRuns: dashboardPolicies.fleet,
-  settings: dashboardPolicies.settingsRead,
-  embeddingSwitch: dashboardPolicies.settingsRead,
-  passedOver: dashboardPolicies.settingsRead,
+  settings: dashboardPolicies.settings,
+  embeddingSwitch: dashboardPolicies.settings,
+  passedOver: dashboardPolicies.settings,
 } as const satisfies Record<SummaryName, MemberDeclaration>;
 
 const summaries: { readonly [N in SummaryName]: (viewer: SummaryViewer, input: SummaryInput<N>) => Promise<SummaryResult<N>> } = deploymentSummaries;
@@ -746,7 +746,7 @@ export function credentialSummary<const N extends keyof CredentialSummaries>(
     if (!tokenId) throw new Error('Expected a credential admission');
     const refusal = refuse(form === 'object' ? { form, fields: body } : { form });
     if (refusal) return refusal;
-    return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, admitted: admittedProjects(projects) }));
+    return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, admin: dashboardAdmin(decision), admitted: admittedProjects(projects) }));
   });
 }
 
@@ -831,7 +831,7 @@ export function credentialOperation<const N extends CredentialOperation>(
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     if (input instanceof Response) return input;
     const { report, ...presented } = credential;
-    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId, tokenId, admitted: admittedProjects(projects) }, report, clock), now }, input));
+    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, admin: dashboardAdmin(decision), presented, exchange: machineExchange(db, { memberId, machineId, tokenId, admitted: admittedProjects(projects) }, report, clock), now }, input));
   });
 }
 
@@ -894,10 +894,8 @@ const administrationOver = (transport: 'session' | 'credential') => <const N ext
     const input = decode({ searchParams, form, id: params.id ?? '', target: target?.id, fields: invites ? fields : body,
       unreadableRecipient: invites && named !== undefined && target === null });
     if (input instanceof Response) return input;
-    // A credential bound to one Project reads people as a member does, whoever holds it.
-    const role = dashboardAdmin(decision) && !decision.subject.boundProjectId ? 'admin' : 'member';
     return answered(() => run({
-      env: { ...env, db }, memberId, role, now, recipient: target, projectId,
+      env: { ...env, db }, memberId, role: dashboardAdmin(decision) ? 'admin' : 'member', now, recipient: target, projectId,
       target() {
         if (target === null) throw new Error('This operation admits no one member');
         return target;
@@ -1086,8 +1084,9 @@ export function firstLinkOperation(present: (issued: { key: string; expiresAt: n
   });
 }
 
+/** Whether an answer may carry what is an administrator's alone. A credential bound to one Project is answered as a member's, whoever holds it. */
 function dashboardAdmin({ subject }: Authorized) {
-  return subject.role === 'admin' || subject.role === 'owner';
+  return (subject.role === 'admin' || subject.role === 'owner') && !subject.boundProjectId;
 }
 
 /** Ends the admitted run. The queue it frees is drained through a store of its own. */

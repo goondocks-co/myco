@@ -6,7 +6,7 @@ import { runOriginSql } from '../run-context.js';
 import { changed, jsonKeys, trigger, type Trigger } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
 
-const RUN_ADMISSION_PROJECTION = 'run_admission';
+export const RUN_ADMISSION_PROJECTION = 'run_admission';
 export const RUN_ADMISSION_READY_SQL = `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${RUN_ADMISSION_PROJECTION}' AND phase='runs' AND done=1)`;
 const fields = ['task', 'status', 'origin', 'queued_at', 'claimable', 'source_hold', 'direct'] as const;
 const live = (row: string) => `CASE WHEN ${row}.${LIVE_RUN_STATUSES} AND ${row}.direct=0 THEN 1 ELSE 0 END`;

@@ -126,10 +126,10 @@ export function postJson<T>(path: string, body?: unknown, headers: Record<string
   });
 }
 
-/** `GET /api/status`. */
+/** `GET /api/status`. What the server spends, learns, queues and stores (`learning`, `budget`, `workers`, `transcriptBacklog`) is sent to an administrator alone. */
 export interface StatusResponse {
   /** Learning's status line, and its last completion as an instant this screen words; null when nothing has completed, absent when unread. */
-  learning: {
+  learning?: {
     line: string; lastCompleted?: { at: number; reason: string } | null;
     /** Sessions ready to learn from and turns waiting for a summary; `building` while the counts catch up, when each is a lower bound. */
     dueSessions?: number; turnsAwaitingCards?: number; state?: 'ready' | 'building';
@@ -144,7 +144,7 @@ export interface StatusResponse {
   /** The target this Deployment runs on, as it names itself (`cloudflare`, `bun`), or null when it has no platform descriptor. */
   target: string | null;
   capabilities: Capability[];
-  workers: WorkerStatus;
+  workers?: WorkerStatus;
   /** Transcripts stored and not yet read into sessions, or null where the store could not be read. */
   transcriptBacklog?: { state: 'building' } | { state?: 'ready'; limited?: true; transcripts: number; bytes: number; imported: { transcripts: number; bytes: number } } | null;
   projects: ProjectReceipt[];
@@ -214,7 +214,8 @@ export interface ProjectSummary {
   sessionCount: number;
   lastActivityAt: number | null;
   archivedAt: number | null;
-  archivedBy: string | null;
+  /** Who archived it; sent to an administrator alone. */
+  archivedBy?: string | null;
 }
 
 /** An archived project refuses capture and stays readable. A row from an older fixture without the field reads as live. */

@@ -187,7 +187,7 @@ describe('a runner’s machine page', () => {
 
   it('shows a failed read as unavailable without inventing an empty fleet or queue', async () => {
     mount('member', RUNNER, { fail: true });
-    const failure = await screen.findByText(/Machine and queue information is unavailable/);
+    const failure = await screen.findByText(/Machine information is unavailable/);
     expect(failure.textContent).toContain('Last check failed');
     expect(failure.textContent).toContain('Last successful read unavailable.');
     expect(screen.queryByText(/No runners are registered/)).toBeNull();
@@ -212,8 +212,8 @@ describe('a runner’s machine page', () => {
     expect(screen.queryByText(/runs waiting; oldest/)).toBeNull();
   });
 
-  it('escalates an older blocked queue for members', async () => {
-    mount('member', RUNNER, { queue: { observedAt: NOW, count: 1, oldestAt: NOW - 70 * 60000, reasons: [{ reason: 'no_runner', count: 1 }], nativeNeedsRunner: false } });
+  it('escalates an older blocked queue for an administrator', async () => {
+    mount('admin', RUNNER, { queue: { observedAt: NOW, count: 1, oldestAt: NOW - 70 * 60000, reasons: [{ reason: 'no_runner', count: 1 }], nativeNeedsRunner: false } });
     expect((await screen.findByText(/1 run waiting; oldest/)).closest('[data-queue-warning]')?.getAttribute('data-tone')).toBe('urgent');
   });
 

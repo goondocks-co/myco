@@ -5,12 +5,11 @@ import type { FleetQueue, RunnerCredentialChoice, RunnerFallbackNotice, StoredKe
 import { fetchJson, type RunnerRow } from '../lib/api';
 import { live } from '../lib/live';
 
-/** `GET /api/runners`: active runners, the queue, and stored-key availability for administrators. */
+/** `GET /api/runners`: active runners, and to an administrator the server's queue and stored-key availability. */
 export interface FleetAnswer {
   observedAt: number;
   runners: RunnerRow[];
-
-  queue: FleetQueue;
+  queue?: FleetQueue;
   storedCredentials?: Record<string, boolean>;
   cursor?: string | null;
   totals?: { active: number };

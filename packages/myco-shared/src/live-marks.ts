@@ -8,8 +8,11 @@
 export const MARKS = ['runs', 'sessions', 'knowledge', 'recovery', 'fleet', 'attention'] as const;
 export type Mark = (typeof MARKS)[number];
 
-/** The heartbeat's marks: each moves when what it names changes. */
-export type Marks = Record<Mark, string>;
+/** The marks of what an administrator alone reads; any other reader's heartbeat leaves them out. */
+type ServerMark = 'recovery' | 'attention';
+
+/** The heartbeat's marks: each moves when what it names changes in the Projects its reader may see. */
+export type Marks = Record<Exclude<Mark, ServerMark>, string> & Partial<Record<ServerMark, string>>;
 
 /** The header every read the dashboard makes on its own carries; the server leaves no activity stamp for it. */
 export const AUTOMATIC_HEADER = 'x-myco-automatic';

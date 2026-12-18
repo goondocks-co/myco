@@ -1,6 +1,6 @@
 import { readKpis, type KpiWindow } from '../db/insights/kpis.js';
 import { runnerAttempts, runnerFacts, type RunnerAttemptKey } from '../db/runners/recent-runs.js';
-import { readFleetProjection } from '../db/runs/fleet.js';
+import { readFleetProjection, readRunners } from '../db/runs/fleet.js';
 import { listAgents } from '../db/runs/state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import type { AdmittedProjects } from '../read/scope.js';
@@ -23,28 +23,28 @@ export interface SummaryViewer {
   now: number;
 }
 
-/** Reads of the Deployment that name no Project. Runner and storage detail an administrator alone may see follows the viewer. */
+/** Reads of the Deployment that name no Project. What an administrator alone may see is read only for one. */
 export const deploymentSummaries = {
-  /**
-   * The Deployment's leaves, raw to an administrator and redacted to every other member. An administrator is also
-   * answered the models each machine's worker listed lately, which say which providers each machine is signed in to.
-   */
-  async settings({ env, admin, now }: SummaryViewer) {
-    const models = admin ? await readModelCatalogs(env.db, now) : undefined;
-    return { ...await deploymentSettings(env, !admin), ...(models === undefined ? {} : { models }) };
+  /** The Deployment's leaves, raw, and the models each machine's worker listed lately, which say which providers each machine is signed in to. */
+  async settings({ env, now }: SummaryViewer) {
+    const models = await readModelCatalogs(env.db, now);
+    return { ...await deploymentSettings(env, false), models };
   },
-  projects: ({ env, admitted }: SummaryViewer, { includeArchived }: { includeArchived: boolean }) => listProjects(env.db, admitted, { includeArchived }),
+  /** Who archived a Project is told to an administrator. */
+  projects: ({ env, admin, admitted }: SummaryViewer, { includeArchived }: { includeArchived: boolean }) => listProjects(env.db, admitted, { includeArchived, archivedBy: admin }),
   status: (viewer: SummaryViewer) => readDeploymentStatus(viewer.env, viewer),
   setup: ({ env, memberId, owner, admin, admitted, now }: SummaryViewer) =>
     readSetup(env, { memberId, owner, admitted, machines: admin ? { all: true } : { all: false, memberId }, now }),
   agents: ({ env, admitted }: SummaryViewer) => listAgents(env.db, admitted),
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
-  /** One page of the active runners, with totals over them all. */
+  /** One page of the active runners, with totals over them all, and to an administrator the server's queue and stored sign-ins. */
   async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {
-    const { observedAt, queue, storedCredentials, runners } = await readFleetProjection(env, admitted, now, admin);
+    const { runners, ...read }: Awaited<ReturnType<typeof readRunners>> & Partial<Awaited<ReturnType<typeof readFleetProjection>>> =
+      await (admin ? readFleetProjection : readRunners)(env, admitted, now);
     const page = pageRunners(runners, limit, cursor);
-    return { observedAt, queue, ...(storedCredentials === undefined ? {} : { storedCredentials }), runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
+    return { observedAt: read.observedAt, ...(admin ? { queue: read.queue, storedCredentials: read.storedCredentials } : {}),
+      runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
   },
   removedRunners: ({ env, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
     readRemovedRunners(env.db, admitted, now, limit, after),
@@ -62,6 +62,8 @@ export interface CredentialViewer {
   env: ServerEnv;
   tokenId: string;
   deploymentId: string;
+  /** Whether the member administers the server and the credential is bound to no Project. */
+  admin: boolean;
   admitted: AdmittedProjects;
 }
 

@@ -1,16 +1,26 @@
 import { identityLinkRefusal, PLACEMENT_CHANGED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fetchEveryPage, patchJson, postJson, putJson } from '../lib/api';
-import type { InvitationsAnswer, MembersAnswer, MintedInvitation, PlacementAnswer } from '../features/admin/wire';
-import { useIdentityMutation } from './use-me';
+import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
+import { useIdentityMutation, useIsAdmin } from './use-me';
 import { MACHINE_LIST_KEY } from '../features/admin/machines';
 import { live } from '../lib/live';
 export { usePaged } from './use-paged';
 
 export type { ActivityRow, CredentialRow, InvitationRow, MemberRow } from '../features/admin/wire';
 
+function readMembers<Row extends PersonRow>(enabled: boolean) {
+  return queryOptions({ queryKey: ['members'], queryFn: ({ signal }) => fetchEveryPage<MembersAnswer<Row>>('/api/members', 'members', signal), enabled, ...live('still') });
+}
+
+/** The people on the server, as any member may name them. An administrator's answer also holds those removed. */
 export function useMembers() {
-  return useQuery({ queryKey: ['members'], queryFn: ({ signal }) => fetchEveryPage<MembersAnswer>('/api/members', 'members', signal), ...live('still') });
+  return useQuery(readMembers<PersonRow>(true));
+}
+
+/** The same list as an administrator manages it: roles, sign-ins and machines. Read only where `useIsAdmin` says so. */
+export function useManagedMembers() {
+  return useQuery(readMembers<MemberRow>(useIsAdmin()));
 }
 
 /** Open invitations; asked only where `enabled`, which a page sets for an admin, the only member the server answers them to. */

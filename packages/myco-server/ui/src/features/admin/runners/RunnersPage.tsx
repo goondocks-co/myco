@@ -30,9 +30,9 @@ function RunnersList() {
   return (
     <AdminPage name="runners" scope="server" title="Myco’s work" lede="Your machines run Myco’s work: learning from sessions, writing titles and keeping code maps current.">
       <WorkTabs projectId={null} section="runners" />
-      {runners.isError && <><ErrorState error={runners.error} onRetry={() => void runners.refetch()} /><p className="t-small text-muted">Machine and queue information is unavailable. Last check failed {agoWords(runners.errorUpdatedAt)}.{runners.data !== undefined ? ` Last successful read ${agoWords(runners.data.observedAt)}; the rows below are stale.` : ' Last successful read unavailable.'}</p></>}
+      {runners.isError && <><ErrorState error={runners.error} onRetry={() => void runners.refetch()} /><p className="t-small text-muted">{permission.allowed ? 'Machine and queue information' : 'Machine information'} is unavailable. Last check failed {agoWords(runners.errorUpdatedAt)}.{runners.data !== undefined ? ` Last successful read ${agoWords(runners.data.observedAt)}; the rows below are stale.` : ' Last successful read unavailable.'}</p></>}
       {runners.isPending && <p className="t-body text-muted">Loading machines…</p>}
-      {runners.data !== undefined && !runners.isError && <QueueWarning queue={runners.data.queue} />}
+      {runners.data?.queue !== undefined && !runners.isError && <QueueWarning queue={runners.data.queue} />}
       <AdminSection id="runners" title="Registered runners" description="A runner is a machine you’ve chosen to run Myco’s work. Each opens its machine’s page, where it is turned on or off, who pays for it alone is chosen, and it is updated or removed.">
         {permission.allowed && <Button size="sm" onClick={() => setSetup(!setup)}>Add runner</Button>}
         {setup && <div className="rounded-card border border-line p-s4 t-small text-ink-2"><p>On the machine you want to use, run <code>myco runner register {window.location.origin}</code>. Open its device approval link, review the machine and approve it. Then run <code>myco runner install</code> on that machine to start at login.</p><p className="mt-s2">Install a supported coding agent on that machine. Sign in there, or choose a stored key on its machine’s page after registration. Myco reports its sign-in; a model listing does not prove provider access.</p></div>}

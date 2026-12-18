@@ -138,7 +138,7 @@ describe('credential lineage heads', () => {
     await withStore('native', async db => {
       const token = await issueMemberToken(db, { memberId: OWNER, machineId: 'machine_1' }, NOW);
       await issueMemberToken(db, { memberId: ADA, machineId: 'machine_2' }, NOW + 7);
-      const response = await answer(db, handleMembers, LIN, '', NOW + 8);
+      const response = await answer(db, handleMembers, OWNER, '', NOW + 8);
       const text = await response.text();
       expect(text).not.toContain(String(token.expiresAt));
       expect(text).not.toContain(String(NOW + 7 + MEMBER_TOKEN_TTL_MS));

@@ -21,7 +21,7 @@ import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
-type Answer = TaskStartPreview & { allowance: { perDay: number; used: number; resetsAt: number | null } | null };
+type Answer = TaskStartPreview & { allowance: { perDay: number; spent: boolean } | null };
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
@@ -159,14 +159,11 @@ describe('previewing a task started by hand', () => {
 
   it('reads a member’s own day of runs of the task as the dispatch counts it', async () => {
     const r = await rig({ 'agent.tasks': { 'canopy-map': { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
-    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, used: 0, resetsAt: null });
+    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: false });
     expect((await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' })).status).toBe(200);
-    const spent = (await r.preview('canopy-map', MEMBER_SUB)).allowance!;
-    const queuedAt = (r.f.sqlite.query(`SELECT queued_at AS at FROM agent_runs WHERE json_extract(dispatch_spec, '$.actor') = ?`).get(MEMBER_PRINCIPAL.id) as { at: number }).at;
-    expect(spent).toEqual({ perDay: 1, used: 1, resetsAt: queuedAt + 86_400_000 });
-    const refused = await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' });
-    expect(refused).toMatchObject({ status: 429, body: { perDay: spent.perDay, resetsAt: spent.resetsAt } });
-    expect((await r.preview('vault-seed', MEMBER_SUB)).allowance).toEqual({ perDay: 4, used: 0, resetsAt: null });
+    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: true });
+    expect(await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' })).toMatchObject({ status: 429, body: { perDay: 1 } });
+    expect((await r.preview('vault-seed', MEMBER_SUB)).allowance).toEqual({ perDay: 4, spent: false });
     expect((await r.preview('canopy-map')).allowance).toBeNull();
   });
 

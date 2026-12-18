@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Dialog, DialogContent, DialogFooter, ErrorState, LoadingState, Select } from '../../../design';
-import { addRefusalText, useAccessActions, useMembers } from '../../../hooks/use-access';
+import { addRefusalText, useAccessActions, useManagedMembers } from '../../../hooks/use-access';
 import { useProjects } from '../../../hooks/use-projects';
 import { isArchived } from '../../../lib/api';
 import { peopleOf } from '../members';
@@ -19,7 +19,7 @@ export function AddToProjectDialog({ target, onClose }: { target: AddTarget | nu
 }
 
 function AddBody({ target, onClose }: { target: AddTarget; onClose: () => void }) {
-  const members = useMembers();
+  const members = useManagedMembers();
   const projects = useProjects();
   const nameOf = usePersonName();
   const add = useAccessActions().addToProject;

@@ -10,8 +10,9 @@ import { authorizeHttp, credentialListScope } from '@myco-server-worker/auth/htt
 import { listCredentials } from '@myco-server-worker/read/credentials.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { memberHeaders, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import worker from '@myco-server-worker/index.js';
+import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
 const DEPLOYMENT = 'deployment-a';
 const MEMBER = 'member-a';
@@ -30,6 +31,9 @@ const SUBJECTS: Readonly<Record<string, AuthorizationSubject>> = {
   internal: { kind: 'internal', deploymentId: DEPLOYMENT, transport: 'http', live: true },
 };
 
+/** An owner's credential bound to one Project. */
+const BOUND: AuthorizationSubject = { ...SUBJECTS.owner!, boundProjectId: 'project-a' };
+
 const resource = (kind: ResourceKind): AuthorizationResource => ({
   kind, deploymentId: DEPLOYMENT, exists: true, projectId: 'project-a', ownerMemberId: MEMBER,
   claimantMemberId: MEMBER, requestedBy: MEMBER, uploader: true, bootstrapAllowed: true,
@@ -38,7 +42,7 @@ const resource = (kind: ResourceKind): AuthorizationResource => ({
 
 // Each cell lists the approved actions; an omitted cell refuses every action.
 const MEMBER_ACTIONS: Readonly<Partial<Record<ResourceKind, readonly Action[]>>> = {
-  protocol: ['protocol'], settings: ['read'], directory: ['read'], member: ['read'],
+  protocol: ['protocol'], settings: ['read'], directory: ['read'],
   credential: ['read', 'edit'], machine: ['read', 'edit', 'capture'],
   'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
   project: ['read'], processed: ['read', 'capture'], plan: ['read', 'edit', 'status', 'capture'],
@@ -74,12 +78,12 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
   const base = MEMBER_ACTIONS[kind] ?? [];
   const administrator = actor === 'owner' || actor === 'admin';
   // Through a tool an administrator reads the server's own state and erases a spore; every other administrator's change stays with the dashboard.
-  const tooled = { settings: 'admin.read', spore: 'erase' } as const;
-  const shared = administrator && (kind === 'settings' || kind === 'spore') ? [...base, tooled[kind]] : base;
+  const tooled = { settings: 'admin.read', member: 'admin.read', spore: 'erase' } as const;
+  const shared = administrator && (kind === 'settings' || kind === 'member' || kind === 'spore') ? [...base, tooled[kind]] : actor === 'bound' && kind === 'spore' ? [...base, 'erase' as const] : base;
   if (transport === 'mcp') return shared;
   return [
     ...shared,
-    ...(kind === 'project' ? ['create' as const] : []),
+    ...(kind === 'project' && actor !== 'bound' ? ['create' as const] : []),
     ...(kind === 'raw' ? ['append' as const] : []),
     ...(kind === 'run' ? ['dispatch' as const, 'cancel' as const] : []),
     ...(kind === 'runner' ? ['read' as const] : []),
@@ -237,7 +241,7 @@ describe('Deployment authorization policy', () => {
     expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'].sort());
     expect(ACTIONS.map(String).sort()).toEqual(['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'place', 'never'].sort());
     expect(new Set(Object.values(SUBJECTS).map((s) => s.kind))).toEqual(new Set(SUBJECT_KINDS));
-    for (const [actor, initial] of Object.entries(SUBJECTS)) {
+    for (const [actor, initial] of Object.entries({ ...SUBJECTS, bound: BOUND })) {
       for (const transport of ['http', 'mcp'] as const) {
         for (const kind of RESOURCE_KINDS) {
           const allowed = approvedActions(actor, transport, kind);
@@ -326,6 +330,41 @@ describe('Deployment authorization policy', () => {
     for (const role of ['owner', 'admin', 'member']) {
       expect(authorize(SUBJECTS[role], 'owner', resource('member'))).toBe(role === 'owner');
     }
+  });
+
+  it('answers the server’s own state to an administrator, and refuses it to a member, a demoted administrator and a credential bound to one Project', async () => {
+    const e = sqliteEnv();
+    try {
+      seedMemberRoleAccount(e.sqlite);
+      await bootstrapOwnership(e.db, 'mem_machine_1', 'mem_machine_1', '0', 100);
+      const env = { ...e.env, ...OWNER_ENV };
+      const answered = async (request: Request) => { const response = await worker.fetch(request, env); const body = await response.json() as { persisted?: boolean } & Record<string, unknown>; return [response.status, response.ok && body.persisted !== false ? null : body] as const; };
+      const pages = async (sub?: string) => {
+        const cookie = await ownerCookie(e.db, Date.now(), sub);
+        return Promise.all(['/api/kpis?window=30', '/api/settings', '/api/embedding/switch', '/api/embedding/passed-over?kind=failed', '/api/ownership']
+          .map(path => answered(new Request(`https://s${path}`, { headers: { cookie, 'cf-connecting-ip': '1.2.3.4' } }))));
+      };
+      const refusedPages = Array.from({ length: 5 }, () => [403, { error: 'not_admin', reason: 'this action is for an admin' }] as const);
+      const { token, tokenId } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const own = (path: string, body?: unknown) => answered(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', headers: memberHeaders(token), body: body === undefined ? undefined : JSON.stringify(body) }));
+      const machine = () => Promise.all([own('/members/ownership'), own('/members/roles')]);
+      const projects = () => e.sqlite.query('SELECT COUNT(*) AS n FROM projects').get();
+
+      expect([await pages(), await machine(), await own('/members/raw-claims')]).toEqual([Array.from({ length: 5 }, () => [200, null] as const), [[200, null], [200, null]], [200, null]]);
+      expect(await pages(MEMBER_SUB)).toEqual(refusedPages);
+      const before = projects();
+      // The owner's own credential, bound to one Project: it also claims no raw history and creates no Project.
+      e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [tokenId]);
+      for (const [status, body] of [...await machine(), await own('/members/raw-claims'), await own('/members/projects', { name: 'new' })])
+        expect([status, body]).toMatchObject([200, { persisted: false, code: 'not_admin' }]);
+      expect(projects()).toEqual(before);
+      // The same session and credential once its person is no longer an administrator.
+      e.sqlite.run("UPDATE member_credentials SET purpose='person',bound_project_id=NULL,source_enrollment_id=NULL");
+      e.sqlite.run("UPDATE deployment_ownership SET member_id='mem_machine_3'");
+      e.sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
+      expect(await pages()).toEqual(refusedPages);
+      for (const answer of await machine()) expect(answer).toMatchObject([200, { persisted: false, code: 'not_admin' }]);
+    } finally { e.sqlite.close(); }
   });
 
   it('resolves owner member and credential protections from the serving store rather than a requested identity', async () => {

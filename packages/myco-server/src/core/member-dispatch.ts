@@ -28,18 +28,15 @@ async function memberCeiling(env: ServerEnv, ctx: Viewer, task: string): Promise
   return { actor: ctx.actor.memberId, task, perDay: await memberRunsPerDay(env, task), sinceMs: ctx.now - DAY_MS };
 }
 
-/** A member's day of runs of a task: how many they may start, how many they have, and when the oldest leaves the window once it is full. */
-interface MemberAllowance { perDay: number; used: number; resetsAt: number | null }
-
-async function allowanceOf(env: ServerEnv, ceiling: ActorCeiling): Promise<MemberAllowance> {
-  const window = await deploymentTaskCeilingWindow(env.db, ceiling.task, ceiling.sinceMs, ceiling.actor, ceiling.perDay);
-  return { perDay: ceiling.perDay, used: window.used, resetsAt: window.pivotAt === null ? null : window.pivotAt + DAY_MS };
-}
+/** A member's day of runs of a task: how many they may start, and whether they have. The count spans every Project, so neither it nor when it frees up is told. */
+interface MemberAllowance { perDay: number; spent: boolean }
 
 /** The caller's day of runs of `task`, as the dispatch would count it; null for an uncapped task. */
 export async function memberAllowance(env: ServerEnv, ctx: Viewer, task: string): Promise<MemberAllowance | null> {
   const ceiling = await memberCeiling(env, ctx, task);
-  return ceiling === undefined ? null : allowanceOf(env, ceiling);
+  if (ceiling === undefined) return null;
+  const { used } = await deploymentTaskCeilingWindow(env.db, ceiling.task, ceiling.sinceMs, ceiling.actor, ceiling.perDay);
+  return { perDay: ceiling.perDay, spent: used >= ceiling.perDay };
 }
 
 export interface MemberDispatch {
@@ -94,10 +91,7 @@ export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
     return { kind: 'started', answer: { ...dispatched, ...(preview === null ? {} : { outcome: preview.outcome, continuation: preview.continuation }) } } as const;
   } catch (error) {
     if (refused(error, RUN_SESSION_TOMBSTONED)) return { kind: 'tombstoned' } as const;
-    if (error instanceof CeilingReached && ceiling !== undefined) {
-      const resetsAt = task === CURATION_TASK ? null : (await allowanceOf(env, ceiling)).resetsAt;
-      return { kind: 'daily_limit', task, perDay: ceiling.perDay, resetsAt, now } as const;
-    }
+    if (error instanceof CeilingReached && ceiling !== undefined) return { kind: 'daily_limit', task, perDay: ceiling.perDay } as const;
     if (error instanceof DispatchAdmissionRefused) return { kind: 'refused', refusal: error.refusal, capability: error.capability } as const;
     throw error;
   }
