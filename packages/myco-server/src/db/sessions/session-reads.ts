@@ -4,8 +4,7 @@ import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { presentedOpen } from '../session-dates.js';
 import { latestListedSessionReceipt } from './last-receipt.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 
 const NOT_TOMBSTONED = 'NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id = ?1 AND t.session_id = ?2)';
@@ -74,7 +73,7 @@ const projectsEvery = projectList(true);
 
 /** The admitted Projects with their live session count and latest live receipt, most recently active first; archived ones only when asked. */
 export async function projectListRows(db: RelationalStore, admitted: AdmittedProjects, includeArchived: boolean): Promise<ProjectListRow[]> {
-  const [rows] = await readSet(db, bindNamed(includeArchived ? projectsEvery : projectsAccepting, admittedProjectsBinds(admitted)));
+  const [rows] = await readSet(db, bindAdmitted(includeArchived ? projectsEvery : projectsAccepting, admitted));
   return rows;
 }
 

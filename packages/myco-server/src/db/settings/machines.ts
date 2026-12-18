@@ -1,8 +1,7 @@
 import { MACHINE_UPDATE_LEAVES } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { CONNECT_ROOTS_LEAF, rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
@@ -53,8 +52,8 @@ export const readClaimant = (db: RelationalStore, machine: string) => first(db, 
 export type ClaimedMachine = { machineId: string; memberId: string; admitted: AdmittedProjects } & ({ tokenId: string } | { now: number });
 /** The machine's settings as each sign-in is sent them, or no row where the member does not claim it. */
 export const readMachineRows = (db: RelationalStore, { machineId, memberId, admitted, ...to }: ClaimedMachine) => {
-  const values = { ...admittedProjectsBinds(admitted), machine: machineId, member: memberId };
-  return rows(db, 'tokenId' in to ? bindNamed(presented, { ...values, token: to.tokenId }) : bindNamed(everySignin, { ...values, now: to.now }));
+  const values = { machine: machineId, member: memberId };
+  return rows(db, 'tokenId' in to ? bindAdmitted(presented, admitted, { ...values, token: to.tokenId }) : bindAdmitted(everySignin, admitted, { ...values, now: to.now }));
 };
 /** The stored text of the leaves that place a machine's repositories, by leaf, or null where the member does not claim the machine. */
 export const readRootDocuments = async (db: RelationalStore, machine: string, member: string) => rootDocumentsOf(await rows(db, rootDocumentsRead(machine, member)));

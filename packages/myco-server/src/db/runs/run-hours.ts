@@ -38,8 +38,8 @@ const hourOf = (instant: string) => `CAST(${instant}/${HOUR_MS} AS INTEGER)*${HO
 /** A result as the Runs page reads it: worked, changed nothing, or failed. */
 const outcomeOf = (result: string) => `CASE ${result} WHEN 'produced' THEN 'worked' WHEN 'unchanged' THEN 'unchanged' ELSE 'failed' END`;
 
-/** The filters a fact carries, each with the index that leads by it. */
-export const FACT_FILTERS = ['error_code', 'runner_id', 'harness', 'task', 'outcome'] as const;
+/** Frozen in the run-hour and Project-leading index steps. Additional filters require new steps. */
+export const FACT_FILTERS = Object.freeze(['error_code', 'runner_id', 'harness', 'task', 'outcome'] as const);
 export type FactFilter = typeof FACT_FILTERS[number];
 const BUCKET = ['hour', 'project_id', 'task', 'runner_id', 'harness', 'result', 'error_code'] as const;
 const FACT = ['project_id', 'run_id', 'at', 'hour', 'task', 'runner_id', 'harness', 'result', 'outcome', 'error_code', 'wait_ms'] as const;

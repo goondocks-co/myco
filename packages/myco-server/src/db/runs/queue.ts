@@ -3,8 +3,7 @@ import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deleti
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ClaimCandidate, QueuedRunRef } from '../../core/runs.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { BUDGET_WORKER_TASKS } from '../../core/budget-policy.js';
 import { PROFILE_HOLD_PREFIXES } from '@goondocks/myco-shared/run-holds';
@@ -168,8 +167,10 @@ export async function failQueuedRun(db: RelationalStore, scope: ProjectKey, runI
 
 const queuedExists = admittedStatement<{ one: number }>('runs.queuedWorkExists', `SELECT 1 AS one
   FROM v CROSS JOIN agent_runs r INDEXED BY idx_agent_runs_project_live ON r.project_id=v.project_id AND r.status='${runStatus.key.queued}' AND r.${IN_FLIGHT_RUN_STATUSES} LIMIT 1`);
+export const queuedWorkRead = (admitted: AdmittedProjects) => bindAdmitted(queuedExists, admitted);
+
 /** Whether any admitted Project holds queued work, read from its runs: the answer while the queue's own counters are still building. */
 export async function queuedWorkExists(db: RelationalStore, admitted: AdmittedProjects): Promise<boolean> {
-  const [rows] = await readSet(db, bindNamed(queuedExists, admittedProjectsBinds(admitted)));
+  const [rows] = await readSet(db, queuedWorkRead(admitted));
   return rows.length > 0;
 }

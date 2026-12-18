@@ -1,8 +1,7 @@
 import { HARNESS_MEMBER_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, Page } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { rows } from '../index.js';
 import { machineInContactSql } from '../runners/machine-contact.js';
 import { CONNECT_ROOTS_LEAF } from '../settings/admission.js';
@@ -98,7 +97,7 @@ export async function listUncaptured(db: RelationalStore, { memberId, admitted, 
   const key = opts.cursor === undefined ? null : decodeUncapturedCursor(opts.cursor);
   if (opts.cursor !== undefined && key === null) return { rows: [], cursor: null };
   const limit = UNCAPTURED_PAGE_LIMIT + 1;
-  const statement = bindNamed(key === null ? ownFirst : ownAfter, { ...admittedProjectsBinds(admitted), member: memberId, now, limit,
+  const statement = bindAdmitted(key === null ? ownFirst : ownAfter, admitted, { member: memberId, now, limit,
     ...(key === null ? {} : { at: key.lastSeenAt, machine: key.machineId, root: key.rootKey }) });
   const found = (await rows(db, statement)).map(toRoot);
   const more = found.length > UNCAPTURED_PAGE_LIMIT;

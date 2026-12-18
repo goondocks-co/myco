@@ -12,8 +12,8 @@ import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { INPUT_UNCHANGED } from '../schedule-entry.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedPageSql, admittedStatement, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, admittedStatement, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
 import { producedSql, ROUTINE_WORK_TASKS, runResultSql, WORK_TASKS } from './run-output.js';
 import { costProvenanceValue } from '../run-accounting.js';
@@ -86,11 +86,11 @@ const running = admittedStatement('runs.workRunning', `SELECT r.project_id,r.tas
 
 /** The admitted Projects' full-window counts by Project, task and status from the rollups, read in one snapshot; `liveNow` adds running and queued work. */
 export async function workSummary(db: RelationalStore, admitted: AdmittedProjects, window: UtcWindow, liveNow: boolean) {
-  const values = { ...admittedProjectsBinds(admitted), firstday: window.firstDay, lastday: window.lastDay, span: window.spanDays,
+  const values = { firstday: window.firstDay, lastday: window.lastDay, span: window.spanDays,
     since: window.since, until: window.until, tasks: TASKS_JSON };
   const [ready, dailyRows, sessionRows, headRows, queuedRows, runningRows] = await readSet(db,
     readiness.bind(),
-    ...[daily, sessions, heads, queued, running].map(statement => bindNamed(statement, values)));
+    ...[daily, sessions, heads, queued, running].map(statement => bindAdmitted(statement, admitted, values)));
   return { ready: { history: ready[0]?.history === 1, admission: ready[0]?.admission === 1 }, daily: dailyRows, sessions: sessionRows, heads: headRows, queued: liveNow ? queuedRows : [], running: liveNow ? runningRows : [] };
 }
 
@@ -104,19 +104,22 @@ const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens A
 const routineTasks = ROUTINE_WORK_TASKS.map(task => `'${task}'`).join(',');
 /**
  * Each admitted Project's next listed contributions along its own timeline index, each with its run, merged newest
- * first by the instant, the Project and the run: one statement for one Project and for every Project.
+ * first by the instant, the Project and the run. The work_run_insert, work_run_update and work_run_delete triggers
+ * keep a contribution only while its run exists. Hydration reads that run.
  */
 const timeline = (keyed: boolean) => {
-  const conditions = ['c.project_id=v.project_id', 'c.listed=1', 'c.at>={since}', 'c.at<{until}',
+  const conditions = ['c.project_id=v.project_id', 'c.listed=1', 'c.at>={since}',
     `({routine}=1 OR c.status='${runStatus.key.failed}' OR c.task NOT IN (${routineTasks}))`];
-  if (keyed) conditions.push(seekBefore('c.at', '{at}', '{afterProject}'),
+  const initial = ['c.at<{until}'];
+  if (keyed) initial.push(seekBefore('c.at', '{at}', '{afterProject}'),
     '(c.at<{at} OR (c.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND c.run_id<{afterId}))))');
-  return namedStatement(`runs.workTimeline${Number(keyed)}`, admittedPageSql({
+  return slottedRead(`runs.workTimeline${Number(keyed)}`, admittedPageSql({
     archived: false,
     keys: [['c.at', 'k_at'], ['c.run_id', 'k_id']],
-    seek: `FROM work_run_contribution c INDEXED BY idx_work_timeline_project CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
+    source: `work_run_contribution c INDEXED BY idx_work_timeline_project
       WHERE ${conditions.join(' AND ')}`,
-    within: 'c.at DESC,c.run_id DESC',
+    initial,
+    range: 'descending',
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: String(SCOPE_PAGE),
     select: `SELECT ${timelineRow} FROM top CROSS JOIN work_run_contribution c ON c.project_id=top.k_project AND c.run_id=top.k_id
@@ -129,9 +132,9 @@ export const WORK_TIMELINE_PAGE = SCOPE_PAGE - 1;
 
 /** One keyset page of the runs that published output or failed, newest first. Bounded by the page however wide the range. */
 export async function workTimeline(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; hasMore: boolean }> {
-  const values: Record<string, BindValue> = { ...admittedProjectsBinds(admitted), since, until, routine: includeRoutine ? 1 : 0,
+  const values: Record<string, BindValue> = { since, until, routine: includeRoutine ? 1 : 0,
     at: cursor?.at ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.id ?? null };
-  const [rows] = await readSet(db, bindNamed(timelines[Number(cursor !== undefined)]!, values));
+  const [rows] = await readSet(db, bindAdmitted(timelines[Number(cursor !== undefined)]!, admitted, values));
   return { rows: rows.slice(0, WORK_TIMELINE_PAGE), hasMore: rows.length > WORK_TIMELINE_PAGE };
 }
 
@@ -141,7 +144,7 @@ const maps = admittedStatement('runs.workMaps', `SELECT m.project_id,m.repositor
       AND json_extract(source.run_context,'$.repository.commit')<>m.repository_commit) AS carried_forward
   FROM v CROSS JOIN canopy_maps m ON m.project_id=v.project_id ORDER BY m.project_id`);
 export async function currentMaps(db: RelationalStore, admitted: AdmittedProjects): Promise<Row[]> {
-  const [rows] = await readSet(db, bindNamed(maps, admittedProjectsBinds(admitted)));
+  const [rows] = await readSet(db, bindAdmitted(maps, admitted));
   return rows;
 }
 
@@ -155,7 +158,7 @@ const upkeep = admittedStatement('runs.workUpkeep', `SELECT u.project_id,u.last_
       (SELECT COUNT(*) FROM agent_runs r WHERE r.project_id=v.project_id AND r.task={task} AND r.status='${runStatus.key.failed}' AND r.started_at>={since} AND r.started_at<{until}) AS failed_in_window
     FROM v) u ORDER BY u.project_id`);
 export async function upkeepRows(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number): Promise<Row[]> {
-  const [rows] = await readSet(db, bindNamed(upkeep, { ...admittedProjectsBinds(admitted), task: EMBEDDING_TASK, since, until }));
+  const [rows] = await readSet(db, bindAdmitted(upkeep, admitted, { task: EMBEDDING_TASK, since, until }));
   return rows;
 }
 

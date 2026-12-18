@@ -1,6 +1,5 @@
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { read } from '../index.js';
 
 export const LIVE_CAPTURE_FIELDS = ['last_live_received_at', 'last_trust_start_at'] as const;
@@ -30,4 +29,4 @@ const latestAdmitted = admittedStatement<{ at: number | null }>('meta.captureMar
 
 /** The newest live capture a reader may know of. One who reads every Project reads the heads, which cover them all. */
 export const latestLiveCapture = (admitted: AdmittedProjects) =>
-  admitted.kind === 'unrestricted' ? latest.bind() : bindNamed(latestAdmitted, admittedProjectsBinds(admitted));
+  admitted.kind === 'unrestricted' ? latest.bind() : bindAdmitted(latestAdmitted, admitted);

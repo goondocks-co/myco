@@ -3,8 +3,8 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { read, readSet, type BindValue, type Bound } from '../index.js';
-import { admittedPageSql, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 
 /**
  * Plan lists: a plan's metadata, its stored preview and progress, and never its body, which only the plan's own read
@@ -51,13 +51,15 @@ const since = (slot: string) => `p.updated_at>=COALESCE(${slot},${Number.MIN_SAF
  */
 const admittedPages = (status: boolean, after: boolean) => {
   const conditions = ['p.project_id=v.project_id', since('{since}'), ...(status ? ['p.status={status}'] : []), SHOWN];
-  if (after) conditions.push(seekBefore('p.updated_at', '{at}', '{afterProject}'),
+  const initial: string[] = [];
+  if (after) initial.push(seekBefore('p.updated_at', '{at}', '{afterProject}'),
     '(p.updated_at<{at} OR (p.updated_at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND p.plan_key<{afterKey}))))');
-  return namedStatement<PlanListRow>(`planPages.admitted${status ? 'Status' : ''}${after ? 'After' : ''}`, admittedPageSql({
+  return slottedRead<PlanListRow>(`planPages.admitted${status ? 'Status' : ''}${after ? 'After' : ''}`, admittedPageSql({
     archived: false,
     keys: [['p.updated_at', 'k_at'], ['p.plan_key', 'k_id']],
-    seek: `FROM plans p INDEXED BY ${status ? 'idx_plans_project_status_updated' : 'idx_plans_project_updated'} WHERE ${conditions.join(' AND ')}`,
-    within: 'p.updated_at DESC,p.plan_key DESC',
+    source: `plans p INDEXED BY ${status ? 'idx_plans_project_status_updated' : 'idx_plans_project_updated'} WHERE ${conditions.join(' AND ')}`,
+    initial,
+    range: 'descending',
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: '{limit}',
     select: `SELECT ${PLAN_LIST_COLUMNS} FROM top CROSS JOIN plans p ON p.project_id=top.k_project AND p.plan_key=top.k_id
@@ -109,12 +111,12 @@ export async function readPlanPage(db: RelationalStore, request: PlanPageRequest
   }
   const scope = request.scope;
   const values: Record<string, BindValue> = {
-    ...admittedProjectsBinds(scope), since: 'since' in request ? request.since ?? null : null, status, limit: limit + 1,
+    since: 'since' in request ? request.since ?? null : null, status, limit: limit + 1,
     // A one-Project cursor names no Project: it is a position inside the Project read.
     at: after?.updatedAt ?? null, afterProject: after === null ? null : after.projectId ?? ('projectId' in scope ? scope.projectId : null),
     afterKey: after?.planKey ?? null,
   };
-  const [rows] = await readSet(db, bindNamed(ADMITTED[Number(status !== null)]![Number(after !== null)]!, values));
+  const [rows] = await readSet(db, bindAdmitted(ADMITTED[Number(status !== null)]![Number(after !== null)]!, scope, values));
   return rows;
 }
 

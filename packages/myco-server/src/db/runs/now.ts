@@ -6,8 +6,8 @@ import { NOW_WATCHED_TASKS, unresolvedFailureRows } from './outcomes.js';
 import { RUN_TOOL_EVENT } from './evidence.js';
 import { readSet } from '../index.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedPageSql, admittedStatement, bindNamed, namedStatement } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 import { latestListedSessionReceipt } from '../sessions/last-receipt.js';
 
 export const NOW_PROJECTS_MAX = 25;
@@ -28,9 +28,8 @@ const projects = admittedStatement<{ project_id: string; priority: number; activ
   ORDER BY priority DESC,activity DESC,project_id LIMIT ${NOW_PROJECTS_MAX + 1}`);
 const projectTotal = admittedStatement<{ n: number }>('runs.todayProjectTotal', 'SELECT COUNT(*) AS n FROM v');
 export async function todayProjects(db: RelationalStore, admitted: AdmittedProjects, cursor: ProjectCursor | null = null) {
-  const within = admittedProjectsBinds(admitted);
-  const [rows, total] = await readSet(db, bindNamed(projects, { ...within,
-    priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }), bindNamed(projectTotal, within));
+  const [rows, total] = await readSet(db, bindAdmitted(projects, admitted, {
+    priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }), bindAdmitted(projectTotal, admitted));
   const page = rows.slice(0, NOW_PROJECTS_MAX);
   const last = page.at(-1);
   const hasMore = rows.length > NOW_PROJECTS_MAX;
@@ -44,8 +43,8 @@ export async function todayProjects(db: RelationalStore, admitted: AdmittedProje
 const RUNNING_SQL = admittedPageSql({
   archived: false,
   keys: [['r.queued_at', 'k_at'], ['r.id', 'k_id']],
-  seek: `FROM agent_runs r INDEXED BY idx_agent_runs_project_live WHERE r.project_id=v.project_id AND r.status='${runStatus.key.running}' AND r.${IN_FLIGHT_RUN_STATUSES}`,
-  within: 'r.queued_at,r.id',
+  source: `agent_runs r INDEXED BY idx_agent_runs_project_live WHERE r.project_id=v.project_id AND r.status='${runStatus.key.running}' AND r.${IN_FLIGHT_RUN_STATUSES}`,
+  range: 'ascendingNullsFirst',
   order: 'k_at,k_id,k_project',
   take: String(NOW_RUNNING_MAX),
   // The run, its runner, and its latest attempt's profile, step and tool call, for the page's runs alone.
@@ -62,12 +61,11 @@ const RUNNING_SQL = admittedPageSql({
   LEFT JOIN agent_run_events e ON e.project_id=r.project_id AND e.run_id=r.id AND e.id=(
     SELECT id FROM agent_run_events WHERE project_id=r.project_id AND run_id=r.id AND event_type='${RUN_TOOL_EVENT}' ORDER BY recorded_at DESC LIMIT 1)`,
 });
-const runningPage = namedStatement('runs.todayRunning', RUNNING_SQL);
+const runningPage = slottedRead('runs.todayRunning', RUNNING_SQL);
 const runningCount = admittedStatement<{ n: number }>('runs.todayRunningCount', `SELECT COUNT(*) AS n
   FROM v CROSS JOIN agent_runs r INDEXED BY idx_agent_runs_project_live ON r.project_id=v.project_id AND r.status='${runStatus.key.running}' AND r.${IN_FLIGHT_RUN_STATUSES}`);
 export async function todayRunning(db: RelationalStore, admitted: AdmittedProjects) {
-  const within = admittedProjectsBinds(admitted);
-  const [rows, total] = await readSet(db, bindNamed(runningPage, within), bindNamed(runningCount, within));
+  const [rows, total] = await readSet(db, bindAdmitted(runningPage, admitted), bindAdmitted(runningCount, admitted));
   return { rows, total: total[0]!.n, hasMore: total[0]!.n > rows.length };
 }
 /** The queue heads of the admitted Projects, by task, then Project, then origin. */
@@ -75,6 +73,6 @@ const queued = admittedStatement('runs.todayQueued', `SELECT r.project_id,NULLIF
   r.oldest_queued_at AS since,r.oldest_run_id AS oldest_id
   FROM v CROSS JOIN task_runtime r ON r.project_id=v.project_id WHERE r.queued_count>0 ORDER BY r.task,r.project_id,r.origin`);
 export async function todayQueued(db: RelationalStore, admitted: AdmittedProjects | ProjectKey): Promise<Row[]> {
-  const [rows] = await readSet(db, bindNamed(queued, admittedProjectsBinds(admitted)));
+  const [rows] = await readSet(db, bindAdmitted(queued, admitted));
   return rows;
 }

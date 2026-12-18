@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { first, read, readSet } from '../index.js';
 import { credentialLive } from '../liveness.js';
 import { notTombstonedSql } from '../session-read-model.js';
@@ -111,4 +110,4 @@ const firstActivity = activity('runners.machineActivity', '');
 const nextActivity = activity('runners.machineActivityAfter', 'AND e.created_at<={at} AND (e.created_at,e.project_id,e.event_id)<({at},{project},{event})');
 
 export const machineEvents = async (db: RelationalStore, machine: string, claimant: string | null, admitted: AdmittedProjects, limit: number, after: { at: number; project: string; event: string } | null): Promise<MachineEventRow[]> =>
-  (await readSet(db, bindNamed(after === null ? firstActivity : nextActivity, { ...admittedProjectsBinds(admitted), machine, claimant, limit, ...after })))[0];
+  (await readSet(db, bindAdmitted(after === null ? firstActivity : nextActivity, admitted, { machine, claimant, limit, ...after })))[0];

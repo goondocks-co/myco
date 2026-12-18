@@ -2,8 +2,8 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { titleTurnRevisionSql } from './title-coverage.js';
 import { sessionMaterialReadySql } from './material.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedPageSql, bindNamed, namedStatement, seekBefore, type NamedStatement } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
+import { slottedRead, type SlottedRead } from '../slotted-read.js';
 import { read, readSet, type BindValue } from '../index.js';
 import { activityAt, occurredAt, presentedEndedAt, presentedCompletionAt, presentedLive, presentedOpen, presentedStartedAt } from '../session-dates.js';
 import { notTombstonedSql } from '../session-read-model.js';
@@ -57,7 +57,7 @@ const openingTurnColumn = (alias: string): string => `CASE WHEN ${alias}.title I
 export const PRESENTED_STARTED_AT = presentedStartedAt('s.');
 export const PRESENTED_ENDED_AT = presentedEndedAt('s.');
 
-/** The instant a session is ordered by, spelled as `idx_sessions_listed` and `idx_sessions_listed_project` spell it. */
+/** Order by the corrected start, recorded start or first receipt, in that order of preference. */
 export const SESSION_OCCURRED_AT = occurredAt('s.');
 
 /** All joins land on primary keys, preserving the session row count. */
@@ -68,13 +68,10 @@ export const sessionColumns = (quiet: string): string => `s.session_id, s.machin
      (SELECT open_turn_key FROM session_documents title_doc WHERE title_doc.project_id=s.project_id AND title_doc.session_id=s.session_id AND title_doc.state='live') AS last_turn_key, s.ended_by, ${firstPromptSql('s')} AS first_prompt,
      ${openingTurnColumn('s')} AS opening_turn, c.member_id, c.runtime_kind, m.label AS member_label, e.label AS ended_by_label, s.working_since`;
 
-/** The session read's joins, with the sessions table read through `indexedBy` where one is named. */
-export function sessionFrom(indexedBy: string): string {
-  return `FROM sessions s${indexedBy === '' ? '' : ` INDEXED BY ${indexedBy}`}
-     LEFT JOIN member_credentials c ON c.id = s.created_by_token_id
+/** The starting credential and both member labels join by primary key. */
+export const sessionMemberJoins = `LEFT JOIN member_credentials c ON c.id = s.created_by_token_id
      LEFT JOIN members m ON m.id = c.member_id
      LEFT JOIN members e ON e.id = s.ended_by`;
-}
 
 /** The index each Project's start window reads: its listed sessions in occurrence order. */
 const SESSIONS_LISTED_INDEX = 'idx_sessions_listed';
@@ -153,7 +150,7 @@ function variantSql(shape: Shape): string {
     '({branch} IS NULL OR s.branch = {branch})',
     '({agent} IS NULL OR s.agent = {agent})',
     // The label of the member whose credential started the session.
-    '({member} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND m.label = {member}))',
+    '({memberLabel} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND m.label = {memberLabel}))',
     // Open and ended as the page shows them, each session under one. Given the quiet instant, open is live and ended is
     // not. Without it, open is no end recorded, and a session working again after its recorded end is open while it
     // works: the working read lists it as open, and a read of ended sessions judged at an instant leaves it out.
@@ -169,8 +166,9 @@ function variantSql(shape: Shape): string {
   if (window === 'activity') conditions.push(`${activityAt('s.')} >= {since}`, `(${ENDED} >= {since} OR ${presentedOpen('s.')})`);
   // A window of starts bounds the instant the page is ordered by, so the filter admits what the order shows.
   if (window === 'start' && since) conditions.push(`${O} >= {since}`);
-  if (until) conditions.push(`${O} < {until}`);
-  if (after) conditions.push(seekBefore(O, '{at}', '{afterProject}'),
+  const initial: string[] = [];
+  if (until) initial.push(`${O} < {until}`);
+  if (after) initial.push(seekBefore(O, '{at}', '{afterProject}'),
     `(${O} < {at} OR (${O} = {at} AND (v.project_id < {afterProject} OR (v.project_id = {afterProject} AND s.session_id < {afterId}))))`);
   // A session named by its key is read by its key; otherwise the window's own Project-leading index.
   const index = session ? '' : window === 'activity' ? SESSIONS_ACTIVE_INDEX : window === 'working' ? SESSIONS_WORKING_INDEX : SESSIONS_LISTED_INDEX;
@@ -178,15 +176,14 @@ function variantSql(shape: Shape): string {
   return admittedPageSql({
     archived: false,
     keys: [[O, 'k_at'], ['s.session_id', 'k_id']],
-    seek: `FROM sessions s${index === '' ? '' : ` INDEXED BY ${index}`} WHERE ${conditions.join(' AND ')}`,
-    within: `${O} DESC, s.session_id DESC`,
+    source: `sessions s${index === '' ? '' : ` INDEXED BY ${index}`} WHERE ${conditions.join(' AND ')}`,
+    initial,
+    range: window === 'start' ? 'descending' : 'window',
     order: 'k_at DESC, k_project DESC, k_id DESC',
     take: '{limit}',
     select: `SELECT s.project_id, ${sessionColumns('{quiet}')}, ${presentedLive('{quiet}', 's.')} AS live${activeFrom}
       FROM top CROSS JOIN sessions s ON s.project_id = top.k_project AND s.session_id = top.k_id
-      LEFT JOIN member_credentials c ON c.id = s.created_by_token_id
-      LEFT JOIN members m ON m.id = c.member_id
-      LEFT JOIN members e ON e.id = s.ended_by`,
+      ${sessionMemberJoins}`,
   });
 }
 
@@ -197,13 +194,13 @@ const keyOf = (shape: Shape) => `${shape.window}${cap('Since', shape.since)}${ca
  * have theirs; a page may seek one session by its key; the rest of the filters bind in every variant. One Project and
  * every Project read the same statement.
  */
-const VARIANTS = new Map<string, NamedStatement>();
+const VARIANTS = new Map<string, SlottedRead>();
 for (const window of ['start', 'activity', 'working'] as const)
   for (const since of flags) for (const until of flags) for (const session of flags) for (const after of flags) {
     if (since && window !== 'start') continue;
     const shape: Shape = { window, since, until, session, after };
     const key = keyOf(shape);
-    VARIANTS.set(key, namedStatement(`sessionBrowse.${key}`, variantSql(shape)));
+    VARIANTS.set(key, slottedRead(`sessionBrowse.${key}`, variantSql(shape)));
   }
 
 /**
@@ -216,11 +213,9 @@ for (const window of ['start', 'activity', 'working'] as const)
 export async function readSessionPage(db: RelationalStore, request: SessionPageRequest):
   Promise<{ received: Record<string, unknown>[]; working: Record<string, unknown>[] }> {
   const { scope, filters, active, after, limit } = request;
-  const { every, named } = admittedProjectsBinds(scope);
   const values: Values = {
-    every, named,
     fidelity: (filters.fidelity ?? 'full') === 'full' ? 1 : 0,
-    branch: filters.branch ?? null, agent: filters.agent ?? null, member: filters.memberLabel ?? null,
+    branch: filters.branch ?? null, agent: filters.agent ?? null, memberLabel: filters.memberLabel ?? null,
     state: filters.state ?? null, quiet: filters.quietBefore ?? null, endedAfter: filters.state === 'ended' && filters.now !== undefined ? filters.now - WORKING_CAP_MS : null,
     session: filters.sessionId ?? null, since: filters.since ?? null, until: filters.until ?? null,
     workingAfter: filters.now === undefined ? null : filters.now - WORKING_CAP_MS,
@@ -233,7 +228,7 @@ export async function readSessionPage(db: RelationalStore, request: SessionPageR
       until: filters.until !== undefined, session: filters.sessionId !== undefined, after: after !== null });
     const variant = VARIANTS.get(key);
     if (variant === undefined) throw new Error(`no session page variant ${key}`);
-    const [rows] = await readSet(db, bindNamed(variant, values));
+    const [rows] = await readSet(db, bindAdmitted(variant, scope, values));
     return rows;
   };
   const received = await page(active ? 'activity' : 'start');

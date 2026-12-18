@@ -1,7 +1,7 @@
 import { DELEGATION_LABEL_STEP } from './schema-steps-delegation-label.js';
 import { OWNERSHIP_READS_STEPS } from './schema-steps-ownership-reads.js';
 import { ADMITTED_AGGREGATES_STEPS } from './schema-steps-admitted-aggregates.js';
-import { ADMITTED_PAGES_STEPS } from './schema-steps-admitted-pages.js';
+import { ADMITTED_PAGES_STEPS, FINISHED_RUN_INDEX_STEPS } from './schema-steps-admitted-pages.js';
 import { BLOB_ENCODING_STEP } from './schema-steps-blob-encoding.js';
 import { TOKEN_KINDS_STEP } from './schema-steps-token-kinds.js';
 import { STORE_SIZE_DAYS_STEP } from './schema-steps-store-size-days.js';
@@ -2507,6 +2507,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   ...ADMITTED_PAGES_STEPS.map(step => stamp(step)),
   ...ADMITTED_AGGREGATES_STEPS.map(step => stamp(step)),
   ...OWNERSHIP_READS_STEPS.map(step => stamp(step)),
+  ...FINISHED_RUN_INDEX_STEPS.map(step => stamp(step)),
 ];
 
 /** Every statement of every step, in application order. */

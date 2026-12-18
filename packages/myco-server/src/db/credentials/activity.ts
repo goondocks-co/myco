@@ -1,8 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ProjectCursor } from '../../read/project-cursor.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 
@@ -17,7 +16,7 @@ const after = page('after', 'AND created_at<={at} AND (created_at<{at} OR (creat
 
 /** Up to `limit` events one credential wrote in the admitted Projects, newest first and after `cursor` when given. */
 export async function credentialEvents(db: RelationalStore, token: string, admitted: AdmittedProjects, cursor: ProjectCursor | null, limit: number): Promise<CredentialEventRow[]> {
-  const [rows] = await readSet(db, bindNamed(cursor === null ? newest : after, { ...admittedProjectsBinds(admitted), token, limit,
+  const [rows] = await readSet(db, bindAdmitted(cursor === null ? newest : after, admitted, { token, limit,
     ...(cursor === null ? {} : { at: cursor.createdAt, event: cursor.id, project: cursor.projectId }) }));
   return rows;
 }

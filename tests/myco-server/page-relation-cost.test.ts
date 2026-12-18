@@ -82,6 +82,7 @@ function pages(admitted: AdmittedProjects, label: string) {
     ['work timeline', db => workTimeline(db, admitted, week.since, week.until, undefined, true).then(r => r.rows), false],
     ['finished runs', db => finished(db, {}), false],
     ['finished runs of a rare cause on one runner', db => finished(db, { errorCode: 'rare', runnerId: 'rn_0' }), false],
+    ['finished runs on a busy runner with an absent task', db => finished(db, { runnerId: 'rn_0', task: 'canopy-map' }), true],
     ['finished runs of no cause held', db => finished(db, { errorCode: 'none' }), true],
   ];
   // A branch or an agent narrows inside each Project's range, and a runner's runs keep archived Projects: named only.

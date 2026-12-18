@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, MachineScope } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet, type BindValue } from '../index.js';
 import { receiptMinuteSql } from '../schema-v708.js';
 
@@ -50,7 +49,7 @@ export type CaptureMachines = { machineIds: readonly string[] } | MachineScope;
 
 /** The newest capture of each machine and agent in the admitted Projects, archived ones included, most recent first. */
 export async function captureRecencyRows(db: RelationalStore, admitted: AdmittedProjects, machines: CaptureMachines): Promise<CaptureRecencyRow[]> {
-  const bind = (statement: typeof every, values: Record<string, BindValue>) => bindNamed(statement, { ...admittedProjectsBinds(admitted), ...values });
+  const bind = (statement: typeof every, values: Record<string, BindValue>) => bindAdmitted(statement, admitted, values);
   const [rows] = await readSet(db, 'machineIds' in machines ? bind(listed, { machines: JSON.stringify(machines.machineIds) })
     : machines.all ? bind(every, {}) : bind(own, { member: machines.memberId }));
   // Ordered here: the database would read every row a second time to sort them.

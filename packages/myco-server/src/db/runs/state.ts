@@ -1,8 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { GRANT_AGENT_SOURCE } from '../../constants.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { commit, read, readSet, write } from '../index.js';
 import { ensureAgentStatement } from './claim.js';
 
@@ -99,6 +98,6 @@ const agentsList = admittedStatement<{ id: string; name: string; provider: strin
     UNION ALL SELECT a.id, a.name, a.provider, a.model, a.enabled FROM v CROSS JOIN external_grants g ON g.project_id = v.project_id
       CROSS JOIN agents a ON a.id = g.id AND a.source = '${GRANT_AGENT_SOURCE}') ORDER BY id`, { archived: true });
 export async function listAgents(db: RelationalStore, admitted: AdmittedProjects): Promise<AgentIdentity[]> {
-  const [rows] = await readSet(db, bindNamed(agentsList, admittedProjectsBinds(admitted)));
+  const [rows] = await readSet(db, bindAdmitted(agentsList, admitted));
   return rows.map((r) => ({ ...r, enabled: r.enabled === 1 }));
 }

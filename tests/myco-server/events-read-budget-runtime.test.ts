@@ -3,12 +3,11 @@ import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness
 import { ownerCookie, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { AUTOMATIC_HEADER } from '@goondocks/myco-shared/live-marks';
-import { publishDocuments } from './helpers/capture.js';
+import { planEventWrite, publishDocuments, uploadBlob } from './helpers/capture.js';
 import { memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { preparePromptAcknowledgement } from './helpers/extraction.js';
 import { expect, it } from 'bun:test';
-import { planEventWrite, uploadBlob } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { rawMemberResourceSql } from '@myco-server-worker/db/raw/resources.js';
@@ -217,10 +216,14 @@ it('D1 dashboard polls keep the same cost with twenty thousand and one hundred t
   // Without planner statistics the task-budget read leads with current task heads, including with a growing budget-held queue.
   // This guard cannot distinguish the two join forms for that read.
   const now = 1_800_000_000_000;
-  const old = now - 90 * 86_400_000;
+  const day = 86_400_000;
+  const old = now - 90 * day;
   const maxPollRows = 2_000;
   let cookie = '';
+  const since = now - now % day;
+  const today = `since=${since}&until=${since + day}`;
   const paths = [
+    '/api/sessions?limit=50', `/api/sessions?window=activity&limit=200&${today}`, `/api/spores?limit=200&${today}`, `/api/work?timeline=today&${today}`,
     '/auth/me',
     '/api/attention', '/api/work/now', '/api/status', '/api/settings', '/api/embedding/switch', '/api/kpis?window=30',
     '/api/backups/restores/poll-restore', '/api/projects/poll/release-provenance', '/api/projects/poll/runs/poll-live',
@@ -252,6 +255,17 @@ it('D1 dashboard polls keep the same cost with twenty thousand and one hundred t
       await db.prepare(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at) VALUES('poll','poll-audit','poll-attempt','worker',?1)`).bind(now - 10).run();
       await db.prepare(`INSERT INTO restore_jobs(id,artifact_sha256,upload_key,upload_size,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
         VALUES('poll-restore','digest','uploads/poll',1,'poll-member',0,'{}',1,'{}',?1,?1)`).bind(now).run();
+      await eachUnit(db, 1, 20, "INSERT INTO projects(project_id,name,created_at) SELECT 'p'||i,'P'||i,1 FROM n");
+      const project = "CASE WHEN i%20=0 THEN 'poll' ELSE 'p'||(i%20) END";
+      const at = 'CASE WHEN i<320 THEN ?4-max(1,i) ELSE ?5 END';
+      // Two Projects tie at the head, then one holds the rest of the first page.
+      await eachUnit(db, 0, 1_320, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,holds_content,ended_at)
+        SELECT CASE WHEN i BETWEEN 1 AND 60 THEN 'p1' ELSE ${project} END,'busy'||i,'poll-machine',?3,
+        ${at},${at},'codex',1,${at} FROM n`, credential.tokenId, now, old);
+      await eachUnit(db, 0, 320, `INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,author,created_at)
+        SELECT ${project},'s'||i,'poll-agent','decision','active','x','run'||i,?3-i FROM n`, now);
+      await eachUnit(db, 0, 320, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,queued_at,completed_at)
+        SELECT ${project},'run'||i,'poll-agent','extract-curate','completed',?3-i,?3-i,?3-i FROM n`, now);
       cookie = await ownerCookie(db, now, '42');
       const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter(), ...OWNER_ENV });
       const signedIn = await server.handleRequest(new Request('https://s/auth/me', { headers: { cookie, [AUTOMATIC_HEADER]: '1' } }), env);
@@ -269,7 +283,11 @@ it('D1 dashboard polls keep the same cost with twenty thousand and one hundred t
       const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter(), ...OWNER_ENV });
       const response = await server.handleRequest(new Request(`https://s${path}`, { headers: { cookie, accept: 'application/json', [AUTOMATIC_HEADER]: '1' } }), env);
       expect(response.status, path).toBe(200);
-      const answer = await response.json() as { unavailable?: unknown[]; items?: Array<{ kind: string }> };
+      const answer = await response.json() as {
+        unavailable?: unknown[]; items?: Array<{ kind: string }>; rows?: { sessionId: string }[]; spores?: unknown[]; timeline?: unknown[];
+      };
+      if (path === '/api/sessions?limit=50') expect(answer.rows?.map(r => r.sessionId)).toEqual(Array.from({ length: 50 }, (_, i) => `busy${i}`));
+      if (path.endsWith(today)) expect(answer.rows ?? answer.spores ?? answer.timeline).toHaveLength(200);
       if (path === '/api/status') expect(answer.unavailable).toEqual([]);
       if (path === '/api/attention') {
         expect(answer.items?.some(item => item.kind === 'harness_needs_repair')).toBe(false);

@@ -2,8 +2,7 @@ import { TERMINAL_SQL } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
 import { heldTerminal, RUNNER_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
@@ -115,6 +114,6 @@ const removedAfter = admittedStatement<RunnerFleetRow>('runners.removedFleetAfte
  * Active runners and their latest reports in one snapshot. Every runner, its contact and whether it is busy belong to the
  * server; the run it holds and its last runs are told only for the admitted Projects, archived ones included.
  */
-export const fleetRows = (db: RelationalStore, admitted: AdmittedProjects, now: number) => readSet(db, bindNamed(activeRead, { ...admittedProjectsBinds(admitted), now }));
+export const fleetRows = (db: RelationalStore, admitted: AdmittedProjects, now: number) => readSet(db, bindAdmitted(activeRead, admitted, { now }));
 export const removedRunnerRows = async (db: RelationalStore, admitted: AdmittedProjects, now: number, limit: number, after: { removedAt: number; id: string } | null) =>
-  (await readSet(db, bindNamed(after === null ? removedRead : removedAfter, { ...admittedProjectsBinds(admitted), now, limit, at: after?.removedAt ?? null, after: after?.id ?? null })))[0];
+  (await readSet(db, bindAdmitted(after === null ? removedRead : removedAfter, admitted, { now, limit, at: after?.removedAt ?? null, after: after?.id ?? null })))[0];
