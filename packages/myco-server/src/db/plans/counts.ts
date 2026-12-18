@@ -1,7 +1,9 @@
 import { retiringPlansSql } from './retirement.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectFilter } from '../../read/scope.js';
-import { read, readSet, write } from '../index.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import { readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import type { CountAnswer } from '../spores/counts.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
@@ -56,29 +58,22 @@ export function planCountSchemaStatements(): string[] {
   ];
 }
 
-const readySql = (projects: string) => `SELECT done AND NOT ${retiringPlansSql(projects)} AS done FROM projection_catchup
-  WHERE projection='${PLAN_COUNT_PROJECTION}' AND phase='${PLAN_COUNT_PHASE}'`;
-const READY = {
-  project: read<[project: string], { done: number }>({ name: 'planCounts.readyProject', sql: readySql('project_id=?1') }),
-  named: read<[projects: string], { done: number }>({ name: 'planCounts.readyNamed', sql: readySql('project_id IN (SELECT value FROM json_each(?1))') }),
-  all: read<[], { done: number }>({ name: 'planCounts.readyAll', sql: `SELECT done FROM projection_catchup WHERE projection='${PLAN_COUNT_PROJECTION}' AND phase='${PLAN_COUNT_PHASE}'` }),
-};
-const BY_STATUS = {
-  project: read<[string], { status: string; n: number }>({ name: 'planCounts.byStatusProject',
-    sql: 'SELECT status,n FROM plan_counts WHERE project_id=?1 AND n<>0' }),
-  all: read<[], { status: string; n: number }>({ name: 'planCounts.byStatusAll',
-    sql: `SELECT c.status,SUM(c.n) AS n FROM plan_counts c WHERE c.project_id IN (SELECT project_id FROM projects WHERE archived_at IS NULL)
-      AND NOT ${retiringPlansSql('j.project_id=c.project_id')} GROUP BY c.status HAVING SUM(c.n)<>0` }),
-  named: read<[string], { status: string; n: number }>({ name: 'planCounts.byStatusNamed',
-    sql: 'SELECT status,SUM(n) AS n FROM plan_counts WHERE project_id IN (SELECT value FROM json_each(?1)) GROUP BY status HAVING SUM(n)<>0' }),
-};
+/** Whether the caller named its Projects: a named set waits while any of them retires plans; an implicit one leaves those Projects out. */
+const NAMED = 'json_array_length({named})>0';
+const retiring = retiringPlansSql('j.project_id=v.project_id');
+const ready = admittedStatement<{ done: number }>('planCounts.ready', `SELECT done AND NOT (${NAMED} AND EXISTS(SELECT 1 FROM v WHERE ${retiring})) AS done
+  FROM projection_catchup WHERE projection='${PLAN_COUNT_PROJECTION}' AND phase='${PLAN_COUNT_PHASE}'`);
+const byStatus = admittedStatement<{ status: string; n: number }>('planCounts.byStatus', `SELECT c.status,SUM(c.n) AS n
+  FROM v CROSS JOIN plan_counts c ON c.project_id=v.project_id WHERE ${NAMED} OR NOT ${retiring}
+  GROUP BY c.status HAVING SUM(c.n)<>0 ORDER BY c.status`);
 
-/** How many plans of each status the Projects hold, from the counters. Project and named totals withhold readiness during retirement; all-Project totals omit retiring Projects. */
-export async function planStatusTotals(db: RelationalStore, scope: { projectId: string } | ProjectFilter): Promise<CountAnswer<Record<string, number>>> {
-  const ready = 'projectId' in scope ? READY.project.bind(scope.projectId) : scope.all ? READY.all.bind() : READY.named.bind(JSON.stringify(scope.projectIds));
-  const counts = 'projectId' in scope ? BY_STATUS.project.bind(scope.projectId)
-    : scope.all ? BY_STATUS.all.bind() : BY_STATUS.named.bind(JSON.stringify(scope.projectIds));
-  const [held, rows] = await readSet(db, ready, counts);
+/**
+ * How many plans of each status the admitted Projects hold, from the counters. The total over named Projects is
+ * `building` while any of them retires plans; over every Project the caller may see, a retiring Project is left out.
+ */
+export async function planStatusTotals(db: RelationalStore, admitted: AdmittedProjects | ProjectKey): Promise<CountAnswer<Record<string, number>>> {
+  const binds = admittedProjectsBinds(admitted);
+  const [held, rows] = await readSet(db, bindNamed(ready, binds), bindNamed(byStatus, binds));
   if (held[0]?.done !== 1) return { state: 'building' };
   return { state: 'ready', value: Object.fromEntries(rows.map(r => [r.status, Number(r.n)])) };
 }

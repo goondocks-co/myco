@@ -58,3 +58,10 @@ export function namedStatement<Row = Record<string, unknown>>(name: string, temp
 /** The statement bound with each of its slots' values by name. */
 export const bindNamed = <Row>({ statement, slots }: NamedStatement<Row>, values: Readonly<Record<string, BindValue>>) =>
   statement.bind(...slots.map(slot => values[slot] ?? null));
+
+/**
+ * A count, total or summary over the admitted Projects: `select` reads FROM `v`, and each Project seeks its own rows, so
+ * history in a Project outside V adds no work. A statement of more than one row states its order: V's own is not one.
+ */
+export const admittedStatement = <Row = Record<string, unknown>>(name: string, select: string, { archived = false } = {}): NamedStatement<Row> =>
+  namedStatement<Row>(name, `WITH v(project_id) AS (${admittedProjectsSql(archived)}) ${select}`);

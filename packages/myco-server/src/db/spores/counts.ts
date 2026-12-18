@@ -1,6 +1,8 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectFilter } from '../../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { read, readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
@@ -100,49 +102,38 @@ export interface SporeCountFilters {
   toDay?: number;
 }
 
-type Reach = 'project' | 'all' | 'named';
 type Source = 'counts' | 'session' | 'daily';
-const REACHES = ['project', 'all', 'named'] as const;
-const SOURCES = ['counts', 'session', 'daily'] as const;
 const TABLE: Record<Source, string> = { counts: 'spore_counts', session: 'spore_session_counts', daily: 'spore_daily' };
 
-/** `?1` the Project or the named set as JSON, `?2` status, `?3` type, `?4` session, `?5`/`?6` the day range. */
-function where(reach: Reach, source: Source): string {
-  const projects = reach === 'project' ? 'project_id=?1'
-    : reach === 'all' ? 'project_id IN (SELECT project_id FROM projects WHERE archived_at IS NULL) AND ?1 IS NULL'
-    : 'project_id IN (SELECT value FROM json_each(?1))';
-  return [projects, '(?2 IS NULL OR status=?2)', '(?3 IS NULL OR observation_type=?3)',
-    source === 'session' ? 'session_id=?4' : '?4 IS NULL',
-    source === 'counts' ? '?5 IS NULL AND ?6 IS NULL' : 'day>=?5 AND day<?6'].join(' AND ');
+/** Each admitted Project's own counter rows under the filters, through the counter's key: `{first}` and `{before}` are the day range. */
+function admittedCounts(source: Source): string {
+  const conditions = ['({status} IS NULL OR c.status={status})', '({type} IS NULL OR c.observation_type={type})'];
+  if (source === 'session') conditions.push('c.session_id={session}');
+  if (source !== 'counts') conditions.push('c.day>={first}', 'c.day<{before}');
+  return `FROM v CROSS JOIN ${TABLE[source]} c ON c.project_id=v.project_id WHERE ${conditions.join(' AND ')}`;
 }
-
-type CountParams = [string | null, string | null, string | null, string | null, number | null, number | null];
-const define = <Row>(kind: string, sql: (reach: Reach, source: Source) => string) =>
-  Object.fromEntries(REACHES.flatMap(reach => SOURCES.map(source => [`${reach}:${source}`,
-    read<CountParams, Row>({ name: `sporeCounts.${kind}${reach[0]!.toUpperCase()}${reach.slice(1)}${source[0]!.toUpperCase()}${source.slice(1)}`, sql: sql(reach, source) })])));
-const TOTALS = define<{ n: number }>('total', (reach, source) => `SELECT COALESCE(SUM(n),0) AS n FROM ${TABLE[source]} WHERE ${where(reach, source)}`);
-const BY_TYPE = define<{ k: string; n: number }>('byType', (reach, source) =>
-  `SELECT observation_type AS k,SUM(n) AS n FROM ${TABLE[source]} WHERE ${where(reach, source)} GROUP BY observation_type HAVING SUM(n)<>0`);
-const BY_PROJECT = define<{ k: string; n: number }>('byProject', (reach, source) =>
-  `SELECT project_id AS k,SUM(n) AS n FROM ${TABLE[source]} WHERE ${where(reach, source)} GROUP BY project_id HAVING SUM(n)<>0`);
+const bySource = <Row>(kind: string, select: (from: string) => string) => {
+  const define = (source: Source) => admittedStatement<Row>(`sporeCounts.${kind}${source[0]!.toUpperCase()}${source.slice(1)}`, select(admittedCounts(source)));
+  return { counts: define('counts'), session: define('session'), daily: define('daily') };
+};
+/** The count of each value of `key`, in the key's order; a value whose counts come to zero is absent. */
+const tallied = (key: string) => (from: string) => `SELECT ${key} AS k,SUM(c.n) AS n ${from} GROUP BY ${key} HAVING SUM(c.n)<>0 ORDER BY k`;
+const TOTALS = bySource<{ n: number }>('total', from => `SELECT COALESCE(SUM(c.n),0) AS n ${from}`);
+const BY_TYPE = bySource<{ k: string; n: number }>('byType', tallied('c.observation_type'));
+const BY_PROJECT = bySource<{ k: string; n: number }>('byProject', tallied('c.project_id'));
 const READY = read<[string, string], { done: number }>({ name: 'sporeCounts.ready', sql: 'SELECT done FROM projection_catchup WHERE projection=?1 AND phase=?2' });
 
 const sourceOf = (f: SporeCountFilters): Source =>
   f.sessionId !== undefined ? 'session' : f.fromDay !== undefined || f.toDay !== undefined ? 'daily' : 'counts';
-const reachOf = (scope: { projectId: string } | ProjectFilter): { reach: Reach; first: string | null } =>
-  'projectId' in scope ? { reach: 'project', first: scope.projectId }
-    : scope.all ? { reach: 'all', first: null } : { reach: 'named', first: JSON.stringify(scope.projectIds) };
-const params = (first: string | null, f: SporeCountFilters, source: Source, withType = true): CountParams => [
-  first, f.status ?? null, withType ? f.observationType ?? null : null, f.sessionId ?? null,
-  source === 'counts' ? null : f.fromDay ?? Number.MIN_SAFE_INTEGER, source === 'counts' ? null : f.toDay ?? Number.MAX_SAFE_INTEGER];
+const filterBinds = (f: SporeCountFilters) => ({ status: f.status ?? null, type: f.observationType ?? null, session: f.sessionId ?? null,
+  first: f.fromDay ?? Number.MIN_SAFE_INTEGER, before: f.toDay ?? Number.MAX_SAFE_INTEGER });
 
 export type CountAnswer<T> = { state: 'ready'; value: T } | { state: 'building' };
 
-/** How many spores the filters admit, read from the counters; `building` until existing spores have been counted. */
-export async function sporeTotal(db: RelationalStore, scope: { projectId: string } | ProjectFilter, f: SporeCountFilters): Promise<CountAnswer<number>> {
-  const source = sourceOf(f);
-  const { reach, first } = reachOf(scope);
-  const [ready, total] = await readSet(db, READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE), TOTALS[`${reach}:${source}`]!.bind(...params(first, f, source)));
+/** How many spores of the admitted Projects the filters admit, read from the counters; `building` until existing spores have been counted. */
+export async function sporeTotal(db: RelationalStore, admitted: AdmittedProjects | ProjectKey, f: SporeCountFilters): Promise<CountAnswer<number>> {
+  const [ready, total] = await readSet(db, READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE),
+    bindNamed(TOTALS[sourceOf(f)], { ...admittedProjectsBinds(admitted), ...filterBinds(f) }));
   return ready[0]?.done === 1 ? { state: 'ready', value: Number(total[0]?.n ?? 0) } : { state: 'building' };
 }
 
@@ -150,17 +141,19 @@ export interface SporeFacetCounts { type: Record<string, number>; project: Recor
 
 /**
  * The total and both facets beside a read across Projects, in one read set. Each facet drops its own filter: types count
- * over the named Projects whatever type is chosen, and Projects over every visible Project whatever Projects are named.
+ * over the admitted Projects whatever type is chosen, and Projects over every Project the caller may read (`readable`)
+ * whatever Projects are named.
  */
-export async function sporeTotalAndFacets(db: RelationalStore, set: ProjectFilter, f: SporeCountFilters):
+export async function sporeTotalAndFacets(db: RelationalStore, admitted: AdmittedProjects, readable: AdmittedProjects, f: SporeCountFilters):
   Promise<CountAnswer<{ total: number; facets: SporeFacetCounts }>> {
   const source = sourceOf(f);
-  const { reach, first } = reachOf(set);
+  const filters = filterBinds(f);
+  const within = { ...admittedProjectsBinds(admitted), ...filters };
   const [ready, total, types, projects] = await readSet(db,
     READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE),
-    TOTALS[`${reach}:${source}`]!.bind(...params(first, f, source)),
-    BY_TYPE[`${reach}:${source}`]!.bind(...params(first, f, source, false)),
-    BY_PROJECT[`all:${source}`]!.bind(...params(null, f, source)));
+    bindNamed(TOTALS[source], within),
+    bindNamed(BY_TYPE[source], { ...within, type: null }),
+    bindNamed(BY_PROJECT[source], { ...admittedProjectsBinds(readable), ...filters }));
   if (ready[0]?.done !== 1) return { state: 'building' };
   const tally = (rows: readonly { k: string; n: number }[]) => Object.fromEntries(rows.map(r => [r.k, Number(r.n)]));
   return { state: 'ready', value: { total: Number(total[0]?.n ?? 0), facets: { type: tally(types), project: tally(projects) } } };
