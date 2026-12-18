@@ -266,20 +266,20 @@ describe('machine settings effective contract', () => {
       const { ['b'.repeat(64)]: _hidden, ...seen } = roots;
       const store = (value: string) => r.sqlite.run(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('machine_1','capture.connect_roots',?,1,'test')`, [value]);
       const sent = (block: unknown) => (block as { leaves: Record<string, unknown> }).leaves['capture.connect_roots'];
-      const row = async (projectIds: string[]) => (await readClaimedMachineSettings(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds } }))!.find(leaf => leaf.leaf === 'capture.connect_roots')!;
+      const row = async (projectIds: string[]) => (await readClaimedMachineSettings(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds } }))!.filter(leaf => leaf.leaf === 'capture.connect_roots').map(leaf => [leaf.state, leaf.application, leaf.stored, leaf.appliedValue])[0]!;
       store(JSON.stringify(roots));
       expect(sent(await r.sync())).toEqual(roots);
       await r.sync();
-      expect(await row(['proj_1', 'proj_2'])).toMatchObject({ application: 'applied', stored: roots, appliedValue: roots });
+      expect(await row(['proj_1', 'proj_2'])).toEqual(['active', 'applied', roots, roots]);
       // A value confirmed while the reader saw both Projects names the second to them no longer, and is not called applied.
-      expect(await row(['proj_1'])).toMatchObject({ application: 'pending', stored: seen, appliedValue: seen });
+      expect(await row(['proj_1'])).toEqual(['inactive', 'pending', seen, seen]);
       r.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e'");
       expect(sent(await r.sync())).toEqual(seen);
       const event = sessionStartEvent({ agent: 'codex', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: Date.now() });
       const delivered = await (await r.request(memberPost(r.token, event.envelope, '/events', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }))).json() as { persisted: boolean; machine: unknown };
       expect([delivered.persisted, sent(delivered.machine)]).toEqual([true, seen]);
       store('{bad');
-      expect(await row(['proj_1'])).toMatchObject({ state: 'invalid' });
+      expect((await row(['proj_1']))[0]).toBe('invalid');
     });
 
     it(`${target}: marks a changed default pending even when no stored row or counter changed`, async () => {

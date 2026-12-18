@@ -17,7 +17,7 @@ import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { captureRecencyRows, type CaptureRecencyRow } from '@myco-server-worker/db/capture/recency.js';
 import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
-import { CAPTURE_WINDOW_MS } from '@myco-server-worker/read/capture.js';
+import { CAPTURE_WINDOW_MS, captureRecency } from '@myco-server-worker/read/capture.js';
 
 /** The member-role account the tests act as, as the capture rows name it. */
 const LAPTOP_MEMBER = { id: 'mem_machine_2', label: 'machine_2' };
@@ -64,6 +64,10 @@ describe('capture recency', () => {
       ['laptop', null, LAPTOP_MEMBER], ['laptop', null, LAPTOP_MEMBER], ['desktop', null, LAPTOP_MEMBER],
     ]);
     expect(JSON.stringify(seen)).not.toContain('studio');
+    // A capture the reader may not see brings no older one of the same agent back into the window.
+    session('proj_2', 's7', 'desktop', 'pi', now);
+    expect((await captureRecency(fixture.db, now, LAPTOP_MEMBER.id, { kind: 'named', projectIds: ['proj_1'] }, { all: false, memberId: LAPTOP_MEMBER.id })).map(row => [row.agent, row.lastEventAt]))
+      .toEqual([['claude-code', now - 2 * CAPTURE_RECEIPT_GRAIN_MS], ['codex', now - 3_600_000]]);
   });
 
   it('keeps session upserts writable after each Health schema step', () => {

@@ -45,7 +45,7 @@ function project(f: Fixture, id: string, n: number) {
     run(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,last_live_received_at)
       VALUES(1,?1,?1||?2,'m','t',?3,?3,'codex',?3,?3)`, id, i, at + i * MINUTE);
     run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-      SELECT ?1,?1||?2||value,?1||?2,value,'prompt','cli','{}','h',?3,?3 FROM json_each(json_array('t','t_'||?1))`, id, i, at + i * MINUTE);
+      SELECT ?1,?1||?2||value,?1||?2,value,'prompt','cli','{}','h',?3,?3 FROM json_each(json_array('t','t_a','t_b','t_hidden'))`, id, i, at + i * MINUTE);
     run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,session_id,created_at) VALUES(?1,?1||?2,'a1','type-'||?1,'active','x',?1||'0',?3)", id, i, at);
     run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,title,content,created_at,updated_at,token_id,received_at)
       VALUES(?1,?1||?2,?1||'0','e'||?1||?2,'m','h','active','t','x',?3,?3,'t',1)`, id, i, at);
