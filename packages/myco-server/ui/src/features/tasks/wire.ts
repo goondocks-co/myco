@@ -58,6 +58,6 @@ export interface TaskStartPreview {
   live: boolean | null;
   /** The capability the task needs and whether the project has it on; null for a task no capability gates. */
   capability: { name: string; on: boolean } | null;
-  /** The caller's own day of runs of the task; null for an admin, who starts runs uncapped. */
-  allowance: { perDay: number; used: number; resetsAt: number | null } | null;
+  /** How many runs of the task the caller may start in 24 hours and whether they have; null for an admin, who starts runs uncapped. */
+  allowance: { perDay: number; spent: boolean } | null;
 }

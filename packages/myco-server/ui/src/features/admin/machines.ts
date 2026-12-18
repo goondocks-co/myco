@@ -30,7 +30,7 @@ export interface Machine {
   canStop: boolean;
   stopReason: string | null;
   credentialCount: number;
-  bytesWritten: number;
+  bytesWritten?: number;
   /** The agents it captured lately, newest first, by the agent each event named. */
   capturedAgents: string[];
   /** When it last captured anything, or null when it has not lately. */

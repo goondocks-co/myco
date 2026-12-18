@@ -131,7 +131,7 @@ describe('a project\'s settings', () => {
       () => Response.json({ error: 'invalid_curation_continuation', message: 'Invalid curation continuation.' }, { status: 400 }),
       () => Response.json({ outcome: 'no_qualifying_group', continuation: further, message: 'none' }),
       () => Response.json({ outcome: 'vectors_pending', continuation: null, message: 'pending' }),
-      () => Response.json({ error: 'daily_limit', task: 'curate-spores', perDay: 5, resetsAt: null, message: 'spent' }, { status: 429 }),
+      () => Response.json({ error: 'daily_limit', task: 'curate-spores', perDay: 5, message: 'spent' }, { status: 429 }),
       () => Response.json({ error: 'curation_preview_held', message: 'Previews are paused while a restore runs.' }, { status: 409 }),
     ];
     const { sent } = server(base({

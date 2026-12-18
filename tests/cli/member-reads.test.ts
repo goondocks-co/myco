@@ -245,6 +245,11 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect(stats.stdout).toContain(`Database:    unavailable: D1 reported no size for this query ${at}`);
     expect(stats.stdout).toContain(`Size limit:  unavailable: ${SIZE_LIMIT_UNAVAILABLE} ${at}`);
     expect(stats.stdout).toContain(`Daily quota: unavailable: ${DAILY_QUOTA_UNAVAILABLE} ${at}`);
+
+    rig.env.sqlite.run("UPDATE members SET role='member'");
+    const member = await read('stats', [], rig.fetch);
+    expect({ ok: member.ok, stderr: member.stderr }).toEqual({ ok: true, stderr: '' });
+    expect(member.stdout).not.toMatch(/Stored|Blobs:|Database:|Size limit:|Daily quota:/);
   });
 
   it('stats against a Deployment that does not serve the health route prints the rest, says to update it, and renews nothing', async () => {

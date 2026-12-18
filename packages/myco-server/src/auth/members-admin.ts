@@ -5,9 +5,10 @@ import { isSystemMember } from './member-kind.js';
  *
  * Membership has two roles. An admin administers membership — minting and
  * revoking invitations, revoking members, revoking any member's credential — and
- * a member does everything else, including reading this list: hiding the people
- * who can revoke you from you would make the list a privilege rather than a
- * record. Every revocation names who performed it whatever their role.
+ * reads the whole list: roles, sign-ins, machines and the people removed. A
+ * member reads the names of the people on the server now (`peoplePage`) and
+ * nothing about what anyone may do. Every revocation names who performed it
+ * whatever their role.
  *
  * Revoking a member is one transaction — the member row first, carrying
  * the one rule that holds the Deployment open, then every live credential,
@@ -32,7 +33,7 @@ import { MemberWriteRefused, memberWriteOutcome } from './member-write-refusal.j
 export interface MemberRow {
   id: string;
   label: string | null;
-  /** What this member may administer. Every member reads this list; only an admin acts on it. */
+  /** What this member may administer. */
   role: MemberRole;
   effectiveRole: 'owner' | MemberRole;
   roleRevision: string;
@@ -49,13 +50,13 @@ export interface MemberRow {
   liveMachines: number | null;
   /** The instant `liveCredentials` and `liveMachines` describe and whether it is counted yet. */
   runtimeFreshness: RuntimeFreshness;
-  /** How many projects this member is in, or null where the reader is not an admin. */
-  projects: number | null;
+  /** How many projects this member is in. */
+  projects: number;
   /** Whether this member is the Deployment's own, the account the runs it starts sign in as, rather than a person. */
   system: boolean;
 }
 
-function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean, role?: MemberRole): MemberRow {
+function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean): MemberRow {
   return {
     id: r.id,
     label: r.label,
@@ -70,23 +71,23 @@ function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean, role?:
     liveCredentials: countsReady ? r.live_lineages : null,
     liveMachines: countsReady ? r.live_machines : null,
     runtimeFreshness: { state: countsReady ? 'ready' : 'building', asOf: now },
-    projects: role === 'admin' ? r.projects : null,
+    projects: r.projects,
     system: isSystemMember(r.id),
   };
 }
 
-/** One page of the Deployment's members as a reader of that role sees them, oldest first, with no total. */
-export async function listMembers(db: RelationalStore, nowMs: number, opts: { limit?: number; cursor?: string; role?: MemberRole } = {}): Promise<Page<MemberRow>> {
+/** One page of the Deployment's members as an administrator sees them, oldest first, with no total. */
+export async function listMembers(db: RelationalStore, nowMs: number, opts: { limit?: number; cursor?: string } = {}): Promise<Page<MemberRow>> {
   const { rows, cursor, countsReady } = await memberPage(db, nowMs, opts);
-  return { rows: rows.map((row) => memberRowOf(row, nowMs, countsReady, opts.role)), cursor };
+  return { rows: rows.map((row) => memberRowOf(row, nowMs, countsReady)), cursor };
 }
 
 /** Every member, one bounded page at a time: the command-line view of a Deployment's people, which is not paged. */
-export async function everyMember(db: RelationalStore, nowMs: number, role: MemberRole): Promise<MemberRow[]> {
+export async function everyMember(db: RelationalStore, nowMs: number): Promise<MemberRow[]> {
   const members: MemberRow[] = [];
   let cursor: string | undefined;
   do {
-    const next = await listMembers(db, nowMs, { limit: MAX_PAGE, cursor, role });
+    const next = await listMembers(db, nowMs, { limit: MAX_PAGE, cursor });
     members.push(...next.rows);
     cursor = next.cursor ?? undefined;
   } while (cursor !== undefined);

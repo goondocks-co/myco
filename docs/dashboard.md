@@ -43,7 +43,7 @@ A session's page has the conversation turn by turn, with the tool calls inside e
 **Myco's work** opens on what Myco is doing now:
 
 - **Running now:** each task running, the machine and model running it, how long it has run, and what it did last.
-- **Waiting:** work that is queued or due, and why it waits. For example, no runner can sign in, the daily curation limit is spent, or the code map is not due yet.
+- **Waiting:** work that is queued or due, and why it waits. For example, no runner can sign in, the daily curation limit is spent, or the code map is not due yet. What was spent against the server's daily budget is shown to administrators.
 - **Needs you:** work that keeps failing, in Myco's own words, with a link to the run. An item goes away by itself once a later run succeeds.
 
 Below that, Myco's work shows what Myco's own work came to: what it learned, the sessions it titled, the code map updates and what it learned from the code. Open any run to see what it read, what it produced, and who started it.
@@ -56,7 +56,7 @@ Open pages keep themselves up to date while they are in view, and update sooner 
 - **Update the code map now**
 - **Learn from the project's code**
 
-Every member can run a task in a project. A member who is not an administrator can start each task four times in a rolling day, across every project, and the dashboard says when they can start it again. An administrator has no daily limit. Work you start waits for a registered runner, like the rest of Myco's work. See [How Myco learns](how-myco-learns.md).
+Every member can run a task in a project. A member who is not an administrator can start each task four times in a rolling day, across every project. Once that limit is reached the dashboard says so and starts nothing. An administrator has no daily limit. Work you start waits for a registered runner, like the rest of Myco's work. See [How Myco learns](how-myco-learns.md).
 
 ### Project settings
 
@@ -85,7 +85,7 @@ A machine is named for its host name when it signs in. You see your own work as 
 
 ## For administrators
 
-The server pages sit at the foot of the menu. Every member can open **Settings › People and machines**; managing people and opening the other server pages require an administrator. The addresses `/people` and `/me/machines` lead there.
+The server pages sit at the foot of the menu. Every member can open **Settings › People and machines**, which lists who is on this server by name beside their own machines; roles, invitations, sign-ins, managing people and the other server pages are for administrators. The addresses `/people` and `/me/machines` lead there.
 
 ### Projects
 
@@ -107,7 +107,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 ### Runners
 
-**Runners** shows the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page.
+**Runners** shows the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. An administrator also sees what waits in the queue across the server; a member sees each runner, and its last runs in the projects they can see. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page.
 
 ### Settings
 
@@ -132,7 +132,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 **Download diagnostics** at the foot of Health writes one file describing the server, with no keys and no captured content, to attach to an issue.
 
-Backups (make, download, pin and restore them, and automatic backups) are in **Settings › Advanced › Backups**. Each hosted backup pauses database requests during its database export; the dashboard and tools cannot read or save data, and member capture waits for later delivery. Larger databases take longer. Housekeeping, search upkeep and the store checks, each with a way to run it now, are in **Settings › Advanced › Upkeep**. Figures such as how often agents call Myco per prompt, each with the sample behind it, are on **Is Myco helping?**, linked from Knowledge.
+Backups (make, download, pin and restore them, and automatic backups) are in **Settings › Advanced › Backups**. Each hosted backup pauses database requests during its database export; the dashboard and tools cannot read or save data, and member capture waits for later delivery. Larger databases take longer. Housekeeping, search upkeep and the store checks, each with a way to run it now, are in **Settings › Advanced › Upkeep**. Figures such as how often agents call Myco per prompt, each with the sample behind it, are on **Is Myco helping?**, linked from Knowledge for administrators.
 
 On a hosted Deployment, deleting a session removes it from Myco now, while its stored data is kept for at least 30 days before removal. The confirmation says so before deletion. Native session deletion keeps its existing storage lifetime. On either, backups and recovery copies made before keep the text until they age out.
 

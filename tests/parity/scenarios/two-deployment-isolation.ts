@@ -252,13 +252,13 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
   const status = async (actor: typeof actors[number], method: string, path: string, body?: Record<string, unknown>) =>
     (await request(target, method, path, actor.headers, JSON.stringify(body ?? {}))).status;
   for (const actor of actors) {
-    expect(await status(actor, 'GET', '/api/settings')).toBe(200);
+    const admin = actor.role !== 'member';
+    expect(await status(actor, 'GET', '/api/settings')).toBe(admin ? 200 : 403);
     const memberList = await request(target, 'GET', '/api/members', actor.headers);
     expect(memberList.status).toBe(200);
-    const memberRows = (await memberList.json() as { members: Array<{ id: string; effectiveRole: string }> }).members;
-    expect(memberRows.find(member => member.id === MEMBER_ID)?.effectiveRole).toBe('owner');
-    expect(memberRows.find(member => member.id === adminMember.memberId)?.effectiveRole).toBe('admin');
-    expect(memberRows.find(member => member.id === plainMember.memberId)?.effectiveRole).toBe('member');
+    const memberRows = (await memberList.json() as { members: Array<{ id: string; effectiveRole?: string }> }).members;
+    expect([MEMBER_ID, adminMember.memberId, plainMember.memberId].map(id => memberRows.find(member => member.id === id)!.effectiveRole))
+      .toEqual(admin ? ['owner', 'admin', 'member'] : [undefined, undefined, undefined]);
     expect(await status(actor, 'GET', '/api/credentials')).toBe(200);
     expect(await status(actor, 'GET', '/api/projects')).toBe(200);
     expect(await status(actor, 'GET', `/api/projects/${target.projectId}/runs`)).toBe(200);
@@ -279,7 +279,6 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
     expect(await status(actor, 'POST', '/api/device/deny', { user_code: denied.user_code })).toBe(200);
     const deniedPoll = await request(target, 'POST', '/auth/device/poll', {}, JSON.stringify({ device_code: denied.device_code }));
     expect(await deniedPoll.json() as { error: string }).toEqual({ error: 'access_denied' });
-    const admin = actor.role !== 'member';
     expect(await status(actor, 'GET', '/api/secrets')).toBe(admin ? 200 : 403);
     expect(await status(actor, 'GET', '/api/backups')).toBe(admin ? 200 : 403);
     expect(await status(actor, 'PUT', '/api/secrets/anthropic', { value: `synthetic-matrix-${actor.role}-${target.deploymentId}` }))

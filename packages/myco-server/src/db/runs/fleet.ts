@@ -156,16 +156,22 @@ export async function applyFleetSignInAvailability(fleet: readonly WorkerFleetRo
   }
 }
 
-/** One fleet read supplies every active runner, with the runs of the admitted Projects, and the server's queue readiness. */
-export async function readFleetProjection(env: ServerEnv, admitted: AdmittedProjects, now: number, includeStoredCredentials = false) {
-  const selection = fleetSelectionContext(env, includeStoredCredentials, now);
-  const fleet = await fleetAvailability(env, admitted, now, selection.includeSignIn);
-  const storedCredentials = includeStoredCredentials ? Object.fromEntries(await Promise.all(Object.keys(HARNESS_CREDENTIALS)
-    .map(async agent => [agent, await selection.available(agent) === true] as const))) : undefined;
-  if (includeStoredCredentials) await applyFleetSignInAvailability(fleet, now, selection.keyState);
+const runnersOf = (fleet: readonly WorkerFleetRow[]) => fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]);
+
+/** Every active runner as a member reads it, with the runs of the admitted Projects. The queue and the stored sign-ins are the server's, so neither is read. */
+export async function readRunners(env: ServerEnv, admitted: AdmittedProjects, now: number) {
+  return { observedAt: now, runners: runnersOf(await readWorkerFleet(env.db, admitted, now, false, true)) };
+}
+
+/** The same for an administrator: one fleet read supplies every active runner with its last runs, its sign-ins and the server's queue readiness. */
+export async function readFleetProjection(env: ServerEnv, admitted: AdmittedProjects, now: number) {
+  const selection = fleetSelectionContext(env, true, now);
+  const fleet = await readWorkerFleet(env.db, admitted, now, selection.includeSignIn, true);
+  const storedCredentials = Object.fromEntries(await Promise.all(Object.keys(HARNESS_CREDENTIALS)
+    .map(async agent => [agent, await selection.available(agent) === true] as const)));
+  await applyFleetSignInAvailability(fleet, now, selection.keyState);
   const queue = await queueProjection(env, fleet, now, selection);
-  return { observedAt: now, fleet, queue, ...(includeStoredCredentials ? { storedCredentials } : {}),
-    runners: fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]) };
+  return { observedAt: now, fleet, queue, storedCredentials, runners: runnersOf(fleet) };
 }
 
 /** Runner availability owner seam shared by the fleet and task waiting readers. */

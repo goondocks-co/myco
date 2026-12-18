@@ -31,7 +31,8 @@ interface sessions_ProjectRow {
   lastActivityAt: number | null;
   /** The archive time and who archived it; null while the project accepts capture. */
   archivedAt: number | null;
-  archivedBy: string | null;
+  /** Who archived it, only where the reader asks for it. */
+  archivedBy?: string | null;
 }
 
 /** A session and the facts that identify the run that produced it. `agent`, `branch`, `originPath` and `startedBy` are what separate a sandboxed headless run from a laptop run; a view without them cannot show which is which. */
@@ -221,7 +222,7 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
 }
 
 /** The admitted Projects, each with its live session count and most recent live receipt, most recently active first; a project with no live session still lists with a count of zero. */
-async function sessions_listProjects(db: sessions_import_RelationalStore, admitted: AdmittedProjects, { includeArchived = false }: { includeArchived?: boolean } = {}): Promise<sessions_ProjectRow[]> {
+async function sessions_listProjects(db: sessions_import_RelationalStore, admitted: AdmittedProjects, { includeArchived = false, archivedBy = false }: { includeArchived?: boolean; archivedBy?: boolean } = {}): Promise<sessions_ProjectRow[]> {
   return (await projectListRows(db, admitted, includeArchived)).map((row) => ({
     projectId: row.project_id,
     name: row.name,
@@ -229,7 +230,7 @@ async function sessions_listProjects(db: sessions_import_RelationalStore, admitt
     sessionCount: row.session_count,
     lastActivityAt: row.last_activity_at ?? null,
     archivedAt: row.archived_at ?? null,
-    archivedBy: row.archived_by ?? null,
+    ...(archivedBy ? { archivedBy: row.archived_by ?? null } : {}),
   }));
 }
 

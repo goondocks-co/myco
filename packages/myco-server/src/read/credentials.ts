@@ -15,7 +15,8 @@ export interface CredentialRow {
   expiresAt: number;
   revokedAt: number | null;
   revokedBy: string | null;
-  bytesWritten: number;
+  /** The bytes it stored, across every Project: an administrator's list alone. */
+  bytesWritten?: number;
   predecessorId: string | null;
   lineageRoot: string;
   lineageStartedAt: number;
@@ -54,7 +55,7 @@ export async function listCredentials(
     expiresAt: r.expires_at,
     revokedAt: r.revoked_at,
     revokedBy: r.revoked_by,
-    bytesWritten: r.bytes_written,
+    ...(opts.memberId === undefined ? { bytesWritten: r.bytes_written } : {}),
     predecessorId: r.predecessor_id,
     lineageRoot: r.lineage_root,
     lineageStartedAt: r.lineage_started_at,

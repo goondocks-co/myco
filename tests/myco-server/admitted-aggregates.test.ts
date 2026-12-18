@@ -42,6 +42,14 @@ it('refuses caller visibility overrides and absent filter values', () => {
 
 type Fixture = ReturnType<typeof sqliteEnv>;
 
+/** One run of `project` that the runner of `by` claimed at `at` and took to `status`. */
+function finishedRun({ sqlite }: Fixture, project: string, id: string, status: string, by: string, at: number) {
+  sqlite.run("INSERT OR IGNORE INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) VALUES(?1,?2,'a1','extract-curate','queued','automatic',?3)", [project, id, at]);
+  sqlite.run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id) VALUES(?1,?2,'at'||?2,'c',?3,'runner','rn_'||?4)", [project, id, at - 1, by]);
+  sqlite.run(`UPDATE agent_runs SET status=?3,error_code=CASE WHEN ?3='failed' THEN 'cause-'||?1 END,started_at=?5,completed_at=?5+100,leased_runner_id='rn_'||?4,
+    leased_runner_credential_id='rc_'||?4,dispatched_by='at'||id WHERE project_id=?1 AND id=?2`, [project, id, status, by, at]);
+}
+
 /** A Project with one of everything the aggregates count, `n` of each kind; its runner holds its running run. Project `a` queues the later task. */
 function project(f: Fixture, id: string, n: number) {
   const run = (sql: string, ...args: (string | number | null)[]) => f.sqlite.run(sql, args);
@@ -62,11 +70,7 @@ function project(f: Fixture, id: string, n: number) {
     for (const status of ['completed', 'failed', 'queued']) {
       run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,harness,queued_at,cost_usd)
         VALUES(?1,?1||?2||?3,'a1',CASE WHEN ?1='a' AND ?2='queued' THEN 'title-summary' ELSE 'extract-curate' END,'queued','automatic','codex',?4,0.1)`, id, status, i, at - i);
-      if (status === 'queued') continue;
-      run(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
-        VALUES(?1,?1||?2||?3,'at'||?1||?2||?3,'c',?4,'runner','rn_'||?1)`, id, status, i, at - 1);
-      run(`UPDATE agent_runs SET status=?2,error_code=CASE WHEN ?2='failed' THEN 'cause-'||?1 END,started_at=?4,completed_at=?4+100,leased_runner_id='rn_'||?1,
-        leased_runner_credential_id='rc_'||?1,dispatched_by='at'||id WHERE project_id=?1 AND id=?1||?2||?3`, id, status, i, at);
+      if (status !== 'queued') finishedRun(f, id, `${id}${status}${i}`, status, id, at);
     }
   }
   run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,queued_at,started_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
@@ -116,7 +120,7 @@ const aggregates = (f: Fixture, admitted: AdmittedProjects): Record<string, () =
     'one machine': () => machineSummary(db, NOW, own, admitted, 'm'),
     'credential activity': () => pages(ask => credentialActivity(db, 't', admitted, ask)),
     'machine activity': () => pages(ask => machineActivity(db, 'm', own, admitted, ask)),
-    'newest live capture': () => todayMarks(db, admitted).then(marks => marks[1]!.split('|')[0]),
+    marks: () => todayMarks(db, admitted),
   };
 };
 
@@ -136,6 +140,32 @@ it('answers every aggregate the same beside one more Project outside the reader\
   expect((await todayQueued(beside.db, SEEN)).map(row => row.project_id), 'the queue, by task and then Project').toEqual(['b', 'a']);
 });
 
+it('moves a reader\'s mark for a change in an admitted Project, and none of theirs for the same change in another', async () => {
+  const { db, sqlite } = fixture(['a', 1], ['hidden', 1]);
+  // Each change with the mark it moves: an administrator's follows every Project's, but not the sessions learning passed over.
+  const changes: [mark: string, sql: string, administrator?: string][] = [
+    ['runs', "UPDATE agent_runs SET held_by='worker' WHERE project_id=?1 AND id=?1||'queued0'"],
+    ['runs', "UPDATE agent_runs SET status='completed',completed_at=1 WHERE project_id=?1 AND id=?1||'live'"],
+    ['runs', "DELETE FROM agent_runs WHERE project_id=?1 AND id=?1||'live'"],
+    ['knowledge', "UPDATE plans SET title='changed' WHERE project_id=?1"],
+    ['knowledge', 'DELETE FROM plans WHERE project_id=?1'],
+    ['knowledge', "UPDATE spores SET content='y',revision=revision+1 WHERE project_id=?1"],
+    ['knowledge', 'INSERT INTO spore_curation_changes(project_id,revision,dirty,pending_at) VALUES(?1,1,1,0) ON CONFLICT(project_id) DO UPDATE SET pending_at=0'],
+    // A curation waiting since 0 is settled.
+    ['knowledge', 'UPDATE spore_curation_changes SET pending_at=NULL WHERE project_id=?1'],
+    ['sessions', 'UPDATE session_documents SET published_revision=COALESCE(published_revision,0)+1 WHERE project_id=?1'],
+    ['sessions', 'INSERT INTO learning_project_counts(project_id,aged_out_sessions) VALUES(?1,1) ON CONFLICT(project_id) DO UPDATE SET aged_out_sessions=aged_out_sessions+1', ''],
+  ];
+  const both = () => Promise.all([todayMarks(db, SEEN), todayMarks(db, { kind: 'unrestricted' })]);
+  for (const [mark, sql, administrator = mark] of changes) for (const id of ['hidden', 'a']) {
+    const before = await both();
+    sqlite.run(sql, [id]);
+    const after = await both();
+    const moved = after.map((marks, i) => Object.entries(marks).filter(([name, text]) => text !== before[i]![name as 'runs']).map(([name]) => name).join());
+    expect({ sql, id, moved }).toEqual({ sql, id, moved: [id === 'a' ? mark : '', administrator] });
+  }
+});
+
 it('finds queued work only in an admitted Project', async () => {
   const { db, serverEnv, sqlite } = fixture(['a', 0], ['hidden', 1]);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
@@ -145,15 +175,18 @@ it('finds queued work only in an admitted Project', async () => {
 });
 
 it('says a runner is busy with a run outside the reader\'s admission and names nothing of it', async () => {
-  const { db, serverEnv, sqlite } = fixture(['a', 1], ['hidden', 1]);
-  const fleet = await readWorkerFleet(db, SEEN, NOW);
+  const f = fixture(['a', 1], ['hidden', 1]);
+  const { db, serverEnv, sqlite } = f;
+  // The hidden Project's runner also ran two of `a`'s runs, a day before its newest.
+  for (const [i, status] of ['completed', 'failed'].entries()) finishedRun(f, 'a', `old-${status}`, status, 'hidden', NOW - DAY + i);
+  const fleet = await readWorkerFleet(db, SEEN, NOW, false, true);
   const rows = Object.fromEntries(fleet.map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
   expect(rows.rn_hidden).toMatchObject({ busy: true, runnerDetails: { busy: true, display: 'Busy' } });
-  expect((await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, SEEN, NOW, false)).marks.fleet).toBe('rn_a:Busy:alive|rn_hidden:Busy:');
+  expect((await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, SEEN, NOW, true)).marks.fleet).toBe('rn_a:Busy:alive|rn_hidden:Busy:');
   // Each runner's last attempted, completed and failed run, for the runners in use and then once both are removed.
   const heads = (runners: RunnerFleetRecord[]) => runners.map(r => [r.id, ...[r.lastAttempted, r.lastCompleted, r.lastFailed].map(head => head?.runId ?? null)]);
-  const told = [['rn_a', 'alive', 'acompleted0', 'afailed0'], ['rn_hidden', null, null, null]];
+  const told = [['rn_a', 'alive', 'acompleted0', 'afailed0'], ['rn_hidden', 'old-failed', 'old-completed', 'old-failed']];
   expect(heads(fleet.map(row => row.runnerDetails!))).toEqual(told);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
   expect(heads((await readRemovedRunners(db, SEEN, NOW, 5, null)).runners)).toEqual(told);

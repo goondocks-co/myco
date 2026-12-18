@@ -16,7 +16,7 @@ import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS } fro
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
-import { asOwner, asOwnerPatch, asOwnerPost, MEMBER_SUB, OWNER_ENV, seedMemberRoleAccount } from './helpers/owner.js';
+import { asOwner, asOwnerPatch, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { OUTCOME_TASKS, RETAINED_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from '@myco-server-worker/core/task-catalogue.js';
 
@@ -175,7 +175,7 @@ describe('settings API', () => {
       ]);
   });
 
-  it('shows a bad stored task tier and its repair on owner and member Settings reads', async () => {
+  it('shows a bad stored task tier and its repair on the dashboard and to an administrator\'s credential', async () => {
     const e = env();
     e.sqlite.run(`INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('agent.tasks',?,1,'mem_machine_1')`, [
       JSON.stringify({ 'title-summary': { reasoningLevel: 'maximum' } }),
@@ -191,9 +191,6 @@ describe('settings API', () => {
     const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now())).token;
     const member = await worker.fetch(memberPost(token, {}, '/members/settings'), e.all);
     expect([member.status, (await json(member)).taskTiers]).toEqual([200, ownerTiers]);
-    seedMemberRoleAccount(e.sqlite);
-    const page = await json(await worker.fetch(await asOwner(e.db, '/api/settings', MEMBER_SUB), e.all));
-    expect([page.taskTiers, 'models' in page]).toEqual([ownerTiers, false]);
   });
 
   it('resets a malformed task entry while preserving valid siblings', async () => {

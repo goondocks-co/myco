@@ -10,7 +10,7 @@ const TASK = 'title-summary';
 /**
  * A member who is not an admin starting a task by hand, on both targets (#1518 A10): it reads which tasks a Project
  * has turned on and may not change them; it starts runs, each recorded as its own, up to its daily ceiling, past which
- * the dispatch answers 429 with when the ceiling resets and writes no run; a fresh run is refused to it. An admin is
+ * the dispatch answers 429 with the ceiling and writes no run; a fresh run is refused to it. An admin is
  * never capped, and a task a capability gates is refused to both where the Project has it off.
  */
 export const memberDispatch: ParityScenario = {
@@ -44,7 +44,7 @@ export const memberDispatch: ParityScenario = {
       expect(refused).not.toBeNull();
       expect(refused!.body).toMatchObject({ error: 'daily_limit', task: TASK });
       expect(started.length).toBe(refused!.body.perDay);
-      if (started.length > 0) expect(typeof refused!.body.resetsAt).toBe('number');
+      expect(refused!.body).not.toHaveProperty('resetsAt');
       const listed = await (await fetch(`${target.url}/api/projects/${target.projectId}/runs?task=${TASK}`, { headers: member })).json() as { rows: Array<{ id: string; startedBy: string | null }> };
       for (const id of started) expect(listed.rows.find((r) => r.id === id)?.startedBy).toBe(joined.memberId);
 

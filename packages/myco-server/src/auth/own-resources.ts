@@ -76,6 +76,8 @@ export interface CredentialActor {
   memberId: string;
   tokenId: string;
   machineId: string;
+  /** Whether the member administers the server and the credential is bound to no Project. */
+  admin: boolean;
   presented: PresentedCredential;
   exchange: MachineExchange;
   now: number;
@@ -102,11 +104,12 @@ export const credentialOperations = {
     repositoryReports.settle({ db: env.db, memberId, machineId, now }, settled),
   reportHarnesses: ({ env, machineId, now }: CredentialActor, report: Parameters<typeof recordProvisionedHarnessReport>[2]) => recordProvisionedHarnessReport(env.db, machineId, report, now),
   /**
-   * The machine's own settings, where its member claims it, and the Deployment's, redacted. The machine's are read first
-   * and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
+   * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
+   * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
    */
-  async settings({ env, exchange }: CredentialActor) {
+  async settings({ env, exchange, admin }: CredentialActor) {
     const machine = await exchange.settings();
+    if (!admin) return { machine };
     const deployment = await deploymentSettings(env, true).catch((error: unknown) => {
       emit({ kind: 'member_settings_unreadable', error_class: classify(error) });
       return { leaves: [], taskTiers: [], embedding: null, quickJobs: null, unreadable: true };

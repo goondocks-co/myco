@@ -1,13 +1,12 @@
 import { useRef, useState } from 'react';
 import { Button } from '../../../design';
-import { useNow } from '../../../hooks/use-today';
 import { useCurationPreview } from '../../../hooks/use-work';
 import { ApiError } from '../../../lib/api';
 import { runPath } from '../../../routes/nav';
 import { OnwardLink } from '../../work/OutcomeCard';
 import { refusalOf } from '../../work/RunTask';
 import type { CurationContinuation, CurationPreviewAnswer } from '../../work/wire';
-import { isDailyLimit, laterWords } from '../../work/words';
+import { isDailyLimit } from '../../work/words';
 import { SettingRow } from '../AdminFrame';
 
 const CURATION_PREVIEW_NOTE = 'See what curation would do with one group of overlapping spores, whether the switch is on or off. A preview changes nothing: no spore is merged, split, rewritten or retired. It spends model tokens, within a daily allowance of previews.';
@@ -17,14 +16,13 @@ const CURATION_SITTING_NOTE = 'The next preview skips a group whose spores were 
 /** What came of the last ask: an answer, or a refusal already in the reader's words. */
 type Shown = { answer: CurationPreviewAnswer } | { refused: string };
 
-/** A refusal of a preview in the reader's words; a daily allowance names when it resets where the server says. */
-function previewRefusal(error: Error, now: number): string {
+/** A refusal of a preview in the reader's words. */
+function previewRefusal(error: Error): string {
   if (error instanceof ApiError && error.status === 429 && isDailyLimit(error.body)) {
-    const spent = `Your previews in this Project are used up (${error.body.perDay} in 24 hours).`;
-    return error.body.resetsAt === null ? `${spent} You can preview again once an earlier preview is a day old.` : `${spent} You can preview again ${laterWords(error.body.resetsAt, now)}.`;
+    return `Your previews in this Project are used up (${error.body.perDay} in 24 hours). You can preview again once an earlier preview is a day old.`;
   }
   if (error instanceof ApiError && error.code === 'invalid_curation_continuation') return 'The place to look further from is no longer valid. Preview again to start from the beginning.';
-  return refusalOf(error, now, 'curate-spores').words;
+  return refusalOf(error, 'curate-spores').words;
 }
 
 function AnswerLine({ projectId, answer }: { projectId: string; answer: CurationPreviewAnswer }) {
@@ -44,7 +42,6 @@ function AnswerLine({ projectId, answer }: { projectId: string; answer: Curation
  */
 export function CurationPreview({ projectId }: { projectId: string }) {
   const preview = useCurationPreview(projectId);
-  const now = useNow();
   // Where the next ask continues from, and whether it follows a found group or an empty stretch.
   const [from, setFrom] = useState<{ continuation: CurationContinuation; found: boolean } | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -61,7 +58,7 @@ export function CurationPreview({ projectId }: { projectId: string }) {
       },
       onError: (error) => {
         if (error instanceof ApiError && error.code === 'invalid_curation_continuation') setFrom(null);
-        setShown({ refused: previewRefusal(error, now) });
+        setShown({ refused: previewRefusal(error) });
       },
       onSettled: () => { asking.current = false; },
     });

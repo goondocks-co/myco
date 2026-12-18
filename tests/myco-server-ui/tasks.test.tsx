@@ -286,7 +286,7 @@ describe('starting a task from the Tasks view', () => {
 });
 
 it('shows the server-owned learning pause message as a final refusal', () => {
-  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),1,'extract-curate'))
+  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),'extract-curate'))
     .toEqual({words:'Learning resumes with whole-session reading',capability:null,final:true});
 });
 

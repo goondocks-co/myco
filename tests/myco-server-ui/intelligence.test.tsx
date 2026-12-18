@@ -22,7 +22,7 @@ import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
 import { MOVING_MS } from '../../packages/myco-server/ui/src/lib/live';
-import { dailyLimitWords, runLineWords, failureDetail, failureWords, fullErrorWords, runErrorWords } from '../../packages/myco-server/ui/src/features/work/words';
+import { runLineWords, failureDetail, failureWords, fullErrorWords, runErrorWords } from '../../packages/myco-server/ui/src/features/work/words';
 import { WORKER_DIAGNOSTIC_LOG } from '@goondocks/myco-shared/worker-log';
 import { EFFORT_UNAPPLIED } from '@goondocks/myco-shared/execution-profile';
 import { CURATION_BODY_OVER_LIMIT } from '@goondocks/myco-shared/call-words';
@@ -99,7 +99,7 @@ const routes = (over: { who?: unknown; detail?: Record<string, () => Response>; 
   [`/api/projects/${P}/runs/run_a2c4e6f801`]: () => Response.json(READ_AND_WROTE),
   ...Object.fromEntries(Object.entries(over.detail ?? {}).map(([path, answer]) => [path, () => answer()])),
   '/api/harness/dispatch': over.dispatch ?? (() => Response.json({ runId: 'run_new0000001', projectId: P, queued: true })),
-  '/api/tasks/start': (url) => Response.json(preview(url, { allowance: (over.who ?? ADMIN) === MEMBER ? { perDay: 4, used: 1, resetsAt: null } : null, ...over.start })),
+  '/api/tasks/start': (url) => Response.json(preview(url, { allowance: (over.who ?? ADMIN) === MEMBER ? { perDay: 4, spent: false } : null, ...over.start })),
 });
 
 function Location() {
@@ -335,7 +335,7 @@ describe('running a task by hand', () => {
     // The agent and model come from the server's own resolution, never worked out on the page.
     await waitFor(() => expect(dialog.querySelector('[data-run-on]')!.textContent).toBe('It will run on Claude Code with Sonnet at medium effort, its default tier. Recent ones took 4 to 10 minutes.'));
     expect(asked.some((url) => url.pathname === '/api/tasks/start' && url.searchParams.get('project') === P && url.searchParams.get('task') === 'canopy-map')).toBe(true);
-    expect(dialog.querySelector('[data-allowance]')!.textContent).toBe('You can start it 3 times more today.');
+    expect(dialog.querySelector('[data-allowance]')!.textContent).toBe('You can start this 4 times in 24 hours.');
     expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
     expect(within(dialog).queryByRole('switch', { name: 'Start fresh' })).toBeNull();
     const reads = asked.filter((url) => url.pathname === '/api/work').length;
@@ -389,18 +389,13 @@ describe('running a task by hand', () => {
     expect(screen.queryByRole('link', { name: 'Open the run →' })).toBeNull();
   });
 
-  it('says when a member’s day of a task is spent, and when they can start it again', async () => {
-    const resetsAt = NOW + 2.5 * HOUR;
-    server(routes({ who: MEMBER, dispatch: () => Response.json({ error: 'daily_limit', task: 'canopy-map', perDay: 4, resetsAt }, { status: 429, headers: { 'retry-after': '9000' } }) }));
+  it('says when a member’s day of a task is spent', async () => {
+    server(routes({ who: MEMBER, dispatch: () => Response.json({ error: 'daily_limit', task: 'canopy-map', perDay: 4 }, { status: 429 }) }));
     mount(`/p/${P}/work`);
     const dialog = await startFromMenu(/Update the code map now/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('You’ve started this task 4 times today; you can again at 18:30.');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('You’ve started this task 4 times in the last 24 hours, the most you can. You can start it again once the first of those is a day old.');
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
-    expect([
-      dailyLimitWords({ perDay: 1, resetsAt: NOW + 20 * HOUR }, NOW),
-      dailyLimitWords({ perDay: 0, resetsAt: null }, NOW),
-    ]).toEqual(['You’ve started this task once today; you can again tomorrow at 12:00.', 'Only an admin can start this task on this server.']);
   });
 
   it('says which capability is switched off, pointing an admin at Project settings and telling a member who can turn it on', async () => {
@@ -531,15 +526,14 @@ describe('running a task by hand', () => {
   });
 
   it('tells a member whose day of a task is spent, or who may not start it, why, and offers no start', async () => {
-    const resetsAt = NOW + 2.5 * HOUR;
-    const { sent } = server(routes({ who: MEMBER, start: { allowance: { perDay: 2, used: 2, resetsAt } } }));
+    const { sent } = server(routes({ who: MEMBER, start: { allowance: { perDay: 2, spent: true } } }));
     mount(`/p/${P}/work`);
     let dialog = await startFromMenu(/Update the code map now/);
-    await waitFor(() => expect(dialog.querySelector('[data-allowance="spent"]')!.textContent).toBe('You’ve started this task twice today; you can again at 18:30.'));
+    await waitFor(() => expect(dialog.querySelector('[data-allowance="spent"]')!.textContent).toBe('You’ve started this task twice in the last 24 hours, the most you can. You can start it again once the first of those is a day old.'));
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
     cleanup();
     client.clear();
-    server(routes({ who: MEMBER, start: { allowance: { perDay: 0, used: 0, resetsAt: null } } }));
+    server(routes({ who: MEMBER, start: { allowance: { perDay: 0, spent: true } } }));
     mount(`/p/${P}/work`);
     dialog = await startFromMenu(/Update the code map now/);
     await waitFor(() => expect(dialog.querySelector('[data-allowance="spent"]')!.textContent).toBe('Only an admin can start this task on this server.'));
@@ -1062,19 +1056,19 @@ it('uses the registry description when confirming a task', async () => {
 
 it('makes settled dispatch refusals final and keeps task guidance', () => {
   for (const error of dispatchRefusal.values)
-    expect(refusalOf(new ApiError(400, { error }), NOW)).toMatchObject({ words: expect.stringMatching(/\S/), final: true });
-  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),NOW,'extract-curate'))
+    expect(refusalOf(new ApiError(400, { error }))).toMatchObject({ words: expect.stringMatching(/\S/), final: true });
+  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),'extract-curate'))
     .toEqual({words:'Learning resumes with whole-session reading',capability:null,final:true});
-  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'no machine can run that task yet'}),NOW,'embedding-reconcile'))
+  expect(refusalOf(new ApiError(400,{error:'not_landed',message:'no machine can run that task yet'}),'embedding-reconcile'))
     .toEqual({words:'This task is not available yet.',capability:null,final:true});
-  expect(refusalOf(new ApiError(400, { error: 'constructor', message: 'Connect the source first.' }), NOW)).toEqual({
+  expect(refusalOf(new ApiError(400, { error: 'constructor', message: 'Connect the source first.' }))).toEqual({
     words: 'Connect the source first.', capability: null, final: true,
   });
-  expect(refusalOf(new ApiError(500, {}), NOW).words).toBe('The server couldn’t start it. Try again in a moment.');
+  expect(refusalOf(new ApiError(500, {})).words).toBe('The server couldn’t start it. Try again in a moment.');
   for (const status of [408, 429]) {
-    expect(refusalOf(new ApiError(status, { error: 'rate limited' }), NOW)).toEqual({ words: 'The server is busy. Try again in a moment.', capability: null, final: false });
+    expect(refusalOf(new ApiError(status, { error: 'rate limited' }))).toEqual({ words: 'The server is busy. Try again in a moment.', capability: null, final: false });
   }
-  expect(refusalOf(new Error('offline'), NOW).words).toBe('Couldn’t reach the server. Try again in a moment.');
+  expect(refusalOf(new Error('offline')).words).toBe('Couldn’t reach the server. Try again in a moment.');
 });
 
 it('links a missing repository to its connection form and prevents unchanged retry', async () => {

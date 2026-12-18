@@ -13,8 +13,8 @@ export interface ActivityTarget {
   /** The machine's name, for the title. */
   name: string;
   machineId: string;
-  /** What those credentials wrote in all, in bytes. */
-  bytesWritten: number;
+  /** What those credentials wrote in all, in bytes, where the server says. */
+  bytesWritten?: number;
 }
 
 /** What a machine wrote, newest first, across every project: when, where, what, and the session it went to. */
@@ -22,7 +22,7 @@ export function ActivityDialog({ target, onClose }: { target: ActivityTarget | n
   return (
     <Dialog open={target !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       {target !== null && (
-        <DialogContent title={`What ${target.name} wrote`} description={`${(target.bytesWritten / 1_048_576).toFixed(1)} MB in all, newest first.`}>
+        <DialogContent title={`What ${target.name} wrote`} description={target.bytesWritten === undefined ? 'Newest first.' : `${(target.bytesWritten / 1_048_576).toFixed(1)} MB in all, newest first.`}>
           <ActivityList key={target.machineId} machineId={target.machineId} />
         </DialogContent>
       )}

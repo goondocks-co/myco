@@ -34,13 +34,10 @@ export const handleHarnessDispatch = dispatchOperation(body => {
     case 'started': return ok(result.answer);
     case 'tombstoned': return Response.json({ error: 'session_tombstoned', message: 'The session was deleted. No run was started.' }, { status: 409 });
     case 'daily_limit': {
-      const { task, perDay, resetsAt, now } = result;
-      if (task === CURATION_TASK) return Response.json({ error: 'daily_limit', task, perDay, resetsAt,
+      const { task, perDay } = result;
+      if (task === CURATION_TASK) return Response.json({ error: 'daily_limit', task, perDay, resetsAt: null,
         message: `The preview allowance of ${perDay} runs for this administrator and Project in 24 hours is spent. Try again after an earlier preview leaves that window.` }, { status: 429 });
-      return Response.json({ error: 'daily_limit', task, perDay, resetsAt }, {
-        status: 429,
-        ...(resetsAt === null ? {} : { headers: { 'retry-after': String(Math.max(1, Math.ceil((resetsAt - now) / 1000))) } }),
-      });
+      return Response.json({ error: 'daily_limit', task, perDay }, { status: 429 });
     }
   }
 });

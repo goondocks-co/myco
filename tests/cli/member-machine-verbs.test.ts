@@ -131,6 +131,13 @@ describe('a joined member with no 1.4 vault', () => {
     const one = await verb('config', ['get', 'agent.limits.concurrent_runs'], rig.fetch);
     expect({ answered: one.answered, stdout: one.stdout }).toEqual({ answered: true, stdout: '3' });
     expect(legacyArtifacts()).toEqual([]);
+
+    rig.env.sqlite.run("UPDATE members SET role='member'");
+    const member = await verb('config', ['get'], rig.fetch);
+    expect({ answered: member.answered, stderr: member.stderr }).toEqual({ answered: true, stderr: '' });
+    expect(member.stdout).toContain('This server’s settings are for its administrators.');
+    expect(member.stdout).not.toContain('concurrent_runs');
+    expect((await verb('config', ['get', 'agent.limits.concurrent_runs'], rig.fetch)).answered).toBe(false);
   });
 
   it('config get says when a stored value is invalid, and what applies meanwhile', async () => {

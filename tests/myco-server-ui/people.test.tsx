@@ -101,17 +101,22 @@ const machinePage = (machineId: string) => `/settings/people/machines/${machineI
 const machinesGroup = () => screen.findByRole('group', { name: 'Machines' });
 
 describe('People and machines', () => {
-  it('shows the server-recorded Owner to administrators and members', async () => {
-    for (const viewer of [me(ADA, 'Ada', 'admin'), me(LIN, 'Lin', 'member')]) {
-      deployment(viewer, [], {
-        '/api/members': () => Response.json({ members: MEMBERS.members.map((row) => ({ ...row, effectiveRole: row.id === ADA ? 'owner' : row.role })) }),
-      });
-      mount(PEOPLE);
-      const people = await screen.findByRole('list', { name: 'Members' });
-      const ada = within(people).getAllByRole('listitem').find((item) => item.textContent?.includes('Ada'));
-      expect(ada?.textContent).toContain('Owner');
-      cleanup();
-    }
+  it('shows an administrator who is not the owner the recorded Owner without the owner’s controls, and a member the names alone', async () => {
+    const owned = { members: MEMBERS.members.map((row) => ({ ...row, role: 'admin', effectiveRole: row.id === ADA ? 'owner' : 'admin' })) };
+    deployment(me(LIN, 'Lin', 'admin'), [], { '/api/members': () => Response.json(owned) });
+    mount(PEOPLE);
+    const people = await screen.findByRole('list', { name: 'Members' });
+    const ada = within(people).getAllByRole('listitem').find((item) => item.textContent?.includes('Ada'))!;
+    expect(ada.textContent).toContain('Owner');
+    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Add a machine for them']);
+    cleanup();
+
+    const asked = deployment(me(LIN, 'Lin', 'member'), [], { '/api/members': () => Response.json({ members: [{ id: ADA, label: 'Ada' }, { id: LIN, label: 'Lin' }], cursor: null }) });
+    mount(PEOPLE);
+    const names = await screen.findByRole('list', { name: 'Members' });
+    expect(within(names).getAllByRole('listitem').map((item) => item.lastElementChild!.textContent)).toEqual(['Ada', 'Lin']);
+    expect(within(names).queryByRole('button')).toBeNull();
+    expect(adminRequests(asked)).toEqual([]);
   });
 
   it('leaves Myco\'s own account out of the people, names it "Myco", and shows no raw id anywhere', async () => {

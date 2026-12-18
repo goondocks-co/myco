@@ -14,7 +14,7 @@ import { usePaged } from '../../../hooks/use-paged';
 import { ApiError } from '../../../lib/api';
 import { formatDateTime } from '../../../lib/format';
 import { memberName } from '../members';
-import type { CredentialRow, InvitationRow, MemberRow } from '../wire';
+import type { CredentialRow, InvitationRow, MemberRow, PersonRow } from '../wire';
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
 import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
 import { projectsCount, usePlaced } from './placement';
@@ -26,12 +26,12 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
  * their GitHub login); else "You" for the viewer and "A teammate" for anyone
  * else. Never an id.
  */
-export function personName(member: Pick<MemberRow, 'id' | 'label' | 'system'>, viewerId: string | null): string {
+export function personName(member: PersonRow, viewerId: string | null): string {
   return memberName(member) ?? (member.id === viewerId ? 'You' : 'A teammate');
 }
 
 /** `personName` with the signed-in viewer filled in. */
-export function usePersonName(): (member: Pick<MemberRow, 'id' | 'label' | 'system'>) => string {
+export function usePersonName(): (member: PersonRow) => string {
   const viewerId = useMe().data?.member?.id ?? null;
   return (member) => personName(member, viewerId);
 }
@@ -41,12 +41,12 @@ const ROLE_WORDS = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const
 /** Said wherever someone becomes an admin. */
 const ADMIN_OPENS_ALL = 'Making someone an admin opens every project to them.';
 
-/** A person's line: how they sign in, and, to an admin, how many machines write for them and, once people are placed, their projects. */
-function personLine(member: MemberRow, showMachineCount: boolean, placed: boolean): string {
+/** A person's line: how they sign in, how many machines write for them and, once people are placed, their projects. */
+function personLine(member: MemberRow, placed: boolean): string {
   const signIn = member.linked ? 'Signs in with GitHub' : 'No GitHub account connected yet, so they can’t sign in here';
   return [
     signIn,
-    ...(showMachineCount && typeof member.liveMachines === 'number' ? [machinesCount(member.liveMachines)] : []),
+    ...(typeof member.liveMachines === 'number' ? [machinesCount(member.liveMachines)] : []),
     ...(placed && typeof member.projects === 'number' ? [projectsCount(member.projects)] : []),
   ].join(' · ');
 }
@@ -57,7 +57,6 @@ export interface PeopleListProps {
   held: MemberRow[];
   removed: MemberRow[];
   viewerId: string | null;
-  isAdmin: boolean;
   isOwner: boolean;
   ownerMemberId: string | null;
   nameOf: (id: string | null | undefined) => string | null;
@@ -66,11 +65,29 @@ export interface PeopleListProps {
   footer?: ReactNode;
 }
 
+/** The people on the server as a member reads them: each by name, and nothing about what anyone may do. */
+export function PeopleNames({ people, footer }: { people: readonly PersonRow[]; footer?: ReactNode }) {
+  const nameOfPerson = usePersonName();
+  return (
+    <Card padding="flush" className="flex flex-col divide-y divide-line" role="group" aria-label="Who is on this server?">
+      <ul aria-label="Members" className="flex flex-col divide-y divide-line">
+        {people.map((person) => (
+          <li key={person.id} className="flex items-center gap-s3 px-s4 py-s3" data-person="" data-list-row="person">
+            <Avatar name={nameOfPerson(person)} />
+            <span className="t-body font-medium text-ink break-words">{nameOfPerson(person)}</span>
+          </li>
+        ))}
+      </ul>
+      {footer}
+    </Card>
+  );
+}
+
 /**
  * Each person who can sign in, with their role and how they sign in, and Manage holding what an admin may do to them,
  * each behind its own dialog; the people a restore is holding, and those removed, below.
  */
-export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ownerMemberId, nameOf, onAddMachine, footer }: PeopleListProps) {
+export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMemberId, nameOf, onAddMachine, footer }: PeopleListProps) {
   const nameOfPerson = usePersonName();
   const actions = useAccessActions();
   const [removing, setRemoving] = useState<MemberRow | null>(null);
@@ -98,14 +115,13 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
                 key={member.id}
                 member={member}
                 viewerId={viewerId}
-                showMachineCount={isAdmin}
                 placed={placed}
                 actions={[
                   ...(placed ? [{ label: 'Projects', onSelect: () => setViewing(member) }] : []),
-                  ...(isAdmin && !member.linked ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
-                  ...(isAdmin && member.id !== viewerId ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
+                  ...(!member.linked ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
+                  ...(member.id !== viewerId ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
                   ...(isOwner && member.id !== viewerId ? [{ label: member.role === 'admin' ? 'Make member' : 'Make admin', onSelect: () => { setRoleError(null); setRoleStale(false); setRoleConfirmed(false); actions.changeRole.reset(); setRoleReview(member); } }] : []),
-                  ...(isAdmin && member.id !== ownerMemberId && !(isOwner && member.id === viewerId) && (member.role === 'member' || isOwner) ? [{ label: 'Remove', onSelect: () => { setRemoveError(null); actions.revokeMember.reset(); setRemoving(member); } }] : []),
+                  ...(member.id !== ownerMemberId && !(isOwner && member.id === viewerId) && (member.role === 'member' || isOwner) ? [{ label: 'Remove', onSelect: () => { setRemoveError(null); actions.revokeMember.reset(); setRemoving(member); } }] : []),
                 ]}
               />
             ))}
@@ -228,7 +244,7 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
   );
 }
 
-function PersonItem({ member, viewerId, showMachineCount, placed, actions }: { member: MemberRow; viewerId: string | null; showMachineCount: boolean; placed: boolean; actions: ActionMenuItem[] }) {
+function PersonItem({ member, viewerId, placed, actions }: { member: MemberRow; viewerId: string | null; placed: boolean; actions: ActionMenuItem[] }) {
   const nameOfPerson = usePersonName();
   const name = nameOfPerson(member);
   const role = ROLE_WORDS[member.effectiveRole ?? member.role];
@@ -241,7 +257,7 @@ function PersonItem({ member, viewerId, showMachineCount, placed, actions }: { m
             {name}
             <span className="t-small font-normal text-muted">{` · ${role}${member.id === viewerId && name !== 'You' ? ' · you' : ''}`}</span>
           </span>
-          <span className="t-small text-muted">{personLine(member, showMachineCount, placed)}</span>
+          <span className="t-small text-muted">{personLine(member, placed)}</span>
         </div>
       </div>
       {actions.length === 1 && <div className="shrink-0"><Button onClick={actions[0]!.onSelect}>{actions[0]!.label}</Button></div>}
@@ -302,7 +318,7 @@ interface InvitationsProps {
   invitations: ReturnType<typeof useInvitations>;
   viewerId: string | null;
   nameOf: (id: string | null | undefined) => string | null;
-  people: MemberRow[];
+  people: PersonRow[];
 }
 
 /** The invitations made here that nobody has used yet, each withdrawn from its menu behind a confirm. */

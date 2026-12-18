@@ -3,7 +3,7 @@ import { automaticUpdatesEnabled } from '@myco/install/marker-reader.js';
 import { setUpdatePreferences } from '@myco/member/automatic-update-state.js';
 import { MACHINE_SETTING_SPECS, MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 /**
- * `myco config` reads Deployment settings and this machine's settings. A release channel is also set locally;
+ * `myco config` reads this machine's settings and, for an administrator, the Deployment's. A release channel is also set locally;
  * capture settings are edited on the machine's page under Settings › People and machines. Other Member leaves have no active reader and refuse writes.
  */
 import { machineSettingsLocation } from '@goondocks/myco-shared/setup-guidance';
@@ -31,12 +31,15 @@ const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
 /** The issue that gives Member Settings an owner the member reads. */
 export const MEMBER_SETTINGS_ISSUE = '#1393';
 
-/** The member route that answers the Deployment's settings leaves. */
+/** The member route that answers this machine's settings and, to an administrator, the Deployment's leaves. */
 export const SETTINGS_READ_PATH = '/members/settings';
 
 /** A leaf names a Member setting when it is one, or sits beneath one (`notifications.domains.x`). */
 export const isMemberLeaf = (leaf: string): boolean =>
   MEMBER_TIER_LEAVES.some((member) => leaf === member || leaf.startsWith(`${member}.`));
+
+/** What a member reads in place of the Deployment's settings. */
+const DEPLOYMENT_SETTINGS_ADMIN = 'This server’s settings are for its administrators.';
 
 const USAGE = 'Usage: myco config get [<leaf>]\n       myco config set update.channel <stable|beta|alpha>\nOther machine and Deployment settings are edited on the dashboard.';
 
@@ -59,18 +62,18 @@ const standing = (l: SettingsLeaf): string =>
 const notHonoured = (leaf: string): string =>
   `${leaf} is a Member setting, and the 2.0 member does not read Member settings yet (${MEMBER_SETTINGS_ISSUE}); nothing is written for a joined project`;
 
-async function readLeaves(deployment: DeploymentHandle, err: (line: string) => void): Promise<{ leaves: SettingsLeaf[]; machine: { leaves: Record<string, unknown> } | null } | null> {
+async function readLeaves(deployment: DeploymentHandle, err: (line: string) => void): Promise<{ leaves: SettingsLeaf[] | null; machine: { leaves: Record<string, unknown> } | null } | null> {
   const answer = await deployment.post(SETTINGS_READ_PATH, {});
   if (!answer.ok) {
     err(`myco config: ${deployment.serverUrl} did not answer its settings (${answer.error.code}): ${answer.error.message}`);
     return null;
   }
-  const leaves = answer.value.leaves;
-  if (!Array.isArray(leaves)) {
+  const leaves = answer.value.leaves ?? null;
+  if (leaves !== null && !Array.isArray(leaves)) {
     err(`myco config: ${deployment.serverUrl} answered its settings with no leaves`);
     return null;
   }
-  return { leaves: leaves as SettingsLeaf[], machine: machineBlockOf(answer.value.machine) };
+  return { leaves: leaves as SettingsLeaf[] | null, machine: machineBlockOf(answer.value.machine) };
 }
 
 const render = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
@@ -128,6 +131,7 @@ export async function run(args: readonly string[], source: CredentialSource, dep
     return true;
   }
   if (leaf !== undefined) {
+    if (leaves === null) { err(`myco config: ${DEPLOYMENT_SETTINGS_ADMIN}`); return false; }
     const found = leaves.find((l) => l.leaf === leaf);
     if (found === undefined) {
       err(`myco config: ${leaf} is neither a Deployment setting ${deployment.serverUrl} serves nor a Member setting`);
@@ -139,7 +143,8 @@ export async function run(args: readonly string[], source: CredentialSource, dep
   }
 
   out(`=== Deployment Settings (${deployment.serverUrl}) ===`);
-  for (const l of leaves) out(`${l.leaf} = ${l.configured ? JSON.stringify(l.value) : '(default)'}${standing(l)}`);
+  if (leaves === null) out(DEPLOYMENT_SETTINGS_ADMIN);
+  for (const l of leaves ?? []) out(`${l.leaf} = ${l.configured ? JSON.stringify(l.value) : '(default)'}${standing(l)}`);
   out('');
   out(`=== Machine Settings (this machine; set in ${machineSettingsLocation(deployment.serverUrl)}) ===`);
   for (const machineLeaf of MACHINE_SETTING_LEAVES) out(`  ${machineLeaf} = ${machine === null ? '(no machine of its own)' : JSON.stringify(machineLeaf === 'update.channel' ? effectiveUpdateChannel(homeOf(deps)) : machineLeaf === 'update.automatic' ? automaticUpdatesEnabled(homeOf(deps)) : machine.leaves[machineLeaf] ?? [])}`);

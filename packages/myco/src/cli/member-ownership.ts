@@ -33,7 +33,7 @@ export async function runOwnership(args: readonly string[], deps: MemberVerbDeps
   if (!opened.ok) return fail(opened.error.message);
   const reader = opened.value;
   const preview = await reader.get(PATH);
-  if (!preview.ok) return fail(`the Deployment refused or failed the ownership preview (${preview.error.code})`);
+  if (!preview.ok) return fail(preview.error.message);
   if (typeof preview.value.revision !== 'string' || (preview.value.ownerMemberId !== null && typeof preview.value.ownerMemberId !== 'string')) return fail('the Deployment returned an invalid ownership preview');
   out(JSON.stringify(preview.value, null, 2));
   if (ownerMemberId === undefined && transferMemberId === undefined) return true;

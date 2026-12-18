@@ -273,18 +273,10 @@ export function capabilityOffWords(capability: string): string {
   return `${CAPABILITY_NAMES[capability] ?? 'This task'} is switched off for this project.`;
 }
 
-/** What a member reads when their day of a task is spent. */
-export function dailyLimitWords(refusal: Pick<DailyLimitRefusal, 'perDay' | 'resetsAt'>, now: number): string {
-  if (refusal.resetsAt === null || refusal.perDay <= 0) return 'Only an admin can start this task on this server.';
-  return `You’ve started this task ${times(refusal.perDay)} today; you can again ${laterWords(refusal.resetsAt, now)}.`;
-}
-
-/** An instant still to come: "at 18:30" today, "tomorrow at 09:12", else "on Oct 2 at 09:12". */
-export function laterWords(at: number, now: number): string {
-  const days = Math.round((startOf(at) - startOf(now)) / 86_400_000);
-  if (days <= 0) return `at ${clockWords(at)}`;
-  if (days === 1) return `tomorrow at ${clockWords(at)}`;
-  return `on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${clockWords(at)}`;
+/** What a member reads when they may start no more runs of a task. The runs counted span every project, so when one frees up is not told. */
+export function dailyLimitWords({ perDay }: Pick<DailyLimitRefusal, 'perDay'>): string {
+  if (perDay <= 0) return 'Only an admin can start this task on this server.';
+  return `You’ve started this task ${times(perDay)} in the last 24 hours, the most you can. You can start it again once the first of those is a day old.`;
 }
 
 /** Whether a refusal body is a 409 `capability_off`. */
@@ -499,9 +491,5 @@ export function waitWords(heldBy: string, workers: number): string {
   return holdSentence(heldBy) ?? 'Waiting for a machine to pick it up.';
 }
 
-/** How many more runs of a task a member may start today, or null once they may start none. */
-export function allowanceWords(allowance: { perDay: number; used: number }): string | null {
-  const left = allowance.perDay - allowance.used;
-  if (allowance.perDay <= 0 || left <= 0) return null;
-  return `You can start it ${times(left)} more today.`;
-}
+/** How often a member may start a task, while they still may. */
+export const allowanceWords = ({ perDay }: { perDay: number }): string => `You can start this ${times(perDay)} in 24 hours.`;

@@ -148,9 +148,9 @@ export function runnerContactWrite(
   return runnerContactUpsert[authority === null ? 0 : contactAuthorityIndex(lease?.attemptId)]!.bind(contact.runnerId, text(contact.machineId, MAX_ID), text(contact.os, MAX_METADATA), text(contact.version, MAX_ID), offers, capabilities, contact.reason ?? null, contact.now, contact.now, ...(authority === null ? [] : [lease!.projectId, lease!.runId, ...authority.params]), explicitOffers, explicitCapabilities, explicitOffers, CONTACT_THROTTLE_MS, explicitOffers, explicitCapabilities);
 }
 
-/** The registered runners and the attempts they are driving, which are told for the admitted Projects alone. */
-export async function readWorkerFleet(db: RelationalStore, admitted: AdmittedProjects, now: number, includeSignIn = false): Promise<WorkerFleetRow[]> {
-  const [runners] = await fleetRows(db, admitted, now);
+/** The registered runners and the attempts they are driving, which are told for the admitted Projects alone. `lastRuns` is for a page that shows them: without it no row names a completed or failed run. */
+export async function readWorkerFleet(db: RelationalStore, admitted: AdmittedProjects, now: number, includeSignIn = false, lastRuns = false): Promise<WorkerFleetRow[]> {
+  const [runners] = await fleetRows(db, admitted, now, lastRuns);
   const heardAt = (row: WorkerFleetRow): number => row.lastSeenAt || heldRun(row.busy)?.leaseExpiresAt || 0;
   return runners.map(row => runnerFleetRow(row, now, includeSignIn)).sort((left, right) => heardAt(right) - heardAt(left));
 }

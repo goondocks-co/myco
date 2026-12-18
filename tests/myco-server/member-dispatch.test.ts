@@ -91,7 +91,7 @@ describe('a member starting a task', () => {
     h.entered('spent-learning', 'extract-curate', Date.now());
     const before = h.runs();
     expect(await h.asMember({ task: 'extract-curate', projectId: 'proj_1' })).toMatchObject({
-      status: 429, body: { error: 'daily_limit', perDay: 0, resetsAt: null },
+      status: 429, body: { error: 'daily_limit', perDay: 0 },
     });
     expect(h.runs()).toEqual(before);
   });
@@ -105,25 +105,15 @@ describe('a member starting a task', () => {
     expect(listed.body.rows[0]).toMatchObject({ id: started.body.runId, startedBy: MEMBER_PRINCIPAL.id });
   });
 
-  it('refuses a member past the day\'s ceiling with when it resets, and writes no run', async () => {
+  it('refuses a member past the day\'s ceiling without saying what used it or when it ends, and writes no run', async () => {
     const h = harness(memberCap(2));
     expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
     expect((await h.asMember({ task: TASK, projectId: 'proj_2' })).status).toBe(200);
-    const [first] = h.runs();
     const refused = await h.asMember({ task: TASK, projectId: 'proj_1' });
     expect(refused.status).toBe(429);
-    expect(refused.body).toEqual({ error: 'daily_limit', task: TASK, perDay: 2, resetsAt: first!.queuedAt + DAY });
-    expect(Number(refused.retryAfter)).toBeGreaterThan(DAY / 1000 - 120);
+    expect(refused.body).toEqual({ error: 'daily_limit', task: TASK, perDay: 2 });
+    expect(refused.retryAfter).toBeNull();
     expect(h.runs()).toHaveLength(2);
-  });
-
-  it('resets when the oldest of the day\'s counted runs leaves the window, whichever order they entered in', async () => {
-    const h = harness(memberCap(2));
-    const now = Date.now();
-    h.entered('run_prior_a', TASK, now - 3 * 3_600_000);
-    h.entered('run_prior_b', TASK, now - 3_600_000);
-    const refused = await h.asMember({ task: TASK, projectId: 'proj_1' });
-    expect(refused.body).toEqual({ error: 'daily_limit', task: TASK, perDay: 2, resetsAt: now - 3 * 3_600_000 + DAY });
   });
 
   it('holds a ceiling per task: one task spent leaves another its whole day', async () => {
@@ -226,7 +216,7 @@ describe('how many runs of a task a member may start in a day', () => {
     expect(await memberRunsPerDay(tuned.fixture.serverEnv, 'title-summary')).toBe(0);
     // The clock turned all the way down leaves members their day.
     expect((await tuned.asMember({ task: 'canopy-map', projectId: 'proj_1' })).status).toBe(200);
-    expect(await tuned.asMember({ task: 'title-summary', projectId: 'proj_1' })).toMatchObject({ status: 429, body: { error: 'daily_limit', perDay: 0, resetsAt: null } });
+    expect(await tuned.asMember({ task: 'title-summary', projectId: 'proj_1' })).toMatchObject({ status: 429, body: { error: 'daily_limit', perDay: 0 } });
   });
 
   it('refuses a memberRunsPerDay that is not a whole number of 0 or more', async () => {

@@ -5,6 +5,7 @@ import { Join } from '../pages/Join';
 import { LinkPage } from '../pages/Link';
 import { NotFound } from '../pages/NotFound';
 import { Projects } from '../pages/Projects';
+import { AdminOnly } from '../features/admin/AdminFrame';
 import { MeasuresPage } from '../features/measures/MeasuresPage';
 import { adminRoutes } from './admin';
 import { knowledgeRoutes } from './knowledge';
@@ -30,7 +31,7 @@ export const ROUTES: RouteObject[] = [
       children: [
         { path: ROUTESPaths.today, element: <Today /> },
         { path: ROUTESPaths.projects, element: <Projects /> },
-        { path: ROUTESPaths.measures, element: <MeasuresPage /> },
+        { path: ROUTESPaths.measures, element: <AdminOnly title="Is Myco helping?"><MeasuresPage /></AdminOnly> },
         { path: ROUTESPaths.project, element: <Today /> },
         ...sessionRoutes,
         ...knowledgeRoutes,

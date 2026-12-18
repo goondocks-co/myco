@@ -48,6 +48,24 @@ export async function memberPage(db: RelationalStore, now: number, opts: { limit
   return { ...page(rows, limit, row => ({ createdAt: row.created_at, id: row.id })), countsReady: ready[0]?.done === 1 };
 }
 
+/** One of the people on the server now, as every member may name them. */
+export interface PersonRow { id: string; label: string | null }
+
+type PersonPageRow = PersonRow & { created_at: number };
+const people = (after: string) => `SELECT m.id,m.label,m.created_at FROM members m INDEXED BY idx_members_created WHERE m.revoked_at IS NULL${after} ORDER BY m.created_at ASC,m.id ASC LIMIT ?1`;
+const peopleFirst = read<[limit: number], PersonPageRow>({ name: 'peoplePage.first', sql: people('') });
+const peopleAfter = read<[limit: number, createdAt: number, id: string], PersonPageRow>({ name: 'peoplePage.after', sql: people(' AND (m.created_at,m.id)>(?2,?3)') });
+
+/** One page of the people on the server now, in the order `memberPage` lists them. Nobody removed is listed or counted. */
+export async function peoplePage(db: RelationalStore, opts: { limit?: number; cursor?: string } = {}): Promise<Page<PersonRow>> {
+  const limit = clampLimit(opts.limit);
+  const after = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
+  if (opts.cursor !== undefined && after === null) return { rows: [], cursor: null };
+  const [rows] = await readSet(db, after === null ? peopleFirst.bind(limit + 1) : peopleAfter.bind(limit + 1, after.createdAt, after.id));
+  const { cursor, rows: shown } = page(rows, limit, row => ({ createdAt: row.created_at, id: row.id }));
+  return { rows: shown.map(({ id, label }) => ({ id, label })), cursor };
+}
+
 interface InvitationPageRow {
   id: string;
   member_id: string | null;

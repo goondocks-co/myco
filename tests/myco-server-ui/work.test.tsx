@@ -328,7 +328,7 @@ describe('Myco’s work', () => {
     expect(rawIdsInPage()).toEqual([]);
   });
 
-  it('gives a member everything an admin sees, cost and "Run a task" included, but no link to Health', async () => {
+  it('gives a member the work, its cost and "Run a task", but no daily budget and no link to Health', async () => {
     const asked = server(week({ who: MEMBER }));
     mount(`/p/${P}/work`);
     await waitFor(() => expect(card('learn')).not.toBeNull());
@@ -336,7 +336,8 @@ describe('Myco’s work', () => {
     expect(document.querySelector('[data-cost-total]')!.textContent).toBe('$3.60');
     const learn = card('learn');
     await waitFor(() => expect(within(learn).getByRole('list', { name: 'Latest learning runs' }).textContent).toContain('by you'));
-    expect(screen.getByRole('complementary', { name: 'Upkeep and cost' }).textContent).not.toContain('Health');
+    expect(screen.getByRole('complementary', { name: 'Upkeep and cost' }).textContent).not.toMatch(/Health/i);
+    expect(document.body.textContent).not.toMatch(/daily work budget/i);
     expect(screen.queryByRole('link', { name: /Change what Myco does/ })).toBeNull();
     expect(asked.some((url) => url.pathname === `/api/projects/${P}/capabilities`)).toBe(true);
     expect(rawIdsInPage()).toEqual([]);

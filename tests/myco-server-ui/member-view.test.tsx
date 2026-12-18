@@ -39,7 +39,7 @@ const ROUTES_ANSWERED: Record<string, () => Response> = {
   '/auth/me': () => Response.json(dashboardMe(MEMBER)),
   '/api/projects': () => Response.json({ projects: [PROJECT] }),
   '/api/projects/live/activity': () => Response.json(EMPTY_ACTIVITY),
-  '/api/members': () => Response.json({ members: [{ id: 'mem_2', label: 'teammate', role: 'member', linked: true, createdAt: 0, revokedAt: null, revokedBy: null, liveCredentials: 1 }] }),
+  '/api/members': () => Response.json({ members: [{ id: 'mem_2', label: 'teammate' }], cursor: null }),
   '/api/credentials': () => Response.json({ rows: [CREDENTIAL], cursor: null }),
   '/api/machines': () => Response.json({ machines: [{ machineId: 'laptop', name: null, live: true, canStop: true, stopReason: null, member: { id: 'mem_2', label: 'teammate', revoked: false }, claimedAt: 0, credentialCount: 1, liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: 0, standing: 'allowed', stoppedBy: null, capture: [], lastCaptureAt: null }], cursor: null }),
   '/api/settings': () => Response.json({ leaves: [] }),
@@ -94,17 +94,18 @@ describe('the dashboard for a member who is not an admin', () => {
     expect(within(nav).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings/people');
     for (const name of ['Health', 'Project settings']) expect(within(nav).queryByRole('link', { name })).toBeNull();
     expect(await screen.findByTestId('admin-only')).toBeTruthy();
-    for (const path of ['/settings', '/settings/models', '/status/health']) {
+    for (const path of ['/settings', '/settings/models', '/status/health', '/measures']) {
       cleanup();
-      server(ROUTES_ANSWERED);
+      const read = server(ROUTES_ANSWERED);
       mount(path);
       expect(await screen.findByTestId('admin-only')).toBeTruthy();
       expect(screen.queryAllByRole('switch')).toEqual([]);
+      expect(adminRequests(read)).toEqual([]);
     }
     cleanup();
     const asked = server(ROUTES_ANSWERED);
     mount('/people');
-    expect(await screen.findByRole('heading', { level: 2, name: 'Who can sign in?' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Who is on this server?' })).toBeTruthy();
     expect(screen.getAllByRole('link', { name: 'People and machines' })).toHaveLength(1);
     expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
     expect(screen.queryByTestId('admin-only')).toBeNull();

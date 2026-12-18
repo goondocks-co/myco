@@ -103,7 +103,7 @@ Captured sessions and agent work are separate. Check these in order:
 
 Open the run under **Myco’s work** for its result or reason for waiting. Large initial histories ramp at two automatic learning runs a day; runs of one task default to two at once across projects. A task can read material and find nothing new worth keeping. See [How Myco learns](how-myco-learns.md).
 
-If a manual start reaches the member's daily limit, the dashboard says when it can be started again. The default is four starts of each task per member in a rolling day across projects. An administrator can change that allowance in [Configuration](configuration.md#starting-work-by-hand).
+If a manual start reaches the member's daily limit, the dashboard says so and starts nothing; earlier starts stop counting 24 hours after they were made. The default is four starts of each task per member in a rolling day across projects. An administrator can change that allowance in [Configuration](configuration.md#starting-work-by-hand).
 
 ## Checking a runner
 

@@ -1,6 +1,7 @@
 import { membershipRefusal, membershipVia, projectMemberRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { ownershipOperations } from '../core/ownership-operations.js';
+import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
 import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
 import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
@@ -10,8 +11,9 @@ import { issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } 
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
 import { isSystemMember } from './member-kind.js';
 import { ResourceWriteRefused } from './member-write-refusal.js';
-import { everyMember, listMembers, revokeMember } from './members-admin.js';
+import { everyMember, listMembers, revokeMember, type MemberRow } from './members-admin.js';
 import type { MemberRole } from './roles.js';
+import type { Page } from '../read/scope.js';
 
 /** A member the decision read as the target of a request, as they stood when it was decided. */
 export interface AdmittedMember { id: string; revoked: boolean; linked: boolean; membershipRevision: number }
@@ -19,7 +21,7 @@ export interface AdmittedMember { id: string; revoked: boolean; linked: boolean;
 /** Who made a dashboard request and from where: what a device decision records and shows. */
 export interface Visitor { source: string; sub: string; login: string }
 
-/** The member who administers, with everything the decision resolved for them. */
+/** The member who acts on people, with everything the decision resolved for them. */
 export interface Administrator {
   env: ServerEnv;
   memberId: string;
@@ -41,8 +43,8 @@ interface PageAsk { limit?: number; cursor?: string }
 /** What people do to membership: invite, link, remove, sign a machine in, and hand over the Deployment. */
 export const administrationOperations = {
   ...ownershipOperations,
-  members: ({ env, now, role }: Administrator, ask: PageAsk) => listMembers(env.db, now, { ...ask, role }),
-  everyMember: ({ env, now, role }: Administrator) => everyMember(env.db, now, role),
+  members: ({ env, now, role }: Administrator, ask: PageAsk): Promise<Page<MemberRow | PersonRow>> => role === 'admin' ? listMembers(env.db, now, ask) : peoplePage(env.db, ask),
+  everyMember: ({ env, now }: Administrator) => everyMember(env.db, now),
   revokeMember: async ({ env, memberId, now, target }: Administrator) => ({ ...await revokeMember(env.db, target().id, memberId, now), actor: memberId }),
   /** Creating a key withdraws the member's earlier unspent ones. It binds only while its issuer is still a live, linked admin. */
   async linkMember({ env, memberId, now, target }: Administrator) {

@@ -105,8 +105,8 @@ describe('read/sessions', () => {
     seedSessions(sqlite);
     const rows = await listProjects(db, { kind: 'unrestricted' });
     expect(rows).toEqual([
-      { projectId: 'proj_2', name: 'Two', createdAt: 2, sessionCount: 1, lastActivityAt: 99, archivedAt: null, archivedBy: null },
-      { projectId: 'proj_1', name: 'One', createdAt: 1, sessionCount: 3, lastActivityAt: 30, archivedAt: null, archivedBy: null },
+      { projectId: 'proj_2', name: 'Two', createdAt: 2, sessionCount: 1, lastActivityAt: 99, archivedAt: null },
+      { projectId: 'proj_1', name: 'One', createdAt: 1, sessionCount: 3, lastActivityAt: 30, archivedAt: null },
     ]);
   });
 
@@ -136,7 +136,7 @@ describe('read/sessions', () => {
     expect(await archiveProject(db, 'proj_1', 'mem_b', 51)).toBe('already_archived');
     expect(await archiveProject(db, 'absent', 'mem_a', 52)).toBe('absent');
     expect((await listProjects(db, { kind: 'unrestricted' })).map((p) => p.projectId)).toEqual(['proj_2']);
-    const all = await listProjects(db, { kind: 'unrestricted' }, { includeArchived: true });
+    const all = await listProjects(db, { kind: 'unrestricted' }, { includeArchived: true, archivedBy: true });
     expect(all.map((p) => [p.projectId, p.archivedAt, p.archivedBy])).toEqual([['proj_2', null, null], ['proj_1', 50, 'mem_a']]);
     expect(await unarchiveProject(db, 'proj_2')).toBe('not_archived');
     expect(await unarchiveProject(db, 'proj_1')).toBe('restored');

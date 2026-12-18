@@ -21,7 +21,7 @@ import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
-type Answer = TaskStartPreview & { allowance: { perDay: number; used: number; resetsAt: number | null } | null };
+type Answer = TaskStartPreview & { allowance: { perDay: number; spent: boolean } | null };
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
@@ -159,14 +159,11 @@ describe('previewing a task started by hand', () => {
 
   it('reads a member’s own day of runs of the task as the dispatch counts it', async () => {
     const r = await rig({ 'agent.tasks': { 'canopy-map': { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
-    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, used: 0, resetsAt: null });
+    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: false });
     expect((await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' })).status).toBe(200);
-    const spent = (await r.preview('canopy-map', MEMBER_SUB)).allowance!;
-    const queuedAt = (r.f.sqlite.query(`SELECT queued_at AS at FROM agent_runs WHERE json_extract(dispatch_spec, '$.actor') = ?`).get(MEMBER_PRINCIPAL.id) as { at: number }).at;
-    expect(spent).toEqual({ perDay: 1, used: 1, resetsAt: queuedAt + 86_400_000 });
-    const refused = await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' });
-    expect(refused).toMatchObject({ status: 429, body: { perDay: spent.perDay, resetsAt: spent.resetsAt } });
-    expect((await r.preview('vault-seed', MEMBER_SUB)).allowance).toEqual({ perDay: 4, used: 0, resetsAt: null });
+    expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: true });
+    expect(await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' })).toMatchObject({ status: 429, body: { perDay: 1 } });
+    expect((await r.preview('vault-seed', MEMBER_SUB)).allowance).toEqual({ perDay: 4, spent: false });
     expect((await r.preview('canopy-map')).allowance).toBeNull();
   });
 
@@ -210,7 +207,7 @@ it('preview agrees with fleet admission at the hourly ceiling and ignores old en
     f.queue('waiting');
     for (let i = 0; i < 12; i++) f.history('recent-' + i, 0);
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.limits.task_runs_per_hour','2',0,'fixture')");
-    const preview = (at: number) => readTaskStartPreview(f.serverEnv, 'proj_1', 'title-summary', 'mem_worker', at);
+    const preview = (at: number) => readTaskStartPreview(f.serverEnv, { kind: 'unrestricted' }, 'proj_1', 'title-summary', 'mem_worker', at);
     expect((await preview(f.now)).fleetWait.reason).toBe('dispatch_ceiling');
     expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now)).queue.reasons).toEqual([{ reason: 'dispatch_ceiling', count: 1 }]);
     expect((await preview(f.now + 3_600_001)).fleetWait.reason).toBe('no_runner');

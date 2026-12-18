@@ -189,8 +189,13 @@ describe('the machines a member reads', () => {
              ('a_successor', 'mem_machine_2', 'hash_successor', 'm_rotation', 'persistent', ?, ?, NULL, NULL, 'z_predecessor', ?, ?)`,
     [now - HOUR, now - HOUR / 2, now - HOUR / 4, now - HOUR, held,
       now - HOUR / 2, now - 1, now - HOUR, held]);
-    const machine = (await machines(env, MEMBER_SUB)).find((row) => row.machineId === 'm_rotation') as Machine & { bytesWritten: number; standing: string };
+    const machine = (await machines(env, ADMIN)).find((row) => row.machineId === 'm_rotation') as Machine & { bytesWritten: number; standing: string };
     expect(machine).toMatchObject({ bytesWritten: held, live: false, standing: 'expired' });
+    const own = await request(env, MEMBER_SUB, 'GET', '/api/machines/m_rotation');
+    expect([own.status, JSON.stringify([await own.json(), await machines(env, MEMBER_SUB)]).includes('bytesWritten')]).toEqual([200, false]);
+    const bytes = async (sub: string) => ((await (await request(env, sub, 'GET', '/api/credentials')).json()) as { rows: Array<{ id: string; bytesWritten?: number }> })
+      .rows.filter(row => row.id === 'a_successor').map(row => 'bytesWritten' in row && row.bytesWritten);
+    expect([await bytes(ADMIN), await bytes(MEMBER_SUB)]).toEqual([[held], [false]]);
   });
 
   it('does not call a credential live after its member is removed', async () => {
@@ -276,13 +281,14 @@ describe('Status to a member', () => {
     const { env, db } = await seeded();
     const runner = await runnerCredential(db, 'm_admin', Date.now());
     await reportRunnerContact(db, { credentialId: runner.tokenId, machineId: 'm_admin', now: Date.now() });
-    const status = async (sub: string) => (await (await request(env, sub, 'GET', '/api/status')).json()) as { capture: Array<{ machineId: string }>; workers: { fleet: Array<{ machineId: string | null }>; available: boolean } };
+    const status = async (sub: string) => (await (await request(env, sub, 'GET', '/api/status')).json()) as { capture: Array<{ machineId: string }>; workers?: { fleet: Array<{ machineId: string | null }> } };
     const admin = await status(ADMIN);
     expect(admin.capture.map((row) => row.machineId).sort()).toEqual(['m_admin', 'm_admin', 'm_member']);
-    expect(admin.workers.fleet.map((row) => row.machineId)).toEqual(['m_admin']);
+    expect(admin.workers!.fleet.map((row) => row.machineId)).toEqual(['m_admin']);
     const member = await status(MEMBER_SUB);
     expect(member.capture.map((row) => row.machineId)).toEqual(['m_member']);
-    expect(member.workers).toMatchObject({ available: true, fleet: [{ runner: { id: runner.principal.runnerId } }] });
+    const fleet = await (await request(env, MEMBER_SUB, 'GET', '/api/runners')).json() as { runners: Array<{ id: string }> };
+    expect([member.workers, 'queue' in fleet, fleet.runners.map(row => row.id)]).toEqual([undefined, false, [runner.principal.runnerId]]);
   });
 });
 
@@ -315,6 +321,20 @@ describe('a member\'s name and kind', () => {
     expect((await request(env, ADMIN, 'POST', '/api/members/mem_machine_2/revoke')).status).toBe(200);
     expect(await nameMemberFromLogin(db, 'mem_machine_2', MEMBER_SUB, 'octocat')).toBeNull();
     expect(await listed(ADMIN, 'mem_machine_2')).toBe('mem_machine_2');
+  });
+
+  it('reads the people here to a member by name alone, page by page, and nobody who was removed', async () => {
+    const { env, sqlite } = rig();
+    sqlite.run(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_twin_1', 'Sam', 90, NULL), ('mem_twin_2', 'Sam', 91, NULL), ('mem_left', 'Lee', 92, 93)`);
+    const people: unknown[] = [];
+    for (let cursor = ''; ;) {
+      const page = await (await request(env, MEMBER_SUB, 'GET', `/api/members?limit=2${cursor && `&cursor=${encodeURIComponent(cursor)}`}`)).json() as { members: unknown[]; cursor: string | null };
+      people.push(...page.members);
+      if (page.cursor === null) break;
+      cursor = page.cursor;
+    }
+    expect(people).toEqual(sqlite.query('SELECT id, label FROM members WHERE revoked_at IS NULL ORDER BY created_at, id').all());
+    expect(people).toEqual(expect.arrayContaining([{ id: 'mem_twin_1', label: 'Sam' }, { id: 'mem_twin_2', label: 'Sam' }]));
   });
 
   it('names a member with no name after the account an admin\'s link connects to it', async () => {

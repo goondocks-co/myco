@@ -135,8 +135,8 @@ export interface RunTaskConfirmProps {
  * started from: which project, when the page shows every one; what it will do
  * there; the agent and model it would run on, or what it would wait for; whether
  * there is anything for it to do; and what this week's runs of it spent. An
- * admin may start it fresh; a member never sees that choice, and reads how many
- * more they may start today.
+ * admin may start it fresh; a member never sees that choice, and reads how often
+ * they may start it.
  */
 export function RunTaskConfirm(props: RunTaskConfirmProps) {
   if (props.task === null) return null;
@@ -169,10 +169,10 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
   const reading = chosen !== null && (preview.isPending || week.isPending);
   const outcome = week.data?.summary?.find((candidate) => candidate.task === task);
   const spend = spendWords(outcome?.spend, entry.noun, 'This week');
-  const refusal = dispatch.error === null ? null : refusalOf(dispatch.error, now, task);
+  const refusal = dispatch.error === null ? null : refusalOf(dispatch.error, task);
   const offCapability = refusal?.capability ?? (switchedOff ? capability! : null);
   const allowance = preview.data?.allowance ?? null;
-  const spent = allowance !== null && allowanceWords(allowance) === null;
+  const spent = allowance?.spent === true;
   const where = projectName === null ? null : `in the ${projectName} project`;
   return (
     <Dialog open onOpenChange={close}>
@@ -206,7 +206,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
           <>
             <StartPreview preview={preview.data} pending={preview.isPending} failed={preview.isError} took={week.data === undefined ? null : spend.took} />
             {allowance !== null && (spent
-              ? <p role="alert" className="t-small text-bad" data-allowance="spent">{dailyLimitWords(allowance, now)}</p>
+              ? <p role="alert" className="t-small text-bad" data-allowance="spent">{dailyLimitWords(allowance)}</p>
               : <p className="t-small text-ink-2" data-allowance="">{allowanceWords(allowance)}</p>)}
             {week.isPending ? <Skeleton className="h-s8 w-full rounded-control" /> : (
               <p className="rounded-control border border-line bg-warn-bg px-s3 py-s2 t-small text-ink-2" data-spend="">
@@ -360,9 +360,9 @@ function StartedRunLine({ started, runId, queued, className }: { started: Starte
 }
 
 /** A dispatch's refusal in the reader's words, the capability it names when it names one, and whether trying again now can help. */
-export function refusalOf(error: Error, now: number, task?: string): { words: string; capability: string | null; final: boolean } {
+export function refusalOf(error: Error, task?: string): { words: string; capability: string | null; final: boolean } {
   if (error instanceof ApiError) {
-    if (error.status === 429 && isDailyLimit(error.body)) return { words: dailyLimitWords(error.body, now), capability: null, final: true };
+    if (error.status === 429 && isDailyLimit(error.body)) return { words: dailyLimitWords(error.body), capability: null, final: true };
     if (error.status === 429 || error.status === 408) return { words: 'The server is busy. Try again in a moment.', capability: null, final: false };
     if (error.status === 409 && isCapabilityOff(error.body)) return { words: capabilityOffWords(error.body.capability), capability: error.body.capability, final: true };
     if (error.status === 403 && isFreshNeedsAdmin(error.body)) return { words: 'Only an admin can start a task fresh.', capability: null, final: false };

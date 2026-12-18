@@ -86,7 +86,7 @@ export const RESOURCE_RESOLVERS = {
 
 export const RESOURCE_ACTIONS = {
   telemetry: ['append'], protocol: ['protocol', 'never'], settings: ['read', 'admin', 'admin.read'], secret: ['admin'],
-  directory: ['read'], member: ['read', 'admin', 'owner', 'place', 'bootstrap'], credential: ['read', 'edit', 'admin'],
+  directory: ['read'], member: ['admin', 'admin.read', 'owner', 'place', 'bootstrap'], credential: ['read', 'edit', 'admin'],
   machine: ['read', 'edit', 'capture'], 'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
   project: ['read', 'create', 'admin'], processed: ['read', 'admin', 'capture'],
   plan: ['read', 'edit', 'status', 'capture'], spore: ['read', 'edit', 'erase', 'admin'], raw: ['read', 'enumerate', 'append', 'owner'], 'raw-index': ['enumerate'],
@@ -156,22 +156,23 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
       && (action === 'read' || (resource.kind === 'spore' && action === 'edit'));
   }
   if (!subject.memberId || !subject.role || !['owner', 'admin', 'member'].includes(subject.role)) return false;
-  const admin = subject.role === 'owner' || subject.role === 'admin';
+  // A credential bound to one Project works in that Project: it administers nothing, owns nothing and creates no Project, whoever holds it.
+  const unbound = !subject.boundProjectId;
+  const admin = unbound && (subject.role === 'owner' || subject.role === 'admin');
   if (resource.kind === 'queue') return false;
   if (resource.kind === 'runner') return subject.transport === 'http' && (action === 'read' || (action === 'admin' && admin));
   if (action === 'enroll.self') return subject.transport === 'http' && resource.kind === 'enrollment'
     && resource.ownerMemberId === subject.memberId && resource.grantedRole !== undefined
     && (subject.role === 'owner' || resource.grantedRole === 'member' || resource.grantedRole === subject.role);
   if (resource.kind === 'enrollment' && (resource.grantedRole === 'owner' || resource.grantedRole === 'admin') && subject.role !== 'owner') return false;
-  if (action === 'owner') return subject.transport === 'http' && subject.role === 'owner';
+  if (action === 'owner') return subject.transport === 'http' && subject.role === 'owner' && unbound;
   if (action === 'bootstrap') return subject.transport === 'http' && admin && resource.bootstrapAllowed === true && resource.ownerMemberId === subject.memberId;
   // An administrator reads what they run the server by through a tool as on the dashboard; changing it stays on the dashboard.
-  // It spans every Project, so a credential bound to one reads none of it.
-  if (action === 'admin.read') return admin && !subject.boundProjectId;
+  if (action === 'admin.read') return admin;
   if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
-  // Placing a person in a Project is any administrator's, whoever the person is; a credential bound to one Project places nobody.
-  if (action === 'place') return subject.transport === 'http' && admin && !subject.boundProjectId;
-  // Erasing a spore's words is an administrator's, from the dashboard or a tool; no key and no run holds it.
+  // Placing a person in a Project is any administrator's, whoever the person is.
+  if (action === 'place') return subject.transport === 'http' && admin;
+  // Erasing a spore's words cannot be undone: it is an administrator's, from the dashboard or a tool; no key, no run and no bound credential holds it.
   if (action === 'erase') return admin;
   if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';
@@ -188,7 +189,7 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
     return admin || resource.ownerMemberId === subject.memberId;
   }
   if (action === 'capture') return resource.kind === 'machine-settings' ? resource.claimantMemberId === subject.memberId : ['processed', 'plan'].includes(resource.kind);
-  if (action === 'create') return resource.kind === 'project' && subject.transport === 'http';
+  if (action === 'create') return resource.kind === 'project' && subject.transport === 'http' && unbound;
   if (action === 'edit' || action === 'status') return resource.kind === 'plan' || resource.kind === 'spore';
   return action === 'read';
 }

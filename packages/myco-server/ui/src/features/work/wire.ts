@@ -262,12 +262,11 @@ export interface RunCloseEvidence {
 /** `POST /api/harness/dispatch`, answered 200: a run queued or started, or input that has not moved. */
 export type DispatchAnswer = { outcome: 'unchanged' } | { runId: string; projectId: string; queued: boolean };
 
-/** 429 from a dispatch: the member's day of this task is spent. `resetsAt` is null when members may not start the task at all. */
+/** 429 from a dispatch: the member's day of this task is spent, or `perDay` is 0 and members may not start the task at all. */
 export interface DailyLimitRefusal {
   error: 'daily_limit';
   task: string;
   perDay: number;
-  resetsAt: number | null;
 }
 
 /** 409 from a dispatch: the capability the task needs is switched off for the project. */

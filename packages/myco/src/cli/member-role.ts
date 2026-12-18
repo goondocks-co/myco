@@ -32,7 +32,7 @@ export async function runRole(args: readonly string[], deps: MemberVerbDeps = {}
   if (!opened.ok) return fail(opened.error.message);
   const reader = opened.value;
   const preview = await reader.get(PATH);
-  if (!preview.ok) return fail(`the Deployment refused or failed the role preview (${preview.error.code})`);
+  if (!preview.ok) return fail(preview.error.message);
   if (!Array.isArray(preview.value.members)) return fail('the Deployment returned an invalid role preview');
   out(JSON.stringify(preview.value, null, 2));
   if (memberId === undefined || role === undefined || revision === undefined) return true;

@@ -162,14 +162,6 @@ describe('who administers membership', () => {
     }
   });
 
-  it('leaves the member list open to a member: the people who can revoke you are never hidden from you', async () => {
-    const r = rig();
-    const seen = await r.call(new Request('https://s/api/members', { headers: { cookie: await ownerCookie(r.e.db, NOW, MEMBER_SUB), 'cf-connecting-ip': '1.2.3.4' } }));
-    expect(seen.status).toBe(200);
-    const members = (await json(seen)).members as Array<{ id: string; role: string }>;
-    expect(members.find((m) => m.id === 'mem_machine_1')?.role).toBe('admin');
-  });
-
   it('lets an admin revoke any credential and a member only its own', async () => {
     const r = rig();
     const mine = await issueMemberToken(r.e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, NOW);
