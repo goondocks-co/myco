@@ -24,7 +24,7 @@ const DAY = 24 * HOUR;
 const SEEN: AdmittedProjects = { kind: 'named', projectIds: ['a', 'b'] };
 type Fixture = ReturnType<typeof sqliteEnv>;
 
-/** A Project with one of everything the aggregates count, `n` of each kind; its runner holds its running run. */
+/** A Project with one of everything the aggregates count, `n` of each kind; its runner holds its running run. Project `a` queues the later task. */
 function project(f: Fixture, id: string, n: number) {
   const run = (sql: string, ...args: (string | number | null)[]) => f.sqlite.run(sql, args);
   const at = NOW - 2 * HOUR;
@@ -41,12 +41,14 @@ function project(f: Fixture, id: string, n: number) {
     for (const status of ['completed', 'failed', 'queued']) {
       const ended = status === 'queued' ? null : at + 100;
       run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,cost_usd)
-        VALUES(?1,?1||?2||?3,'a1','extract-curate',?2,'automatic','codex',CASE WHEN ?2='failed' THEN 'cause-'||?1 END,?4,?5,?6,?7,?8,0.1)`,
+        VALUES(?1,?1||?2||?3,'a1',CASE WHEN ?1='a' AND ?2='queued' THEN 'title-summary' ELSE 'extract-curate' END,?2,'automatic','codex',CASE WHEN ?2='failed' THEN 'cause-'||?1 END,?4,?5,?6,?7,?8,0.1)`,
       id, status, i, at - i, ended === null ? null : at, ended, ended === null ? null : `rn_${id}`, ended === null ? null : `rc_${id}`);
     }
   }
   run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,queued_at,started_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
     VALUES(?1,?1||'live','a1','canopy-map','running','codex',?2,?2,'rn_'||?1,'rc_'||?1,?3)`, id, at, NOW + HOUR);
+  run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id) VALUES(?1,?1||'live','at'||?1,'c',?2,'runner','rn_'||?1)", id, at);
+  run('INSERT INTO run_wait_hour(left_hour,entered_hour,project_id,taken,waits) VALUES(?2,?2,?1,1,?3)', id, at, n + 1);
 }
 
 function fixture(...projects: [id: string, n: number][]): Fixture {
@@ -91,22 +93,22 @@ it('answers every aggregate the same beside one more Project outside the reader\
     // The extra Project does reach a read that covers it, so leaving it out is what kept the answer.
     if (!['setup\'s queue', 'spore total of a session'].includes(name)) expect(await whole[name]!(), `${name}, every Project`).not.toEqual(answer);
   }
+  expect((await todayQueued(beside.db, SEEN)).map(row => row.project_id), 'the queue, by task and then Project').toEqual(['b', 'a']);
 });
 
 it('finds queued work only in an admitted Project', async () => {
   const { db, serverEnv, sqlite } = fixture(['a', 0], ['hidden', 1]);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
-  const a: AdmittedProjects = { kind: 'named', projectIds: ['a'] };
   const found = async (admitted: AdmittedProjects) =>
     [await queuedWorkExists(db, admitted), (await readSetupProgress(serverEnv, { all: false, memberId: 'nobody' }, admitted, NOW)).queuedWithoutRunner];
-  expect([await found(a), await found({ kind: 'unrestricted' })]).toEqual([[false, false], [true, true]]);
+  expect([await found({ kind: 'named', projectIds: ['a'] }), await found({ kind: 'unrestricted' })]).toEqual([[false, false], [true, true]]);
 });
 
 it('says a runner is busy with a run outside the reader\'s admission and names nothing of it', async () => {
   const { db } = fixture(['a', 1], ['hidden', 1]);
   const rows = Object.fromEntries((await readWorkerFleet(db, SEEN, NOW)).map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
-  expect(rows.rn_hidden!.busy).toBe(true);
+  expect([rows.rn_hidden!.busy, rows.rn_a!.runnerDetails]).toMatchObject([true, { lastAttempted: { projectId: 'a', runId: 'alive' } }]);
   expect(rows.rn_hidden!.runnerDetails).toMatchObject({ busy: true, display: 'Busy', lastAttempted: null, lastCompleted: null, lastFailed: null });
   expect(JSON.stringify({ ...rows.rn_hidden, credentialId: '' })).not.toContain('hiddenlive');
 });

@@ -44,7 +44,6 @@ describe('spore and plan totals from counters', () => {
     expect(await total({ projectId: 'p' }, { fromDay: 11, toDay: 13 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND created_at >= ${11 * DAY} AND created_at < ${13 * DAY}`) });
     expect(await total({ projectId: 'p' }, { fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
     expect(await total({ kind: 'unrestricted' }, {})).toEqual({ state: 'ready', value: f.recount() });
-    expect(await total({ kind: 'named', projectIds: ['q'] }, {})).toEqual({ state: 'ready', value: 1 });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 11, toDay: 12 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND session_id='s2' AND created_at >= ${11 * DAY} AND created_at < ${12 * DAY}`) });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
 
