@@ -19,7 +19,8 @@ export const telemetryWorkDue = async (db: RelationalStore, now: number) =>
 const UNSCHEDULED = Number.MAX_SAFE_INTEGER;
 /** Retention removes spans strictly older than its cutoff, starting on the next millisecond. */
 const deadline = `CASE WHEN EXISTS(SELECT 1 FROM telemetry_keys WHERE revoked_at IS NOT NULL AND cleanup_done=0)
- OR EXISTS(SELECT 1 FROM telemetry_session_changes) OR EXISTS(SELECT 1 FROM telemetry_trace_keys WHERE spans=0)
+ OR EXISTS(SELECT 1 FROM telemetry_session_changes) OR EXISTS(SELECT 1 FROM telemetry_requeue)
+ OR EXISTS(SELECT 1 FROM telemetry_trace_keys WHERE spans=0)
  OR EXISTS(SELECT 1 FROM telemetry_traces WHERE spans=0) THEN 0 ELSE NULLIF(MIN(
  COALESCE((${emptyKeyDeadline}),${UNSCHEDULED}),
  COALESCE((SELECT MIN(next_check) FROM telemetry_trace_keys WHERE next_check IS NOT NULL AND spans>0),${UNSCHEDULED}),

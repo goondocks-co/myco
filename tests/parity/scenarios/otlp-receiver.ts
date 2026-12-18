@@ -1,7 +1,8 @@
 import { expect } from 'bun:test';
 import type { ParityScenario } from '../harness.ts';
-import { event, owner, untilPublished } from '../clients/requests.ts';
+import { createProject, event, owner, untilPublished } from '../clients/requests.ts';
 import { seedTelemetry } from '../upgrade-seed/telemetry.ts';
+import { telemetryBatch, telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
 
 /** The same administrator and OTLP contracts through both real front doors. */
 export const otlpReceiver: ParityScenario = {
@@ -54,6 +55,25 @@ export const otlpReceiver: ParityScenario = {
     expect(
       (await fetch(`${target.url}/api/projects`, { headers: { authorization: `Bearer ${key}` } })).status,
     ).toBe(401);
+    const otherProject = `otel-other-${Date.now()}`;
+    expect((await createProject(target, otherProject, 'Telemetry duplicate')).status).toBe(201);
+    const shared = `otel-shared-${Date.now()}`;
+    await event(target, shared, 'session.start', { agent: 'codex', startedAt: Date.now() });
+    await event(target, shared, 'session.start', { agent: 'codex', startedAt: Date.now() }, Date.now(), otherProject);
+    expect((await post(telemetryBatch([
+      telemetrySpan(1, { trace: 20, conversation: lead, at: head.createdAt }),
+      telemetrySpan(3, { trace: 20, parent: 1, conversation: shared, operation: 'invoke_agent', at: head.createdAt }),
+    ]))).status).toBe(200);
+    expect((await owner(target, '/api/wake', { method: 'POST', body: '{}' })).status).toBe(200);
+    expect((await owner<{ rows: unknown[] }>(target, `/api/projects/${target.projectId}/sessions/${shared}/invocations`)).body.rows).toEqual([]);
+    expect((await owner(target, `/api/projects/${otherProject}/archive`, { method: 'POST', body: '{}' })).status).toBe(200);
+    const landed = await untilPublished(
+      target,
+      async () => (await owner<{ rows: unknown[] }>(target, `/api/projects/${target.projectId}/sessions/${shared}/invocations`)).body.rows,
+      (rows) => rows.length > 0,
+    );
+    expect(landed).toHaveLength(1);
+    expect((await owner<{ rows: unknown[] }>(target, `/api/projects/${otherProject}/sessions/${shared}/invocations`)).body.rows).toEqual([]);
     expect(
       (await owner(target, `/api/telemetry/keys/${id}/revoke`, { method: 'POST', body: '{}' })).body,
     ).toEqual({ revoked: true });

@@ -1,5 +1,6 @@
 import { refreshTelemetryWork } from '../db/telemetry/work.js';
 import { notifyTelemetrySessions } from '../db/telemetry/changes.js';
+import { drainTelemetryRequeue } from '../db/telemetry/requeue.js';
 import { withTelemetryInputs, telemetryTraceSnapshot } from '../db/telemetry/inputs.js';
 import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from './adapters.js';
@@ -51,15 +52,13 @@ async function reconcileTelemetryTrace(db: RelationalStore, trace: TraceRef, now
   const namedIds = [
     ...new Set(spans.flatMap((span) => (span.conversation_id === null ? [] : [span.conversation_id]))),
   ];
-  const dependencies = { ids: expired ? [] : namedIds };
+  const dependencies = { ids: namedIds };
   try {
     return await withTelemetryInputs(db, { trace, now, dependencies }, async () => {
-      const named = await telemetrySessionsNamed(db, namedIds);
-      const identities = new Map<string, SessionIdentity[]>();
-      for (const identity of named)
-        identities.set(identity.session_id, [...(identities.get(identity.session_id) ?? []), identity]);
+      const named = await telemetrySessionsNamed(db, trace.key_id, namedIds);
+      const identities = new Map<string, SessionIdentity>(named.map((identity) => [identity.session_id, identity]));
       const exact = (id: string | null): SessionIdentity | null =>
-        id !== null && identities.get(id)?.length === 1 ? identities.get(id)![0]! : null;
+        id === null ? null : (identities.get(id) ?? null);
       const details = new Map(
         spans.map((span) => {
           const attrs = JSON.parse(span.attributes) as Record<string, string | number>;
@@ -112,6 +111,7 @@ async function reconcileTelemetryTrace(db: RelationalStore, trace: TraceRef, now
 /** A bounded wake pass also revisits spans whose sessions or ancestors arrived after the export. */
 export async function reconcileTelemetry(db: RelationalStore, now: number): Promise<number> {
   await notifyTelemetrySessions(db);
+  await drainTelemetryRequeue(db);
   let matched = 0;
   for (const trace of await telemetryTracesDue(db, now))
     matched += await reconcileTelemetryTrace(db, trace, now);

@@ -1,4 +1,5 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { personMemberSql } from '../../auth/member-kind.js';
 import { rawMemberResourceSql } from '../raw/resources.js';
 import { read } from '../index.js';
 import { projectRemoteName, projectRemoteNameSql } from '../storage/project-remote-name.js';
@@ -98,4 +99,16 @@ export function admittedProjectsSql(archived: boolean): string {
 export function admittedProjectsBinds(admitted: AdmittedProjects | ProjectKey): { vEvery: 0 | 1; vNamed: string } {
   if ('projectId' in admitted) return { vEvery: 0, vNamed: JSON.stringify([admitted.projectId]) };
   return admitted.kind === 'named' ? { vEvery: 0, vNamed: JSON.stringify(admitted.projectIds) } : { vEvery: 1, vNamed: '[]' };
+}
+
+/**
+ * The active Projects a telemetry key's creator may receive spans in, keyed by the creator's member id expression.
+ * This relation is not V: a telemetry key conveys no administrative role, so it is never unrestricted for an
+ * administrator creator. While Projects are open to every person on the server, every live person creator receives
+ * in every active Project; the membership rule narrows this single body to the creator's active memberships.
+ */
+export function telemetryCreatorProjectsSql(creatorId: string, projectFilter = ''): string {
+  return `SELECT p.project_id FROM members creator
+    CROSS JOIN projects p
+    WHERE creator.id=${creatorId} AND creator.revoked_at IS NULL AND ${personMemberSql('creator.id')} AND p.archived_at IS NULL${projectFilter}`;
 }
