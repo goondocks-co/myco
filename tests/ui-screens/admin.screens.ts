@@ -51,8 +51,7 @@ async function expectMemberPeople(page: Page): Promise<void> {
   await expect(tabs.getByRole('link')).toHaveText(['People and machines']);
   const directory = page.locator('section#sign-in');
   await expect(directory.getByRole('list', { name: 'Members' })).toBeVisible();
-  await expect(directory).toContainText('· Owner');
-  await expect(directory).toContainText('· Member');
+  await expect(directory).not.toContainText(/· (Owner|Admin|Member)/);
   await expect(page.getByTestId('admin-only')).toHaveCount(0);
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.invite })).toHaveCount(0);
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.button })).toHaveCount(0);
