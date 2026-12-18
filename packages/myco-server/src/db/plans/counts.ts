@@ -1,8 +1,7 @@
 import { retiringPlansSql } from './retirement.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import type { CountAnswer } from '../spores/counts.js';
@@ -59,7 +58,7 @@ export function planCountSchemaStatements(): string[] {
 }
 
 /** Whether the caller named its Projects: a named set waits while any of them retires plans; an implicit one leaves those Projects out. */
-const NAMED = 'json_array_length({named})>0';
+const NAMED = 'json_array_length({vNamed})>0';
 const retiring = retiringPlansSql('j.project_id=v.project_id');
 const ready = admittedStatement<{ done: number }>('planCounts.ready', `SELECT done AND NOT (${NAMED} AND EXISTS(SELECT 1 FROM v WHERE ${retiring})) AS done
   FROM projection_catchup WHERE projection='${PLAN_COUNT_PROJECTION}' AND phase='${PLAN_COUNT_PHASE}'`);
@@ -72,8 +71,7 @@ const byStatus = admittedStatement<{ status: string; n: number }>('planCounts.by
  * `building` while any of them retires plans; over every Project the caller may see, a retiring Project is left out.
  */
 export async function planStatusTotals(db: RelationalStore, admitted: AdmittedProjects | ProjectKey): Promise<CountAnswer<Record<string, number>>> {
-  const binds = admittedProjectsBinds(admitted);
-  const [held, rows] = await readSet(db, bindNamed(ready, binds), bindNamed(byStatus, binds));
+  const [held, rows] = await readSet(db, bindAdmitted(ready, admitted), bindAdmitted(byStatus, admitted));
   if (held[0]?.done !== 1) return { state: 'building' };
   return { state: 'ready', value: Object.fromEntries(rows.map(r => [r.status, Number(r.n)])) };
 }

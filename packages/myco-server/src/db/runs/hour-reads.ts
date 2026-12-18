@@ -6,11 +6,11 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { read, readSet, type BindValue } from '../index.js';
-import { admittedPageSql, admittedStatement, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, admittedStatement, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 import { runNotRetiring } from './evidence-schema.js';
 import type { RunResult as OutputResult } from './run-output.js';
-import { RUN_HOUR_PROJECTION, type FactFilter } from './run-hours.js';
+import { FACT_FILTERS, RUN_HOUR_PROJECTION, type FactFilter } from './run-hours.js';
 import { contactHourReads } from '../runners/contact-hours.js';
 import { waitHourReads } from './wait-hours.js';
 
@@ -33,7 +33,7 @@ const runnerNames = read<[ids: string], { id: string; name: string }>({ name: 'r
  * the queue that ended from `checkinsSince` by the hours they began and ended, and the queued work still waiting.
  */
 export async function runHourWindow(db: RelationalStore, admitted: AdmittedProjects, { since, until, checkinsSince }: { since: number; until: number; checkinsSince: number }) {
-  const [rows, phase, checkins, earliest, waits, waiting] = await readSet(db, bindNamed(hours, { ...admittedProjectsBinds(admitted), since, until }), ready.bind(),
+  const [rows, phase, checkins, earliest, waits, waiting] = await readSet(db, bindAdmitted(hours, admitted, { since, until }), ready.bind(),
     ...contactHourReads(checkinsSince, until), ...waitHourReads(admitted, checkinsSince, until));
   const ids = [...new Set([...rows.map((row) => row.runner_id), ...checkins.map((row) => row.runner_id)].filter((id) => id !== ''))];
   const [names] = ids.length === 0 ? [[]] : await readSet(db, runnerNames.bind(JSON.stringify(ids)));
@@ -59,24 +59,36 @@ export interface EndedRunRow {
   harness: string; model: string | null; runner_id: string; runner_name: string | null; queued_at: number | null; started_at: number | null; completed_at: number;
 }
 
-/** Each filter's field, in the order a page leads by the first one given. */
-const FILTER_FIELDS: ReadonlyArray<[keyof EndedRunFilters, FactFilter]> = [['errorCode', 'error_code'], ['runnerId', 'runner_id'], ['harness', 'harness'], ['task', 'task'], ['outcome', 'outcome']];
+/** The page leads with the first supplied field in fact index order. */
+const FILTER_KEYS = {
+  error_code: 'errorCode', runner_id: 'runnerId', harness: 'harness', task: 'task', outcome: 'outcome',
+} as const satisfies Record<FactFilter, keyof EndedRunFilters>;
+const FILTER_FIELDS = FACT_FILTERS.map(column => [FILTER_KEYS[column], column] as const);
+
+/** Each secondary filter can eliminate a Project with one seek before the lead scans its window. */
+const present = (lead: FactFilter, keyed: boolean) => FILTER_FIELDS.filter(([, column]) => column !== lead).map(([field, column]) =>
+  `({${field}} IS NULL OR EXISTS (SELECT 1 FROM run_finished probe INDEXED BY idx_run_finished_project_${column}
+    WHERE probe.project_id=v.project_id AND probe.${column}={${field}} AND probe.at>={since} AND probe.at${keyed ? '<={at}' : '<{until}'}))`).join(' AND ');
+
 /**
  * Each admitted Project's next finished runs inside the window, along its own index led by the first filter given (or
  * by the Project alone), with every filter, the run's row and its standing inside the seek, so a seek's candidates are
  * all matches; merged newest end first by the end, the Project and the run, with each final run's names.
  */
 const endedSql = (lead: FactFilter | null, keyed: boolean) => {
-  const conditions = ['f.project_id=v.project_id', 'f.at>={since}', 'f.at<{until}',
+  const conditions = ['f.project_id=v.project_id', 'f.at>={since}',
     ...FILTER_FIELDS.map(([field, column]) => column === lead ? `f.${column}={${field}}` : `({${field}} IS NULL OR f.${column}={${field}})`),
     'EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=f.project_id AND r.id=f.run_id)', runNotRetiring('f.project_id', 'f.run_id')];
-  if (keyed) conditions.push(seekBefore('f.at', '{at}', '{afterProject}'),
+  const initial = ['f.at<{until}'];
+  if (keyed) initial.push(seekBefore('f.at', '{at}', '{afterProject}'),
     '(f.at<{at} OR (f.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND f.run_id<{afterId}))))');
   return admittedPageSql({
     archived: false,
     keys: [['f.at', 'k_at'], ['f.run_id', 'k_id']],
-    seek: `FROM run_finished f INDEXED BY idx_run_finished_project${lead === null ? '' : `_${lead}`} WHERE ${conditions.join(' AND ')}`,
-    within: 'f.at DESC,f.run_id DESC',
+    source: `run_finished f INDEXED BY idx_run_finished_project${lead === null ? '' : `_${lead}`} WHERE ${conditions.join(' AND ')}`,
+    initial,
+    eligible: lead === null ? undefined : present(lead, keyed),
+    range: 'descending',
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: '{take}',
     select: `SELECT c.project_id,c.run_id AS id,c.task,c.result,c.error_code,c.harness,c.runner_id,c.at AS completed_at,r.dry_run,r.model,r.queued_at,r.started_at,
@@ -85,10 +97,10 @@ const endedSql = (lead: FactFilter | null, keyed: boolean) => {
     FROM top CROSS JOIN run_finished c ON c.project_id=top.k_project AND c.run_id=top.k_id CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id`,
   });
 };
-const LEADS: readonly (FactFilter | null)[] = [...FILTER_FIELDS.map(([, column]) => column), null];
+const LEADS: readonly (FactFilter | null)[] = [...FACT_FILTERS, null];
 const leadName = (lead: FactFilter | null) => (lead ?? 'project').split('_').map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join('');
 const endedPages = new Map(LEADS.map((lead) => [lead, [false, true].map((keyed) =>
-  namedStatement<EndedRunRow>(`runHours.endedBy${leadName(lead)}${keyed ? 'After' : ''}`, endedSql(lead, keyed)))] as const));
+  slottedRead<EndedRunRow>(`runHours.endedBy${leadName(lead)}${keyed ? 'After' : ''}`, endedSql(lead, keyed)))] as const));
 
 /** One page of finished runs: the window [since, until), the filters, how many rows, and the run the page continues after. */
 export interface EndedRunPage { since: number; until: number; filters: EndedRunFilters; limit: number; cursor?: EndedRunCursor }
@@ -101,10 +113,10 @@ export interface EndedRunPage { since: number; until: number; filters: EndedRunF
 export async function endedRuns(db: RelationalStore, admitted: AdmittedProjects, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
   const first = FILTER_FIELDS.find(([field]) => filters[field] !== undefined);
   const page = endedPages.get(first?.[1] ?? null)![Number(cursor !== undefined)]!;
-  const values: Record<string, BindValue> = { ...admittedProjectsBinds(admitted), since, until, take: limit + 1,
+  const values: Record<string, BindValue> = { since, until, take: limit + 1,
     ...Object.fromEntries(FILTER_FIELDS.map(([field]) => [field, filters[field] ?? null])),
     at: cursor?.completedAt ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null };
-  const [found] = await readSet(db, bindNamed(page, values));
+  const [found] = await readSet(db, bindAdmitted(page, admitted, values));
   const rows = found.slice(0, limit);
   const last = rows.at(-1);
   return { rows, next: found.length > limit && last !== undefined ? { completedAt: Number(last.completed_at), projectId: last.project_id, runId: last.id } : null };

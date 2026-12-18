@@ -3,6 +3,7 @@
  * work, changes no answer. The Projects are named here, as that is how a read leaves one out.
  */
 import { expect, it } from 'bun:test';
+import { admittedStatement, bindAdmitted } from '@myco-server-worker/db/auth/admitted-page.js';
 import { readRemovedRunners, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 import { capabilityCoverage } from '@myco-server-worker/db/storage/capability-coverage.js';
@@ -30,6 +31,15 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SEEN: AdmittedProjects = { kind: 'named', projectIds: ['a', 'b'] };
+
+it('refuses caller visibility overrides and absent filter values', () => {
+  const read = admittedStatement('test.filtered', 'SELECT project_id FROM v WHERE project_id={project}');
+  for (const slot of ['vEvery', 'vNamed']) expect(() => bindAdmitted(read, SEEN, { [slot]: null, project: 'a' })).toThrow(slot);
+  expect(() => bindAdmitted(read, SEEN)).toThrow('project');
+  // @ts-expect-error An absent option requires explicit null.
+  expect(() => bindAdmitted(read, SEEN, { project: undefined })).toThrow('project');
+});
+
 type Fixture = ReturnType<typeof sqliteEnv>;
 
 /** A Project with one of everything the aggregates count, `n` of each kind; its runner holds its running run. Project `a` queues the later task. */

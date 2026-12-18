@@ -1,9 +1,8 @@
 import { reaching, type SchemaStep } from './schema-step.js';
 import { activityAt } from './session-dates.js';
 import { LAST_ADMITTED_PAGES, NEXT_ADMITTED_FINISHED_RUNS, NEXT_ADMITTED_PAGES } from './schema-vNEXT-admitted-pages.js';
+import { FACT_FILTERS } from './runs/run-hours.js';
 
-/** The finished-run fields a page may lead by, each beside the Project in its own index. */
-const FINISHED_FILTERS = ['error_code', 'runner_id', 'harness', 'task', 'outcome'] as const;
 const WHY = 'A paged list seeks each admitted Project along its own index, so history in other Projects adds no page work.';
 
 /**
@@ -22,7 +21,9 @@ export const ADMITTED_PAGES_STEPS: readonly SchemaStep[] = [
   },
   {
     version: NEXT_ADMITTED_FINISHED_RUNS,
-    statements: FINISHED_FILTERS.map(filter => `CREATE INDEX IF NOT EXISTS idx_run_finished_project_${filter} ON run_finished(project_id,${filter},at,run_id)`),
+    statements: FACT_FILTERS.map(
+      filter => `CREATE INDEX IF NOT EXISTS idx_run_finished_project_${filter} ON run_finished(project_id,${filter},at,run_id)`,
+    ),
     reaches: reaching(['run_finished'], WHY),
   },
   {

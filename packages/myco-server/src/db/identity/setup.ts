@@ -1,6 +1,6 @@
 import { MemberWriteRefused } from '../../auth/member-write-refusal.js';
-import { FINISHED_SQL, IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
-import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { FINISHED_SQL } from '../run-statuses.js';
+import { queuedWorkRead } from '../runs/queue.js';
 import { RUN_ID_PREFIX } from '../../constants.js';
 import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v712.js';
 import { producedSql } from '../runs/run-output.js';
@@ -15,8 +15,8 @@ import { readWorkerFleet } from '../../core/worker-contacts.js';
 import { statedStoragePlan } from '../../core/storage-report.js';
 import { harnessKeyState } from '../../core/secrets.js';
 import type { AdmittedProjects, MachineScope } from '../../read/scope.js';
-import { admittedStatement, bindNamed, namedStatement } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 import { visibleProjectSql } from '../storage/visible-projects.js';
 
 const SETUP_CAPTURE_CANDIDATES_PER_HARNESS = 8;
@@ -41,9 +41,9 @@ export interface SetupObservations {
 
 /** Current claims and authority gate capture; retained history alone establishes no machine's progress. */
 export async function readSetupProgress(env: ServerEnv, scope: MachineScope, admitted: AdmittedProjects, now: number): Promise<SetupObservations> {
-  const statements = bindNamed(scope.all ? adminSetup : memberSetup, { ...admittedProjectsBinds(admitted), now, harnesses: SETUP_CAPTURE_HARNESS_IDS,
+  const statements = bindAdmitted(scope.all ? adminSetup : memberSetup, admitted, { now, harnesses: SETUP_CAPTURE_HARNESS_IDS,
     ...(scope.all ? {} : { member: scope.memberId }) });
-  const [observations, [held], outputs] = await readSet(env.db, statements, bindNamed(queuedWork, admittedProjectsBinds(admitted)), ...(scope.all ? [producedRead.bind(now, RUN_ID_PREFIX, RUN_ID_PREFIX_END)] : []));
+  const [observations, [held], outputs] = await readSet(env.db, statements, queuedWorkRead(admitted), ...(scope.all ? [producedRead.bind(now, RUN_ID_PREFIX, RUN_ID_PREFIX_END)] : []));
   const row = observations[0];
   if (row === undefined) throw new Error('Setup observations unavailable');
   // Members receive only the queue boolean, with no runner inventory or outcome history.
@@ -59,7 +59,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, adm
     runnersReady, workProduced: produced?.produced === 1,
     storagePlanStated: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? await statedStoragePlan(env) !== null : null,
 
-    queuedWithoutRunner: held?.queued === 1 && row.enabled_runner === 0,
+    queuedWithoutRunner: held !== undefined && row.enabled_runner === 0,
   };
 }
 
@@ -71,8 +71,6 @@ export async function readOwnerLinked(db: RelationalStore): Promise<boolean> {
 }
 
 type SetupRow = { signed_in: number; projects: number; live_capture: number; enabled_runner: number };
-const queuedWork = admittedStatement<{ queued: number }>('identity.setupQueued', `SELECT EXISTS (SELECT 1 FROM v CROSS JOIN agent_runs a INDEXED BY idx_agent_runs_project_live
-    ON a.project_id = v.project_id AND a.status = '${runStatus.key.queued}' AND a.${IN_FLIGHT_RUN_STATUSES}) AS queued`);
 function setupStatement(all: boolean) {
   const liveClaim = `EXISTS (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_machine
     WHERE c.machine_id = mc.machine_id AND c.member_id = mc.member_id AND ${credentialLive('c', '{now}')})`;
@@ -97,7 +95,7 @@ function setupStatement(all: boolean) {
     ${all ? `(SELECT COUNT(*) FROM projects p INDEXED BY sqlite_autoindex_projects_1 WHERE p.project_id > '' AND p.archived_at IS NULL)` : '0'} AS projects,
     ${capture} AS live_capture,
     EXISTS (SELECT 1 FROM runners WHERE id > '' AND state = 'enabled') AS enabled_runner`;
-  return all ? namedStatement<SetupRow>('identity.setupAdmin', select) : admittedStatement<SetupRow>('identity.setupMember', select, { archived: true });
+  return all ? slottedRead<SetupRow>('identity.setupAdmin', select) : admittedStatement<SetupRow>('identity.setupMember', select, { archived: true });
 }
 const adminSetup = setupStatement(true);
 const memberSetup = setupStatement(false);

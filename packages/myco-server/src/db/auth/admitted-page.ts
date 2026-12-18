@@ -1,38 +1,69 @@
-/**
- * P: the one shape of a paged list across Projects. Each admitted Project (V) seeks its own next candidates along a
- * Project-leading index with every filter inside the seek, at most `take` of them; the candidates merge in the
- * list's public order, the page takes `take` of them, and only those final keys are hydrated. A caller with one
- * Project and a caller with every Project run the same statement, and history in a Project outside V is never read.
- */
-import { admittedProjectsSql } from './visibility.js';
-import { read, type BindValue, type Statement } from '../index.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedProjectsBinds, admittedProjectsSql } from './visibility.js';
+import { bindSlotted, slottedRead, type SlottedRead } from '../slotted-read.js';
+import type { BindValue } from '../index.js';
 
-export interface AdmittedPage {
-  /** Whether V counts archived Projects; V's own slots are bound by `admittedProjectsBinds`. */
+type PageKey = readonly [expression: string, name: string];
+
+interface AdmittedPage {
   readonly archived: boolean;
-  /** Each key a seek emits, as `[expression over the seek's rows, name]`; names start with `k_` and are unique. */
-  readonly keys: readonly (readonly [expression: string, name: string])[];
-  /** The seek's FROM and WHERE, over one Project: `v.project_id`. */
-  readonly seek: string;
-  /** The seek's order inside its Project. */
-  readonly within: string;
-  /** The public order over the key names and `k_project`, ties included. */
+  /** In index order within one Project, with unique aliases for the merge. */
+  readonly keys: readonly [instant: PageKey, tie: PageKey, ...rest: PageKey[]];
+  /** One Project's indexed source and all residual predicates, including the lower time bound. */
+  readonly source: string;
+  /** Upper bounds and the public cursor apply to the first seek. Each successor starts strictly beyond it. */
+  readonly initial?: readonly string[];
+  /** Indexed presence checks that can rule out an entire Project before opening its range. */
+  readonly eligible?: string;
+  /** A window whose index differs from public order must be sorted as a whole. */
+  readonly range: 'descending' | 'ascendingNullsFirst' | 'window';
+  /** Public order over the key names and k_project, ties included. */
   readonly order: string;
-  /** The slot of the page size plus one: the extra key tells whether another match exists and is never shown. */
+  /** Global key count, including any lookahead row. */
   readonly take: string;
-  /** The presented columns over `top` (the final keys) and whatever it joins by key, from `FROM top` on. */
+  /** Hydrate the final keys from top. */
   readonly select: string;
 }
 
+/**
+ * SQLite orders the recursive queue by the full public tuple. Its head is the next global cutoff: with one key
+ * per nonempty Project queued, no unread successor can precede it. Only a prefix emitted before LIMIT advances
+ * its Project. A short page drains every range. The outer order also orders the hydrated result.
+ */
 export function admittedPageSql(page: AdmittedPage): string {
-  const { archived, keys, seek, within, order, take, select } = page;
-  const names = keys.map(([, name]) => name);
-  return `WITH v(project_id) AS (${admittedProjectsSql(archived)}),
-  k AS (SELECT v.project_id AS k_project,${names.map((name, at) => `json_extract(j.value,'$[${at}]') AS ${name}`).join(',')}
-    FROM v CROSS JOIN json_each((SELECT json_group_array(json_array(${names.join(',')})) FROM (SELECT ${keys.map(([expression, name]) => `${expression} AS ${name}`).join(',')}
-      ${seek} ORDER BY ${within} LIMIT ${take}))) j),
-  top AS MATERIALIZED (SELECT * FROM k ORDER BY ${order} LIMIT ${take})
-  ${select} ORDER BY ${order}`;
+  const { archived, keys, source, range, order, take, select } = page;
+  const initial = page.initial?.map(test => ` AND ${test}`).join('') ?? '';
+  const projects = `v(project_id) AS (${admittedProjectsSql(archived)})`;
+  const finish = `${select} ORDER BY ${order}`;
+  if (range === 'window') {
+    const columns = keys.map(([expression, name]) => `${expression} AS ${name}`).join(',');
+    return `WITH ${projects}, top AS (SELECT v.project_id AS k_project,${columns}
+      FROM v CROSS JOIN ${source}${initial} ORDER BY ${order} LIMIT ${take}) ${finish}`;
+  }
+
+  const ascending = range === 'ascendingNullsFirst';
+  const within = keys.map(([expression]) => expression + (ascending ? '' : ' DESC'));
+  const values = keys.map(([expression]) => expression).join(',');
+  const columns = keys.map(([, name], i) => `json_extract(j.value,'$[${i}]') AS ${name}`).join(',');
+  const first = (bounds: string, sort = within) =>
+    `(SELECT json_array(json_array(${values})) FROM ${source}${bounds} ORDER BY ${sort.join(',')} LIMIT 1)`;
+  const [instant, at] = keys[0];
+  const rest = keys.slice(1);
+  const comparison = ascending ? '>' : '<';
+  // Separate equality and strict time ranges let an expression index seek directly into a tie.
+  const tieKeys = rest.map(([expression]) => expression).join(',');
+  const tieValues = rest.map(([, name]) => `v.${name}`).join(',');
+  const tied = first(` AND ${instant} IS v.${at} AND (${tieKeys})${comparison}(${tieValues})`, within.slice(1));
+  const later = first(` AND ${instant}${comparison}v.${at}`);
+  const next = ascending ? `CASE WHEN v.${at} IS NULL THEN ${first(` AND ${instant} IS NOT NULL`)} ELSE ${later} END` : later;
+  // The scalar subquery yields NULL at exhaustion. json_each then emits no successor.
+  const prefix = (from: string, candidate: string) => `SELECT v.project_id AS k_project,${columns},v.project_id AS project_id
+    FROM ${from} CROSS JOIN json_each(${candidate}) j`;
+  return `WITH RECURSIVE ${projects}, top AS (
+    ${prefix('v', first(initial))}${page.eligible ? ` WHERE ${page.eligible}` : ''}
+    UNION ALL ${prefix('top v', `COALESCE(${tied},${next})`)}
+    ORDER BY ${order} LIMIT ${take})
+    ${finish}`;
 }
 
 /**
@@ -44,24 +75,18 @@ export function admittedPageSql(page: AdmittedPage): string {
 export const seekBefore = (instant: string, at: string, after: string): string =>
   `${instant}<${at}+(v.project_id<=${after})`;
 
-/** A statement whose `{name}` markers become numbered slots in order of first use, with the slot names in that order. */
-export interface NamedStatement<Row = Record<string, unknown>> { statement: Statement<BindValue[], Row, 'read'>; slots: readonly string[] }
-export function namedStatement<Row = Record<string, unknown>>(name: string, template: string): NamedStatement<Row> {
-  const slots: string[] = [];
-  const sql = template.replace(/\{([a-z]+)\}/gi, (_, slot: string) => {
-    if (!slots.includes(slot)) slots.push(slot);
-    return `?${slots.indexOf(slot) + 1}`;
-  });
-  return { statement: read<BindValue[], Row>({ name, sql }), slots };
+/** Visibility owns its slots, even when the caller supplies a dynamic set of filters. */
+export function bindAdmitted<Row>(variant: SlottedRead<Row>, admitted: AdmittedProjects | ProjectKey, values: Readonly<Record<string, BindValue>> = {}) {
+  const scope = admittedProjectsBinds(admitted);
+  for (const slot of Object.keys(scope)) {
+    if (Object.hasOwn(values, slot)) throw new Error(`${variant.statement.name}: reserved visibility slot ${slot}`);
+  }
+  return bindSlotted(variant, { ...scope, ...values });
 }
-
-/** The statement bound with each of its slots' values by name. */
-export const bindNamed = <Row>({ statement, slots }: NamedStatement<Row>, values: Readonly<Record<string, BindValue>>) =>
-  statement.bind(...slots.map(slot => values[slot] ?? null));
 
 /**
  * A count, total or summary over the admitted Projects: `select` reads FROM `v`, and each Project seeks its own rows, so
  * history in a Project outside V adds no work. A statement of more than one row states its order: V's own is not one.
  */
-export const admittedStatement = <Row = Record<string, unknown>>(name: string, select: string, { archived = false } = {}): NamedStatement<Row> =>
-  namedStatement<Row>(name, `WITH v(project_id) AS (${admittedProjectsSql(archived)}) ${select}`);
+export const admittedStatement = <Row = Record<string, unknown>>(name: string, select: string, { archived = false } = {}): SlottedRead<Row> =>
+  slottedRead<Row>(name, `WITH v(project_id) AS (${admittedProjectsSql(archived)}) ${select}`);

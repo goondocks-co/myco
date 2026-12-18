@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet } from '../index.js';
 import { capabilityExplicitlyOnSql, capabilityOnSql } from '../settings/admission.js';
 
@@ -20,6 +19,6 @@ const needing = admittedStatement<{ projectId: string }>('repositoryNotices.need
 
 /** Up to `limit` admitted Projects with no repository whose requested capabilities are explicitly on, or scheduled and effectively on. */
 export async function projectsNeedingRepository(db: RelationalStore, request: { requests: readonly CodeRequest[]; projects: AdmittedProjects | ProjectKey; limit: number }): Promise<string[]> {
-  const [rows] = await readSet(db, bindNamed(needing, { ...admittedProjectsBinds(request.projects), requests: JSON.stringify(request.requests), limit: request.limit }));
+  const [rows] = await readSet(db, bindAdmitted(needing, request.projects, { requests: JSON.stringify(request.requests), limit: request.limit }));
   return rows.map(row => row.projectId);
 }

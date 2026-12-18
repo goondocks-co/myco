@@ -6,8 +6,8 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { runResultSql } from '../runs/run-output.js';
 import { first, read, readSet } from '../index.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedPageSql, bindNamed, namedStatement } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedPageSql, bindAdmitted } from '../auth/admitted-page.js';
+import { slottedRead } from '../slotted-read.js';
 import { runNotRetiring } from '../runs/evidence-schema.js';
 import { requestedProfileValue } from '../run-profile.js';
 import { attemptHarnessSql } from '../runs/attempt-harness.js';
@@ -45,14 +45,14 @@ const columns = `a.runner_payer,a.runner_fallback_reason,a.attempt_id,a.claimed_
  * Each admitted Project's next attempts of the runner, along the runner's attempts in that Project, merged newest claim
  * first by the claim, the attempt, the Project and the run. Archived Projects count: a runner's history keeps them.
  */
-const attempts = (keyed: boolean) => namedStatement<RunnerAttemptRow>(`runners.recentRuns${keyed ? 'After' : ''}`, admittedPageSql({
+const attempts = (keyed: boolean) => slottedRead<RunnerAttemptRow>(`runners.recentRuns${keyed ? 'After' : ''}`, admittedPageSql({
   archived: true,
   keys: [['a.claimed_at', 'k_at'], ['a.attempt_id', 'k_attempt'], ['a.run_id', 'k_id']],
-  seek: `FROM agent_run_attempts a INDEXED BY idx_runner_attempt_project WHERE a.runner_id={runner} AND a.project_id=v.project_id
-    AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=a.project_id AND r.id=a.run_id) AND ${runNotRetiring('a.project_id', 'a.run_id')}
-    ${keyed ? `AND a.claimed_at<={at} AND (a.claimed_at<{at} OR (a.claimed_at={at} AND (a.attempt_id<{attempt}
-      OR (a.attempt_id={attempt} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND a.run_id<{afterId}))))))` : ''}`,
-  within: 'a.claimed_at DESC,a.attempt_id DESC,a.run_id DESC',
+  source: `agent_run_attempts a INDEXED BY idx_runner_attempt_project WHERE a.runner_id={runner} AND a.project_id=v.project_id
+    AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=a.project_id AND r.id=a.run_id) AND ${runNotRetiring('a.project_id', 'a.run_id')}`,
+  initial: keyed ? [`a.claimed_at<={at} AND (a.claimed_at<{at} OR (a.claimed_at={at} AND (a.attempt_id<{attempt}
+      OR (a.attempt_id={attempt} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND a.run_id<{afterId}))))))`] : [],
+  range: 'descending',
   order: 'k_at DESC,k_attempt DESC,k_project DESC,k_id DESC',
   take: '{limit}',
   select: `SELECT ${columns} FROM top CROSS JOIN agent_run_attempts a ON a.project_id=top.k_project AND a.run_id=top.k_id AND a.attempt_id=top.k_attempt
@@ -68,7 +68,7 @@ export interface RunnerAttemptKey { claimedAt: number; attemptId: string; projec
 
 /** Up to `limit` of a runner's attempts in the admitted Projects, newest claim first, after `cursor` where one is given. */
 export async function runnerAttempts(db: RelationalStore, admitted: AdmittedProjects, runnerId: string, limit: number, cursor?: RunnerAttemptKey): Promise<RunnerAttemptRow[]> {
-  const [rows] = await readSet(db, bindNamed(pages[Number(cursor !== undefined)]!, { ...admittedProjectsBinds(admitted), runner: runnerId, limit,
+  const [rows] = await readSet(db, bindAdmitted(pages[Number(cursor !== undefined)]!, admitted, { runner: runnerId, limit,
     at: cursor?.claimedAt ?? null, attempt: cursor?.attemptId ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null }));
   return rows;
 }

@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, write, type BindValue } from '../index.js';
+import { bindSlotted, slottedRead, type SlottedRead } from '../slotted-read.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -114,8 +115,7 @@ function bandsOf(f: OriginFilter): number[] {
   return [BANDS.unsourced, BANDS.rewritten, BANDS.merged];
 }
 
-type Statement = ReturnType<typeof read<BindValue[], Record<string, unknown>>>;
-const PAGES = new Map<string, { statement: Statement; slots: readonly string[] }>();
+const PAGES = new Map<string, SlottedRead>();
 
 /**
  * One page statement per band set, equality filters and cursor: each band is its own walk of the index that leads with
@@ -135,12 +135,7 @@ function pageOf(bands: readonly number[], equality: Equality, after: boolean) {
     FROM (SELECT fact_project,fact_id FROM (${bands.map(walk).join(' UNION ALL ')}) ORDER BY fact_at DESC,fact_id DESC LIMIT {limit}) page
     CROSS JOIN spores ON spores.project_id=page.fact_project AND spores.id=page.fact_id
     ORDER BY spores.created_at DESC,spores.id DESC`;
-  const slots: string[] = [];
-  const sql = template.replace(/\{([a-zA-Z]+)\}/g, (_, slot: string) => {
-    if (!slots.includes(slot)) slots.push(slot);
-    return `?${slots.indexOf(slot) + 1}`;
-  });
-  const made = { statement: read<BindValue[], Record<string, unknown>>({ name: `sporeOrigins.page${key}`, sql }), slots };
+  const made = slottedRead(`sporeOrigins.page${key}`, template);
   PAGES.set(key, made);
   return made;
 }
@@ -163,10 +158,10 @@ export async function readOriginPage(db: RelationalStore, request: {
   const curated = f.origin === 'saved' ? 0 : 1;
   const minSources = f.minSources ?? 0;
   const equality: Equality = f.status !== undefined ? (f.observationType !== undefined ? 'statusType' : 'status') : f.observationType !== undefined ? 'type' : 'band';
-  const { statement, slots } = pageOf(bandsOf(f), equality, after !== null);
+  const page = pageOf(bandsOf(f), equality, after !== null);
   const values: Record<string, BindValue> = { project: projectId, status: f.status ?? null, type: f.observationType ?? null,
     at: after?.createdAt ?? null, afterId: after?.id ?? null, limit: limit + 1 };
-  const [done, rows, counted] = await readSet(db, ready.bind(), statement.bind(...slots.map(slot => values[slot]!)),
+  const [done, rows, counted] = await readSet(db, ready.bind(), bindSlotted(page, values),
     total.bind(projectId, curated, minSources, f.status ?? null, f.observationType ?? null));
   if (done[0]?.done !== 1) return { state: 'building' };
   return { state: 'ready', rows, total: Number(counted[0]?.n ?? 0) };

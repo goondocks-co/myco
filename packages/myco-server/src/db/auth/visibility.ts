@@ -84,18 +84,18 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
 
 /**
  * V: the Projects a paged list reads, one row per Project, in a single statement text for every caller, chosen by
- * the named slots this builder owns and `admittedProjectsBinds` fills: `{every}` (1 or 0) admits every Project, active
- * ones only unless `archived` (a list's own choice, inlined); `{named}` (a JSON array) admits the Projects named,
+ * the named slots this builder owns and `admittedProjectsBinds` fills: `{vEvery}` (1 or 0) admits every Project, active
+ * ones only unless `archived` (a list's own choice, inlined); `{vNamed}` (a JSON array) admits the Projects named,
  * archived or not. A person's own Projects are every Project while Projects are open to every person on the server;
  * that arm is the one the membership rule replaces, here and in the binds alone.
  */
 export function admittedProjectsSql(archived: boolean): string {
-  return `SELECT p.project_id FROM projects p WHERE {every}=1${archived ? '' : ' AND p.archived_at IS NULL'}
-    UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each({named})) n CROSS JOIN projects p ON p.project_id=n.value`;
+  return `SELECT p.project_id FROM projects p WHERE {vEvery}=1${archived ? '' : ' AND p.archived_at IS NULL'}
+    UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each({vNamed})) n CROSS JOIN projects p ON p.project_id=n.value`;
 }
 
 /** The binds of `admittedProjectsSql` for an admitted relation or one admitted Project. */
-export function admittedProjectsBinds(admitted: AdmittedProjects | ProjectKey): { every: 0 | 1; named: string } {
-  if ('projectId' in admitted) return { every: 0, named: JSON.stringify([admitted.projectId]) };
-  return admitted.kind === 'named' ? { every: 0, named: JSON.stringify(admitted.projectIds) } : { every: 1, named: '[]' };
+export function admittedProjectsBinds(admitted: AdmittedProjects | ProjectKey): { vEvery: 0 | 1; vNamed: string } {
+  if ('projectId' in admitted) return { vEvery: 0, vNamed: JSON.stringify([admitted.projectId]) };
+  return admitted.kind === 'named' ? { vEvery: 0, vNamed: JSON.stringify(admitted.projectIds) } : { vEvery: 1, vNamed: '[]' };
 }

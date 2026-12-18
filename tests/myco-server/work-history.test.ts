@@ -154,11 +154,10 @@ describe('work history', () => {
     } finally { r.sqlite.close(); }
   });
 
-  it('pages a custom range by key, with no totals, and pages stay stable when a newer run lands', async () => {
+  it('pages a custom range without totals across a newer run and an orphaned contribution', async () => {
     const r = await rig();
     try {
-      const size = WORK_TIMELINE_PAGE + 5;
-      const ids = Array.from({ length: size }, (_, i) => `f_${String(i).padStart(3, '0')}`);
+      const ids = Array.from({ length: WORK_TIMELINE_PAGE + 5 }, (_, i) => `f_${String(i).padStart(3, '0')}`);
       ids.forEach((id, i) => r.run('proj_1', id, 'turn-cards', 'failed', NOW - i * 1000));
       // Another Project's run at the instant the first page ends on: the page ends between the two, and the next lists the other.
       r.run('proj_2', 'f_199', 'turn-cards', 'failed', NOW - 199_000);
@@ -173,6 +172,11 @@ describe('work history', () => {
       const seen = [...first.timeline, ...second.timeline].map((row: any) => row.id);
       expect(seen).toEqual([...ids.slice(0, 200), 'f_199', ...ids.slice(200)]);
       expect((await page()).timeline[0].id).toBe('f_newer');
+
+      r.sqlite.run("UPDATE work_run_contribution SET run_id='orphan' WHERE project_id='proj_1' AND run_id='f_newer'");
+      const short = await page();
+      expect(short.timeline).toHaveLength(WORK_TIMELINE_PAGE - 1);
+      expect((await page(short.cursor)).timeline.map((row: any) => row.id)).toEqual(seen.slice(WORK_TIMELINE_PAGE - 1));
     } finally { r.sqlite.close(); }
   });
 

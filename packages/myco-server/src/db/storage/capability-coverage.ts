@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet } from '../index.js';
 import { capabilityOnSql } from '../settings/admission.js';
 
@@ -11,6 +10,6 @@ const coverage = admittedStatement<{ capability: string; projects: number; off_i
 
 /** For each of `capabilities`, how many Projects are admitted and in how many of them it is off; none is listed where no Project is admitted. */
 export async function capabilityCoverage(db: RelationalStore, admitted: AdmittedProjects, capabilities: readonly string[]): Promise<Map<string, { projects: number; off: number }>> {
-  const [rows] = await readSet(db, bindNamed(coverage, { ...admittedProjectsBinds(admitted), capabilities: JSON.stringify(capabilities) }));
+  const [rows] = await readSet(db, bindAdmitted(coverage, admitted, { capabilities: JSON.stringify(capabilities) }));
   return new Map(rows.map(row => [row.capability, { projects: row.projects, off: row.off_in }]));
 }

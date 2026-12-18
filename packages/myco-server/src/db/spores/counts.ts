@@ -1,8 +1,7 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { read, readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
@@ -133,7 +132,7 @@ export type CountAnswer<T> = { state: 'ready'; value: T } | { state: 'building' 
 /** How many spores of the admitted Projects the filters admit, read from the counters; `building` until existing spores have been counted. */
 export async function sporeTotal(db: RelationalStore, admitted: AdmittedProjects | ProjectKey, f: SporeCountFilters): Promise<CountAnswer<number>> {
   const [ready, total] = await readSet(db, READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE),
-    bindNamed(TOTALS[sourceOf(f)], { ...admittedProjectsBinds(admitted), ...filterBinds(f) }));
+    bindAdmitted(TOTALS[sourceOf(f)], admitted, filterBinds(f)));
   return ready[0]?.done === 1 ? { state: 'ready', value: Number(total[0]?.n ?? 0) } : { state: 'building' };
 }
 
@@ -148,12 +147,11 @@ export async function sporeTotalAndFacets(db: RelationalStore, admitted: Admitte
   Promise<CountAnswer<{ total: number; facets: SporeFacetCounts }>> {
   const source = sourceOf(f);
   const filters = filterBinds(f);
-  const within = { ...admittedProjectsBinds(admitted), ...filters };
   const [ready, total, types, projects] = await readSet(db,
     READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE),
-    bindNamed(TOTALS[source], within),
-    bindNamed(BY_TYPE[source], { ...within, type: null }),
-    bindNamed(BY_PROJECT[source], { ...admittedProjectsBinds(readable), ...filters }));
+    bindAdmitted(TOTALS[source], admitted, filters),
+    bindAdmitted(BY_TYPE[source], admitted, { ...filters, type: null }),
+    bindAdmitted(BY_PROJECT[source], readable, filters));
   if (ready[0]?.done !== 1) return { state: 'building' };
   const tally = (rows: readonly { k: string; n: number }[]) => Object.fromEntries(rows.map(r => [r.k, Number(r.n)]));
   return { state: 'ready', value: { total: Number(total[0]?.n ?? 0), facets: { type: tally(types), project: tally(projects) } } };

@@ -19,8 +19,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { trigger, type Trigger } from '../ddl.js';
 import { write, type Bound } from '../index.js';
-import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
-import { admittedProjectsBinds } from '../auth/visibility.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { HOUR_MS } from './run-hours.js';
@@ -88,8 +87,7 @@ export const REQUEUED_INDEX = `CREATE INDEX IF NOT EXISTS idx_agent_runs_requeue
  * whether a machine took them, and the queued work still waiting now, one row per Project, from the queue's own counters.
  */
 export function waitHourReads(admitted: AdmittedProjects, since: number, until: number): [Bound<WaitHourRow, 'read'>, Bound<StillWaitingRow, 'read'>] {
-  const within = admittedProjectsBinds(admitted);
-  return [bindNamed(ended, { ...within, since, until }), bindNamed(stillWaiting, within)];
+  return [bindAdmitted(ended, admitted, { since, until }), bindAdmitted(stillWaiting, admitted)];
 }
 
 const expired = write<[before: number, limit: number], { gone: number }>({ name: 'waitHours.prune', sql: `DELETE FROM run_wait_hour WHERE (${KEY}) IN
