@@ -13,9 +13,9 @@ export type ProjectFilter =
   | { readonly all: false; readonly projectIds: readonly string[] };
 
 /**
- * The Projects a paged list may read, as the access decision admitted them: every Project, the caller's own, or the
- * Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it, and only
- * `admittedProjectsSql` turns it into rows.
+ * The Projects a list, count or summary may read, as the access decision admitted them: every Project, the caller's
+ * own, or the Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it,
+ * and only `admittedProjectsSql` turns it into rows.
  */
 export type AdmittedProjects = Readonly<
   | { kind: 'unrestricted' }

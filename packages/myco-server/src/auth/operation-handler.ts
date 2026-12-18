@@ -60,7 +60,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -478,9 +478,10 @@ function setBindings(db: RelationalStore, decision: Authorized, { env, now }: Se
   const { scope, memberId } = dashboardProjects(decision);
   const projects = projectFilter(scope);
   const admitted = admittedProjects(scope);
+  const readable = callerProjects(scope);
   const admin = dashboardAdmin(decision);
   return {
-    db, projects, admitted, memberId, now, admin,
+    db, projects, admitted, readable, memberId, now, admin,
     search: (request: SearchRequest) => searchAcross({ ...env, db }, projects, request, `member:${memberId}`, now),
     taskDescriptions: () => readTaskDescriptions({ ...env, db }, projects),
     workNow: (cursor: ProjectCursor | null) => readWorkNow({ ...env, db }, admitted, now, admin, cursor),
