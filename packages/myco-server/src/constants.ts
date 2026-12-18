@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_ADMITTED_PAGES } from './db/schema-vNEXT-admitted-pages.js';
-export const SERVER_SCHEMA_VERSION = NEXT_ADMITTED_PAGES;
+import { LAST_ADMITTED_PAGES } from './db/schema-vNEXT-admitted-pages.js';
+export const SERVER_SCHEMA_VERSION = LAST_ADMITTED_PAGES;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */

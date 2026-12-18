@@ -4,16 +4,4 @@ CREATE INDEX IF NOT EXISTS idx_sessions_activity_project ON sessions(project_id,
 
 CREATE INDEX IF NOT EXISTS idx_sessions_working_project ON sessions(project_id,working_since) WHERE working_since IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_run_finished_project_error_code ON run_finished(project_id,error_code,at,run_id);
-
-CREATE INDEX IF NOT EXISTS idx_run_finished_project_runner_id ON run_finished(project_id,runner_id,at,run_id);
-
-CREATE INDEX IF NOT EXISTS idx_run_finished_project_harness ON run_finished(project_id,harness,at,run_id);
-
-CREATE INDEX IF NOT EXISTS idx_run_finished_project_task ON run_finished(project_id,task,at,run_id);
-
-CREATE INDEX IF NOT EXISTS idx_run_finished_project_outcome ON run_finished(project_id,outcome,at,run_id);
-
-CREATE INDEX IF NOT EXISTS idx_runner_attempt_project ON agent_run_attempts(runner_id,project_id,claimed_at,attempt_id,run_id);
-
 INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '884');
