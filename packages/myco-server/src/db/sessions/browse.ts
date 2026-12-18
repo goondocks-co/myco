@@ -176,7 +176,7 @@ function variantSql(shape: Shape): string {
   const index = session ? '' : window === 'activity' ? SESSIONS_ACTIVE_INDEX : window === 'working' ? SESSIONS_WORKING_INDEX : SESSIONS_LISTED_INDEX;
   const activeFrom = window === 'start' ? '' : `, ${ACTIVE_FROM}`;
   return admittedPageSql({
-    v: { every: '{every}', named: '{named}', archived: false },
+    archived: false,
     keys: [[O, 'k_at'], ['s.session_id', 'k_id']],
     seek: `FROM sessions s${index === '' ? '' : ` INDEXED BY ${index}`} WHERE ${conditions.join(' AND ')}`,
     within: `${O} DESC, s.session_id DESC`,

@@ -77,7 +77,7 @@ const endedSql = (lead: FactFilter | null, keyed: boolean) => {
   if (keyed) conditions.push(seekBefore('f.at', '{at}', '{afterProject}'),
     '(f.at<{at} OR (f.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND f.run_id<{afterId}))))');
   return admittedPageSql({
-    v: { every: '{every}', named: '{named}', archived: false },
+    archived: false,
     keys: [['f.at', 'k_at'], ['f.run_id', 'k_id']],
     seek: `FROM run_finished f INDEXED BY idx_run_finished_project${lead === null ? '' : `_${lead}`} WHERE ${conditions.join(' AND ')}`,
     within: 'f.at DESC,f.run_id DESC',

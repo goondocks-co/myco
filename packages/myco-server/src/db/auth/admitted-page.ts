@@ -8,8 +8,8 @@ import { admittedProjectsSql } from './visibility.js';
 import { read, type BindValue, type Statement } from '../index.js';
 
 export interface AdmittedPage {
-  /** Slot expressions of V: whether every Project is admitted, the Projects named, and whether archived ones count. */
-  readonly v: { every: string; named: string; archived: boolean };
+  /** Whether V counts archived Projects; V's own slots are bound by `admittedProjectsBinds`. */
+  readonly archived: boolean;
   /** Each key a seek emits, as `[expression over the seek's rows, name]`; names start with `k_` and are unique. */
   readonly keys: readonly (readonly [expression: string, name: string])[];
   /** The seek's FROM and WHERE, over one Project: `v.project_id`. */
@@ -25,9 +25,9 @@ export interface AdmittedPage {
 }
 
 export function admittedPageSql(page: AdmittedPage): string {
-  const { v, keys, seek, within, order, take, select } = page;
+  const { archived, keys, seek, within, order, take, select } = page;
   const names = keys.map(([, name]) => name);
-  return `WITH v(project_id) AS (${admittedProjectsSql(v.every, v.named, v.archived)}),
+  return `WITH v(project_id) AS (${admittedProjectsSql(archived)}),
   k AS (SELECT v.project_id AS k_project,${names.map((name, at) => `json_extract(j.value,'$[${at}]') AS ${name}`).join(',')}
     FROM v CROSS JOIN json_each((SELECT json_group_array(json_array(${names.join(',')})) FROM (SELECT ${keys.map(([expression, name]) => `${expression} AS ${name}`).join(',')}
       ${seek} ORDER BY ${within} LIMIT ${take}))) j),

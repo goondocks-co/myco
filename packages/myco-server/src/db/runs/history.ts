@@ -119,7 +119,7 @@ const timeline = (keyed: boolean) => {
   if (keyed) conditions.push(seekBefore('c.at', '{at}', '{afterProject}'),
     '(c.at<{at} OR (c.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND c.run_id<{afterId}))))');
   return namedStatement(`runs.workTimeline${Number(keyed)}`, admittedPageSql({
-    v: { every: '{every}', named: '{named}', archived: false },
+    archived: false,
     keys: [['c.at', 'k_at'], ['c.run_id', 'k_id']],
     seek: `FROM work_run_contribution c INDEXED BY idx_work_timeline_project CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
       WHERE ${conditions.join(' AND ')}`,

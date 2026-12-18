@@ -103,7 +103,7 @@ function variant(flags: ReadonlySet<Flag>): NamedStatement {
   if (flags.has('after')) conditions.push('created_at <= {at}',
     '(created_at < {at} OR (created_at = {at} AND (id < {afterId} OR (id = {afterId} AND v.project_id < {afterProject}))))');
   const template = admittedPageSql({
-    v: { every: '{every}', named: '{named}', archived: false },
+    archived: false,
     keys: [['spores.created_at', 'k_at'], ['spores.id', 'k_id']],
     seek: `FROM spores INDEXED BY ${indexOf(flags)} WHERE ${conditions.join(' AND ')}`,
     within: 'spores.created_at DESC, spores.id DESC',

@@ -153,13 +153,12 @@ function latestStep(step: Record<string, unknown> | null, call: Record<string, u
 async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
   const data = await todayRunning(db, admitted);
   const rows = data.rows.map((row): NowRunning => {
-    const key = `${String(row.project_id)}\0${String(row.id)}`;
-    const attempt = data.profiles.get(key);
-    const harness = str(row.harness) ?? str(attempt?.harness);
+    const harness = str(row.harness) ?? str(row.attempt_harness);
     return {
       runId: String(row.id), projectId: String(row.project_id), task: String(row.task ?? ''), what: taskName(str(row.task)),
-      machine: str(row.runner), runnerId: str(row.runner_id), heardAt: num(row.heard_at), harness, model: str(row.model) ?? str(attempt?.model), startedAt: num(row.started_at),
-      step: latestStep(data.steps.get(key) ?? null, data.calls.get(key) ?? null, harness),
+      machine: str(row.runner), runnerId: str(row.runner_id), heardAt: num(row.heard_at), harness, model: str(row.model) ?? str(row.attempt_model), startedAt: num(row.started_at),
+      step: latestStep(row.step === null ? null : { kind: row.step_kind, tool: row.step_tool, target: row.step_target, started_at: row.step_at },
+        row.call === null ? null : { tool_name: row.call_tool, op: row.call_op, recorded_at: row.call_at }, harness),
     };
   });
   return { rows, total: data.total, hasMore: data.hasMore };

@@ -54,7 +54,7 @@ const admittedPages = (status: boolean, after: boolean) => {
   if (after) conditions.push(seekBefore('p.updated_at', '{at}', '{afterProject}'),
     '(p.updated_at<{at} OR (p.updated_at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND p.plan_key<{afterKey}))))');
   return namedStatement<PlanListRow>(`planPages.admitted${status ? 'Status' : ''}${after ? 'After' : ''}`, admittedPageSql({
-    v: { every: '{every}', named: '{named}', archived: false },
+    archived: false,
     keys: [['p.updated_at', 'k_at'], ['p.plan_key', 'k_id']],
     seek: `FROM plans p INDEXED BY ${status ? 'idx_plans_project_status_updated' : 'idx_plans_project_updated'} WHERE ${conditions.join(' AND ')}`,
     within: 'p.updated_at DESC,p.plan_key DESC',

@@ -46,7 +46,7 @@ const columns = `a.runner_payer,a.runner_fallback_reason,a.attempt_id,a.claimed_
  * first by the claim, the attempt, the Project and the run. Archived Projects count: a runner's history keeps them.
  */
 const attempts = (keyed: boolean) => namedStatement<RunnerAttemptRow>(`runners.recentRuns${keyed ? 'After' : ''}`, admittedPageSql({
-  v: { every: '{every}', named: '{named}', archived: true },
+  archived: true,
   keys: [['a.claimed_at', 'k_at'], ['a.attempt_id', 'k_attempt'], ['a.run_id', 'k_id']],
   seek: `FROM agent_run_attempts a INDEXED BY idx_runner_attempt_project WHERE a.runner_id={runner} AND a.project_id=v.project_id
     AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=a.project_id AND r.id=a.run_id) AND ${runNotRetiring('a.project_id', 'a.run_id')}
