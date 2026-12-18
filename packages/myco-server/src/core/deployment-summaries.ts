@@ -3,7 +3,7 @@ import { runnerAttempts, runnerFacts, type RunnerAttemptKey } from '../db/runner
 import { readFleetProjection } from '../db/runs/fleet.js';
 import { listAgents } from '../db/runs/state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
-import type { AdmittedProjects, ProjectFilter } from '../read/scope.js';
+import type { AdmittedProjects } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
 import { deploymentSettings } from './deployment-settings.js';
 import { readCredentialStatus, readDeploymentStatus } from './deployment-status.js';
@@ -19,8 +19,6 @@ export interface SummaryViewer {
   memberId: string;
   owner: boolean;
   admin: boolean;
-  projects: ProjectFilter;
-  /** The Projects the viewer is admitted to, as a paged list reads them. */
   admitted: AdmittedProjects;
   now: number;
 }
@@ -35,21 +33,21 @@ export const deploymentSummaries = {
     const models = admin ? await readModelCatalogs(env.db, now) : undefined;
     return { ...await deploymentSettings(env, !admin), ...(models === undefined ? {} : { models }) };
   },
-  projects: ({ env, projects }: SummaryViewer, { includeArchived }: { includeArchived: boolean }) => listProjects(env.db, { includeArchived, within: projects }),
+  projects: ({ env, admitted }: SummaryViewer, { includeArchived }: { includeArchived: boolean }) => listProjects(env.db, admitted, { includeArchived }),
   status: (viewer: SummaryViewer) => readDeploymentStatus(viewer.env, viewer),
-  setup: ({ env, memberId, owner, admin, now }: SummaryViewer) =>
-    readSetup(env, { memberId, owner, machines: admin ? { all: true } : { all: false, memberId }, now }),
-  agents: ({ env }: SummaryViewer) => listAgents(env.db),
+  setup: ({ env, memberId, owner, admin, admitted, now }: SummaryViewer) =>
+    readSetup(env, { memberId, owner, admitted, machines: admin ? { all: true } : { all: false, memberId }, now }),
+  agents: ({ env, admitted }: SummaryViewer) => listAgents(env.db, admitted),
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
   /** One page of the active runners, with totals over them all. */
-  async fleet({ env, admin, now }: SummaryViewer, { limit, cursor }: FleetPage) {
-    const { observedAt, queue, storedCredentials, runners } = await readFleetProjection(env, now, admin);
+  async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {
+    const { observedAt, queue, storedCredentials, runners } = await readFleetProjection(env, admitted, now, admin);
     const page = pageRunners(runners, limit, cursor);
     return { observedAt, queue, ...(storedCredentials === undefined ? {} : { storedCredentials }), runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
   },
-  removedRunners: ({ env, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
-    readRemovedRunners(env.db, now, limit, after),
+  removedRunners: ({ env, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
+    readRemovedRunners(env.db, admitted, now, limit, after),
   /** One row past the page says whether another page follows. */
   async runnerRuns({ env, admitted }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
     const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, admitted, runnerId, limit + 1, cursor)]);
@@ -64,11 +62,11 @@ export interface CredentialViewer {
   env: ServerEnv;
   tokenId: string;
   deploymentId: string;
-  projects: ProjectFilter;
+  admitted: AdmittedProjects;
 }
 
 /** The same for a member's own machine, over the credential it presents. */
 export const credentialSummaries = {
-  projects: ({ env, projects }: CredentialViewer) => listProjects(env.db, { within: projects }),
+  projects: ({ env, admitted }: CredentialViewer) => listProjects(env.db, admitted),
   status: ({ env, ...credential }: CredentialViewer) => readCredentialStatus(env, credential),
 };

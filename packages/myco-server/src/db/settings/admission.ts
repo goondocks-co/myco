@@ -98,13 +98,14 @@ export interface EnabledCapability { projectId: string; capability: string }
 const enabledSql = (project: string) => `SELECT p.project_id AS projectId, requested.value AS capability FROM projects p
   CROSS JOIN json_each(?1) requested WHERE ${capabilityOnSql('p.project_id', 'requested.value')}${project}`;
 const enabledEverywhere = read<[capabilities: string], EnabledCapability>({ name: 'settings.enabledCapabilities', sql: enabledSql('') });
-const enabledInProject = read<[capabilities: string, project: string], EnabledCapability>({ name: 'settings.enabledCapabilitiesInProject',
-  sql: enabledSql(' AND p.project_id = ?2') });
+const enabledInProjects = read<[capabilities: string, projects: string], EnabledCapability>({ name: 'settings.enabledCapabilitiesInProjects',
+  sql: enabledSql(' AND p.project_id IN (SELECT value FROM json_each(?2))') });
 
-/** Each of `capabilities` that is on, for every stored Project or the Project named, as one read. */
-export function enabledCapabilitiesRead(capabilities: readonly string[], projectId?: string): Bound<EnabledCapability, 'read'> {
+/** Each of `capabilities` that is on, for every stored Project or the Projects named, as one read. */
+export function enabledCapabilitiesRead(capabilities: readonly string[], projects?: string | readonly string[]): Bound<EnabledCapability, 'read'> {
   const requested = JSON.stringify(capabilities);
-  return projectId === undefined ? enabledEverywhere.bind(requested) : enabledInProject.bind(requested, projectId);
+  return projects === undefined ? enabledEverywhere.bind(requested)
+    : enabledInProjects.bind(requested, JSON.stringify(typeof projects === 'string' ? [projects] : projects));
 }
 
 /** Whether a Project accepts new intelligence work. */

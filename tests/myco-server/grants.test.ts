@@ -9,10 +9,11 @@ import { jsonBody } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import {
-  authenticateGrant, expireGrants, GRANT_AGENT_FALLBACK_NAME, GRANT_AGENT_SOURCE, GRANT_EXPIRY_ACTOR,
+  authenticateGrant, expireGrants, GRANT_AGENT_FALLBACK_NAME, GRANT_EXPIRY_ACTOR,
   GRANT_KEY_PATTERN, GRANT_TOUCH_INTERVAL_MS,
   issueExternalGrant, rotateExternalGrant, touchGrant,
 } from '@myco-server-worker/auth/grants.js';
+import { GRANT_AGENT_SOURCE } from '@myco-server-worker/constants.js';
 import { ensureGrantAgent } from '@myco-server-worker/db/identity/grants.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { SCHEMA_DDL } from '@myco-server-worker/db/schema.js';

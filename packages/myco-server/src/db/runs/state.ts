@@ -1,5 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectKey } from '../../read/scope.js';
+import { GRANT_AGENT_SOURCE } from '../../constants.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { commit, read, readSet, write } from '../index.js';
 import { ensureAgentStatement } from './claim.js';
 
@@ -89,9 +92,13 @@ export async function ensureAgent(db: RelationalStore, agent: AgentIdentity, now
   await ensureAgentStatement(db, agent, now).run();
 }
 
-const agentsList = read<[], { id: string; name: string; provider: string | null; model: string | null; enabled: number }>({ name: 'runs.agentsList', sql:
-  `SELECT id, name, provider, model, enabled FROM agents ORDER BY id` });
-export async function listAgents(db: RelationalStore): Promise<AgentIdentity[]> {
-  const [rows] = await readSet(db, agentsList.bind());
+/** The server's own agents, and the agent each access key of an admitted Project writes as. */
+const agentsList = admittedStatement<{ id: string; name: string; provider: string | null; model: string | null; enabled: number }>('runs.agentsList',
+  `SELECT id, name, provider, model, enabled FROM (
+    SELECT a.id, a.name, a.provider, a.model, a.enabled FROM agents a WHERE a.source <> '${GRANT_AGENT_SOURCE}'
+    UNION ALL SELECT a.id, a.name, a.provider, a.model, a.enabled FROM v CROSS JOIN external_grants g ON g.project_id = v.project_id
+      CROSS JOIN agents a ON a.id = g.id AND a.source = '${GRANT_AGENT_SOURCE}') ORDER BY id`, { archived: true });
+export async function listAgents(db: RelationalStore, admitted: AdmittedProjects): Promise<AgentIdentity[]> {
+  const [rows] = await readSet(db, bindNamed(agentsList, admittedProjectsBinds(admitted)));
   return rows.map((r) => ({ ...r, enabled: r.enabled === 1 }));
 }

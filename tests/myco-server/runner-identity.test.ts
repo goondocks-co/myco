@@ -547,7 +547,7 @@ describe('the lease lifecycle of a runner', () => {
       const { token, runnerId } = await r.register('mini');
       await r.queueTitling();
       const first = (await r.claim(token)).run;
-      const fleet = await readWorkerFleet(r.e.db, r.now());
+      const fleet = await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, r.now());
       expect(fleet.find((row) => row.runner !== null)).toMatchObject({ credentialId: runnerId, runner: { id: runnerId, name: 'mini' }, busy: { runId: first.id }, eligible: true, recent: true });
       // A legacy worker presenting the same machine as the runner's attempt files nothing under it.
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'mini-1' }, r.now());
@@ -1276,7 +1276,7 @@ describe('shared runner fleet projection', () => {
     try {
       await r.queueTitling();
       const oldest = r.now();
-      const read = () => readFleetProjection({ ...r.env, platform: { ...r.env.platform, name: 'bun' } }, r.now());
+      const read = () => readFleetProjection({ ...r.env, platform: { ...r.env.platform, name: 'bun' } }, { kind: 'unrestricted' }, r.now());
       expect((await read()).queue).toMatchObject({ count: 1, oldestAt: oldest, reasons: [{ reason: 'no_runner', count: 1 }] });
       const runner = await r.register();
       const first = (await r.claim(runner.token)).run;
@@ -1744,7 +1744,7 @@ describe('runner agent sign-in choice', () => {
         await r.asSession(`/api/runners/${runner.runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' });
         await r.json(r.asRunner(runner.token, '/worker/claim', { harnesses: OFFERED.map(offer => ({ ...offer, authenticated: false })), capabilities: WORKER_CAPABILITIES }));
       }
-      expect((await readSetupProgress(r.e.serverEnv, { all: true }, r.now())).runnersReady).toBe(2);
+      expect((await readSetupProgress(r.e.serverEnv, { all: true }, { kind: 'unrestricted' }, r.now())).runnersReady).toBe(2);
       // A member's Get started holds only their own steps: nothing about the Deployment's runners.
       expect((await r.json(r.asSession('/api/setup', {}, MEMBER_SUB, 'GET'))).steps.map((step: { id: string }) => step.id)).toEqual(['machine', 'project-capture']);
       const own = await r.register('own-mini');
@@ -1764,7 +1764,7 @@ describe('runner agent sign-in choice', () => {
         expect(decrypt).not.toHaveBeenCalled();
       } finally { decrypt.mockRestore(); }
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).delete('anthropic', OWNER, r.now());
-      expect((await readSetupProgress(r.e.serverEnv, { all: true }, r.now())).runnersReady).toBe(1);
+      expect((await readSetupProgress(r.e.serverEnv, { all: true }, { kind: 'unrestricted' }, r.now())).runnersReady).toBe(1);
     } finally { r.e.sqlite.close(); }
   });
 

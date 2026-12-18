@@ -26,7 +26,7 @@ export async function failuresRetrying(env: ServerEnv, failures: readonly { proj
   const scheduled = failures.filter((failure) => schedules.has(failure.task));
   if (scheduled.length === 0) return retrying;
   const facts = await readScheduleFacts(env, [...new Set(scheduled.map((failure) => failure.task))], now, [...new Set(scheduled.map((failure) => failure.projectId))]);
-  const activity = new Map((await listProjects(env.db)).map((project) => [project.projectId, project.lastActivityAt]));
+  const activity = new Map((await listProjects(env.db, { kind: 'unrestricted' })).map((project) => [project.projectId, project.lastActivityAt]));
   for (const failure of scheduled) {
     if (await laterWakeTakes(env, failure.projectId, activity.get(failure.projectId) ?? null, failure.task, schedules.get(failure.task)!, leaves, now, facts)) retrying.add(`${failure.projectId}/${failure.runId}`);
   }

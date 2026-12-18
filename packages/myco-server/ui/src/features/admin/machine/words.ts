@@ -4,7 +4,7 @@ import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
  * Every phrase comes from what the server read of the machine's sign-ins and of the runner registered on it; nothing
  * is said of a machine that the server did not record.
  */
-import type { FleetRun, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
+import { heldRun, type FleetRun, type RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords, dayWords, isInstant } from '@goondocks/myco-shared/time-words';
 import type { HealthTone } from '../../../design';
 import type { Machine } from '../machines';
@@ -29,9 +29,13 @@ export interface Verdict {
 type RunOutcome = 'ran' | 'failed' | 'skipped' | 'started';
 const ATTEMPT_OUTCOMES: Readonly<Record<RunStatus, RunOutcome>> = { pending: 'started', running: 'started', queued: 'started', completed: 'ran', failed: 'failed', skipped: 'skipped' };
 
+/** A runner busy with a run its reader may not see: that it works is all that may be told. */
+const WORKING = 'Working';
+
 /** A runner's latest run whatever its outcome, in one phrase, or what it is running now. */
 export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompleted' | 'lastFailed' | 'lastAttempted'>, now: number): string {
-  if (runner.busy !== null) return `Running ${taskWords(runner.busy.task)} now`;
+  const held = heldRun(runner.busy);
+  if (runner.busy !== null) return held === null ? WORKING : `Running ${taskWords(held.task)} now`;
   const latest = latestRun(runner);
   if (latest === null) return 'Has not run anything yet';
   const task = taskWords(latest.run.task);
@@ -67,9 +71,11 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
   if (runner.state === 'removed') return 'Removed; it can no longer run work';
   if (runner.awaitingReplacement === true && runner.state === 'enabled') return 'Waiting for the replacement to check in';
   if (runner.state === 'paused') return runner.busy ? 'Paused; finishing its current run' : 'Paused; it takes no new work';
-  if (runner.busy) {
-    const work = runner.busy.task === 'title-summary' ? 'Writing a title' : runner.busy.task === 'extract-curate' ? 'Learning from sessions' : runner.busy.task === 'canopy-map' ? 'Updating a code map' : `Running ${taskWords(runner.busy.task)}`;
-    return `${work}${runner.busy.projectName ? ` for ${runner.busy.projectName}` : ''}, started ${agoWords(runner.busy.at, now)}`;
+  if (runner.busy !== null) {
+    const held = heldRun(runner.busy);
+    if (held === null) return WORKING;
+    const work = held.task === 'title-summary' ? 'Writing a title' : held.task === 'extract-curate' ? 'Learning from sessions' : held.task === 'canopy-map' ? 'Updating a code map' : `Running ${taskWords(held.task)}`;
+    return `${work}${held.projectName ? ` for ${held.projectName}` : ''}, started ${agoWords(held.at, now)}`;
   }
   if (runner.display === 'Not ready') {
     switch (runner.readiness.code ?? runner.readiness.state) {

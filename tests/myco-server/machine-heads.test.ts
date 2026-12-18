@@ -50,7 +50,7 @@ describe('runner heads and deleted runs', () => {
     const a = r.runnerHead('rn_a');
     expect({ attempted: r.runId(a.last_attempted), completed: a.last_completed, failed: r.runId(a.last_failed) }).toEqual({ attempted: 'run_fail', completed: null, failed: 'run_fail' });
     expect(r.runnerHead('rn_b')).toEqual({ last_attempted: null, last_completed: null, last_failed: null });
-    const details = (await readWorkerFleet(r.e.db, NOW)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
+    const details = (await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, NOW)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
     expect(details).toMatchObject({ lastCompleted: null, lastFailed: { runId: 'run_fail' } });
   });
 
@@ -70,7 +70,7 @@ describe('the removed-runner view', () => {
     const seen: string[] = [];
     let after: { removedAt: number; id: string } | null = null;
     do {
-      const page: Awaited<ReturnType<typeof readRemovedRunners>> = await readRemovedRunners(r.e.db, NOW, 2, after);
+      const page: Awaited<ReturnType<typeof readRemovedRunners>> = await readRemovedRunners(r.e.db, { kind: 'unrestricted' }, NOW, 2, after);
       seen.push(...page.runners.map(runner => runner.id));
       after = page.cursor;
     } while (after !== null);
@@ -198,14 +198,6 @@ describe('the fleet page', () => {
     expect(parseFleetPage(new URL('https://s/?limit=2.5'))).toBe('invalid_limit');
   });
 
-  it('names the oldest queued run by when it was queued, not by its id', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
-    const queue = (id: string, at: number) => r.e.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at) VALUES (?, 'proj_1', 'myco-agent', 'title-summary', 'queued', ?)`, [id, at]);
-    queue('run_a', NOW + 5);
-    queue('run_z', NOW);
-    expect(r.e.sqlite.query('SELECT oldest_run_id, oldest_queued_at FROM task_runtime').all()).toEqual([{ oldest_run_id: 'run_z', oldest_queued_at: NOW }]);
-  });
 });
 
 describe('queue presence while the queues build', () => {

@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { LAST_ADMITTED_PAGES } from './db/schema-vNEXT-admitted-pages.js';
-export const SERVER_SCHEMA_VERSION = LAST_ADMITTED_PAGES;
+import { LAST_ADMITTED_AGGREGATES } from './db/schema-vNEXT-admitted-aggregates.js';
+export const SERVER_SCHEMA_VERSION = LAST_ADMITTED_AGGREGATES;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */
@@ -175,3 +175,6 @@ export const USER_AGENT_ID = 'user';
 
 /** Stored objects outlive every database point in the maximum D1 Time Travel window. */
 export const D1_REWIND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The `agents.source` a grant's row carries, distinguishing it from the harness's own built-in agents. */
+export const GRANT_AGENT_SOURCE = 'grant';

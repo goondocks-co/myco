@@ -84,10 +84,18 @@ export function projectFilter(scope: ProjectSet): ProjectFilter {
   return { all: true };
 }
 
-/** The relation a paged list reads from: the Projects named, the one a credential is bound to, or the viewer's own or every Project. */
+/** The relation a read across Projects covers: the Projects named, or every one the caller may see. */
 export function admittedProjects(scope: ProjectSet): AdmittedProjects {
   const named = SelectedProjects.destinations(scope);
-  if (named) return Object.freeze({ kind: 'named', projectIds: Object.freeze(named.map(row => row.projectId)) });
+  return named ? Object.freeze({ kind: 'named', projectIds: Object.freeze(named.map(row => row.projectId)) }) : callerProjects(scope);
+}
+
+/**
+ * The Projects the caller may see, whatever Projects the request named: the one a credential is bound to, the caller's
+ * own, or every Project. A fact told beside a named set but about more than it is bounded by this relation.
+ */
+export function callerProjects(scope: ProjectSet): AdmittedProjects {
+  SelectedProjects.destinations(scope);
   const { relation } = scope;
   if (relation.kind === 'bound') return Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.projectId]) });
   if (relation.kind === 'mine') return relation.restriction != null

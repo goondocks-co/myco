@@ -101,7 +101,7 @@ it('leaves populated admission building until bounded catch-up finishes and tole
     expect((await queuedWaits(f.db, { projectId: 'proj_1' }, ['q-000'])).get('q-000'))
       .toMatchObject({ reason: 'queue_building', taskQueued: null, task: 'title-summary' });
     expect(heldBy(await dispatchLoad(f.db, 'title-summary', f.now), NO_LIMITS)).toBe('queue_building');
-    expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting)
+    expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting)
       .toContainEqual(expect.objectContaining({ key: 'queued:building', count: null, why: 'Waiting for the work queue to be ready.' }));
     expect(await f.claim({ projectId: 'proj_1', id: 'q-000', task: 'title-summary', instruction: null, dispatchSpec: null })).toBeNull();
     await catchUpProjections(f.db, { budget: { calls: 8, wallMs: 60_000 }, clock: () => f.now });
@@ -170,12 +170,12 @@ it('keeps manual waiting reasons and active power separate from an automatic bud
   try {
     f.queue('automatic','automatic'); f.queue('manual-one','manual'); f.queue('manual-two','manual');
     await recordQueueHolder(f.db,{projectId:'proj_1'},'automatic','budget',{usd:1,at:f.now});
-    const before=await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},f.now,false);
+    const before=await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false);
     expect(before.waiting).toContainEqual(expect.objectContaining({count:1,why:expect.stringContaining('daily budget')}));
     expect(before.waiting).toContainEqual(expect.objectContaining({count:2,why:expect.stringContaining('runner')}));
     const {endQueuedRun}=await import('@myco-server-worker/core/harness.js');
     await endQueuedRun(f.serverEnv,{projectId:'proj_1'},{id:'automatic'},f.now,{skipped:'test'});
-    const after=await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},f.now,false);
+    const after=await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false);
     expect(after.waiting.some(row=>/budget/i.test(row.why))).toBe(false);
     expect(after.waiting).toContainEqual(expect.objectContaining({count:2,why:expect.stringContaining('runner')}));
     const {engineAssertions}=await import('@myco-server-worker/core/tick.js');
@@ -196,7 +196,7 @@ it('settles a departed head hold and preserves a budget-held successor until its
     await runStaleSweep(f.serverEnv,f.now+QUEUE_MAX_AGE_MS+3_600_000);
     expect(f.sqlite.query("SELECT status,error_code FROM agent_runs WHERE id='capacity'").get()).toEqual({status:'failed',error_code:'machine_did_not_start'});
     expect(f.sqlite.query("SELECT status FROM agent_runs WHERE id='budget'").get()).toEqual({status:'queued'});
-    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},f.now+QUEUE_MAX_AGE_MS+3_600_000,false)).waiting)
+    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now+QUEUE_MAX_AGE_MS+3_600_000,false)).waiting)
       .toContainEqual(expect.objectContaining({count:1,why:expect.stringContaining('daily budget')}));
     await runStaleSweep(f.serverEnv,f.now+BUDGET_QUEUE_MAX_AGE_MS+1);
     expect(f.sqlite.query("SELECT status,error_code FROM agent_runs WHERE id='budget'").get()).toEqual({status:'failed',error_code:'budget_wait_expired'});
@@ -211,9 +211,9 @@ it('readies manual admission before historical catch-up and shows no empty queue
       SELECT 'proj_1','history-'||i,'myco-agent','title-summary','completed',1,2 FROM n`);
     const {resetProjectionCatchup}=await import('@myco-server-worker/db/projections/catchup.js');
     await resetProjectionCatchup(f.db);
-    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},f.now,false)).waiting.some(row=>row.key==='queued:building')).toBe(false);
+    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false)).waiting.some(row=>row.key==='queued:building')).toBe(false);
     const manual=f.queue('manual','manual');
-    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},f.now,false)).waiting)
+    expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false)).waiting)
       .toContainEqual(expect.objectContaining({key:'queued:building',why:'Waiting for the work queue to be ready.'}));
     await catchUpProjections(f.db);
     expect(await admissionReady(f.db)).toBe(true);
@@ -238,11 +238,11 @@ it('shows the real wait after catch-up readies a run refused while the queue bui
     expect(await claimNextRun(f.serverEnv, {
       principal: f.principal, harnesses: [offeredHarness('codex')], now: f.now,
     })).toEqual({ claimed: false, reason: 'at_limit' });
-    expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting)
+    expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting)
       .toContainEqual(expect.objectContaining({ count: null, why: 'Waiting for the work queue to be ready.' }));
     await catchUpProjections(f.db);
     expect(await admissionReady(f.db)).toBe(true);
-    const waiting = (await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting;
+    const waiting = (await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, f.now, false)).waiting;
     expect(waiting).toContainEqual(expect.objectContaining({ count: 2, why: expect.stringContaining('runner') }));
     expect(waiting.some(row => row.why.includes('queue to be ready'))).toBe(false);
   } finally { f.sqlite.close(); }

@@ -109,7 +109,7 @@ it('D1 recurring history readers cost the same as sessions, prompts and finished
         SELECT 'p',printf('run-%06d',i),'agent','extract-curate','completed',i*2,i*2 FROM n`);
     },
     cases: [
-      { name: 'Project list', run: async (db) => expect((await listProjects(db)).map(row => row.projectId)).toEqual(['p']) },
+      { name: 'Project list', run: async (db) => expect((await listProjects(db, { kind: 'unrestricted' })).map(row => row.projectId)).toEqual(['p']) },
       { name: 'finished-run retention', run: (db) => pruneTerminalRuns(db, 0, 500) },
       { name: 'last activity', run: async (db) => expect(await lastActivityAt(db)).toBeGreaterThan(0) },
     ],

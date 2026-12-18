@@ -65,7 +65,7 @@ describe('read/sessions', () => {
     expect(await archiveProject(db, 'proj_2', 'mem_a', 5)).toBe('archived');
     expect(await renameProject(db, 'proj_2', 'Archived one')).toBe('renamed');
     expect(await renameProject(db, 'proj_9', 'Nobody')).toBe('absent');
-    expect((await listProjects(db, { includeArchived: true })).map((p) => [p.projectId, p.name]).sort()).toEqual([['proj_1', 'Myco'], ['proj_2', 'Archived one']]);
+    expect((await listProjects(db, { kind: 'unrestricted' }, { includeArchived: true })).map((p) => [p.projectId, p.name]).sort()).toEqual([['proj_1', 'Myco'], ['proj_2', 'Archived one']]);
   });
 
   it('names the member and runtime kind behind each session, never its machine, lists a session whose credential is gone, and keeps the order', async () => {
@@ -103,7 +103,7 @@ describe('read/sessions', () => {
   it('lists projects with their session counts and last activity', async () => {
     const { db, sqlite } = sqliteEnv();
     seedSessions(sqlite);
-    const rows = await listProjects(db);
+    const rows = await listProjects(db, { kind: 'unrestricted' });
     expect(rows).toEqual([
       { projectId: 'proj_2', name: 'Two', createdAt: 2, sessionCount: 1, lastActivityAt: 99, archivedAt: null, archivedBy: null },
       { projectId: 'proj_1', name: 'One', createdAt: 1, sessionCount: 3, lastActivityAt: 30, archivedAt: null, archivedBy: null },
@@ -118,7 +118,7 @@ describe('read/sessions', () => {
                 VALUES (1, 'proj_1','s9','m1','tok_1',9,200), (1, 'proj_3','gone','m1','tok_1',6,300),
                   (0, 'proj_1','new-empty','m1','tok_1',9,500), (0, 'proj_4','only-empty','m1','tok_1',9,600)`);
     sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, reason, created_at, created_by) VALUES ('proj_1','s9',NULL,400,'mem_1'), ('proj_3','gone',NULL,400,'mem_1')`);
-    const rows = await listProjects(db);
+    const rows = await listProjects(db, { kind: 'unrestricted' });
     expect(rows.map((p) => [p.projectId, p.sessionCount, p.lastActivityAt])).toEqual([
       ['proj_2', 1, 99],
       ['proj_1', 3, 30],
@@ -135,12 +135,12 @@ describe('read/sessions', () => {
     expect(await archiveProject(db, 'proj_1', 'mem_a', 50)).toBe('archived');
     expect(await archiveProject(db, 'proj_1', 'mem_b', 51)).toBe('already_archived');
     expect(await archiveProject(db, 'absent', 'mem_a', 52)).toBe('absent');
-    expect((await listProjects(db)).map((p) => p.projectId)).toEqual(['proj_2']);
-    const all = await listProjects(db, { includeArchived: true });
+    expect((await listProjects(db, { kind: 'unrestricted' })).map((p) => p.projectId)).toEqual(['proj_2']);
+    const all = await listProjects(db, { kind: 'unrestricted' }, { includeArchived: true });
     expect(all.map((p) => [p.projectId, p.archivedAt, p.archivedBy])).toEqual([['proj_2', null, null], ['proj_1', 50, 'mem_a']]);
     expect(await unarchiveProject(db, 'proj_2')).toBe('not_archived');
     expect(await unarchiveProject(db, 'proj_1')).toBe('restored');
-    expect((await listProjects(db)).map((p) => p.projectId)).toEqual(['proj_2', 'proj_1']);
+    expect((await listProjects(db, { kind: 'unrestricted' })).map((p) => p.projectId)).toEqual(['proj_2', 'proj_1']);
   });
 });
 

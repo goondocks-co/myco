@@ -2,7 +2,10 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ClaimCandidate, QueuedRunRef } from '../../core/runs.js';
-import type { ProjectKey } from '../../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { BUDGET_WORKER_TASKS } from '../../core/budget-policy.js';
 import { PROFILE_HOLD_PREFIXES } from '@goondocks/myco-shared/run-holds';
 import { commit, read, readSet, write } from '../index.js';
@@ -163,10 +166,10 @@ export async function failQueuedRun(db: RelationalStore, scope: ProjectKey, runI
   return { applied: rows.results.length === 1, displaced: rows.results[0]?.displaced ?? null };
 }
 
-const queuedExists = read<[string | null], { one: number }>({ name: 'runs.queuedWorkExists', sql: `SELECT 1 AS one
-  FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='${runStatus.key.queued}'
-    AND (?1 IS NULL AND EXISTS(SELECT 1 FROM projects p WHERE p.project_id=r.project_id AND p.archived_at IS NULL) OR r.project_id=?1) LIMIT 1` });
-export async function queuedWorkExists(db: RelationalStore, scope: { projectId: string } | { all: true }): Promise<boolean> {
-  const [rows] = await readSet(db, queuedExists.bind('projectId' in scope ? scope.projectId : null));
+const queuedExists = admittedStatement<{ one: number }>('runs.queuedWorkExists', `SELECT 1 AS one
+  FROM v CROSS JOIN agent_runs r INDEXED BY idx_agent_runs_project_live ON r.project_id=v.project_id AND r.status='${runStatus.key.queued}' AND r.${IN_FLIGHT_RUN_STATUSES} LIMIT 1`);
+/** Whether any admitted Project holds queued work, read from its runs: the answer while the queue's own counters are still building. */
+export async function queuedWorkExists(db: RelationalStore, admitted: AdmittedProjects): Promise<boolean> {
+  const [rows] = await readSet(db, bindNamed(queuedExists, admittedProjectsBinds(admitted)));
   return rows.length > 0;
 }

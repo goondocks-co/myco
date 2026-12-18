@@ -4,9 +4,9 @@
  * window, never the history a Deployment holds.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import type { AdmittedProjects, ProjectFilter } from '../../read/scope.js';
+import type { AdmittedProjects } from '../../read/scope.js';
 import { read, readSet, type BindValue } from '../index.js';
-import { admittedPageSql, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
+import { admittedPageSql, admittedStatement, bindNamed, namedStatement, seekBefore } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
 import { runNotRetiring } from './evidence-schema.js';
 import type { RunResult as OutputResult } from './run-output.js';
@@ -19,26 +19,22 @@ export type RunResult = OutputResult | 'interrupted';
 /** One hour's count for one Project-less combination of task, runner, agent, result and error code. */
 export interface RunHourRow { hour: number; task: string; runner_id: string; harness: string; result: RunResult; error_code: string; runs: number; wait_ms: number }
 
-const visible = (all: boolean, column: string) => all
-  ? `?1 IS NOT NULL AND EXISTS(SELECT 1 FROM projects vp WHERE vp.project_id=${column} AND vp.archived_at IS NULL)`
-  : `${column} IN (SELECT value FROM json_each(?1))`;
-const setValue = (set: ProjectFilter) => set.all ? '' : JSON.stringify(set.projectIds);
-
-const hours = [true, false].map((all) => read<[projects: string, since: number, until: number], RunHourRow>({ name: `runHours.window${all ? 'All' : 'Named'}`,
-  sql: `SELECT hour,task,runner_id,harness,result,error_code,SUM(runs) AS runs,SUM(wait_ms) AS wait_ms FROM run_hour h
-    WHERE hour>=?2 AND hour<?3 AND ${visible(all, 'h.project_id')} GROUP BY hour,task,runner_id,harness,result,error_code` }));
+const HOUR_KEY = 'h.hour,h.task,h.runner_id,h.harness,h.result,h.error_code';
+/** The admitted Projects' own hours in the window, summed by every dimension and listed in that order. */
+const hours = admittedStatement<RunHourRow>('runHours.window', `SELECT ${HOUR_KEY},SUM(h.runs) AS runs,SUM(h.wait_ms) AS wait_ms
+  FROM v CROSS JOIN run_hour h INDEXED BY idx_run_hour_project ON h.project_id=v.project_id AND h.hour>={since} AND h.hour<{until}
+  GROUP BY ${HOUR_KEY} ORDER BY ${HOUR_KEY}`);
 const ready = read<[], { done: number }>({ name: 'runHours.ready', sql: `SELECT done FROM projection_catchup WHERE projection='${RUN_HOUR_PROJECTION}'` });
 const runnerNames = read<[ids: string], { id: string; name: string }>({ name: 'runHours.runnerNames', sql: 'SELECT id,name FROM runners WHERE id IN (SELECT value FROM json_each(?1))' });
 
 /**
- * The hourly counts of the visible Projects in [since, until), whether every earlier run is counted yet, and the runners
+ * The hourly counts of the admitted Projects in [since, until), whether every earlier run is counted yet, and the runners
  * they name; each runner's check-in hours from `checkinsSince`, the earliest hour check-ins are kept for, the waits in
  * the queue that ended from `checkinsSince` by the hours they began and ended, and the queued work still waiting.
  */
-export async function runHourWindow(db: RelationalStore, set: ProjectFilter, { since, until, checkinsSince }: { since: number; until: number; checkinsSince: number }) {
-  const projects = setValue(set);
-  const [rows, phase, checkins, earliest, waits, waiting] = await readSet(db, hours[set.all ? 0 : 1]!.bind(projects, since, until), ready.bind(),
-    ...contactHourReads(checkinsSince, until), ...waitHourReads(set, projects, checkinsSince, until));
+export async function runHourWindow(db: RelationalStore, admitted: AdmittedProjects, { since, until, checkinsSince }: { since: number; until: number; checkinsSince: number }) {
+  const [rows, phase, checkins, earliest, waits, waiting] = await readSet(db, bindNamed(hours, { ...admittedProjectsBinds(admitted), since, until }), ready.bind(),
+    ...contactHourReads(checkinsSince, until), ...waitHourReads(admitted, checkinsSince, until));
   const ids = [...new Set([...rows.map((row) => row.runner_id), ...checkins.map((row) => row.runner_id)].filter((id) => id !== ''))];
   const [names] = ids.length === 0 ? [[]] : await readSet(db, runnerNames.bind(JSON.stringify(ids)));
   return {

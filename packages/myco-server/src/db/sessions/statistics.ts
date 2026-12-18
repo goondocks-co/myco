@@ -45,10 +45,13 @@ const recentDays = read<[project: string, from: number], { n: number }>({ name: 
 const lastActivity = read<[project: string], { last_received_at: number }>({ name: 'projectStatistics.lastActivity',
   sql: latestListedSessionReceipt('?1') });
 
-/** When each named Project last received a session it lists, or null where it has none: one round trip, whatever else the Deployment holds. */
+const lastActivities = read<[projects: string], { project_id: string; last_received_at: number | null }>({ name: 'projectStatistics.lastActivities',
+  sql: `SELECT ids.value AS project_id,(${latestListedSessionReceipt('ids.value')}) AS last_received_at FROM json_each(?1) ids` });
+
+/** When each of `projectIds` last received a session it lists, or null where it has none: one seek a Project, whatever else the Deployment holds. */
 export async function projectsLastActivity(db: RelationalStore, projectIds: readonly string[]): Promise<Map<string, number | null>> {
-  const answers = await readSet(db, ...projectIds.map((id) => lastActivity.bind(id)));
-  return new Map(projectIds.map((id, i) => [id, answers[i]![0]?.last_received_at ?? null]));
+  const [rows] = await readSet(db, lastActivities.bind(JSON.stringify(projectIds)));
+  return new Map(rows.map(row => [row.project_id, row.last_received_at]));
 }
 
 /** What a Project holds, counted for its home page. */

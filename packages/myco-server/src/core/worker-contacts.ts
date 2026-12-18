@@ -9,7 +9,8 @@ import { renewingLeaseAuthority } from '../db/runners/lease-authority.js';
 import type { LeaseHolder } from './worker-lease.js';
 import { lastContactAt, recentCapabilityRows, recentReportRows, retireWorkerContacts, runnerObservationWrite } from '../db/runners/contacts.js';
 import { fleetRows, removedRunnerRows, type RunnerFleetRow } from '../db/runners/fleet-rows.js';
-import { runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
+import type { AdmittedProjects } from '../read/scope.js';
+import { heldRun, runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import { agentVersionOf } from './worker-selection.js';
 import { isRunnerUpdateText, RUNNER_UPDATE_RESULTS } from '@goondocks/myco-shared/runner-update';
@@ -70,8 +71,8 @@ interface WorkerContact {
 export interface WorkerFleetRow extends WorkerContact {
   runnerDetails?: RunnerFleetRecord;
   runner: { id: string; name: string; state: 'enabled' | 'paused' | 'removed' } | null;
-  /** Held from a live lease, which decides busy; a stored claim reason never does. */
-  busy: { runId: string; projectId: string; task: string | null; leaseExpiresAt: number } | null;
+  /** Held from a live lease, which decides busy; a stored claim reason never does. True where the reader may not see the run it holds. */
+  busy: { runId: string; projectId: string; task: string | null; leaseExpiresAt: number } | true | null;
   /** Whether a claim from this credential would be admitted now: the worker route's own rule, credential and role together. */
   eligible: boolean;
   /** Whether the last contact is inside `CONTACT_RECENT_MS`. */
@@ -147,10 +148,10 @@ export function runnerContactWrite(
   return runnerContactUpsert[authority === null ? 0 : contactAuthorityIndex(lease?.attemptId)]!.bind(contact.runnerId, text(contact.machineId, MAX_ID), text(contact.os, MAX_METADATA), text(contact.version, MAX_ID), offers, capabilities, contact.reason ?? null, contact.now, contact.now, ...(authority === null ? [] : [lease!.projectId, lease!.runId, ...authority.params]), explicitOffers, explicitCapabilities, explicitOffers, CONTACT_THROTTLE_MS, explicitOffers, explicitCapabilities);
 }
 
-/** The registered runners and the attempts they are driving. */
-export async function readWorkerFleet(db: RelationalStore, now: number, includeSignIn = false): Promise<WorkerFleetRow[]> {
-  const [runners] = await fleetRows(db, now);
-  const heardAt = (row: WorkerFleetRow): number => row.lastSeenAt || row.busy?.leaseExpiresAt || 0;
+/** The registered runners and the attempts they are driving, which are told for the admitted Projects alone. */
+export async function readWorkerFleet(db: RelationalStore, admitted: AdmittedProjects, now: number, includeSignIn = false): Promise<WorkerFleetRow[]> {
+  const [runners] = await fleetRows(db, admitted, now);
+  const heardAt = (row: WorkerFleetRow): number => row.lastSeenAt || heldRun(row.busy)?.leaseExpiresAt || 0;
   return runners.map(row => runnerFleetRow(row, now, includeSignIn)).sort((left, right) => heardAt(right) - heardAt(left));
 }
 
@@ -213,7 +214,7 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
   const state = row.state as RunnerFleetRecord['state'];
   const offers = parseOffers(row.offers);
   const capabilities = parseCapabilities(row.capabilities);
-  const busy = row.run_id === null ? null : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: runStatus.key.running, leaseExpiresAt: Number(row.lease_expires_at) };
+  const busy = row.busy === 0 ? null : row.run_id === null ? true : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: runStatus.key.running, leaseExpiresAt: Number(row.lease_expires_at) };
   const { metadata, unavailable: updateMetadataUnavailable } = storedUpdateMetadata(row.last_result);
   const readiness = runnerReadiness(row, offers, row.credentialed === 1, metadata.updateState, now, includeSignIn);
   const lastAttempted = fleetRun(row.last_attempted);
@@ -246,9 +247,9 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
 const REMOVED_PAGE_MAX = 200;
 
 /** Removed runners, newest removal first: the separate view the active fleet no longer carries. */
-export async function readRemovedRunners(db: RelationalStore, now: number, limit: number, after: { removedAt: number; id: string } | null): Promise<{ runners: RunnerFleetRecord[]; cursor: { removedAt: number; id: string } | null }> {
+export async function readRemovedRunners(db: RelationalStore, admitted: AdmittedProjects, now: number, limit: number, after: { removedAt: number; id: string } | null): Promise<{ runners: RunnerFleetRecord[]; cursor: { removedAt: number; id: string } | null }> {
   const bounded = Math.min(Math.max(1, limit), REMOVED_PAGE_MAX);
-  const rows = await removedRunnerRows(db, now, bounded + 1, after);
+  const rows = await removedRunnerRows(db, admitted, now, bounded + 1, after);
   const runners = rows.slice(0, bounded).map(row => runnerFleetRow(row, now, false).runnerDetails!);
   const last = runners.at(-1);
   return { runners, cursor: rows.length > bounded && last !== undefined ? { removedAt: last.removedAt!, id: last.id } : null };

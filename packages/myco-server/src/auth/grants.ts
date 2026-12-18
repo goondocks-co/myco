@@ -25,6 +25,7 @@ import type { grantRefusal } from '@goondocks/myco-shared/vocabulary';
  */
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
+import { GRANT_AGENT_SOURCE } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import type { Page, ProjectKey } from '../read/scope.js';
 import { grantPage } from '../db/identity/access-pages.js';
@@ -45,8 +46,6 @@ export const GRANT_TOUCH_INTERVAL_MS = 60_000;
 
 /** What `revoked_by` names on a grant the expiry job ended; every other value in that column is a member id. */
 export const GRANT_EXPIRY_ACTOR = 'expiry';
-/** The `agents.source` a grant's row carries, distinguishing it from the harness's own built-in agents. */
-export const GRANT_AGENT_SOURCE = 'grant';
 /** The agent name a grant with no label writes under. */
 export const GRANT_AGENT_FALLBACK_NAME = 'External agent';
 

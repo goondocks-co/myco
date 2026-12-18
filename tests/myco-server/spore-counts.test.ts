@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
-import { activeSporesAtLeast, sporeTotal, sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
+import { activeSporesAtLeast, sporeTotal } from '@myco-server-worker/db/spores/counts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 
 configureSqliteLibrary();
@@ -42,14 +42,9 @@ describe('spore and plan totals from counters', () => {
     expect(await total({ projectId: 'p' }, { sessionId: 's2' })).toEqual({ state: 'ready', value: f.recount("project_id='p' AND session_id='s2'") });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', status: 'active', observationType: 'gotcha' })).toEqual({ state: 'ready', value: 1 });
     expect(await total({ projectId: 'p' }, { fromDay: 11, toDay: 13 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND created_at >= ${11 * DAY} AND created_at < ${13 * DAY}`) });
-    expect(await total({ projectId: 'p' }, { fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
-    expect(await total({ all: true }, {})).toEqual({ state: 'ready', value: f.recount() });
-    expect(await total({ all: false, projectIds: ['q'] }, {})).toEqual({ state: 'ready', value: 1 });
+    expect(await total({ kind: 'unrestricted' }, {})).toEqual({ state: 'ready', value: f.recount() });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 11, toDay: 12 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND session_id='s2' AND created_at >= ${11 * DAY} AND created_at < ${12 * DAY}`) });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
-
-    const both = await sporeTotalAndFacets(f.db, { all: false, projectIds: ['p'] }, { observationType: 'gotcha' });
-    expect(both).toEqual({ state: 'ready', value: { total: 2, facets: { type: { decision: 1, gotcha: 2 }, project: { p: 2 } } } });
   });
 
   it('answers building until existing spores and plans are counted, then exact totals with live writes interleaved', async () => {
@@ -73,7 +68,7 @@ describe('spore and plan totals from counters', () => {
     expect(await sporeTotal(f.db, { projectId: 'p' }, { observationType: 'gotcha', fromDay: 0, toDay: 2 }))
       .toEqual({ state: 'ready', value: f.recount(`observation_type='gotcha' AND created_at < ${2 * DAY}`) });
     const plans = Object.fromEntries((f.sqlite.query("SELECT status,COUNT(*) AS n FROM plans GROUP BY status").all() as { status: string; n: number }[]).map(r => [r.status, r.n]));
-    expect(await planStatusTotals(f.db, { all: true })).toEqual({ state: 'ready', value: plans });
+    expect(await planStatusTotals(f.db, { kind: 'unrestricted' })).toEqual({ state: 'ready', value: plans });
     // Replaying the catch-up changes nothing.
     await resetProjectionCatchup(f.db);
     for (let i = 0; i < 50 && (await catchUpProjections(f.db, { budget: { calls: 120, wallMs: 60_000 } })).more; i++) { /* drain */ }

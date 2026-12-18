@@ -63,7 +63,7 @@ export async function readScheduleFacts(
   const runs = taskRunFacts(tasks, now - DAY_MS, CLOCK_ACTOR, projectId);
   const repositories = repositoryFailureRead(projectId);
   const [runRows, capabilityRows, repositoryRows] = await readSet(env.db, runs.statement,
-    enabledCapabilitiesRead(gated, typeof projectId === 'string' ? projectId : undefined), repositories.statement);
+    enabledCapabilitiesRead(gated, projectId), repositories.statement);
   return {
     repositoryFailures: repositories.read(repositoryRows),
     runs: runs.read(runRows),

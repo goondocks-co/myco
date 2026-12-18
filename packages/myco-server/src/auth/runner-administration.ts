@@ -53,7 +53,7 @@ export const runnerAdministrationOperations = {
    * stored key no agent run could use refuses the whole change. Null where a runner moved since it was read.
    */
   async signInEverywhere({ env, memberId, now }: RunnerAdministrator, { agent, choice }: SignInChoice) {
-    const offering = runnersOffering(await readWorkerFleet(env.db, now, true), agent).map(runner => runner.id);
+    const offering = runnersOffering(await readWorkerFleet(env.db, { kind: 'unrestricted' }, now, true), agent).map(runner => runner.id);
     return await setAgentCredentialChoice(env.db, env.wrappingKey, memberId, offering, agent, choice, now) ? readAgentPayers(env, now) : null;
   },
   /** Every agent a registered runner offers, who pays for it on each runner, and whether a stored key would work. */

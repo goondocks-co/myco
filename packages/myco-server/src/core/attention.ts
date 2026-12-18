@@ -142,7 +142,7 @@ const RULES: readonly Rule[] = [
   {
     kind: 'repository_missing',
     read: async (env) => {
-      const result = await repositoriesNeeded(env, { all: true });
+      const result = await repositoriesNeeded(env, { kind: 'unrestricted' });
       if (result.overflow) throw new Error('Repository notices exceed the dashboard read limit');
       return result.projects.map(requirement => ({ kind: 'repository_missing' as const, tone: 'warn' as const, ...requirement }));
     },
@@ -224,7 +224,7 @@ const RULES: readonly Rule[] = [
     kind: 'search_index_behind',
     read: async (env, now) => {
       const backlog = await searchBacklog(env.db);
-      const upkeep = await readUpkeep(env.db, { all: true }, now - OUTCOME_LOOKBACK_MS, now);
+      const upkeep = await readUpkeep(env.db, { kind: 'unrestricted' }, now - OUTCOME_LOOKBACK_MS, now);
       const waiting = backlog.pending > 0 && backlog.oldestStoredAt !== null && now - backlog.oldestStoredAt > SEARCH_BEHIND_MS;
       const failing = upkeep.unrecovered !== null && now - upkeep.unrecovered.since > SEARCH_BEHIND_MS;
       if (!waiting && !failing) return [];

@@ -397,6 +397,7 @@
     "tests/myco-server-ui/workers-panel.test.tsx": 93,
     "tests/myco-server/access.test.ts": 12473,
     "tests/myco-server/admin-wire.test.ts": 2,
+    "tests/myco-server/admitted-aggregates.test.ts": 900,
     "tests/myco-server/after-response.test.ts": 662,
     "tests/myco-server/agent-runs-api.test.ts": 806,
     "tests/myco-server/api.test.ts": 1403,

@@ -212,18 +212,18 @@ it('preview agrees with fleet admission at the hourly ceiling and ignores old en
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.limits.task_runs_per_hour','2',0,'fixture')");
     const preview = (at: number) => readTaskStartPreview(f.serverEnv, 'proj_1', 'title-summary', 'mem_worker', at);
     expect((await preview(f.now)).fleetWait.reason).toBe('dispatch_ceiling');
-    expect((await readFleetProjection(f.serverEnv, f.now)).queue.reasons).toEqual([{ reason: 'dispatch_ceiling', count: 1 }]);
+    expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now)).queue.reasons).toEqual([{ reason: 'dispatch_ceiling', count: 1 }]);
     expect((await preview(f.now + 3_600_001)).fleetWait.reason).toBe('no_runner');
-    expect((await readFleetProjection(f.serverEnv, f.now + 3_600_001)).queue).toMatchObject({
+    expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now + 3_600_001)).queue).toMatchObject({
       count: 1, reasons: [{ reason: 'no_runner', count: 1 }],
     });
     f.sqlite.run("UPDATE projection_catchup SET done=0 WHERE projection='run_admission'");
     expect(await preview(f.now)).toMatchObject({ live: null, fleetWait: { reason: 'queue_building' } });
-    expect((await readFleetProjection(f.serverEnv, f.now)).queue).toMatchObject({
+    expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now)).queue).toMatchObject({
       state: 'building', count: null, reasons: [{ reason: 'queue_building', count: null }],
     });
     f.sqlite.run("UPDATE agent_runs SET status='skipped' WHERE id='waiting'");
-    expect((await readFleetProjection(f.serverEnv, f.now)).queue).toMatchObject({ count: 0, reasons: [] });
+    expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now)).queue).toMatchObject({ count: 0, reasons: [] });
   } finally { f.sqlite.close(); }
 });
 
@@ -236,7 +236,7 @@ it('fleet capacity excludes only the queued head in its own Project', async () =
     f.queue('shared-id', 'manual', 'proj_1');
     f.queue('shared-id', 'manual', 'proj_2');
     f.sqlite.run("UPDATE agent_runs SET status='running',started_at=? WHERE project_id='proj_2' AND id='shared-id'", [f.now]);
-    expect((await readFleetProjection({ ...f.serverEnv, fleet: 1 }, f.now)).queue).toMatchObject({
+    expect((await readFleetProjection({ ...f.serverEnv, fleet: 1 }, { kind: 'unrestricted' }, f.now)).queue).toMatchObject({
       count: 1, reasons: [{ reason: 'dispatch_ceiling', count: 1 }],
     });
   } finally { f.sqlite.close(); }
@@ -262,7 +262,7 @@ it('serves a many-Project fleet queue within one request query allowance', async
       charge();
       return recorder.db.batch(statements);
     } };
-    expect((await readFleetProjection({ ...f.serverEnv, db }, f.now)).queue).toMatchObject({
+    expect((await readFleetProjection({ ...f.serverEnv, db }, { kind: 'unrestricted' }, f.now)).queue).toMatchObject({
       count: 240, oldestAt: f.now, reasons: [{ reason: 'no_runner', count: 240 }],
     });
   } finally { f.sqlite.close(); }

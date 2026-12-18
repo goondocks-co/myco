@@ -86,7 +86,7 @@ export async function readTaskStartPreview(env: ServerEnv, projectId: string, ta
   const capability = capabilityOf(task);
   const [settings, fleet, leaves, live, on] = await Promise.all([
     claimSettings(env),
-    fleetAvailability(env, now, includeSignIn),
+    fleetAvailability(env, { kind: 'unrestricted' }, now, includeSignIn),
     declaredSchedule === null ? Promise.resolve(null) : scheduleLeaves(env),
     previewLiveTask(env.db, projectId, task),
     capability === null ? Promise.resolve(null) : capabilityOn(env.db, projectId, capability),

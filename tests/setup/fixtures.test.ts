@@ -43,7 +43,7 @@ describe('misleading setup history', () => {
         .toEqual({ session_id: h.sessionId, last_live_received_at: null });
       expect(await db.prepare(`SELECT status, ${producedSql('a')} AS produced FROM agent_runs a WHERE a.id = ?`).bind(h.runId).first<Record<string, unknown>>())
         .toEqual({ status: 'completed', produced: 0 });
-      const fleet = await readWorkerFleet(db, NOW);
+      const fleet = await readWorkerFleet(db, { kind: 'unrestricted' }, NOW);
       expect(fleet.find((row) => row.runner?.id === h.runnerId || row.credentialId === h.runnerId)).toMatchObject({ recent: false });
       expect(fleetReports(fleet)).toEqual([]);
       expect(await db.prepare('SELECT machine_id FROM machine_claims WHERE member_id = ?').bind(h.memberId).first<Record<string, unknown>>())
