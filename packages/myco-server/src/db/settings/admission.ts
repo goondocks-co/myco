@@ -9,6 +9,9 @@ import { first, read, rows, type Bound } from '../index.js';
  * the query itself.
  */
 
+/** The repositories a machine is told to connect, by key: each names the Project it joins, or none. */
+export const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
+
 /** Capabilities a Project must opt into; every other capability is on while its Project is live. */
 export const DEFAULT_OFF_CAPABILITIES: readonly string[] = ['spore_curation'];
 
@@ -120,7 +123,7 @@ export const nextCurationProject = (db: RelationalStore, after: string): Promise
 
 const rootDocuments = read<[machine: string, member: string], { leaf: string | null; value: string | null }>({ name: 'settings.rootDocuments',
   sql: `SELECT s.leaf,s.value FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id
-    AND s.leaf IN ('capture.connect_roots','capture.dismissed_roots','capture.quiet_roots') WHERE c.machine_id=?1 AND c.member_id=?2` });
+    AND s.leaf IN ('${CONNECT_ROOTS_LEAF}','capture.dismissed_roots','capture.quiet_roots') WHERE c.machine_id=?1 AND c.member_id=?2` });
 /** Reads the leaves that place a machine's repositories: no row where the member does not claim the machine. */
 export const rootDocumentsRead = (machine: string, member: string) => rootDocuments.bind(machine, member);
 /** Their stored text by leaf, or null where the member does not claim the machine. */

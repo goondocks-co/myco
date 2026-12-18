@@ -4,7 +4,7 @@ import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
-import { rootDocumentsOf, rootDocumentsRead } from './admission.js';
+import { CONNECT_ROOTS_LEAF, rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
 /** The machine's claimant is still the actor and still a live member: a claim revoked mid-request never writes. */
 const claimedBy = (machine: string, member: string): string => `EXISTS (SELECT 1 FROM machine_claims claim JOIN members member ON member.id = claim.member_id
@@ -18,8 +18,6 @@ export interface MachineSettingRow {
 
 const claimant = read<[machine: string], { member_id: string }>({ name: 'machineSettings.claimant', sql: 'SELECT member_id FROM machine_claims WHERE machine_id=?1' });
 
-/** The repositories a machine is told to connect, by key: each names the Project it joins, or none. */
-export const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
 const outside = (entry: string) => `${entry}.type='text' AND ${entry}.value<>'' AND NOT EXISTS (SELECT 1 FROM v WHERE v.project_id=${entry}.value)`;
 /** The connections in `document` without those naming a Project outside V; the stored text itself where none does, so one that cannot be read still reads so. */
 const admittedConnections = (document: string) => `CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(${document}) THEN ${document} END) j

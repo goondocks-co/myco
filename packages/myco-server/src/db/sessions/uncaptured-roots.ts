@@ -5,7 +5,7 @@ import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
 import { admittedProjectsBinds } from '../auth/visibility.js';
 import { rows } from '../index.js';
 import { machineInContactSql } from '../runners/machine-contact.js';
-import { CONNECT_ROOTS_LEAF } from '../settings/machines.js';
+import { CONNECT_ROOTS_LEAF } from '../settings/admission.js';
 import { projectRemoteNameSql } from '../storage/project-remote-name.js';
 
 /**

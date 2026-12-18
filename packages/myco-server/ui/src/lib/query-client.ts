@@ -1,12 +1,13 @@
 import { focusManager, QueryCache, QueryClient } from '@tanstack/react-query';
-import type { Me } from '../hooks/use-me';
 import { ApiError, SignedOutError } from './api';
 
 /** The query key the auth gate reads; every other query's 401 hands the view back to it. */
 export const ME_KEY = ['me'] as const;
 
+/** What `/auth/me` says of who is asking. */
+interface Viewer { sub: string; owner: boolean; member: { id: string; role: string } | null }
 /** Whom the server answers as: an answer read as one of these is never shown to another. */
-export const viewerOf = ({ sub, owner, member }: Me): string => JSON.stringify([sub, owner, member?.id, member?.role]);
+export const viewerOf = ({ sub, owner, member }: Viewer): string => JSON.stringify([sub, owner, member?.id, member?.role]);
 
 /**
  * The one query client the dashboard runs on. A session that ends while the
@@ -37,7 +38,7 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
       onSuccess: (data, query) => {
         if (query.queryKey[0] !== ME_KEY[0]) return;
         const before = viewer;
-        viewer = viewerOf(data as Me);
+        viewer = viewerOf(data as Viewer);
         if (before !== null && before !== viewer) client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== ME_KEY[0] });
       },
       onError: (error, query) => {

@@ -15,10 +15,11 @@ import type { RelationalStore } from './adapters.js';
 import type { Bound } from '../db/index.js';
 import { leafRuleViolation, type LeafSpec } from './settings.js';
 import {
-  acknowledgeMachineRevision, clearMachineLeaf, CONNECT_ROOTS_LEAF, commitLeafEdits, invalidateMachineCache, noteMachineContract, publishMachineSnapshot, putMachineLeaf,
+  acknowledgeMachineRevision, clearMachineLeaf, commitLeafEdits, invalidateMachineCache, noteMachineContract, publishMachineSnapshot, putMachineLeaf,
   reportMachineUpdates, readClaimant, readMachineLeaf, readMachineRows, readRootDocuments, repairMachineLeaf,
   type ClaimedMachine, type LeafEdit, type MachineSettingRow,
 } from '../db/settings/machines.js';
+import { CONNECT_ROOTS_LEAF } from '../db/settings/admission.js';
 
 /** The folders whose repositories the machine never asks about: the member's own setting, which the machine applies. */
 const QUIET_ROOTS_LEAF = 'capture.quiet_roots';
