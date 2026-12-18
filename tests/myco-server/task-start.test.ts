@@ -207,7 +207,7 @@ it('preview agrees with fleet admission at the hourly ceiling and ignores old en
     f.queue('waiting');
     for (let i = 0; i < 12; i++) f.history('recent-' + i, 0);
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.limits.task_runs_per_hour','2',0,'fixture')");
-    const preview = (at: number) => readTaskStartPreview(f.serverEnv, 'proj_1', 'title-summary', 'mem_worker', at);
+    const preview = (at: number) => readTaskStartPreview(f.serverEnv, { kind: 'unrestricted' }, 'proj_1', 'title-summary', 'mem_worker', at);
     expect((await preview(f.now)).fleetWait.reason).toBe('dispatch_ceiling');
     expect((await readFleetProjection(f.serverEnv, { kind: 'unrestricted' }, f.now)).queue.reasons).toEqual([{ reason: 'dispatch_ceiling', count: 1 }]);
     expect((await preview(f.now + 3_600_001)).fleetWait.reason).toBe('no_runner');

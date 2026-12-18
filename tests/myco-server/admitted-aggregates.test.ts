@@ -150,6 +150,9 @@ it('moves a reader\'s mark for a change in an admitted Project, and none of thei
     ['knowledge', "UPDATE plans SET title='changed' WHERE project_id=?1"],
     ['knowledge', 'DELETE FROM plans WHERE project_id=?1'],
     ['knowledge', "UPDATE spores SET content='y',revision=revision+1 WHERE project_id=?1"],
+    ['knowledge', 'INSERT INTO spore_curation_changes(project_id,revision,dirty,pending_at) VALUES(?1,1,1,0) ON CONFLICT(project_id) DO UPDATE SET pending_at=0'],
+    // A curation waiting since 0 is settled.
+    ['knowledge', 'UPDATE spore_curation_changes SET pending_at=NULL WHERE project_id=?1'],
     ['sessions', 'UPDATE session_documents SET published_revision=COALESCE(published_revision,0)+1 WHERE project_id=?1'],
     ['sessions', 'INSERT INTO learning_project_counts(project_id,aged_out_sessions) VALUES(?1,1) ON CONFLICT(project_id) DO UPDATE SET aged_out_sessions=aged_out_sessions+1', ''],
   ];

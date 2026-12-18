@@ -16,11 +16,11 @@ interface AdmittedMarks { runs: number; plans: number; documents: number; unlear
 /**
  * The same from the admitted Projects' own counters, one row of each per Project, so a change anywhere else moves
  * nothing. `unlearned` counts sessions closed without being learned, which a session's page says and no run announces;
- * `ready` is whether the run histories are counted yet, which changes what every reader's pages show.
+ * a curation waiting since 0 counts apart from none waiting; `ready` is whether the run histories are counted yet, which changes what every reader's pages show.
  */
 const admittedMarks = admittedStatement<AdmittedMarks>('meta.changeMarksAdmitted', `SELECT
     COALESCE(SUM(m.runs),0) AS runs,COALESCE(SUM(m.plans),0) AS plans,COALESCE(SUM(m.sessions),0) AS documents,COALESCE(SUM(l.aged_out_sessions),0) AS unlearned,
-    COALESCE(SUM(c.revision),0) AS revision,COALESCE(SUM(c.dirty),0) AS dirty,COALESCE(SUM(c.pending_at),0) AS pending,
+    COALESCE(SUM(c.revision),0) AS revision,COALESCE(SUM(c.dirty),0) AS dirty,COALESCE(SUM(c.pending_at+1),0) AS pending,
     (SELECT COUNT(*) FROM projection_catchup WHERE done=1 AND projection IN ('${RUN_ADMISSION_PROJECTION}','${RUN_HOUR_PROJECTION}','${WORK_HISTORY_PROJECTION}')
       AND (projection<>'${WORK_HISTORY_PROJECTION}' OR phase='${WORK_HISTORY_RETAINED_PHASE}')) AS ready
   FROM v LEFT JOIN project_change_marks m ON m.project_id=v.project_id

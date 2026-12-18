@@ -18,9 +18,10 @@ import type { SwitchAnswer } from '../core/embedding/switch.js';
  * rather than reaching the store itself — this module decides nothing about what
  * a setting means, only how it is asked for and answered.
  *
- * Any member reads the Deployment's settings, as a member's CLI does over
- * `/members/settings`; only an admin writes one, or reads or writes a credential
- * slot. The route table declares which (`routes.ts`), and the pipeline enforces it.
+ * Only an administrator reads or writes the Deployment's settings and its
+ * credential slots. `/members/settings` answers any member with their machine's
+ * own settings, and an administrator with the Deployment's as well. The route
+ * table declares which (`routes.ts`), and the pipeline enforces it.
  */
 
 const refusalStatus = (r: SettingsRefusal): number => (r.reason === 'unauthorized' ? 403 : r.reason === 'conflict' ? 409 : 400);

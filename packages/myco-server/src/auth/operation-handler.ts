@@ -442,7 +442,7 @@ function readBindings(db: RelationalStore, decision: Authorized, transport: Sess
     repositoryRemote: async () => await repositories.describe(key.projectId) !== null ? null : remoteMatch({ ...env, db }, now, key.projectId),
     taskStart: async (task: string) => {
       const [preview, allowance] = await Promise.all([
-        readTaskStartPreview({ ...env, db }, key.projectId, task, memberId, now, admin),
+        readTaskStartPreview({ ...env, db }, callerProjects(scope), key.projectId, task, memberId, now, admin),
         memberAllowance({ ...env, db }, { actor: { memberId, authority: admin ? 'admin' : 'member' }, now }, task),
       ]);
       return { ...preview, allowance };

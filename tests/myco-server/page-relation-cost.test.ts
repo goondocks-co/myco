@@ -39,9 +39,9 @@ async function history(db: RelationalStore, project: string, prefix: string, fro
   await each(`INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) SELECT ?3,?6||i,'a','rare','active','x',?4+i*?5 FROM n`);
   await each(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,title,content,created_at,updated_at,token_id,received_at)
     SELECT ?3,?6||i,'s','e'||?6||i,'m','h','abandoned','t','- [ ] a',?4+i*?5,?4+i*?5,'t',1 FROM n`);
-  await each(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id)
-    SELECT ?3,?6||i,'a','title-summary','failed','codex','rare',?4+i*?5-2,?4+i*?5-1,?4+i*?5,'rn_0','rc_0' FROM n`);
-  await each(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id) SELECT ?3,?6||i,?6||i,'c',?4+i*?5-1,'runner','rn_0' FROM n`);
+  await each(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
+    SELECT ?3,?6||i,'a','title-summary','failed','codex','rare',?4+i*?5-2,?4+i*?5-1,?4+i*?5,'rn_0','rc_0','mt_0' FROM n`);
+  await each(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id) SELECT ?3,?6||i,'mt_0','c',?4+i*?5-1,'runner','rn_0' FROM n`);
 }
 
 async function setup(db: RelationalStore) {
@@ -51,6 +51,7 @@ async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_0','rn_0','h',1,1,?1,'rc_0')").bind(T + DAY).run();
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','m',1)").run();
   await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_machine_1',1)").run();
+  await db.prepare("INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('mt_0','mem_machine_1','m','h',1,1,'mt_0',1)").run();
   await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,completed_at) VALUES('h','hidden_map','a','canopy-map','failed',?1)").bind(T).run();
   // Each visible Project holds more than a page, every row carrying the rare values, newest at T.
   for (const p of ['a', 'b', 'o']) await history(db, p, 'own', 0, 12, T - 12 * 60_000, 60_000);
@@ -97,6 +98,8 @@ async function growOutside(db: RelationalStore, from: number, to: number) {
   await history(db, 'h', 'hidden', from, to, T - 6 * DAY, 120_000);
   // It also holds the machine's newest capture, so a reader who may not see it seeks their own Projects' newest.
   if (from === 0) await history(db, 'h', 'newest', 0, 1, T + 60_000, 0);
+  // The runner's last completed and last failed run are the archived Project's too.
+  if (from === 0) await db.prepare('UPDATE runner_head SET last_completed=last_attempted,last_failed=last_attempted').run();
   await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','task-'||i,'queued','automatic',?3-i FROM n`, T);
   await eachUnit(db, from, to, "INSERT INTO run_wait_hour(left_hour,entered_hour,project_id,taken,waits) SELECT ?3-(i%150)*?4,?3-(i%150+i/150+1)*?4,'h',1,1 FROM n", T - T % HOUR, HOUR);
   await eachUnit(db, from, to, "INSERT INTO agents(id,name,source,enabled,created_at) SELECT 'eg_'||i,'key','grant',1,1 FROM n");
@@ -116,6 +119,8 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
+    // The runner's newest runs are the archived Project's, so a reader of one Project seeks the newest of theirs.
+    ['fleet with its last runs', async db => expect((await readWorkerFleet(db, admitted, T, false, true))[0]!.runnerDetails!.lastFailed!.projectId).toBe(admitted.kind === 'named' ? 'a' : 'h')],
     ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'named' ? 'a' : 'h'])],
     ['marks', db => todayMarks(db, admitted)],
   ];

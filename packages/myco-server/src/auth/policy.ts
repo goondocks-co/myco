@@ -156,24 +156,24 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
       && (action === 'read' || (resource.kind === 'spore' && action === 'edit'));
   }
   if (!subject.memberId || !subject.role || !['owner', 'admin', 'member'].includes(subject.role)) return false;
-  const admin = subject.role === 'owner' || subject.role === 'admin';
   // A credential bound to one Project works in that Project: it administers nothing, owns nothing and creates no Project, whoever holds it.
   const unbound = !subject.boundProjectId;
+  const admin = unbound && (subject.role === 'owner' || subject.role === 'admin');
   if (resource.kind === 'queue') return false;
-  if (resource.kind === 'runner') return subject.transport === 'http' && (action === 'read' || (action === 'admin' && admin && unbound));
+  if (resource.kind === 'runner') return subject.transport === 'http' && (action === 'read' || (action === 'admin' && admin));
   if (action === 'enroll.self') return subject.transport === 'http' && resource.kind === 'enrollment'
     && resource.ownerMemberId === subject.memberId && resource.grantedRole !== undefined
     && (subject.role === 'owner' || resource.grantedRole === 'member' || resource.grantedRole === subject.role);
   if (resource.kind === 'enrollment' && (resource.grantedRole === 'owner' || resource.grantedRole === 'admin') && subject.role !== 'owner') return false;
   if (action === 'owner') return subject.transport === 'http' && subject.role === 'owner' && unbound;
-  if (action === 'bootstrap') return subject.transport === 'http' && admin && unbound && resource.bootstrapAllowed === true && resource.ownerMemberId === subject.memberId;
+  if (action === 'bootstrap') return subject.transport === 'http' && admin && resource.bootstrapAllowed === true && resource.ownerMemberId === subject.memberId;
   // An administrator reads what they run the server by through a tool as on the dashboard; changing it stays on the dashboard.
-  if (action === 'admin.read') return admin && unbound;
-  if (action === 'admin') return subject.transport === 'http' && admin && unbound && (resource.protectedOwner !== true || subject.role === 'owner');
+  if (action === 'admin.read') return admin;
+  if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
   // Placing a person in a Project is any administrator's, whoever the person is.
-  if (action === 'place') return subject.transport === 'http' && admin && unbound;
+  if (action === 'place') return subject.transport === 'http' && admin;
   // Erasing a spore's words cannot be undone: it is an administrator's, from the dashboard or a tool; no key, no run and no bound credential holds it.
-  if (action === 'erase') return admin && unbound;
+  if (action === 'erase') return admin;
   if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';
   if (resource.kind === 'raw') return action === 'append' ? subject.transport === 'http' && resource.ownerMemberId === subject.memberId : (action === 'read' || action === 'enumerate') && resource.uploader === true;

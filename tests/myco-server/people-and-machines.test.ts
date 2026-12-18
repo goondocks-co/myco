@@ -193,6 +193,9 @@ describe('the machines a member reads', () => {
     expect(machine).toMatchObject({ bytesWritten: held, live: false, standing: 'expired' });
     const own = await request(env, MEMBER_SUB, 'GET', '/api/machines/m_rotation');
     expect([own.status, JSON.stringify([await own.json(), await machines(env, MEMBER_SUB)]).includes('bytesWritten')]).toEqual([200, false]);
+    const bytes = async (sub: string) => ((await (await request(env, sub, 'GET', '/api/credentials')).json()) as { rows: Array<{ id: string; bytesWritten?: number }> })
+      .rows.filter(row => row.id === 'a_successor').map(row => 'bytesWritten' in row && row.bytesWritten);
+    expect([await bytes(ADMIN), await bytes(MEMBER_SUB)]).toEqual([[held], [false]]);
   });
 
   it('does not call a credential live after its member is removed', async () => {

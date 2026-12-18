@@ -59,8 +59,11 @@ export interface RunnerFleetRow {
   credentialed: number;
 }
 
-/** Whether a Project is admitted: one keyed check for each run told, however many Projects the reader may see. */
-const admits = (project: string): string => `EXISTS (SELECT 1 FROM v WHERE v.project_id = ${project})`;
+/** The Projects of a reader who may not see every one, found once for the whole statement. Reading them anew for each check would cost every one of them each time. */
+const SEEN = ', seen AS MATERIALIZED (SELECT project_id FROM v)';
+/** Whether a Project is admitted: one keyed check for each run told, of the Project itself where every one is admitted. */
+const admits = (project: string): string =>
+  `CASE {vEvery} WHEN 1 THEN EXISTS (SELECT 1 FROM v WHERE v.project_id = ${project}) ELSE EXISTS (SELECT 1 FROM seen WHERE seen.project_id = ${project}) END`;
 const PROJECT_OF_HEAD = "json_extract(k.head, '$.projectId')";
 /**
  * A head value naming its Project, or null where that Project is not admitted. A head is the newest across the server,
@@ -79,7 +82,7 @@ const headValue = (seek: boolean, column: string, history: string, ended = false
       AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}` : ''}
     WHERE k.head IS NOT NULL) AS ${column}`;
 
-const runnerColumns = (seek: boolean) => `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
+const runnerColumns = (lastRuns: boolean) => `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
     r.last_contact_at, r.replacement_pending, r.credential_choices, r.credential_choice_times, COALESCE((SELECT d.machine_id FROM device_decision_audit d
       WHERE d.request_id = r.registration_id AND d.subject = 'runner' AND d.decision = 'approved'), r.machine_id) AS registered_machine_id,
     w.machine_id, w.os, COALESCE(u.current_version, w.version) AS version,
@@ -89,9 +92,9 @@ const runnerColumns = (seek: boolean) => `r.id, r.name, r.state, r.revision, r.c
     b.task, b.started_at, b.lease_expires_at,
     u.channel, u.latest_version, u.last_check_at, u.last_result,
     q.id AS update_request_id, q.requested_at,
-    ${headValue(seek, 'last_attempted', runnerAttemptHistory('r.id', 'v'), true)},
-    ${headValue(seek, 'last_completed', runnerTerminalHistory('completed', 'r.id', 'v'))},
-    ${headValue(seek, 'last_failed', runnerTerminalHistory('failed', 'r.id', 'v'))},
+    ${headValue(lastRuns, 'last_attempted', runnerAttemptHistory('r.id', 'seen'), true)},
+    ${lastRuns ? headValue(true, 'last_completed', runnerTerminalHistory('completed', 'r.id', 'seen')) : 'NULL AS last_completed'},
+    ${lastRuns ? headValue(true, 'last_failed', runnerTerminalHistory('failed', 'r.id', 'seen')) : 'NULL AS last_failed'},
     (SELECT json_group_array(json_object('harness', mc.harness, 'source', mc.source, 'available', mc.available,
       'fetchedAt', mc.fetched_at, 'receivedAt', mc.received_at)) FROM runner_model_catalogs mc WHERE mc.runner_id = r.id) AS models,
     EXISTS (SELECT 1 FROM runner_credentials c WHERE c.runner_id = r.id AND c.epoch = r.credential_epoch
@@ -106,20 +109,22 @@ const runnerJoins = `LEFT JOIN runner_contacts w ON w.runner_id = r.id
       AND ${runParentLive('a')}
     LEFT JOIN agent_runs b ON b.project_id = a.project_id AND b.id = a.id AND ${admits('a.project_id')}`;
 
-const active = (name: string, seek: boolean) => admittedStatement<RunnerFleetRow>(name, `SELECT ${runnerColumns(seek)}
+const active = (name: string, lastRuns: boolean) => admittedStatement<RunnerFleetRow>(name, `${SEEN} SELECT ${runnerColumns(lastRuns)}
     FROM runners r INDEXED BY idx_runners_active_name ${runnerJoins} WHERE r.state <> 'removed' ORDER BY r.name, r.id`, { archived: true });
 const activeRead = active('runners.activeFleet', false);
 const activeWithLastRuns = active('runners.activeFleetLastRuns', true);
 
-const removedRead = admittedStatement<RunnerFleetRow>('runners.removedFleet', `SELECT ${runnerColumns(true)}
+const removedRead = admittedStatement<RunnerFleetRow>('runners.removedFleet', `${SEEN} SELECT ${runnerColumns(true)}
     FROM runners r ${runnerJoins} WHERE r.state = 'removed' ORDER BY r.removed_at DESC, r.id LIMIT {limit}`, { archived: true });
-const removedAfter = admittedStatement<RunnerFleetRow>('runners.removedFleetAfter', `SELECT ${runnerColumns(true)}
+const removedAfter = admittedStatement<RunnerFleetRow>('runners.removedFleetAfter', `${SEEN} SELECT ${runnerColumns(true)}
     FROM runners r ${runnerJoins} WHERE r.state = 'removed' AND (r.removed_at < {at} OR (r.removed_at = {at} AND r.id > {after})) ORDER BY r.removed_at DESC, r.id LIMIT {limit}`, { archived: true });
 
 /**
  * Active runners and their latest reports in one snapshot. Every runner, its contact and whether it is busy belong to the
  * server; the run it holds and its last runs are told only for the admitted Projects, archived ones included. `lastRuns`
  * is asked by a page that shows them: a runner whose newest run lies outside those Projects then names the newest inside.
+ * Any other reader is told no completed or failed run, and the newest attempt alone where it is admitted: a claim can be
+ * later than the last recorded contact, so when a runner was last seen depends on it.
  */
 export const fleetRows = (db: RelationalStore, admitted: AdmittedProjects, now: number, lastRuns: boolean) => readSet(db, bindAdmitted(lastRuns ? activeWithLastRuns : activeRead, admitted, { now }));
 export const removedRunnerRows = async (db: RelationalStore, admitted: AdmittedProjects, now: number, limit: number, after: { removedAt: number; id: string } | null) =>

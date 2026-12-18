@@ -50,7 +50,7 @@ describe('runner heads and deleted runs', () => {
     const a = r.runnerHead('rn_a');
     expect({ attempted: r.runId(a.last_attempted), completed: a.last_completed, failed: r.runId(a.last_failed) }).toEqual({ attempted: 'run_fail', completed: null, failed: 'run_fail' });
     expect(r.runnerHead('rn_b')).toEqual({ last_attempted: null, last_completed: null, last_failed: null });
-    const details = (await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, NOW)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
+    const details = (await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, NOW, false, true)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
     expect(details).toMatchObject({ lastCompleted: null, lastFailed: { runId: 'run_fail' } });
   });
 

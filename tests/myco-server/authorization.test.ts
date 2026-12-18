@@ -254,6 +254,14 @@ describe('Deployment authorization policy', () => {
     }
   });
 
+  it('gives a Project-bound credential another member\'s run, credential or machine never, and its own always', () => {
+    for (const [kind, action] of [['run', 'cancel'], ['credential', 'read'], ['credential', 'edit'], ['machine', 'read'], ['machine', 'edit']] as const) {
+      const theirs = { ...resource(kind), ownerMemberId: 'member-b', claimantMemberId: 'member-b', requestedBy: 'member-b' };
+      const ask = (subject: AuthorizationSubject) => [authorize(subject, action, theirs), authorize(subject, action, resource(kind))];
+      expect({ kind, action, bound: ask(BOUND), admin: ask(SUBJECTS.admin!) }).toEqual({ kind, action, bound: [false, true], admin: [true, true] });
+    }
+  });
+
   it('refuses every cross-Deployment and missing identity even when the role or run evidence otherwise admits it', () => {
     for (const [actor, initial] of Object.entries(SUBJECTS)) {
       for (const kind of RESOURCE_KINDS) {

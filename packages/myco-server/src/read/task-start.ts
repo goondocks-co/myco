@@ -29,6 +29,7 @@ import { capabilityOf, capabilityOn, claimSettings } from '../core/worker-select
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { previewOwners, previewLiveTask } from '../db/runs/preview.js';
 import { ownMachineNames } from './capture.js';
+import type { AdmittedProjects } from './scope.js';
 
 /** A machine heard from lately: named only to the member it belongs to, and to anyone else as that member's. */
 interface StartWorker {
@@ -79,14 +80,14 @@ async function startWorkers(db: RelationalStore, reports: ReadonlyArray<{ creden
   }));
 }
 
-/** Preview one task in one Project the caller may read, naming machines as `viewerId` may see them. */
-export async function readTaskStartPreview(env: ServerEnv, projectId: string, task: string, viewerId: string, now: number, includeSignIn = false): Promise<TaskStartPreview> {
+/** Preview one task in one Project the caller may read, over the runners as a reader of the `admitted` Projects is told them, naming machines as `viewerId` may see them. */
+export async function readTaskStartPreview(env: ServerEnv, admitted: AdmittedProjects, projectId: string, task: string, viewerId: string, now: number, includeSignIn = false): Promise<TaskStartPreview> {
   const selection = fleetSelectionContext(env, includeSignIn);
   const declaredSchedule = TASK_SCHEDULE[task] ?? null;
   const capability = capabilityOf(task);
   const [settings, fleet, leaves, live, on] = await Promise.all([
     claimSettings(env),
-    fleetAvailability(env, { kind: 'unrestricted' }, now, includeSignIn),
+    fleetAvailability(env, admitted, now, includeSignIn),
     declaredSchedule === null ? Promise.resolve(null) : scheduleLeaves(env),
     previewLiveTask(env.db, projectId, task),
     capability === null ? Promise.resolve(null) : capabilityOn(env.db, projectId, capability),

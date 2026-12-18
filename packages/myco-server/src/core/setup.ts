@@ -44,7 +44,7 @@ export async function readSetup(env: ServerEnv, { memberId, owner: viewerIsOwner
   const scope: SetupScope = machines.all ? 'deployment' : 'member';
   const completedAt = await readSetupCompletion(env.db, machines);
   if (completedAt !== null) return { scope, complete: true, completedAt };
-  const [observations, ownerLinked] = await Promise.all([readSetupProgress(env, machines, admitted, now), readOwnerLinked(env.db)]);
+  const [observations, ownerLinked] = await Promise.all([readSetupProgress(env, machines, admitted, now), machines.all && readOwnerLinked(env.db)]);
   const steps = setupSteps({ ...observations, ownerLinked }, machines.all);
   if (steps.every(step => step.done)) {
     const recorded = await recordSetupCompletion(env.db, memberId, machines, now);

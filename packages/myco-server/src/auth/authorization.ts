@@ -94,8 +94,8 @@ export function admittedProjects(scope: ProjectSet): AdmittedProjects {
  * The Projects the caller may see, whatever Projects the request named: the one a credential is bound to, the caller's
  * own, or every Project. A fact told beside a named set but about more than it is bounded by this relation.
  */
-export function callerProjects(scope: ProjectSet): AdmittedProjects {
-  SelectedProjects.destinations(scope);
+export function callerProjects(scope: ReadScope | ProjectSet): AdmittedProjects {
+  if (scope.kind === 'one') SingleProject.destination(scope); else SelectedProjects.destinations(scope);
   const { relation } = scope;
   if (relation.kind === 'bound') return Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.projectId]) });
   if (relation.kind === 'mine') return relation.restriction != null

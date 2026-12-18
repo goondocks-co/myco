@@ -74,6 +74,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
         const inner = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
         const read = (db: RelationalStore) => statusOf({ ...f.serverEnv, db }, viewer('member'));
         const healthy = await read(inner);
+        expect(['budget', 'learning', 'documents', 'workers', 'transcriptBacklog', 'findings'].filter(fact => fact in healthy)).toEqual([]);
         const counter = counting(inner);
         await read(counter.store);
         for (let at = 1; at <= counter.calls(); at++) {

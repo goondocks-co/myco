@@ -163,10 +163,10 @@ export async function readRunners(env: ServerEnv, admitted: AdmittedProjects, no
   return { observedAt: now, runners: runnersOf(await readWorkerFleet(env.db, admitted, now, false, true)) };
 }
 
-/** The same for an administrator: one fleet read supplies every active runner, its sign-ins and the server's queue readiness. */
+/** The same for an administrator: one fleet read supplies every active runner with its last runs, its sign-ins and the server's queue readiness. */
 export async function readFleetProjection(env: ServerEnv, admitted: AdmittedProjects, now: number) {
   const selection = fleetSelectionContext(env, true, now);
-  const fleet = await fleetAvailability(env, admitted, now, selection.includeSignIn);
+  const fleet = await readWorkerFleet(env.db, admitted, now, selection.includeSignIn, true);
   const storedCredentials = Object.fromEntries(await Promise.all(Object.keys(HARNESS_CREDENTIALS)
     .map(async agent => [agent, await selection.available(agent) === true] as const)));
   await applyFleetSignInAvailability(fleet, now, selection.keyState);
