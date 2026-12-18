@@ -3,7 +3,7 @@ import { callWords } from '@goondocks/myco-shared/call-words';
 import { isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { POWER_STATE_DEPTH, type PowerState } from '../core/power.js';
-import { capabilityCoverage } from '../db/settings/capability-coverage.js';
+import { capabilityCoverage } from '../db/storage/capability-coverage.js';
 import type { AdmittedProjects } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';

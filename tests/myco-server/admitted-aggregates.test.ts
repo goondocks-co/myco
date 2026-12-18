@@ -5,7 +5,7 @@
 import { expect, it } from 'bun:test';
 import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
-import { capabilityCoverage } from '@myco-server-worker/db/settings/capability-coverage.js';
+import { capabilityCoverage } from '@myco-server-worker/db/storage/capability-coverage.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import { todayProjects, todayQueued, todayRunning } from '@myco-server-worker/db/runs/now.js';
 import { queuedWorkExists } from '@myco-server-worker/db/runs/queue.js';

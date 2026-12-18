@@ -23,7 +23,7 @@ const dispatch = async (target: SeedTarget): Promise<string> => {
 
 /**
  * A runner the owner approved through the device flow, which reports its model catalog and claims the turn cards an
- * ended session is due (an attempt), a run the owner dispatched and left queued, and a backup the owner made.
+ * ended session is due (an attempt), a run the owner withdrew from the queue, one left queued, and a backup the owner made.
  */
 export async function seedRuns(target: SeedTarget, stamp: number, ended: string): Promise<RunsSeed> {
   // The owner lets workers run scheduled work within a daily budget, on a harness each worker signs in itself.
@@ -68,6 +68,8 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
 
   expect((await owner(target, '/api/secrets/anthropic', { method: 'PUT', body: JSON.stringify({ value: `sk-ant-api-upgrade-seed-${stamp}` }) })).status).toBe(200);
   expect((await owner(target, `/api/runners/${runner.id}/sign-in`, { method: 'POST', body: JSON.stringify({ agent: 'claude-code', choice: 'stored' }) })).status).toBe(200);
+  // A run the owner withdraws leaves the queue, which counts the hour it waited.
+  expect((await owner(target, `/api/projects/${target.projectId}/runs/${await dispatch(target)}/cancel`, { method: 'POST' })).status).toBe(200);
   const queued = await dispatch(target);
   const backup = await owner(target, '/api/backups', { method: 'POST', body: '{}' });
   expect(backup.status).toBe(200);
