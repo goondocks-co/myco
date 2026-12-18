@@ -28,7 +28,7 @@ export const VNEXT_S2C2_STEPS: readonly SchemaStep[] = [
     reaches: reaching(['uncaptured_roots'], 'A page across Projects and a page of uncaptured repositories walk a complete order with no sort, so a tie never moves across a boundary. The session and uncaptured indexes go once a complete order replaces them, and Project statistics add counter columns and are seeded through the shared catch-up.'),
     deploymentIndexes: [
       { index: 'idx_uncaptured_roots_member_recent', read: 'a member pages their own uncaptured repositories, newest miss first' },
-      { index: 'idx_uncaptured_roots_recent', read: 'an administrator pages every machine\'s uncaptured repositories, newest miss first' },
+      { index: 'idx_uncaptured_roots_recent', read: 'the retention prune finds uncaptured repositories not seen since its cutoff' },
     ],
   },
   { version: NEXT_S2C2 + 3, statements: projectStatisticsSchemaStatements(), reaches: [
