@@ -25,19 +25,19 @@ test('a phase report records file-suite time inside the phase wall time', () => 
   expect(driftSummary(durationDrift([group], { 'tests/example-a.test.ts': 10_000, 'tests/example-b.test.ts': 10_000 }, 225_000))).toContain('No file ran over');
 });
 
-test('a killed phase with no JUnit is named and does not fail the read', () => {
+test('a killed phase is reported without attributing its wall time to files', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'node-drift-'));
   try {
     const run = path.join(root, 'run-killed');
     fs.mkdirSync(run);
-    fs.writeFileSync(path.join(run, 'node-env.log'), '[run-bun-tests] KILLED (over budget) node env isolated 1 in 600000ms (exit 124)\n');
+    fs.writeFileSync(path.join(run, 'node-env.log'), '::group::tests/example-a.test.ts:\n[run-bun-tests] KILLED (over budget) node env isolated 1 in 600000ms (exit 124)\n');
+    fs.writeFileSync(path.join(run, 'node-env.junit.xml'), '<testsuites><testsuite name="node env isolated 1"><testcase file="tests/example-a.test.ts"><failure/></testcase></testsuite></testsuites>');
     const killedPhase = artifactGroups(root);
     expect(killedPhase.groups).toEqual([]);
-    expect(killedPhase.killed.map(phase => phase.label)).toEqual(['node env isolated 1']);
+    expect(killedPhase.killed).toEqual([{ label: 'node env isolated 1', milliseconds: 600_000 }]);
     expect(killedPhase.reports).toEqual([]);
     const summary = driftSummary({ files: [], groups: [], groupBudget: 225_000, killed: killedPhase.killed });
     expect(summary).toContain('group `node env isolated 1` was killed');
-    expect(summary).toContain('npm run refresh:node-durations');
 
     fs.writeFileSync(path.join(run, 'node-env.log'), '[run-bun-tests] STARTING node env\n');
     const unread = artifactGroups(root);

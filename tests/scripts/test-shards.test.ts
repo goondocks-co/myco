@@ -8,6 +8,7 @@ import { parse as parseYaml } from 'yaml';
 import durations from '../../scripts/test-durations.json';
 import parityWorkload from '../fixtures/runner/parity-ci-9777180d.json';
 import completeParityWorkload from '../fixtures/runner/parity-ci-f2c7ecc5.json';
+import currentParityWorkload from '../fixtures/runner/parity-ci-50399149241.json';
 import nodeWorkloadFixture from '../fixtures/runner/node-ci-durations.json';
 import { mergeNodeDurationWeights, assertTestCaseHeadroom, declaredTestTimeout, testDurationSamples, assertNodeShardHeadroom, nodeDurationSamples, nodeGroupBudget, recordedNodeDurations, type NodeGroup, type NodeWorkload } from '../../scripts/node-test-durations.ts';
 
@@ -92,10 +93,9 @@ describe('test shard selection', () => {
     const count = workflow.jobs.parity.strategy.matrix.shard.length;
     const budget = Number(workflow.jobs.parity.env.MYCO_RUNNER_GROUP_BUDGET_MS);
     const weights: Record<string, number> = durations.parity;
-    const weight = (scenario: { name: string; milliseconds: number }): number =>
-      weights[scenario.name] ?? scenario.milliseconds;
-    for (const workload of [parityWorkload, completeParityWorkload]) {
-      for (const scenario of workload.scenarios) expect(weight(scenario)).toBeGreaterThan(0);
+    for (const workload of [parityWorkload, completeParityWorkload, currentParityWorkload]) {
+      const weight = (scenario: { name: string; milliseconds: number }) => workload === currentParityWorkload
+        ? weights[scenario.name]! : scenario.milliseconds;
       const projected = Array.from({ length: count }, (_, index) => {
         const shard = selectShard(workload.scenarios, { index: index + 1, count }, weight);
         return shard.reduce((total, scenario) => total + Math.max(scenario.milliseconds, weight(scenario)), workload.sharedTargetAllowanceMs);

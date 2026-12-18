@@ -101,11 +101,17 @@ export function artifactGroups(artifactDirectory: string): {
   for (const name of fs.readdirSync(runDirectory).filter((file) => file.endsWith('.log')).sort()) {
     const log = fs.readFileSync(path.join(runDirectory, name), 'utf8');
     const xmlPath = path.join(runDirectory, name.replace(/\.log$/, '.junit.xml'));
+    const outcome = phaseOutcome(log);
+    if (!outcome) {
+      reports.push(`${name}: no FINISHED or KILLED line`);
+      continue;
+    }
+    if (outcome.killed) {
+      killed.push({ label: outcome.label, milliseconds: outcome.milliseconds });
+      continue;
+    }
     if (!fs.existsSync(xmlPath)) {
-      const outcome = phaseOutcome(log);
-      if (outcome?.killed) killed.push({ label: outcome.label, milliseconds: outcome.milliseconds });
-      else if (!outcome) reports.push(`${name}: no FINISHED or KILLED line`);
-      else reports.push(`${name}: no JUnit report`);
+      reports.push(`${name}: no JUnit report`);
       continue;
     }
     try {

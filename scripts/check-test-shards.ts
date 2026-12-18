@@ -24,6 +24,16 @@ type Matrix = { full: NodeGroup[]; ordinary: { kind: string; shard: string; phas
 type ParityMatrix = { full: string[]; shards: { shard: string; scenarios: string[] }[] };
 const workflow: { jobs: Record<string, Job & { 'timeout-minutes': number; strategy: { matrix: { shard: number[]; include: unknown[] } }; env: Record<string, string> }> } = parse(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
 const MAX_TEST_JOB_SHARE = 1 / 2;
+const MAX_PLANNED_SHARD_SHARE = 0.75;
+const PARITY_SHARED_SETUP_MS = 60_000;
+
+function auditShardPlan(label: string, plannedMs: number, budgetMs: number) {
+  assert.ok(Number.isFinite(budgetMs) && budgetMs > 0, `${label}: invalid run budget`);
+  const percent = (100 * plannedMs / budgetMs).toFixed(1);
+  assert.ok(plannedMs <= MAX_PLANNED_SHARD_SHARE * budgetMs,
+    `${label}: ${plannedMs}ms planned is ${percent}% of ${budgetMs}ms, exceeds ${MAX_PLANNED_SHARD_SHARE * 100}%`);
+  console.log(`${label}: planned ${(plannedMs / 1000).toFixed(3)}s / ${budgetMs / 1000}s (${percent}%)`);
+}
 
 export function parityShardSelectors() {
   const { strategy, env } = workflow.jobs.parity;
@@ -183,9 +193,10 @@ function audit() {
     assertCoverage(full.flatMap((phase) => phase.files), shardFiles, 'Full suite');
     const nodePlans: NodeGroup[][] = [];
     assert.deepEqual(matrix.ordinary.map(({ kind, shard }) => ({ kind, shard })), workflow.jobs.tests.strategy.matrix.include, 'Runner matrix differs from CI');
+    const testRunBudgetMs = Number(workflow.jobs.tests.env.MYCO_TEST_RUN_BUDGET_MS);
     const ordinary = matrix.ordinary.flatMap(({ kind, shard, phases: plan }) => {
       if (kind === 'node') nodePlans.push(plan);
-      console.log(`${kind} ${shard}: estimated ${Math.round(plan.reduce((sum, phase) => sum + phase.estimatedMs, 0) / 1000)}s`);
+      auditShardPlan(`${kind} ${shard}`, plan.reduce((sum, phase) => sum + phase.estimatedMs, 0), testRunBudgetMs);
       return plan;
     });
     const sharded = ordinary;
@@ -210,9 +221,10 @@ function audit() {
     }
     assert.deepEqual(parity.shards.map(({ shard }) => shard), selectors, 'Parity matrix differs from CI');
     assertCoverage(parity.shards.flatMap(({ scenarios }) => scenarios), parityScenarios, 'CI parity shards');
+    const parityRunBudgetMs = Number(workflow.jobs.parity.env.MYCO_RUNNER_GROUP_BUDGET_MS);
     for (const { shard, scenarios } of parity.shards) {
-      const plannedMs = scenarios.reduce((total, name) => total + parityWeights[name], 0);
-      console.log(`parity ${shard}: estimated ${Math.ceil(plannedMs / 1000)}s`);
+      const plannedMs = scenarios.reduce((total, name) => total + parityWeights[name], PARITY_SHARED_SETUP_MS);
+      auditShardPlan(`parity ${shard}`, plannedMs, parityRunBudgetMs);
     }
     for (const name of PARITY_SMOKE_SCENARIOS) assert.ok(parityScenarios.includes(name), `Parity smoke names a scenario that does not exist: ${name}`);
     const windowsTests = (job: Job) => job.steps.flatMap((step) => /npm test --/.test(step.run ?? '') ? step.run!.split(/\s+/).filter((word) => word.startsWith('tests/')) : []);
