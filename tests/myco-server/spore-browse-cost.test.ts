@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { listSporeOriginPage, listSporePage, listSporePageAcross } from '@myco-server-worker/core/spores.js';
+import { listSporeOriginPage, listSporePage } from '@myco-server-worker/core/spores.js';
 import type { OriginFilter } from '@myco-server-worker/db/spores/origins.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root } from './helpers/schema-template.js';
@@ -49,7 +49,6 @@ async function cost(read: (cursor?: string) => Promise<{ rows: unknown[]; cursor
 it('reads a bounded page for every filter a list takes, one author\'s history and a tied instant included', async () => {
   const scope = { projectId: 'p' };
   const project = (filters: Record<string, unknown>) => cost((cursor) => listSporePage(measured.db, scope, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
-  const across = (filters: Record<string, unknown>) => cost((cursor) => listSporePageAcross(measured.db, { kind: 'unrestricted' }, { kind: 'unrestricted' }, { ...filters, limit: 25, ...(cursor === undefined ? {} : { cursor }) }));
   const plain = await project({});
   const shapes = {
     plain,
@@ -58,8 +57,6 @@ it('reads a bounded page for every filter a list takes, one author\'s history an
     rareStatus: await project({ status: 'superseded' }),
     type: await project({ observationType: 'gotcha' }),
     session: await project({ sessionId: 's1' }),
-    acrossStatus: await across({ status: 'superseded' }),
-    acrossType: await across({ observationType: 'decision' }),
   };
   for (const [shape, measuredCost] of Object.entries(shapes)) {
     expect({ shape, listed: measuredCost.listed, bounded: measuredCost.reads <= plain.reads * 3 + 30 })

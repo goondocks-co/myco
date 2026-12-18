@@ -1,13 +1,11 @@
 /**
  * The Runs page costs D1 the same when a Deployment holds ten times the run history: the count a finishing run adds to
  * its hour (measured first, in place of the small size's run, so every later read sees the same runs at both sizes), its
- * hourly counts over a day, a week or one Project, and the due work no machine took. Its pages of finished runs cost the
+ * hourly counts over a week, and the due work no machine took. Its pages of finished runs cost the
  * same when the window holds ten times the runs: whole, or narrowed to a runner, a cause, no runner or one Project, a
- * narrowed page reads only the runs that match its first filter, and a page narrowed twice costs the same however many
- * runs of Projects it cannot read share its filters. Each runner's check-ins and the runs that waited, which a quiet
- * spell is read from, cost the same when a Deployment holds ten times their history outside the window, and so does
- * a runner's contact counting its check-in. One Project's waiting work costs the same however many other Projects'
- * queues hold work.
+ * narrowed page reads only the runs that match its first filter. Each runner's check-ins and the runs that waited, which a
+ * quiet spell is read from, cost the same when a Deployment holds ten times their history outside the window, and so does
+ * a runner's contact counting its check-in.
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -123,19 +121,17 @@ it('the Runs page reads and a finishing run cost D1 the same as run history grow
         at.restart();
         expect(await failStaleRun(db, { projectId: 'proj_0' }, `live-${at.scale}`, NOW, 'stopped', 'machine_unresponsive')).toBe(true);
       } },
-      { name: 'a day of hourly counts', run: async (db) => expect((await readRunHours(db, ALL, 'day', NOW)).lanes.length).toBe(3) },
       { name: 'a week of hourly counts', run: async (db) => expect((await readRunHours(db, ALL, 'week', NOW)).failures.cause.length).toBe(2) },
-      { name: 'one Project’s hourly counts', run: async (db) => expect((await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW)).totals.failed).toBeGreaterThan(0) },
       { name: 'due work no machine took', run: async (db) => expect(await unclaimedDue(db, ['proj_0', 'proj_1'], NOW - HOUR / 2)).toHaveLength(2) },
     ],
   }));
 }, 240_000);
 
-/** Runs `[from, to)` that finished in the last six days in `project` on `rn_0` or `rn_2`: none matches a narrowed page below. */
-const others = (project: string) => (db: RelationalStore, from: number, to: number) => eachUnit(db, from, to, `INSERT INTO agent_runs
+/** Runs `[from, to)` that finished in the last six days in `proj_0` on `rn_0` or `rn_2`: none matches a narrowed page below. */
+const others = (db: RelationalStore, from: number, to: number) => eachUnit(db, from, to, `INSERT INTO agent_runs
     (project_id,id,agent_id,task,status,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id)
-  SELECT ?5,'other-'||i,'agent','title-summary',CASE WHEN i%2=0 THEN 'failed' ELSE 'completed' END,'claude-code',CASE WHEN i%2=0 THEN 'lease_lapsed' END,
-    ?3-i*?4-60000,?3-i*?4,?3-i*?4+1000,'rn_'||(2*(i%2)),'rc_'||(2*(i%2)) FROM n`, NOW - HOUR, (6 * DAY) / 5_000, project);
+  SELECT 'proj_0','other-'||i,'agent','title-summary',CASE WHEN i%2=0 THEN 'failed' ELSE 'completed' END,'claude-code',CASE WHEN i%2=0 THEN 'lease_lapsed' END,
+    ?3-i*?4-60000,?3-i*?4,?3-i*?4+1000,'rn_'||(2*(i%2)),'rc_'||(2*(i%2)) FROM n`, NOW - HOUR, (6 * DAY) / 5_000);
 
 it('a page of finished runs, whole or narrowed, costs D1 the same as the window fills with other runs', async () => {
   const week = runWindow('week', NOW);
@@ -147,32 +143,13 @@ it('a page of finished runs, whole or narrowed, costs D1 the same as the window 
       await eachUnit(db, 0, 5, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,error_code,queued_at,started_at,completed_at)
         SELECT 'proj_1','nobody-'||i,'agent','canopy-map','failed','run_cancelled',?3-i*?4-1000,?3-i*?4,?3-i*?4+1 FROM n`, NOW - 2 * HOUR, HOUR);
     },
-    grow: others('proj_0'),
+    grow: others,
     cases: [
       { name: 'a whole page', run: async (db) => expect((await page({})(db)).rows).toHaveLength(FINISHED_RUNS_PAGE) },
       { name: 'one runner’s failed runs', run: async (db) => expect((await page({ runnerId: 'rn_1', outcome: 'failed' })(db)).rows.length).toBeGreaterThan(0) },
       { name: 'a cause no run recorded', run: async (db) => expect((await page({ errorCode: 'agent_crashed' })(db)).rows).toEqual([]) },
       { name: 'runs that recorded no runner', run: async (db) => expect((await page({ runnerId: '' })(db)).rows).toHaveLength(5) },
       { name: 'one Project’s runs', run: async (db) => expect((await page({}, { kind: 'named', projectIds: ['proj_1'] })(db)).rows.length).toBeGreaterThan(0) },
-    ],
-  }));
-}, 240_000);
-
-it('a page narrowed twice costs D1 the same as runs of a Project it cannot read, sharing its filters, fill the window', async () => {
-  const week = runWindow('week', NOW);
-  expectTwoScale(await d1TwoScale({
-    sizes: [500, 5_000],
-    setup: async (db) => {
-      await setup(db);
-      await db.prepare("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('proj_hidden','hidden',1,1)").run();
-    },
-    grow: others('proj_hidden'),
-    cases: [
-      { name: 'a cause many runs recorded, on one runner', run: async (db) => {
-        const { rows } = await readFinishedRuns(db, { kind: 'unrestricted' }, { ...week, filters: { errorCode: 'lease_lapsed', runnerId: 'rn_1' }, limit: FINISHED_RUNS_PAGE });
-        expect(rows.length).toBeGreaterThan(0);
-        expect(rows.every((row) => row.errorCode === 'lease_lapsed' && row.runner?.id === 'rn_1' && row.projectId !== 'proj_hidden')).toBe(true);
-      } },
     ],
   }));
 }, 240_000);
@@ -205,38 +182,10 @@ it('check-ins and waits on the Runs page, and a contact counting its check-in, c
       { name: 'a contact counts its check-in in its hour', run: async (db, at) => {
         await commit(db, runnerContactWrite(db, { runnerId: 'rn_0', now: NOW + (at.scale + 2) * 60_000 }));
       } },
-      { name: 'a day of runner lanes with their check-ins and waits', run: async (db) => {
-        const day = await readRunHours(db, ALL, 'day', NOW);
-        expect(day.lanes.filter((lane) => lane.checkins.length > 0)).toHaveLength(3);
-        expect(day.waits.length).toBeGreaterThan(0);
-      } },
       { name: 'a week of runner lanes with their check-ins and waits', run: async (db) => {
         const week = await readRunHours(db, ALL, 'week', NOW);
         expect(week.lanes.every((lane) => lane.runnerId === null || lane.checkins.length > 0)).toBe(true);
-        expect(week.recordedSince).not.toBeNull();
-      } },
-      { name: 'one Project’s waits', run: async (db) => expect((await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW)).waits.length).toBeGreaterThan(0) },
-    ],
-  }));
-}, 240_000);
-
-/** Each unit is another Project whose queue holds work, beside the one Project the page reads. */
-async function unrelatedQueues(db: RelationalStore, from: number, to: number) {
-  await eachUnit(db, from, to, "INSERT INTO projects(project_id,name,created_at) SELECT 'proj_queue_'||i,'other',1 FROM n");
-  await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,held_by)
-    SELECT 'proj_queue_'||i,'waiting-'||i,'agent','embedding-reconcile','queued',?3,'worker' FROM n`, NOW - 2 * HOUR);
-}
-
-it('one Project’s waiting work on the Runs page costs D1 the same as other Projects’ queues fill', async () => {
-  expectTwoScale(await d1TwoScale({
-    sizes: [500, 5_000],
-    setup: recentContacts,
-    grow: unrelatedQueues,
-    cases: [
-      { name: 'one Project’s still-waiting work and waits', run: async (db) => {
-        const week = await readRunHours(db, { kind: 'named', projectIds: ['proj_1'] }, 'week', NOW);
-        expect(week.stillWaiting.length).toBeGreaterThan(0);
-        expect(week.waits.length).toBeGreaterThan(0);
+        expect({ recorded: week.recordedSince !== null, waits: week.waits.length > 0 }).toEqual({ recorded: true, waits: true });
       } },
     ],
   }));

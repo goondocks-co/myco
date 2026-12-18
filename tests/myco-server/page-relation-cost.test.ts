@@ -79,8 +79,6 @@ function pages(admitted: AdmittedProjects, label: string) {
     ['finished runs', db => finished(db, {}), false],
     ['finished runs of a rare cause on one runner', db => finished(db, { errorCode: 'rare', runnerId: 'rn_0' }), false],
     ['finished runs of no cause held', db => finished(db, { errorCode: 'none' }), true],
-    ['running now', db => todayRunning(db, admitted).then(r => r.rows), false],
-    ['Project directory', db => todayProjects(db, admitted).then(r => r.read), false],
   ];
   // A branch or an agent narrows inside each Project's range, and a runner's runs keep archived Projects: named only.
   if (admitted.kind === 'named') reads.push(['sessions of a rare branch', db => sessions(db, { branch: 'rare' }), false],

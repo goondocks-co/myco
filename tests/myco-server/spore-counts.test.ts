@@ -48,8 +48,9 @@ describe('spore and plan totals from counters', () => {
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 11, toDay: 12 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND session_id='s2' AND created_at >= ${11 * DAY} AND created_at < ${12 * DAY}`) });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
 
-    const both = await sporeTotalAndFacets(f.db, { kind: 'named', projectIds: ['p'] }, { kind: 'unrestricted' }, { observationType: 'gotcha' });
-    expect(both).toEqual({ state: 'ready', value: { total: 2, facets: { type: { decision: 1, gotcha: 2 }, project: { p: 2 } } } });
+    // The total and the types are the named Project's; the Projects are every one the reader may see.
+    const both = await sporeTotalAndFacets(f.db, { kind: 'named', projectIds: ['p'] }, { kind: 'unrestricted' }, { observationType: 'decision' });
+    expect(both).toEqual({ state: 'ready', value: { total: 1, facets: { type: { decision: 1, gotcha: 2 }, project: { p: 1, q: 1 } } } });
   });
 
   it('answers building until existing spores and plans are counted, then exact totals with live writes interleaved', async () => {

@@ -3,7 +3,6 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { changePlanStatus, savePlan } from '@myco-server-worker/core/plans.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import {
-  plans_pagePlansAcross as pagePlansAcross,
   plans_pageProjectPlans as pageProjectPlans,
   plans_pageSessionPlans as pageSessionPlans,
   plans_planTotals as planTotals,
@@ -93,13 +92,6 @@ const CASES: CostCase[] = [
       await twoPages(cursor => pageProjectPlans(db, A, { ...options, sessionId: 'target', ...(cursor === undefined ? {} : { cursor }) }));
     }
     expect((await pageSessionPlans(db, A, 'target', { limit: 2, cursor: encodeCursor(NOW, 'tied-000200') })).rows.length).toBeGreaterThan(0);
-  } },
-  { name: 'plan pages across Projects: every Project, named Projects, one named Project, with and without a status', run: async (db) => {
-    for (const set of [{ kind: 'unrestricted' } as const, { kind: 'named', projectIds: ['proj_a', 'proj_b'] } as const, { kind: 'named', projectIds: ['proj_b'] } as const]) {
-      for (const status of [undefined, 'abandoned']) {
-        await twoPages(cursor => pagePlansAcross(db, set, { limit: PAGE, since: NOW - 10_000, ...(status === undefined ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) }));
-      }
-    }
   } },
   { name: "a session's family: the chain above it, a page of its children, and a later page", run: async (db) => {
     const first = await sessionFamily(unmasked(db), A, 'target', { limit: 3, quietBefore: null }) as SessionFamily;

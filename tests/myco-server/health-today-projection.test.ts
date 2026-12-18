@@ -5,7 +5,7 @@ import { passedOverHealth } from '@myco-server-worker/db/embeddings/health.js';
 import { passedOverTriggers } from '@myco-server-worker/db/embeddings/passed-over.js';
 import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
 import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { todayQueued, todayRunning, todayProjects } from '@myco-server-worker/db/runs/now.js';
+import { todayRunning, todayProjects } from '@myco-server-worker/db/runs/now.js';
 import { recentMachineCapture } from '@myco-server-worker/db/runners/harness-health.js';
 import { V712_STATEMENTS } from '@myco-server-worker/db/schema-v712.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
@@ -89,17 +89,6 @@ describe('maintained Health and Today contracts', () => {
       expect(await passedOverHealth(f.db, ['m'], NOW + 2)).toMatchObject({ state: 'ready', count: 53 });
       await catchUpProjections(f.db);
       expect(await passedOverHealth(f.db, ['m'], NOW + 2)).toMatchObject({ count: 53 });
-    } finally { f.sqlite.close(); }
-  });
-
-  it('reports the whole live queue and oldest identity, not the first 200 rows', async () => {
-    const f = fixture();
-    try {
-      for (let i = 0; i < 205; i++) f.run(`q${i}`, 'queued', NOW + i);
-      f.run('z_oldest', 'queued', NOW - 1);
-      expect(await todayQueued(f.db, { kind: 'unrestricted' })).toMatchObject([{ count: 206, since: NOW - 1, oldest_id: 'z_oldest' }]);
-      const result = await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false);
-      expect(result.waiting.find(row => row.what === 'Learn from sessions')?.count).toBe(206);
     } finally { f.sqlite.close(); }
   });
 

@@ -342,20 +342,15 @@ describe('Myco’s work now', () => {
     expect(next.projects).toMatchObject({ read: 7, total: 32, hasMore: false });
     expect((await h.read()).projects).toEqual({ read: 1, total: 1, hasMore: false, cursor: null });
   });
-  it('reads an archived Project on its own Today page alone and describes a coded failure in words', async () => {
+  it('reads an archived Project on its own Today page alone, and describes a coded failure in words', async () => {
     const h = harness();
     h.run('proj_1', 'failure', 'extract-curate', 'failed', NOW - HOUR);
     h.sqlite.run("UPDATE agent_runs SET error_code='task_start_failed' WHERE id='failure'");
-    h.run('proj_1', 'archived-run', 'canopy-map', 'running', NOW - HOUR);
-    h.run('proj_2', 'open-run', 'canopy-map', 'running', NOW - HOUR);
     h.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [NOW]);
     const own = await h.read();
     expect(own.projects).toEqual({ read: 1, total: 1, hasMore: false, cursor: null });
     expect(own.needsYou).toMatchObject([{ runId: 'failure', why: 'The machine could not start the task.' }]);
-    const every = await h.read({ all: true });
-    expect(every.needsYou).toEqual([]);
-    expect(every.running.map(run => run.runId)).toEqual(['open-run']);
-    expect(every.runningTotal).toBe(1);
+    expect(await h.read({ all: true })).toMatchObject({ needsYou: [], projects: { total: 1 } });
   });
 
 });

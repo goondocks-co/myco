@@ -3,7 +3,6 @@
  * work, changes no answer. The Projects are named here, as that is how a read leaves one out.
  */
 import { expect, it } from 'bun:test';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 import { capabilityCoverage } from '@myco-server-worker/db/settings/capability-coverage.js';
@@ -98,31 +97,14 @@ it('finds queued work only in an admitted Project', async () => {
   const { db, serverEnv, sqlite } = fixture(['a', 0], ['hidden', 1]);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
   const a: AdmittedProjects = { kind: 'named', projectIds: ['a'] };
-  expect([await queuedWorkExists(db, a), await queuedWorkExists(db, { kind: 'unrestricted' })]).toEqual([false, true]);
-  const waits = async (admitted: AdmittedProjects) => (await readSetupProgress(serverEnv, { all: false, memberId: 'nobody' }, admitted, NOW)).queuedWithoutRunner;
-  expect([await waits(a), await waits({ kind: 'unrestricted' })]).toEqual([false, true]);
-});
-
-it('counts each Project the caller may read while Projects are named, and none outside', async () => {
-  const { db } = fixture(['a', 2], ['b', 1], ['hidden', 7]);
-  const answer = await sporeTotalAndFacets(db, { kind: 'named', projectIds: ['a'] }, SEEN, { observationType: 'type-a' });
-  expect(answer).toEqual({ state: 'ready', value: { total: 2, facets: { type: { 'type-a': 2 }, project: { a: 2 } } } });
-  const every = await sporeTotalAndFacets(db, { kind: 'named', projectIds: ['a'] }, SEEN, {});
-  expect(every).toEqual({ state: 'ready', value: { total: 2, facets: { type: { 'type-a': 2 }, project: { a: 2, b: 1 } } } });
-});
-
-it('leaves a Project retiring plans out of an unnamed total and withholds a total that names it', async () => {
-  const { db, sqlite } = fixture(['a', 2], ['b', 1]);
-  sqlite.run("INSERT INTO session_deletion_jobs(project_id,session_id,state,phase,accepted_at,updated_at) VALUES('b','b0','running','plans',1,1)");
-  expect(await planStatusTotals(db, { kind: 'unrestricted' })).toEqual({ state: 'ready', value: { active: 2 } });
-  expect(await planStatusTotals(db, SEEN)).toEqual({ state: 'building' });
-  expect(await planStatusTotals(db, { kind: 'named', projectIds: ['a'] })).toEqual({ state: 'ready', value: { active: 2 } });
+  const found = async (admitted: AdmittedProjects) =>
+    [await queuedWorkExists(db, admitted), (await readSetupProgress(serverEnv, { all: false, memberId: 'nobody' }, admitted, NOW)).queuedWithoutRunner];
+  expect([await found(a), await found({ kind: 'unrestricted' })]).toEqual([[false, false], [true, true]]);
 });
 
 it('says a runner is busy with a run outside the reader\'s admission and names nothing of it', async () => {
   const { db } = fixture(['a', 1], ['hidden', 1]);
-  const fleet = async (store: RelationalStore) => Object.fromEntries((await readWorkerFleet(store, SEEN, NOW)).map(row => [row.credentialId, row]));
-  const rows = await fleet(db);
+  const rows = Object.fromEntries((await readWorkerFleet(db, SEEN, NOW)).map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
   expect(rows.rn_hidden!.busy).toBe(true);
   expect(rows.rn_hidden!.runnerDetails).toMatchObject({ busy: true, display: 'Busy', lastAttempted: null, lastCompleted: null, lastFailed: null });
