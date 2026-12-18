@@ -176,7 +176,7 @@ it('says a runner is busy with a run outside the reader\'s admission and names n
   const { db, serverEnv, sqlite } = f;
   // The hidden Project's runner also ran two of `a`'s runs, a day before its newest.
   for (const [i, status] of ['completed', 'failed'].entries()) finishedRun(f, 'a', `old-${status}`, status, 'hidden', NOW - DAY + i);
-  const fleet = await readWorkerFleet(db, SEEN, NOW);
+  const fleet = await readWorkerFleet(db, SEEN, NOW, false, true);
   const rows = Object.fromEntries(fleet.map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
   expect(rows.rn_hidden).toMatchObject({ busy: true, runnerDetails: { busy: true, display: 'Busy' } });

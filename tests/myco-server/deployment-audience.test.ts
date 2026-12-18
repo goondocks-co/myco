@@ -61,7 +61,7 @@ describe('dashboard policy projection', () => {
     } finally { e.sqlite.close(); }
   });
 
-  it('shows the owner to every member and projects exact Stop authority for each machine', async () => {
+  it('shows an administrator who the owner is, a member the names alone, and projects exact Stop authority for each machine', async () => {
     const e = sqliteEnv();
     try {
       seedMemberRoleAccount(e.sqlite);
@@ -75,13 +75,11 @@ describe('dashboard policy projection', () => {
       const get = async (sub: string, path: string) => worker.fetch(new Request(`https://s${path}`, {
         headers: { cookie: await ownerCookie(e.db, now, sub), 'cf-connecting-ip': '1.2.3.4' },
       }), { ...e.env, ...OWNER_ENV });
-      for (const sub of [MEMBER_SUB, '770003']) {
+      for (const [sub, roles] of [[MEMBER_SUB, [undefined, undefined, undefined]], ['770003', ['owner', 'member', 'admin']]] as const) {
         const response = await get(sub, '/api/members');
         expect(response.status).toBe(200);
-        const body = await response.json() as { members: Array<{ id: string; effectiveRole: string }> };
-        expect(body.members.find((member) => member.id === 'mem_machine_1')?.effectiveRole).toBe('owner');
-        expect(body.members.find((member) => member.id === 'mem_machine_2')?.effectiveRole).toBe('member');
-        expect(body.members.find((member) => member.id === 'mem_machine_3')?.effectiveRole).toBe('admin');
+        const body = await response.json() as { members: Array<{ id: string; effectiveRole?: string }> };
+        expect([1, 2, 3].map((n) => body.members.find((member) => member.id === `mem_machine_${n}`)!.effectiveRole)).toEqual([...roles]);
       }
       const adminResponse = await get('770003', '/api/machines');
       expect(adminResponse.status).toBe(200);

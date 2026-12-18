@@ -62,20 +62,20 @@ export function runnerHeadTriggers(): Trigger[] {
   ];
 }
 
+/** The newest head among each Project's own newest, `seek`. The inner limit keeps SQLite from seeking again for each use of `head`. */
+const newestOf = (projects: string, seek: string): string => `(SELECT head FROM (SELECT (${seek}) AS head FROM ${projects} p LIMIT -1)
+    WHERE head IS NOT NULL ORDER BY json_extract(head,'$.at') DESC,json_extract(head,'$.runId') DESC LIMIT 1)`;
 /**
- * The newest terminal run of `status` the runner actually drove in the Projects of `projects`: the newest of each one's
- * own newest, one seek a Project, so a run in any other Project adds no work.
+ * The newest terminal run of `status` the runner actually drove in the Projects of `projects`, by one seek a Project: a
+ * run in any other Project adds no work.
  */
-export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string, projects: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
-    FROM ${projects} p CROSS JOIN agent_runs h ON h.rowid=(SELECT n.rowid FROM agent_runs n INDEXED BY idx_agent_runs_runner_finished
-      WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND ${heldTerminal('n', runner)}
-      ORDER BY n.completed_at DESC,n.id DESC LIMIT 1)
-    ORDER BY h.completed_at DESC,h.id DESC LIMIT 1)`;
+export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string, projects: string): string => newestOf(projects,
+  `SELECT ${runJson(`'${status}'`, 'n', 'n.completed_at')} FROM agent_runs n INDEXED BY idx_agent_runs_runner_finished
+    WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND ${heldTerminal('n', runner)} ORDER BY n.completed_at DESC,n.id DESC LIMIT 1`);
 /** The newest attempt the runner claimed in the Projects of `projects`, by the same seeks. */
-export const runnerAttemptHistory = (runner: string, projects: string): string => `(SELECT ${attemptJson('h')} FROM ${projects} p CROSS JOIN agent_run_attempts h
-    ON h.rowid=(SELECT n.rowid FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project WHERE n.runner_id=${runner} AND n.project_id=p.project_id
-      ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1)
-    ORDER BY h.claimed_at DESC,h.attempt_id DESC,h.project_id DESC,h.run_id DESC LIMIT 1)`;
+export const runnerAttemptHistory = (runner: string, projects: string): string => newestOf(projects,
+  `SELECT ${attemptJson('n')} FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project
+    WHERE n.runner_id=${runner} AND n.project_id=p.project_id ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1`);
 
 const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCaptures', sql:
   mergeCapture(`INSERT INTO machine_head(machine_id,latest_capture_at) SELECT h.machine_id,h.last_received_at

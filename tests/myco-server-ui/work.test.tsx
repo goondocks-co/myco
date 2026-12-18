@@ -336,7 +336,8 @@ describe('Myco’s work', () => {
     expect(document.querySelector('[data-cost-total]')!.textContent).toBe('$3.60');
     const learn = card('learn');
     await waitFor(() => expect(within(learn).getByRole('list', { name: 'Latest learning runs' }).textContent).toContain('by you'));
-    expect(screen.getByRole('complementary', { name: 'Upkeep and cost' }).textContent).not.toMatch(/Health|budget/i);
+    expect(screen.getByRole('complementary', { name: 'Upkeep and cost' }).textContent).not.toMatch(/Health/i);
+    expect(document.body.textContent).not.toMatch(/daily work budget/i);
     expect(screen.queryByRole('link', { name: /Change what Myco does/ })).toBeNull();
     expect(asked.some((url) => url.pathname === `/api/projects/${P}/capabilities`)).toBe(true);
     expect(rawIdsInPage()).toEqual([]);

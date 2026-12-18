@@ -10,7 +10,7 @@ const TASK = 'title-summary';
 /**
  * A member who is not an admin starting a task by hand, on both targets (#1518 A10): it reads which tasks a Project
  * has turned on and may not change them; it starts runs, each recorded as its own, up to its daily ceiling, past which
- * the dispatch answers 429 with when the ceiling resets and writes no run; a fresh run is refused to it. An admin is
+ * the dispatch answers 429 with the ceiling and writes no run; a fresh run is refused to it. An admin is
  * never capped, and a task a capability gates is refused to both where the Project has it off.
  */
 export const memberDispatch: ParityScenario = {

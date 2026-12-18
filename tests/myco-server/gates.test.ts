@@ -685,17 +685,13 @@ describe('gates', () => {
     expect(admitted.filter((l) => l.startsWith('admin ')).length).toBe(ROUTES.filter((r) => r.auth === 'session' && r.authority !== 'account').length);
   });
 
-  it('answers the Deployment settings to a member who is not an admin with every URL\'s userinfo and query stripped, and raw to an admin (#1491)', async () => {
-    const { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } = await import('./helpers/owner.js');
+  it('answers an admin the Deployment settings with every URL whole (#1491)', async () => {
+    const { asOwner, OWNER_ENV } = await import('./helpers/owner.js');
     const e = sqliteEnv({ workerLogin: true });
-    seedMemberRoleAccount(e.sqlite);
     const secretUrl = 'https://user:hunter2@embed.example/v1?api-key=sk-live';
     e.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('embedding.base_url', ?, 1, 'mem_machine_1')`, [JSON.stringify(secretUrl)]);
-    const read = async (sub?: string) => {
-      const res = await worker.fetch(new Request('https://s/api/settings', { headers: { cookie: await ownerCookie(e.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), { ...e.env, ...OWNER_ENV });
-      return ((await res.json()) as { leaves: { leaf: string; value: unknown }[] }).leaves.find((l) => l.leaf === 'embedding.base_url')?.value;
-    };
-    expect({ member: await read(MEMBER_SUB), admin: await read() }).toEqual({ member: 'https://embed.example/v1', admin: secretUrl });
+    const res = await worker.fetch(await asOwner(e.db, '/api/settings'), { ...e.env, ...OWNER_ENV });
+    expect(((await res.json()) as { leaves: { leaf: string; value: unknown }[] }).leaves.find((l) => l.leaf === 'embedding.base_url')?.value).toBe(secretUrl);
   });
 
   it('refuses whoever a route admits when no declaration issued its handler, and never runs it', async () => {

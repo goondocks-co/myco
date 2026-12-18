@@ -160,7 +160,7 @@ const runnersOf = (fleet: readonly WorkerFleetRow[]) => fleet.flatMap(row => row
 
 /** Every active runner as a member reads it, with the runs of the admitted Projects. The queue and the stored sign-ins are the server's, so neither is read. */
 export async function readRunners(env: ServerEnv, admitted: AdmittedProjects, now: number) {
-  return { observedAt: now, runners: runnersOf(await fleetAvailability(env, admitted, now, false)) };
+  return { observedAt: now, runners: runnersOf(await readWorkerFleet(env.db, admitted, now, false, true)) };
 }
 
 /** The same for an administrator: one fleet read supplies every active runner, its sign-ins and the server's queue readiness. */

@@ -11,9 +11,11 @@ export const sessionAuthority: ParityScenario = {
     const call = (method: string, path: string) => fetch(`${target.url}${path}`, { method, headers: joined.headers, ...(method === 'GET' ? {} : { body: '{}' }) });
     try {
       await event(asMember(target, joined.token), `authority-${crypto.randomUUID()}`, 'session.start', { agent: 'claude-code', startedAt: Date.now() });
-      const refused = await call('POST', `/api/projects/${target.projectId}/archive`);
-      expect({ status: refused.status, body: await refused.json() }).toMatchObject({ status: 403, body: { error: 'not_admin' } });
-      for (const path of ['/api/status', '/api/projects', '/api/kpis?window=7', `/api/projects/${target.projectId}/sessions`, `/api/projects/${target.projectId}/spores`, `/api/projects/${target.projectId}/plans`, `/api/projects/${target.projectId}/runs`]) expect((await call('GET', path)).status).toBe(200);
+      for (const [method, path] of [['POST', `/api/projects/${target.projectId}/archive`], ['GET', '/api/kpis?window=7'], ['GET', '/api/settings']] as const) {
+        const refused = await call(method, path);
+        expect({ path, status: refused.status, body: await refused.json() }).toMatchObject({ path, status: 403, body: { error: 'not_admin' } });
+      }
+      for (const path of ['/api/status', '/api/projects', `/api/projects/${target.projectId}/sessions`, `/api/projects/${target.projectId}/spores`, `/api/projects/${target.projectId}/plans`, `/api/projects/${target.projectId}/runs`]) expect((await call('GET', path)).status).toBe(200);
       const listed = await (await call('GET', '/api/credentials?purpose=person')).json() as { rows: { id: string; memberId: string }[] };
       expect(listed.rows.length).toBeGreaterThan(0);
       expect([...new Set(listed.rows.map(row => row.memberId))]).toEqual([joined.memberId]);

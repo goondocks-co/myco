@@ -39,7 +39,7 @@ export const runnerSignIn: ParityScenario = {
         expect(member.status).toBe(200);
         expect(member.body.runners[0]).not.toHaveProperty('credentialChoices');
         expect(JSON.stringify(member.body)).not.toContain('credential_unavailable');
-        expect(member.body.queue.reasons).toEqual([{ reason: 'ready', count: 1 }]);
+        expect(member.body).not.toHaveProperty('queue');
         expect(projected.body.queue.reasons).toContainEqual({ reason: 'credential_unavailable', count: 1 });
       }
       if (body.run === undefined) await cancelRun(target, id);
