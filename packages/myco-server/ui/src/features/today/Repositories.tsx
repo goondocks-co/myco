@@ -3,8 +3,6 @@ import { useState } from 'react';
 import { ActionLink, Button, Dialog, DialogContent, DialogFooter, HealthDot, Input, Select } from '../../design';
 import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-uncaptured';
 import { ApiError } from '../../lib/api';
-import { memberLabel } from '../../lib/member-name';
-import { scopeOf, useMe } from '../../hooks/use-me';
 import { PROJECTS_PATH } from '../../routes/nav';
 import type { ConnectRefusalCode, UncapturedRootItem } from './wire';
 import { count, repositoryMachine, repositoryWords } from './words';
@@ -21,30 +19,24 @@ export interface ConnectTarget {
 }
 
 /** What a viewer is told once a repository is connected: its machine picks it up at the next agent session there. */
-export function connectedWords(item: UncapturedRootItem, viewerId: string | null): string {
-  const machine = repositoryMachine(item, viewerId);
+export function connectedWords(item: UncapturedRootItem): string {
+  const machine = repositoryMachine(item);
   return `${item.label} is connected. ${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there.`;
 }
 
-/** Who may not start a project for `item`: the viewer, when it is their own machine's, else its member. */
-function whoMayNotStart(item: UncapturedRootItem, viewerId: string | null): string {
-  if (item.member.id === viewerId) return 'You';
-  return memberLabel(item.member) ?? 'Its member';
-}
-
 /** The words for each refusal the server names by its code. */
-const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, (item: UncapturedRootItem, viewerId: string | null) => string>> = {
-  archived: () => 'The project it belongs to is archived. An admin can restore it from Projects.',
-  remote_bound: () => 'Another project already holds its remote. Choose “Let Myco choose” to connect it there.',
-  auto_create_off: (item, viewerId) => `${whoMayNotStart(item, viewerId)} can’t start a new project here. Choose an existing project for it.`,
+const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, string>> = {
+  archived: 'The project it belongs to is archived. An admin can restore it from Projects.',
+  remote_bound: 'Another project already holds its remote. Choose “Let Myco choose” to connect it there.',
+  auto_create_off: 'You can’t start a new project here. Choose an existing project for it.',
 };
 
 
 
 /** A refused connect in words, by the code the server names it with, never by the server's own words. */
-export function refusalWords(error: unknown, item: UncapturedRootItem, viewerId: string | null): string {
+export function refusalWords(error: unknown): string {
   if (error instanceof ApiError) {
-    if (connectRefusal.has(error.code)) return REFUSAL_WORDS[error.code](item, viewerId);
+    if (connectRefusal.has(error.code)) return REFUSAL_WORDS[error.code];
     if (error.status === 403) return 'Only the member this machine belongs to can connect its repositories.';
     if (error.status === 404) return 'Myco couldn’t connect it: the repository, its machine or the project has changed. Refresh and try again.';
     if (error.status === 400) return 'Myco couldn’t connect it to that project. Choose another.';
@@ -52,15 +44,13 @@ export function refusalWords(error: unknown, item: UncapturedRootItem, viewerId:
   return 'Myco couldn’t connect it just now. Try again.';
 }
 
-/** One repository a member's machine is not capturing yet: the problem, why, what is kept meanwhile, and a way to connect it. */
-export function RepositoryItem({ item, now, viewerId, admin, onConnect }: {
-  item: UncapturedRootItem; now: number; viewerId: string | null; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+/** One repository the viewer's own machine is not capturing yet: the problem, why, what is kept meanwhile, and a way to connect it. */
+export function RepositoryItem({ item, now, admin, onConnect }: {
+  item: UncapturedRootItem; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
-  const words = repositoryWords(item, now, viewerId);
+  const words = repositoryWords(item, now);
   // An archived project holds it: nothing connects it until an admin restores that project.
   const archived = item.reason === 'archived';
-  const connectPermission = scopeOf(useMe().data, 'machineSettings');
-  const ownMachine = connectPermission.scope !== 'none' && item.member.id === viewerId;
   return (
     <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={words.tone} data-repository="">
       <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={words.tone} label={TONE_LABEL[words.tone]} /></span>
@@ -70,9 +60,8 @@ export function RepositoryItem({ item, now, viewerId, admin, onConnect }: {
         <p className="t-meta text-faint">{words.seen}</p>
         {archived
           ? admin && <ActionLink to={PROJECTS_PATH}>Open Projects →</ActionLink>
-          : ownMachine ? <div><Button size="sm" onClick={() => onConnect(item)}>Connect {item.label}</Button></div>
-            : <p className="t-small text-muted">{connectPermission.reason ?? 'Only the member this machine belongs to can connect it.'}</p>}
-        {ownMachine && <DismissControls item={item} machine={repositoryMachine(item, viewerId)} />}
+          : <div><Button size="sm" onClick={() => onConnect(item)}>Connect {item.label}</Button></div>}
+        <DismissControls item={item} machine={repositoryMachine(item)} />
       </div>
     </li>
   );
@@ -130,8 +119,8 @@ export const repositoriesTitle = (items: readonly UncapturedRootItem[]): string 
  * Two or more repositories Myco isn't capturing yet, as one thing that needs the viewer: how many, whether any machine
  * has stopped keeping work, and a Review that lists each with its way to connect or dismiss it.
  */
-export function RepositoryGroup({ items, now, viewerId, admin, onConnect }: {
-  items: readonly UncapturedRootItem[]; now: number; viewerId: string | null; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+export function RepositoryGroup({ items, now, admin, onConnect }: {
+  items: readonly UncapturedRootItem[]; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const tone = losingWork(items) ? 'bad' : 'warn';
@@ -147,7 +136,7 @@ export function RepositoryGroup({ items, now, viewerId, admin, onConnect }: {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent title={repositoriesTitle(items)} description="Connect each to a project, or dismiss it. A folder you never want asked about covers every repository under it.">
           <ul className="flex flex-col gap-s3" aria-label="Repositories not captured yet">
-            {items.map((item) => <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} viewerId={viewerId} admin={admin} onConnect={(picked) => { setOpen(false); onConnect(picked); }} />)}
+            {items.map((item) => <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} admin={admin} onConnect={(picked) => { setOpen(false); onConnect(picked); }} />)}
           </ul>
         </DialogContent>
       </Dialog>
@@ -159,25 +148,24 @@ export function RepositoryGroup({ items, now, viewerId, admin, onConnect }: {
  * Connect a repository: to a project the viewer picks, or to the one Myco finds by its remote, else a new one named
  * after its folder. Its machine joins at the next agent session there.
  */
-export function ConnectDialog({ item, viewerId, projects, onClose, onConnected }: {
+export function ConnectDialog({ item, projects, onClose, onConnected }: {
   item: UncapturedRootItem | null;
-  viewerId: string | null;
   projects: readonly ConnectTarget[];
   onClose: () => void;
   onConnected: (item: UncapturedRootItem) => void;
 }) {
   return (
     <Dialog open={item !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      {item !== null && <ConnectBody key={`${item.machineId}:${item.rootKey}`} item={item} viewerId={viewerId} projects={projects} onClose={onClose} onConnected={onConnected} />}
+      {item !== null && <ConnectBody key={`${item.machineId}:${item.rootKey}`} item={item} projects={projects} onClose={onClose} onConnected={onConnected} />}
     </Dialog>
   );
 }
 
-function ConnectBody({ item, viewerId, projects, onClose, onConnected }: {
-  item: UncapturedRootItem; viewerId: string | null; projects: readonly ConnectTarget[]; onClose: () => void; onConnected: (item: UncapturedRootItem) => void;
+function ConnectBody({ item, projects, onClose, onConnected }: {
+  item: UncapturedRootItem; projects: readonly ConnectTarget[]; onClose: () => void; onConnected: (item: UncapturedRootItem) => void;
 }) {
   const connect = useConnectUncaptured();
-  const machine = repositoryMachine(item, viewerId);
+  const machine = repositoryMachine(item);
   // Where its member may not start a project, Myco has nothing to choose: a project is picked, never one picked for them,
   // for connecting binds its remote there for every clone and worktree.
   const pickOnly = item.reason === 'auto_create_off';
@@ -200,7 +188,7 @@ function ConnectBody({ item, viewerId, projects, onClose, onConnected }: {
           <span className="t-body font-medium text-ink">Project</span>
           <Select label="Project" value={choice} onValueChange={setChoice} options={options} placeholder="Choose a project" />
         </div>
-        {connect.error !== null && <p role="alert" className="t-small text-bad">{refusalWords(connect.error, item, viewerId)}</p>}
+        {connect.error !== null && <p role="alert" className="t-small text-bad">{refusalWords(connect.error)}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" pending={connect.isPending} disabled={choice === ''}>Connect repository</Button>

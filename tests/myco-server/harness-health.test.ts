@@ -293,7 +293,7 @@ it('accepts held tools as informational wiring without repair attention while pr
   expect(response.features?.split(',')).toContain(HARNESS_HELD_ELSEWHERE_FEATURE);
   expect(await r.attention()).toEqual([expect.objectContaining({ kind: 'harness_capture_silent', harness: 'claude-code' })]);
   expect((await r.attention()).some(item => item.kind === 'harness_needs_repair')).toBe(false);
-  expect(await provisionedHarnessHealth(r.fixture.db)).toEqual([{ ...held, machineId: 'machine_1', machineName: 'Ada laptop' }]);
+  expect(await provisionedHarnessHealth(r.fixture.db, 'mem_machine_1', { all: true })).toEqual([{ ...held, machineId: 'machine_1', machineName: 'Ada laptop' }]);
   for (const toolsDeployment of ['', 'https://bad.example/\n', 'x'.repeat(MAX_HARNESS_DEPLOYMENT_CHARS + 1)]) {
     expect(parseProvisionedHarnessReport({ harnesses: [{ ...held, toolsDeployment }] })).toBeNull();
   }
@@ -316,7 +316,7 @@ it('legacy activity cannot trigger silence, scoped replacement clears earlier us
   expect(await r.attention()).toEqual([]);
   await recordProvisionedHarnessReport(r.fixture.db, 'machine_1', { harnesses: [fact('codex', 'trust_required', 'Approve capture.', NOW)] }, NOW);
   await recordProvisionedHarnessReport(r.fixture.db, 'machine_1', { harnesses: [fact('codex', 'ready')] }, NOW + 1);
-  expect((await provisionedHarnessHealth(r.fixture.db))[0]).toMatchObject({ state: 'trust_required', activityScope: 'deployment', ranAt: NOW });
+  expect((await provisionedHarnessHealth(r.fixture.db, 'mem_machine_1', { all: true }))[0]).toMatchObject({ state: 'trust_required', activityScope: 'deployment', ranAt: NOW });
   expect(parseProvisionedHarnessReport({ harnesses: [{ ...scoped, activityScope: 'unavailable' }] })).toBeNull();
   expect(parseProvisionedHarnessReport({ harnesses: [{ ...scoped, activityScope: 'global' }] })).toBeNull();
 });

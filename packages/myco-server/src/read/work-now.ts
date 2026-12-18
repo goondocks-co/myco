@@ -383,7 +383,7 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
 
 /**
  * Every section, each read on its own so one that fails is named and the rest still answer. The sections cover the
- * admitted Projects; the runners serve every Project, so their runs follow all the reader may see (`readable`).
+ * admitted Projects; the runners serve every Project, so their runs and the change marks follow all the reader may see (`readable`).
  */
 export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
   const only = oneProject(admitted);
@@ -398,7 +398,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
       if (includeSignIn) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
       return rows;
     }, [] as WorkerFleetRow[]),
-    todayMarks(env.db).catch(() => Array.from({ length: 5 }, () => `unread:${now}`)),
+    todayMarks(env.db, readable).catch(() => Array.from({ length: 5 }, () => `unread:${now}`)),
     settle('running', () => readRunning(env.db, admitted), { rows: [] as NowRunning[], total: 0, hasMore: false }),
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
   ]);

@@ -21,6 +21,8 @@ import { sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
 import { sessions_listProjects as listProjects } from '@myco-server-worker/read/catalog/sessions.js';
 import { readRunHours } from '@myco-server-worker/read/run-hours.js';
 import { readWork } from '@myco-server-worker/read/work.js';
+import { listMachines } from '@myco-server-worker/read/machines.js';
+import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const T = 1_800_000_000_000;
@@ -32,8 +34,8 @@ const NAMED: AdmittedProjects = { kind: 'named', projectIds: ['a'] };
 /** Rows [from, to) of each list in `project`, `step` ms apart from `at`, carrying the rare values the narrowed pages ask for. */
 async function history(db: RelationalStore, project: string, prefix: string, from: number, to: number, at: number, step: number) {
   const each = (sql: string) => eachUnit(db, from, to, sql, project, at, step, prefix);
-  await each(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,started_at)
-    SELECT 1,?3,?6||i,'m','t',?4+i*?5,?4+i*?5,'rare','rare',?4+i*?5 FROM n`);
+  await each(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,started_at,last_live_received_at)
+    SELECT 1,?3,?6||i,'m','t',?4+i*?5,?4+i*?5,'rare','rare',?4+i*?5,?4+i*?5 FROM n`);
   await each(`INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) SELECT ?3,?6||i,'a','rare','active','x',?4+i*?5 FROM n`);
   await each(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,title,content,created_at,updated_at,token_id,received_at)
     SELECT ?3,?6||i,'s','e'||?6||i,'m','h','abandoned','t','- [ ] a',?4+i*?5,?4+i*?5,'t',1 FROM n`);
@@ -47,6 +49,8 @@ async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a','a','built-in',1,1)").run();
   await db.prepare("INSERT INTO runners(id,name,created_at) VALUES('rn_0','r',1)").run();
   await db.prepare("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_0','rn_0','h',1,1,?1,'rc_0')").bind(T + DAY).run();
+  await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','m',1)").run();
+  await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_machine_1',1)").run();
   // Each visible Project holds more than a page, every row carrying the rare values, newest at T.
   for (const p of ['a', 'b', 'o']) await history(db, p, 'own', 0, 12, T - 12 * 60_000, 60_000);
   await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,queued_at,started_at,leased_runner_id,leased_runner_credential_id)
@@ -108,6 +112,8 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
+    ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture).toHaveLength(1)],
+    ['newest live capture', db => todayMarks(db, admitted)],
   ];
   // Every Project's agents include the archived one's access keys, so its list grows with them.
   if (admitted.kind === 'named') reads.push(['agents', db => listAgents(db, admitted)]);

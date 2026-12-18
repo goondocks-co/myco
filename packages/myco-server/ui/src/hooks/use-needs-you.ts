@@ -58,7 +58,7 @@ export function useServerItems({ enabled }: { enabled: boolean }): ServerItemsRe
 
 /**
  * What "Needs you" reads: for an admin, the server's own health; for every viewer, the repositories their machines
- * are not capturing yet (an admin's, every machine's), with the projects one can be connected to.
+ * are not capturing yet, with the projects one can be connected to.
  */
 export function useNeedsYou({ now, projectName }: { now: number; projectName: (projectId: string) => string | null }): NeedsYouProps {
   const me = useMe();
@@ -82,7 +82,6 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
     },
     repositories: { items: repositories.data?.items, pending: signedIn && repositories.pending, error: repositories.error },
     server,
-    viewerId: me.data?.member?.id ?? null,
     projects: (projects.data?.projects ?? []).filter((p) => !isArchived(p)).map((p) => ({ projectId: p.projectId, name: p.name })),
     now,
     projectName,

@@ -156,7 +156,7 @@ describe('read/credentials', () => {
                        ('proj_1','e2','s1','tok_1','response','cli','{}','h2',20,20),
                        ('proj_1','e3','s2','tok_2','prompt','cli','{}','h3',30,30),
                        ('proj_2','e4','s3','tok_1','prompt','cli','{}','h4',40,40)`);
-    const { rows } = await credentialActivity(db, 'tok_1');
+    const { rows } = await credentialActivity(db, 'tok_1', { kind: 'unrestricted' });
     expect(rows.map((r) => r.eventId)).toEqual(['e4', 'e2', 'e1']);
     expect(rows[0]).toMatchObject({ kind: 'prompt', sessionId: 's3', projectId: 'proj_2' });
   });

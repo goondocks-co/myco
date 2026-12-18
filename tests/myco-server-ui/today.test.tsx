@@ -729,7 +729,7 @@ describe('Today', () => {
   it('lists a repository Myco isn\'t capturing yet beside the rest, with why, what its machine keeps, and a way to connect it', async () => {
     screenWidth(1280);
     const posts: { path: string; body: unknown }[] = [];
-    let waiting = [repository(), repository({ machineId: 'mt_buildbox_mach', machineName: null, member: { id: MEMBER.member.id, label: 'Lin' }, rootKey: 'ffeeddccbbaa9988', label: 'notes', remote: null, reason: 'no_remote', held: 'full', misses: 1, lastSeenAt: NOW - 20 * MINUTE })];
+    let waiting = [repository(), repository({ machineId: 'mt_buildbox_mach', machineName: null, rootKey: 'ffeeddccbbaa9988', label: 'notes', remote: null, reason: 'no_remote', held: 'full', misses: 1, lastSeenAt: NOW - 20 * MINUTE })];
     server({
       ...day(),
       '/api/uncaptured': () => Response.json({ items: waiting }),
@@ -756,7 +756,7 @@ describe('Today', () => {
     expect(widget!.textContent).toContain('3 sessions on Ada’s studio Mac so far, most recently 2 h ago.');
     expect(notes!.getAttribute('data-needs-you-item')).toBe('bad');
     expect(notes!.textContent).toContain('It has no git remote');
-    expect(notes!.textContent).toContain('Lin’s machine has kept all it can; newer work there isn’t being kept.');
+    expect(notes!.textContent).toContain('Your machine has kept all it can; newer work there isn’t being kept.');
     expect(review.textContent).not.toMatch(RAW_ID);
     expect(review.textContent).not.toMatch(/uncaptured/i);
 
@@ -800,15 +800,6 @@ describe('Today', () => {
       await waitFor(async () => expect(await refusal()).toBe(words));
     }
     expect(bodies[0]).toEqual({});
-  });
-
-  it('shows an admin why they cannot connect another member’s machine', async () => {
-    screenWidth(1280);
-    server(day({ uncaptured: { items: [repository({ member: { id: MEMBER.member.id, label: 'Lin' }, machineId: 'mt_buildbox_mach' })] } }));
-    mount('/');
-    const row = await present('[data-repository]');
-    expect(within(row).queryByRole('button', { name: 'Connect widget' })).toBeNull();
-    expect(row.textContent).toContain('Only the member this machine belongs to can change which folders are recorded or connect repositories.');
   });
 
   it('asks for a project, with nothing chosen, where its member may not start one', async () => {
@@ -895,19 +886,6 @@ describe('Today', () => {
     }
   });
 
-  it('never names another member\'s machine, even when the answer carries its name', async () => {
-    screenWidth(1280);
-    const named = repository({ member: { id: MEMBER.member.id, label: 'Lin' }, machineName: 'Lin’s secret desk', machineId: 'mt_buildbox_mach' });
-    server(day({ uncaptured: { items: [named] } }));
-    mount('/');
-    const row = await present('[data-repository]');
-    expect(row.textContent).toContain('Lin’s machine');
-    expect(document.body.textContent).not.toContain('secret desk');
-    expect(Object.values(repositoryWords(named, NOW, ADMIN.member.id)).join(' ')).not.toContain('secret desk');
-    expect(within(row).queryByRole('button', { name: 'Connect widget' })).toBeNull();
-    expect(row.textContent).toContain('Only the member this machine belongs to can change which folders are recorded or connect repositories.');
-  });
-
   it('shows a member "Needs you" with their own repositories alone, on a wide screen and on a phone', async () => {
     const mine = repository({ member: { id: MEMBER.member.id, label: 'Lin' }, machineName: 'Lin’s desk', held: 'expired' });
     screenWidth(1280);
@@ -977,7 +955,7 @@ describe('Today\'s words', () => {
     expect(unreadable).toMatchObject({ title: 'Saves and run reports are paused', detail: expect.stringMatching(/openai\. Enter the key again\.$/), action: { label: 'Open Provider keys' } });
     for (const reason of ['outside_folders', 'no_remote', 'refused', 'auto_create_off', 'archived'] as const) {
       for (const held of ['held', 'full', 'expired'] as const) {
-        const words = repositoryWords(repository({ reason, held, member: { id: 'mem_q3Vb8xRk2LmT7wYz', label: 'mem_q3Vb8xRk2LmT7wYz' } }), NOW, MEMBER.member.id);
+        const words = repositoryWords(repository({ reason, held }), NOW);
         const text = Object.values(words).join(' ');
         expect({ reason, held, text }).not.toEqual({ reason, held, text: expect.stringMatching(RAW_ID) });
         expect(words.tone).toBe(held === 'held' ? 'warn' : 'bad');

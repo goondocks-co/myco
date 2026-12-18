@@ -1,5 +1,8 @@
 import { MACHINE_UPDATE_LEAVES } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
@@ -8,18 +11,36 @@ const claimedBy = (machine: string, member: string): string => `EXISTS (SELECT 1
   WHERE claim.machine_id = ${machine} AND claim.member_id = ${member} AND member.revoked_at IS NULL)`;
 
 export interface MachineSettingRow {
-  member_id: string; settings_report_order: number;
+  settings_report_order: number;
   leaf: string | null; value: string | null; updated_at: number | null; updated_by: string | null;
   settings_revision: number; settings_cached_revision: string | null; settings_cached_values: string | null; settings_contract_supported: number;
 }
 
 const claimant = read<[machine: string], { member_id: string }>({ name: 'machineSettings.claimant', sql: 'SELECT member_id FROM machine_claims WHERE machine_id=?1' });
-const all = read<[machine: string], MachineSettingRow>({ name: 'machineSettings.read', sql: `SELECT s.leaf,s.value,s.updated_at,s.updated_by,c.member_id,c.settings_report_order,c.settings_revision,c.settings_cached_revision,c.settings_cached_values,c.settings_contract_supported
-  FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id WHERE c.machine_id=?1` });
+
+/** The repositories a machine is told to connect, by key: each names the Project it joins, or none. */
+export const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
+const outside = (entry: string) => `${entry}.type='text' AND ${entry}.value<>'' AND NOT EXISTS (SELECT 1 FROM v WHERE v.project_id=${entry}.value)`;
+/** The connections in `document` without those naming a Project outside V; the stored text itself where none does, so one that cannot be read still reads so. */
+const admittedConnections = (document: string) => `CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(${document}) THEN ${document} END) j
+      WHERE typeof(j.key)='text' AND ${outside('j')})
+    THEN (SELECT json_group_object(j.key,json(CASE WHEN j.type IN ('object','array') THEN j.value WHEN j.type IN ('true','false') THEN j.type ELSE json_quote(j.value) END))
+      FROM json_each(${document}) j WHERE NOT (${outside('j')})) ELSE ${document} END`;
+const applied = `json_extract(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')`;
+/** What the member's own machine is set to, and what it last confirmed, naming only the Projects the reader may see. */
+const claimed = admittedStatement<MachineSettingRow>('machineSettings.read', `SELECT s.leaf,CASE WHEN s.leaf='${CONNECT_ROOTS_LEAF}' THEN ${admittedConnections('s.value')} ELSE s.value END AS value,
+    s.updated_at,s.updated_by,c.settings_report_order,c.settings_revision,c.settings_cached_revision,c.settings_contract_supported,
+    CASE WHEN json_type(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')='object'
+      THEN json_set(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"',json(${admittedConnections(applied)})) ELSE c.settings_cached_values END AS settings_cached_values
+  FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id WHERE c.machine_id={machine} AND c.member_id={member}`, { archived: true });
 const leafRow = read<[machine: string, leaf: string], { value: string }>({ name: 'machineSettings.leaf', sql: 'SELECT value FROM machine_settings WHERE machine_id=?1 AND leaf=?2' });
 
 export const readClaimant = (db: RelationalStore, machine: string) => first(db, claimant.bind(machine));
-export const readMachineRows = (db: RelationalStore, machine: string) => rows(db, all.bind(machine));
+/** A machine as one member reads it: whose it must be, and the Projects its settings may name. */
+export interface ClaimedMachine { machineId: string; memberId: string; admitted: AdmittedProjects }
+/** The machine's settings, or no row where the member does not claim it. */
+export const readMachineRows = (db: RelationalStore, { machineId, memberId, admitted }: ClaimedMachine) =>
+  rows(db, bindNamed(claimed, { ...admittedProjectsBinds(admitted), machine: machineId, member: memberId }));
 /** The stored text of the leaves that place a machine's repositories, by leaf, or null where the member does not claim the machine. */
 export const readRootDocuments = async (db: RelationalStore, machine: string, member: string) => rootDocumentsOf(await rows(db, rootDocumentsRead(machine, member)));
 export const readMachineLeaf = (db: RelationalStore, machine: string, leaf: string) => first(db, leafRow.bind(machine, leaf));

@@ -91,43 +91,42 @@ async function expectCapture(page: Page, viewport: ViewportName, role: 'admin' |
 }
 
 /**
- * The fixture's repositories a machine is not capturing yet, as `role` is shown them: an admin every machine's, a member
- * their own. They are one line of "Needs you", a count with no names, whose Review lists each; it is closed again before returning.
+ * The fixture's repositories the viewer's own machines are not capturing yet. Ada's one is its own line of "Needs you";
+ * Lin's are one line, a count with no names, whose Review lists each; it is closed again before returning.
  */
 async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member'): Promise<void> {
+  if (role === 'admin') {
+    const gadget = within.locator('[data-repository]');
+    await expect(gadget).toHaveCount(1);
+    await expect(gadget).toHaveAttribute('data-needs-you-item', 'warn');
+    await expect(gadget).toContainText('gadget isn’t being captured yet');
+    await expect(gadget).toContainText('It’s outside the folders Ada’s studio Mac captures.');
+    await expect(gadget).toContainText('4 sessions on Ada’s studio Mac so far, most recently 25 min ago.');
+    return;
+  }
   const group = within.locator('[data-repositories]');
   await expect(group).toHaveAttribute('data-needs-you-item', 'bad');
-  await expect(group).toContainText(role === 'admin' ? '5 repositories aren’t being captured yet' : '4 repositories aren’t being captured yet');
+  await expect(group).toContainText('4 repositories aren’t being captured yet');
   await expect(group).toContainText('Work in 2 of them isn’t being kept.');
   await expect(group).not.toContainText('field-notes');
   await group.getByRole('button', { name: 'Review' }).click();
   const review = within.page().getByRole('dialog', { name: /repositories aren’t being captured yet/ });
   const rows = review.locator('[data-repository]');
-  await expect(rows).toHaveCount(role === 'admin' ? 5 : 4);
-  // An archived project holds old-site: nothing connects it, and an admin is pointed to where the project is restored.
+  await expect(rows).toHaveCount(4);
+  // An archived project holds old-site: nothing connects it until an admin restores the project.
   const oldSite = rows.filter({ hasText: 'old-site isn’t being captured yet' });
   await expect(oldSite).toContainText('The project it belongs to is archived. An admin can restore it from Projects.');
   await expect(oldSite.getByRole('button', { name: /^Connect/ })).toHaveCount(0);
-  await expect(oldSite.getByRole('link', { name: 'Open Projects →' })).toHaveCount(role === 'admin' ? 1 : 0);
+  await expect(oldSite.getByRole('link', { name: 'Open Projects →' })).toHaveCount(0);
   await expect(rows.filter({ hasText: 'prototype isn’t being captured yet' })).toContainText('No project holds it yet, and only an admin can start a new one.');
   const notes = rows.filter({ hasText: 'field-notes isn’t being captured yet' });
   await expect(notes).toHaveAttribute('data-needs-you-item', 'bad');
   await expect(notes).toContainText('It has no git remote');
-  await expect(notes).toContainText(role === 'admin' ? 'Lin’s machine has kept all it can' : 'Lin’s build box has kept all it can');
+  await expect(notes).toContainText('Lin’s build box has kept all it can');
   await expect(rows.filter({ hasText: 'sketches isn’t being captured yet' })).toContainText('Work there older than 7 days wasn’t kept.');
-  if (role === 'admin') {
-    await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toHaveCount(0);
-    await expect(notes.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
-    await expect(notes).toContainText('Only the member this machine belongs to can change which folders are recorded or connect repositories.');
-    const gadget = rows.filter({ hasText: 'gadget isn’t being captured yet' });
-    await expect(gadget).toHaveAttribute('data-needs-you-item', 'warn');
-    await expect(gadget).toContainText('It’s outside the folders Ada’s studio Mac captures.');
-    await expect(gadget).toContainText('4 sessions on Ada’s studio Mac so far, most recently 25 min ago.');
-  } else {
-    await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toBeVisible();
-    await expect(notes.getByRole('button', { name: 'Dismiss' })).toBeVisible();
-    await expect(review).not.toContainText('gadget');
-  }
+  await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toBeVisible();
+  await expect(notes.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+  await expect(review).not.toContainText('gadget');
   await expect(review).not.toContainText(/uncaptured/i);
   await within.page().keyboard.press('Escape');
   await expect(review).toHaveCount(0);
@@ -222,12 +221,11 @@ test.describe('Today', () => {
     });
   }
 
-  /** Today as the owner with the repositories Myco isn't capturing yet opened to each, Ada's `gadget` in view. */
+  /** Today as the owner with the repository Myco isn't capturing yet, Ada's `gadget`, in view. */
   async function openRepositories(page: Page, viewport: ViewportName): Promise<Locator> {
     const needsYou = page.locator('[data-needs-you]');
     if (viewport === 'phone') await needsYou.getByRole('button', { name: /things need you/ }).click();
-    await needsYou.locator('[data-repositories]').getByRole('button', { name: 'Review' }).click();
-    const gadget = page.getByRole('dialog').locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
+    const gadget = needsYou.locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
     await gadget.scrollIntoViewIfNeeded();
     return gadget;
   }

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEPLOYMENT_TARGETS, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, parseMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
-import { MACHINE_LEAF_SPECS, MACHINE_SETTINGS_SNAPSHOT_LIMIT, type MachineLeaf } from '@myco-server-worker/core/machine-settings.js';
+import { MACHINE_LEAF_SPECS, MACHINE_SETTINGS_SNAPSHOT_LIMIT, readClaimedMachineSettings, type MachineLeaf } from '@myco-server-worker/core/machine-settings.js';
 import { backupArtifact, createBackup, deploymentId } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
@@ -16,6 +16,8 @@ import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/e
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { cacheMachineSettings, machineSettingsHeaders, machinePlanDirs, machinePromptFileRoots, machineAutoJoinLeaves, seedMachineSettings, forgetConnectRoot } from '@myco/member/machine-settings.js';
+import { sessionStartEvent } from '@myco/member/envelope.js';
+import { tempStager } from '../member/helpers/server.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
@@ -256,6 +258,28 @@ describe('machine settings effective contract', () => {
       expect((await r.rows()).find((leaf) => leaf.leaf === 'capture.connect_roots')!).toMatchObject({ application: 'applied', effective: machineAutoJoinLeaves('https://s', r.home).connectRoots, storedApplies: true });
       await r.request(memberPost(r.token, {}, '/members/settings', invalidated));
       expect((await r.rows())[0]!.application).toBe('applied');
+    });
+
+    it(`${target}: names a connection only to a Project its reader may see, in the exchange, a delivery and the applied value`, async () => {
+      const r = await rig(target);
+      const roots = { [ROOT_KEY]: 'proj_1', ['b'.repeat(64)]: 'proj_2', ['c'.repeat(64)]: '' };
+      const { ['b'.repeat(64)]: _hidden, ...seen } = roots;
+      const store = (value: string) => r.sqlite.run(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('machine_1','capture.connect_roots',?,1,'test')`, [value]);
+      const sent = (block: unknown) => (block as { leaves: Record<string, unknown> }).leaves['capture.connect_roots'];
+      const row = async (projectIds: string[]) => (await readClaimedMachineSettings(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds } }))!.find(leaf => leaf.leaf === 'capture.connect_roots')!;
+      store(JSON.stringify(roots));
+      expect(sent(await r.sync())).toEqual(roots);
+      await r.sync();
+      expect(await row(['proj_1', 'proj_2'])).toMatchObject({ application: 'applied', stored: roots, appliedValue: roots });
+      // A value confirmed while the reader saw both Projects names the second to them no longer, and is not called applied.
+      expect(await row(['proj_1'])).toMatchObject({ application: 'pending', stored: seen, appliedValue: seen });
+      r.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e'");
+      expect(sent(await r.sync())).toEqual(seen);
+      const event = sessionStartEvent({ agent: 'codex', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: Date.now() });
+      const delivered = await (await r.request(memberPost(r.token, event.envelope, '/events', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }))).json() as { persisted: boolean; machine: unknown };
+      expect([delivered.persisted, sent(delivered.machine)]).toEqual([true, seen]);
+      store('{bad');
+      expect(await row(['proj_1'])).toMatchObject({ state: 'invalid' });
     });
 
     it(`${target}: marks a changed default pending even when no stored row or counter changed`, async () => {

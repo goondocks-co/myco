@@ -172,10 +172,10 @@ describe('a map run a worker claimed', () => {
     await reportRunnerContact(r.e.db, { credentialId: older.tokenId, machineId: 'm2', offers: OFFERED, capabilities: [REPOSITORY_CHECKOUT_CAPABILITY], now: r.clock() });
     await reportRunnerContact(r.e.db, { credentialId: bare.tokenId, machineId: 'm3', offers: OFFERED, capabilities: [], now: r.clock() });
 
-    const initialMarks = await todayMarks(r.e.db);
+    const initialMarks = await todayMarks(r.e.db, { kind: 'unrestricted' });
     await claim([REPOSITORY_CHECKOUT_CAPABILITY]);
     expect(holder()).toBe(REPOSITORY_DIGESTS_CAPABILITY);
-    const heldMarks = await todayMarks(r.e.db);
+    const heldMarks = await todayMarks(r.e.db, { kind: 'unrestricted' });
     expect(heldMarks).not.toEqual(initialMarks);
     const heldRun = await getRun(r.e.db, scope, dispatched.runId);
     for (const capabilities of [[], [REPOSITORY_CHECKOUT_CAPABILITY], []]) {
@@ -183,7 +183,7 @@ describe('a map run a worker claimed', () => {
       await claim(capabilities);
       expect(changes() - before).toBe(0);
       expect(await getRun(r.e.db, scope, dispatched.runId)).toEqual(heldRun);
-      expect(await todayMarks(r.e.db)).toEqual(heldMarks);
+      expect(await todayMarks(r.e.db, { kind: 'unrestricted' })).toEqual(heldMarks);
     }
   });
 

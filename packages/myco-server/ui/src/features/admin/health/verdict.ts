@@ -170,7 +170,7 @@ const missing = (status: StatusResponse, ...reads: string[]): boolean => reads.s
 
 /** The newest capture a person's agent sent, said as a receipt: when, from whom and for which project. Myco's own runs are not counted. */
 function sessionsFact(status: StatusResponse, { now, projectName }: HealthFacts): Fact {
-  if (missing(status, 'capture', 'machines')) return fact('failed', 'Couldn’t read', 'Couldn’t read what was last received just now.');
+  if (missing(status, 'capture')) return fact('failed', 'Couldn’t read', 'Couldn’t read what was last received just now.');
   const newest = (status.capture ?? []).filter((row) => row.member?.id !== MYCO_MEMBER_ID)
     .reduce<NonNullable<StatusResponse['capture']>[number] | null>((best, row) => (best === null || row.lastEventAt > best.lastEventAt ? row : best), null);
   if (newest === null) return fact('unknown', 'Nothing lately', 'Nothing has been received from anyone’s agents lately.');

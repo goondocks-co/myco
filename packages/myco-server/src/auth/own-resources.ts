@@ -6,6 +6,7 @@ import { readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '..
 import { repositoryReports, uncapturedRepositories } from '../core/repository-placement.js';
 import { credentialActivity, listCredentials } from '../read/credentials.js';
 import { listMachines, machineActivity, machineSummary, type MachineRow, type MachineScope } from '../read/machines.js';
+import type { AdmittedProjects } from '../read/scope.js';
 import { classify, emit, type Refusal } from '../telemetry.js';
 import { renameMachine } from './enrollment.js';
 import type { MachineExchange } from './machine-exchange.js';
@@ -16,6 +17,8 @@ export interface OwnActor {
   env: ServerEnv;
   memberId: string;
   now: number;
+  /** The Projects a fact told beside the member's own records may name. */
+  admitted: AdmittedProjects;
   /** The admitted credential or machine. It throws on a list, which admits none. */
   target: () => string;
   /** The machines and credentials a list may hold for this member. */
@@ -33,20 +36,20 @@ const withStop = ({ canStop }: OwnActor, machine: MachineRow): StoppableMachine 
 /** What a member does with their own credentials and machines, and an administrator with everyone's the policy lets them reach. */
 export const ownResources = {
   credentials: ({ env, now, credentials }: OwnActor, ask: CredentialAsk) => listCredentials(env.db, now, { ...ask, ...credentials() }),
-  credentialActivity: ({ env, target }: OwnActor, ask: PageAsk) => credentialActivity(env.db, target(), ask),
+  credentialActivity: ({ env, target, admitted }: OwnActor, ask: PageAsk) => credentialActivity(env.db, target(), admitted, ask),
   revokeCredential: ({ env, memberId, target, now }: OwnActor) => revokeCredentialAsMember(env.db, memberId, target(), now),
   async machines(actor: OwnActor, ask: PageAsk) {
-    const result = await listMachines(actor.env.db, actor.now, actor.machines, ask);
+    const result = await listMachines(actor.env.db, actor.now, actor.machines, actor.admitted, ask);
     return { ...result, machines: result.machines.map(machine => withStop(actor, machine)) };
   },
   /** A machine outside the member's scope answers as an unknown one does. */
   async machine(actor: OwnActor, { machineId }: { machineId: string }) {
-    const found = await machineSummary(actor.env.db, actor.now, actor.machines, machineId);
+    const found = await machineSummary(actor.env.db, actor.now, actor.machines, actor.admitted, machineId);
     return found === null ? null : { ...found, machine: withStop(actor, found.machine) };
   },
-  /** The repositories the machines in the member's scope could not capture. */
-  uncaptured: ({ env, memberId, now, machines }: OwnActor, ask: { cursor?: string }) => uncapturedRepositories({ db: env.db, memberId, now, machines }, ask),
-  machineActivity: ({ env, target, machines }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, ask),
+  /** The repositories the member's own machines could not capture: an administrator's are theirs alone too, as only a machine's member can act on one. */
+  uncaptured: ({ env, memberId, now, admitted }: OwnActor, ask: { cursor?: string }) => uncapturedRepositories({ db: env.db, memberId, now, admitted }, ask),
+  machineActivity: ({ env, target, machines, admitted }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, admitted, ask),
   stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
   /** The name the machine took, or null when it is no longer this member's to name. */
   async renameMachine({ env, memberId, target }: OwnActor, { name }: { name: string }) {
@@ -56,8 +59,8 @@ export const ownResources = {
     return { machineId, name };
   },
   /** The machine's settings, or null when its claim is no longer this member's. */
-  async machineSettings({ env, memberId, target }: OwnActor) {
-    const leaves = await readClaimedMachineSettings(env.db, target(), memberId);
+  async machineSettings({ env, memberId, target, admitted }: OwnActor) {
+    const leaves = await readClaimedMachineSettings(env.db, { machineId: target(), memberId, admitted });
     return leaves && { machineId: target(), leaves };
   },
   setMachineSetting: ({ env, memberId, target, now }: OwnActor, { leaf, value, reset }: { leaf: string; value: unknown; reset: boolean }) =>

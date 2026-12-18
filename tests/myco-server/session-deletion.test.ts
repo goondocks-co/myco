@@ -394,9 +394,9 @@ describe('activity of a deleted session', () => {
     const e = await rig();
     await ingestEvent(e.serverEnv.db, e.ctx, envelope({ sessionId: 'other', eventId: uuid(900), kind: 'session.start', payload: { agent: 'codex', startedAt: NOW - 1 } }));
     await accept(e);
-    const sessions = (await credentialEvents(e.serverEnv.db, e.ctx.tokenId, null, 50)).map(row => row.session_id);
+    const sessions = (await credentialEvents(e.serverEnv.db, e.ctx.tokenId, { kind: 'unrestricted' }, null, 50)).map(row => row.session_id);
     expect(sessions).toEqual(['other']);
-    const machine = await machineActivity(e.serverEnv.db, 'machine_1', { all: true });
+    const machine = await machineActivity(e.serverEnv.db, 'machine_1', { all: true }, { kind: 'unrestricted' });
     expect([...new Set(machine.rows.map(row => row.sessionId))]).toEqual(['other']);
   });
 });

@@ -14,7 +14,7 @@ import { statusMetadata } from '../db/documents/failure-head.js';
 import { emit, readFailureTelemetry } from '../telemetry.js';
 import { documentPublicationStoppedFinding, documentPublishFailureFinding } from './attention-state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
-import type { AdmittedProjects } from '../read/scope.js';
+import type { AdmittedProjects, MachineScope } from '../read/scope.js';
 import { readFleetProjection, fleetTaskReason, fleetSelectionContext } from '../db/runs/fleet.js';
 import { claimSettings } from './worker-selection.js';
 import { readDispatchLimits } from './limits.js';
@@ -22,7 +22,6 @@ import { EXTRACTION_TASK } from './task-catalogue.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CONTACT_RECENT_MS } from './worker-contacts.js';
 import { captureRecency } from '../read/capture.js';
-import { machinesOf } from '../read/machines.js';
 import { provisionedHarnessHealth } from './harness-health.js';
 
 /**
@@ -69,12 +68,7 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
       return undefined;
     }
   };
-  const ownedMachines = await readFact('machines', () => machinesOf(env.db, memberId));
-  const own = admin ? null : ownedMachines;
-  const visibleMachines = <T extends { machineId: string | null }>(rows: T[]): T[] => {
-    if (own === undefined) throw new Error('Machine ownership is unavailable');
-    return own === null ? rows : rows.filter((row) => row.machineId !== null && own.has(row.machineId));
-  };
+  const machines: MachineScope = admin ? { all: true } : { all: false, memberId };
   const [metadata, transcriptBacklog, projects, workerFacts, capture, harnesses] = await Promise.all([
     readFact('schema', () => statusMetadata(env.db)),
     readFact('transcriptBacklog', () => pendingTranscripts(env.db)),
@@ -83,11 +77,8 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
       const projection = await readFleetProjection(env, admitted, now, admin);
       return { available: true, workersBusy: projection.fleet.filter(row => row.busy !== null).length, runsQueued: projection.queue.count, recentWithinMs: CONTACT_RECENT_MS, ...projection };
     }),
-    readFact('capture', async () => visibleMachines(await captureRecency(env.db, now, memberId))),
-    readFact('installedAgents', async () => visibleMachines(await provisionedHarnessHealth(env.db)).map((fact) => {
-      const { toolsDeployment, ...rest } = fact;
-      return toolsDeployment !== undefined && ownedMachines?.has(fact.machineId) ? fact : rest;
-    })),
+    readFact('capture', () => captureRecency(env.db, now, memberId, admitted, machines)),
+    readFact('installedAgents', () => provisionedHarnessHealth(env.db, memberId, machines)),
   ]);
   const unreadable = admin ? await readFact('unreadable_secrets', () => unreadableSecrets(env)) : null;
   const publishFailure = metadata === undefined ? undefined

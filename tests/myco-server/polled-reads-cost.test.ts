@@ -46,7 +46,7 @@ it('Needs you, the session list, its Open filter, Live now and Today cost D1 the
   expectTwoScale(await d1TwoScale({ sizes: [300, 3_000], setup, grow, cases: [
     { name: 'needs you from machines in contact', run: async (db) => {
       expect((await provisionedHarnessAttention(db, NOW)).map((fact) => fact.machineId)).toEqual(['m_live']);
-      expect((await listUncaptured(db, { all: true }, NOW)).rows.map((row) => row.machineId)).toEqual(['m_live']);
+      expect((await listUncaptured(db, { memberId: 'mem_a', admitted: { kind: 'unrestricted' }, now: NOW })).rows.map((row) => row.machineId)).toEqual(['m_live']);
     } },
     { name: 'project statistics', run: async (db) => expect(await projectStatistics(db, 'proj_1', NOW)).toMatchObject({ state: 'ready', openSessions: LIVE.length }) },
     { name: 'a Project session list first page', run: async (db) => {

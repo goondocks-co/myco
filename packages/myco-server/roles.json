@@ -180,6 +180,7 @@
         "db/schema-vNEXT-instruction-turn-index.ts",
         "db/schema-vNEXT-machine-live-index-retirement.ts",
         "db/schema-vNEXT-note-origin.ts",
+        "db/schema-vNEXT-ownership-reads.ts",
         "db/schema-vNEXT-project-remote-names.ts",
         "db/schema-vNEXT-release-work-generation.ts",
         "db/schema-vNEXT-remote-binders.ts",

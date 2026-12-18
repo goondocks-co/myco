@@ -9,7 +9,7 @@ import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
-import { registeredDecision, type Authorized } from './auth/authorization.js';
+import { admittedProjects, exchangeAdmission, registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
@@ -577,13 +577,14 @@ export function createServer(deps: ServerDeps) {
   }
 
   /** Capture answers carry settings without making their committed delivery depend on the exchange. */
-  async function memberMachineSettings(request: Request, env: ServerEnv, auth: MemberAuth, response: Response, route: MemberRoute): Promise<Response> {
+  async function memberMachineSettings(request: Request, env: ServerEnv, auth: MemberAuth, decision: Authorized, response: Response, route: MemberRoute): Promise<Response> {
     if ((!captureRoute(route) && route.path !== '/members/harnesses/report') || response.status !== 200) return response;
     try {
       const support = machineContractHeaders(request);
       const held = auth.machineSettings;
       if (support.machineSettingsFeature !== true || held === undefined) return response;
-      const machine = await machineExchange(credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }), { memberId: auth.memberId, machineId: auth.machineId! }, support, deps.now).changes(held);
+      const admitted = admittedProjects(exchangeAdmission(decision).projects);
+      const machine = await machineExchange(credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }), { memberId: auth.memberId, machineId: auth.machineId!, admitted }, support, deps.now).changes(held);
       const headers = new Headers(response.headers);
       if (support.machineUpdateReport !== undefined) headers.set(MACHINE_UPDATE_HEADER, String(support.machineUpdateReport.order));
       if (machine === null) return new Response(response.body, { status: response.status, headers });
@@ -689,7 +690,7 @@ export function createServer(deps: ServerDeps) {
         if (admission instanceof Response) return admission;
         const answered = await operated(route.handler, route, admission, request, env, auth, { form: 'text' }, now,
           { upload: { key: params.key!, mediaType: request.headers.get('content-type'), contentLength, body: request.body } });
-        return await memberMachineSettings(request, env, auth, answered, route);
+        return await memberMachineSettings(request, env, auth, admission, answered, route);
       } catch (err) {
         return failed(env, auth, route, err);
       }
@@ -711,7 +712,7 @@ export function createServer(deps: ServerDeps) {
       if (speaksProtocol(route)) return await spoken(route, admission, env, body.text, now, projectId);
       const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
         { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
-      return await memberMachineSettings(request, env, auth, answered, route);
+      return await memberMachineSettings(request, env, auth, admission, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);
     }
@@ -757,7 +758,7 @@ export function createServer(deps: ServerDeps) {
         return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       }
       const answered = await operated(route.credential, route, authorization, request, env, auth, decoded, now);
-      return await memberMachineSettings(request, env, auth, answered, route);
+      return await memberMachineSettings(request, env, auth, authorization, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);
     }

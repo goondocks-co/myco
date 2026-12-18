@@ -60,7 +60,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -784,14 +784,14 @@ export function ownResource<const N extends OwnResource>(
 ) {
   const run = resources[name], policy = ownPolicies[name];
   return memberOperation<(typeof ownPolicies)[N]>(policy, async (db, decision, _memberId, transport) => {
-    const { memberId, target, tokenId } = ownAdmission(decision);
+    const { memberId, target, tokenId, projects } = ownAdmission(decision);
     if (tokenId) throw new Error('Expected a dashboard admission');
     const { form, fields, params: { leaf } } = commandRequest(transport);
     const input = decode({ form, fields, leaf, searchParams: unselected(transport.searchParams), machineId: policy.resolver === 'deployment' ? transport.params.machineId ?? '' : '' });
     if (input instanceof Response) return input;
     const { subject } = decision;
     return present(await run({
-      env: { ...transport.env, db }, memberId, now: transport.now,
+      env: { ...transport.env, db }, memberId, now: transport.now, admitted: admittedProjects(projects),
       machines: dashboardAdmin(decision) ? { all: true } : { all: false, memberId },
       credentials: () => credentialListScope(subject),
       target() {
@@ -826,12 +826,12 @@ export function credentialOperation<const N extends CredentialOperation>(
 ) {
   const run = presentedOperations[name];
   return memberOperation<(typeof presentedPolicies)[N]>(presentedPolicies[name], async (db, decision, _memberId, { env, now, form, body, credential }, clock) => {
-    const { memberId, tokenId, machineId } = ownAdmission(decision);
+    const { memberId, tokenId, machineId, projects } = ownAdmission(decision);
     if (!tokenId || !machineId || !credential) throw new Error('Expected a credential admission');
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     if (input instanceof Response) return input;
     const { report, ...presented } = credential;
-    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId }, report, clock), now }, input));
+    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId, admitted: admittedProjects(projects) }, report, clock), now }, input));
   });
 }
 
@@ -1066,7 +1066,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     },
     settings() {
       if (!credential) throw new Error('Expected a credential admission');
-      return machineExchange(db, { memberId, machineId }, credential.report, clock).settings();
+      return machineExchange(db, { memberId, machineId, admitted: admittedProjects(exchangeAdmission(decision).projects) }, credential.report, clock).settings();
     },
   };
 }

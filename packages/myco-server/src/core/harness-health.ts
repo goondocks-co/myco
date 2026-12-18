@@ -1,4 +1,5 @@
 import type { RelationalStore } from './adapters.js';
+import type { MachineScope } from '../read/scope.js';
 import {
   HARNESS_HEALTH_STATES, MAX_HARNESS_ACTION_CHARS, MAX_HARNESS_ID_CHARS, MAX_PROVISIONED_HARNESSES, MAX_HARNESS_DEPLOYMENT_CHARS,
   type ProvisionedHarnessFact, type ProvisionedHarnessReport,
@@ -170,9 +171,15 @@ export async function provisionedHarnessAttention(db: RelationalStore, now: numb
   return facts;
 }
 
-/** Current harness wiring, named by its claimed machine, including informational tool destinations. */
-export async function provisionedHarnessHealth(db: RelationalStore): Promise<Array<ProvisionedHarnessFact & { machineId: string; machineName: string | null }>> {
-  const [rawReports, claims] = await harnessHealthRows(db);
-  const names = new Map(claims.map((claim) => [claim.machine_id, claim.label]));
-  return factsByMachine(rawReports).flatMap((report) => report.harnesses.map(({ sinceAt: _sinceAt, trustEpoch: _trustEpoch, ...fact }) => ({ ...fact, machineId: report.machineId, machineName: names.get(report.machineId) ?? null })));
+/** Current harness wiring of the machines in scope, named by its claimed machine. Where its tools go is told to the machine's own member alone. */
+export async function provisionedHarnessHealth(db: RelationalStore, viewerId: string, machines: MachineScope): Promise<Array<ProvisionedHarnessFact & { machineId: string; machineName: string | null }>> {
+  const [rawReports, claims] = await harnessHealthRows(db, machines);
+  const claimed = new Map(claims.map((claim) => [claim.machine_id, claim]));
+  return factsByMachine(rawReports).flatMap(({ machineId, harnesses }) => {
+    const claim = claimed.get(machineId);
+    return harnesses.map(({ sinceAt: _sinceAt, trustEpoch: _trustEpoch, ...fact }) => {
+      const { toolsDeployment: _toolsDeployment, ...rest } = fact;
+      return { ...(claim?.member_id === viewerId ? fact : rest), machineId, machineName: claim?.label ?? null };
+    });
+  });
 }

@@ -5,6 +5,7 @@ import { sqliteEnv } from './helpers/fixtures.js';
 import { seedCredential } from './helpers/d1.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
+import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
 import worker from '@myco-server-worker/index.js';
 import { seedMisleadingHistory } from '../setup/fixtures/misleading-history.js';
 
@@ -15,8 +16,8 @@ afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.sqlite.close
 function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
   const f = sqliteEnv({ onSql }); fixtures.push(f);
   const sql = (text: string, ...args: (string | number | null)[]) => f.sqlite.run(text, args);
-  const read = (memberId?: string) => readSetupProgress(f.serverEnv,
-    memberId ? { all: false, memberId } : { all: true }, { kind: 'unrestricted' }, at);
+  const read = (memberId?: string, admitted: AdmittedProjects = { kind: 'unrestricted' }) => readSetupProgress(f.serverEnv,
+    memberId ? { all: false, memberId } : { all: true }, admitted, at);
   const claim = (machine = 'machine_1', member = 'mem_machine_1') => {
     sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', machine, member, at - DAY);
     seedCredential(f.sqlite, { id: `mt_${machine}`, machineId: machine, memberId: member, expiresAt: at + DAY });
@@ -106,6 +107,10 @@ describe('observed setup progress', () => {
       sql("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES ('proj_1',?,?,'test')", `new_${i}`, NOW);
     }
     expect((await read()).liveCapture).toBe(false);
+    // Those eight in a Project the member may not see neither stand in for the one they may, nor count.
+    sql("UPDATE sessions SET project_id = 'proj_2' WHERE session_id LIKE 'new_%'");
+    for (const [project, live] of [['proj_1', true], ['proj_2', true], ['proj_3', false]] as const) expect((await read('mem_machine_1', { kind: 'named', projectIds: [project] })).liveCapture, project).toBe(live);
+    sql("UPDATE sessions SET project_id = 'proj_1'");
     sql("DELETE FROM session_tombstones WHERE session_id = 'new_0'");
     expect((await read()).liveCapture).toBe(true);
   });

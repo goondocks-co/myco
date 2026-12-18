@@ -1,4 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { first, read, readSet } from '../index.js';
 import { credentialLive } from '../liveness.js';
 import { notTombstonedSql } from '../session-read-model.js';
@@ -72,23 +75,25 @@ export const machineCredentialFacts = async (db: RelationalStore, now: number, m
 
 export interface MachineEventRow { event_id: string; project_id: string; session_id: string; kind: string; created_at: number; received_at: number }
 
-/** The newest events a machine wrote, none where `claimant` is named and no longer holds its claim: an anchor credential's page, then each other credential's page down to it, so older credentials cost one seek. */
-const activitySql = (window: string): string => {
+/** The newest events a machine wrote in the admitted Projects, none where `claimant` is named and no longer holds its claim: an anchor credential's page, then each other credential's page down to it, so older credentials cost one seek. */
+const activity = (name: string, window: string) => {
   const columns = 'event_id,project_id,session_id,kind,created_at,received_at';
   const head = 'SELECT id FROM heads WHERE at IS NOT NULL ORDER BY at DESC,id LIMIT 1';
-  return `WITH args(machine,n,at,pid,eid,claimant) AS (VALUES(?1,?2,?3,?4,?5,?6)),
+  // The Project is tested beside every seek, so neither a credential's newest event nor a page counts one outside them.
+  const admitted = `AND e.project_id IN (SELECT project_id FROM admitted) AND ${notTombstonedSql('e')} ${window}`;
+  return admittedStatement<MachineEventRow>(name, `, admitted AS MATERIALIZED (SELECT project_id FROM v),
     heads AS MATERIALIZED (
       SELECT c.id,(SELECT e.created_at FROM events e INDEXED BY idx_events_token_only
-        WHERE e.token_id=c.id ${window} ORDER BY e.created_at DESC LIMIT 1) AS at
-      FROM member_credentials c WHERE c.machine_id=(SELECT machine FROM args)
-        AND ((SELECT claimant FROM args) IS NULL OR (SELECT claimant FROM args)=(SELECT member_id FROM machine_claims WHERE machine_id=(SELECT machine FROM args)))),
+        WHERE e.token_id=c.id ${admitted} ORDER BY e.created_at DESC LIMIT 1) AS at
+      FROM member_credentials c WHERE c.machine_id={machine}
+        AND ({claimant} IS NULL OR {claimant}=(SELECT member_id FROM machine_claims WHERE machine_id={machine}))),
     anchor AS MATERIALIZED (
       SELECT ${columns} FROM events e INDEXED BY idx_events_token_only
-      WHERE e.token_id=(${head}) ${window}
-      ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT (SELECT n FROM args)),
+      WHERE e.token_id=(${head}) ${admitted}
+      ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT {limit}),
     bounds AS MATERIALIZED (SELECT MAX(at) AS at FROM (
-      SELECT MIN(created_at) AS at FROM anchor HAVING COUNT(*)=(SELECT n FROM args)
-      UNION ALL SELECT at FROM (SELECT at FROM heads WHERE at IS NOT NULL ORDER BY at DESC LIMIT 1 OFFSET (SELECT n-1 FROM args)))),
+      SELECT MIN(created_at) AS at FROM anchor HAVING COUNT(*)={limit}
+      UNION ALL SELECT at FROM (SELECT at FROM heads WHERE at IS NOT NULL ORDER BY at DESC LIMIT 1 OFFSET {limit}-1))),
     candidates AS MATERIALIZED (
       SELECT ${columns} FROM anchor UNION ALL
       SELECT json_extract(j.value,'$.event_id'),json_extract(j.value,'$.project_id'),json_extract(j.value,'$.session_id'),
@@ -96,21 +101,14 @@ const activitySql = (window: string): string => {
       FROM heads h CROSS JOIN bounds b CROSS JOIN json_each((
         SELECT json_group_array(json_object('event_id',event_id,'project_id',project_id,'session_id',session_id,
           'kind',kind,'created_at',created_at,'received_at',received_at)) FROM (
-          SELECT ${columns} FROM events e INDEXED BY idx_events_token_only WHERE e.token_id=h.id ${window}
+          SELECT ${columns} FROM events e INDEXED BY idx_events_token_only WHERE e.token_id=h.id ${admitted}
             AND e.created_at>=COALESCE(b.at,${Number.MIN_SAFE_INTEGER})
-          ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT (SELECT n FROM args)))) j
+          ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT {limit}))) j
       WHERE h.id<>(${head}) AND h.at IS NOT NULL AND (b.at IS NULL OR h.at>=b.at))
-    SELECT * FROM candidates ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT (SELECT n FROM args)`;
+    SELECT * FROM candidates ORDER BY created_at DESC,project_id DESC,event_id DESC LIMIT {limit}`, { archived: true });
 };
-type ActivitySlots = [machine: string, limit: number, at: number | null, project: string | null, event: string | null, claimant: string | null];
-const LIVE_EVENT = `AND ${notTombstonedSql('e')}`;
-const firstActivity = read<ActivitySlots, MachineEventRow>({ name: 'runners.machineActivity', sql: activitySql(LIVE_EVENT) });
-const nextActivity = read<ActivitySlots, MachineEventRow>({ name: 'runners.machineActivityAfter', sql: activitySql(`${LIVE_EVENT} AND e.created_at<=(SELECT at FROM args)
-    AND (e.created_at,e.project_id,e.event_id)<(SELECT at,pid,eid FROM args)`) });
+const firstActivity = activity('runners.machineActivity', '');
+const nextActivity = activity('runners.machineActivityAfter', 'AND e.created_at<={at} AND (e.created_at,e.project_id,e.event_id)<({at},{project},{event})');
 
-export const machineEvents = async (db: RelationalStore, machineId: string, claimant: string | null, limit: number, after: { at: number; project: string; event: string } | null): Promise<MachineEventRow[]> =>
-  (await readSet(db, after === null ? firstActivity.bind(machineId, limit, null, null, null, claimant) : nextActivity.bind(machineId, limit, after.at, after.project, after.event, claimant)))[0];
-
-const memberMachines = read<[member: string], { machine_id: string }>({ name: 'runners.memberMachines', sql: 'SELECT machine_id FROM machine_claims WHERE member_id = ?1' });
-export const claimedMachineIds = async (db: RelationalStore, memberId: string): Promise<Set<string>> =>
-  new Set((await readSet(db, memberMachines.bind(memberId)))[0].map(row => row.machine_id));
+export const machineEvents = async (db: RelationalStore, machine: string, claimant: string | null, admitted: AdmittedProjects, limit: number, after: { at: number; project: string; event: string } | null): Promise<MachineEventRow[]> =>
+  (await readSet(db, bindNamed(after === null ? firstActivity : nextActivity, { ...admittedProjectsBinds(admitted), machine, claimant, limit, ...after })))[0];

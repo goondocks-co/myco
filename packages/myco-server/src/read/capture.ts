@@ -1,9 +1,9 @@
 /**
  * Capture recency, and how every read names a machine.
  *
- * Capture recency is the newest receipt per machine and agent across every Project, including imported sessions,
- * unnamed agents and machines with no harness report. Session triggers maintain one head per machine/agent
- * across Projects.
+ * Capture recency is the newest receipt per machine and agent across the Projects its reader is admitted to, including
+ * imported sessions, unnamed agents and machines with no harness report. A capture in any other Project neither shows
+ * nor stands in front of one the reader may see.
  * Same-session receipt stamps refresh at most once per minute; newer session heads appear immediately.
  * A tombstoned session still counts: capture recency records receipt, independent of content visibility.
  *
@@ -15,7 +15,8 @@ import type { RelationalStore } from '../core/adapters.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { ownMachineLabels } from '../db/capture/own-machines.js';
 import { shownMachineOwners } from '../db/capture/owners.js';
-import { captureRecencyRows, type CaptureRecencyRow } from '../db/capture/recency.js';
+import { captureRecencyRows, type CaptureMachines, type CaptureRecencyRow } from '../db/capture/recency.js';
+import type { AdmittedProjects, MachineScope } from './scope.js';
 
 /** How far back capture recency looks. A machine and agent silent for longer drop out of the answer. */
 export const CAPTURE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -63,9 +64,14 @@ export interface CaptureRow {
   projectId: string;
 }
 
-/** The newest receipt per machine and agent within the capture window, most recent first; restricted to `machineIds` when given. */
-export function captureRecencyWindow(db: RelationalStore, nowMs: number, machineIds?: readonly string[]): Promise<CaptureRecencyRow[]> {
-  return captureRecencyRows(db, nowMs - CAPTURE_WINDOW_MS, machineIds);
+/**
+ * The newest receipt per machine and agent in the admitted Projects, most recent first: `recent` inside the capture
+ * window, `older` before it.
+ */
+export async function captureRecencyWindow(db: RelationalStore, nowMs: number, admitted: AdmittedProjects, machines: CaptureMachines): Promise<{ recent: CaptureRecencyRow[]; older: CaptureRecencyRow[] }> {
+  const rows = await captureRecencyRows(db, admitted, machines);
+  const within = rows.filter(row => row.last_event_at >= nowMs - CAPTURE_WINDOW_MS);
+  return { recent: within, older: rows.slice(within.length) };
 }
 
 /** The rows `captureRecencyWindow` answers, as `viewerId` is shown them. */
@@ -83,9 +89,9 @@ function captureRowsOf(rows: readonly CaptureRecencyRow[], owners: ReadonlyMap<s
   });
 }
 
-/** Receipt-minute heads with their source receipts, most recent first, as `viewerId` is shown them. */
-export async function captureRecency(db: RelationalStore, nowMs: number, viewerId: string): Promise<CaptureRow[]> {
-  const recent = await captureRecencyWindow(db, nowMs);
+/** What the machines in `machines` captured lately in the admitted Projects, most recent first, as `viewerId` is shown it. */
+export async function captureRecency(db: RelationalStore, nowMs: number, viewerId: string, admitted: AdmittedProjects, machines: MachineScope): Promise<CaptureRow[]> {
+  const { recent } = await captureRecencyWindow(db, nowMs, admitted, machines);
   const owners = new Map<string, MachineOwner>();
   const ids = [...new Set(recent.map((row) => row.machine_id))];
   for (const row of await shownMachineOwners(db, nowMs, ids)) {

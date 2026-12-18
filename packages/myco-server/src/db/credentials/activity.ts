@@ -1,22 +1,23 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ProjectCursor } from '../../read/project-cursor.js';
-import { read, readSet } from '../index.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import { readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 
 interface CredentialEventRow { event_id: string; project_id: string; session_id: string; kind: string; created_at: number; received_at: number }
 
-const COLUMNS = 'event_id,project_id,session_id,kind,created_at,received_at';
-const ORDER = 'ORDER BY created_at DESC,event_id DESC,project_id DESC LIMIT ?';
+/** One page of a credential's events in the admitted Projects: the Project is tested before the limit counts an event. */
+const page = (name: string, window: string) => admittedStatement<CredentialEventRow>(`credentialActivity.${name}`, `SELECT event_id,project_id,session_id,kind,created_at,received_at
+  FROM events INDEXED BY idx_events_token_only WHERE token_id={token} AND project_id IN (SELECT project_id FROM v) AND ${notTombstonedSql('events')} ${window}
+  ORDER BY created_at DESC,event_id DESC,project_id DESC LIMIT {limit}`, { archived: true });
+const newest = page('newest', '');
+const after = page('after', 'AND created_at<={at} AND (created_at<{at} OR (created_at={at} AND (event_id<{event} OR (event_id={event} AND project_id<{project}))))');
 
-const newest = read<[token: string, limit: number], CredentialEventRow>({ name: 'credentialActivity.newest', sql:
-  `SELECT ${COLUMNS} FROM events INDEXED BY idx_events_token_only WHERE token_id=? AND ${notTombstonedSql('events')} ${ORDER}` });
-const after = read<[token: string, at: number, at2: number, at3: number, event: string, event2: string, project: string, limit: number], CredentialEventRow>({
-  name: 'credentialActivity.after', sql: `SELECT ${COLUMNS} FROM events INDEXED BY idx_events_token_only WHERE token_id=? AND ${notTombstonedSql('events')}
-    AND created_at<=? AND (created_at<? OR (created_at=? AND (event_id<? OR (event_id=? AND project_id<?)))) ${ORDER}` });
-
-/** Up to `limit` events one credential wrote, across every Project, newest first and after `cursor` when given. */
-export async function credentialEvents(db: RelationalStore, token: string, cursor: ProjectCursor | null, limit: number): Promise<CredentialEventRow[]> {
-  const [rows] = await readSet(db, cursor === null ? newest.bind(token, limit)
-    : after.bind(token, cursor.createdAt, cursor.createdAt, cursor.createdAt, cursor.id, cursor.id, cursor.projectId, limit));
+/** Up to `limit` events one credential wrote in the admitted Projects, newest first and after `cursor` when given. */
+export async function credentialEvents(db: RelationalStore, token: string, admitted: AdmittedProjects, cursor: ProjectCursor | null, limit: number): Promise<CredentialEventRow[]> {
+  const [rows] = await readSet(db, bindNamed(cursor === null ? newest : after, { ...admittedProjectsBinds(admitted), token, limit,
+    ...(cursor === null ? {} : { at: cursor.createdAt, event: cursor.id, project: cursor.projectId }) }));
   return rows;
 }

@@ -364,11 +364,20 @@ export function summaryViewer(decision: Authorized) {
   return { projects: new SelectedProjects(issuer, relationFor(subject)), memberId, tokenId };
 }
 
-/** A member's own resources: the one credential or machine the decision resolved, and the credential presented with its machine. */
+/**
+ * A member's own resources: the one credential or machine the decision resolved, and the credential presented with its
+ * machine. A Project fact told with them is one of the Projects their holder may see.
+ */
 export function ownAdmission(decision: Authorized) {
-  const { scope, resource } = decision;
+  const { scope, resource, subject } = decision;
   const { memberId, tokenId, machineId } = admittedMember(decision, scope.kind === 'own' || scope.kind === 'self', 'an admission to the member\'s own resources');
-  return { memberId, target: resource.id, tokenId, machineId };
+  return { memberId, target: resource.id, tokenId, machineId, projects: new SelectedProjects(issuer, relationFor(subject)) };
+}
+
+/** The Projects a member's machine may be told about, over whatever its credential was admitted to do. */
+export function exchangeAdmission(decision: Authorized) {
+  const { memberId, tokenId, machineId } = admittedMember(decision, !!decision.subject.tokenId, 'a credential admission');
+  return { memberId, tokenId, machineId, projects: new SelectedProjects(issuer, relationFor(decision.subject)) };
 }
 
 /** A member acting on people: whom the decision read as their target, and the one Project it admitted, if it named one. */

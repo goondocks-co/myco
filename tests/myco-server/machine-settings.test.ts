@@ -3,7 +3,7 @@
  * leaf, and the block a machine is answered with.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
-import { machineAccess, machineBlockFor, readMachineSettings, resetMachineLeaf, setMachineLeaf } from '@myco-server-worker/core/machine-settings.js';
+import { machineAccess, machineBlockFor, readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '@myco-server-worker/core/machine-settings.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
@@ -17,6 +17,8 @@ import { tempStager } from '../member/helpers/server.js';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
 
 const NOW = 1_800_000_000_000;
+const claimed = (memberId: string, machineId: string) => ({ memberId, machineId, admitted: { kind: 'unrestricted' as const } });
+const blockFor = (db: ServerEnv['db'], memberId: string, machineId: string) => machineBlockFor(db, claimed(memberId, machineId));
 /** The auto-join leaves a machine holds (#1547), at their defaults. */
 const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {} };
 const DEFAULT_ROWS = [
@@ -95,7 +97,7 @@ describe('a machine\'s settings', () => {
     await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', ['docs/plans'], 'mem_a', NOW);
     expect(await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', ['elsewhere'], 'mem_admin', NOW + 1)).toEqual({ applied: false, reason: 'absent' });
     await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', [], 'mem_admin', NOW + 2);
-    expect(await machineBlockFor(e.db, 'mem_a', 'm_a')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['docs/plans'] } });
+    expect(await blockFor(e.db, 'mem_a', 'm_a')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['docs/plans'] } });
   });
 
   it('refuse a folder that is, or resolves to, the filesystem root, the home or the project root, and any that climbs out', async () => {
@@ -113,7 +115,7 @@ describe('a machine\'s settings', () => {
       expect(await setMachineLeaf(e.db, 'm_a', leaf, [root], 'mem_a', NOW)).toMatchObject({ applied: false, reason: 'invalid_value' });
     }
     expect(await setMachineLeaf(e.db, 'm_a', leaf, ['~/tasks'], 'mem_a', NOW)).toEqual({ applied: true });
-    expect((await machineBlockFor(e.db, 'mem_a', 'm_a'))?.leaves[leaf]).toEqual(['~/tasks']);
+    expect((await blockFor(e.db, 'mem_a', 'm_a'))?.leaves[leaf]).toEqual(['~/tasks']);
     e.sqlite.close();
   });
 
@@ -141,7 +143,7 @@ describe('a machine\'s settings', () => {
       expect(theirs).toEqual(await told(sub, method, `/api/machines/m_gone/settings${leaf}`, body));
     }
     expect((await as('9101', 'PUT', '/api/machines/m_a/settings/capture.plan_dirs', { value: ['plans'], machineId: 'm_b' })).status).toBe(200);
-    expect({ a: await machineBlockFor(e.db, 'mem_a', 'm_a'), b: await machineBlockFor(e.db, 'mem_b', 'm_b') })
+    expect({ a: await blockFor(e.db, 'mem_a', 'm_a'), b: await blockFor(e.db, 'mem_b', 'm_b') })
       .toEqual({ a: { leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['plans'] } }, b: { leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } } });
     expect(e.sqlite.query(`SELECT machine_id FROM machine_settings`).all()).toEqual([{ machine_id: 'm_a' }]);
     expect((await as('9101', 'GET', '/api/machines/m_a/settings')).status).toBe(200);
@@ -155,20 +157,20 @@ describe('a machine\'s settings', () => {
     expect(await setMachineLeaf(e.db, 'm_a', 'update.unknown', 'beta', 'mem_a', NOW)).toEqual({ applied: false, reason: 'unknown_leaf' });
     expect(await setMachineLeaf(e.db, 'm_nobody', 'capture.plan_dirs', ['plans'], 'mem_a', NOW)).toEqual({ applied: false, reason: 'absent' });
     expect(await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', ['docs/plans', '~/notes', '/abs/plans'], 'mem_a', NOW)).toEqual({ applied: true });
-    expect(await readMachineSettings(e.db, 'm_a')).toEqual(expect.arrayContaining([expect.objectContaining({ leaf: 'capture.plan_dirs', configured: true, value: ['docs/plans', '~/notes', '/abs/plans'], updatedAt: NOW, updatedBy: 'mem_a' }), ...DEFAULT_ROWS.map(row => expect.objectContaining(row))]));
+    expect(await readClaimedMachineSettings(e.db, claimed('mem_a', 'm_a'))).toEqual(expect.arrayContaining([expect.objectContaining({ leaf: 'capture.plan_dirs', configured: true, value: ['docs/plans', '~/notes', '/abs/plans'], updatedAt: NOW, updatedBy: 'mem_a' }), ...DEFAULT_ROWS.map(row => expect.objectContaining(row))]));
     expect(await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', [], 'mem_a', NOW + 1)).toEqual({ applied: true });
     expect(e.sqlite.query(`SELECT COUNT(*) AS n FROM machine_settings`).get()).toEqual({ n: 0 });
-    expect(await readMachineSettings(e.db, 'm_a')).toEqual(expect.arrayContaining([expect.objectContaining({ leaf: 'capture.plan_dirs', configured: false, value: [], updatedAt: null, updatedBy: null }), ...DEFAULT_ROWS.map(row => expect.objectContaining(row))]));
+    expect(await readClaimedMachineSettings(e.db, claimed('mem_a', 'm_a'))).toEqual(expect.arrayContaining([expect.objectContaining({ leaf: 'capture.plan_dirs', configured: false, value: [], updatedAt: null, updatedBy: null }), ...DEFAULT_ROWS.map(row => expect.objectContaining(row))]));
   });
 
   it('are answered to the member that claims the machine, and to nobody asking from a machine it does not claim', async () => {
     const e = rig();
     await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', ['docs/plans'], 'mem_a', NOW);
-    expect(await machineBlockFor(e.db, 'mem_a', 'm_a')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['docs/plans'] } });
-    expect(await machineBlockFor(e.db, 'mem_b', 'm_a')).toBeNull();
-    expect(await machineBlockFor(e.db, 'mem_b', 'm_b')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } });
+    expect(await blockFor(e.db, 'mem_a', 'm_a')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': ['docs/plans'] } });
+    expect(await blockFor(e.db, 'mem_b', 'm_a')).toBeNull();
+    expect(await blockFor(e.db, 'mem_b', 'm_b')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } });
     // A run's credential names the harness member, which claims no machine.
-    expect(await machineBlockFor(e.db, 'mem_harness', 'harness-runtime')).toBeNull();
+    expect(await blockFor(e.db, 'mem_harness', 'harness-runtime')).toBeNull();
   });
 });
 

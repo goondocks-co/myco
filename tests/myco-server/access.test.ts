@@ -183,17 +183,6 @@ describe('members and invitations', () => {
     expect(e.sqlite.query(`SELECT revoked_by FROM enrollment_authorities WHERE id = ?`).get(body.id)).toEqual({ revoked_by: PRINCIPAL.id });
     expect((await (await worker.fetch(await asOwner(e.db, '/api/enrollment'), env)).json() as { invitations: unknown[] }).invitations).toEqual([]);
   });
-
-  it('pages credentials on the started index and reads activity on the token index', async () => {
-    const e = sqliteEnv();
-    for (const plan of [
-      { sql: `EXPLAIN QUERY PLAN SELECT id FROM member_credentials WHERE (lineage_started_at < 1 OR (lineage_started_at = 1 AND id < 'x')) ORDER BY lineage_started_at DESC, id DESC LIMIT 2`, index: 'idx_member_credentials_started' },
-      { sql: `EXPLAIN QUERY PLAN SELECT event_id FROM events WHERE token_id = 'a' ORDER BY created_at DESC, event_id DESC LIMIT 2`, index: 'idx_events_token_only' },
-    ]) {
-      const rows = e.sqlite.query(plan.sql).all() as { detail: string }[];
-      expect({ index: plan.index, used: rows.some((r) => r.detail.includes(plan.index)) }).toEqual({ index: plan.index, used: true });
-    }
-  });
 });
 
 describe('a revoked minter', () => {
