@@ -37,17 +37,17 @@ export const deploymentSummaries = {
   status: (viewer: SummaryViewer) => readDeploymentStatus(viewer.env, viewer),
   setup: ({ env, memberId, owner, admin, admitted, now }: SummaryViewer) =>
     readSetup(env, { memberId, owner, admitted, machines: admin ? { all: true } : { all: false, memberId }, now }),
-  agents: ({ env }: SummaryViewer) => listAgents(env.db),
+  agents: ({ env, admitted }: SummaryViewer) => listAgents(env.db, admitted),
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
   /** One page of the active runners, with totals over them all. */
-  async fleet({ env, admin, now }: SummaryViewer, { limit, cursor }: FleetPage) {
-    const { observedAt, queue, storedCredentials, runners } = await readFleetProjection(env, now, admin);
+  async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {
+    const { observedAt, queue, storedCredentials, runners } = await readFleetProjection(env, admitted, now, admin);
     const page = pageRunners(runners, limit, cursor);
     return { observedAt, queue, ...(storedCredentials === undefined ? {} : { storedCredentials }), runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
   },
-  removedRunners: ({ env, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
-    readRemovedRunners(env.db, now, limit, after),
+  removedRunners: ({ env, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
+    readRemovedRunners(env.db, admitted, now, limit, after),
   /** One row past the page says whether another page follows. */
   async runnerRuns({ env, admitted }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
     const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, admitted, runnerId, limit + 1, cursor)]);

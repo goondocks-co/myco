@@ -175,3 +175,6 @@ export const USER_AGENT_ID = 'user';
 
 /** Stored objects outlive every database point in the maximum D1 Time Travel window. */
 export const D1_REWIND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The `agents.source` a grant's row carries, distinguishing it from the harness's own built-in agents. */
+export const GRANT_AGENT_SOURCE = 'grant';

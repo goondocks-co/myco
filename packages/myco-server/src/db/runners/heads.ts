@@ -69,9 +69,11 @@ export function runnerHeadTriggers(): Trigger[] {
 export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
     FROM agent_runs h INDEXED BY idx_runner_run_terminal WHERE h.leased_runner_id=${runner} AND h.status='${status}' AND ${heldTerminal('h', runner)}
     ORDER BY h.completed_at DESC,h.id DESC LIMIT 1)`;
-/** The newest attempt the runner claimed, from its attempt history. */
-export const runnerAttemptHistory = (runner: string): string => `(SELECT ${attemptJson('h')} FROM agent_run_attempts h WHERE h.runner_id=${runner}
-    ORDER BY h.claimed_at DESC,h.attempt_id DESC LIMIT 1)`;
+/** The newest attempt the runner claimed: the newest of each Project's own newest, one seek a Project. */
+export const runnerAttemptHistory = (runner: string): string => `(SELECT ${attemptJson('h')} FROM projects p CROSS JOIN agent_run_attempts h
+    ON h.rowid=(SELECT n.rowid FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project WHERE n.runner_id=${runner} AND n.project_id=p.project_id
+      ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1)
+    ORDER BY h.claimed_at DESC,h.attempt_id DESC,h.project_id DESC,h.run_id DESC LIMIT 1)`;
 
 const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCaptures', sql:
   mergeCapture(`INSERT INTO machine_head(machine_id,latest_capture_at) SELECT h.machine_id,h.last_received_at

@@ -172,7 +172,7 @@ export interface WorkerRow {
   runnerDetails?: RunnerFleetRecord;
   /** 0 when this worker has never been recorded — a lease holder from before contacts were kept. */
   lastSeenAt: number;
-  busy: { runId: string; projectId: string; task: string | null; leaseExpiresAt: number } | null;
+  busy: { runId: string; projectId: string; task: string | null; leaseExpiresAt: number } | true | null;
   eligible: boolean;
   recent: boolean;
 }

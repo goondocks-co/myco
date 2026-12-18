@@ -1,4 +1,5 @@
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
+import type { AdmittedProjects } from '../../read/scope.js';
 import { QUEUE_REASON_WORDS, runnerAgentLoginReady, runnerOwnSignInReady, runnerDisplay, storedKeyFailureWords, type RunnerFallbackNotice, type FleetQueue, type QueueReason, type StoredKeyFailureNotice } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { credentialHoldReason, credentialHoldSlot } from '@goondocks/myco-shared/run-holds';
@@ -86,7 +87,7 @@ export async function fleetWaits(env: ServerEnv, tasks: readonly (string | null)
   if (tasks.length === 0) return waits;
   try {
     const selection = fleetSelectionContext(env, includeSignIn);
-    const [rows, settings, limits] = await Promise.all([fleet ?? fleetAvailability(env, now, includeSignIn), claimSettings(env), readDispatchLimits(env)]);
+    const [rows, settings, limits] = await Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now, includeSignIn), claimSettings(env), readDispatchLimits(env)]);
     for (const task of new Set(tasks)) waits.set(task, { reason: task === null ? 'unavailable' : await fleetTaskReason(env, task, rows, now, settings, limits, undefined, selection), observedAt: now });
   } catch (error) {
     emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
@@ -155,10 +156,10 @@ export async function applyFleetSignInAvailability(fleet: readonly WorkerFleetRo
   }
 }
 
-/** One fleet read supplies every active runner, and queue readiness. */
-export async function readFleetProjection(env: ServerEnv, now: number, includeStoredCredentials = false) {
+/** One fleet read supplies every active runner, with the runs of the admitted Projects, and the server's queue readiness. */
+export async function readFleetProjection(env: ServerEnv, admitted: AdmittedProjects, now: number, includeStoredCredentials = false) {
   const selection = fleetSelectionContext(env, includeStoredCredentials, now);
-  const fleet = await fleetAvailability(env, now, selection.includeSignIn);
+  const fleet = await fleetAvailability(env, admitted, now, selection.includeSignIn);
   const storedCredentials = includeStoredCredentials ? Object.fromEntries(await Promise.all(Object.keys(HARNESS_CREDENTIALS)
     .map(async agent => [agent, await selection.available(agent) === true] as const))) : undefined;
   if (includeStoredCredentials) await applyFleetSignInAvailability(fleet, now, selection.keyState);
@@ -168,6 +169,6 @@ export async function readFleetProjection(env: ServerEnv, now: number, includeSt
 }
 
 /** Runner availability owner seam shared by the fleet and task waiting readers. */
-export function fleetAvailability(env: ServerEnv, now: number, includeSignIn: boolean): Promise<WorkerFleetRow[]> {
-  return readWorkerFleet(env.db, now, includeSignIn);
+export function fleetAvailability(env: ServerEnv, admitted: AdmittedProjects, now: number, includeSignIn: boolean): Promise<WorkerFleetRow[]> {
+  return readWorkerFleet(env.db, admitted, now, includeSignIn);
 }

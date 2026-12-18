@@ -12,7 +12,7 @@ import { todaySchedules, curationDispositions } from '../db/learning/curation-no
 import { todayMarks } from '../db/meta/marks.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { QUEUE_REASON_WORDS, runnerFallbackWords, runnerFallbackReasonWords, storedKeyFailureTitle, storedKeyFailureWords } from '@goondocks/myco-shared/runner-fleet';
+import { heldRun, QUEUE_REASON_WORDS, runnerFallbackWords, runnerFallbackReasonWords, storedKeyFailureTitle, storedKeyFailureWords } from '@goondocks/myco-shared/runner-fleet';
 import { HELD_BY_WORDS, holdSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { stepWords } from '@goondocks/myco-shared/step-words';
 import { callWords } from '@goondocks/myco-shared/call-words';
@@ -381,8 +381,11 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
   ];
 }
 
-/** Every section, each read on its own so one that fails is named and the rest still answer. */
-export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
+/**
+ * Every section, each read on its own so one that fails is named and the rest still answer. The sections cover the
+ * admitted Projects; the runners serve every Project, so their runs follow all the reader may see (`readable`).
+ */
+export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, includeSignIn: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
   const only = oneProject(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
@@ -391,7 +394,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, no
   const producer = env.recovery;
   const [fleet, marks, runningPage, recovery] = await Promise.all([
     settle('waiting', async () => {
-      const rows = await fleetAvailability(env, now, includeSignIn);
+      const rows = await fleetAvailability(env, readable, now, includeSignIn);
       if (includeSignIn) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
       return rows;
     }, [] as WorkerFleetRow[]),
@@ -419,7 +422,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, no
       knowledge: `${marks[2]}|${marks[3]}|${marks[5]}`,
       attention: marks[4]!,
       recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}`,
-      fleet: fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${row.busy?.runId ?? ''}`).join('|'),
+      fleet: fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}`).join('|'),
     },
   };
 }

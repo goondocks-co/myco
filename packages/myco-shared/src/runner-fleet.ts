@@ -101,6 +101,9 @@ export interface FleetRun {
   /** When the run ended, on a run the runner started whose own attempt ended it. */
   endedAt?: number;
 }
+/** The run that keeps a runner busy, or null where it is free or the reader may not see the run. */
+export const heldRun = <T>(busy: T | true | null): T | null => busy === true ? null : busy;
+
 export interface RunnerFleetRecord {
   id: string; name: string; state: 'enabled' | 'paused' | 'removed'; revision: number;
   /**
@@ -110,7 +113,8 @@ export interface RunnerFleetRecord {
   machineId: string | null;
   createdAt: number; createdBy: string | null; removedAt: number | null;
   lastSeenAt: number | null; updateAvailable?: boolean; awaitingReplacement?: boolean; updateMetadataUnavailable?: boolean; connected: boolean; display: RunnerDisplay;
-  busy: (FleetRun & { leaseExpiresAt: number }) | null;
+  /** The run a live lease holds it for; true where it works on a run the reader may not see, which names nothing. */
+  busy: (FleetRun & { leaseExpiresAt: number }) | true | null;
   lastAttempted: FleetRun | null; lastCompleted: FleetRun | null; lastFailed: FleetRun | null;
   offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: 'login_missing'; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;

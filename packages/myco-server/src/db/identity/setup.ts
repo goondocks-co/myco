@@ -47,7 +47,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, adm
   const row = observations[0];
   if (row === undefined) throw new Error('Setup observations unavailable');
   // Members receive only the queue boolean, with no runner inventory or outcome history.
-  const fleet = scope.all ? (await readWorkerFleet(env.db, now, true)).filter(row => row.recent && row.eligible) : [];
+  const fleet = scope.all ? (await readWorkerFleet(env.db, admitted, now, true)).filter(row => row.recent && row.eligible) : [];
   if (scope.all) await applyFleetSignInAvailability(fleet, now, harnessKeyState(env.db, env.wrappingKey));
   const runnersReady = scope.all ? fleet.filter(row => row.runner !== null && row.runnerDetails?.readiness.state === 'ready').length : null;
   const produced = outputs?.[0] as { produced: number } | undefined;

@@ -1,7 +1,10 @@
 import { TERMINAL_SQL } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, readSet } from '../index.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import { readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
 import { heldTerminal, RUNNER_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
 
@@ -36,6 +39,8 @@ export interface RunnerFleetRow {
   availability: string | null;
   readiness_reason: string | null;
   observed_at: number | null;
+  /** 1 while a live lease holds the runner; the run's own facts below are null where its Project is not admitted. */
+  busy: number;
   run_id: string | null;
   project_id: string | null;
   project_name: string | null;
@@ -55,15 +60,19 @@ export interface RunnerFleetRow {
   credentialed: number;
 }
 
-const named = (value: string): string => `json_set(${value}, '$.projectName', (SELECT name FROM projects WHERE project_id = json_extract(${value}, '$.projectId')))`;
-/** An attempt the runner started, carrying the status and end time of its run once the runner's own attempt ended it. */
-const ended = (value: string): string => `COALESCE((SELECT json_set(${value}, '$.status', x.status, '$.endedAt', x.completed_at) FROM agent_runs x
-    WHERE x.project_id = json_extract(${value}, '$.projectId') AND x.id = json_extract(${value}, '$.runId') AND x.status IN (${TERMINAL_SQL})
-      AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}), ${value})`;
-
-/** A head value, naming its Project; before the heads are complete, an unseeded runner's value comes from its history. */
-const headValue = (column: string, history: string, value: (head: string) => string = named): string => `CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL}
-    THEN ${value(`h.${column}`)} ELSE ${value(history)} END AS ${column}`;
+const PROJECT_OF_HEAD = "json_extract(k.head, '$.projectId')";
+/**
+ * A head value naming its Project, or null where that Project is not admitted. Before the heads are complete, an
+ * unseeded runner's value comes from its history. An attempt the runner started (`ended`) carries the status and end
+ * time of its run once the runner's own attempt ended it.
+ */
+const headValue = (column: string, history: string, ended = false): string => `(SELECT json_set(${ended
+  ? "CASE WHEN x.id IS NULL THEN k.head ELSE json_set(k.head, '$.status', x.status, '$.endedAt', x.completed_at) END" : 'k.head'},
+      '$.projectName', (SELECT name FROM projects WHERE project_id = ${PROJECT_OF_HEAD}))
+    FROM (SELECT CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL} THEN h.${column} ELSE ${history} END AS head) k ${ended ? `LEFT JOIN agent_runs x
+      ON x.project_id = ${PROJECT_OF_HEAD} AND x.id = json_extract(k.head, '$.runId') AND x.status IN (${TERMINAL_SQL})
+      AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}` : ''}
+    WHERE ${PROJECT_OF_HEAD} IN (SELECT project_id FROM v)) AS ${column}`;
 
 const runnerColumns = `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
     r.last_contact_at, r.replacement_pending, r.credential_choices, r.credential_choice_times, COALESCE((SELECT d.machine_id FROM device_decision_audit d
@@ -71,34 +80,39 @@ const runnerColumns = `r.id, r.name, r.state, r.revision, r.created_at, r.create
     w.machine_id, w.os, COALESCE(u.current_version, w.version) AS version,
     w.offers, w.capabilities, w.last_reason, w.last_seen_at, w.updated_at,
     o.arch, o.availability, o.reason AS readiness_reason, o.observed_at,
-    a.id AS run_id, a.project_id, (SELECT name FROM projects WHERE project_id = a.project_id) AS project_name,
-    a.task, a.started_at, a.lease_expires_at,
+    a.id IS NOT NULL AS busy, b.id AS run_id, b.project_id, (SELECT name FROM projects WHERE project_id = b.project_id) AS project_name,
+    b.task, b.started_at, b.lease_expires_at,
     u.channel, u.latest_version, u.last_check_at, u.last_result,
     q.id AS update_request_id, q.requested_at,
-    ${headValue('last_attempted', runnerAttemptHistory('r.id'), head => named(ended(head)))},
+    ${headValue('last_attempted', runnerAttemptHistory('r.id'), true)},
     ${headValue('last_completed', runnerTerminalHistory('completed', 'r.id'))},
     ${headValue('last_failed', runnerTerminalHistory('failed', 'r.id'))},
     (SELECT json_group_array(json_object('harness', mc.harness, 'source', mc.source, 'available', mc.available,
       'fetchedAt', mc.fetched_at, 'receivedAt', mc.received_at)) FROM runner_model_catalogs mc WHERE mc.runner_id = r.id) AS models,
     EXISTS (SELECT 1 FROM runner_credentials c WHERE c.runner_id = r.id AND c.epoch = r.credential_epoch
-      AND c.revoked_at IS NULL AND c.expires_at > ?1) AS credentialed`;
+      AND c.revoked_at IS NULL AND c.expires_at > {now}) AS credentialed`;
+/** `a` is the live lease that makes the runner busy; `b` is the run it holds, joined only where its Project is admitted. */
 const runnerJoins = `LEFT JOIN runner_contacts w ON w.runner_id = r.id
     LEFT JOIN runner_observations o ON o.runner_id = r.id
     LEFT JOIN runner_update_reports u ON u.runner_id = r.id
     LEFT JOIN runner_update_requests q ON q.runner_id = r.id
     LEFT JOIN runner_head h ON h.runner_id = r.id
-    LEFT JOIN agent_runs a INDEXED BY idx_agent_runs_runner_lease ON a.leased_runner_id = r.id AND a.status = '${runStatus.key.running}' AND a.lease_expires_at > ?1
-      AND ${runParentLive('a')}`;
+    LEFT JOIN agent_runs a INDEXED BY idx_agent_runs_runner_lease ON a.leased_runner_id = r.id AND a.status = '${runStatus.key.running}' AND a.lease_expires_at > {now}
+      AND ${runParentLive('a')}
+    LEFT JOIN agent_runs b ON b.project_id = a.project_id AND b.id = a.id AND b.project_id IN (SELECT project_id FROM v)`;
 
-const activeRead = read<[now: number], RunnerFleetRow>({ name: 'runners.activeFleet', sql: `SELECT ${runnerColumns}
-    FROM runners r INDEXED BY idx_runners_active_name ${runnerJoins} WHERE r.state <> 'removed' ORDER BY r.name, r.id` });
+const activeRead = admittedStatement<RunnerFleetRow>('runners.activeFleet', `SELECT ${runnerColumns}
+    FROM runners r INDEXED BY idx_runners_active_name ${runnerJoins} WHERE r.state <> 'removed' ORDER BY r.name, r.id`, { archived: true });
 
-const removedRead = read<[now: number, limit: number], RunnerFleetRow>({ name: 'runners.removedFleet', sql: `SELECT ${runnerColumns}
-    FROM runners r ${runnerJoins} WHERE r.state = 'removed' ORDER BY r.removed_at DESC, r.id LIMIT ?2` });
-const removedAfter = read<[now: number, limit: number, removedAt: number, id: string], RunnerFleetRow>({ name: 'runners.removedFleetAfter', sql: `SELECT ${runnerColumns}
-    FROM runners r ${runnerJoins} WHERE r.state = 'removed' AND (r.removed_at < ?3 OR (r.removed_at = ?3 AND r.id > ?4)) ORDER BY r.removed_at DESC, r.id LIMIT ?2` });
+const removedRead = admittedStatement<RunnerFleetRow>('runners.removedFleet', `SELECT ${runnerColumns}
+    FROM runners r ${runnerJoins} WHERE r.state = 'removed' ORDER BY r.removed_at DESC, r.id LIMIT {limit}`, { archived: true });
+const removedAfter = admittedStatement<RunnerFleetRow>('runners.removedFleetAfter', `SELECT ${runnerColumns}
+    FROM runners r ${runnerJoins} WHERE r.state = 'removed' AND (r.removed_at < {at} OR (r.removed_at = {at} AND r.id > {after})) ORDER BY r.removed_at DESC, r.id LIMIT {limit}`, { archived: true });
 
-/** Active runners and their latest reports in one snapshot. */
-export const fleetRows = (db: RelationalStore, now: number) => readSet(db, activeRead.bind(now));
-export const removedRunnerRows = async (db: RelationalStore, now: number, limit: number, after: { removedAt: number; id: string } | null) =>
-  (await readSet(db, after === null ? removedRead.bind(now, limit) : removedAfter.bind(now, limit, after.removedAt, after.id)))[0];
+/**
+ * Active runners and their latest reports in one snapshot. Every runner, its contact and whether it is busy belong to the
+ * server; the run it holds and its last runs are told only for the admitted Projects, archived ones included.
+ */
+export const fleetRows = (db: RelationalStore, admitted: AdmittedProjects, now: number) => readSet(db, bindNamed(activeRead, { ...admittedProjectsBinds(admitted), now }));
+export const removedRunnerRows = async (db: RelationalStore, admitted: AdmittedProjects, now: number, limit: number, after: { removedAt: number; id: string } | null) =>
+  (await readSet(db, bindNamed(after === null ? removedRead : removedAfter, { ...admittedProjectsBinds(admitted), now, limit, at: after?.removedAt ?? null, after: after?.id ?? null })))[0];

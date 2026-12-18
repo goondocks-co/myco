@@ -28,7 +28,7 @@ export function runnersOffering(fleet: readonly WorkerFleetRow[], agent: string)
 
 /** Each agent any registered runner offers installed, in the order its manifest ranks it, with the runners offering it. */
 export async function readAgentPayers(env: ServerEnv, now: number): Promise<AgentPayers> {
-  const [fleet, settings] = await Promise.all([readWorkerFleet(env.db, now, true), claimSettings(env)]);
+  const [fleet, settings] = await Promise.all([readWorkerFleet(env.db, { kind: 'unrestricted' }, now, true), claimSettings(env)]);
   const selection = fleetSelectionContext(env, true, now);
   await applyFleetSignInAvailability(fleet, now, selection.keyState);
   const { preferred, fallback, override } = harnessPreference(settings, EXTRACTION_TASK);

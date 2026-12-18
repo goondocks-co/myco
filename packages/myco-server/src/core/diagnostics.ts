@@ -26,6 +26,7 @@ import {
 import { listQueuedAcrossProjects } from '../db/runs/queue.js';
 import { workerLiveness } from '../db/runs/status.js';
 import { RETAINED_TASKS } from './task-catalogue.js';
+import { heldRun } from '@goondocks/myco-shared/runner-fleet';
 import { HELD_BY_WORDS } from '@goondocks/myco-shared/run-holds';
 import { declared } from './declared.js';
 import { CONTACT_RECENT_MS, isContactOutcome, readWorkerFleet, type ContactOutcome, type WorkerFleetRow } from './worker-contacts.js';
@@ -189,6 +190,7 @@ const projectFacts = (row: ProjectRow): ProjectFacts => ({
 });
 
 const workerFacts = (row: WorkerFleetRow): WorkerFacts => {
+  const held = heldRun(row.busy);
   const lastSeenAt = diagnosticInstant(row.lastSeenAt);
   return {
     credentialId: row.credentialId,
@@ -202,10 +204,10 @@ const workerFacts = (row: WorkerFleetRow): WorkerFacts => {
     // A stored reason outside the vocabulary is counted, never carried.
     unknownReason: row.lastReason === null ? null : isContactOutcome(row.lastReason) ? 0 : 1,
     lastSeenAt,
-    busy: row.busy === null ? null : {
-      runId: row.busy.runId, projectId: row.busy.projectId, leaseExpiresAt: diagnosticInstant(row.busy.leaseExpiresAt),
-      task: knownTask(row.busy.task),
-      unknownTask: row.busy.task === null ? null : knownTask(row.busy.task) === null ? 1 : 0,
+    busy: held === null ? null : {
+      runId: held.runId, projectId: held.projectId, leaseExpiresAt: diagnosticInstant(held.leaseExpiresAt),
+      task: knownTask(held.task),
+      unknownTask: held.task === null ? null : knownTask(held.task) === null ? 1 : 0,
     },
     eligible: row.eligible,
     recent: lastSeenAt === null ? null : row.recent,
@@ -248,7 +250,7 @@ export async function deploymentDiagnostics(env: ServerEnv, now: number): Promis
   try {
     found = await schemaVersion(env.db);
     const counts = await workerLiveness(env.db, now);
-    const fleet = await readWorkerFleet(env.db, now);
+    const fleet = await readWorkerFleet(env.db, { kind: 'unrestricted' }, now);
     const queued = await listQueuedAcrossProjects(env.db, MAX_QUEUED_REPORTED);
     const projects = await listProjects(env.db, { kind: 'unrestricted' }, { includeArchived: true });
     return {

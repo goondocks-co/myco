@@ -27,7 +27,7 @@ export interface AgentWorkCheck {
 export async function readAgentWorkCheck(env: ServerEnv, now: number): Promise<AgentWorkCheck> {
   const task = EXTRACTION_TASK;
   const selection = fleetSelectionContext(env, true, now);
-  const [settings, fleet, limits, budget] = await Promise.all([claimSettings(env), fleetAvailability(env, now, true), readDispatchLimits(env), automaticBudgetAdmission(env.db, task, now)]);
+  const [settings, fleet, limits, budget] = await Promise.all([claimSettings(env), fleetAvailability(env, { kind: 'unrestricted' }, now, true), readDispatchLimits(env), automaticBudgetAdmission(env.db, task, now)]);
   const [fleetReason, preview] = await Promise.all([
     fleetTaskReason(env, task, fleet, now, settings, limits, undefined, selection),
     previewFleet(env, task, fleet, settings, false, selection),

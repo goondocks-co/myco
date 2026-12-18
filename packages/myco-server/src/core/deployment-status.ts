@@ -80,7 +80,7 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
     readFact('transcriptBacklog', () => pendingTranscripts(env.db)),
     readFact('projects', () => listProjects(env.db, admitted, { includeArchived: true })),
     readFact('workers', async () => {
-      const projection = await readFleetProjection(env, now, admin);
+      const projection = await readFleetProjection(env, admitted, now, admin);
       return { available: true, workersBusy: projection.fleet.filter(row => row.busy !== null).length, runsQueued: projection.queue.count, recentWithinMs: CONTACT_RECENT_MS, ...projection };
     }),
     readFact('capture', async () => visibleMachines(await captureRecency(env.db, now, memberId))),
