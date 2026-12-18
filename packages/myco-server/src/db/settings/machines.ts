@@ -32,18 +32,20 @@ const applied = `json_extract(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}
 /**
  * What the member's own machine is set to, and what it last confirmed, naming only the Projects the reader may see. A
  * machine can hold several sign-ins at once and is sent a connection only to a Project the one it presents reaches: the
- * rows come once for each Project a sign-in among `signins` is bound to, and once for those bound to none.
+ * rows come once for each Project `bound` names, and once where it names none.
  */
-const claimed = (name: string, signins: string) => admittedStatement<MachineSettingRow>(`machineSettings.${name}`, `,
-  sent AS MATERIALIZED (SELECT DISTINCT m.bound_project_id AS bound FROM member_credentials m ${signins})
+const claimed = (name: string, bound: string) => admittedStatement<MachineSettingRow>(`machineSettings.${name}`, `,
+  sent(bound) AS MATERIALIZED (${bound})
   SELECT sent.bound,s.leaf,CASE WHEN s.leaf='${CONNECT_ROOTS_LEAF}' THEN ${connectionsIn('s.value', entry => `${unseen(entry)} OR (sent.bound IS NOT NULL AND ${entry}.value<>sent.bound)`)} ELSE s.value END AS value,
     s.updated_at,s.updated_by,c.settings_report_order,c.settings_revision,c.settings_cached_revision,c.settings_contract_supported,
     CASE WHEN json_type(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')='object'
       THEN json_set(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"',json(${connectionsIn(applied, unseen)})) ELSE c.settings_cached_values END AS settings_cached_values
   FROM machine_claims c LEFT JOIN sent LEFT JOIN machine_settings s ON s.machine_id=c.machine_id WHERE c.machine_id={machine} AND c.member_id={member} ORDER BY sent.bound`, { archived: true });
-const presented = claimed('presented', 'WHERE m.id={token}');
-const everySignin = claimed('read', `INDEXED BY idx_member_credentials_member WHERE m.member_id={member} AND m.revoked_at IS NULL
-    AND m.machine_id={machine} AND m.expires_at>{now} AND m.binding_ended_at IS NULL`);
+const presented = claimed('presented', 'SELECT bound_project_id FROM member_credentials WHERE id={token}');
+const LIVE = 'member_id={member} AND machine_id={machine} AND revoked_at IS NULL AND expires_at>{now} AND binding_ended_at IS NULL';
+/** What every live sign-in of the machine is bound to: the newest one bound to none answers for all of those. */
+const everySignin = claimed('read', `SELECT DISTINCT bound_project_id FROM member_credentials INDEXED BY idx_member_bindings WHERE bound_project_id>'' AND ${LIVE}
+    UNION ALL SELECT NULL WHERE EXISTS (SELECT 1 FROM member_credentials INDEXED BY idx_member_credentials_machine WHERE bound_project_id IS NULL AND ${LIVE})`);
 const leafRow = read<[machine: string, leaf: string], { value: string }>({ name: 'machineSettings.leaf', sql: 'SELECT value FROM machine_settings WHERE machine_id=?1 AND leaf=?2' });
 
 export const readClaimant = (db: RelationalStore, machine: string) => first(db, claimant.bind(machine));

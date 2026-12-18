@@ -5,38 +5,38 @@ import { admittedProjectsBinds } from '../auth/visibility.js';
 import { readSet, type BindValue } from '../index.js';
 import { receiptMinuteSql } from '../schema-v708.js';
 
-/** A machine and agent's sessions in one Project, by receipt. */
-const receiptsOf = (project: string, machine: string, agent: string) => `sessions s INDEXED BY idx_sessions_project_receipt WHERE s.project_id=${project} AND s.machine_id=${machine} AND s.agent IS ${agent}`;
-
 /** A machine and agent's newest capture: the minute it is ranked by, and its session's exact receipt. */
 export interface CaptureRecencyRow { machine_id: string; agent: string | null; last_event_at: number; minute: number; project_id: string }
 
 /** Whose heads: the machines listed, a member's own, or every one that captured. */
 const HEADS = {
   listed: 'json_each({machines}) m CROSS JOIN machine_capture_heads h ON h.machine_id=m.value',
-  own: 'machine_claims m INDEXED BY idx_machine_claims_member CROSS JOIN machine_capture_heads h ON h.machine_id=m.machine_id AND m.member_id={member}',
+  own: 'machine_claims m INDEXED BY idx_machine_claims_member CROSS JOIN machine_capture_heads h ON m.member_id={member} AND h.machine_id=m.machine_id',
   every: 'machine_capture_heads h',
 } as const;
 
 const AGENT = "json_extract(h.agent_json,'$')";
 /** Above every minute, so that a minute taken from it has sixteen digits and the newest sorts first as text. */
 const COUNTDOWN = 8_000_000_000_000_000;
+const FOUND = { minute: `(${COUNTDOWN}-CAST(substr(f.value,1,16) AS INTEGER))`, project: 'substr(f.value,18)' } as const;
+/** A head's machine and agent's sessions in one Project, by receipt. */
+const receiptsIn = (project: string) => `sessions s INDEXED BY idx_sessions_project_receipt WHERE s.project_id=${project} AND s.machine_id=h.machine_id AND s.agent IS ${AGENT}`;
 /**
  * One row a machine and agent: the newest receipt minute among the admitted Projects, the lower Project and then session
  * on a tie. A head is the newest across the server, so one in an admitted Project is also the newest of those; only a
- * machine and agent whose head lies outside them seeks each admitted Project's own newest, kept as one text that sorts
- * by minute and then Project.
+ * machine and agent whose head lies outside them seeks each admitted Project's own newest. `f.value` is then one text that
+ * sorts by minute and then Project, null where no admitted Project holds a capture, and empty where the head itself serves.
  */
 const recency = (name: string, heads: string) => admittedStatement<CaptureRecencyRow>(`captureRecency.${name}`, `,
-  seen AS MATERIALIZED (SELECT project_id FROM v),
-  missed AS MATERIALIZED (SELECT h.machine_id,${AGENT} AS agent,(SELECT MIN((${COUNTDOWN}-(SELECT ${receiptMinuteSql('s.last_received_at')}
-      FROM ${receiptsOf('p.project_id', 'h.machine_id', AGENT)} ORDER BY s.last_received_at DESC LIMIT 1))||':'||p.project_id) FROM seen p) AS newest
-    FROM ${heads} WHERE h.project_id NOT IN (SELECT project_id FROM seen)),
-  found AS (SELECT machine_id,agent,substr(newest,18) AS project_id,${COUNTDOWN}-CAST(substr(newest,1,16) AS INTEGER) AS minute FROM missed WHERE newest IS NOT NULL)
-  SELECT h.machine_id,${AGENT} AS agent,h.last_received_at AS minute,h.project_id,s.last_received_at AS last_event_at
-    FROM ${heads} CROSS JOIN sessions s ON s.project_id=h.project_id AND s.session_id=h.session_id WHERE h.project_id IN (SELECT project_id FROM seen)
-  UNION ALL SELECT f.machine_id,f.agent,f.minute,f.project_id,
-    (SELECT s.last_received_at FROM ${receiptsOf('f.project_id', 'f.machine_id', 'f.agent')} AND s.last_received_at>=f.minute ORDER BY s.session_id LIMIT 1) FROM found f`, { archived: true });
+  seen AS MATERIALIZED (SELECT project_id FROM v)
+  SELECT h.machine_id,${AGENT} AS agent,
+    CASE f.value WHEN '' THEN h.last_received_at ELSE ${FOUND.minute} END AS minute,
+    CASE f.value WHEN '' THEN h.project_id ELSE ${FOUND.project} END AS project_id,
+    CASE f.value WHEN '' THEN (SELECT s.last_received_at FROM sessions s WHERE s.project_id=h.project_id AND s.session_id=h.session_id)
+      ELSE (SELECT s.last_received_at FROM ${receiptsIn(FOUND.project)} AND s.last_received_at>=${FOUND.minute} ORDER BY s.session_id LIMIT 1) END AS last_event_at
+  FROM ${heads} CROSS JOIN json_each(json_array(CASE WHEN h.project_id IN (SELECT project_id FROM seen) THEN ''
+    ELSE (SELECT MIN((${COUNTDOWN}-(SELECT ${receiptMinuteSql('s.last_received_at')} FROM ${receiptsIn('p.project_id')} ORDER BY s.last_received_at DESC LIMIT 1))||':'||p.project_id) FROM seen p) END)) f
+  WHERE f.value IS NOT NULL`, { archived: true });
 
 const listed = recency('listed', HEADS.listed);
 const own = recency('own', HEADS.own);
