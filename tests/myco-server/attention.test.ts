@@ -387,18 +387,6 @@ it('surfaces enabled code work with no repository and clears as soon as source i
   sqlite.close();
 });
 
-it('bounds repository notices and names an overflowing read as unavailable', async () => {
-  const { sqlite, read } = harness();
-  for (let i = 0; i <= 100; i++) {
-    sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES (?,?,1)', [`notice_${i}`, 'Code project']);
-    sqlite.run("INSERT INTO project_capabilities VALUES (?, 'canopy', 1, 1, 'fixture')", [`notice_${i}`]);
-  }
-  const answer = await read();
-  expect(answer.unavailable).toContain('repository_missing');
-  expect(answer.items.filter(item => item.kind === 'repository_missing')).toEqual([]);
-  sqlite.close();
-});
-
 it('observes only an effective code-map schedule and honors an explicit capability off', async () => {
   const { sqlite, read } = harness();
   const set = (leaf: string, value: unknown) => sqlite.run("INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES (?,?,1,'fixture')", [leaf, JSON.stringify(value)]);
@@ -412,13 +400,16 @@ it('observes only an effective code-map schedule and honors an explicit capabili
   sqlite.close();
 });
 
-it('serves one project independently of global overflow and protects the scoped query', async () => {
-  const { sqlite, fixture, env } = harness();
+it('names repository notices past their bound as unavailable, serves one project independently of that and protects the scoped query', async () => {
+  const { sqlite, fixture, env, read } = harness();
   seedMemberRoleAccount(sqlite);
   for (let index = 0; index < 101; index++) {
     sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES (?, 'Code', 1)", [`code_${index}`]);
     sqlite.run("INSERT INTO project_capabilities VALUES (?, 'canopy', 1, 1, 'fixture')", [`code_${index}`]);
   }
+  const every = await read();
+  expect(every.unavailable).toContain('repository_missing');
+  expect(every.items.filter(item => item.kind === 'repository_missing')).toEqual([]);
   const get = async (path: string, sub?: string) => worker.fetch(new Request('https://s/api/attention' + path, {
     headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' },
   }), env);

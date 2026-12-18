@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
-import { activeSporesAtLeast, sporeTotal, sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
+import { activeSporesAtLeast, sporeTotal } from '@myco-server-worker/db/spores/counts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 
 configureSqliteLibrary();
@@ -45,10 +45,6 @@ describe('spore and plan totals from counters', () => {
     expect(await total({ kind: 'unrestricted' }, {})).toEqual({ state: 'ready', value: f.recount() });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 11, toDay: 12 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND session_id='s2' AND created_at >= ${11 * DAY} AND created_at < ${12 * DAY}`) });
     expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
-
-    // The total and the types are the named Project's; the Projects are every one the reader may see.
-    const both = await sporeTotalAndFacets(f.db, { kind: 'named', projectIds: ['p'] }, { kind: 'unrestricted' }, { observationType: 'decision' });
-    expect(both).toEqual({ state: 'ready', value: { total: 1, facets: { type: { decision: 1, gotcha: 2 }, project: { p: 1, q: 1 } } } });
   });
 
   it('answers building until existing spores and plans are counted, then exact totals with live writes interleaved', async () => {

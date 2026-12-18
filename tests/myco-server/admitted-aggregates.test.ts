@@ -3,7 +3,7 @@
  * work, changes no answer. The Projects are named here, as that is how a read leaves one out.
  */
 import { expect, it } from 'bun:test';
-import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
+import { readRemovedRunners, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 import { capabilityCoverage } from '@myco-server-worker/db/storage/capability-coverage.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
@@ -15,7 +15,9 @@ import { projectsNeedingRepository } from '@myco-server-worker/db/storage/reposi
 import { sessions_listProjects as listProjects } from '@myco-server-worker/read/catalog/sessions.js';
 import { readRunHours } from '@myco-server-worker/read/run-hours.js';
 import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
+import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { readWork } from '@myco-server-worker/read/work.js';
+import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 const NOW = 1_800_000_000_000;
@@ -39,10 +41,13 @@ function project(f: Fixture, id: string, n: number) {
     run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,title,content,created_at,updated_at,token_id,received_at)
       VALUES(?1,?1||?2,?1||'0','e'||?1||?2,'m','h','active','t','x',?3,?3,'t',1)`, id, i, at);
     for (const status of ['completed', 'failed', 'queued']) {
-      const ended = status === 'queued' ? null : at + 100;
-      run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,harness,error_code,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,cost_usd)
-        VALUES(?1,?1||?2||?3,'a1',CASE WHEN ?1='a' AND ?2='queued' THEN 'title-summary' ELSE 'extract-curate' END,?2,'automatic','codex',CASE WHEN ?2='failed' THEN 'cause-'||?1 END,?4,?5,?6,?7,?8,0.1)`,
-      id, status, i, at - i, ended === null ? null : at, ended, ended === null ? null : `rn_${id}`, ended === null ? null : `rc_${id}`);
+      run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,harness,queued_at,cost_usd)
+        VALUES(?1,?1||?2||?3,'a1',CASE WHEN ?1='a' AND ?2='queued' THEN 'title-summary' ELSE 'extract-curate' END,'queued','automatic','codex',?4,0.1)`, id, status, i, at - i);
+      if (status === 'queued') continue;
+      run(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
+        VALUES(?1,?1||?2||?3,'at'||?1||?2||?3,'c',?4,'runner','rn_'||?1)`, id, status, i, at - 1);
+      run(`UPDATE agent_runs SET status=?2,error_code=CASE WHEN ?2='failed' THEN 'cause-'||?1 END,started_at=?4,completed_at=?4+100,leased_runner_id='rn_'||?1,
+        leased_runner_credential_id='rc_'||?1,dispatched_by='at'||id WHERE project_id=?1 AND id=?1||?2||?3`, id, status, i, at);
     }
   }
   run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,queued_at,started_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
@@ -105,10 +110,16 @@ it('finds queued work only in an admitted Project', async () => {
 });
 
 it('says a runner is busy with a run outside the reader\'s admission and names nothing of it', async () => {
-  const { db } = fixture(['a', 1], ['hidden', 1]);
-  const rows = Object.fromEntries((await readWorkerFleet(db, SEEN, NOW)).map(row => [row.credentialId, row]));
+  const { db, serverEnv, sqlite } = fixture(['a', 1], ['hidden', 1]);
+  const fleet = await readWorkerFleet(db, SEEN, NOW);
+  const rows = Object.fromEntries(fleet.map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
-  expect([rows.rn_hidden!.busy, rows.rn_a!.runnerDetails]).toMatchObject([true, { lastAttempted: { projectId: 'a', runId: 'alive' } }]);
-  expect(rows.rn_hidden!.runnerDetails).toMatchObject({ busy: true, display: 'Busy', lastAttempted: null, lastCompleted: null, lastFailed: null });
-  expect(JSON.stringify({ ...rows.rn_hidden, credentialId: '' })).not.toContain('hiddenlive');
+  expect(rows.rn_hidden).toMatchObject({ busy: true, runnerDetails: { busy: true, display: 'Busy' } });
+  expect((await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, SEEN, NOW, false)).marks.fleet).toBe('rn_a:Busy:alive|rn_hidden:Busy:');
+  // Each runner's last attempted, completed and failed run, for the runners in use and then once both are removed.
+  const heads = (runners: RunnerFleetRecord[]) => runners.map(r => [r.id, ...[r.lastAttempted, r.lastCompleted, r.lastFailed].map(head => head?.runId ?? null)]);
+  const told = [['rn_a', 'alive', 'acompleted0', 'afailed0'], ['rn_hidden', null, null, null]];
+  expect(heads(fleet.map(row => row.runnerDetails!))).toEqual(told);
+  sqlite.run("UPDATE runners SET state='removed',removed_at=1");
+  expect(heads((await readRemovedRunners(db, SEEN, NOW, 5, null)).runners)).toEqual(told);
 });

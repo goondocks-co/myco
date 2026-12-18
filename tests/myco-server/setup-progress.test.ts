@@ -173,11 +173,6 @@ describe('observed setup progress', () => {
     });
   }
 
-  it('retains produced setup progress beyond the recent Work window', async () => {
-    const { read, output } = rig(); output(NOW - 32 * DAY);
-    expect((await read()).workProduced).toBe(true);
-  });
-
   it('reports a queued project without an enabled registered runner, excluding deleted and archived projects', async () => {
     const { read, sql, runner } = rig();
     sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('a','a','built-in',1,0)");

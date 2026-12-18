@@ -24,7 +24,7 @@ import { readWork } from '@myco-server-worker/read/work.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const T = 1_800_000_000_000;
-const DAY = 86_400_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR;
 const L = 5;
 const EVERY: AdmittedProjects = { kind: 'unrestricted' };
 const NAMED: AdmittedProjects = { kind: 'named', projectIds: ['a'] };
@@ -86,10 +86,13 @@ function pages(admitted: AdmittedProjects, label: string) {
   return reads.map(([name, read, empty]) => ({ name: `${label}: ${name}`, run: async (db: RelationalStore) => expect((await read(db)).length === 0).toBe(empty) }));
 }
 
-/** The archived Project alone fills with history, in every day and hour the summaries cover. */
+/** The archived Project alone fills: with history in every day and hour the summaries cover, a queue of each unit's own, waited hours and access keys. */
 async function growOutside(db: RelationalStore, from: number, to: number) {
   await history(db, 'h', 'hidden', from, to, T - 6 * DAY, 120_000);
-  await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','extract-curate','queued','automatic',?3-i FROM n`, T);
+  await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','task-'||i,'queued','automatic',?3-i FROM n`, T);
+  await eachUnit(db, from, to, "INSERT INTO run_wait_hour(left_hour,entered_hour,project_id,taken,waits) SELECT ?3-(i%150)*?4,?3-(i%150+i/150+1)*?4,'h',1,1 FROM n", T - T % HOUR, HOUR);
+  await eachUnit(db, from, to, "INSERT INTO agents(id,name,source,enabled,created_at) SELECT 'eg_'||i,'key','grant',1,1 FROM n");
+  await eachUnit(db, from, to, "INSERT INTO external_grants(id,project_id,label,key_hash,created_by,created_at) SELECT 'eg_'||i,'h','key','eg_'||i,'mem',1 FROM n");
 }
 
 /** Each count and summary over `admitted`. */
@@ -104,9 +107,10 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['queue heads', db => todayQueued(db, admitted)],
     ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],
     ['Project directory', db => listProjects(db, admitted)],
-    ['agents', db => listAgents(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
   ];
+  // Every Project's agents include the archived one's access keys, so its list grows with them.
+  if (admitted.kind === 'named') reads.push(['agents', db => listAgents(db, admitted)]);
   return reads.map(([name, run]) => ({ name: `${label}: ${name}`, run }));
 }
 

@@ -19,7 +19,7 @@ beforeAll(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
   const d1 = await mf.getD1Database('DB');
   await d1.batch([
-    d1.prepare("INSERT INTO projects (project_id, name, created_at) VALUES ('p', 'p', 1), ('q', 'q', 1)"),
+    d1.prepare("INSERT INTO projects (project_id, name, created_at) VALUES ('p', 'p', 1)"),
     d1.prepare("INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('a', 'a', 'built-in', 1, 0)"),
     d1.prepare("INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('p', 's1', 'm', 't', 1, 1), ('p', 's2', 'm', 't', 1, 1)"),
   ]);
@@ -30,8 +30,6 @@ beforeAll(async () => {
   // A group written in one instant, matching every structured filter at once.
   await seed(`INSERT INTO spores (project_id, id, agent_id, session_id, observation_type, status, content, author, created_at)
     SELECT 'p', printf('tie%05d', i), 'a', 's1', 'gotcha', 'active', 'body', 'run_other', ${AT + 5_000_000} FROM k`);
-  await seed(`INSERT INTO spores (project_id, id, agent_id, session_id, observation_type, status, content, author, created_at)
-    SELECT 'q', printf('far%05d', i), 'a', NULL, 'gotcha', 'active', 'body', 'run_far', ${AT + 5_000_000} FROM k`);
   measured = measuredStore(d1);
 }, 120_000);
 afterAll(async () => { await mf.dispose(); });

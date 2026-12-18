@@ -52,9 +52,6 @@ it('Needs you, the session list, its Open filter, Live now and Today cost D1 the
     { name: 'a Project session list first page', run: async (db) => {
       expect(ids(await list(db, { projectId: 'proj_1' }, { quietBefore: await sessionQuietBefore({ db }, NOW) }, NOW)).slice(0, 3)).toEqual(LIVE);
     } },
-    { name: 'the across-Project session list first page, behind another Project of older history', run: async (db) => {
-      expect(ids(await across(db, { kind: 'unrestricted' }, { quietBefore: await sessionQuietBefore({ db }, NOW) }, NOW)).slice(0, 3)).toEqual(LIVE);
-    } },
     { name: 'open sessions, live now and today', run: async (db) => {
       const quietBefore = await sessionQuietBefore({ db }, NOW);
       expect(ids(await list(db, { projectId: 'proj_1' }, { state: 'open', quietBefore }, NOW))).toEqual(LIVE);

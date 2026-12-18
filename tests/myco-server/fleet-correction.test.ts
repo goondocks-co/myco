@@ -31,36 +31,23 @@ describe('fleet corrections', () => {
     } finally { sqlite.close(); }
   });
 
-  it('uses a durable attempt when there is no retained contact', async () => {
+  it('tells a runner\'s last attempt by how its run ended, skipped included, and takes it as last seen when no contact is kept', async () => {
     const sqlite = seededSqlite();
     try {
-      runner(sqlite, 'rn_attempt');
+      runner(sqlite, 'rn_1');
       sqlite.query(`INSERT INTO agents(id,name,created_at) VALUES ('myco-agent','Myco agent',?)`).run(NOW - 300);
-      sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-        VALUES ('mt_run_attempt','mem_machine_1','hash_run_attempt',?,?, 'mt_run_attempt',?)`).run(NOW - 300, NOW + 1000, NOW - 300);
-      sqlite.query(`INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
-        VALUES ('run_attempt','proj_1','myco-agent','title-summary','completed',?,?,?,?,?,?)`)
-        .run(NOW - 300, NOW - 200, NOW - 100, 'rn_attempt', 'rc_rn_attempt', 'mt_run_attempt');
-      sqlite.query(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
-        VALUES ('proj_1','run_attempt','mt_run_attempt','rc_rn_attempt',?,'runner','rn_attempt')`).run(NOW - 200);
-      expect((await readWorkerFleet(sqliteD1(sqlite), { kind: 'unrestricted' }, NOW))[0]?.runnerDetails).toMatchObject({ display: 'Offline', lastSeenAt: NOW - 200,
-        lastAttempted: { runId: 'run_attempt' } });
-    } finally { sqlite.close(); }
-  });
-
-  it('tells a run the runner started by how it ended, skipped included', async () => {
-    const sqlite = seededSqlite();
-    try {
-      runner(sqlite, 'rn_skip');
-      sqlite.query(`INSERT INTO agents(id,name,created_at) VALUES ('myco-agent','Myco agent',?)`).run(NOW - 300);
-      sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-        VALUES ('at_skip','mem_machine_1','hash_skip',?,?,'at_skip',?)`).run(NOW - 300, NOW + 1000, NOW - 300);
-      sqlite.query(`INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
-        VALUES ('run_skip','proj_1','myco-agent','canopy-map','skipped',?,?,?,'rn_skip','rc_rn_skip','at_skip')`).run(NOW - 300, NOW - 200, NOW - 188);
-      sqlite.query(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
-        VALUES ('proj_1','run_skip','at_skip','rc_rn_skip',?,'runner','rn_skip')`).run(NOW - 200);
-      expect((await readWorkerFleet(sqliteD1(sqlite), { kind: 'unrestricted' }, NOW))[0]?.runnerDetails).toMatchObject({
-        lastAttempted: { runId: 'run_skip', status: 'skipped', at: NOW - 200, endedAt: NOW - 188 }, lastCompleted: null, lastFailed: null });
+      const attempted = async (run: string, status: string, claimed: number) => {
+        sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+          VALUES ('at_'||?1,'mem_machine_1','hash_'||?1,?2,?3,'at_'||?1,?2)`).run(run, NOW - 300, NOW + 1000);
+        sqlite.query(`INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
+          VALUES (?1,'proj_1','myco-agent','canopy-map',?2,?3,?4,?4+12,'rn_1','rc_rn_1','at_'||?1)`).run(run, status, NOW - 300, claimed);
+        sqlite.query(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
+          VALUES ('proj_1',?1,'at_'||?1,'rc_rn_1',?2,'runner','rn_1')`).run(run, claimed);
+        return (await readWorkerFleet(sqliteD1(sqlite), { kind: 'unrestricted' }, NOW))[0]?.runnerDetails;
+      };
+      expect(await attempted('run_done', 'completed', NOW - 200)).toMatchObject({ display: 'Offline', lastSeenAt: NOW - 200, lastAttempted: { runId: 'run_done' } });
+      expect(await attempted('run_skip', 'skipped', NOW - 150)).toMatchObject({
+        lastAttempted: { runId: 'run_skip', status: 'skipped', at: NOW - 150, endedAt: NOW - 138 }, lastCompleted: null, lastFailed: null });
     } finally { sqlite.close(); }
   });
 

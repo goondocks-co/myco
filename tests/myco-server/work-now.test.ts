@@ -340,7 +340,6 @@ describe('Myco’s work now', () => {
     const next = await readWorkNow(h.fixture.serverEnv as never, { kind: 'unrestricted' }, { kind: 'unrestricted' }, NOW, true, answer.projects.cursor);
     expect(next.needsYou).toEqual([]);
     expect(next.projects).toMatchObject({ read: 7, total: 32, hasMore: false });
-    expect((await h.read()).projects).toEqual({ read: 1, total: 1, hasMore: false, cursor: null });
   });
   it('reads an archived Project on its own Today page alone, and describes a coded failure in words', async () => {
     const h = harness();

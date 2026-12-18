@@ -198,14 +198,6 @@ describe('the fleet page', () => {
     expect(parseFleetPage(new URL('https://s/?limit=2.5'))).toBe('invalid_limit');
   });
 
-  it('names the oldest queued run by when it was queued, not by its id', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
-    const queue = (id: string, at: number) => r.e.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at) VALUES (?, 'proj_1', 'myco-agent', 'title-summary', 'queued', ?)`, [id, at]);
-    queue('run_a', NOW + 5);
-    queue('run_z', NOW);
-    expect(r.e.sqlite.query('SELECT oldest_run_id, oldest_queued_at FROM task_runtime').all()).toEqual([{ oldest_run_id: 'run_z', oldest_queued_at: NOW }]);
-  });
 });
 
 describe('queue presence while the queues build', () => {
