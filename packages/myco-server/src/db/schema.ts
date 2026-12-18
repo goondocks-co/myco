@@ -1,5 +1,6 @@
 import { DELEGATION_LABEL_STEP } from './schema-steps-delegation-label.js';
 import { PROJECT_CHANGE_MARKS_STEP } from './schema-steps-project-change-marks.js';
+import { ADMITTED_RETIREMENT_STEPS } from './schema-steps-admitted-retirements.js';
 import { OWNERSHIP_READS_STEPS } from './schema-steps-ownership-reads.js';
 import { ADMITTED_AGGREGATES_STEPS } from './schema-steps-admitted-aggregates.js';
 import { ADMITTED_PAGES_STEPS } from './schema-steps-admitted-pages.js';
@@ -2509,6 +2510,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   ...ADMITTED_AGGREGATES_STEPS.map(step => stamp(step)),
   ...OWNERSHIP_READS_STEPS.map(step => stamp(step)),
   stamp(PROJECT_CHANGE_MARKS_STEP),
+  ...ADMITTED_RETIREMENT_STEPS.map(step => stamp(step)),
 ];
 
 /** Every statement of every step, in application order. */
