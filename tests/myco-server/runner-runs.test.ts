@@ -66,12 +66,14 @@ describe('a runner’s recent runs', () => {
     } finally { f.sqlite.close(); }
   });
 
-  it('pages by cursor with no run listed twice or left out, claims at one instant by one credential included, and refuses what it cannot answer', async () => {
+  it('pages by cursor with no run listed twice or left out, claims at one instant by one credential in two Projects, one archived, included, and refuses what it cannot answer', async () => {
     const f = await fixture();
     try {
       for (let i = 0; i < 3; i++) f.run('proj_1', `run-${i}`, 'completed', ['rn_mini'], NOW - i * MINUTE);
       // Two runs one credential claimed at the same instant: the page boundary falls between them.
       for (const id of ['same-a', 'same-b']) f.run('proj_1', id, 'completed', ['rn_mini'], NOW - 10 * MINUTE, () => 'credential-attempt');
+      f.run('proj_2', 'same-c', 'completed', ['rn_mini'], NOW - 10 * MINUTE, () => 'credential-attempt');
+      f.sqlite.run(`UPDATE projects SET archived_at = ? WHERE project_id = 'proj_2'`, [NOW]);
       const pages: Answer[] = [];
       let cursor: string | null = null;
       do {
@@ -79,7 +81,7 @@ describe('a runner’s recent runs', () => {
         pages.push(page);
         cursor = page.cursor;
       } while (cursor !== null);
-      expect(pages.flatMap((page) => page.rows.map((row: Answer) => row.runId))).toEqual(['run-0', 'run-1', 'run-2', 'same-b', 'same-a']);
+      expect(pages.flatMap((page) => page.rows.map((row: Answer) => row.runId))).toEqual(['run-0', 'run-1', 'run-2', 'same-c', 'same-b', 'same-a']);
       expect((await f.get('/api/runners/rn_unknown/runs')).status).toBe(404);
       const tooMany = await f.get(`/api/runners/rn_mini/runs?limit=${RUNNER_RUNS_PAGE + 1}`);
       expect({ status: tooMany.status, says: tooMany.body.reason.includes(`1 to ${RUNNER_RUNS_PAGE}`) }).toEqual({ status: 400, says: true });

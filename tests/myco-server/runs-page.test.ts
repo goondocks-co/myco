@@ -56,8 +56,11 @@ describe('the Runs page', () => {
     expect(day.failures.agent.map((g: Answer) => [g.key, g.runs])).toEqual([['claude-code', 2], ['opencode', 1]]);
     expect(day.failures.cause[0].slices.reduce((a: number, b: number) => a + b, 0)).toBe(2);
 
+    // Runs that worked between the failures: the page lists a match and continues after the run it lists.
+    for (let i = 0; i < 9; i++) f.run(`ok_${i + 2}`, NOW - HOUR - (i + 1) * 60_000, 'completed', 'rn_mini');
     const failed = await f.get('/api/runs/finished?outcome=failed&runner=rn_mini&limit=1');
     expect(failed.rows.map((row: Answer) => [row.runId, row.runner?.name, row.errorCode])).toEqual([['stale_2', 'homelab-mini', 'machine_unresponsive']]);
+    expect(JSON.parse(failed.cursor)[2]).toBe('stale_2');
     const next = await f.get(`/api/runs/finished?outcome=failed&runner=rn_mini&limit=1&cursor=${encodeURIComponent(failed.cursor)}`);
     expect(next.rows.map((row: Answer) => row.runId)).toEqual(['stale_1']);
     expect(next.cursor).toBeNull();
