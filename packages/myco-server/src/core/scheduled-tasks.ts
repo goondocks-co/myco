@@ -131,7 +131,7 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
   if (!leaves.enabled) return report;
   const tasks = scheduledTasks(leaves.overrides);
   if (tasks.length === 0) return report;
-  const projects=await listProjects(env.db);
+  const projects=await listProjects(env.db, { kind: 'unrestricted' });
   const eligible=projects.filter(project=>project.lastActivityAt!==null && now-project.lastActivityAt<=leaves.activeWindowDays*DAY_MS
     && (tasks.some(({schedule})=>schedule.runWhenCold===true)||now-project.lastActivityAt<=leaves.coldThresholdDays*DAY_MS));
   const facts = await readScheduleFacts(env, tasks.map(({ task }) => task), now,eligible.map(project=>project.projectId));

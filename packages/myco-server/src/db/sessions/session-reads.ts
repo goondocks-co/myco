@@ -4,6 +4,9 @@ import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { presentedOpen } from '../session-dates.js';
 import { latestListedSessionReceipt } from './last-receipt.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import type { AdmittedProjects } from '../../read/scope.js';
 
 const NOT_TOMBSTONED = 'NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id = ?1 AND t.session_id = ?2)';
 
@@ -56,18 +59,22 @@ const counts = read<Session, SessionCountsRow>({ name: 'sessionReads.counts', sq
       AND NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id=d.project_id AND t.session_id=d.session_id)` });
 
 export interface ProjectListRow { project_id: string; name: string; created_at: number; archived_at: number | null; archived_by: string | null; session_count: number; last_activity_at: number | null }
-const PROJECT_LIST = (where: string) => `SELECT p.project_id, p.name, p.created_at, p.archived_at, p.archived_by,
+/**
+ * Each admitted Project's facts and latest listed receipt, in the order they were created where nothing else tells two
+ * apart. A named or bound Project may be archived, so archived Projects are left out here as well unless asked for.
+ */
+const projectList = (archived: boolean) => admittedStatement<ProjectListRow>(`sessionReads.projects${archived ? 'Every' : 'Accepting'}`, `SELECT p.project_id, p.name, p.created_at, p.archived_at, p.archived_by,
     COALESCE(c.session_count, 0) AS session_count,
     (${latestListedSessionReceipt('p.project_id')}) AS last_activity_at
-    FROM projects p LEFT JOIN project_session_counts c ON c.project_id = p.project_id
-    ${where}
-    ORDER BY last_activity_at DESC NULLS LAST, p.created_at DESC`;
-const projectsAccepting = read<[], ProjectListRow>({ name: 'sessionReads.projectsAccepting', sql: PROJECT_LIST('WHERE p.archived_at IS NULL') });
-const projectsEvery = read<[], ProjectListRow>({ name: 'sessionReads.projectsEvery', sql: PROJECT_LIST('') });
+    FROM v CROSS JOIN projects p ON p.project_id = v.project_id LEFT JOIN project_session_counts c ON c.project_id = p.project_id
+    ${archived ? '' : 'WHERE p.archived_at IS NULL'}
+    ORDER BY last_activity_at DESC NULLS LAST, p.created_at DESC, p.rowid`, { archived });
+const projectsAccepting = projectList(false);
+const projectsEvery = projectList(true);
 
-/** Every project with its live session count and latest live receipt, most recently active first; archived ones only when asked. */
-export async function projectListRows(db: RelationalStore, includeArchived: boolean): Promise<ProjectListRow[]> {
-  const [rows] = await readSet(db, (includeArchived ? projectsEvery : projectsAccepting).bind());
+/** The admitted Projects with their live session count and latest live receipt, most recently active first; archived ones only when asked. */
+export async function projectListRows(db: RelationalStore, admitted: AdmittedProjects, includeArchived: boolean): Promise<ProjectListRow[]> {
+  const [rows] = await readSet(db, bindNamed(includeArchived ? projectsEvery : projectsAccepting, admittedProjectsBinds(admitted)));
   return rows;
 }
 

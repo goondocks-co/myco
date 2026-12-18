@@ -3,8 +3,8 @@ import { callWords } from '@goondocks/myco-shared/call-words';
 import { isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { POWER_STATE_DEPTH, type PowerState } from '../core/power.js';
-import { sessions_listProjects as listProjects } from './catalog/sessions.js';
-import type { ProjectFilter } from './scope.js';
+import { capabilityCoverage } from '../db/settings/capability-coverage.js';
+import type { AdmittedProjects } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from '../core/execution-profile.js';
@@ -20,7 +20,6 @@ import { jobDispatchesAt, SERVER_JOBS, TASK_SCHEDULE, TITLING_BACKFILL_SCHEDULE,
 import { readWindowFor, type ReadWindow } from '../core/read-window.js';
 import { RUN_CLOSE_RULES } from '../core/run-postconditions.js';
 import { ACCELERATORS, effectiveIntervalSeconds, PRE_CONDITIONS, scheduleFor, scheduleLeaves } from '../core/schedule-rules.js';
-import { enabledCapabilities } from '../core/settings.js';
 import {
   CURATION_TASK,
   TASK_EXECUTION_PROFILES,
@@ -121,11 +120,9 @@ export function descriptionProfile(task: string, settings: ReadonlyMap<string, s
 }
 
 /** Capability and admission gates for the Projects covered by this read. */
-async function availabilityNotes(env: ServerEnv, set: ProjectFilter): Promise<Map<string, string | null>> {
-  const ids = set.all ? (await listProjects(env.db)).map((project) => project.projectId) : set.projectIds;
+async function availabilityNotes(env: ServerEnv, admitted: AdmittedProjects): Promise<Map<string, string | null>> {
   const required = [...new Set(RETAINED_TASKS.map(capabilityOf).filter((capability) => capability !== null))];
-  const enabled = await enabledCapabilities(env.db, required);
-  const projectsByCapability = new Map(required.map((capability) => [capability, new Set(enabled.filter((row) => row.capability === capability).map((row) => row.projectId))]));
+  const coverage = await capabilityCoverage(env.db, admitted, required);
   const embeddingAvailable = env.vectors !== undefined && await env.embeddingProvider?.() != null;
   const notes = await Promise.all(RETAINED_TASKS.map(async (task) => {
     const capability = capabilityOf(task);
@@ -133,9 +130,9 @@ async function availabilityNotes(env: ServerEnv, set: ProjectFilter): Promise<Ma
       if (task === 'embedding-reconcile') return [task, embeddingAvailable ? null : 'Search for similar knowledge is unavailable on this server.'] as const;
       return [task, null] as const;
     }
-    const off = ids.filter((projectId) => !projectsByCapability.get(capability)?.has(projectId)).length;
-    const note = off === 0 ? null : ids.length === 1 ? 'Switched off for this project'
-      : off === ids.length ? 'Switched off for every project' : `Switched off for ${off} of ${ids.length} selected projects`;
+    const { projects, off } = coverage.get(capability) ?? { projects: 0, off: 0 };
+    const note = off === 0 ? null : projects === 1 ? 'Switched off for this project'
+      : off === projects ? 'Switched off for every project' : `Switched off for ${off} of ${projects} selected projects`;
     return [task, note] as const;
   }));
   return new Map(notes);
@@ -145,10 +142,10 @@ async function availabilityNotes(env: ServerEnv, set: ProjectFilter): Promise<Ma
 export const readTaskNames = () => RETAINED_TASKS.map((task) => ({ task, name: TASK_WORDS[task].name }));
 
 /** Every task the Deployment can run, under its effective settings. */
-export async function readTaskDescriptions(env: ServerEnv, set: ProjectFilter): Promise<TaskDescription[]> {
+export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedProjects): Promise<TaskDescription[]> {
   const [settings, leaves, mapSettings, availability] = await Promise.all([
     claimSettings(env),
-    scheduleLeaves(env), readMapSettings(env.db), availabilityNotes(env, set),
+    scheduleLeaves(env), readMapSettings(env.db), availabilityNotes(env, admitted),
   ]);
   return RETAINED_TASKS.map((task) => {
     const words = TASK_WORDS[task];

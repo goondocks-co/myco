@@ -14,7 +14,7 @@ import {
   WORKING_CAP_MS as sessions_import_WORKING_CAP_MS,
 } from "../../db/sessions/browse.js";
 import type { Page as sessions_import_Page } from "../scope.js";
-import type { AdmittedProjects, ProjectFilter as sessions_import_ProjectSet } from "../scope.js";
+import type { AdmittedProjects } from "../scope.js";
 import type { ProjectKey as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
@@ -220,10 +220,9 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
   };
 }
 
-/** Every project with its live session count and most recent live receipt, most recently active first; a project with no live session still lists with a count of zero. Unscoped: the caller decides which projects its credential may see, and passes them as `within`. */
-async function sessions_listProjects(db: sessions_import_RelationalStore, { includeArchived = false, within = { all: true } }: { includeArchived?: boolean; within?: sessions_import_ProjectSet } = {}): Promise<sessions_ProjectRow[]> {
-  const rows = await projectListRows(db, includeArchived);
-  return rows.filter((row) => within.all || within.projectIds.includes(row.project_id)).map((row) => ({
+/** The admitted Projects, each with its live session count and most recent live receipt, most recently active first; a project with no live session still lists with a count of zero. */
+async function sessions_listProjects(db: sessions_import_RelationalStore, admitted: AdmittedProjects, { includeArchived = false }: { includeArchived?: boolean } = {}): Promise<sessions_ProjectRow[]> {
+  return (await projectListRows(db, admitted, includeArchived)).map((row) => ({
     projectId: row.project_id,
     name: row.name,
     createdAt: row.created_at,

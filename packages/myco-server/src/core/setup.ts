@@ -1,5 +1,5 @@
 import type { ServerEnv } from './adapters.js';
-import type { MachineScope } from '../read/scope.js';
+import type { AdmittedProjects, MachineScope } from '../read/scope.js';
 import { readOwnerLinked, readSetupCompletion, readSetupProgress, recordSetupCompletion, type SetupObservations } from '../db/identity/setup.js';
 
 export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'storage-plan' | 'project-capture';
@@ -34,17 +34,17 @@ export function setupSteps(observed: SetupObservations & { ownerLinked: boolean 
 }
 
 /** The member whose Get started is read, as the decision admitted them. */
-interface SetupViewer { memberId: string; owner: boolean; machines: MachineScope; now: number }
+interface SetupViewer { memberId: string; owner: boolean; machines: MachineScope; admitted: AdmittedProjects; now: number }
 
 /**
  * Observations expose no account or credential material, and none is read once completion is stored. Null when the
  * viewer's role changed while the steps were read: they were another scope's, so ask again.
  */
-export async function readSetup(env: ServerEnv, { memberId, owner: viewerIsOwner, machines, now }: SetupViewer): Promise<SetupAnswer | null> {
+export async function readSetup(env: ServerEnv, { memberId, owner: viewerIsOwner, machines, admitted, now }: SetupViewer): Promise<SetupAnswer | null> {
   const scope: SetupScope = machines.all ? 'deployment' : 'member';
   const completedAt = await readSetupCompletion(env.db, machines);
   if (completedAt !== null) return { scope, complete: true, completedAt };
-  const [observations, ownerLinked] = await Promise.all([readSetupProgress(env, machines, now), readOwnerLinked(env.db)]);
+  const [observations, ownerLinked] = await Promise.all([readSetupProgress(env, machines, admitted, now), readOwnerLinked(env.db)]);
   const steps = setupSteps({ ...observations, ownerLinked }, machines.all);
   if (steps.every(step => step.done)) {
     const recorded = await recordSetupCompletion(env.db, memberId, machines, now);

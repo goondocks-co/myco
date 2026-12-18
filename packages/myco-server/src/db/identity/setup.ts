@@ -1,5 +1,5 @@
 import { MemberWriteRefused } from '../../auth/member-write-refusal.js';
-import { FINISHED_SQL } from '../run-statuses.js';
+import { FINISHED_SQL, IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { RUN_ID_PREFIX } from '../../constants.js';
 import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v712.js';
@@ -14,7 +14,9 @@ import { applyFleetSignInAvailability } from '../runs/fleet.js';
 import { readWorkerFleet } from '../../core/worker-contacts.js';
 import { statedStoragePlan } from '../../core/storage-report.js';
 import { harnessKeyState } from '../../core/secrets.js';
-import type { MachineScope } from '../../read/scope.js';
+import type { AdmittedProjects, MachineScope } from '../../read/scope.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
 import { visibleProjectSql } from '../storage/visible-projects.js';
 
 const SETUP_CAPTURE_CANDIDATES_PER_HARNESS = 8;
@@ -38,10 +40,10 @@ export interface SetupObservations {
 }
 
 /** Current claims and authority gate capture; retained history alone establishes no machine's progress. */
-export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now: number): Promise<SetupObservations> {
+export async function readSetupProgress(env: ServerEnv, scope: MachineScope, admitted: AdmittedProjects, now: number): Promise<SetupObservations> {
   const statements = scope.all ? adminSetup.bind(now, now, SETUP_CAPTURE_HARNESS_IDS)
     : memberSetup.bind(scope.memberId, now, scope.memberId, now, SETUP_CAPTURE_HARNESS_IDS);
-  const [observations, outputs] = await readSet(env.db, statements, ...(scope.all ? [producedRead.bind(now, RUN_ID_PREFIX, RUN_ID_PREFIX_END)] : []));
+  const [observations, [held], outputs] = await readSet(env.db, statements, bindNamed(queuedWork, admittedProjectsBinds(admitted)), ...(scope.all ? [producedRead.bind(now, RUN_ID_PREFIX, RUN_ID_PREFIX_END)] : []));
   const row = observations[0];
   if (row === undefined) throw new Error('Setup observations unavailable');
   // Members receive only the queue boolean, with no runner inventory or outcome history.
@@ -57,7 +59,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
     runnersReady, workProduced: produced?.produced === 1,
     storagePlanStated: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? await statedStoragePlan(env) !== null : null,
 
-    queuedWithoutRunner: row.queued === 1 && row.enabled_runner === 0,
+    queuedWithoutRunner: held?.queued === 1 && row.enabled_runner === 0,
   };
 }
 
@@ -68,7 +70,9 @@ export async function readOwnerLinked(db: RelationalStore): Promise<boolean> {
   return row.owner_linked === 1;
 }
 
-type SetupRow = { signed_in: number; projects: number; live_capture: number; queued: number; enabled_runner: number };
+type SetupRow = { signed_in: number; projects: number; live_capture: number; enabled_runner: number };
+const queuedWork = admittedStatement<{ queued: number }>('identity.setupQueued', `SELECT EXISTS (SELECT 1 FROM v CROSS JOIN agent_runs a INDEXED BY idx_agent_runs_project_live
+    ON a.project_id = v.project_id AND a.status = '${runStatus.key.queued}' AND a.${IN_FLIGHT_RUN_STATUSES}) AS queued`);
 function setupStatement(all: boolean) {
   const liveClaim = `EXISTS (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_machine
     WHERE c.machine_id = mc.machine_id AND c.member_id = mc.member_id AND ${credentialLive('c')})`;
@@ -90,8 +94,6 @@ function setupStatement(all: boolean) {
     (SELECT COUNT(*) FROM ${claims} WHERE ${claimScope} AND ${liveClaim}) AS signed_in,
     ${all ? `(SELECT COUNT(*) FROM projects p INDEXED BY sqlite_autoindex_projects_1 WHERE p.project_id > '' AND p.archived_at IS NULL)` : '0'} AS projects,
     ${capture} AS live_capture,
-    EXISTS (SELECT 1 FROM agent_runs a INDEXED BY idx_fleet_queue WHERE a.status = '${runStatus.key.queued}'
-      AND ${visibleProjectSql('a')}) AS queued,
     EXISTS (SELECT 1 FROM runners WHERE id > '' AND state = 'enabled') AS enabled_runner` });
 }
 const adminSetup = setupStatement(true);

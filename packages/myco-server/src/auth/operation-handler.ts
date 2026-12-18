@@ -320,7 +320,7 @@ export function projectsTool(declaration: ToolRead & { source: { kind: 'set'; se
   return new AdmittedOperation(issuer, declaration, async (decision, { now }, clock) => {
     const { scope } = decision;
     if (scope.kind !== 'set') throw new Error('Expected an admission across Projects');
-    return present(await listProjects(admittedStore(decision, clock), { within: projectFilter(scope) }), now);
+    return present(await listProjects(admittedStore(decision, clock), admittedProjects(scope)), now);
   }, present.name);
 }
 
@@ -476,14 +476,14 @@ export type NamedProjects = 'all' | readonly string[];
 /** Only the factory sees storage. Every bound read covers exactly the admitted Projects. */
 function setBindings(db: RelationalStore, decision: Authorized, { env, now }: SessionInput) {
   const { scope, memberId } = dashboardProjects(decision);
-  const projects = projectFilter(scope);
   const admitted = admittedProjects(scope);
   const readable = callerProjects(scope);
   const admin = dashboardAdmin(decision);
+  const named: NamedProjects = admitted.kind === 'named' ? admitted.projectIds : 'all';
   return {
-    db, projects, admitted, readable, memberId, now, admin,
-    search: (request: SearchRequest) => searchAcross({ ...env, db }, projects, request, `member:${memberId}`, now),
-    taskDescriptions: () => readTaskDescriptions({ ...env, db }, projects),
+    db, named, admitted, readable, memberId, now, admin,
+    search: (request: SearchRequest) => searchAcross({ ...env, db }, projectFilter(scope), request, `member:${memberId}`, now),
+    taskDescriptions: () => readTaskDescriptions({ ...env, db }, admitted),
     workNow: (cursor: ProjectCursor | null) => readWorkNow({ ...env, db }, admitted, now, admin, cursor),
   };
 }
@@ -500,8 +500,7 @@ export function projectSetRead<const D extends SetDeclaration, Input, Result>(
 ) {
   return memberOperation<D>(declaration, async (db, decision, _memberId, transport) => {
     const bindings = setBindings(db, decision, transport);
-    const { projects, now } = bindings;
-    const input = decode(unselected(transport.searchParams), { named: projects.all ? 'all' : projects.projectIds, now });
+    const input = decode(unselected(transport.searchParams), bindings);
     if (input instanceof Response) return input;
     const result = await bind(bindings)(input);
     return result instanceof Response ? result : present(result);
@@ -729,7 +728,7 @@ export function deploymentSummary<const N extends SummaryName>(
     const input = decode({ runnerId: params.runnerId ?? '', searchParams: unselected(searchParams) });
     if (input instanceof Response) return input;
     const admin = dashboardAdmin(decision);
-    return present(await read({ env: { ...env, db }, memberId, owner: decision.subject.role === 'owner', admin, projects: projectFilter(projects), admitted: admittedProjects(projects), now }, input), { admin, input });
+    return present(await read({ env: { ...env, db }, memberId, owner: decision.subject.role === 'owner', admin, admitted: admittedProjects(projects), now }, input), { admin, input });
   });
 }
 
@@ -747,7 +746,7 @@ export function credentialSummary<const N extends keyof CredentialSummaries>(
     if (!tokenId) throw new Error('Expected a credential admission');
     const refusal = refuse(form === 'object' ? { form, fields: body } : { form });
     if (refusal) return refusal;
-    return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, projects: projectFilter(projects) }));
+    return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, admitted: admittedProjects(projects) }));
   });
 }
 

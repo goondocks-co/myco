@@ -14,7 +14,7 @@ import { statusMetadata } from '../db/documents/failure-head.js';
 import { emit, readFailureTelemetry } from '../telemetry.js';
 import { documentPublicationStoppedFinding, documentPublishFailureFinding } from './attention-state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
-import type { ProjectFilter } from '../read/scope.js';
+import type { AdmittedProjects } from '../read/scope.js';
 import { readFleetProjection, fleetTaskReason, fleetSelectionContext } from '../db/runs/fleet.js';
 import { claimSettings } from './worker-selection.js';
 import { readDispatchLimits } from './limits.js';
@@ -45,7 +45,7 @@ const deploymentTarget = (env: ServerEnv): string | null => env.platform?.name ?
 const schemaCheck = (found: number | null) => ({ expected: SERVER_SCHEMA_VERSION, found, matches: found === SERVER_SCHEMA_VERSION });
 
 /** The member a status read answers, and the Projects it may name to them. */
-interface StatusViewer { memberId: string; admin: boolean; projects: ProjectFilter; now: number }
+interface StatusViewer { memberId: string; admin: boolean; admitted: AdmittedProjects; now: number }
 
 /**
  * Binding and schema sanity for the owner.
@@ -55,7 +55,7 @@ interface StatusViewer { memberId: string; admin: boolean; projects: ProjectFilt
  * reads its own routes looks perfectly healthy. This is the one surface where that
  * divergence is visible, which is why the parent spec assigns it to this plan.
  */
-export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, projects: admitted, now }: StatusViewer) {
+export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, admitted, now }: StatusViewer) {
   const capabilities = deploymentCapabilities(env);
   const target = deploymentTarget(env);
   const unavailable: string[] = [];
@@ -78,7 +78,7 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, pr
   const [metadata, transcriptBacklog, projects, workerFacts, capture, harnesses] = await Promise.all([
     readFact('schema', () => statusMetadata(env.db)),
     readFact('transcriptBacklog', () => pendingTranscripts(env.db)),
-    readFact('projects', () => listProjects(env.db, { includeArchived: true, within: admitted })),
+    readFact('projects', () => listProjects(env.db, admitted, { includeArchived: true })),
     readFact('workers', async () => {
       const projection = await readFleetProjection(env, now, admin);
       return { available: true, workersBusy: projection.fleet.filter(row => row.busy !== null).length, runsQueued: projection.queue.count, recentWithinMs: CONTACT_RECENT_MS, ...projection };

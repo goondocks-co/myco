@@ -250,7 +250,7 @@ export async function deploymentDiagnostics(env: ServerEnv, now: number): Promis
     const counts = await workerLiveness(env.db, now);
     const fleet = await readWorkerFleet(env.db, now);
     const queued = await listQueuedAcrossProjects(env.db, MAX_QUEUED_REPORTED);
-    const projects = await listProjects(env.db, { includeArchived: true });
+    const projects = await listProjects(env.db, { kind: 'unrestricted' }, { includeArchived: true });
     return {
       ...base,
       store: 'readable',
