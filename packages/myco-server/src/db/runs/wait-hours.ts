@@ -18,8 +18,10 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
  */
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { trigger, type Trigger } from '../ddl.js';
-import { read, write, type Bound } from '../index.js';
-import type { ProjectFilter } from '../../read/scope.js';
+import { write, type Bound } from '../index.js';
+import { admittedStatement, bindNamed } from '../auth/admitted-page.js';
+import { admittedProjectsBinds } from '../auth/visibility.js';
+import type { AdmittedProjects } from '../../read/scope.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { HOUR_MS } from './run-hours.js';
 import { queueEnteredSql } from './queue-stay.js';
@@ -53,48 +55,41 @@ export function waitHourSchemaStatements(): string[] {
   ];
 }
 
-/** How many stays in the queue of the visible Projects began in one hour and ended in another, taken by a machine or not. */
+/** How many stays in the queue of the admitted Projects began in one hour and ended in another, taken by a machine or not. */
 export interface WaitHourRow { left_hour: number; entered_hour: number; taken: number; waits: number }
 /** Queued work still waiting under one Project: since the earliest current stay began, and how many wait. */
 export interface StillWaitingRow { since: number; runs: number }
 
-const visible = (all: boolean, column: string) => all
-  ? `?1 IS NOT NULL AND EXISTS(SELECT 1 FROM projects vp WHERE vp.project_id=${column} AND vp.archived_at IS NULL)`
-  : `${column} IN (SELECT value FROM json_each(?1))`;
-const ended = [true, false].map((all) => read<[projects: string, since: number, until: number], WaitHourRow>({ name: `waitHours.window${all ? 'All' : 'Named'}`,
-  sql: `SELECT left_hour,entered_hour,taken,SUM(waits) AS waits FROM run_wait_hour w WHERE left_hour>=?2 AND left_hour<?3 AND ${visible(all, 'w.project_id')}
-    GROUP BY left_hour,entered_hour,taken` }));
+const STAY = 'w.left_hour,w.entered_hour,w.taken';
+const ended = admittedStatement<WaitHourRow>('waitHours.window', `SELECT ${STAY},SUM(w.waits) AS waits
+  FROM v CROSS JOIN run_wait_hour w INDEXED BY idx_run_wait_hour_project ON w.project_id=v.project_id AND w.left_hour>={since} AND w.left_hour<{until}
+  GROUP BY ${STAY} ORDER BY ${STAY}`);
 /**
- * The queued work of each visible Project now: how many runs wait, from the queue's own counters, and when the earliest
+ * The queued work of each admitted Project now: how many runs wait, from the queue's own counters, and when the earliest
  * current stay began. That is the earlier of two bounded seeks: the oldest first stay (a run never put back, whose stay
  * began at `queued_at`), read in queue order and stopping at the first such run, and the oldest stay of a run put back
- * in the queue, read from the index of requeued runs. A named set seeks only its own Projects.
+ * in the queue, read from the index of requeued runs.
  */
-const stillWaiting = (projects: string) => `WITH q AS (${projects})
-  SELECT CASE WHEN f IS NULL THEN r WHEN r IS NULL THEN f ELSE MIN(f,r) END AS since,runs FROM (SELECT q.runs,
+const stillWaiting = admittedStatement<StillWaitingRow>('waitHours.stillWaiting', `SELECT CASE WHEN f IS NULL THEN r WHEN r IS NULL THEN f ELSE MIN(f,r) END AS since,runs
+  FROM (SELECT q.project_id,q.runs,
     (SELECT a.queued_at FROM agent_runs a INDEXED BY idx_agent_runs_project_live WHERE a.project_id=q.project_id AND a.${IN_FLIGHT_RUN_STATUSES}
       AND a.status='${runStatus.key.queued}' AND a.queue_entered_at IS NULL ORDER BY a.queued_at LIMIT 1) AS f,
     (SELECT MIN(a.queue_entered_at) FROM agent_runs a INDEXED BY idx_agent_runs_requeued WHERE a.project_id=q.project_id
-      AND a.status='${runStatus.key.queued}' AND a.queue_entered_at IS NOT NULL) AS r FROM q) WHERE f IS NOT NULL OR r IS NOT NULL`;
-const waiting = [
-  read<[projects: string], StillWaitingRow>({ name: 'waitHours.stillWaitingAll', sql: stillWaiting(`SELECT t.project_id,SUM(t.queued_count) AS runs
-    FROM task_runtime t INDEXED BY idx_task_runtime_task WHERE t.queued_count>0 AND ${visible(true, 't.project_id')} GROUP BY t.project_id`) }),
-  read<[projects: string], StillWaitingRow>({ name: 'waitHours.stillWaitingNamed', sql: stillWaiting(`SELECT t.project_id,SUM(t.queued_count) AS runs
-    FROM json_each(?1) p CROSS JOIN task_runtime t ON t.project_id=p.value WHERE t.queued_count>0 GROUP BY t.project_id`) }),
-];
+      AND a.status='${runStatus.key.queued}' AND a.queue_entered_at IS NOT NULL) AS r
+    FROM (SELECT t.project_id,SUM(t.queued_count) AS runs FROM v CROSS JOIN task_runtime t ON t.project_id=v.project_id WHERE t.queued_count>0 GROUP BY t.project_id) q)
+  WHERE f IS NOT NULL OR r IS NOT NULL ORDER BY project_id`);
 
 /** Runs put back in the queue, by Project and when their current stay began: the few the still-waiting read seeks. */
 export const REQUEUED_INDEX = `CREATE INDEX IF NOT EXISTS idx_agent_runs_requeued ON agent_runs(project_id,queue_entered_at)
   WHERE status='${runStatus.key.queued}' AND queue_entered_at IS NOT NULL`;
 
 /**
- * The stays in the queue of the visible Projects that ended in [since, until), by the hours they began and ended and
- * whether a machine took them, and the queued work still waiting now, one row per Project, task and origin, from the
- * queue's own counters.
+ * The stays in the queue of the admitted Projects that ended in [since, until), by the hours they began and ended and
+ * whether a machine took them, and the queued work still waiting now, one row per Project, from the queue's own counters.
  */
-export function waitHourReads(set: ProjectFilter, projects: string, since: number, until: number): [Bound<WaitHourRow, 'read'>, Bound<StillWaitingRow, 'read'>] {
-  const index = set.all ? 0 : 1;
-  return [ended[index]!.bind(projects, since, until), waiting[index]!.bind(projects)];
+export function waitHourReads(admitted: AdmittedProjects, since: number, until: number): [Bound<WaitHourRow, 'read'>, Bound<StillWaitingRow, 'read'>] {
+  const within = admittedProjectsBinds(admitted);
+  return [bindNamed(ended, { ...within, since, until }), bindNamed(stillWaiting, within)];
 }
 
 const expired = write<[before: number, limit: number], { gone: number }>({ name: 'waitHours.prune', sql: `DELETE FROM run_wait_hour WHERE (${KEY}) IN

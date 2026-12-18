@@ -26,7 +26,7 @@ function windowParam(searchParams: URLSearchParams): RunWindow | Response {
 }
 
 export const handleRunHours = projectSetRead(dashboardPolicies.processedAcross, windowParam,
-  ({ db, projects, now }) => window => readRunHours(db, projects, window, now));
+  ({ db, admitted, now }) => window => readRunHours(db, admitted, window, now));
 
 /** The run a cursor names, or null for text this route never answered. */
 function cursorKey(raw: string): EndedRunCursor | null {

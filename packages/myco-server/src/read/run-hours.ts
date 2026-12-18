@@ -8,7 +8,7 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
  * nothing here reads a run.
  */
 import type { RelationalStore } from '../core/adapters.js';
-import type { AdmittedProjects, ProjectFilter } from './scope.js';
+import type { AdmittedProjects } from './scope.js';
 import { endedRuns, runHourWindow, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
 
@@ -47,7 +47,7 @@ export interface RunHoursAnswer {
    * ended, and whether a machine took the run (else it expired, was cancelled, skipped or deleted while waiting).
    */
   waits: { enteredHour: number; leftHour: number; taken: boolean; waits: number }[];
-  /** Queued work still waiting now: per Project, task and origin, since its oldest was queued and how many wait. */
+  /** Queued work still waiting now: per Project, since its earliest current wait began and how many wait. */
   stillWaiting: { since: number; runs: number }[];
   /** Per dimension, the groups that failed in this window or the one before it, most failures first. */
   failures: Record<FailureDimension, { key: string | null; name: string | null; runs: number; prior: number; slices: number[]; latestHour: number | null }[]>;
@@ -59,11 +59,11 @@ export function runWindow(name: RunWindow, now: number): { since: number; until:
   return { since: until - RUN_WINDOWS[name].hours * HOUR_MS, until };
 }
 
-export async function readRunHours(db: RelationalStore, set: ProjectFilter, name: RunWindow, now: number): Promise<RunHoursAnswer> {
+export async function readRunHours(db: RelationalStore, admitted: AdmittedProjects, name: RunWindow, now: number): Promise<RunHoursAnswer> {
   const { since, until } = runWindow(name, now);
   const span = until - since;
   const sliceMs = RUN_WINDOWS[name].sliceHours * HOUR_MS;
-  const { rows, counted, runners, checkins, recordedSince, waits, waiting } = await runHourWindow(db, set, { since: since - span, until, checkinsSince: since });
+  const { rows, counted, runners, checkins, recordedSince, waits, waiting } = await runHourWindow(db, admitted, { since: since - span, until, checkinsSince: since });
   const totals = { ...empty(), waitedMs: 0 };
   const lanes = new Map<string, Map<number, Counts>>();
   const groups = Object.fromEntries(FAILURE_DIMENSIONS.map((d) => [d, new Map<string, { runs: number; prior: number; slices: number[]; latestHour: number | null }>()])) as Record<FailureDimension, Map<string, { runs: number; prior: number; slices: number[]; latestHour: number | null }>>;
