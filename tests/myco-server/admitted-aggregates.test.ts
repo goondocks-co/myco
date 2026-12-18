@@ -122,6 +122,7 @@ it('answers every aggregate the same beside one more Project outside the reader\
     // The extra Project does reach a read that covers it, so leaving it out is what kept the answer.
     if (!['setup\'s queue', 'spore total of a session'].includes(name)) expect(await whole[name]!(), `${name}, every Project`).not.toEqual(answer);
   }
+  expect((await machineActivity(beside.db, 'm', { all: false, memberId: 'another' }, SEEN)).rows, 'a machine someone else holds').toEqual([]);
   expect((await todayQueued(beside.db, SEEN)).map(row => row.project_id), 'the queue, by task and then Project').toEqual(['b', 'a']);
 });
 

@@ -17,7 +17,7 @@ import { tempStager } from '../member/helpers/server.js';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
 
 const NOW = 1_800_000_000_000;
-const claimed = (memberId: string, machineId: string) => ({ memberId, machineId, admitted: { kind: 'unrestricted' as const } });
+const claimed = (memberId: string, machineId: string) => ({ memberId, machineId, admitted: { kind: 'unrestricted' as const }, now: NOW });
 const blockFor = (db: ServerEnv['db'], memberId: string, machineId: string) => machineBlockFor(db, claimed(memberId, machineId));
 /** The auto-join leaves a machine holds (#1547), at their defaults. */
 const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {} };
@@ -179,7 +179,7 @@ it.each(['fails', 'follows the expiry of its credential by the store\'s clock al
   const log = spyOn(console, 'log').mockImplementation(() => {});
   try {
     const { token } = await issueMemberToken(e.db, { memberId: 'mem_a', machineId: 'm_a' }, now);
-    const failed = failingStatement(e.db, 'machineSettings.read', { times: cause === 'fails' ? 1 : 0 });
+    const failed = failingStatement(e.db, 'machineSettings.presented', { times: cause === 'fails' ? 1 : 0 });
     if (cause !== 'fails') e.sqlite.run(`CREATE TRIGGER expire AFTER INSERT ON events BEGIN UPDATE member_credentials SET expires_at=${now + 1}; END`);
     const claims = () => e.sqlite.query('SELECT * FROM machine_claims').all(), held = claims();
     const event = sessionStartEvent({ agent: 'windsurf', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: now });

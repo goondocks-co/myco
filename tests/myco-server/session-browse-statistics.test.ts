@@ -284,6 +284,9 @@ describe('the repositories machines could not capture', () => {
     expect(await reasons('held', 'told')).toEqual({ 'k-held': 'archived', 'k-told': 'archived' });
     expect(await reasons('held')).toEqual({ 'k-held': 'archived', 'k-told': 'refused' });
     expect(await reasons('told')).toEqual({ 'k-held': 'refused', 'k-told': 'archived' });
+    // With the connection cleared, nothing says which Project it was.
+    r.sqlite.run("UPDATE machine_settings SET value='{}'");
+    expect(await reasons('held', 'told')).toEqual({ 'k-held': 'archived', 'k-told': 'refused' });
   });
 
   it('refuses a cursor it did not issue', async () => {

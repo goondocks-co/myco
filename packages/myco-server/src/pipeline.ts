@@ -584,7 +584,7 @@ export function createServer(deps: ServerDeps) {
       const held = auth.machineSettings;
       if (support.machineSettingsFeature !== true || held === undefined) return response;
       const admitted = admittedProjects(exchangeAdmission(decision).projects);
-      const machine = await machineExchange(credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }), { memberId: auth.memberId, machineId: auth.machineId!, admitted }, support, deps.now).changes(held);
+      const machine = await machineExchange(credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }), { memberId: auth.memberId, machineId: auth.machineId!, tokenId: auth.tokenId, admitted }, support, deps.now).changes(held);
       const headers = new Headers(response.headers);
       if (support.machineUpdateReport !== undefined) headers.set(MACHINE_UPDATE_HEADER, String(support.machineUpdateReport.order));
       if (machine === null) return new Response(response.body, { status: response.status, headers });

@@ -831,7 +831,7 @@ export function credentialOperation<const N extends CredentialOperation>(
     const input = decode(form === 'object' ? { form, fields: body } : { form });
     if (input instanceof Response) return input;
     const { report, ...presented } = credential;
-    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId, admitted: admittedProjects(projects) }, report, clock), now }, input));
+    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId, tokenId, admitted: admittedProjects(projects) }, report, clock), now }, input));
   });
 }
 
@@ -1066,7 +1066,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     },
     settings() {
       if (!credential) throw new Error('Expected a credential admission');
-      return machineExchange(db, { memberId, machineId, admitted: admittedProjects(exchangeAdmission(decision).projects) }, credential.report, clock).settings();
+      return machineExchange(db, { ...writer, memberId, admitted: admittedProjects(exchangeAdmission(decision).projects) }, credential.report, clock).settings();
     },
   };
 }

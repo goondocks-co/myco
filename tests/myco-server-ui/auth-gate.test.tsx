@@ -116,7 +116,7 @@ describe('the auth gate', () => {
     expect(asked.filter((p) => p === '/auth/me')).toEqual(['/auth/me', '/auth/me']);
   });
 
-  it('drops what an administrator was shown once a refusal shows the viewer is one no longer', async () => {
+  it.each(['read', 'change'])('drops what an administrator was shown once a refused %s shows the viewer is one no longer', async (kind) => {
     let role: 'admin' | 'member' = 'admin';
     const client = createQueryClient({ retryDelay: 0 });
     server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: { ...ME.member, role } })), '/api/projects': () => Response.json({ projects: [] }),
@@ -127,7 +127,8 @@ describe('the auth gate', () => {
     await read('shown');
     expect(client.getQueryData(['shown'])).toEqual({ secret: 'kept' });
     role = 'member';
-    await act(async () => { await read('refused').catch(() => undefined); });
+    const change = () => client.getMutationCache().build(client, { mutationFn: () => fetchJson('/api/admin-read') }).execute(undefined);
+    await act(async () => { await (kind === 'read' ? read('refused') : change()).catch(() => undefined); });
     await waitFor(() => expect(client.getQueryData(['shown'])).toBeUndefined());
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Projects', level: 1 }) === before).toBe(false));
     client.clear();

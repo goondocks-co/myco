@@ -45,12 +45,12 @@ const toRoot = (row: UncapturedRow): UncapturedRoot => ({
   lastSeenAt: Number(row.last_seen_at),
 });
 
-/** Whether a Project the repository would join exists and the reader may not see it. */
-const unseen = (project: string) => `EXISTS (SELECT 1 FROM projects p WHERE p.project_id=${project} AND NOT EXISTS (SELECT 1 FROM v WHERE v.project_id=p.project_id))`;
-/** "Archived" tells of a Project, so where that Project is one the reader may not see, the server only refused it. */
-const REASON = `CASE WHEN u.reason='archived' AND (
-    ${unseen(`(SELECT r.project_id FROM project_remotes r WHERE r.remote=${projectRemoteNameSql('u.remote')})`)}
-    OR ${unseen(`(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
+/** Whether a Project the repository would join is archived and one the reader may see. */
+const seenArchived = (project: string) => `EXISTS (SELECT 1 FROM projects p WHERE p.project_id=${project} AND p.archived_at IS NOT NULL AND p.project_id IN (SELECT project_id FROM v))`;
+/** "Archived" tells of a Project, so it is said only where the reader may see that Project; otherwise the server only refused it. */
+const REASON = `CASE WHEN u.reason='archived' AND NOT (
+    ${seenArchived(`(SELECT r.project_id FROM project_remotes r WHERE r.remote=${projectRemoteNameSql('u.remote')})`)}
+    OR ${seenArchived(`(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
       WHERE s.machine_id=u.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' AND j.key=u.root_key AND j.type='text')`)})
   THEN 'refused' ELSE u.reason END`;
 const COLUMNS = `u.machine_id, u.root_key, u.member_id, m.label AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at`;

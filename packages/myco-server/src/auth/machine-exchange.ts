@@ -17,7 +17,7 @@ export interface MachineReport {
  * One machine's settings exchange, bound to the credential it presents and the Projects that credential reaches. The
  * caller words the answer and cannot name another machine or member; a machine the member does not claim is answered nothing.
  */
-export function machineExchange(db: RelationalStore, machine: { memberId: string; machineId: string; admitted: AdmittedProjects }, report: MachineReport, clock: () => number) {
+export function machineExchange(db: RelationalStore, machine: { memberId: string; machineId: string; tokenId: string; admitted: AdmittedProjects }, report: MachineReport, clock: () => number) {
   const ask = { ...report, clock };
   return Object.freeze({
     settings: () => machineBlockFor(db, machine, ask),

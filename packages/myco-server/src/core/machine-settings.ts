@@ -58,10 +58,15 @@ export async function machineAccess(db: RelationalStore, actorId: string, machin
   return claim.member_id === actorId ? 'allowed' : 'forbidden';
 }
 
-/** Stored values and the revision their member last confirmed, in one snapshot, or null where the claim is not theirs. */
+/**
+ * Stored values and the revision the machine last confirmed, in one snapshot, or null where the claim is not theirs.
+ * Each of the machine's sign-ins may be sent different connections, so the settings are applied when the machine holds
+ * what any one of them is sent.
+ */
 export async function readClaimedMachineSettings(db: RelationalStore, machine: ClaimedMachine): Promise<MachineLeaf[] | null> {
   const held = await readMachineRows(db, machine);
-  return held.length > 0 ? resolveMachineSettings(held) : null;
+  const sent = await Promise.all([...new Set(held.map(row => row.bound))].map(bound => resolveMachineSettings(held.filter(row => row.bound === bound))));
+  return sent.find(([leaf]) => leaf!.application === 'applied') ?? sent[0] ?? null;
 }
 
 async function resolveMachineSettings(results: MachineSettingRow[]): Promise<MachineLeaf[]> {

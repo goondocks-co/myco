@@ -59,8 +59,8 @@ export const ownResources = {
     return { machineId, name };
   },
   /** The machine's settings, or null when its claim is no longer this member's. */
-  async machineSettings({ env, memberId, target, admitted }: OwnActor) {
-    const leaves = await readClaimedMachineSettings(env.db, { machineId: target(), memberId, admitted });
+  async machineSettings({ env, memberId, target, admitted, now }: OwnActor) {
+    const leaves = await readClaimedMachineSettings(env.db, { machineId: target(), memberId, admitted, now });
     return leaves && { machineId: target(), leaves };
   },
   setMachineSetting: ({ env, memberId, target, now }: OwnActor, { leaf, value, reset }: { leaf: string; value: unknown; reset: boolean }) =>

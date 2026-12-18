@@ -18,17 +18,18 @@ import { AUTO_JOIN_ROOTS_LEAF, MachineSettingsDialog } from '../people/MachineSe
 
 interface MachineLeafRow { leaf: string; effective?: unknown }
 
-/** The repositories waiting on one machine, from every page of the waiting list. */
-function useWaitingOn(machineId: string) {
+/** The repositories waiting on one of the viewer's own machines, from every page of the waiting list; another's is never asked for. */
+function useWaitingOn(machineId: string, own: boolean) {
   const query = useInfiniteQuery({
     queryKey: ['uncaptured', 'pages'],
+    enabled: own,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => fetchJson<UncapturedAnswer>(`/api/uncaptured${pageParam === null ? '' : `?cursor=${encodeURIComponent(pageParam)}`}`, signal),
     getNextPageParam: (last) => last.cursor ?? undefined,
     ...live({ follows: ['sessions'] }),
   });
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-  useEffect(() => { if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+  useEffect(() => { if (own && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [own, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   const items = useMemo(() => (query.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
   return { query, items, complete: query.isSuccess && !hasNextPage };
 }
@@ -122,7 +123,7 @@ function Folders({ claim, viewerId }: { claim: Machine; viewerId: string | null 
     queryFn: ({ signal }) => fetchJson<{ leaves: MachineLeafRow[] }>(`/api/machines/${encodeURIComponent(claim.machineId!)}/settings`, signal),
     ...live('still'),
   });
-  const waiting = useWaitingOn(claim.machineId ?? '');
+  const waiting = useWaitingOn(claim.machineId ?? '', own);
   const folders = settings.data?.leaves.find((row) => row.leaf === AUTO_JOIN_ROOTS_LEAF)?.effective;
   const listed = Array.isArray(folders) ? folders.filter((folder): folder is string => typeof folder === 'string') : null;
   const label = !own ? 'Its folders' : settings.isPending ? 'Reading its folders…' : settings.isError ? 'Its folders couldn’t be read'
@@ -144,7 +145,7 @@ function Folders({ claim, viewerId }: { claim: Machine; viewerId: string | null 
         status={connected ?? undefined}
         details={<>
           {settings.isError && <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />}
-          {waiting.query.error != null && <ErrorState error={waiting.query.error} onRetry={() => void (waiting.query.isFetchNextPageError ? waiting.query.fetchNextPage() : waiting.query.refetch())} />}
+          {own && waiting.query.error != null && <ErrorState error={waiting.query.error} onRetry={() => void (waiting.query.isFetchNextPageError ? waiting.query.fetchNextPage() : waiting.query.refetch())} />}
           {waiting.items.length > 0 && (
             <ul className="mt-s2 flex flex-col gap-s3" aria-label="Waiting outside its folders">
               {waiting.items.map((item) => <RepositoryItem key={item.rootKey} item={item} now={Date.now()} admin={admin} onConnect={(picked) => { setConnected(null); setConnecting(picked); }} />)}

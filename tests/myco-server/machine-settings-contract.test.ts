@@ -23,6 +23,8 @@ import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 
 const ROOT_KEY = 'a'.repeat(64);
+/** Every sign-in so far is bound to one Project. */
+const BIND = "UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e'";
 const temporary: string[] = [];
 afterAll(() => { for (const dir of temporary) rmSync(dir, { recursive: true, force: true }); });
 const scratch = () => { const dir = mkdtempSync(path.join(tmpdir(), 'myco-machine-contract-')); temporary.push(dir); return dir; };
@@ -42,12 +44,12 @@ async function rig(target: DeploymentTarget, clock: () => number = Date.now) {
     expect(response.status).toBe(200);
     return ((await response.json()) as { leaves: MachineLeaf[] }).leaves.filter(row => row.leaf.startsWith('capture.'));
   };
-  const sync = async () => {
-    const response = await request(memberPost(token, {}, '/members/settings', machineSettingsHeaders('https://s', home)));
+  const sync = async (as = token, held = home) => {
+    const response = await request(memberPost(as, {}, '/members/settings', machineSettingsHeaders('https://s', held)));
     expect(response.status).toBe(200);
     expect(response.headers.get('x-myco-features')).toContain(MACHINE_SETTINGS_FEATURE);
     const body = await response.json() as { machine: unknown };
-    expect(cacheMachineSettings('https://s', body.machine, home)).toBe(true);
+    expect(cacheMachineSettings('https://s', body.machine, held)).toBe(true);
     return body.machine;
   };
   const set = async (leaf: string, value: unknown, reset = false) => request(await asOwnerPut(fixture.db, `/api/machines/machine_1/settings/${leaf}`, { value, reset }));
@@ -266,20 +268,53 @@ describe('machine settings effective contract', () => {
       const { ['b'.repeat(64)]: _hidden, ...seen } = roots;
       const store = (value: string) => r.sqlite.run(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('machine_1','capture.connect_roots',?,1,'test')`, [value]);
       const sent = (block: unknown) => (block as { leaves: Record<string, unknown> }).leaves['capture.connect_roots'];
-      const row = async (projectIds: string[]) => (await readClaimedMachineSettings(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds } }))!.filter(leaf => leaf.leaf === 'capture.connect_roots').map(leaf => [leaf.state, leaf.application, leaf.stored, leaf.appliedValue])[0]!;
+      const row = async (projectIds: string[]) => (await readClaimedMachineSettings(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1', admitted: { kind: 'named', projectIds }, now: Date.now() }))!.filter(leaf => leaf.leaf === 'capture.connect_roots').map(leaf => [leaf.state, leaf.application, leaf.stored, leaf.appliedValue])[0]!;
       store(JSON.stringify(roots));
       expect(sent(await r.sync())).toEqual(roots);
       await r.sync();
       expect(await row(['proj_1', 'proj_2'])).toEqual(['active', 'applied', roots, roots]);
       // A value confirmed while the reader saw both Projects names the second to them no longer, and is not called applied.
       expect(await row(['proj_1'])).toEqual(['inactive', 'pending', seen, seen]);
-      r.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e'");
+      r.sqlite.run(BIND);
       expect(sent(await r.sync())).toEqual(seen);
       const event = sessionStartEvent({ agent: 'codex', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: Date.now() });
       const delivered = await (await r.request(memberPost(r.token, event.envelope, '/events', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }))).json() as { persisted: boolean; machine: unknown };
       expect([delivered.persisted, sent(delivered.machine)]).toEqual([true, seen]);
+      const started = await (await r.request(memberPost(r.token, { sessionId: crypto.randomUUID(), kind: 'start' }, '/context/session'))).json() as { persisted: boolean; machine: unknown };
+      expect([started.persisted, sent(started.machine)]).toEqual([true, seen]);
       store('{bad');
       expect((await row(['proj_1']))[0]).toBe('invalid');
+    });
+
+    it(`${target}: calls a machine's settings applied once it holds what its sign-in is sent, and keeps them so while another sign-in of its is sent more`, async () => {
+      const r = await rig(target);
+      const roots = { [ROOT_KEY]: 'proj_1', ['b'.repeat(64)]: 'proj_2' };
+      const text = JSON.stringify(roots);
+      r.sqlite.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('machine_1','capture.connect_roots',?,1,'test')`, [text]);
+      r.sqlite.run(BIND);
+      const shown = async () => { const leaves = await r.rows(); return [[...new Set(leaves.map(leaf => leaf.application))], leaves.find(leaf => leaf.leaf === 'capture.connect_roots')!.nextEffective]; };
+      const bound = { [ROOT_KEY]: 'proj_1' };
+      await r.sync();
+      expect(await shown()).toEqual([['unreported'], bound]);
+      await r.sync();
+      expect(await shown()).toEqual([['applied'], bound]);
+      expect(r.sqlite.query("SELECT value FROM machine_settings WHERE leaf='capture.connect_roots'").get()).toEqual({ value: text });
+      // The same machine signs in again, this time bound to no Project.
+      const { token } = await issueMemberToken(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1' }, Date.now());
+      const home = scratch();
+      await r.sync(token, home);
+      expect((await shown())[0]).toEqual(['applied']);
+      await r.sync(token, home);
+      expect(await shown()).toEqual([['applied'], roots]);
+      await r.sync();
+      await r.sync();
+      expect(await shown()).toEqual([['applied'], bound]);
+      // Only the bound sign-in has ended, so what it confirmed is no longer what the machine is sent.
+      r.sqlite.run("UPDATE member_credentials SET revoked_at=1 WHERE purpose='sandbox'");
+      expect(await shown()).toEqual([['pending'], roots]);
+      await r.sync(token, home);
+      await r.sync(token, home);
+      expect(await shown()).toEqual([['applied'], roots]);
     });
 
     it(`${target}: marks a changed default pending even when no stored row or counter changed`, async () => {

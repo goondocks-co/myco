@@ -93,6 +93,8 @@ function pages(admitted: AdmittedProjects, label: string) {
 /** The archived Project alone fills: with history in every day and hour the summaries cover, a queue of each unit's own, waited hours and access keys. */
 async function growOutside(db: RelationalStore, from: number, to: number) {
   await history(db, 'h', 'hidden', from, to, T - 6 * DAY, 120_000);
+  // It also holds the machine's newest capture, so a reader who may not see it seeks their own Projects' newest.
+  if (from === 0) await history(db, 'h', 'newest', 0, 1, T + 60_000, 0);
   await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','task-'||i,'queued','automatic',?3-i FROM n`, T);
   await eachUnit(db, from, to, "INSERT INTO run_wait_hour(left_hour,entered_hour,project_id,taken,waits) SELECT ?3-(i%150)*?4,?3-(i%150+i/150+1)*?4,'h',1,1 FROM n", T - T % HOUR, HOUR);
   await eachUnit(db, from, to, "INSERT INTO agents(id,name,source,enabled,created_at) SELECT 'eg_'||i,'key','grant',1,1 FROM n");
@@ -112,7 +114,7 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
-    ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture).toHaveLength(1)],
+    ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'named' ? 'a' : 'h'])],
     ['newest live capture', db => todayMarks(db, admitted)],
   ];
   // Every Project's agents include the archived one's access keys, so its list grows with them.
