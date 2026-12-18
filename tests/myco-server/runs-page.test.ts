@@ -64,6 +64,13 @@ describe('the Runs page', () => {
     const next = await f.get(`/api/runs/finished?outcome=failed&runner=rn_mini&limit=1&cursor=${encodeURIComponent(failed.cursor)}`);
     expect(next.rows.map((row: Answer) => row.runId)).toEqual(['stale_1']);
     expect(next.cursor).toBeNull();
+    // Two runs finished at one instant in two Projects: a page of one ends between them, and the next lists the other.
+    f.run('tie', NOW - 4 * HOUR, 'failed', 'rn_mini', { code: 'tied' });
+    f.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, harness, error_code, queued_at, started_at, completed_at, leased_runner_id, leased_runner_credential_id)
+      SELECT 'proj_2', id, agent_id, task, status, harness, error_code, queued_at, started_at, completed_at, leased_runner_id, leased_runner_credential_id FROM agent_runs WHERE id = 'tie'`);
+    const tied = await f.get('/api/runs/finished?cause=tied&limit=1');
+    const rest = await f.get(`/api/runs/finished?cause=tied&limit=1&cursor=${encodeURIComponent(tied.cursor)}`);
+    expect([...tied.rows, ...rest.rows].map((row: Answer) => row.projectId)).toEqual(['proj_2', 'proj_1']);
     expect((await f.get('/api/runs/finished?window=week&cause=machine_unresponsive')).rows.map((row: Answer) => row.runId)).toEqual(['stale_2', 'stale_1', 'earlier']);
   });
 

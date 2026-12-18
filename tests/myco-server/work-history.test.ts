@@ -158,7 +158,10 @@ describe('work history', () => {
     const r = await rig();
     try {
       const size = WORK_TIMELINE_PAGE + 5;
-      for (let i = 0; i < size; i += 1) r.run('proj_1', `f_${String(i).padStart(3, '0')}`, 'turn-cards', 'failed', NOW - i * 1000);
+      const ids = Array.from({ length: size }, (_, i) => `f_${String(i).padStart(3, '0')}`);
+      ids.forEach((id, i) => r.run('proj_1', id, 'turn-cards', 'failed', NOW - i * 1000));
+      // Another Project's run at the instant the first page ends on: the page ends between the two, and the next lists the other.
+      r.run('proj_2', 'f_199', 'turn-cards', 'failed', NOW - 199_000);
       const page = async (cursor?: string) => (await r.get(`/api/work?since=${NOW - 3_600_000}&until=${NOW + 60_000}${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`)).body;
       const first = await page();
       expect({ summary: first.summary, rows: first.timeline.length, hasMore: first.hasMore }).toEqual({ summary: null, rows: WORK_TIMELINE_PAGE, hasMore: true });
@@ -166,9 +169,9 @@ describe('work history', () => {
       r.run('proj_1', 'f_newer', 'turn-cards', 'failed', NOW + 1000);
 
       const second = await page(first.cursor);
-      expect({ summary: second.summary, rows: second.timeline.length, hasMore: second.hasMore }).toEqual({ summary: null, rows: 5, hasMore: false });
+      expect({ summary: second.summary, rows: second.timeline.length, hasMore: second.hasMore }).toEqual({ summary: null, rows: 6, hasMore: false });
       const seen = [...first.timeline, ...second.timeline].map((row: any) => row.id);
-      expect(seen).toEqual(Array.from({ length: size }, (_, i) => `f_${String(i).padStart(3, '0')}`));
+      expect(seen).toEqual([...ids.slice(0, 200), 'f_199', ...ids.slice(200)]);
       expect((await page()).timeline[0].id).toBe('f_newer');
     } finally { r.sqlite.close(); }
   });

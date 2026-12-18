@@ -107,8 +107,11 @@ describe('maintained Health and Today contracts', () => {
     const f = fixture();
     try {
       for (let i = 0; i < 23; i++) f.run(`r${i}`, 'running', NOW + i, i === 22 ? 'retired-task' : 'extract-curate');
+      // A run of an archived Project, queued first, is not running work of any open Project.
+      f.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) SELECT 'proj_2','r_archived','a','extract-curate','running',?1,?1`, [NOW - 1]);
+      f.sqlite.run(`UPDATE projects SET archived_at = ? WHERE project_id = 'proj_2'`, [NOW]);
       const page = await todayRunning(f.db, { kind: 'unrestricted' });
-      expect(page.rows).toHaveLength(20);
+      expect({ listed: page.rows.length, archived: page.rows.some(row => row.id === 'r_archived') }).toEqual({ listed: 20, archived: false });
       expect(page).toMatchObject({ total: 23, hasMore: true });
     } finally { f.sqlite.close(); }
   });
