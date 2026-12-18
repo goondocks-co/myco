@@ -51,6 +51,7 @@ async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_0','rn_0','h',1,1,?1,'rc_0')").bind(T + DAY).run();
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','m',1)").run();
   await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_machine_1',1)").run();
+  await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,completed_at) VALUES('h','hidden_map','a','canopy-map','failed',?1)").bind(T).run();
   // Each visible Project holds more than a page, every row carrying the rare values, newest at T.
   for (const p of ['a', 'b', 'o']) await history(db, p, 'own', 0, 12, T - 12 * 60_000, 60_000);
   await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,harness,queued_at,started_at,leased_runner_id,leased_runner_credential_id)

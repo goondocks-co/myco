@@ -39,7 +39,16 @@ async function harness() {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }) }), env);
     return JSON.parse((await res.json() as any).result.content[0].text);
   };
-  return { sqlite, session, spore, plan, get, tool };
+  const walk = async (path: string, list: string, id: string) => {
+    const seen: string[] = [];
+    for (let cursor: string | null = null, n = 0; n === 0 || cursor !== null; n++) {
+      const { body } = await get(`${path}&limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
+      seen.push(...body[list].map((row: any) => `${row.projectId}/${row[id]}`));
+      cursor = body.cursor;
+    }
+    return seen;
+  };
+  return { sqlite, session, spore, plan, get, tool, walk };
 }
 
 describe('the session list across Projects', () => {
@@ -266,21 +275,15 @@ describe('an activity window: the sessions active in it, however long ago they s
     expect(await ids(`/api/sessions?since=${TODAY - 30 * DAY}&until=${TODAY - 29 * DAY}&window=activity`)).toEqual(['s_transcript_ended']);
   });
 
-  it('orders by start, newest first, and pages across Projects with every session exactly once', async () => {
-    const { ran, ids, get } = await activity();
-    ran('proj_1', 's_a', TODAY - 2 * DAY, TODAY + 1);
+  it('pages by start across Projects even when activity is in reverse order', async () => {
+    const { ran, ids, walk } = await activity();
+    ran('proj_1', 's_a', TODAY - 2 * DAY, TODAY + 9);
     ran('proj_2', 's_b', TODAY + 5, TODAY + 6);
-    ran('proj_1', 's_c', TODAY - 10, TODAY + 7);
-    ran('proj_3', 's_d', TODAY + 1, TODAY + 2);
+    ran('proj_1', 's_c', TODAY - 10, TODAY + 8);
+    ran('proj_3', 's_d', TODAY + 1, TODAY + 7);
+    ran('proj_1', 's_late', TODAY + DAY, TODAY + DAY + 1);
     expect(await ids(`/api/sessions?${today}`)).toEqual(['s_b', 's_d', 's_c', 's_a']);
-    const seen: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const { body } = await get(`/api/sessions?${today}&limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
-      seen.push(...body.rows.map((r: any) => r.sessionId));
-      cursor = body.cursor;
-    } while (cursor !== null);
-    expect(seen).toEqual(['s_b', 's_d', 's_c', 's_a']);
+    expect(await walk(`/api/sessions?${today}`, 'rows', 'sessionId')).toEqual(['proj_2/s_b', 'proj_3/s_d', 'proj_1/s_c', 'proj_1/s_a']);
   });
 
   it('needs since, and takes only start or activity', async () => {
@@ -294,7 +297,7 @@ describe('an activity window: the sessions active in it, however long ago they s
 
 describe('one statement for every caller', () => {
   it('narrows each Project before its page is cut, pages a tie across Projects once, and lists one Project alike on its route, the list and the tool', async () => {
-    const { sqlite, session, spore, plan, get, tool } = await harness();
+    const { sqlite, session, spore, plan, get, tool, walk } = await harness();
     // In each Project, two newer rows that do not match stand ahead of the one that does, at one instant and id in both.
     for (const p of ['proj_1', 'proj_2']) {
       session(p, 's_match', NOW, 'codex');
@@ -305,18 +308,10 @@ describe('one statement for every caller', () => {
     }
     sqlite.run(`UPDATE sessions SET branch = CASE session_id WHEN 's_match' THEN 'rare' ELSE 'main' END`);
     sqlite.run(`UPDATE plans SET session_id = 's_gone' WHERE plan_key LIKE 'k_gone%'`);
-    const walk = async (path: string, list: string, id: string) => {
-      const seen: string[] = [];
-      for (let cursor: string | null = null, n = 0; n === 0 || cursor !== null; n++) {
-        const { body } = await get(`${path}&limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
-        seen.push(...body[list].map((row: any) => `${row.projectId}/${row[id]}`));
-        cursor = body.cursor;
-      }
-      return seen;
-    };
+    spore('proj_1', 'sp_z', NOW, 'decision');
     expect(await walk('/api/sessions?agent=codex', 'rows', 'sessionId')).toEqual(['proj_2/s_match', 'proj_1/s_match']);
     expect(await walk('/api/sessions?branch=rare', 'rows', 'sessionId')).toEqual(['proj_2/s_match', 'proj_1/s_match']);
-    expect(await walk('/api/spores?type=decision', 'spores', 'id')).toEqual(['proj_2/sp_match', 'proj_1/sp_match']);
+    expect(await walk('/api/spores?type=decision', 'spores', 'id')).toEqual(['proj_1/sp_z', 'proj_2/sp_match', 'proj_1/sp_match']);
     expect(await walk('/api/plans?since=0', 'plans', 'planKey')).toEqual(['proj_2/k_live', 'proj_1/k_live']);
     const ids = (rows: any[], id: string) => rows.map((row) => row[id] ?? row.id);
     for (const [route, list, id] of [['sessions', 'rows', 'sessionId'], ['spores', 'spores', 'id'], ['plans', 'plans', 'planKey']] as const) {

@@ -290,14 +290,13 @@ export async function readWork(db: RelationalStore, admitted: AdmittedProjects, 
     readUpkeep(db, admitted, since, until),
     window === null || cursor !== undefined ? workHistoryReady(db) : Promise.resolve(true),
   ]);
-  const runs = timeline.rows.map(row => workRunOf(row, includeSignIn));
-  const last = runs.at(-1);
   const state: WorkState = (window !== null && cursor === undefined && summary === null) || !ready ? 'building' : 'ready';
+  const next = state === 'building' ? null : timeline.next;
   return {
     window: { since, until }, state, summary,
-    timeline: state === 'building' ? [] : runs,
-    hasMore: state !== 'building' && timeline.hasMore,
-    cursor: state !== 'building' && timeline.hasMore && last !== undefined && last.at !== null ? JSON.stringify([last.at, last.projectId, last.id]) : null,
+    timeline: state === 'building' ? [] : timeline.rows.map(row => workRunOf(row, includeSignIn)),
+    hasMore: next !== null,
+    cursor: next === null ? null : JSON.stringify([next.at, next.projectId, next.id]),
     maps: maps.map(row => ({ projectId: String(row.project_id), branch: String(row.repository_branch), commit: String(row.repository_commit), generatedAt: num(row.generated_at), sourceRunId: String(row.source_run_id), ...(num(row.carried_forward) === 1 ? { carriedForward: true } : {}) })),
     upkeep,
   };

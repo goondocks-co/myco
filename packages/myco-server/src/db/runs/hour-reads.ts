@@ -66,9 +66,9 @@ const FILTER_KEYS = {
 const FILTER_FIELDS = FACT_FILTERS.map(column => [FILTER_KEYS[column], column] as const);
 
 /** Each secondary filter can eliminate a Project with one seek before the lead scans its window. */
-const present = (lead: FactFilter) => FILTER_FIELDS.filter(([, column]) => column !== lead).map(([field, column]) =>
+const present = (lead: FactFilter, keyed: boolean) => FILTER_FIELDS.filter(([, column]) => column !== lead).map(([field, column]) =>
   `({${field}} IS NULL OR EXISTS (SELECT 1 FROM run_finished probe INDEXED BY idx_run_finished_project_${column}
-    WHERE probe.project_id=v.project_id AND probe.${column}={${field}} AND probe.at>={since} AND probe.at<{until}))`).join(' AND ');
+    WHERE probe.project_id=v.project_id AND probe.${column}={${field}} AND probe.at>={since} AND probe.at${keyed ? '<={at}' : '<{until}'}))`).join(' AND ');
 
 /**
  * Each admitted Project's next finished runs inside the window, along its own index led by the first filter given (or
@@ -87,7 +87,7 @@ const endedSql = (lead: FactFilter | null, keyed: boolean) => {
     keys: [['f.at', 'k_at'], ['f.run_id', 'k_id']],
     source: `run_finished f INDEXED BY idx_run_finished_project${lead === null ? '' : `_${lead}`} WHERE ${conditions.join(' AND ')}`,
     initial,
-    eligible: lead === null ? undefined : present(lead),
+    eligible: lead === null ? undefined : present(lead, keyed),
     range: 'descending',
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: '{take}',

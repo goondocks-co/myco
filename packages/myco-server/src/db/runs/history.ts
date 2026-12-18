@@ -94,6 +94,12 @@ export async function workSummary(db: RelationalStore, admitted: AdmittedProject
   return { ready: { history: ready[0]?.history === 1, admission: ready[0]?.admission === 1 }, daily: dailyRows, sessions: sessionRows, heads: headRows, queued: liveNow ? queuedRows : [], running: liveNow ? runningRows : [] };
 }
 
+interface TimelineSelection extends Row {
+  at: number;
+  project_id: string;
+  id: string;
+  has_run: number;
+}
 const SCOPE_PAGE = 201;
 const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens AS tokens_used,c.cost AS cost_usd,c.produced,c.spores,c.sessions AS spore_sessions,c.title_session AS titled_session,
   r.dry_run,r.queued_at,r.started_at,r.completed_at,${requestedProfileValue('r.')} AS requested_profile,r.harness,r.model,r.provider,r.usage_data,r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,${costProvenanceValue('r.')} AS cost_provenance,
@@ -103,9 +109,8 @@ const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens A
   CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary`;
 const routineTasks = ROUTINE_WORK_TASKS.map(task => `'${task}'`).join(',');
 /**
- * Each admitted Project's next listed contributions along its own timeline index, each with its run, merged newest
- * first by the instant, the Project and the run. The work_run_insert, work_run_update and work_run_delete triggers
- * keep a contribution only while its run exists. Hydration reads that run.
+ * Merge listed contributions newest first by instant, Project and run. Hydration preserves every selected key
+ * through pagination, including the boundary and lookahead when either contribution has lost its run.
  */
 const timeline = (keyed: boolean) => {
   const conditions = ['c.project_id=v.project_id', 'c.listed=1', 'c.at>={since}',
@@ -113,7 +118,7 @@ const timeline = (keyed: boolean) => {
   const initial = ['c.at<{until}'];
   if (keyed) initial.push(seekBefore('c.at', '{at}', '{afterProject}'),
     '(c.at<{at} OR (c.at={at} AND (v.project_id<{afterProject} OR (v.project_id={afterProject} AND c.run_id<{afterId}))))');
-  return slottedRead(`runs.workTimeline${Number(keyed)}`, admittedPageSql({
+  return slottedRead<TimelineSelection>(`runs.workTimeline${Number(keyed)}`, admittedPageSql({
     archived: false,
     keys: [['c.at', 'k_at'], ['c.run_id', 'k_id']],
     source: `work_run_contribution c INDEXED BY idx_work_timeline_project
@@ -122,8 +127,8 @@ const timeline = (keyed: boolean) => {
     range: 'descending',
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: String(SCOPE_PAGE),
-    select: `SELECT ${timelineRow} FROM top CROSS JOIN work_run_contribution c ON c.project_id=top.k_project AND c.run_id=top.k_id
-      CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id`,
+    select: `SELECT ${timelineRow},r.id IS NOT NULL AS has_run FROM top CROSS JOIN work_run_contribution c ON c.project_id=top.k_project AND c.run_id=top.k_id
+      LEFT JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id`,
   }));
 };
 const timelines = [timeline(false), timeline(true)];
@@ -131,11 +136,19 @@ export interface TimelineCursor { at: number; projectId: string; id: string }
 export const WORK_TIMELINE_PAGE = SCOPE_PAGE - 1;
 
 /** One keyset page of the runs that published output or failed, newest first. Bounded by the page however wide the range. */
-export async function workTimeline(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; hasMore: boolean }> {
+export async function workTimeline(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; next: TimelineCursor | null }> {
   const values: Record<string, BindValue> = { since, until, routine: includeRoutine ? 1 : 0,
     at: cursor?.at ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.id ?? null };
-  const [rows] = await readSet(db, bindAdmitted(timelines[Number(cursor !== undefined)]!, admitted, values));
-  return { rows: rows.slice(0, WORK_TIMELINE_PAGE), hasMore: rows.length > WORK_TIMELINE_PAGE };
+  const [selected] = await readSet(db, bindAdmitted(timelines[Number(cursor !== undefined)]!, admitted, values));
+  const page = selected.slice(0, WORK_TIMELINE_PAGE);
+  const last = page.at(-1);
+  const next = selected.length > WORK_TIMELINE_PAGE && last !== undefined ? {
+    at: last.at,
+    projectId: last.project_id,
+    id: last.id,
+  } : null;
+  const rows = page.flatMap(({ has_run, ...run }) => has_run ? [run] : []);
+  return { rows, next };
 }
 
 const maps = admittedStatement('runs.workMaps', `SELECT m.project_id,m.repository_branch,m.repository_commit,m.generated_at,m.source_run_id,
