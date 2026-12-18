@@ -60,6 +60,8 @@ export interface RunnerFleetRow {
   credentialed: number;
 }
 
+/** Whether a Project is admitted: one keyed check for each run told, however many Projects the reader may see. */
+const admits = (project: string): string => `EXISTS (SELECT 1 FROM v WHERE v.project_id = ${project})`;
 const PROJECT_OF_HEAD = "json_extract(k.head, '$.projectId')";
 /**
  * A head value naming its Project, or null where that Project is not admitted. Before the heads are complete, an
@@ -72,7 +74,7 @@ const headValue = (column: string, history: string, ended = false): string => `(
     FROM (SELECT CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL} THEN h.${column} ELSE ${history} END AS head) k ${ended ? `LEFT JOIN agent_runs x
       ON x.project_id = ${PROJECT_OF_HEAD} AND x.id = json_extract(k.head, '$.runId') AND x.status IN (${TERMINAL_SQL})
       AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}` : ''}
-    WHERE ${PROJECT_OF_HEAD} IN (SELECT project_id FROM v)) AS ${column}`;
+    WHERE ${admits(PROJECT_OF_HEAD)}) AS ${column}`;
 
 const runnerColumns = `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
     r.last_contact_at, r.replacement_pending, r.credential_choices, r.credential_choice_times, COALESCE((SELECT d.machine_id FROM device_decision_audit d
@@ -99,7 +101,7 @@ const runnerJoins = `LEFT JOIN runner_contacts w ON w.runner_id = r.id
     LEFT JOIN runner_head h ON h.runner_id = r.id
     LEFT JOIN agent_runs a INDEXED BY idx_agent_runs_runner_lease ON a.leased_runner_id = r.id AND a.status = '${runStatus.key.running}' AND a.lease_expires_at > {now}
       AND ${runParentLive('a')}
-    LEFT JOIN agent_runs b ON b.project_id = a.project_id AND b.id = a.id AND b.project_id IN (SELECT project_id FROM v)`;
+    LEFT JOIN agent_runs b ON b.project_id = a.project_id AND b.id = a.id AND ${admits('a.project_id')}`;
 
 const activeRead = admittedStatement<RunnerFleetRow>('runners.activeFleet', `SELECT ${runnerColumns}
     FROM runners r INDEXED BY idx_runners_active_name ${runnerJoins} WHERE r.state <> 'removed' ORDER BY r.name, r.id`, { archived: true });
