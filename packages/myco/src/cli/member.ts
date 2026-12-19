@@ -1,3 +1,4 @@
+import { observeRetirement } from '../member/capture-observations.js';
 import { retiredCaptureChecks } from './doctor-capture.js';
 import { PROMPT_FILE_READER_VERB } from '../member/prompt-file-policy.js';
 import { importSignInHistory, withSignInCapture, type SignInHistory } from './signin-capture.js';
@@ -1347,7 +1348,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
   out(formatCheck(checkInstallation(mycoHome)));
   out(formatCheck(checkAutomaticUpdate(mycoHome)));
   for (const entry of selection.entries) {
-    if (retirement(entry, mycoHome)) continue;
+    if (observeRetirement(entry, mycoHome) === 'retired') continue;
     const facts = projectDiagnostics(entry, mycoHome, now());
     const { membership, spool, latch, refusals } = facts;
     out(`project:    ${membership.projectId}`);

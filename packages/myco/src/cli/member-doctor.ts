@@ -1,4 +1,3 @@
-import { retirement } from '../member/routing.js';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
 import { captureHealthChecks, retiredCaptureChecks } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
@@ -18,7 +17,7 @@ import { rejoinHint } from '../member/delivery-notice.js';
 import { observationInstant as iso, observeProjectCapture, observeRunnerService, repositoryFolder } from '@myco/cli/home-observations.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from '../member/registry.js';
-import { MemberSpool } from '../member/capture-observations.js';
+import { MemberSpool, observeRetirement } from '../member/capture-observations.js';
 import { captureQueue } from '../member/capture-health.js';
 import { heldCaptureSessionsForRoot } from '../member/pending.js';
 import { rootIdentityMayMatch } from '../utils/git-files.js';
@@ -386,7 +385,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
   }
   const unavailableRoots = new Set<string>();
   for (const entry of projects.entries) {
-    if (retirement(entry, home)) continue;
+    if (observeRetirement(entry, home) === 'retired') continue;
     const folder = repositoryFolder(entry.root);
     if (folder !== 'present') unavailableRoots.add(entry.root);
     if (folder === 'absent') {
