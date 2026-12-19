@@ -351,7 +351,8 @@ describe('`myco member join` under a non-default home', () => {
     stdout: (l: string) => out.push(l),
     stderr: (l: string) => out.push(l),
     env: { MYCO_TEST_TOKEN: mintMemberToken() } as NodeJS.ProcessEnv,
-    fetch: (async () => new Response('{}', { status: 200 })) as never,
+    // Echoes each request, so a join is answered with the Project it named.
+    fetch: (async (input: string, init?: RequestInit) => Response.json(JSON.parse(await new Request(input, init).text() || '{}'))) as never,
     packageRoot: project,
   });
 

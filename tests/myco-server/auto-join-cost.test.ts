@@ -59,6 +59,8 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
       { name: 'prune stale reports', run: async (db) => expect(await pruneUncaptured(db, NOW, 100)).toBe(0) },
       {
         name: 'resolve a repository',
+        // It creates two Projects, and the check of each one's first member reads a row more or less by where its random id lands.
+        extra: 2,
         run: async (db, { scale, store }) => {
           const resolve = (remote?: string) => serve(db, handleResolveMemberProject, { rootKey: keyOf(scale), label: 'widget', remote });
           const told = (project: string) => store.prepare(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
