@@ -15,7 +15,7 @@ charged at least the floor beside that budget. The ratio counts non-blank, non-c
 the runner budget by deleting or demoting tests, and for the ratio by deleting test code. Never raise the budget.
 
 **The full run** (nightly on main through `.github/workflows/nightly.yml`, a `full-ci` pull request label, or a release
-tag through `publish.yml`) adds the full Windows contract list, all eight parity shards, every dashboard screen, and
+tag through `publish.yml`) adds the full Windows contract list, all nine parity shards, every dashboard screen, and
 the heavy and scale suites listed in `scripts/ci-scopes.ts`: nested `bun test` or binary processes, whole setup
 journeys, SIGKILL and resume, recovery and restore, D1 scale and cost, and native lifecycle suites that spawn a
 server. A pull request keeps one fast critical-flow test for each of those areas. In CI, parity beyond the smoke runs only
@@ -45,7 +45,7 @@ Run a shard locally:
 ```sh
 MYCO_TEST_KIND=node MYCO_TEST_SHARD=1/17 npm test
 MYCO_TEST_KIND=dom MYCO_TEST_SHARD=1/2 npm test
-MYCO_PARITY_SHARD=1/8 npm run test:parity
+MYCO_PARITY_SHARD=1/9 npm run test:parity
 ```
 
 ## Bun runtime pin
