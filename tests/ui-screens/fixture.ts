@@ -34,6 +34,7 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL, SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { MAP_WRITE_TOOL, TITLE_WRITE_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
+import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { RUN_WRITE_EVENT } from '@myco-server-worker/db/runs/evidence.js';
 import { recordSessionInjection } from '@myco-server-worker/core/recall.js';
@@ -284,6 +285,7 @@ async function seedPlacement(sqlite: Database, db: ReturnType<typeof sqliteRelat
   sqlite.query("INSERT INTO sessions (project_id, session_id, created_by_token_id, first_received_at, last_received_at) VALUES (?, ?, 'unknown', ?, ?)").run(idOf('atlas-web'), await sessionIdOf(session), now, now);
   await placePeople(db, now);
   sqlite.exec('DELETE FROM project_remotes; DELETE FROM sessions;');
+  for (const { key, projectId } of PROJECTS) if (!PLACED_PROJECTS.includes(key)) await createProject(db, projectId, projectId, now);
 }
 
 /** A seeded session's id, by its place in SESSIONS. */
@@ -318,7 +320,6 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   });
 
   for (const project of PROJECTS) {
-    if (!PLACED_PROJECTS.includes(project.key)) await expectOk(await fetch(`${url}/api/projects`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ projectId: project.projectId, name: project.projectId }) }), `create ${project.projectId}`);
     await expectOk(await fetch(`${url}/api/projects/${project.projectId}`, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ name: project.name }) }), `rename ${project.projectId}`);
   }
 

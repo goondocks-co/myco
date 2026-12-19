@@ -1,3 +1,4 @@
+import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { connectRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { ActionLink, Button, Dialog, DialogContent, DialogFooter, HealthDot, Input, Select } from '../../design';
@@ -29,6 +30,7 @@ const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, string>> = {
   archived: 'The project it belongs to is archived. An admin can restore it from Projects.',
   remote_bound: 'Another project already holds its remote. Choose “Let Myco choose” to connect it there.',
   auto_create_off: 'You can’t start a new project here. Choose an existing project for it.',
+  no_project: REPOSITORY_HELD,
 };
 
 

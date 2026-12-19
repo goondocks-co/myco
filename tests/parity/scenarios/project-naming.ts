@@ -14,7 +14,7 @@ import { runLegacyImport } from '@myco/member/legacy-import.js';
 import { runHook } from '../../member/helpers/hooks.ts';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { expectPersisted, MACHINE_ID, memberHeadersFor, type ParityScenario } from '../harness.ts';
-import { createProject } from '../clients/requests.ts';
+import { createProject, owner } from '../clients/requests.ts';
 
 export const projectNaming: ParityScenario = {
   name: 'project naming: first linked-worktree capture and 1.4 import use the repository name',
@@ -28,7 +28,9 @@ export const projectNaming: ParityScenario = {
       git('init', '-q');
       git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture');
       git('worktree', 'add', '-qb', 'worker', linked);
-      const project = 'proj_worktree_name';
+      /** A Project still known by its id, as one is until something names it. */
+      const unnamed = async () => { const id = await createProject(target, 'Unnamed'); expect((await owner(target, `/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify({ name: id }) })).status).toBe(200); return id; };
+      const project = await unnamed();
       const nameOf = async (id: string) => ((await (await fetch(`${target.url}/api/projects?include=archived`, { headers: target.ownerHeaders() })).json()) as { projects: Array<{ projectId: string; name: string }> }).projects.find((row) => row.projectId === id)?.name;
       const start = async (id: string, originPath: string, projectName?: string) => {
         const out = sessionStartEvent({ agent: 'claude-code', sessionId: crypto.randomUUID(), stage: () => { throw new Error('no blob'); } }, { originPath, projectName });
@@ -71,15 +73,15 @@ export const projectNaming: ParityScenario = {
       expect(renamed.status).toBe(200);
       await start(project, linked, repositoryName(linked));
       expect(await nameOf(project)).toBe('Chosen by owner');
-      const onboarded = 'proj_onboarded_name';
-      expect((await createProject(target, onboarded, 'Onboarded name')).status).toBe(201);
+      const onboarded = await createProject(target, 'Onboarded name');
       await start(onboarded, linked, repositoryName(linked));
       expect(await nameOf(onboarded)).toBe('Onboarded name');
-      await start('proj_old_client_name', '/repos/older-client');
-      expect(await nameOf('proj_old_client_name')).toBe('older-client');
+      const older = await unnamed();
+      await start(older, '/repos/older-client');
+      expect(await nameOf(older)).toBe('older-client');
 
       git('worktree', 'remove', '--force', linked);
-      const imported = 'proj_legacy_worktree_name';
+      const imported = await unnamed();
       const vaultDir = path.join(main, '.myco');
       fs.mkdirSync(vaultDir);
       const vault = path.join(vaultDir, 'myco.db');

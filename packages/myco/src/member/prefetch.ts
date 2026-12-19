@@ -6,7 +6,7 @@ import { fetchPromptRecalls } from './prompt-context.js';
  *
  * A session start, a compaction or a delegated agent asks for its block: the answer is cached as the Project's block
  * of that kind, which the next such hook renders. Each ask names the session that asked, so the Deployment records
- * what it served to which session and binds the repository's remote at a session start.
+ * what it served to which session.
  *
  * A join warms the cache before any session asks (`warmProjectContext`): the Deployment previews the Project's blocks
  * for no session, so the first session after the join is served its whole block.
@@ -21,7 +21,6 @@ import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-
 import { beginFeatureRequest, featureCacheDiagnostic, cacheDeploymentFeatures, cachedDeploymentFeatures, readProjectContext, updateProjectContext, type ContextAsk, type SessionBlockKind } from './context-cache.js';
 import { terminalText } from '@myco/utils/terminal-text.js';
 import { refusalPermanent } from './constants.js';
-import { gitRemote } from './git-facts.js';
 import { readSessionState, updateSessionState } from './session-state.js';
 import { MemberSpool } from './spool.js';
 import { classifyEventAnswer, ServerClient, type FetchLike } from './transport.js';
@@ -42,22 +41,12 @@ export interface PrefetchReport {
   stoppedBy?: 'budget' | 'unanswered';
 }
 
-/**
- * The repository remote a start or a compaction names, asked of git here, in the directory the hook ran in: the hook
- * reads nothing it does not need at once, and git's answer carries its `insteadOf` rewrites, which a read of the
- * repository's own config could not. An ask written before `remoteFrom` carries its remote.
- */
-function remoteOf(ask: { remote?: string; remoteFrom?: string }): { remote: string } | Record<string, never> {
-  const remote = ask.remote ?? (ask.remoteFrom !== undefined ? gitRemote(ask.remoteFrom) : undefined);
-  return remote ? { remote } : {};
-}
-
 function requestFor(sessionId: string, ask: Exclude<ContextAsk, { kind: 'prompt' }>): Record<string, unknown> {
   return {
     sessionId, kind: ask.kind,
     ...(ask.kind === 'subagent'
       ? { subagentId: ask.subagentId, agentId: ask.agentId, agentType: ask.agentType }
-      : { ...remoteOf(ask), ...(ask.kind === 'compact' ? { compaction: ask.compaction } : {}) }),
+      : ask.kind === 'compact' ? { compaction: ask.compaction } : {}),
   };
 }
 

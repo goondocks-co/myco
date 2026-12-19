@@ -794,6 +794,7 @@ describe('Today', () => {
     for (const [next, words] of [
       [() => Response.json({ error: 'remote_bound', reason: 'x' }, { status: 409 }), 'Another project already holds its remote. Choose “Let Myco choose” to connect it there.'],
       [() => Response.json({ error: 'archived', reason: 'x' }, { status: 409 }), 'The project it belongs to is archived. An admin can restore it from Projects.'],
+      [() => Response.json({ error: 'no_project', reason: 'x' }, { status: 409 }), 'That repository is already connected to a Project you are not in. Ask an administrator to add you.'],
       [() => Response.json({ error: 'internal' }, { status: 500 }), 'Myco couldn’t connect it just now. Try again.'],
     ] as const) {
       answer = next;

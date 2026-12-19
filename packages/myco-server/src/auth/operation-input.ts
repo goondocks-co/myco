@@ -10,7 +10,7 @@ import type { RunControlName } from '../core/run-controls.js';
 import { MAX_NAMED_PROJECTS } from '../read/scope.js';
 import { startableByHand } from '../read/task-descriptions.js';
 
-export const denial = vocabulary('malformed', 'no_selector', 'write_target', 'no_project', 'lookup_miss', 'not_found',
+export const denial = vocabulary('malformed', 'no_selector', 'write_target', 'no_project', 'repository_held', 'lookup_miss', 'not_found',
   'ended', 'unserved', 'not_admin', 'fresh_needs_admin', 'not_owner', 'owner_pending', 'member_revoked',
   'not_claimant', 'spore_import', 'bootstrap', 'credential_edit', 'no_run', 'run_scope', 'project_archived', 'runner_removed');
 export type Denial = Refusal<keyof typeof denial.key> & { removedAt?: number | null };
@@ -42,7 +42,6 @@ export interface Selectors {
   tokenId: string;
   memberId: string;
   projectId?: string;
-  requestedNewId?: string;
   selection?: ProjectSelection;
   /** The repository a request places, on the machine the decision resolves. */
   root?: { machine: string; root: string };
@@ -51,7 +50,6 @@ export interface Selectors {
   run?: { projectId: string; runId: string; attemptId?: string };
   tool?: AdmittedInput['tool'];
   capture?: boolean;
-  register?: boolean;
 }
 
 const RUN_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -90,7 +88,6 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       if (source.parameter === 'keyId') return params.keyId ? selectors : deny('not_found');
       return params.projectId === undefined ? deny('no_project') : one(params.projectId);
     case 'header':
-      selectors.register = source.operation === 'register';
       return projectId === undefined ? deny('no_selector') : one(projectId);
     case 'body': {
       if (source.operation === 'lookup') {
@@ -133,15 +130,9 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       if (source.selector === 'forbidProject' && (Object.hasOwn(body, 'project_id') || query?.has('project_id'))) return deny('malformed', 'a Deployment reset takes no project_id');
       return source.selector === 'requireTenancy' ? tenancy() : selectors;
     case 'self':
-      if (!source.target) return params.rootKey === undefined ? selectors : { ...selectors, root: { machine: selectors.machineId, root: params.rootKey } };
-      selectors.register = true;
-      return projectId === undefined ? deny('no_selector') : one(projectId);
+      return params.rootKey === undefined ? selectors : { ...selectors, root: { machine: selectors.machineId, root: params.rootKey } };
     case 'argumentThenHeader': return tenancy();
     case 'place': {
-      if (source.intent === 'dashboardCreate') {
-        const id = body[source.requestedNewId];
-        return { ...selectors, requestedNewId: typeof id === 'string' ? id : undefined };
-      }
       const machine = selectors.machineId;
       if (source.intent === 'connect') {
         const explicit = typeof body.projectId === 'string' ? body.projectId : undefined;
@@ -151,7 +142,8 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       if (source.intent === 'machineResolve' && typeof body.rootKey === 'string') {
         const remote = typeof body.remote === 'string' ? normalizeRemote(body.remote) : null;
         const root = { machine, root: body.rootKey };
-        return { ...selectors, root, selection: { ids: [], remote, directive: root } };
+        const explicit = typeof body.projectId === 'string' && isProjectId(body.projectId) ? body.projectId : undefined;
+        return { ...selectors, root, projectId: explicit, selection: { ids: explicit === undefined ? [] : [explicit], remote, directive: root } };
       }
       return selectors;
     }

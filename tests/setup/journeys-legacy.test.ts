@@ -37,6 +37,8 @@ import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { seededSqlite } from '../myco-server/helpers/d1.js';
+import { seedProjects } from '../myco-server/helpers/projects.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { SESSION_SECRET } from '../myco-server/helpers/owner.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
 import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -286,7 +288,7 @@ describe('legacy journey (e)', () => {
       const request = new Request(input, init);
       if (new globalThis.URL(request.url).pathname === '/import/legacy-history') {
         const project = request.headers.get('x-myco-project')!;
-        counts.set(project, (counts.get(project) ?? 0) + 1);
+        if (!(await request.json() as { projectState?: true }).projectState) counts.set(project, (counts.get(project) ?? 0) + 1);
         return Response.json({ persisted: true, confirmed: false });
       }
       return fixture.deps.fetch!(input, init);
@@ -637,14 +639,23 @@ describe('legacy journey (e)', () => {
     expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
   });
 
-  it('creates a native Deployment with G and completes cutover with spores left in the vault', async () => {
+  it('creates a native Deployment with G, keeps the 1.4 data while it holds none of its Projects, and completes cutover with spores left in the vault once it does', async () => {
     const fixture = await rig();
     const address = 'http://127.0.0.1:8787';
     const owner = ownerDeployment(root, home, 'local', address);
     closers.unshift(owner.close);
     const deps = { ...fixture.deps, ...owner.deps, stdout: (line: string) => lines.push(line), stderr: (line: string) => errors.push(line), sleep: async () => {} };
     const bytes = fs.readFileSync(fixture.legacy.vault);
-    expect(await run(['--create', 'local', '--serve', 'service', '--default', '--cutover', ...fixture.legacy.projects.flatMap(p => ['--route', `${p.id}=${address}`]), '--no-agents', '--no-runner', '--yes'], deps)).toBe(0);
+    const settings = fs.readFileSync(path.join(fixture.legacy.home, '.claude', 'settings.json'), 'utf8');
+    expect(await run(['--create', 'local', '--serve', 'service', '--default', '--cutover', ...fixture.legacy.projects.flatMap(p => ['--route', `${p.id}=${address}`]), '--no-agents', '--no-runner', '--yes'], deps)).toBe(2);
+    expect([...lines, ...errors].join('\n')).toContain('holds no project you can reach with this id');
+    expect(fs.readFileSync(path.join(fixture.legacy.home, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+    expect(legacyMigrationState(home).state).not.toBe('moved');
+    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
+    const held = new Database(peekLocalPaths(home).databasePath);
+    try { await seedProjects(sqliteRelationalStore(held), ...fixture.legacy.projects.map(p => p.id)); } finally { held.close(); }
+    lines = []; errors = [];
+    expect(await run(['--cutover', '--no-agents', '--no-runner', '--yes'], deps)).toBe(0);
     expect(lines.join('\n')).toContain('Allow spore import');
     expect(legacyMigrationState(home).state).toBe('moved');
     expect(readCutoverState(home).migrations?.[fixture.legacy.vault]?.projects[fixture.legacy.projects[0]!.id]?.vault?.state).toBe('complete');

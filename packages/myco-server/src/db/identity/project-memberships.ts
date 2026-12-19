@@ -23,7 +23,7 @@ export const COUNTER_MISMATCH = refusalCode(reason.membership_counter_mismatch);
 interface Pair { memberId: string; projectId: string; revision: number }
 type Action<V extends MembershipVia> = { via: V; now: number };
 type Change = Pair & { actorId: string } & (
-  | (Action<typeof via.create> & { name: string })
+  | (Action<typeof via.create> & { name: string; remote?: string | null })
   | Action<typeof via.add>
   | (Action<typeof via.leave | typeof via.remove> & { startRevision: number })
 );

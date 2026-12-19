@@ -12,8 +12,7 @@ export const scheduledTasks: ParityScenario = {
     const tasks = (map: Record<string, unknown>) => putSetting(target, 'agent.tasks', { 'title-summary': { schedule: { maxRunsPerDay: 0 } }, 'canopy-map': { schedule: map } });
     expect((await tasks({ enabled: false })).status).toBe(200);
     expect((await putSetting(target, 'agent.scheduled_tasks_enabled', true)).status).toBe(200);
-    const cold = { ...target, projectId: 'proj_cold' };
-    expect((await createProject(target, cold.projectId, 'cold')).status).toBe(201);
+    const cold = { ...target, projectId: await createProject(target, 'cold') };
     for (const project of [target, cold]) {
       expect((await putCapability(project, 'canopy', true)).status).toBe(200);
       await repository(project);

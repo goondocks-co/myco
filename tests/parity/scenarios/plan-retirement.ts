@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import { createProject } from '../clients/requests.ts';
 import { expectPersisted, type ParityScenario } from '../harness.ts';
 
 export const planRetirement: ParityScenario = {
@@ -14,8 +15,7 @@ export const planRetirement: ParityScenario = {
       expect(response.status).toBe(200);
       return response.json();
     };
-    const otherProject = `retirement_other_${Date.now()}`;
-    expect((await post('/api/projects', { projectId: otherProject, name: 'Other Project' })).status).toBe(201);
+    const otherProject = await createProject(target, 'Other Project');
     const keptSession = `${sessionId}-kept`;
     const keptPlan = crypto.randomUUID();
     const emit = async (session: string, project: string, key: string) => {

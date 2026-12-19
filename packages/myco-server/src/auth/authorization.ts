@@ -6,8 +6,7 @@ import { attemptStore, runTransitionStore, runWriteStore } from '../core/run-wri
 import { runAccount, type RunAccount } from '../core/run-account.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
 import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
-import { registerProject } from '../core/project-creation.js';
-import { TokenRevokedError } from '../telemetry.js';
+import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { placementOf } from './placement.js';
 import type { Placement } from '../core/repository-placement.js';
 import type { NamedLease } from '../core/worker-lease.js';
@@ -96,10 +95,8 @@ export function callerProjects(scope: ReadScope | ProjectSet): AdmittedProjects 
 }
 
 type Scope = ReadScope | ProjectSet | Readonly<
-  | { kind: 'register'; projectId: string }
   | { kind: 'own'; relation: Relation; memberId: string; projects: ProjectSet }
-  | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: string | undefined }
-  | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'>; destination?: Destination }
+  | { kind: 'place'; intent: keyof typeof placementIntent.key; destination?: Destination }
   | { kind: 'heldRun'; run: Readonly<HeldEvidence> }
   | { kind: 'lease'; lease: NamedLease | null }
   | { kind: 'self' | 'none' | 'server' | 'runnerClaim' }>;
@@ -206,12 +203,17 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     return { kind: 'lease', lease: Object.freeze({ ...run, standing }) };
   }
   if (source.kind === 'place') {
-    if (source.intent === 'dashboardCreate') return { kind: 'place', intent: source.intent, requestedNewId: selectors.requestedNewId };
     if (selection?.directive && snapshot.machineClaims.length && snapshot.machineClaims[0]?.member_id !== subject.memberId) return deny('not_claimant');
     // What the request or the machine's directive names comes first, then the Project its remote names.
-    const wanted = (selection?.directive ? placement?.told || null : projectId) ?? snapshot.remoteHolder;
-    const project = projects.find(row => row.projectId === wanted);
-    if (wanted !== null && !project) return deny('no_project');
+    const named = placement?.named ?? null, { remoteHolder } = snapshot;
+    const project = projects.find(row => row.projectId === (named ?? remoteHolder));
+    if (named !== null && !project) return deny('no_project');
+    // A credential bound to one Project places nothing anywhere else, and is told nothing of who holds the address.
+    if (subject.boundProjectId) {
+      if (!project && placement !== null && (placement.remote !== null || placement.told !== null)) return deny('no_project');
+    } else if (remoteHolder !== null && (named === null || projectId !== undefined) && !projects.some(row => row.projectId === remoteHolder)) {
+      return deny('repository_held', REPOSITORY_HELD);
+    }
     return { kind: 'place', intent: source.intent, destination: project && destination(project) };
   }
   if (source.kind === 'set') {
@@ -230,7 +232,6 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
   const project = projects[0];
   if (selection && !project) {
     if (source.kind === 'body' && source.operation === 'lookup') return deny('lookup_miss');
-    if (selectors.register && projectId && !subject.boundProjectId) return { kind: 'register', projectId };
     return deny('no_project');
   }
   if (held) {
@@ -318,7 +319,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
   declaration: AuthorizationDeclaration; bind?: WriteBinding; account?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
-  settle?: UploadSettlement; again?: () => Promise<Decision>; telemetryKey?: string; runnerExpiresAt?: number;
+  settle?: UploadSettlement; telemetryKey?: string; runnerExpiresAt?: number;
 }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
@@ -389,26 +390,23 @@ export function unrestrictedAdmission(decision: Authorized) {
     'an administrator admission over the whole server').memberId;
 }
 
-/** An administrator creating a Project from the dashboard, and the id their request asked for, if it named one. */
-export function requestedCreation(decision: Authorized) {
+/** Who a Project is created for, and the revision their memberships stood at. */
+const creatorOf = (decision: Authorized, admits: boolean, expected: string) => {
+  const { memberId, tokenId = null } = admittedMember(decision, admits, expected);
+  return { memberId, tokenId, revision: Number(decision.subject.membershipRevision) };
+};
+
+/** A person creating a Project: from the dashboard, or over the credential their machine presents. */
+export function creationAdmission(decision: Authorized) {
   const { scope } = decision;
-  const requested = scope.kind === 'place' && scope.intent === 'dashboardCreate' ? scope : undefined;
-  const { memberId } = admittedMember(decision, requested !== undefined && !decision.subject.tokenId, 'a dashboard creation');
-  return { memberId, requestedId: requested?.requestedNewId };
+  return creatorOf(decision, scope.kind === 'place' && (scope.intent === 'dashboardCreate' || scope.intent === 'joinCreate'), 'a creation admission');
 }
 
-/** A member whose machine asks for a new Project to connect a folder to. */
-export function joinCreation(decision: Authorized) {
-  const { scope, subject } = decision;
-  const { memberId } = admittedMember(decision, scope.kind === 'place' && scope.intent === 'joinCreate' && !!subject.tokenId, 'a join creation');
-  return { memberId };
-}
-
-/** What the decision read of the one repository a request places, or null where it named none. */
+/** What the decision read of the one repository a request places, or null where it named none. `bound` marks a credential that works in one Project alone. */
 export function placementAdmission(decision: Authorized) {
-  const { scope } = decision;
-  const { memberId, tokenId } = admittedMember(decision, scope.kind === 'place' || scope.kind === 'self', 'a placement admission');
-  return { memberId, tokenId, placed: admissions.get(decision)?.placement ?? null };
+  const { scope, subject } = decision;
+  return { ...creatorOf(decision, scope.kind === 'place' || scope.kind === 'self', 'a placement admission'),
+    bound: Boolean(subject.boundProjectId), placed: admissions.get(decision)?.placement ?? null };
 }
 
 /** The Project a remote led to, or null where the request named no remote to look up. */
@@ -418,11 +416,10 @@ export function lookupDestination(decision: Authorized): ProjectKey | null {
   return scope.kind === 'one' ? projectKey(scope) : null;
 }
 
-/** An administrator linking their own account while nobody has, and the Project their request is first to name, if it is. */
+/** An administrator linking their own account while nobody has. */
 export function bootstrapAdmission(decision: Authorized) {
-  const { scope } = decision;
   const { memberId, tokenId } = admittedMember(decision, decision.action === 'bootstrap' && !!decision.subject.tokenId, 'a bootstrap admission');
-  return { memberId, tokenId, registers: scope.kind === 'register' ? scope.projectId : undefined };
+  return { memberId, tokenId };
 }
 
 /** A machine at the one Project its request named. */
@@ -438,25 +435,6 @@ export function captureAdmission(decision: Authorized) {
   const settle = admissions.get(decision)?.settle;
   if (!settle || !(decision.action === 'capture' || (decision.action === 'append' && decision.resource.kind === 'raw'))) throw new Error('Expected a capture admission');
   return { ...machineAdmission(decision), settle };
-}
-
-/**
- * The first request to name a Project in its header registers it, as an admission of its own: the Project stays, whatever
- * becomes of the request. The request is then decided again, so it is served for the Project the store holds under that
- * name and under the rules every later request meets. A first link registers its Project with the key it mints instead.
- */
-export async function registeredDecision(decision: Authorized, clock: () => number, now: number): Promise<Decision> {
-  const { scope } = decision;
-  const held = admissions.get(decision);
-  if (scope.kind !== 'register' || held?.declaration.source.kind !== 'header') return decision;
-  const { memberId, tokenId } = admittedMember(decision, !!decision.subject.tokenId, 'a registration');
-  if (!tokenId) throw new Error('Expected a registration');
-  await registerProject({ db: admittedStore(decision, clock), memberId, now }, scope.projectId);
-  const again = await held.again!();
-  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that
-  // changed mid-request: a final answer here would misname the cause; the retry gets the true one.
-  if (again.kind === 'refused' ? again.code !== 'project_archived' : again.scope.kind === 'register') throw new TokenRevokedError(tokenId);
-  return again;
 }
 
 /** Decides one caller's calls of a protocol, each on what the store holds then. It carries no store, and takes no other caller. */
@@ -590,11 +568,11 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   let bind: WriteBinding | undefined, account: WriteBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;
-    const placed = scope.kind === 'place' && 'destination' in scope ? scope.destination : undefined;
+    const placed = scope.kind === 'place' ? scope.destination : undefined;
     const targets = scope.kind === 'one' ? [SingleProject.destination(scope)] : scope.kind === 'set' ? SelectedProjects.destinations(scope)
       : placed && [placed];
     const evidence = memberEvidence(snapshot, {
-      targets, active: selectors.capture || placed?.archivedAt === null, linked: principal.githubId, lapsed: principal.lapsed,
+      targets, joins: scope.kind === 'place' && !placed, active: selectors.capture || placed?.archivedAt === null, linked: principal.githubId, lapsed: principal.lapsed,
       machine: declaration.resolver === 'machine' || selectors.root ? selectors.machineId : undefined,
       credential: declaration.resolver === 'credential' ? selectors.tokenId : undefined,
       requester: declaration.resolver === 'run' ? decision.resource.runId : undefined,
@@ -624,7 +602,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   const { targetMember: target } = snapshot;
   const telemetryKey = principal.kind === 'telemetry' ? principal.keyId : declaration.source.kind === 'path' && declaration.source.parameter === 'keyId' ? selectors.params.keyId : undefined;
   admissions.set(decision, { declaration, bind, account, placement, telemetryKey, runnerExpiresAt: snapshot.worker?.expiresAt, settle: db && uploadSettlement(db),
-    decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
+    decisionsFor: db && (admitted => toolDecisions(db, admitted)), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null, membershipRevision: Number(target.membership_revision) }) });
   return decision;
 }

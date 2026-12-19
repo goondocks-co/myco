@@ -232,7 +232,8 @@ export async function fill(base: ParityTarget, projectId: string, { word, count,
   const failed = await claim(target, worker, await askTitle(target, held.sessions[1]!));
   await end(target, worker, failed, 'failed');
   held.remote = await mapped(target, worker, word, named);
-  await context(target, 'session', { kind: 'start', sessionId: held.sessions[0], remote: `https://${held.remote}` });
+  await context(target, 'session', { kind: 'start', sessionId: held.sessions[0] });
+  expect((await browser(target, '/members/projects/resolve', target.memberHeaders(), { rootKey: rootKey(), label: word, projectId: target.projectId, remote: `https://${held.remote}` })).body).toMatchObject({ projectId: target.projectId, created: false });
   held.curationRun = curated ? await previewedCuration(target, worker) : 'run_never';
   held.live = await keep(target, deployment, async runner => claim(target, runner, await askTitle(target, held.sessions[Math.min(2, count - 1)]!)));
   const queued = await dispatch(target, WAITS);

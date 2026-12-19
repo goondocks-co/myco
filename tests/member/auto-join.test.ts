@@ -35,7 +35,8 @@ import { helperPass } from '@myco/cli/member-helper.js';
 import { helperLogPath, kickHelper, runHelper, type HelperPass } from '@myco/member/helper.js';
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { defaultDeploymentPath } from '@myco/member/default-deployment.js';
-import { RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH } from '@goondocks/myco-shared/member-protocol';
+import { RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { membersOnly } from '../myco-server/helpers/projects.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { autoJoinHold } from '@myco/member/auto-join-hook.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
@@ -581,6 +582,21 @@ describe('myco member auto-join', () => {
     expect(rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM projects WHERE name = 'widget'`).get()).toEqual({ n: 0 });
     const told = await runHook('user-prompt-submit', { session_id: 'sess-x', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(told.stdout).toContain('creates projects only on its dashboard');
+  });
+
+  it('keeps what it holds of a repository whose project its person is not in, says whom to ask, and joins once they are added', async () => {
+    rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_1',1)");
+    const open = rig.env.env.MYCO_DB, root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    rig.env.env.MYCO_DB = membersOnly(open).store;
+    await runHook('session-start', { session_id: 'sess-k', hook_event_name: 'SessionStart', cwd: root, transcript_path: transcript(root, 'sess-k') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const held = listPending({ mycoHome, now: Date.now() }).map((p) => p.records);
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'no_project' });
+    const told = await runHook('user-prompt-submit', { session_id: 'sess-k', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    expect(told.stdout).toContain(REPOSITORY_HELD);
+    expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!.nextAttemptAt).toBeGreaterThan(Date.now());
+    expect([held[0]! > 0, listPending({ mycoHome, now: Date.now() })[0]!.records >= held[0]!, uncaptured()]).toEqual([true, true, []]);
+    rig.env.env.MYCO_DB = open;
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', projectId: 'proj_1' });
   });
 
   it('leaves a repository a join already connected as it stands, wherever it lies, and reports none of it', async () => {

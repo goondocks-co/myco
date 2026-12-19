@@ -77,6 +77,8 @@ const presenter = assertion<[token: string, member: string, machine: string | nu
 });
 
 interface WriteSelection {
+  /** Set where the request may place its person: the commit that does asserts their memberships itself. */
+  joins?: boolean;
   targets?: readonly Pick<ProjectEvidence, 'projectId' | 'startRevision'>[];
   active?: boolean;
   linked?: string;
@@ -90,9 +92,9 @@ interface WriteSelection {
 export function memberEvidence(snapshot: AuthorizationSnapshot, selection: WriteSelection) {
   const { subjectMember: m, targetMember: target, liveCredential: token } = snapshot;
   if (!m) throw new Error('Missing member evidence');
-  const { targets, active, linked, lapsed, machine, credential, requester } = selection;
+  const { targets, joins, active, linked, lapsed, machine, credential, requester } = selection;
   const checks: Bound[] = [actor.bind(m.id, m.role, m.role_revision, m.owner, m.owner_revision,
-    linked ?? null, snapshot.deploymentId, targets ? null : m.membership_revision)];
+    linked ?? null, snapshot.deploymentId, targets || joins ? null : m.membership_revision)];
   if (targets) checks.push(projects.bind(JSON.stringify(targets), m.id, token?.id ?? null, m.membership_revision, active ? 1 : 0));
   if (target || machine !== undefined || credential !== undefined || requester) {
     const run = snapshot.projects.find(row => row.runId === requester);

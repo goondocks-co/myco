@@ -109,7 +109,7 @@ it('records approval when member join writes a home pin, without approving a sep
   try {
     const joined = await runJoin(['https://pin-test.invalid', '--project', 'proj_test', '--token-env', 'TEST_TOKEN', '--root', project], {
       mycoHome: projectHome, env: { ...env, MYCO_HOME: projectHome, TEST_TOKEN: token }, stdout: () => {}, stderr: () => {},
-      fetch: async () => new Response(JSON.stringify({ ok: true, status: 'ok' }), { status: 200 }),
+      fetch: async () => new Response(JSON.stringify({ ok: true, status: 'ok', projectId: 'proj_test' }), { status: 200 }),
     });
     expect(joined?.projectId).toBe('proj_test');
   } finally { process.env.HOME = saved; }
@@ -160,7 +160,7 @@ it('approves an existing same-home pin on re-join even when the machine pin name
   try {
     const joined = await runJoin(['https://pin-test.invalid', '--project', 'proj_test', '--token-env', 'TEST_TOKEN', '--root', project], {
       mycoHome: projectHome, env: { ...env, MYCO_HOME: projectHome, TEST_TOKEN: mintMemberToken() }, stdout: () => {}, stderr: () => {},
-      fetch: async () => new Response(JSON.stringify({ ok: true, status: 'ok' }), { status: 200 }),
+      fetch: async () => new Response(JSON.stringify({ ok: true, status: 'ok', projectId: 'proj_test' }), { status: 200 }),
     });
     expect(joined?.projectId).toBe('proj_test');
     expect(process.exitCode ?? 0).toBe(0);

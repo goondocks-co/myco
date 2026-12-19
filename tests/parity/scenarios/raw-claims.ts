@@ -11,7 +11,6 @@ import { deviceMachine, person, type Person } from '../clients/identity.ts';
 import { createProject } from '../clients/requests.ts';
 import { seedMissingProvenance, seedUnknownEvent } from '../owner-review/historical-authority.ts';
 
-const PROJECTS = ['proj_claim_a', 'proj_claim_b'] as const;
 const SESSION = 'claim_history';
 const DAY_MS = 86_400_000;
 const CLI_TIMEOUT_MS = 30_000;
@@ -38,7 +37,9 @@ export const rawClaimsParity: ParityScenario = {
     const ownerMachine = await deviceMachine(target, target.ownerHeaders());
     const owner = { id: MEMBER_ID, machine: ownerMachine.machineId, tokenId: ownerMachine.tokenId, token: ownerMachine.token, headers: target.ownerHeaders() };
     const other = viewer(await person(target, '719003', { login: 'other' }));
-    for (const [index, projectId] of PROJECTS.entries()) expect((await createProject(target, projectId, `Claim archive ${index + 1}`)).status).toBe(201);
+    // The claim lists its Projects by id.
+    const PROJECTS = [await createProject(target, 'Claim archive 1'), await createProject(target, 'Claim archive 2')].sort() as [string, string];
+    const names = new Map<string, string>(((await (await request('/api/projects', target.ownerHeaders())).json()) as { projects: Array<{ projectId: string; name: string }> }).projects.map(row => [row.projectId, row.name]));
     const ownership = await (await request('/api/ownership', target.ownerHeaders())).json() as DeploymentOwnershipPreview;
     expect(ownership.ownerMemberId).toBeNull();
     expect((await (await request('/auth/me', owner.headers)).json() as { owner: boolean }).owner).toBe(false);
@@ -77,7 +78,7 @@ export const rawClaimsParity: ParityScenario = {
     }
     const preview = await (await request('/api/raw-claims', owner.headers)).json() as RawClaimPreview;
     expect(preview.complete).toBe(true);
-    expect(preview.projects).toEqual(PROJECTS.map((projectId, index) => ({ projectId, name: `Claim archive ${index + 1}`, kinds: [
+    expect(preview.projects).toEqual(PROJECTS.map((projectId, index) => ({ projectId, name: names.get(projectId)!, kinds: [
       { kind: 'blob', count: 1, oldestAt: oldest, newestAt: oldest },
       { kind: 'event', count: index === 0 ? 2 : 1, oldestAt: index === 0 ? oldest : newest, newestAt: newest },
       { kind: 'transcript', count: index === 0 ? 2 : 1, oldestAt: oldest, newestAt: index === 0 ? newest : oldest },
@@ -155,7 +156,7 @@ export const rawClaimsParity: ParityScenario = {
     expect((await otherTranscripts.json() as { transcripts: Array<{ transcriptId: string }> }).transcripts.map((row) => row.transcriptId)).toEqual(['known_transcript']);
     await seedUnknownEvent(target, PROJECTS[0], SESSION, now);
     const later = await (await request('/api/raw-claims', owner.headers)).json() as RawClaimPreview;
-    expect(later.projects).toEqual([{ projectId: PROJECTS[0], name: 'Claim archive 1', kinds: [{ kind: 'event', count: 1, oldestAt: now, newestAt: now }] }]);
+    expect(later.projects).toEqual([{ projectId: PROJECTS[0], name: names.get(PROJECTS[0])!, kinds: [{ kind: 'event', count: 1, oldestAt: now, newestAt: now }] }]);
     const outdated = await request('/api/raw-claims', owner.headers, { revision: preview.revision });
     expect({ status: outdated.status, body: await outdated.json() }).toEqual({ status: 409, body: { error: 'revision_conflict' } });
     await upload(unknownA.projectId, other.token, unknownA.text);

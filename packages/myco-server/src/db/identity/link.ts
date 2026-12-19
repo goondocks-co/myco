@@ -107,10 +107,6 @@ const replaceUnspent = write<[now: number, member: string, id: string]>({
 });
 export const linkMintWrite = (fields: { id: string; hash: string; memberId: string; now: number; expiresAt: number; issuedBy: string | null }): Bound<{ id: string }, 'write'> =>
   mint.bind(fields.id, fields.hash, fields.memberId, fields.now, fields.expiresAt, fields.issuedBy);
-export const LINK_NOT_MINTED = refusalCode('identity_link_not_minted');
-const minted = assertion<[id: string]>({ name: 'identity.linkMinted', refusal: LINK_NOT_MINTED, when: 'EXISTS (SELECT 1 FROM identity_link_authorities WHERE id=?1)' });
-/** Nothing else in the commit lands unless this key was minted in it. */
-export const requireLinkMint = (id: string): Bound => minted.bind(id);
 export const linkReplaceUnspentWrite = (now: number, memberId: string, id: string): Bound<never, 'write'> => replaceUnspent.bind(now, memberId, id);
 
 const preview = read<[hash: string, now: number], { id: string; label: string | null; revoked_at: number | null; role: string; admitted: number }>({

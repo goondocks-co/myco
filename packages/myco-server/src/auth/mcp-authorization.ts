@@ -23,7 +23,7 @@ export async function authorizeTool(ctx: ProtocolContext, declaration: Authoriza
     case 'no_project': throw new ToolError('invalid_input', decision.message);
     case 'write_target': throw new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${name}: a write names the project id or the repository's git remote`);
     case 'no_selector': throw new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${name}: this connection has no default project`);
-    case 'malformed': case 'lookup_miss': case 'not_found': case 'ended':
+    case 'repository_held': case 'malformed': case 'lookup_miss': case 'not_found': case 'ended':
     case 'unserved': case 'not_admin': case 'fresh_needs_admin': case 'not_owner':
     case 'owner_pending': case 'member_revoked': case 'not_claimant': case 'spore_import':
     case 'bootstrap': case 'credential_edit': case 'no_run': case 'run_scope':

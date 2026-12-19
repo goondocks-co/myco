@@ -11,7 +11,6 @@ import { PROJECT_MEMBERSHIP_STEP } from '@myco-server-worker/db/schema-steps-pro
 import { TELEMETRY_EXACT_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-exact.js';
 import { TELEMETRY_INTAKE_STEP } from '@myco-server-worker/db/schema-steps-telemetry-intake.js';
 import { TELEMETRY_SCOPE_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-scope.js';
-import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
 import { describe, expect, it } from 'bun:test';
 import { telemetryWorkDue } from '@myco-server-worker/db/telemetry/work.js';
@@ -291,7 +290,7 @@ describe('OpenTelemetry receiver', () => {
   it('never resolves an unnamed invocation to a nearby session on its repository and ref', async () => {
     const f = await fixture();
     await f.start('lead');
-    await recordProjectRemote(f.e.db, 'proj_1', 'example.test/team/repo', NOW, null);
+    f.e.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('example.test/team/repo','proj_1',1)");
     await f.send(telemetryBatch([
       telemetrySpan(1, { conversation: 'lead' }),
       telemetrySpan(3, { parent: 1, operation: 'invoke_agent', attributes: [

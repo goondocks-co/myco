@@ -13,8 +13,7 @@ export const plansAtScale: ParityScenario = {
     const stamp = Date.now();
     const session = `parity-plans-scale-${stamp}`;
     const count = 230;
-    const projectId = `proj_scale_${stamp}`;
-    expect((await createProject(target, projectId, 'Plan pagination')).status).toBe(201);
+    const projectId = await createProject(target, 'Plan pagination');
     target = { ...target, projectId, memberHeaders: (extra = {}) => targetHeaders({ 'x-myco-project': projectId, ...extra }) };
     await expectPersisted(await fetch(`${target.url}/events`, { method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' }, body: JSON.stringify({ eventId: crypto.randomUUID(), sessionId: session, kind: 'session.start', createdAt: stamp, channel: 'cli', producer: { adapter: 'parity', version: '1' }, payload: { agent: 'claude-code', startedAt: stamp } }) }), 'session.start');
     const saved: Array<{ id: string; updated: number }> = [];

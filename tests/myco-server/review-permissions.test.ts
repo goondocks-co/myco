@@ -116,31 +116,27 @@ test('grant lifecycle admits only its own sources and replacement, with one abse
   } finally { f.sqlite.close(); }
 });
 
-test('capture creation honors policy while existing projects remain writable', async () => {
+test('creation honors policy while existing projects remain writable', async () => {
   const f = await rig();
   try {
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',0,'test')");
     expect(await f.post('/members/projects', { name: 'blocked' })).toMatchObject({ persisted: false, code: 'auto_create_off' });
-    const response = await worker.fetch(memberPost(f.token.token, envelope(), '/events', { 'x-myco-project': 'fresh' }), f.env);
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ persisted: false, code: 'unavailable' });
-    expect(f.sqlite.query("SELECT project_id FROM projects WHERE project_id='fresh'").get()).toBeNull();
     expect(await f.post('/events', envelope())).toMatchObject({ persisted: true });
     const admin = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, f.now);
-    expect(await (await worker.fetch(memberPost(admin.token, envelope(), '/events', { 'x-myco-project': 'admin-fresh' }), f.env)).json()).toMatchObject({ persisted: true });
+    expect(await (await worker.fetch(memberPost(admin.token, { name: 'allowed' }, '/members/projects'), f.env)).json()).toMatchObject({ persisted: true, created: true });
   } finally { f.sqlite.close(); }
 });
 
 test('administrative project creation normalizes names and shares the global ceiling', async () => {
   const f = await rig();
   try {
-    expect((await f.owner('/api/projects', { projectId: 'blank', name: '   ' })).status).toBe(400);
-    const made = await f.owner('/api/projects', { projectId: 'named', name: '  Named  ' });
+    expect((await f.owner('/api/projects', { name: '   ' })).status).toBe(400);
+    const made = await f.owner('/api/projects', { name: '  Named  ' });
     expect(made.status).toBe(201);
-    expect(await made.json()).toMatchObject({ projectId: 'named', name: 'Named' });
+    expect(await made.json()).toMatchObject({ projectId: expect.stringMatching(/^proj_[0-9a-f]{32}$/), name: 'Named' });
     for (let i = 3; i < MAX_PROJECTS; i++) f.sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,0)', [`fill_${i}`, 'fill']);
-    expect((await f.owner('/api/projects', { projectId: 'full', name: 'Full' })).status).toBe(400);
-    expect(f.sqlite.query("SELECT project_id FROM projects WHERE project_id='full'").get()).toBeNull();
+    expect((await f.owner('/api/projects', { name: 'Full' })).status).toBe(409);
+    expect(f.sqlite.query("SELECT project_id FROM projects WHERE name='Full'").get()).toBeNull();
   } finally { f.sqlite.close(); }
 });
 

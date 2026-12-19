@@ -275,20 +275,10 @@ describe('project creation', () => {
   it('onboards a project, and the owner then mints an invitation for its runtime', async () => {
     const e = sqliteEnv();
     e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
-    const created = await worker.fetch(await asOwnerPost(e.db, '/api/projects', { projectId: 'proj_new', name: 'New' }), { ...e.env, ...OWNER_ENV });
+    const created = await worker.fetch(await asOwnerPost(e.db, '/api/projects', { name: 'New' }), { ...e.env, ...OWNER_ENV });
     expect(created.status).toBe(201);
     const minted = await worker.fetch(await asOwnerPost(e.db, '/api/enrollment', { memberId: 'mem_machine_1' }), { ...e.env, ...OWNER_ENV });
     expect(minted.status).toBe(201);
-  });
-
-  it('refuses a duplicate and an out-of-grammar id', async () => {
-    const e = sqliteEnv();
-    const dupe = await worker.fetch(await asOwnerPost(e.db, '/api/projects', { projectId: 'proj_1', name: 'One' }), { ...e.env, ...OWNER_ENV });
-    expect(dupe.status).toBe(400);
-    for (const projectId of ['..', 'has space', 'x'.repeat(65), '']) {
-      const res = await worker.fetch(await asOwnerPost(e.db, '/api/projects', { projectId, name: 'n' }), { ...e.env, ...OWNER_ENV });
-      expect({ projectId, status: res.status }).toEqual({ projectId, status: 400 });
-    }
   });
 });
 

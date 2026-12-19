@@ -109,8 +109,8 @@ export async function connectByRemote(env: Env, now: number, scope: { projectId:
 /**
  * Once the response is sent, connects the Project a GitHub remote was just bound to, when its binder may cause that and
  * the remote is still bound as that request bound it. The store carries the authority of the request that bound it.
- * Nothing is kept when GitHub refuses or cannot be asked, or the binder's authority changed. A later session does not
- * ask again, since the remote is already bound: an administrator's next visit to Settings → Repositories runs the pass.
+ * Nothing is kept when GitHub refuses or cannot be asked, or the binder's authority changed. A repository that joins
+ * later does not ask again, since the remote is already bound: an administrator's next visit to Settings → Repositories runs the pass.
  */
 export function connectAfterBinding(env: ServerEnv, binding: BoundRemote, clock: () => number): void {
   if (!githubAppConfigured(env)) return;

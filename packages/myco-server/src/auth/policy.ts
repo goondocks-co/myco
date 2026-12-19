@@ -57,11 +57,10 @@ export type AuthorizationSource =
   | { kind: 'body'; operation: 'dispatch' | 'enrollment' | 'lookup' }
   | { kind: 'oneOrServer'; selector: 'attention' | 'reread' | 'setting' }
   | { kind: 'set'; selector: 'namedOrMine' | 'mine' }
-  | { kind: 'header'; operation: 'existing' | 'register' }
+  | { kind: 'header' }
   | { kind: 'argumentThenHeader' }
-  | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: 'projectId' }
-  | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'> }
-  | { kind: 'self'; target?: 'bootstrapHeader' }
+  | { kind: 'place'; intent: keyof typeof placementIntent.key }
+  | { kind: 'self' }
   | { kind: 'server'; selector?: 'forbidProject' | 'requireTenancy' }
   | { kind: 'heldRun'; control?: RunControlName } | { kind: 'runnerClaim' }
   | { kind: 'lease'; evidence: 'current' | 'observedAttempt' };
@@ -105,13 +104,10 @@ function validSource(source: AuthorizationSource): boolean {
     case 'body': return ['dispatch', 'enrollment', 'lookup'].includes(source.operation);
     case 'oneOrServer': return ['attention', 'reread', 'setting'].includes(source.selector);
     case 'set': return source.selector === 'namedOrMine' || source.selector === 'mine';
-    case 'header': return source.operation === 'existing' || source.operation === 'register';
-    case 'place': return Object.hasOwn(placementIntent.key, source.intent)
-      && (source.intent !== 'dashboardCreate' || source.requestedNewId === 'projectId');
-    case 'self': return source.target === undefined || source.target === 'bootstrapHeader';
+    case 'place': return Object.hasOwn(placementIntent.key, source.intent);
     case 'server': return source.selector === undefined || source.selector === 'forbidProject' || source.selector === 'requireTenancy';
     case 'lease': return source.evidence === 'current' || source.evidence === 'observedAttempt';
-    case 'query': case 'own': case 'none': case 'argumentThenHeader': case 'heldRun': case 'runnerClaim': return true;
+    case 'header': case 'self': case 'query': case 'own': case 'none': case 'argumentThenHeader': case 'heldRun': case 'runnerClaim': return true;
     default: return false;
   }
 }

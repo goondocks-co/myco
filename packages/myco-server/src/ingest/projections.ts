@@ -17,7 +17,7 @@ import { type KindSpec, type Payload } from './kinds.js';
 
 import { emit, refusal, type Refusal } from '../telemetry.js';
 
-import { PROJECT_ARCHIVED } from './projects.js';
+import { PROJECT_ARCHIVED } from '../db/storage/project-archive.js';
 
 import { IMPORT_DISABLED } from '../core/import-policy.js';
 

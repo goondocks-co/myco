@@ -1,13 +1,15 @@
 import { expect } from 'bun:test';
-import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
+import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
+import { MAX_PROJECTS, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
-import { event, owner, untilPublished } from '../clients/requests.ts';
+import { browser, client } from '../clients/identity.ts';
+import { archived as whileArchived, event, owner, untilPublished } from '../clients/requests.ts';
 import { askTitle, captureSession, runList } from '../clients/runs.ts';
-import { ageRows, documentsPublished } from '../harness.ts';
+import { ageRows, documentsPublished, lit, memberHeadersFor } from '../harness.ts';
 import { carried } from './compare.ts';
 import { confined, type Persona } from './personas.ts';
-import { asking, secretsOf, send, type Walker } from './walk.ts';
-import { inProject, offer, reportSpans, set, type Held } from './worlds.ts';
+import { asking, secretsOf, send, type Others, type Walker } from './walk.ts';
+import { inProject, offer, reportSpans, rootKey, set, type Held } from './worlds.ts';
 
 /**
  * What a confined caller may still notice of a Project they are not in. Each was agreed, and each is asked here with the
@@ -103,4 +105,36 @@ export async function heldByTheServer(probe: Probe, persona: Persona): Promise<v
   await captureSession(target, untitled, 'Title one more session');
   await askTitle(target, untitled);
   await waits('concurrent_runs');
+}
+
+const unheld = (): string => `github.com/parity/${crypto.randomUUID()}`;
+
+/**
+ * A sandbox credential that names a repository’s address places nothing: the address stays with whoever held it or with
+ * no one, and every answer is the same whether the Project holding it is active, archived, or was never there.
+ */
+export async function heldAddress({ target }: Walker, bound: Persona, own: Held, { active, archived }: Pick<Others, 'active' | 'archived'>): Promise<void> {
+  const { token } = await bound.spare!();
+  const ask = async (path: string, body: unknown): Promise<Record<string, unknown>> => (await browser(target, path, memberHeadersFor(token, own.projectId), body)).body;
+  const starts = async (remote: string) => expect(await ask('/context/session', { kind: 'start', sessionId: crypto.randomUUID(), remote: `https://${remote}` })).toMatchObject({ persisted: true });
+  const nobodys = unheld();
+  for (const [remote, holder] of [[nobodys, []], [active.remote, [active.projectId]], [archived.remote, [archived.projectId]]] as const) {
+    await starts(remote);
+    const answer = await ask('/members/projects/resolve', { rootKey: rootKey(), label: 'met', remote: `https://${remote}` });
+    expect({ remote, answer }).toEqual({ remote, answer: { persisted: false, code: 'no_project', reason: 'Project not found' } });
+    expect(await ask('/members/projects/by-remote', { remote })).toEqual({ persisted: true, project: null });
+    expect((await target.sql(`SELECT project_id AS id FROM project_remotes WHERE remote = ${lit(remote)}`)).map(({ id }) => id)).toEqual([...holder]);
+  }
+  await whileArchived(target, own.projectId, () => starts(nobodys));
+  expect(await target.sql(`SELECT project_id FROM project_remotes WHERE remote = ${lit(nobodys)}`)).toEqual([]);
+}
+
+/** A Deployment that holds as many Projects as it may says so on every way to create one, and says neither how many that is nor whose they are. */
+export async function projectCeiling({ target }: Walker, member: Persona): Promise<void> {
+  const [{ held }] = await target.sql('SELECT COUNT(*) AS held FROM projects WHERE archived_at IS NULL') as [{ held: number }];
+  await target.sql(`INSERT INTO projects(project_id, name, created_at) WITH RECURSIVE filler(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM filler WHERE n < ${MAX_PROJECTS - held}) SELECT 'p-filler-' || n, 'filler', 1 FROM filler`);
+  const { token } = await member.spare!(), full = { status: 200, body: { persisted: false, code: 'refused', reason: PROJECT_LIMIT_REACHED } };
+  for (const [path, body] of [['/members/projects/resolve', { rootKey: rootKey(), label: 'met', remote: `https://${unheld()}` }], ['/members/projects', { name: 'met', remote: `https://${unheld()}` }]] as const)
+    expect(await client(target, path, body, token)).toMatchObject(full);
+  expect(await browser(target, '/api/projects', member.session!, { name: 'met' })).toMatchObject({ status: 409, body: { error: 'project_limit', reason: PROJECT_LIMIT_REACHED } });
 }

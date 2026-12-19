@@ -10,7 +10,7 @@ import { credentialSummaries, deploymentSummaries, type CredentialViewer, type S
 import { githubAppConfigured } from '../core/github-app.js';
 import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
 import { projectRepositories } from '../core/repositories.js';
-import { createJoinedProject, createRequestedProject } from '../core/project-creation.js';
+import { createOrJoinProject, type PlacedProject } from '../core/project-creation.js';
 import { placementOperations, type PlacementActor } from '../core/repository-placement.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { capturingProject } from '../db/storage/projects.js';
@@ -45,7 +45,6 @@ import type { ParsedTraces } from '../core/otlp.js';
 import { storeTelemetrySpans, type StoredTelemetry } from '../db/telemetry/ingest.js';
 import { runTools, type HeldRunCall, type RunPort, type RunPortName } from '../core/run-tools.js';
 import type { ContextTimings } from '../core/context-timing.js';
-import { recordProjectRemote } from '../core/remotes.js';
 import { writeSpore } from '../core/spore-admission.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
@@ -60,7 +59,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -913,25 +912,26 @@ export const administration = administrationOver('session');
 /** The same over the credential a member presents. */
 export const credentialAdministration = administrationOver('credential');
 
-interface CreationFields { form: BodyForm; name: unknown }
-
-/** Creates a Project from the dashboard. The id asked for is the decision's: the route learns only that none was named. */
-export function createProjectOperation(decode: (fields: CreationFields & { unnamed: boolean }) => { name: string } | Response,
-  present: (result: Awaited<ReturnType<typeof createRequestedProject>>) => Response) {
-  return memberOperation(dashboardPolicies.projectCreate, async (db, decision, _memberId, { now, form, body }) => {
-    const { memberId, requestedId } = requestedCreation(decision);
-    const input = decode({ form, name: body.name, unnamed: requestedId === undefined });
-    if (input instanceof Response) return input;
-    return present(await createRequestedProject({ db, memberId, now }, { projectId: requestedId ?? '', name: input.name }));
-  });
+/** The route names where a person creates a Project from, which brings its own policy. No request chooses its id; a repository's address comes with the name, where its request has one. */
+function creationOver(declaration: typeof dashboardPolicies.projectCreate | typeof dashboardPolicies.joinCreate) {
+  return (decode: (request: { form: BodyForm; fields: Readonly<Record<string, unknown>> }) => { name: string; remote: string | null } | Response,
+    present: (result: PlacedProject, now: number) => Response) =>
+    memberOperation(declaration, async (db, decision, _memberId, { env, now, form, body }, clock) => {
+      const creator = creationAdmission(decision);
+      const input = decode({ form, fields: body });
+      if (input instanceof Response) return input;
+      const result = await createOrJoinProject({ ...creator, db, now }, input);
+      if (!('refused' in result) && result.created && input.remote !== null) {
+        connectAfterBinding({ ...env, db: admittedStore(decision, clock) }, { projectId: result.projectId, remote: input.remote, boundBy: creator.memberId }, clock);
+      }
+      return present(result, now);
+    });
 }
 
-/** Creates a Project over a member's credential, under an id nothing in the request chooses. */
-export function joinProjectOperation(decode: (fields: CreationFields) => { name: string },
-  present: (result: Awaited<ReturnType<typeof createJoinedProject>>) => Response) {
-  return memberOperation(dashboardPolicies.joinCreate, async (db, decision, _memberId, { now, form, body }) =>
-    present(await createJoinedProject({ db, memberId: joinCreation(decision).memberId, now }, decode({ form, name: body.name }))));
-}
+/** Creates a Project from the dashboard. */
+export const createProjectOperation = creationOver(dashboardPolicies.projectCreate);
+/** Creates a Project over a member's credential. */
+export const joinProjectOperation = creationOver(dashboardPolicies.joinCreate);
 
 type Placements = typeof placementOperations;
 type PlacementName = keyof Placements;
@@ -958,14 +958,13 @@ export function repositoryOperation<const N extends PlacementName>(
 ) {
   const run = placements[name];
   return memberOperation<(typeof placementPolicies)[N]>(placementPolicies[name], async (db, decision, _memberId, { env, now, form, body }, clock) => {
-    const { memberId, tokenId = null, placed } = placementAdmission(decision);
+    const { placed, ...actor } = placementAdmission(decision);
     const input = decode({ form, fields: body });
     if (input instanceof Response) return input;
     if (placed === null) throw new Error('Expected a repository on an admitted machine');
-    // What follows the answer carries the same decision through a store of its own.
     const connectLater: PlacementActor['connectLater'] = binding => connectAfterBinding({ ...env, db: admittedStore(decision, clock) }, binding, clock);
     const { machineId, rootKey } = placed;
-    return present(await run({ db, memberId, tokenId, now, placed, connectLater }, input), { machineId, rootKey });
+    return present(await run({ ...actor, db, now, placed, connectLater }, input), { machineId, rootKey });
   });
 }
 
@@ -1043,8 +1042,8 @@ export function sporeOperation(serve: (machine: SporeMachine, body: DecodedBody)
 }
 
 /**
- * The same with what composing a block takes. A remote the machine reports is bound to the admitted Project and chooses
- * none. What follows the answer carries the same decision through a store of its own.
+ * The same with what composing a block takes. What follows the answer carries the same decision through a store of its
+ * own.
  */
 function contextMachine(db: RelationalStore, decision: Authorized, input: SessionInput, clock: () => number) {
   const { env, credential, timings } = input;
@@ -1059,9 +1058,6 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     mask: () => captureMask(guarded),
     semantic: () => resolveSemanticSearch(guarded),
     startTurnLater: (sessionId: string, promptId: string | null, askedAt: number | null) => noteTurnStarted(later(), { ...writer, now }, sessionId, promptId, askedAt),
-    async bindRemote(remote: string) {
-      if (await recordProjectRemote(db, projectId, remote, now, memberId)) connectAfterBinding(later(), { projectId, remote, boundBy: memberId }, clock);
-    },
     settings() {
       if (!credential) throw new Error('Expected a credential admission');
       return machineExchange(db, { ...writer, memberId, admitted: admittedProjects(exchangeAdmission(decision).projects) }, credential.report, clock).settings();
@@ -1074,11 +1070,11 @@ export function contextOperation(serve: (machine: ContextMachine, body: DecodedB
   return memberOperation(dashboardPolicies.machineMemory, (db, decision, _memberId, input, clock) => serve(contextMachine(db, decision, input, clock), machineBody(input)));
 }
 
-/** Mints the key that links the first administrator's account. The Project its request is first to name is created with it. */
+/** Mints the key that links the first administrator's account. */
 export function firstLinkOperation(present: (issued: { key: string; expiresAt: number } | null) => Response) {
   return memberOperation(dashboardPolicies.firstLink, async (db, decision, _memberId, { now }) => {
-    const { memberId, tokenId, registers } = bootstrapAdmission(decision);
-    const issued = await issueIdentityLinkAuthority(db, memberId, now, { registers });
+    const { memberId, tokenId } = bootstrapAdmission(decision);
+    const issued = await issueIdentityLinkAuthority(db, memberId, now);
     if (issued === null) emit({ kind: 'ingest_refused', memberId, tokenId, reason: 'link_requires_admin' });
     return present(issued);
   });

@@ -55,8 +55,7 @@ export const otlpReceiver: ParityScenario = {
     expect(
       (await fetch(`${target.url}/api/projects`, { headers: { authorization: `Bearer ${key}` } })).status,
     ).toBe(401);
-    const otherProject = `otel-other-${Date.now()}`;
-    expect((await createProject(target, otherProject, 'Telemetry duplicate')).status).toBe(201);
+    const otherProject = await createProject(target, 'Telemetry duplicate');
     const shared = `otel-shared-${Date.now()}`;
     await event(target, shared, 'session.start', { agent: 'codex', startedAt: Date.now() });
     await event(target, shared, 'session.start', { agent: 'codex', startedAt: Date.now() }, Date.now(), otherProject);

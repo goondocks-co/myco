@@ -14,7 +14,8 @@ import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js
 import { run as login } from '@myco/cli/login.js';
 import { runJoin } from '@myco/cli/member.js';
 import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
-import { deploymentScopedHeaders, RESOLVE_PROJECT_PATH } from '@goondocks/myco-shared/member-protocol';
+import { deploymentScopedHeaders, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { membersOnly } from '../myco-server/helpers/projects.js';
 import { unjoinedRig } from '../member/helpers/server.js';
 
 describe('myco member join inside a repository', () => {
@@ -131,6 +132,28 @@ describe('myco member join inside a repository', () => {
     const fourth = repo('fourth');
     expect(await runJoin([], deps(rig, fourth, { ask: async () => '9' }))).toBeNull();
     expect(readRegistryEntry(fourth, home)).toBeNull();
+  });
+
+  it('binds a repository’s address to the project chosen for it, and creates no second project for an address already held', async () => {
+    const rig = await signedIn(), addressed = (name: string, address: string) => { const dir = repo(name); execFileSync('git', ['remote', 'add', 'origin', `git@git.example:team/${address}.git`], { cwd: dir }); return dir; };
+    const holders = () => rig.env.sqlite.query('SELECT remote, project_id AS id FROM project_remotes ORDER BY remote').all();
+    const made = (await runJoin(['--new'], deps(rig, addressed('work', 'work'))))!.projectId;
+    expect((await runJoin(['--project', made], deps(rig, addressed('docs', 'docs'))))?.projectId).toBe(made);
+    expect(holders()).toEqual([{ remote: 'git.example/team/docs', id: made }, { remote: 'git.example/team/work', id: made }]);
+    const clone = addressed('work-again', 'work'), before = projects(rig);
+    expect(await runJoin(['--new', 'Another'], deps(rig, clone))).toBeNull();
+    expect(err.join('\n')).toContain(`this repository already belongs to project work (${made})`);
+    expect([projects(rig), readRegistryEntry(clone, home)]).toEqual([before, null]);
+    // The same address held by a project its person is not in: one sentence, however the folder was to be connected.
+    rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('git.example/team/theirs','proj_1',1)");
+    rig.env.env.MYCO_DB = membersOnly(rig.env.env.MYCO_DB).store;
+    const theirs = addressed('theirs', 'theirs');
+    for (const args of [['--new'], ['--project', made]]) {
+      err.length = 0;
+      expect(await runJoin(args, deps(rig, theirs))).toBeNull();
+      expect(err).toEqual([`myco member join: ${REPOSITORY_HELD}`]);
+    }
+    expect([projects(rig), readRegistryEntry(theirs, home)]).toEqual([before, null]);
   });
 
   it('refuses outside a repository and on a machine not signed in, naming what to do', async () => {

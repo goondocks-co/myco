@@ -9,14 +9,14 @@ import { commit, commitNamed, refused, type Bound } from '../db/index.js';
 import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
-import { capturingRead, creationRefusal, creationStillAllowed, joinRepository, requireProjectCreation } from '../db/storage/projects.js';
+import { capturingRead, creationStillAllowed } from '../db/storage/projects.js';
 import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
 import { ownMachineNames } from '../read/capture.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
 import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
-import { freshProjectId } from './project-creation.js';
+import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
 export interface Placement {
@@ -26,6 +26,8 @@ export interface Placement {
   readonly remote: string | null;
   /** What this machine reported of the repository for this member, or null where it reported nothing. */
   readonly reported: Readonly<{ label: string; remote: string | null }> | null;
+  /** The Project a request named, or else the one the machine is told to join, before anyone asks who may reach it. */
+  readonly named: string | null;
   /** What the machine is told to join: a Project, `''` for whichever its remote names, or null where it is told nothing. */
   readonly told: string | null;
   /** The stored text of it, which a commit asserts. */
@@ -33,7 +35,7 @@ export interface Placement {
   readonly documents: RootDocuments | null;
   /** Who holds the remote now. `projectId` is null for a Project this member may not reach. */
   readonly holder: Readonly<{ projectId: string | null; archived: boolean }> | null;
-  /** The Project a dashboard request named, or the one the machine is told to join. */
+  /** That Project, or null where this member may not reach it. */
   readonly requested: Readonly<{ projectId: string; archived: boolean }> | null;
   /** Whether this member's machines may create a Project. */
   readonly mayCreate: boolean;
@@ -41,8 +43,9 @@ export interface Placement {
 
 interface Member { db: RelationalStore; memberId: string; now: number }
 /** A member whose request a decision placed. `connectLater` connects a newly bound remote's repository after the answer. */
-export interface PlacementActor extends Member {
-  tokenId: string | null;
+export interface PlacementActor extends Creator {
+  /** The credential works in one Project alone: it creates none and binds no address. */
+  bound: boolean;
   placed: Placement;
   connectLater: (binding: BoundRemote) => void;
 }
@@ -64,45 +67,47 @@ async function unlessMoved<Result>(run: () => Promise<Result>): Promise<Result |
 }
 
 /** The Project a machine's repository joins. One that joins is no longer reported. One that cannot is, with why. */
-async function resolve({ db, memberId, tokenId, now, placed, connectLater }: PlacementActor, { label, held, sessions }: Sighting) {
-  const { machineId, rootKey, remote, told, entry, documents, holder } = placed;
+async function resolve({ placed, connectLater, bound, ...creator }: PlacementActor, { label, held, sessions }: Sighting) {
+  const { db, memberId, now } = creator;
+  const { machineId, rootKey, remote, named, requested, told, entry, documents, holder } = placed;
   const guards: Bound[] = [stillTold(machineId, rootKey, entry)];
-  const writes = [clearUncaptured(machineId, rootKey)];
+  const writes: Bound[] = [clearUncaptured(machineId, rootKey)];
   const miss = async (missed: UncapturedReason, of: 'told' | 'holder' | null = null) => {
     await commit(db, ...guards, recordUncaptured({ machineId, memberId, rootKey, label, remote, reason: missed, held, sessions, now }));
     return { missed, of };
   };
-  if (told === null && remote === null) return miss('no_remote');
-  if (holder !== null || told) {
-    const destination = told ? placed.requested : holder;
+  if (named === null && told === null && remote === null) return miss('no_remote');
+  if (holder !== null || named !== null) {
+    const destination = named !== null ? requested : holder;
     if (!destination?.projectId) throw new Error('Expected an admitted destination');
-    if (destination.archived) return miss('archived', told ? 'told' : 'holder');
-    if (!told && remote !== null) guards.push(stillHeld(remote, destination.projectId));
+    if (destination.archived) return miss('archived', named !== null ? 'told' : 'holder');
+    // The Project it joins by name takes an address nothing holds; one joined by its address keeps it.
+    const binding = named !== null && holder === null && remote !== null && !bound ? { projectId: destination.projectId, remote, boundBy: memberId } : null;
+    if (binding) writes.push(remoteBinding(binding, now));
+    if (remote !== null && (named === null || binding)) guards.push(stillHeld(remote, holder === null ? null : destination.projectId));
     const { project } = await commitNamed(db, { guards, writes, project: capturingRead(destination.projectId) });
+    if (binding) connectLater(binding);
     return { ...project.results[0]!, created: false };
   }
-  const request = { projectId: freshProjectId(), name: label, now };
+  if (bound) throw new Error('A credential bound to one Project places nothing elsewhere');
   if (remote !== null) {
-    const joined = await joinRepository(db, { ...request, remote }, { memberId, tokenId }, { guards, writes });
+    const joined = await createOrJoinProject(creator, { name: label, remote }, { guards, writes });
     if (!('refused' in joined)) {
       // A Project created here bound its remote in the same commit: the first binding connects it when its binder may.
       if (joined.created) connectLater({ projectId: joined.projectId, remote, boundBy: memberId });
       return joined;
     }
-    return joined.refused === 'no_project' ? { refused: joined.refused } : miss(joined.refused, 'holder');
+    if (joined.refused === 'held') return { refused: joined.refused };
+    return miss(joined.refused === 'invalid_field' ? 'refused' : joined.refused, 'holder');
   }
   // A repository with no remote keeps the Project it is given, so its next resolve joins the same one: both land, or neither.
-  try {
-    const written = await connectMachineRoot(db, machineId, rootKey, request.projectId, memberId, now,
-      { documents, guards: [...guards, ...requireProjectCreation(request, memberId)], writes });
-    if (!written.applied) return { refused: written.reason, detail: written.detail };
-  } catch (error) {
-    const reason = creationRefusal(error);
-    if (reason === null) throw error;
-    return miss(reason === 'invalid_field' ? 'refused' : reason);
-  }
-  emit({ kind: 'project_created', projectId: request.projectId, actor: memberId });
-  return { projectId: request.projectId, name: label, created: true };
+  const created = await createProjectWith(creator, { name: label, remote }, (change, projectId) =>
+    connectMachineRoot(db, machineId, rootKey, projectId, memberId, now, { documents, guards: [...guards, ...change], writes }));
+  if ('refused' in created) return miss(created.refused === 'auto_create_off' ? created.refused : 'refused');
+  const { projectId, landed } = created;
+  if (!landed.applied) return { refused: landed.reason, detail: landed.detail };
+  emit({ kind: 'project_created', projectId, actor: memberId });
+  return { projectId, name: label, created: true };
 }
 
 /**

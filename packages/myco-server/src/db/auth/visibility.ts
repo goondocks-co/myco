@@ -78,7 +78,8 @@ const selected = read<[ids: string, remote: string | null, member: string | null
 
 export function selectedProjects(selection: ProjectSelection, member?: string, token?: string, grant?: string, run?: string) {
   const { ids, remote, blob, cancel, directive, uncaptured } = selection;
-  return selected.bind(JSON.stringify(ids.length ? ids : [null]), remote ? projectRemoteName(remote) : null,
+  // A machine names a Project beside its remote, and the Project holding that remote is read too.
+  return selected.bind(JSON.stringify(ids.length && !directive ? ids : [...ids, null]), remote ? projectRemoteName(remote) : null,
     member ?? null, token ?? null, grant ?? null, run ?? null, blob ?? null, cancel ?? null,
     directive?.machine ?? null, directive?.root ?? null, uncaptured?.machine ?? null, uncaptured?.root ?? null, selection.runId ?? null);
 }

@@ -11,6 +11,7 @@ import type { LaunchctlRunner } from '@myco/member/legacy-service/launchd.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { resolvePackageRoot } from '@myco/symbionts/detect.js';
+import { seedProjects } from '../myco-server/helpers/projects.js';
 import { memberRig,tempMycoHome,TEST_MACHINE_ID,type MemberRig } from '../member/helpers/server.js';
 
 export const SERVER = 'https://member-test.invalid';
@@ -141,6 +142,7 @@ export async function openCutoverProjects(): Promise<CutoverProjects> {
   const m = await machine();
   const heldHome = process.env.HOME; process.env.HOME = m.home;
   const personal = await memberRig({ projectId: HOMELAB_ID });
+  await seedProjects(m.rig.env.db, HOMELAB_ID);
   await settingsWriter(personal.env.db).setLeaf('import.spores_enabled', true, 'mem_machine_1', Date.now());
   const homelab = path.join(m.home, 'Repos', 'homelab');
   fs.mkdirSync(homelab, { recursive: true }); execFileSync('git', ['init', '-q', homelab]);

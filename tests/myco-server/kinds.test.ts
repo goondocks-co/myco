@@ -2,6 +2,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { describe, it, expect } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { seedProjects } from './helpers/projects.js';
 import { KINDS, kindSpec, parsePayload, blobFields, promptReferenceFields, orderingFields, idFields, PROMPT_ORIGINS, PLAN_STATUSES, MAX_ARRAY_ITEMS, MAX_TIME_MS, PROMPT_REFERENCE_COLUMNS, type Bound, type IdRole } from '@myco-server-worker/ingest/kinds.js';
 import { acceptableProjectName, basenameOf, planKind, type WriteContext } from '@myco-server-worker/ingest/projections.js';
 import { MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
@@ -564,9 +565,10 @@ describe('kind catalogue', () => {
     expect(ownAbsent).toEqual({ persisted: false, code: 'blob_absent', reason: `blob not present: ${absent}` });
   });
 
-  it('names a capture-created Project after the first start that carries a usable origin path, and leaves a renamed or onboarded Project alone', async () => {
+  it('names a Project still called by its id after the first start that carries a usable origin path, and leaves a renamed or onboarded Project alone', async () => {
     const e = sqliteEnv();
     const t = await member(e);
+    await seedProjects(e.db, 'proj_fresh', 'proj_pathless', 'proj_home', 'proj_dot', 'proj_root', 'proj_blank', ...Array.from({ length: 5 }, (_, index) => `proj_bad_name_${index}`));
     const nameOf = (id: string) => (e.sqlite.query(`SELECT name FROM projects WHERE project_id = ?`).get(id) as { name: string } | null)?.name;
     const start = async (project: string, session: string, n: number, payload: Record<string, unknown>) =>
       (await json(await worker.fetch(memberPost(t.token, envelope({ eventId: uuid(n), sessionId: session, kind: 'session.start', createdAt: n, payload }), '/events', { [PROJECT_HEADER]: project }), e.env))).persisted;

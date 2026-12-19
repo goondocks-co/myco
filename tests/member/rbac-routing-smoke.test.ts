@@ -46,16 +46,15 @@ function querySession(database: string): number {
   finally { db.close(); }
 }
 
-async function createDeployment(index: number, bound = false): Promise<Deployment> {
+async function createDeployment(index: number): Promise<Deployment> {
   const dir = path.join(scratch, `deployment-${index}`);
   fs.mkdirSync(dir, { recursive: true });
   const database = path.join(dir, 'myco.sqlite');
   const sqlite = schemaSqlite();
   sqlite.query('INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 0)').run(PROJECT, `route-${index}`);
   sqlite.query('INSERT INTO members (id, label, created_at, revoked_at) VALUES (?, ?, 0, NULL)').run(`mem_route_${index}`, `route-${index}`);
-  const { token, tokenId } = await issueMemberToken(sqliteRelationalStore(sqlite),
+  const { token } = await issueMemberToken(sqliteRelationalStore(sqlite),
     { memberId: `mem_route_${index}`, machineId: 'machine_routing_same' }, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false });
-  if (bound) sqlite.run("UPDATE member_credentials SET purpose='sandbox', bound_project_id=?, source_enrollment_id='e' WHERE id=?", [PROJECT, tokenId]);
   fs.writeFileSync(database, sqlite.serialize());
   sqlite.close();
 
@@ -215,7 +214,12 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('routes one machine and ide
 }, 120_000);
 
 it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project while the other folder delivers through the compiled member', async () => {
-  const deployment = await createDeployment(2, true);
+  const deployment = await createDeployment(2);
+  const change = (sql: string) => {
+    const db = new Database(deployment.database);
+    try { db.run('PRAGMA foreign_keys = OFF'); db.run(sql); } finally { db.close(); }
+  };
+  change("INSERT INTO projects (project_id, name, created_at) VALUES ('proj_missing', 'missing', 0)");
   const connect = async (projectId: string) => {
     const root = path.join(scratch, projectId);
     execFileSync('git', ['init', '-q', root], { env: childEnv() });
@@ -227,6 +231,7 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project wh
   };
   const gone = await connect('proj_missing');
   const live = await connect(PROJECT);
+  change("DELETE FROM projects WHERE project_id = 'proj_missing'");
   for (const { root } of [gone, live]) {
     const drained = await cli(root, ['member', 'drain']);
     expect(drained.code, drained.err).toBe(0);

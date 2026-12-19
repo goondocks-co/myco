@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { HELD_CAPTURE_TTL_DAYS, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import { HELD_CAPTURE_TTL_DAYS, type HeldState, type UncapturedReason, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { resolveRepositoryProjectRoot, isSafeProjectRoot } from '../project-root.js';
 import { canonicalPath, canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
@@ -726,7 +726,7 @@ const CONNECT_HINT = 'or run `myco member join` in it';
  * What is held of it is said too: held for the TTL, or held no more, past the cap or with age.
  */
 export function notCapturedNotice(
-  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'serverUrl' | 'placement'>, autoJoinRoots: readonly string[], end: Pick<HeldEnd, 'held'> | null,
+  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail' | 'serverUrl' | 'placement'>, autoJoinRoots: readonly string[], end: Pick<HeldEnd, 'held'> | null,
 ): string | null {
   // The member asked never to be asked about it: nothing is said.
   if (state.placement === 'quiet') return null;
@@ -740,6 +740,7 @@ export function notCapturedNotice(
     return `Myco is not capturing this repository yet: it is outside the folders this machine captures (${autoJoinRoots.join(', ') || 'none'}). Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
   if (state.outcome !== 'missed') return null;
+  if (state.reason === undefined && state.detail === REPOSITORY_HELD) return `Myco is not capturing this repository yet. ${REPOSITORY_HELD} ${held}`;
   switch (state.reason) {
     case 'no_remote': return `Myco is not capturing this repository yet: it has no git remote, so Myco cannot tell which project it belongs to. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
     case 'auto_create_off': return `Myco is not capturing this repository yet: ${state.serverUrl} creates projects only on its dashboard. An admin can connect it from "Needs you", ${CONNECT_HINT} with --project <name>. ${held}`;

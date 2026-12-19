@@ -25,7 +25,9 @@ export const settingsWriteRefusal = vocabulary(...settingsRefusal.values, 'malfo
 export const familyRefusal = vocabulary('not_found', 'of_not_in_family', 'invalid_cursor');
 export const claimRefusal = vocabulary('no_work', 'no_harness', 'at_limit', 'lost_race', 'paused');
 export const contactOutcome = vocabulary('claimed', ...claimRefusal.values);
-export const connectRefusal = vocabulary('archived', 'remote_bound', 'auto_create_off');
+export const connectRefusal = vocabulary('archived', 'remote_bound', 'auto_create_off', 'no_project');
+/** What anyone is told when the Deployment holds as many Projects as it may. */
+export const PROJECT_LIMIT_REACHED = 'This server is at its Project limit.';
 export const maintenanceRefusal = vocabulary('unsupported', 'not_configured', 'already_running', 'not_due');
 export const revokeMemberRefusal = vocabulary(
   'absent', 'already_revoked', 'last_member', 'last_admin', 'active_owner',

@@ -14,7 +14,7 @@ import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } fr
 import { revisionHeaders } from '../settings-revision.ts';
 import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
-import { reportRepository, standing, type PersonaName } from './personas.ts';
+import { confined, reportRepository, standing, type PersonaName } from './personas.ts';
 import type { Ask, Asked } from './values.ts';
 import { cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
 
@@ -34,8 +34,6 @@ export interface Write {
   storesNothing?: true;
   /** Counts what it refuses against its sender, so its own write is the one request it is sent in its own Project. */
   counted?: true;
-  /** A gap the design hands to commit 8: a confined persona is admitted today, and gaps.ts holds the answer. */
-  owed?: true;
   /** What everyone is told on a Deployment that was set up without what the case works. */
   absent?: RegExp;
 }
@@ -248,7 +246,9 @@ const GIVEN: Record<string, Writing> = {
   'POST /members/join': { needs: ({ target }) => posted(target, '/api/enrollment', { role: 'member' }, 201), ask: (_, { key }) => ({ body: { key, machineId: `machine_${crypto.randomUUID()}` } }) },
   'POST /members/link-github': { needs: unlinked, undo: relinked, refuses: { member: 'link_requires_admin', 'bound credential': 'non_rotating' } },
   'POST /members/projects': { ask: () => ({ body: { name: `made-${crypto.randomUUID()}` } }), refuses: { 'bound credential': 'not_admin' } },
-  'POST /members/projects/resolve': { owed: true, ask: () => ({ body: { rootKey: rootKey(), label: `met-${crypto.randomUUID()}`, remote: `https://github.com/parity/${crypto.randomUUID()}.git` } }) },
+  // A confined persona names the address of the Project it is about, which joins its own and no other. Anyone else meets a repository no Project holds.
+  'POST /members/projects/resolve': { ask: ({ persona, held }) => ({ body: { rootKey: rootKey(), label: `met-${crypto.randomUUID()}`,
+    remote: `https://${!confined(persona) ? `github.com/parity/${crypto.randomUUID()}` : held.remote.includes('/') ? held.remote : `github.com/parity/${held.remote}`}` } }) },
   'POST /members/uncaptured': { ask: () => ({ body: { rootKey: rootKey(), label: 'scratch', reason: 'no_remote' } }) },
   'POST /members/uncaptured/state': ofItself(reported, ({ rootKey }) => ({ rootKey, state: 'withdrawn' })),
   'POST /members/harnesses/report': { ask: ({ now }) => ({ body: { harnesses: [{ id: 'cursor', provisioned: true, state: 'ready', ranAt: now }] } }) },
@@ -258,7 +258,7 @@ const GIVEN: Record<string, Writing> = {
     ask: async ({ target }, { key, sub }) => ({ headers: await accountSession(target, sub!), body: { key, confirm: true } }),
   },
 
-  'POST /api/projects': { ask: () => ({ body: { projectId: `p-${crypto.randomUUID()}`, name: `made-${crypto.randomUUID()}` } }) },
+  'POST /api/projects': { ask: () => ({ body: { name: `made-${crypto.randomUUID()}` } }) },
   'POST /api/projects/{projectId}/archive': { undo: asked => posted(asked.target, `${project(asked)}/unarchive`) },
   'POST /api/projects/{projectId}/unarchive': { needs: async asked => { await posted(asked.target, `${project(asked)}/archive`); return {}; } },
   'PATCH /api/projects/{projectId}': { ask: () => ({ body: { name: `renamed-${crypto.randomUUID()}` } }) },

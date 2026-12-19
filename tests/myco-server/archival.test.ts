@@ -66,14 +66,6 @@ describe('an archived project', () => {
     expect((await r.post({ eventId: uuid(13) })).persisted).toBe(true);
   });
 
-  it('does not stop a project the server has never seen from being resolved into existence, unarchived', async () => {
-    const r = await rig();
-    await r.ownerPost('/api/projects/proj_1/archive');
-    expect((await r.post({ eventId: uuid(14) }, 'proj_fresh')).persisted).toBe(true);
-    const listed = (await r.owner('/api/projects')).projects as { projectId: string }[];
-    expect(listed.map((p) => p.projectId)).toContain('proj_fresh');
-  });
-
   it('leaves the default listing and appears on request, with who archived it told to an administrator alone; the status receipt marks it', async () => {
     const r = await rig();
     await r.ownerPost('/api/projects/proj_1/archive');

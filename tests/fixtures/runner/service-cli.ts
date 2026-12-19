@@ -46,7 +46,7 @@ if (args[0] === 'prepare') {
     if (pathname === '/auth/device/start') return Response.json({ device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
     if (pathname === '/auth/device/poll' || pathname === '/members/join') return Response.json(answer);
     if (pathname === '/members/settings') return Response.json({ leaves: {} });
-    return Response.json({ healthy: true, context: [] });
+    return Response.json({ healthy: true, context: [], projectId: 'proj_fixture' });
   }) as typeof fetch;
   const memberDeps = { mycoHome, cwd: process.cwd(), packageRoot: process.env.MYCO_FIXTURE_PACKAGE_ROOT!, fetch: memberFetch, worker: deps, agents: () => ['codex'], sleep: async () => {} };
   let ok: boolean;

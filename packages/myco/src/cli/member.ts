@@ -23,9 +23,9 @@ export { MemberRepairBusyError } from './member-repair.js';
  * attempts found no membership at all; `mcp-headers` prints the member
  * headers a remote MCP entry asks for.
  */
-import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, PROJECT_BY_REMOTE_PATH } from '@goondocks/myco-shared/member-protocol';
+import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, PROJECT_BY_REMOTE_PATH, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, rootKeysFor } from '../member/auto-join.js';
+import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor } from '../member/auto-join.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
@@ -73,7 +73,7 @@ import { folderWords, harnessSettingsFolders, registrationDirectories, removeReg
 import { canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { keepCurrent, reportHarnesses, HARNESS_REPORT_WINDOW_MS, type KeepCurrentResult } from '@myco/cli/member-keep-current.js';
 import { getPluginVersion } from '../version.js';
-import { openDeployment, openDeploymentRequests, postRoute, ROUTE_MISSING } from './deployment-reader.js';
+import { openDeployment, openDeploymentRequests, postRoute, ROUTE_MISSING, type DeploymentOutcome } from './deployment-reader.js';
 import { detectMachineInstalledSymbionts, loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { MemberPendingLogoutError, MemberProvisionConflictError, SymbiontInstaller } from '../symbionts/installer.js';
 import { ensureGitIgnored } from '@myco/utils/git-exclude.js';
@@ -240,10 +240,24 @@ function parseJoin(args: readonly string[]): JoinArgs {
 }
 
 /**
+ * Join a folder to the project its person chose, where its remote is bound while no project holds it. Why it did not
+ * join, in words, or null once it has.
+ */
+async function placeFolder(post: (route: string, body: Record<string, unknown>) => Promise<DeploymentOutcome<Record<string, unknown>>>,
+  root: string, mycoHome: string, projectId: string): Promise<string | null> {
+  const { rootKey, label, remote } = repositoryAt(root, mycoHome);
+  const placed = await post(RESOLVE_PROJECT_PATH, { rootKey, label, projectId, ...(remote === null ? {} : { remote: `https://${remote}` }) });
+  // A server from before joining by id answers with the project it found or made for the remote.
+  if (placed.ok) return placed.value.projectId === projectId ? null : 'This server cannot join a folder to a Project by its id yet, so nothing was joined. Update the server, then join again.';
+  const { code, message } = placed.error;
+  return code !== 'no_project' ? message : message === REPOSITORY_HELD ? message : 'This Project is unavailable to this credential. Capture stays on this machine.';
+}
+
+/**
  * Record this machine's membership: verify the server answers and the token
- * has the shape the server mints, then write the registry entry. The check is
- * write-free — `GET /health` needs no credential and stores nothing — so a
- * mistyped id never leaves a trace on the server.
+ * has the shape the server mints, join the project named, then write the
+ * registry entry. A project this credential may not reach is refused before
+ * anything is written on this machine.
  */
 export async function runJoin(args: readonly string[], deps: MemberCliDeps = {}): Promise<RegistryEntry | null> {
   const out = deps.stdout ?? ((l) => process.stdout.write(`${l}\n`));
@@ -275,13 +289,8 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   // The root this join is ABOUT resolves the home, so `--root <dir>` cannot
   // record a membership in one home and pin the project to another.
   const mycoHome = homeFor(deps, root);
-  if (retirement({ serverUrl: parsed.serverUrl, projectId: parsed.project }, mycoHome)) {
-    const listed = await postRoute(client, unboundedBudget(), MEMBER_PROJECTS_LIST_PATH, {});
-    if (!listed.ok) return fail(listed.error.message);
-    if (!Array.isArray(listed.value.projects) || !listed.value.projects.some(project => project?.projectId === parsed.project)) {
-      return fail('This Project is unavailable to this credential. Capture stays on this machine.');
-    }
-  }
+  const refused = await placeFolder((route, body) => postRoute(client, unboundedBudget(), route, body), root, mycoHome, parsed.project);
+  if (refused !== null) return fail(refused);
   const entry: RegistryEntry = {
     version: REGISTRY_VERSION,
     projectId: parsed.project,
@@ -364,12 +373,15 @@ async function connectFolder(
 
   let project: Pick<DeploymentProject, 'projectId' | 'name'> | undefined;
   const create = async (name: string): Promise<DeploymentProject | null> => {
-    const made = await client.post(MEMBER_PROJECTS_PATH, { name });
-    if (!made.ok) { fail(`${deploymentUrl(serverUrl)} did not create the project (${made.error.code}): ${made.error.message}`); return null; }
-    return { projectId: String(made.value.projectId), name: String(made.value.name), sessionCount: 0 };
+    const made = await client.post(MEMBER_PROJECTS_PATH, { name, ...(remote === null ? {} : { remote: `https://${remote}` }) });
+    if (!made.ok) { fail(made.error.code === 'no_project' ? made.error.message : `${deploymentUrl(serverUrl)} did not create the project (${made.error.code}): ${made.error.message}`); return null; }
+    const { projectId, name: named, created } = made.value;
+    if (created === false) { fail(`this repository already belongs to project ${named} (${projectId}) on ${deploymentUrl(serverUrl)}, so no new one was created; connect to it with \`myco member join\``); return null; }
+    return { projectId: String(projectId), name: String(named), sessionCount: 0 };
   };
-  const remote = parsed.create === undefined && parsed.project === undefined ? repositoryRemote(root) : null;
-  if (remote !== null) {
+  const remote = repositoryRemote(root);
+  let chosenHere = false;
+  if (remote !== null && parsed.create === undefined && parsed.project === undefined) {
     const matched = await client.post(PROJECT_BY_REMOTE_PATH, { remote });
     if (!matched.ok) {
       if (matched.error.code !== ROUTE_MISSING) return fail(`${deploymentUrl(serverUrl)} could not match the repository remote (${matched.error.code}): ${matched.error.message}`);
@@ -395,6 +407,7 @@ async function connectFolder(
       if (matches.length === 0) return fail(`${deploymentUrl(serverUrl)} holds no project "${wanted}"; see its projects with \`myco member join\`, or create one with \`myco member join --new\``);
       if (matches.length > 1) return fail(`${matches.length} projects are named "${wanted}"; name one by id (${matches.map((p) => p.projectId).join(', ')})`);
       project = matches[0];
+      chosenHere = true;
     } else {
       const lines = [`Projects on ${deploymentUrl(serverUrl)}:`, ...projects.map((p, n) => `  ${n + 1}) ${p.name} (${p.projectId}, ${p.sessionCount} session${p.sessionCount === 1 ? '' : 's'})`)];
       const answer = await (deps.ask ?? askOnTerminal)([...lines, `  n) a new project named "${defaultProjectName}"`, `Connect ${root} to which? `].join('\n'));
@@ -411,10 +424,15 @@ async function connectFolder(
         const index = Number(picked);
         if (!Number.isSafeInteger(index) || index < 1 || index > projects.length) return fail(`"${answer.trim()}" names no project here; nothing was connected`);
         project = projects[index - 1];
+        chosenHere = true;
       }
     }
   }
 
+  if (chosenHere) {
+    const refused = await placeFolder(client.post, root, mycoHome, project!.projectId);
+    if (refused !== null) return fail(refused);
+  }
   const currentMembership = readDeploymentMembership(serverUrl, mycoHome);
   if (currentMembership === null) return fail('the Deployment membership is unavailable after connecting');
   const entry: RegistryEntry = {

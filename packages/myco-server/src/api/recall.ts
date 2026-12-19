@@ -4,11 +4,6 @@ import { discardContextReceipt } from '../db/context/discard.js';
  * The recall surface: what a member's hooks are served for one prompt, and for
  * one session or subagent start.
  *
- * A session start may name the repository's git remote. Binding it here costs
- * one idempotent write on a call the member already makes, and it is what lets
- * a later tool call name this Project by its remote rather than by an id the
- * agent has no way to know.
- *
  * The route answers within the hook's own budget, so it composes and answers in
  * one call and holds no state of its own beyond the records `core/recall.ts`
  * writes. `skipped` names, for every contributor that served nothing, the gate
@@ -25,7 +20,6 @@ import { sessionWriteAdmission } from '../ingest/projections.js';
 import type { AskNaming } from '../core/injection.js';
 import { ASK_IDENTITY_MARKER, isPromptIdScheme, isPromptScopeReason, type PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { sharesSessionScheme } from '../ingest/prompt-scheme.js';
-import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 
 const MAX_SESSION_CHARS = 384;
 const MAX_PROMPT_ID_CHARS = 192;
@@ -133,26 +127,6 @@ export const handleSessionContext = contextOperation(async (machine, request) =>
   const admission = preview || sessionId === null ? null : sessionWriteAdmission(machine, sessionId);
   const unwritable = admission === null ? null : await admission.refusal(db);
   if (unwritable !== null) return machine.refuse(unwritable);
-
-  // A session start is where a member first names its repository, and the
-  // binding is what lets a later tool call address this Project by remote.
-  //
-  // A remote past the bound is a fault of the caller's own making and is
-  // refused. A remote this Deployment cannot normalize is DROPPED:
-  // the member sends whatever `git remote get-url origin` prints, and a
-  // checkout whose origin is a filesystem path is an ordinary clone rather than
-  // a malformed request. Refusing it would cost that repository its whole
-  // session block — the Project line, the instructions, everything — on every
-  // session, to bind a name no caller looks up.
-  // A preview binds nothing: no session start has named this repository yet.
-  const named = preview ? undefined : body.remote;
-  if (named !== undefined) {
-    if (typeof named !== 'string' || named.length > MAX_REMOTE_CHARS) {
-      return machine.refuse(refusal(`remote must be a string of at most ${MAX_REMOTE_CHARS} characters`, 'parse'));
-    }
-    const remote = normalizeRemote(named);
-    if (remote !== null) await machine.bindRemote(remote);
-  }
 
   const [leaves, capabilityOn] = await recallPolicy(machine);
   const [served, settings] = await Promise.all([

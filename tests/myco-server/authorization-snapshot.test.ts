@@ -173,14 +173,6 @@ describe('the request authorization snapshot', () => {
     expect(await db.prepare("SELECT membership_revision AS revision FROM members WHERE id='mem_machine_1'").first()).toEqual({ revision: 1 });
   });
 
-  it('carries a dashboard creation id without selecting an existing Project', async () => {
-    const { db } = await people();
-    const create = ROUTES.find(route => route.method === 'POST' && route.path === '/api/projects');
-    const decision = await authorizeOperation(db, create?.authorization, { kind: 'member', memberId: 'mem_ada' },
-      { body: { projectId: 'proj_1', name: 'Requested' } }, NOW);
-    expect(decision.kind === 'authorized' && decision.scope).toEqual({ kind: 'place', intent: 'dashboardCreate', requestedNewId: 'proj_1' });
-  });
-
   it('refuses without a Deployment identity rather than deciding on none', async () => {
     const { db } = await people();
     await db.prepare("DELETE FROM schema_meta WHERE key='deployment_id'").run();

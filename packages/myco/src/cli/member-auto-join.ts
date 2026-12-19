@@ -19,7 +19,7 @@ import { retirement } from '../member/routing.js';
  * It writes nothing into the repository: the hooks that start it already resolve this home from the repository.
  */
 import { warmProjectContext } from '../member/prefetch.js';
-import { MACHINE_UNCAPTURED_REASONS, REPORT_UNCAPTURED_PATH, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, isUncapturedReason, type HeldState } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_UNCAPTURED_REASONS, REPORT_UNCAPTURED_PATH, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, isUncapturedReason, type HeldState, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
@@ -251,13 +251,15 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const answer = origin === null ? await client.post(RESOLVE_PROJECT_PATH, { ...named, rootKey: leaves.connectionRootKey ?? repo.rootKey }) : null;
   if (answer?.ok === false) {
     const reason = isUncapturedReason(answer.error.code) ? answer.error.code : undefined;
-    // An answer naming why is the Deployment's decision, and recorded it with the sessions; anything else is a
-    // Deployment not reached, tried again later.
+    // An answer naming why is the Deployment's decision, and recorded it with the sessions. Told its Project is another's,
+    // the person hears it here and the Deployment records nothing. Anything else is a Deployment not reached. All are
+    // tried again later, and what is held stays held.
+    const elsewhere = answer.error.code === 'no_project' && answer.error.message === REPOSITORY_HELD;
     if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
     recordMiss(reason !== undefined
       ? { outcome: 'missed', reason, detail: answer.error.message, reportedAt: now(), reportedHeld: held }
-      : { outcome: 'unreachable', detail: answer.error.message });
-    return { root, result: reason !== undefined ? 'missed' : 'unreachable', reason: reason ?? answer.error.code };
+      : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message });
+    return { root, result: reason !== undefined || elsewhere ? 'missed' : 'unreachable', reason: reason ?? answer.error.code };
   }
   const projectId = origin?.projectId ?? String(answer?.value.projectId);
   const serverUrl = origin?.serverUrl ?? membership.serverUrl;

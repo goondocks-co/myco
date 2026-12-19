@@ -10,6 +10,7 @@ import { MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROJECT_HEADER, PROTOCOL_HE
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { createIngestThrottle } from './helpers/throttle.js';
 import { seedCredential } from './helpers/d1.js';
+import { seedProjects } from './helpers/projects.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { PROTOCOL, blobPost, envelope, sqliteEnv, noOutboundFetch } from './helpers/fixtures.js';
 
@@ -34,6 +35,7 @@ const PROJECT = 'proj_pipeline';
 async function envFor(token: string, opts: EnvOpts = {}) {
   const fixture = sqliteEnv();
   fixtures.push(fixture);
+  await seedProjects(fixture.db, PROJECT);
   seedCredential(fixture.sqlite, {
     id: 'mt_1', memberId: 'mem_1', machineId: 'machine_1', hash: await sha256Hex(MYCO_TOKENS.member.digestInput(token)),
     expiresAt: opts.expiresAt ?? Date.now() + 1_000_000, revokedAt: opts.revokedAt ?? null,

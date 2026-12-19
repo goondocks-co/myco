@@ -39,7 +39,7 @@ export async function main(opts: HookMainOptions = {}) {
       return { events: [], ignored: true };
     }
 
-    // The branch and the commit, read from git's own files; the remote is the helper's to ask git for, with the block.
+    // The branch and the commit, read from git's own files.
     const { cwd } = run;
     const git = gitHead(cwd);
 
@@ -57,10 +57,9 @@ export async function main(opts: HookMainOptions = {}) {
     const compacted = compactionStart(run);
     const compaction = compacted ? readSessionState(run.spool.dir, sessionId).compactionOrdinal + 1 : undefined;
     if (compaction !== undefined && !isCompactionOrdinal(compaction)) throw new Error('session compaction ordinal is invalid');
-    const named = { remoteFrom: cwd };
     const ask: ContextAskRequest = compaction !== undefined
-      ? { kind: 'compact', compaction, ...named, at: run.now() }
-      : { kind: 'start', ...named, at: run.now() };
+      ? { kind: 'compact', compaction, at: run.now() }
+      : { kind: 'start', at: run.now() };
     const delivered = sessionInjectionKind(ask);
     // A harness that accepts context only with a tool result needs the block fetched before that result.
     // One that has been served this kind already (a resumed session) is served nothing again, and asks nothing.

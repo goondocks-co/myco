@@ -285,7 +285,7 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
       .toBe(admin ? 200 : 403);
     expect(await status(actor, 'DELETE', '/api/secrets/anthropic')).toBe(admin ? 200 : 403);
     expect(await status(actor, 'PUT', '/api/settings/agent.limits.concurrent_runs', { value: 4 })).toBe(admin ? 200 : 403);
-    expect(await status(actor, 'POST', '/api/projects', { projectId: `proj_matrix_${actor.role}`, name: actor.role })).toBe(admin ? 201 : 403);
+    expect(await status(actor, 'POST', '/api/projects', { name: actor.role })).toBe(201);
     expect(await status(actor, 'GET', `/api/machines/${MACHINE_ID}/settings`)).toBe(actor.role === 'owner' ? 200 : 404);
     expect(await status(actor, 'GET', `/api/projects/${target.projectId}/blobs/${rawKey}`)).toBe(actor.role === 'owner' ? 200 : 404);
     if (actor.role !== 'owner') {

@@ -5,14 +5,12 @@
  * Capability reads default on and preserve explicit per-Project opt-outs.
  */
 import { describe, expect, it } from 'bun:test';
-import worker from '@myco-server-worker/index.js';
 import { settingsWriter, instructionsTemplate, DEPLOYMENT_LEAVES, INSTRUCTIONS_TEMPLATE_LEAF, PROJECT_CAPABILITIES, RETIRED_LEAVES } from '@myco-server-worker/core/settings.js';
 import { INSTRUCTIONS_TEMPLATE_MAX_BYTES } from '@myco-server-worker/constants.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { issueMemberToken } from './helpers/member-token.js';
-import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { seedProjects } from './helpers/projects.js';
 import { seededSqlite } from './helpers/d1.js';
-import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { sqliteEnv } from './helpers/fixtures.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_CURATION_WHOLE_BASE } from '@myco-server-worker/db/schema-vNEXT-curation-whole-base.js';
@@ -209,18 +207,10 @@ describe('project capability admission', () => {
   });
 });
 
-describe('a Project created by ingest', () => {
+describe('a Project just created', () => {
   it('has every capability on without materializing rows', async () => {
     const e = sqliteEnv();
-    const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now())).token;
-    const res = await worker.fetch(new Request('https://s/events', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'cf-connecting-ip': '1.2.3.4', [PROJECT_HEADER]: 'proj_brand_new', [PROTOCOL_HEADER]: String(SERVER_PROTOCOL) },
-      body: JSON.stringify(envelope({ eventId: uuid(77) })),
-    }), e.env);
-    expect((await res.json() as Record<string, unknown>).persisted).toBe(true);
-    expect(e.sqlite.query(`SELECT 1 FROM projects WHERE project_id='proj_brand_new'`).get()).not.toBeNull();
-
+    await seedProjects(e.db, 'proj_brand_new');
     const w = settingsWriter(e.db);
     expect(await w.capabilities('proj_brand_new')).toEqual({ cortex: true, canopy: true, vault_evolution: true, spore_curation: false });
     // And nothing wrote a row on its behalf.

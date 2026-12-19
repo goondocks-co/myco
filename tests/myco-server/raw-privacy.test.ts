@@ -141,18 +141,19 @@ describe('raw capture privacy regression gate', () => {
         return response;
       }, SESSION_SECRET);
 
-      const rawEvent = e.sqlite.query(`SELECT event_id, payload FROM events WHERE project_id = 'proj_raw_privacy' AND kind = 'transcript.segment'`).get() as { event_id: string; payload: string };
-      const ownReader = new RawResourceReader(e.serverEnv, { projectId: 'proj_raw_privacy' }, { kind: 'member', memberId: 'mem_raw_other' });
-      const ownerReader = new RawResourceReader(e.serverEnv, { projectId: 'proj_raw_privacy' }, { kind: 'member', memberId: 'mem_machine_1' });
+      const { projectId } = e.sqlite.query(`SELECT project_id AS projectId FROM projects WHERE name = 'raw privacy'`).get() as { projectId: string };
+      const rawEvent = e.sqlite.query(`SELECT event_id, payload FROM events WHERE project_id = '${projectId}' AND kind = 'transcript.segment'`).get() as { event_id: string; payload: string };
+      const ownReader = new RawResourceReader(e.serverEnv, { projectId }, { kind: 'member', memberId: 'mem_raw_other' });
+      const ownerReader = new RawResourceReader(e.serverEnv, { projectId }, { kind: 'member', memberId: 'mem_machine_1' });
       expect(await ownReader.event(rawEvent.event_id)).toBeNull();
       expect(await ownerReader.event(rawEvent.event_id)).toBeNull();
 
-      const uploads = e.sqlite.query(`SELECT key FROM blobs WHERE project_id = 'proj_raw_privacy' AND token_id = 'mt_raw_uploader'`).all() as { key: string }[];
-      const bytesBefore = uploads.map(({ key }) => ({ key, bytes: e.bucket.objects.get(registeredObject(e.sqlite, 'proj_raw_privacy', key)!)!.bytes.slice() }));
+      const uploads = e.sqlite.query(`SELECT key FROM blobs WHERE project_id = '${projectId}' AND token_id = 'mt_raw_uploader'`).all() as { key: string }[];
+      const bytesBefore = uploads.map(({ key }) => ({ key, bytes: e.bucket.objects.get(registeredObject(e.sqlite, projectId, key)!)!.bytes.slice() }));
       await publishFixtureDocuments(e.serverEnv, Date.now());
-      const transcript = e.sqlite.query(`SELECT p.published_offset AS parsed_offset,t.size,p.failure AS parse_error FROM transcripts t JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id WHERE t.project_id = 'proj_raw_privacy' AND t.machine_id = 'machine_raw_uploader'`).get() as { parsed_offset: number; size: number; parse_error: string | null };
+      const transcript = e.sqlite.query(`SELECT p.published_offset AS parsed_offset,t.size,p.failure AS parse_error FROM transcripts t JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id WHERE t.project_id = '${projectId}' AND t.machine_id = 'machine_raw_uploader'`).get() as { parsed_offset: number; size: number; parse_error: string | null };
       expect(transcript).toEqual({ parsed_offset: transcript.size, size: transcript.size, parse_error: null });
-      expect((await readFixtureRecords(e.serverEnv,'proj_raw_privacy')).filter(row=>row.k==='prompt'&&row.text==='processed prompt').map(row=>({text:row.text}))).toEqual([{ text: 'processed prompt' }]);
+      expect((await readFixtureRecords(e.serverEnv,projectId)).filter(row=>row.k==='prompt'&&row.text==='processed prompt').map(row=>({text:row.text}))).toEqual([{ text: 'processed prompt' }]);
 
       const provenanceBefore = e.sqlite.query<Record<string, unknown>, []>(`SELECT * FROM raw_resources ORDER BY rowid`).all();
       const backup = await createBackup(e.db, e.bucket, { producer: 'privacy regression', now: Date.now() });
@@ -161,7 +162,7 @@ describe('raw capture privacy regression gate', () => {
       const rows = artifact!.text.trim().split('\n').map((line) => JSON.parse(line) as { t?: string; r?: Record<string, unknown> });
       expect(rows.filter((row) => row.t === 'raw_resources').map((row) => row.r)).toEqual(provenanceBefore);
       expect(rows.find((row) => row.t === 'events' && row.r?.event_id === rawEvent.event_id)?.r?.payload).toBe(rawEvent.payload);
-      for (const held of bytesBefore) expect(e.bucket.objects.get(registeredObject(e.sqlite, 'proj_raw_privacy', held.key)!)!.bytes).toEqual(held.bytes);
+      for (const held of bytesBefore) expect(e.bucket.objects.get(registeredObject(e.sqlite, projectId, held.key)!)!.bytes).toEqual(held.bytes);
     } finally { e.sqlite.close(); }
   });
 });

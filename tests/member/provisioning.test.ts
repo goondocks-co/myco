@@ -113,7 +113,7 @@ describe('myco member join / leave', () => {
     runJoin(args, { mycoHome, cwd: projectRoot, fetch: rig.fetch, packageRoot: PKG_ROOT, stdout: () => {}, stderr: () => {},
       worker: workerFor(), ...deps });
 
-  it('verifies without writing to the server, records the entry, and provisions the agent', async () => {
+  it('joins the Project it names on the server first, then records the entry and provisions the agent', async () => {
     const platform = recordingPlatform();
     const seen: string[] = [];
     const watching = async (input: string | URL | Request, init?: RequestInit) => {
@@ -127,9 +127,9 @@ describe('myco member join / leave', () => {
       fetch: watching, env: { JOIN_TOKEN: rig.token }, stdout: (l: string) => out.push(l), worker: workerFor(platform),
     });
 
-    // The health check, the Project's blocks previewed for the cache (recorded for no session), and the read of this
-    // machine's settings the join caches (#1393); nothing is written.
-    expect(seen).toEqual(['GET /health', 'POST /context/session', 'POST /context/session', 'POST /members/settings']);
+    // The health check, the join itself, the Project's blocks previewed for the cache (recorded for no session), and the
+    // read of this machine's settings the join caches (#1393).
+    expect(seen).toEqual(['GET /health', 'POST /members/projects/resolve', 'POST /context/session', 'POST /context/session', 'POST /members/settings']);
     expect(platform.commands).toEqual([]);
     expect(entry!.token).toBe(rig.token);
     expect(readRegistryEntry(projectRoot, mycoHome)!.projectId).toBe(PROJECT);
@@ -139,6 +139,23 @@ describe('myco member join / leave', () => {
     expect(hookCommands(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')).hooks).length).toBeGreaterThan(0);
     // Nothing the join printed carries the token.
     expect(out.join('\n')).not.toContain(rig.token);
+  });
+
+  it('joins nothing on a server that answers with another Project than the one named', async () => {
+    const err: string[] = [];
+    // A server from before joining by id does not read it and places the remote itself.
+    const earlier = async (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (new URL(req.url).pathname !== '/members/projects/resolve') return rig.fetch(req);
+      const { projectId: _named, ...body } = await req.json() as Record<string, unknown>;
+      return rig.fetch(new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(body) }));
+    };
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/earlier.git'], { cwd: projectRoot });
+    expect(await join(['https://server.example', '--project', PROJECT, '--token-stdin', '--root', projectRoot], {
+      fetch: earlier, stdin: () => rig.token, stderr: (l: string) => err.push(l) })).toBeNull();
+    expect(err.join('\n')).toContain('Update the server, then join again.');
+    expect(readRegistryEntry(projectRoot, mycoHome)).toBeNull();
+    process.exitCode = 0;
   });
 
   it('takes the token from stdin and never from a flag', async () => {

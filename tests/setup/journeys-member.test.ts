@@ -135,6 +135,7 @@ const configuredFetch = fakeFetch(async (input) => {
   if (route === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'rn_setup_enrolled', name: 'Fixture runner', deploymentId: 'fixture-deployment', state: 'enabled' }, credential: { id: 'credential', expiresAt: 9999999999999, refreshAfter: 0 } });
   if (route === '/members/status') return Response.json({ target: 'fixture' });
   if (route === '/members/projects/list') return Response.json({ projects: [{ projectId: 'proj_capture', name: 'Capture', sessionCount: 0 }] });
+  if (route === '/members/projects/resolve') return Response.json({ persisted: true, projectId: 'proj_capture', name: 'Capture', created: false });
   throw new Error(`unexpected route ${route}`);
 });
 

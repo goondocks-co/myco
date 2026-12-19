@@ -10,6 +10,7 @@ import { resolveMachineIdPath } from '@myco/paths/home.js';
 import type { SetupDeps } from '@myco/setup/steps.js';
 import { memberRig } from '../../member/helpers/server.js';
 import { SESSION_SECRET } from '../../myco-server/helpers/owner.js';
+import { seedProjects } from '../../myco-server/helpers/projects.js';
 import { legacyFixtureHome } from './legacy-home.js';
 
 export const LEGACY_URLS = ['https://legacy-a.invalid', 'https://legacy-b.invalid'] as const;
@@ -26,6 +27,7 @@ export async function legacyJourney(root: string, options: { multi?: boolean; mi
     fs.writeFileSync(path.join(legacy.mycoHome, 'unmanaged.txt'), 'Keep this user file byte for byte.\n');
     for (const [index, serverUrl] of LEGACY_URLS.entries()) {
       const rig = await memberRig();
+      await seedProjects(rig.env.db, ...legacy.projects.map(project => project.id));
       await settingsWriter(rig.env.db).setLeaf('import.spores_enabled', true, 'mem_machine_1', Date.now());
       fs.writeFileSync(path.join(root, `deployment-${index}.sqlite`), rig.env.sqlite.serialize());
       rig.env.sqlite.close();
