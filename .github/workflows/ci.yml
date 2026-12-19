@@ -293,7 +293,7 @@ jobs:
   tests:
     name: tests (${{ matrix.kind }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -323,10 +323,6 @@ jobs:
       MYCO_TEST_KIND: ${{ matrix.kind }}
       MYCO_TEST_SHARD: ${{ matrix.shard }}
     steps:
-      # The test runner ends the group still running 13 minutes into the job, naming its file and test, and starts no other;
-      # the job's reporting steps run in the time left of its limit.
-      - name: Set the test run deadline
-        run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + MYCO_TEST_RUN_BUDGET_MS ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
         with:
@@ -349,6 +345,11 @@ jobs:
         run: |
           mkdir -p target/test-reports
           nohup bash -c 'while :; do { date -u +%FT%TZ; cat /proc/loadavg; free -m | sed -n 2,3p; ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-rss | head -12 | cut -c1-200; echo; } >> target/test-reports/machine.log 2>&1; sleep 20; done' >/dev/null 2>&1 &
+      # The test runner ends the group still running 13 minutes after the tests start, naming its file and test, and starts no
+      # other. The deadline starts here, after checkout and setup, so a slow checkout is not charged to the tests; the job's
+      # limit leaves room for setup before it and for the reporting steps after it.
+      - name: Set the test run deadline
+        run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + MYCO_TEST_RUN_BUDGET_MS ))" >> "$GITHUB_ENV"
       # The kernel ends a test step that outlives the runner's own deadline, so the reporting steps still run and the evidence is kept.
       - run: timeout --signal=KILL 815 npm test
       - name: Per-test timeout headroom
