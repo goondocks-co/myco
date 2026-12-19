@@ -1125,9 +1125,9 @@
     "request bodies: a body near the cap is stored whole and a streamed body past it is refused, on the Worker as on Bun": 1000,
     "decision models: the server says which provider answers with no key, with a stored key and after its removal": 51000,
     "direct titles: configured model writes and records a session title without a runner": 54000,
-    "joining walk: every dashboard read, before and after two more Projects arrive": 49000,
-    "joining walk: every machine, key and run read, before and after two more Projects arrive": 53000,
-    "joining walk: every write, refused alike where a Project is not the caller’s and leaving every row as it was": 139000,
+    "joining walk: every dashboard read, before and after two more Projects arrive": 127000,
+    "joining walk: every machine, key and run read, before and after two more Projects arrive": 95000,
+    "joining walk: every write, refused alike where a Project is not the caller’s and leaving every row as it was": 180000,
     "session documents: Copilot and Antigravity replies and terminal transcript status": 3000,
     "tool delivery links: delayed transcript places receipts once by native identity": 51000,
     "spore curation: one checked answer previews and applies a split with complete lineage": 58000
