@@ -448,6 +448,10 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     tick();
     const spool = new MemberSpool(entry, { mycoHome });
     const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }), { mycoHome });
+    if (spool.retired(client)) {
+      report.projects.push({ projectId, root: entry.root, agents: [], endedBy: 'retired', continued: true });
+      continue;
+    }
     const answer = await client.importPlan({
       windowDays: opts.windowDays,
       maxPerAgent: opts.maxPerAgent,
@@ -458,7 +462,9 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     }, unboundedBudget());
 
     if (answer.class !== 'acked') {
-      report.projects.push({ projectId, root: entry.root ?? '', agents: [...tallies.values()], endedBy: answer.class, continued: answer.class === 'refused', causes: { [observed.lastCause() ?? importCause(answer.class === 'refused' ? answer.serverCode ?? answer.code : answer.class, answer.class === 'refused' ? answer.reason : undefined)]: 1 }, stoppedBy: observed.lastCause() ?? importCause(answer.class === 'refused' ? answer.serverCode ?? answer.code : answer.class, answer.class === 'refused' ? answer.reason : undefined) });
+      const cause = observed.lastCause() ?? (answer.class === 'refused' ? importCause(answer.serverCode ?? answer.code, answer.reason) : importCause(answer.class));
+      const endedBy = spool.retireIfMissing(client, answer, now()) ? 'retired' : answer.class;
+      report.projects.push({ projectId, root: entry.root, agents: [...tallies.values()], endedBy, continued: answer.class === 'refused', causes: { [cause]: 1 }, stoppedBy: cause });
       if (answer.class === 'refused') continue;
       break;
     }
@@ -501,7 +507,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     }
     report.projects.push({ projectId, root: entry.root ?? '', agents: [...tallies.values()], causes, stoppedBy: endedBy === undefined ? undefined : Object.keys(causes).join('; '), ...(endedBy === undefined ? {} : { endedBy }) });
     tick(true);
-    if (endedBy !== undefined) break;
+    if (endedBy !== undefined && endedBy !== 'retired') break;
   }
   const reached = new Set(report.projects.map((p) => p.projectId));
   for (const [projectId] of byProject) if (!reached.has(projectId)) {
@@ -554,6 +560,7 @@ export async function shipSession(
   const drained = await spool.drainSession(sessionId, client, budget, { now, force: true });
   const refusals = importRefusals(spool.readRefused().entries, seen, sessionId, drained.endedBy);
   for (const refusal of refusals) opts.onRefusal?.(refusal.serverCode ?? refusal.code, refusal.reason);
+  if (drained.endedBy === 'retired') return 'retired';
   if (refusals.length > 0) return 'refused';
   if (drained.endedBy !== 'drained') return drained.endedBy;
 

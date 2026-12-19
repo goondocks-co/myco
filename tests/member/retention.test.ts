@@ -276,7 +276,7 @@ describe('spool retention', () => {
           let refusing = true;
           fetch = (input, init) => {
             if (refusing && new URL(new Request(input, init).url).pathname === '/events') {
-              return Promise.resolve(Response.json({ persisted: false, code: 'no_project', reason: 'project temporarily unavailable' }, { headers: { [PROTOCOL_HEADER]: String(MEMBER_PROTOCOL) } }));
+              return Promise.resolve(Response.json({ persisted: false, code: 'project_archived', reason: 'project archived' }, { headers: { [PROTOCOL_HEADER]: String(MEMBER_PROTOCOL) } }));
             }
             return rig.fetch(input, init);
           };

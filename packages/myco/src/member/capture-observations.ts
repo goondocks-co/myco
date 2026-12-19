@@ -16,9 +16,8 @@ import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionS
 function isRefusedEntry(value: unknown): value is RefusedEntry {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
-  for (const field of ['sessionId', 'code'] as const) {
-    if (typeof row[field] !== 'string' || row[field] === '') return false;
-  }
+  if (typeof row.code !== 'string' || !row.code) return false;
+  if (typeof row.sessionId !== 'string' || (!row.sessionId && row.kind !== 'import.plan')) return false;
   for (const field of ['eventId', 'kind', 'reason'] as const) {
     if (typeof row[field] !== 'string') return false;
   }

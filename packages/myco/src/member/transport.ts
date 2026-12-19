@@ -1,3 +1,4 @@
+import { environmentTokenId } from './registry.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { maskedBytes, memberMask, type CaptureFormat } from './capture-mask.js';
 import { blobKeyOf } from './envelope.js';
@@ -61,7 +62,7 @@ export type Outcome =
   | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
   | { class: 'reslice'; code: MemberCode; heldSize: number }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
-  | { class: 'refused'; code: MemberCode; serverCode?: string; reason: string }
+  | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; reason: string }
   | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean }
   | { class: 'deferred'; detail: string }
   /** A capped share ran out before the answer did: the server is slow, not gone. Nothing latches on it. */
@@ -186,7 +187,7 @@ export class ServerClient {
   private readonly base: string;
   private readonly protocol: number;
 
-  constructor(private readonly record: DeploymentRecord & { projectId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
+  constructor(private readonly record: DeploymentRecord & { projectId?: string; root?: string; tokenId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
     this.record = { ...record };
     this.base = record.serverUrl.replace(/\/+$/, '');
     this.protocol = opts.protocol ?? MEMBER_PROTOCOL;
@@ -202,6 +203,10 @@ export class ServerClient {
 
   get credentialSource(): MemberTokenSource {
     return this.opts.credentialSource ?? 'registry';
+  }
+
+  get captureIdentity() {
+    return { root: this.record.root, tokenId: this.credentialSource === 'env' ? environmentTokenId(this.record) : this.record.tokenId ?? null };
   }
 
   tokenMatches(token: string): boolean {
@@ -394,6 +399,7 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
     return { class: 'reslice', code, heldSize: typeof transcript?.size === 'number' ? transcript.size : 0 };
   }
   if (code === PARKED_CODE) return { class: 'parked', code, reason: reasonOf(body) };
+  if (code === 'no_project' && raw.protocolHeader && body[shape] === false) return { class: 'refused', code, authenticatedMissing: true, reason: reasonOf(body) };
   return { class: 'refused', code, reason: reasonOf(body) };
 }
 

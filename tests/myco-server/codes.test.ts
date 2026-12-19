@@ -117,7 +117,8 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
     return r.post(r.t2.token, { eventId: uuid(3), payload: { promptId: uuid(4), text: 'theirs', origin: 'user' } });
   },
   no_machine_identity: (r) => r.post(r.anonymous.token, {}),
-  no_project: (r) => r.fetch(memberPost(r.t1.token, envelope({}), '/events', { [PROJECT_HEADER]: '' })),
+  no_project: (r) => r.fetch(memberPost(r.t1.token, {}, '/context/session', { [PROJECT_HEADER]: 'proj_absent' })),
+  project_header: (r) => r.fetch(memberPost(r.t1.token, envelope({}), '/events', { [PROJECT_HEADER]: '' })),
   enrollment_unknown: (r) => r.join('u'.repeat(43)),
   identity_claimed: async (r) => {
     const held = await issueEnrollmentAuthority(r.e.db, r.now, { issuer: { kind: 'operator' }, role: 'member' });

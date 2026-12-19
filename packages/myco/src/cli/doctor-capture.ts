@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { commandLine } from '@goondocks/myco-shared/shell-command';
 import path from 'node:path';
 import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '@goondocks/myco-server/contract';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
@@ -11,10 +13,38 @@ import { listMissingMembershipsResult, MISSING_MEMBERSHIP_RETENTION_MS } from '@
 import { CAPTURE_LOSS_FIELDS, CAPTURE_LOSS_DAYS, CAPTURE_LOSS_DAY_MS } from '@myco/member/capture-loss.js';
 import { captureQueue } from '@myco/member/capture-health.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
-import { listSpoolDestinationsResult, routingKey } from '@myco/member/routing.js';
+import { listSpoolDestinationsResult, retirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
+
+function keptBytes(dir: string): number {
+  let bytes = 0;
+  for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, item.name);
+    if (item.isDirectory()) bytes += keptBytes(file);
+    else if (item.isFile()) bytes += fs.lstatSync(file).size;
+  }
+  return bytes;
+}
+
+export function retiredCaptureChecks(home: string): DoctorCheck[] {
+  const rows: DoctorCheck[] = [];
+  for (const route of listSpoolDestinationsResult(home).destinations) {
+    try {
+      if (!retirement(route, home)) continue;
+      const spool = new MemberSpool(route, { mycoHome: home, initialize: false });
+      const queue = captureQueue(spool);
+      const sessions = queue.readable ? queue.sessions : 'unknown';
+      const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
+      rows.push({ name: 'Retired Project', status: 'info', fixable: false,
+        detail: `${route.serverUrl} / ${route.projectId}: ${sessions} session(s), ${keptBytes(spool.dir)} bytes kept. Reconnect with myco member join or discard with ${purge}.` });
+    } catch (error) {
+      rows.push({ name: 'Retired Project', status: 'warn', fixable: false, detail: String(error) });
+    }
+  }
+  return rows;
+}
 
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
@@ -49,6 +79,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const lossErrors: string[] = [...errors];
   for (const destination of destinations.values()) {
     try {
+      if (retirement(destination, home)) continue;
       const spool = new MemberSpool(destination, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
       sessions += queue.sessions;

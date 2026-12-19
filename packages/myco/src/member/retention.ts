@@ -1,5 +1,5 @@
 import { legacyTranscriptDestination } from './transcript-routing.js';
-import { isRoutedSpoolNamespace } from './routing.js';
+import { isRoutedSpoolNamespace, retirement } from './routing.js';
 import { deploymentKeyFor } from './registry.js';
 import { listRetiredLegacySpoolDirs } from './spool-migration-pin.js';
 /**
@@ -499,6 +499,7 @@ export interface RetentionOptions {
 /** Retain active event journals, release unreferenced staged bytes, and retire fully delivered session state. */
 export function applySpoolRetention(spool: MemberSpool, now: number = Date.now(), opts: RetentionOptions = {}): RetentionResult {
   const result: RetentionResult = { prunedStates: 0, releasedBlobs: 0, prunedTranscripts: 0 };
+  if (spool.routing && retirement(spool.routing, spool.mycoHome)) return result;
   cleanAcknowledgedQuarantine(spool);
   result.releasedBlobs = sweepStagedBlobs(spool, spool.sessionIds(), now);
   if (opts.delivered === true) result.prunedStates = pruneDeliveredSessionState(spool, now);

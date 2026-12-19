@@ -1,3 +1,4 @@
+import { resumeRetirement } from './project-gone.js';
 import { captureCredentials } from './capture-credentials.js';
 import { withCaptureMask } from './capture-mask.js';
 import { recoverPluginCapture } from './plugin-capture.js';
@@ -23,7 +24,7 @@ import { resolveMycoHome } from '../paths/home.js';
 import { parseCredentialFlag, redeemsJoinCode, registryCredential, resolveCredential, resolveMemberProjectRoot, type CredentialRecord, type CredentialSource } from './credential.js';
 import { withAsk, type ContextAskRequest } from './context-cache.js';
 import { deliveryNotice, withNotice } from './delivery-notice.js';
-import { autoJoinHold, connectedToolsNotice, wakePendingImports, LEFT_ALONE, type AutoJoinHold } from './auto-join-hook.js';
+import { projectGoneNotice, hookTakesNotice, autoJoinHold, connectedToolsNotice, wakePendingImports, LEFT_ALONE, type AutoJoinHold } from './auto-join-hook.js';
 import { appendPending, appendPendingTurnEnd } from './pending.js';
 import { restoreHeldReceiptsForHook } from './held.js';
 import { ensureJoinedFromCode } from './join-code.js';
@@ -34,7 +35,7 @@ import { hookDelivered, type HookAppended } from './backlog.js';
 import { endGitHead } from './git-facts.js';
 import { inlineHelperPass } from './helper-pass.js';
 import { refreshableRoot } from './refresh.js';
-import { readRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from './registry.js';
+import { environmentTokenId, readRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from './registry.js';
 import { getMachineId } from '../machine-id.js';
 import type { SessionState } from './session-state.js';
 import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } from './spool.js';
@@ -244,9 +245,15 @@ export async function runMemberHook(
         try { step(); } catch { /* the next hook in the repository asks again */ }
       }
     };
+    const notifyRetirement = (root: string): boolean => {
+      const notice = projectGoneNotice(root, sessionId, mycoHome, now(), hookTakesNotice(hookName, input.agent));
+      if (notice !== null && notice !== LEFT_ALONE) response = withNotice(notice, response);
+      return notice !== null;
+    };
     let credential = resolveCredential(source, {
       cwd, env, mycoHome, invokedBy: `hook ${hookName}`,
       claimsUnconnected: (root) => {
+        if (notifyRetirement(root)) return true;
         unconnected.answer = autoJoinHold({ root, hookName, agent: input.agent, sessionId, mycoHome, now: now(), env, spawn: opts.helperSpawn, later: (step) => afterCapture.push(step) });
         return unconnected.answer !== null;
       },
@@ -267,6 +274,11 @@ export async function runMemberHook(
       }
     }
 
+    const stopped = (record: CredentialRecord) => resumeRetirement(record, mycoHome, record.source === 'env' ? environmentTokenId(record) : undefined);
+    if (!hold && stopped(credential)) {
+      if (credential.root) notifyRetirement(credential.root);
+      return;
+    }
     const resolved = credential;
     await withCaptureMask(mycoHome, maskFor(resolved.token), env, async () => {
       let credential = resolved;
@@ -388,6 +400,10 @@ export async function runMemberHook(
       };
       if (appendedEvents.length > 0 || ask() !== undefined || outcome.ends !== undefined || outcome.respond !== undefined || transcriptWork) await deliver(appendedEvents);
 
+      if (!pending && stopped(credential)) {
+        if (credential.root) notifyRetirement(credential.root);
+        return;
+      }
       if (pending === null && outcome.respond !== undefined) {
         try {
           const rendered = await outcome.respond(run);

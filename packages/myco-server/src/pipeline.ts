@@ -657,7 +657,7 @@ export function createServer(deps: ServerDeps) {
       return spoken(route, decision, env, body.text, now);
     }
     const projectId = speaksProtocol(route) && header && normalizeRemote(header) ? header : requestedProject(request);
-    if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
+    if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'project_header');
 
     const admit = async (body?: string): Promise<Response | Authorized> => {
       const asked = await authorizeHttp(env, route.authorization, principal,

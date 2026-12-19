@@ -1,3 +1,5 @@
+import { retirement, retirementPath } from './routing.js';
+import { pathIsAbsent, writePrivateFileAtomic } from './store.js';
 /**
  * What a hook does in a repository it holds no connection for (#1547): spool into the repository's pending spool, ask
  * for a join when one is due and kick the member helper's join bucket to make it, and say once per session why a
@@ -7,15 +9,15 @@
  */
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import {
-  joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus,
+  rootKeysFor, listLeftRepositories, joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus,
 } from './auto-join.js';
 import { kickHelper } from './helper.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import type { CredentialRecord } from './credential.js';
 import { defaultMembership } from './default-deployment.js';
 import { pendingSpool, readHeldEnd } from './pending.js';
-import { deploymentUrl, readRegistryEntryResult } from './registry.js';
-import type { MemberSpool } from './spool.js';
+import { withRegistryLock, deploymentUrl, readRegistryEntryResult } from './registry.js';
+import { MemberSpool } from './spool.js';
 
 /** What a hook holds in a repository with no connection: the pending spool and the credential it is built under, and what to tell the person. */
 export interface AutoJoinHold {
@@ -32,6 +34,25 @@ export interface AutoJoinHold {
 export function hookTakesNotice(hookName: string, agent: string): boolean {
   if (hookName === 'user-prompt-submit') return true;
   return hookName === 'session-start' && HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true;
+}
+
+export function projectGoneNotice(root: string, sessionId: string, home: string, now: number, canNotify: boolean): string | null {
+  const marks = listLeftRepositories(home).filter(item => 'projectId' in item);
+  if (!marks.length) return null;
+  const keys = rootKeysFor(root, home);
+  const mark = marks.find(item => keys.includes(item.key));
+  if (!mark || 'error' in mark || !mark.serverUrl || !mark.projectId) return null;
+  const route = { serverUrl: mark.serverUrl, projectId: mark.projectId };
+  return withRegistryLock(() => {
+    const held = retirement(route, home);
+    if (!held || !canNotify) return LEFT_ALONE;
+    const told = retirementPath(route, home) + '.noticed';
+    const spool = new MemberSpool(route, { mycoHome: home, initialize: false });
+    if (!pathIsAbsent(told) && !spool.stateSessionIds().includes(sessionId) && !spool.sessionIds().includes(sessionId)) return LEFT_ALONE;
+    if (!noticeOnce(`${route.projectId}/${held.at}/${sessionId}`, home, now, route.serverUrl, 'project-gone')) return LEFT_ALONE;
+    writePrivateFileAtomic(told, String(held.at));
+    return `This Project is no longer available to you on ${route.serverUrl}. Myco stopped capturing this folder. What it had not sent stays on this machine; run \`myco doctor\` to review it.`;
+  }, home);
 }
 
 /** A connected session that started without project tools needs a client reconnect. */

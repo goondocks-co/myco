@@ -58,13 +58,13 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
     lines.push(`  ${repositories.length} repositories connected`, `  ${agents.size} agents connected (configuration checked; capture execution not checked)`, `  ${toolSummary}`);
     const groups = new Map<string, DoctorCheck[]>();
     for (const check of healthy) {
-      if (['Repository', 'Capture', 'Member MCP resolution', 'Capture waiting', 'Capture losses'].includes(check.name)) continue;
+      if (['Repository', 'Capture', 'Member MCP resolution', 'Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name)) continue;
       const name = names[check.name] ?? check.name;
       groups.set(name, [...(groups.get(name) ?? []), check]);
     }
-    for (const check of visible.filter(check => ['Capture waiting', 'Capture losses'].includes(check.name))) lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
+    for (const check of visible.filter(check => ['Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name))) lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
     const problemAreas = new Set(visible.filter(attention).map(check => names[check.name] ?? check.name));
-    for (const check of visible.filter(check => attention(check) && !['Capture waiting', 'Capture losses'].includes(check.name))) lines.push(`  ${label(check)} ${names[check.name] ?? check.name}: ${oneLine(shortDetail(check))}`);
+    for (const check of visible.filter(check => attention(check) && !['Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name))) lines.push(`  ${label(check)} ${names[check.name] ?? check.name}: ${oneLine(shortDetail(check))}`);
     const singleAreas: string[] = [];
     const unverifiedAreas: string[] = [];
     for (const [name, items] of groups) {

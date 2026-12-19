@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isProjectId } from './constants.js';
 import { deploymentKeyFor, deploymentUrl, listRegistryEntries, membershipForUse, REGISTRY_VERSION, readDeploymentMembership, type RegistryEntry } from './registry.js';
-import { assertMemberPathContained, ensurePrivateFile, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
+import { assertMemberPathContained, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** The immutable destination of a member's Project state. */
 export interface MemberRoutingIdentity {
@@ -114,6 +114,13 @@ export function listRoutingEntriesResult(mycoHome: string, bindings: readonly Re
   const { destinations, issues } = listSpoolDestinationsResult(mycoHome);
   for (const route of destinations) {
     if (!selected(route)) continue;
+    try {
+      if (retirement(route, mycoHome)) { entries.delete(routingKey(route)); continue; }
+    } catch {
+      entries.delete(routingKey(route));
+      issues.push({ key: routingKey(route), reason: 'destination-unavailable' });
+      continue;
+    }
     if (entries.has(routingKey(route))) continue;
     const entry = routingEntry(route, mycoHome, bindings);
     if (entry !== null) entries.set(routingKey(route), entry);
@@ -144,4 +151,25 @@ export function pinMemberDestination<T>(file: string, destination: T, matches: (
     } else if (held.reason === 'missing') writePrivateFileAtomic(file, `${JSON.stringify(destination)}\n`);
     else throw new Error(`${label} destination is unreadable`);
   });
+}
+
+export interface RetiredProject extends MemberRoutingIdentity {
+  at: number;
+  tokenId: string | null;
+}
+
+export function retirementPath(route: MemberRoutingIdentity, home: string): string {
+  return path.join(routedSpoolDir(route, home), 'retired.json');
+}
+
+/** A sandbox hold belongs only to the credential that received the refusal. */
+export function retirement(route: MemberRoutingIdentity, home: string, environmentId?: string): RetiredProject | null {
+  const file = retirementPath(route, home);
+  if (pathIsAbsent(file)) return null;
+  assertMemberPathContained(file, home);
+  const read = readPrivateJson<RetiredProject>(file, { entry: 'owned-file' });
+  if (!read.ok || !Number.isFinite(read.value?.at) || !sameRoutingIdentity(read.value, route)
+    || (read.value.tokenId !== null && typeof read.value.tokenId !== 'string')) throw new Error(`Unreadable Project retirement at ${file}`);
+  if (environmentId !== undefined && read.value.tokenId?.startsWith('env:') && read.value.tokenId !== environmentId) return null;
+  return read.value;
 }

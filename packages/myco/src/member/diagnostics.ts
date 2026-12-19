@@ -1,3 +1,4 @@
+import { retirement } from './routing.js';
 /**
  * What this machine can say about its own membership, as data.
  *
@@ -304,7 +305,8 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   // State is read under the records' own lock, so a layout that blocks it is
   // reported here rather than read as a session never acknowledged.
   const acked = new Map(spool.stateSessionIds().map((sessionId) => [sessionId, spool.readAck(sessionId)] as const));
-  const spooled = spool.readSpool();
+  const held = retirement(entry, mycoHome);
+  const spooled = held ? { readable: true, sessions: [] } : spool.readSpool();
   // A session the listing named but whose state was never written is readable with nothing acknowledged.
   const ackOf = (sessionId: string) => acked.get(sessionId) ?? { readable: true as const, lastDeliveryAt: null };
   const sessions = spooled.sessions.map(({ sessionId, unacknowledged }) => {
@@ -315,7 +317,7 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   const stateReadable = spooled.readable && [...acked.values()].every((read) => read.readable);
   let lastDelivery = 0;
   for (const read of acked.values()) if (read.readable && read.lastDeliveryAt !== null) lastDelivery = Math.max(lastDelivery, read.lastDeliveryAt);
-  const refused = spool.readRefused();
+  const refused = held ? { readable: true, entries: [], unreadableLines: 0 } : spool.readRefused();
   const reported = refused.entries.slice(-MAX_REFUSALS_REPORTED).map(refusalOf);
   const latchRead = spool.readLatchResult();
   // Reportable latches have renderable timestamps and a non-negative integer backoff.

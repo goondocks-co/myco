@@ -22,7 +22,7 @@ import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
 import { MEMBER_TOKEN_PATTERN as SERVER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
 import { longestDeclaredHookTimeoutMs } from '@myco/member/budget.js';
 import {
-  ENROLLMENT_KEY_PATTERN, JOIN_PATH,
+  ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT,
   MEMBER_CODES, MEMBER_ID_NAMESPACE, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, MEMBER_TOKEN_PATTERN, PARKED_CODE, PROTOCOL_HEADER, RESLICE_CODES, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES,
 } from '@myco/member/constants.js';
 import { BOUNDS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
@@ -211,6 +211,7 @@ describe('member ↔ worker pins', () => {
   });
 
   it('the member code list is exactly the worker classifiers plus unavailable plus the retired codes an older server answers', () => {
+    expect(REFUSAL_SUBJECT.project_header).toBe('deployment');
     expect(new Set(MEMBER_CODES)).toEqual(new Set([...CLASSIFIERS, UNAVAILABLE, ...RETIRED_SERVER_CODES]));
     expect(MEMBER_CODES).toHaveLength(CLASSIFIERS.length + 1 + RETIRED_SERVER_CODES.length);
     // A retired code is one this build's server never answers.

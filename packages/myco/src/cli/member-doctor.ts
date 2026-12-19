@@ -1,5 +1,6 @@
+import { retirement } from '../member/routing.js';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
-import { captureHealthChecks } from './doctor-capture.js';
+import { captureHealthChecks, retiredCaptureChecks } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
@@ -314,7 +315,7 @@ export function useHomeDoctor(home: string): boolean {
 /** Repository opt-outs and the reconnection each marker permits. */
 function leftRepositoryChecks(home: string): DoctorCheck[] {
   try {
-    return listLeftRepositories(home).map(repository => {
+    return listLeftRepositories(home).filter(item => !('projectId' in item)).map(repository => {
       if ('error' in repository) return row('Repositories', 'warn', `${repository.error}. Inspect the marker under ${home}; run \`myco member join\` from the affected repository to reconnect.`);
       return row('Repository', 'warn',
         `${repository.root ?? `repository key ${repository.key} (path not recorded; older marker, identify the repository before reconnecting)`}: left alone${repository.serverUrl ? ` after leaving ${repository.serverUrl}` : ''}; ${repository.explicitJoinOnly ? 'capture will not automatically join it to another Myco' : 'capture is opted out until reconnected here or through Deployment settings'}. To reconnect, run \`myco member join\` from that repository.`);
@@ -385,6 +386,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
   }
   const unavailableRoots = new Set<string>();
   for (const entry of projects.entries) {
+    if (retirement(entry, home)) continue;
     const folder = repositoryFolder(entry.root);
     if (folder !== 'present') unavailableRoots.add(entry.root);
     if (folder === 'absent') {
@@ -404,7 +406,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
         `${entry.root}: ${refusals.readable ? `${refusals.total} refused events; newest ${iso(refusals.latest)}; ${refusals.recent} in the last 7 days; ${refusals.unreadableLines} unreadable log lines` : 'refusal log unreadable'}. Run myco logs from that repository.`));
     }
   }
-  checks.push(...captureHealthChecks(home, projects.entries, now, reachable, { unavailableRoots }));
+  checks.push(...retiredCaptureChecks(home), ...captureHealthChecks(home, projects.entries, now, reachable, { unavailableRoots }));
   checks.push(checkInstallation(home), checkAutomaticUpdate(home));
   checks.push(...leftRepositoryChecks(home), ...refusedHookChecks(home, now));
   if (listing.memberships.length > 0) checks.push(...setupChecks(home));
