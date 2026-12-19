@@ -42,6 +42,8 @@ export type WorkNowSection = 'running' | 'waiting' | 'needsYou';
 export interface WorkNowAnswer {
   observedAt: number;
   scope: 'project' | 'deployment';
+  /** What the viewer reads with, as `/auth/me` says it; absent when the server could not read it. */
+  viewerScope?: string;
   running: NowRunning[];
   waiting: NowWaiting[];
   needsYou: NowNeed[];

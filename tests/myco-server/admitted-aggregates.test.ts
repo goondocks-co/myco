@@ -22,7 +22,7 @@ import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { captureRecency } from '@myco-server-worker/read/capture.js';
 import { credentialActivity } from '@myco-server-worker/read/credentials.js';
 import { listMachines, machineActivity, machineSummary } from '@myco-server-worker/read/machines.js';
-import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
+import { admittedProjectsText, todayMarks } from '@myco-server-worker/db/meta/marks.js';
 import { seedCredential } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
@@ -58,6 +58,8 @@ function project(f: Fixture, id: string, n: number) {
   run("INSERT INTO runners(id,name,created_at) VALUES('rn_'||?1,?1,1)", id);
   run("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_'||?1,'rn_'||?1,?1,1,1,?2,'rc_'||?1)", id, NOW + DAY);
   run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('eg_'||?1,?1,'grant',1,1)", id);
+  run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('im_'||?1,?1,'imported',1,1)", id);
+  run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) VALUES(?1,?1||'im','im_'||?1,'type-'||?1,'active','x',1)", id);
   run("INSERT INTO external_grants(id,project_id,label,key_hash,created_by,created_at) VALUES('eg_'||?1,?1,?1,?1,'mem_machine_1',1)", id);
   for (let i = 0; i < n; i++) {
     run(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,last_live_received_at)
@@ -166,6 +168,17 @@ it('moves a reader\'s mark for a change in an admitted Project, and none of thei
   }
 });
 
+it('tells a reader another scope for another role or another set of Projects, and the same one for the same set', async () => {
+  const { db, serverEnv } = fixture(['a', 1], ['b', 1], ['hidden', 1]);
+  const scope = async (projectIds: string[], role?: 'owner' | 'admin') => (await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, { kind: 'named', projectIds }, NOW, false, null, role)).viewerScope;
+  const told = await scope(['a', 'b']);
+  expect(await scope(['b', 'a'])).toBe(told);
+  expect(new Set([told, await scope(['a']), await scope(['a', 'hidden']), await scope(['a', 'b'], 'admin'), await scope(['a', 'b'], 'owner')]).size).toBe(5);
+  const every = async () => (await todayMarks(db, { kind: 'unrestricted' })).projects;
+  expect(await admittedProjectsText(db, { kind: 'unrestricted' })).toBe((await every())!);
+  expect(await admittedProjectsText(db, SEEN)).toBe((await todayMarks(db, SEEN)).projects!);
+});
+
 it('finds queued work only in an admitted Project', async () => {
   const { db, serverEnv, sqlite } = fixture(['a', 0], ['hidden', 1]);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
@@ -190,4 +203,7 @@ it('says a runner is busy with a run outside the reader\'s admission and names n
   expect(heads(fleet.map(row => row.runnerDetails!))).toEqual(told);
   sqlite.run("UPDATE runners SET state='removed',removed_at=1");
   expect(heads((await readRemovedRunners(db, SEEN, NOW, 5, null)).runners)).toEqual(told);
+  // A run being retired is not found as the newest attempt of a runner whose own head lies elsewhere.
+  sqlite.run("INSERT INTO run_retirements(project_id,run_id,marked_at) VALUES('a','old-failed',1)");
+  expect((await readRemovedRunners(db, SEEN, NOW, 5, null)).runners.find(r => r.id === 'rn_hidden')!.lastAttempted?.runId).toBe('old-completed');
 });

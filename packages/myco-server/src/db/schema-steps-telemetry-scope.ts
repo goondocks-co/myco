@@ -8,12 +8,13 @@ import {
 
 const sourceRevision = '(SELECT source_revision FROM telemetry_totals WHERE id=1)';
 
-const liveCreatorKey = (creatorId: string) =>
+export const liveCreatorKey = (creatorId: string) =>
   `EXISTS(SELECT 1 FROM telemetry_keys k INDEXED BY idx_telemetry_live_key WHERE k.revoked_at IS NULL AND k.created_by=${creatorId})`;
 
-const requeueCreatorKeys = (creatorId: string) => `UPDATE telemetry_totals SET source_revision=source_revision+1,work_due=0 WHERE id=1;
+/** Queues each live key of `creatorId` once for `project`: one Project, or `''` for the creator's whole history. */
+export const requeueCreatorKeys = (creatorId: string, project = "''") => `UPDATE telemetry_totals SET source_revision=source_revision+1,work_due=0 WHERE id=1;
   INSERT INTO telemetry_requeue(key_id,project_id,revision,cursor_session,cursor_trace)
-  SELECT k.id,'',${sourceRevision},'',''
+  SELECT k.id,${project},${sourceRevision},'',''
   FROM telemetry_keys k INDEXED BY idx_telemetry_live_key
   WHERE k.revoked_at IS NULL AND k.created_by=${creatorId}
   ON CONFLICT(key_id,project_id) DO UPDATE SET revision=excluded.revision,cursor_session='',cursor_trace='';`;

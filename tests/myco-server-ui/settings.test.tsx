@@ -1284,7 +1284,7 @@ describe('Connections', () => {
 
   it('shows what a telemetry key reported and how a launcher uses it, shows a new key’s header once, and removes one only once confirmed', async () => {
     let revoked = false;
-    const key = { id: 'tk_build', ttlDays: 90, rotatedTo: null, expiresAt: Date.now() + 86400000, label: 'Build launcher', lastUsedAt: NOW, revokedAt: null, usedSpans: 100, spanQuota: 100, dailySpans: 3, clockSkewMs: 120_000, quotaReached: true, cleanupDone: false, accepted: 113, rejected: 0 };
+    const key = { id: 'tk_build', ttlDays: 90, rotatedTo: null, expiresAt: Date.now() + 86400000, label: 'Build launcher', lastUsedAt: NOW, revokedAt: null, usedSpans: 100, spanQuota: 100, dailySpans: 3, clockSkewMs: 120_000, quotaReached: true, cleanupDone: false, undelivered: null as string | null, accepted: 113, rejected: 0 };
     const { sent } = server(base({
       '/api/telemetry/keys': (init) => (init?.method === 'POST'
         ? Response.json({ expiresAt: key.expiresAt, key: 'example-key', headers: 'Authorization=Bearer%20example-key', endpoint: 'https://myco.example' })
@@ -1292,6 +1292,7 @@ describe('Connections', () => {
           { ...key, revokedAt: revoked ? NOW : null },
           { ...key, label: 'Previous sender', id: 'tk_prior', expiresAt: 1000, rotatedTo: key.id },
           { ...key, label: 'Old sender', id: 'tk_expired', expiresAt: 1 },
+          { ...key, label: 'Left sender', id: 'tk_left', undelivered: 'creator_left' }, { ...key, label: 'Idle sender', id: 'tk_idle', undelivered: 'no_project' },
         ] })),
       '/api/telemetry/keys/tk_build/rotate': () => Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }),
       '/api/telemetry/keys/tk_build/revoke': () => { revoked = true; return Response.json({ revoked: true }); },
@@ -1304,6 +1305,9 @@ describe('Connections', () => {
     expect(within(connection('Old sender')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(connection('Old sender')).getByText('Expired')).toBeTruthy();
     expect(row.textContent).toContain('113 accepted, none rejected in the last day');
+    expect(row.textContent).not.toContain('delivers nothing');
+    expect(connection('Left sender').textContent).toContain('This key delivers nothing: the person who made it is no longer on this server.');
+    expect(connection('Idle sender').textContent).toContain('This key delivers nothing: the person who made it is no longer in any Project.');
     expect(row.textContent).toContain('120 seconds');
     expect(within(row).getByText('Full')).toBeTruthy();
     fireEvent.click(within(row).getByRole('button', { name: 'How a launcher uses this key' }));

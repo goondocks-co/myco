@@ -37,6 +37,9 @@ the shell, for the page's scope: the project in the path, or every project. It i
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
 
+It also carries `viewerScope`, a digest of the viewer's role and the Projects they may read, as `/auth/me` gives it. One
+that differs from the last `/auth/me` asks that again, and an answer for another scope drops every cached query.
+
 **Per-tick read budget.** A visible page makes one heartbeat read per tick. That read is a set of bounded seeks with
 tested ceilings (`tests/myco-server/work-now-read-ceilings.test.ts`). Measured on a store with 25,000 finished runs,
 5,000 queued runs, 5,000 sessions, an active budget governor with 2,000 attempts in its spend window, and a failed run

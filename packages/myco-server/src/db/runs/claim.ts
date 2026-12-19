@@ -1,3 +1,4 @@
+import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
@@ -409,7 +410,7 @@ const directClaimWrite = write<readonly unknown[], { id: string }>({ name: 'runs
 const runningTaskRead = read<readonly unknown[], RunningRunRef>({ name: 'runs.runningTaskRead', sql: RUNNING_SQL });
 const agentIdentityWrite = write<readonly unknown[], { id: string }>({ name: 'runs.agentIdentityWrite', sql: `INSERT INTO agents (id, name, provider, model, source, enabled, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'built-in', ?, ?, ?)
-      ON CONFLICT (id) DO NOTHING` });
+      ON CONFLICT (id) DO UPDATE SET source = excluded.source WHERE agents.source = '${IMPORTED_AGENT_SOURCE}'` });
 const insideBoundRead = read<readonly unknown[], { one: number }>({ name: 'runs.insideBoundRead', sql: RUN_INSIDE_BOUND_SQL });
 const queueRecordWrite = write<readonly unknown[], { id: string }>({ name: 'runs.queueRecordWrite', sql: RECORD_QUEUED_SQL });
 const launchQueuedWrite = write<readonly unknown[], { id: string }>({ name: 'runs.launchQueuedWrite', sql: LAUNCH_QUEUED_SQL });

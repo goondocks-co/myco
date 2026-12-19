@@ -15,7 +15,7 @@ function answers(object: typeof z.object | typeof z.strictObject) {
     ...window, label: z.string(), createdBy: z.string(), createdAt: z.number(), lastUsedAt: z.nullable(z.number()),
     revokedAt: z.nullable(z.number()), rotatedTo: z.nullable(z.string()), cleanupDone: z.boolean(),
     usedSpans: z.number(), spanQuota: z.number(), dailySpans: z.number(), quotaReached: z.boolean(),
-    clockSkewMs: z.nullable(z.number()), accepted: z.number(), rejected: z.number(), logs: z.number(), metrics: z.number(),
+    clockSkewMs: z.nullable(z.number()), undelivered: z.nullable(z.enum(['creator_left', 'no_project'])), accepted: z.number(), rejected: z.number(), logs: z.number(), metrics: z.number(),
   });
   return { issued, list: object({ endpoint: z.string(), retentionDays: z.int(), keys: z.array(key) }) };
 }

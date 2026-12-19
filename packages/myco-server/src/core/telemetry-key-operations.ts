@@ -47,6 +47,7 @@ export const telemetryKeyOperations = {
         spanQuota: row.quota,
         dailySpans: Math.floor(row.quota / TELEMETRY_RETENTION_DAYS),
         clockSkewMs: row.clock_skew_ms,
+        undelivered: row.undelivered,
         quotaReached: row.spans >= row.quota,
         accepted: counts.get(row.id)?.accepted ?? 0,
         rejected: counts.get(row.id)?.rejected ?? 0,

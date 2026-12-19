@@ -1,6 +1,8 @@
 import type { ErrorClassifier, RelationalStore } from '../core/adapters.js';
 import type { AuthorizationSubject } from './authorization.js';
 import { dashboardPermissions } from './dashboard-permissions.js';
+import { viewerScope } from '../core/viewer-scope.js';
+import { admittedProjectsText } from '../db/meta/marks.js';
 import { accountMembership, hasLinkedAdmin, previewIdentityLinkAuthority, spendIdentityLinkAuthority } from './identity-link.js';
 import { tryNameMemberFromLogin } from './members-admin.js';
 
@@ -26,7 +28,11 @@ export const accountOperations = {
     const { db, account: { sub, login }, subject } = actor;
     const member = subject.memberId === undefined ? null
       : await named(actor, { id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const });
-    return { sub, login, member, membership: await accountMembership(db, sub), owner: subject.role === 'owner', permissions: dashboardPermissions(subject) };
+    return {
+      sub, login, member,
+      viewerScope: member && await viewerScope(subject.role, await admittedProjectsText(db, member.role === 'admin' ? { kind: 'unrestricted' } : { kind: 'mine', memberId: member.id })),
+      membership: await accountMembership(db, sub), owner: subject.role === 'owner', permissions: dashboardPermissions(subject),
+    };
   },
   /** Without `confirm`, the member a live key names. With it, the spend that binds this account to that member. */
   async link(actor: SignedInAccount, { key, confirm }: { key: string; confirm: boolean }) {

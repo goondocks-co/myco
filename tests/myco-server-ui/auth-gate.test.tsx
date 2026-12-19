@@ -134,6 +134,26 @@ describe('the auth gate', () => {
     client.clear();
   });
 
+  it('drops a cached Project and a cached search once a heartbeat was read with other Projects, asking /auth/me once', async () => {
+    let viewerScope = 'two Projects';
+    const client = createQueryClient({ retryDelay: 0 });
+    const { asked } = server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, viewerScope })), '/api/projects': () => Response.json({ projects: [] }),
+      '/api/work/now': () => Response.json({ viewerScope, running: [], waiting: [], needsYou: [], unavailable: [], marks: {} }) });
+    render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects']}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+    await screen.findByRole('heading', { name: 'Projects', level: 1 });
+    const kept = [['project', 'left'], ['search', 'a word']];
+    const beat = () => act(async () => { await client.fetchQuery({ queryKey: ['work-now', 'all'], staleTime: 0, queryFn: () => fetchJson('/api/work/now') }); });
+    for (const key of kept) client.setQueryData(key, { name: 'Left' });
+    await beat();
+    expect(kept.map(key => client.getQueryData(key))).toEqual([{ name: 'Left' }, { name: 'Left' }]);
+    viewerScope = 'one Project';
+    await beat();
+    await waitFor(() => expect(kept.map(key => client.getQueryData(key))).toEqual([undefined, undefined]));
+    await beat();
+    expect(asked.filter(path => path === '/auth/me')).toHaveLength(2);
+    client.clear();
+  });
+
   it('a member reaches the application', async () => {
     server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }) });
     mount('/projects');
