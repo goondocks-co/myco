@@ -6,7 +6,7 @@ import path from 'node:path';
 import { failureStackInFile, infrastructureFaultSignature, infrastructureRetrySummary, logHasUncarriedError, retryableInfrastructureFaults } from '../../scripts/infrastructure-faults.ts';
 import {
   assertRunnerBudget, checkTestBudget, formatRatio, lineCountsAt,
-  PR_NODE_RUNNER_BUDGET_MS, ratioRefusal, ratioRoseAboveOne, UNRECORDED_PR_FILE_FLOOR_MS,
+  PR_NODE_RUNNER_BUDGET_MS, RATIO_EXCEPTIONS_FILE, ratioAllowance, ratioRefusal, ratioRoseAboveOne, UNRECORDED_PR_FILE_FLOOR_MS,
 } from '../../scripts/check-test-budget.ts';
 
 const SAMPLES: [string, string | null][] = [
@@ -85,6 +85,11 @@ test('the line ratio may not rise while it is above 1, and states both ratios an
     expect(refusal).toContain('deleting test code');
     expect(refusal).not.toContain('demoting');
     expect(checkTestBudget({ repo: fixture, base, skipPlan: true })).toEqual([refusal]);
+    write(RATIO_EXCEPTIONS_FILE, JSON.stringify({ exceptions: { walk: { lines: 4, approved: 'owner', why: 'acceptance walk' } } }));
+    git('add', '.');
+    git('commit', '-q', '-m', 'excepted');
+    expect(checkTestBudget({ repo: fixture, base, skipPlan: true })).toEqual([]);
+    expect(ratioAllowance(fixture, git('rev-parse', 'HEAD').trim())).toBe(0);
     write(source('tests', 'b.test.ts'), '1\n2\n3\n');
     git('add', '.');
     git('commit', '-q', '-m', 'shrunk');
