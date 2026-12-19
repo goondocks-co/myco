@@ -34,7 +34,10 @@ statement carries a one-line comment naming that invariant. A row that must be
 older than a time-to-live is aged with `ageRows()` from `harness.ts`. Of the
 worker, a scenario imports only
 `constants`, `hash` and `auth/owner/cookie`; a limit a scenario is about moves
-to `constants.ts`. `npm run check:test-additions` refuses, in the statements a
+to `constants.ts`. The one exception is `acceptance/`, which the `joining-walk-*`
+scenarios run: it reads the route and tool registries, as `owner-review/` reads
+the worker's own modules, so that a new route, operation or argument is walked
+or fails by name. `npm run check:test-additions` refuses, in the statements a
 change adds, other worker imports and a `target.sql` call whose first string
 argument writes (INSERT, UPDATE, DELETE, REPLACE INTO). It reads only the
 statement's own text: a write held in a variable, a helper or an alias passes
