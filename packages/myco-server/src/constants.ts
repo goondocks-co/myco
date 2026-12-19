@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_RETIRED_TELEMETRY_INDEXES } from './db/schema-vNEXT-retire-telemetry-indexes.js';
-export const SERVER_SCHEMA_VERSION = NEXT_RETIRED_TELEMETRY_INDEXES;
+import { NEXT_MEMBERSHIP_MARKS } from './db/schema-vNEXT-membership-marks.js';
+export const SERVER_SCHEMA_VERSION = NEXT_MEMBERSHIP_MARKS;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */
@@ -173,8 +173,14 @@ export const TRANSCRIPT_PARSE_ADAPTER = 'transcript-parse';
 /** The agent every member-recorded spore carries; seeded by the schema. */
 export const USER_AGENT_ID = 'user';
 
+/** The agents Myco writes as itself: a member's own notes, and its own runs. */
+export const MYCO_AGENT_IDS: readonly string[] = [USER_AGENT_ID, 'myco-agent'];
+
 /** Stored objects outlive every database point in the maximum D1 Time Travel window. */
 export const D1_REWIND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The `agents.source` a grant's row carries, distinguishing it from the harness's own built-in agents. */
 export const GRANT_AGENT_SOURCE = 'grant';
+
+/** The `agents.source` of an agent only imported notes name. It is listed where those notes may be read. */
+export const IMPORTED_AGENT_SOURCE = 'imported';

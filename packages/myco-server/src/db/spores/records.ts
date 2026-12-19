@@ -1,4 +1,5 @@
 import { sporeLearnedAtSql } from '../search/spore-dates.js';
+import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { importEnabledChecks, SPORE_IMPORT_ENABLED_LEAF, SPORE_IMPORT_ON } from '../../core/import-policy.js';
 import { MAX_SPORE_LIMIT, type SporeInsert, type SporeRow } from '../../core/spores.js';
@@ -29,7 +30,7 @@ const insertSql = (conflict: string) => `INSERT INTO spores (project_id,id,agent
 /** Aborts the batch on an id the Project already holds. */
 const insertRow = write<InsertSlots, SporeRow>({ name: 'spores.insert', sql: insertSql('') });
 const importedAgent = write<[agent: string, project: string | null, spore: string | null]>({ name: 'spores.importedAgent', sql:
-  `INSERT INTO agents (id,name,source,enabled,created_at,updated_at) SELECT ?1,?1,'built-in',1,${SQL_NOW_MS},${SQL_NOW_MS}
+  `INSERT INTO agents (id,name,source,enabled,created_at,updated_at) SELECT ?1,?1,'${IMPORTED_AGENT_SOURCE}',1,${SQL_NOW_MS},${SQL_NOW_MS}
     WHERE NOT EXISTS (SELECT 1 FROM spores WHERE project_id=?2 AND id=?3) ON CONFLICT (id) DO NOTHING` });
 /** The agent an imported record names, declared in the commit that stores the record. `unlessHeld` is the spore whose being held already stores nothing. */
 export const importedAgentWrite = (agentId: string, unlessHeld?: { projectId: string; id: string }): Bound =>

@@ -3,6 +3,7 @@ import { finishedRun, type FinishedRunStatus } from '@goondocks/myco-shared/voca
 import { trigger, type Trigger } from '../ddl.js';
 import { write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
+import { runNotRetiring } from '../runs/evidence-schema.js';
 
 const MACHINE_HEAD_PROJECTION = 'machine_head';
 const RUNNER_HEAD_PROJECTION = 'runner_head';
@@ -72,10 +73,10 @@ const newestOf = (projects: string, seek: string): string => `(SELECT head FROM 
 export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string, projects: string): string => newestOf(projects,
   `SELECT ${runJson(`'${status}'`, 'n', 'n.completed_at')} FROM agent_runs n INDEXED BY idx_agent_runs_runner_finished
     WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND ${heldTerminal('n', runner)} ORDER BY n.completed_at DESC,n.id DESC LIMIT 1`);
-/** The newest attempt the runner claimed in the Projects of `projects`, by the same seeks. */
+/** The newest attempt the runner claimed in the Projects of `projects`, by the same seeks, leaving out a run being retired. */
 export const runnerAttemptHistory = (runner: string, projects: string): string => newestOf(projects,
   `SELECT ${attemptJson('n')} FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project
-    WHERE n.runner_id=${runner} AND n.project_id=p.project_id ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1`);
+    WHERE n.runner_id=${runner} AND n.project_id=p.project_id AND ${runNotRetiring('n.project_id', 'n.run_id')} ORDER BY n.claimed_at DESC,n.attempt_id DESC,n.run_id DESC LIMIT 1`);
 
 const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCaptures', sql:
   mergeCapture(`INSERT INTO machine_head(machine_id,latest_capture_at) SELECT h.machine_id,h.last_received_at

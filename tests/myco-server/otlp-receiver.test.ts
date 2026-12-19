@@ -486,20 +486,23 @@ describe('OpenTelemetry receiver', () => {
       f.env,
     );
     const issued = await (await secondAdmin('/api/telemetry/keys', { label: 'second admin sender' })).json() as IssuedTelemetryKey;
+    // Another administrator's rotation leaves the key its creator's, and so its reports.
+    const rotated = await (await f.owner(`/api/telemetry/keys/${issued.id}/rotate`, {})).json() as IssuedTelemetryKey;
+    const undelivered = async () => (await f.keys()).filter(k => k.createdBy === MEMBER_PRINCIPAL.id).map(k => [k.id, k.undelivered]).sort();
+    expect(await undelivered()).toEqual([[issued.id, null], [rotated.id, null]].sort());
     await f.start('rev-target', 'proj_1');
-    await f.send(
-      telemetryBatch([telemetrySpan(1, { trace: 101, conversation: 'rev-target', operation: 'invoke_agent' })]),
-      '/v1/traces',
-      { authorization: `Bearer ${issued.key}` },
-    );
+    const report = () => f.send(telemetryBatch([telemetrySpan(1, { trace: 101, conversation: 'rev-target', operation: 'invoke_agent' })]), '/v1/traces', { authorization: `Bearer ${rotated.key}` });
+    await report();
     await settle();
     expect((await invocationsForSession(f.e.db, 'proj_1', 'rev-target')).rows).toHaveLength(1);
     const ownership = await (await f.owner('/api/ownership')).json() as { revision: string };
     expect((await f.owner('/api/ownership', { revision: ownership.revision, ownerMemberId: 'mem_machine_1' })).status).toBe(200);
     expect((await f.owner(`/api/members/${MEMBER_PRINCIPAL.id}/revoke`, {})).status).toBe(200);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'rev-target')).rows).toEqual([]);
+    expect((await report()).status).toBe(200);
+    expect(await undelivered()).toEqual([[rotated.id, 'creator_left']]);
     await settle(NOW + TELEMETRY_MATCH_WAIT_MS + 1);
-    expect(f.e.sqlite.query('SELECT span_id FROM telemetry_spans WHERE key_id=?').all(issued.id)).toEqual([]);
+    expect(f.e.sqlite.query('SELECT span_id FROM telemetry_spans WHERE key_id=?').all(rotated.id)).toEqual([]);
     f.e.sqlite.close();
   });
 

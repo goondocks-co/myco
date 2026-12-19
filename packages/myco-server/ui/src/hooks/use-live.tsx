@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson, reportPresence } from '../lib/api';
 import { followedMarks, heartbeat, MARKS, watchPresence, type Mark } from '../lib/live';
+import { WORK_NOW_KEY } from '../lib/query-client';
 import type { WorkNowAnswer } from '../features/now/wire';
 
 export type { WorkNowAnswer } from '../features/now/wire';
@@ -20,7 +21,7 @@ export const somethingRuns = (answer: WorkNowAnswer | undefined): boolean => (an
  */
 export function useWorkNow(projectId: string | null, options: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: ['work-now', projectId ?? 'all'],
+    queryKey: [WORK_NOW_KEY, projectId ?? 'all'],
     queryFn: ({ signal }) => fetchJson<WorkNowAnswer>(workNowPath(projectId), signal),
     enabled: options.enabled ?? true,
     ...heartbeat<WorkNowAnswer>(somethingRuns),

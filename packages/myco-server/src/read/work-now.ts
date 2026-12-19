@@ -42,6 +42,7 @@ import { TASK_SCHEDULE } from '../core/jobs.js';
 import { ADVANCING_STAGES, type RecoveryProducerStatus } from '../core/recovery-producer.js';
 import { within } from '../core/recovery-inventory.js';
 import { OUTCOME_LOOKBACK_MS } from '../core/attention-state.js';
+import { viewerScope, type ViewerRole } from '../core/viewer-scope.js';
 
 /** How long a producer is given to say whether a backup is copying the database. */
 const BACKUP_STATUS_MS = 2_000;
@@ -105,6 +106,8 @@ interface NowNeed {
 interface WorkNowAnswer {
   observedAt: number;
   scope: 'project' | 'deployment';
+  /** What the viewer reads with, as `/auth/me` says it; absent when it could not be read. */
+  viewerScope?: string;
   running: NowRunning[];
   waiting: NowWaiting[];
   needsYou: NowNeed[];
@@ -388,7 +391,8 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
  * admitted Projects; the runners serve every Project, so their runs and the change marks follow all the reader may see (`readable`).
  * What holds the whole server back, and a runner's sign-ins, are read for an administrator alone.
  */
-export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, admin: boolean, cursor: ProjectCursor | null = null): Promise<WorkNowAnswer> {
+export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, admin: boolean, cursor: ProjectCursor | null = null,
+  role: ViewerRole = admin ? 'admin' : 'member'): Promise<WorkNowAnswer> {
   const only = oneProject(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
@@ -417,7 +421,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, admin), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
-    observedAt: now, scope: only === null ? 'deployment' : 'project', running, waiting, needsYou, unavailable,
+    observedAt: now, scope: only === null ? 'deployment' : 'project', viewerScope: marks.projects && await viewerScope(role, marks.projects), running, waiting, needsYou, unavailable,
     projects: { read: projects.read.length, total: projects.total, hasMore: projects.hasMore, cursor: projects.cursor },
     runningTotal: runningPage.total, runningHasMore: runningPage.hasMore,
     marks: {

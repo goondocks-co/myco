@@ -186,6 +186,7 @@
         "db/schema-vNEXT-release-work-generation.ts",
         "db/schema-vNEXT-remote-binders.ts",
         "db/schema-vNEXT-repository-disconnects.ts",
+        "db/schema-vNEXT-membership-marks.ts",
         "db/schema-vNEXT-retire-telemetry-indexes.ts",
         "db/schema-vNEXT-retire-telemetry-reports.ts",
         "db/schema-vNEXT-retire-worker-contact-phase.ts",

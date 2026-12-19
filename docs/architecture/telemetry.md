@@ -4,7 +4,10 @@ An administrator creates a named key under **Settings → Connections → Add a 
 The dashboard shows the endpoint base and the OTLP header list `Authorization=Bearer%20<key>` once.
 Keys contain 256 random bits. Myco stores the SHA-256 digest of the full prefixed key. A key accepts ingestion and grants no reads.
 A key lives for 1 to 365 days, defaulting to 90. The upgrade gives existing keys 90 days from its database clock.
-Rotation issues a replacement with the same name and lifetime. At most eight keys are live.
+Rotation issues a replacement with the same name, lifetime and creator, whoever rotates it. At most eight keys are live.
+A key delivers where its creator may receive reports. Adding or removing one membership matches that person's reports
+again in that Project alone, out of every report still retained.
+A live key whose creator can receive nothing says so in Connections, and its exports still answer `200`.
 Rotation and expiry stop intake immediately. Existing reports remain visible and follow ordinary retention.
 Connections lists the key as rotated or expired with its end date. Housekeeping removes the record only when
 no spans, hourly counts, traces or trace keys remain. An unused key is due for removal as soon as it ends.

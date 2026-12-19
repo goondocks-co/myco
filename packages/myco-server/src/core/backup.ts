@@ -30,6 +30,7 @@ import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './se
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
+import { judgeImportedAgents } from './imported-agents.js';
 import { endPendingExchanges } from './pending-exchanges.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
@@ -378,6 +379,7 @@ function arrivingRows(rows: Iterable<{ t: string; r: Row }>, header: BackupHeade
     byTable.set(t, held);
   }
   endPendingExchanges(byTable, header.schemaVersion, at);
+  judgeImportedAgents(byTable, header.schemaVersion);
   return byTable;
 }
 

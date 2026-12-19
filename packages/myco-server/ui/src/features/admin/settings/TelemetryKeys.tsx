@@ -38,6 +38,12 @@ function telemetryStatus(key: TelemetryKey, now: number): { words: string; tone:
   return key.accepted > 0 ? { words: 'Reporting', tone: 'ok' } : { words: 'Quiet', tone: 'neutral' };
 }
 
+/** Why a live key's reports reach no session. */
+const UNDELIVERED: Record<NonNullable<TelemetryKey['undelivered']>, string> = {
+  creator_left: 'This key delivers nothing: the person who made it is no longer on this server.',
+  no_project: 'This key delivers nothing: the person who made it is no longer in any Project.',
+};
+
 /** The gap between when the launcher's last report says it happened and when it arrived, in plain words. */
 export function skewWords(skewMs: number): string {
   const seconds = Math.round(Math.abs(skewMs) / 1000);
@@ -80,6 +86,7 @@ export function TelemetryRows({ endpoint, keys, retentionDays }: TelemetryKeyLis
               {` · ${formatNumber(key.accepted)} accepted, ${rejectedWords(key.rejected)} in the last day`}</p>
             {key.revokedAt === null && <p>Rotation and expiry stop new reports. Existing reports stay for up to {formatCount(retentionDays, 'day')} from receipt. The key disappears when its data ages out.</p>}
             {liveKey(key, now) && <p>{`${formatNumber(key.usedSpans)} of ${formatNumber(key.spanQuota)} reports kept · about ${formatNumber(key.dailySpans)} a day. Once ${formatNumber(key.spanQuota)} are kept, new reports are turned away until older ones are removed.`}</p>}
+            {key.undelivered !== null && <p>{UNDELIVERED[key.undelivered]}</p>}
             {key.clockSkewMs !== null && <p>{skewWords(key.clockSkewMs)}</p>}
           </>}
           actions={key.revokedAt === null

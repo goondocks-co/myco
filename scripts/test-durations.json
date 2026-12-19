@@ -570,6 +570,7 @@
     "tests/myco-server/member-sign-in.test.ts": 861,
     "tests/myco-server/member-status.test.ts": 242,
     "tests/myco-server/member-write-store.test.ts": 900,
+    "tests/myco-server/membership-marks-upgrade.test.ts": 15000,
     "tests/myco-server/membership-migration.test.ts": 53,
     "tests/myco-server/migrate.test.ts": 152628,
     "tests/myco-server/model-catalog-availability.test.ts": 800,

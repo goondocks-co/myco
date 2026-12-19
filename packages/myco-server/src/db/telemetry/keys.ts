@@ -1,8 +1,14 @@
 import { KEY_DAYS, KEY_DAY_MS, keyExpiry } from '@goondocks/myco-shared/key-lifetime';
+import type { TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
+import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
+import { telemetryCreatorProjectsSql } from '../auth/visibility.js';
 import { assertion, commit, first, read, refusalCode, rows, write, type Bound } from '../index.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { TELEMETRY_KEY_LIMIT, TELEMETRY_SPAN_LIMIT } from '../../core/telemetry-policy.js';
+
+/** Why a live key delivers nothing: its creator has no access to this server, or is in none of its active Projects. */
+export type Undelivered = NonNullable<TelemetryKeyList['keys'][number]['undelivered']>;
 
 export interface TelemetryKeyRow {
   id: string;
@@ -18,6 +24,7 @@ export interface TelemetryKeyRow {
   quota: number;
   clock_skew_ms: number | null;
   cleanup_done: number;
+  undelivered: Undelivered | null;
 }
 const liveTelemetryKey = (now: string) => `revoked_at IS NULL AND rotated_to IS NULL AND expires_at>${now}`;
 export const liveTelemetryCount = (now: string) => `(SELECT COUNT(*) FROM telemetry_keys WHERE ${liveTelemetryKey(now)})`;
@@ -30,9 +37,12 @@ export const telemetryKeyAuthority = assertion<[key: string, now: number]>({
   refusal: TELEMETRY_KEY_ENDED,
 });
 
+const undelivered = `CASE WHEN NOT (${liveTelemetryKey('?1')}) THEN NULL
+    WHEN NOT EXISTS(SELECT 1 FROM members m WHERE m.id=telemetry_keys.created_by AND m.revoked_at IS NULL AND ${personMemberSql('m.id')}) THEN 'creator_left'
+    WHEN EXISTS(SELECT 1 FROM projects WHERE archived_at IS NULL) AND NOT EXISTS(${telemetryCreatorProjectsSql('telemetry_keys.created_by')}) THEN 'no_project' END`;
 const list = read<[now: number], TelemetryKeyRow>({
   name: 'telemetryKeys.list',
-  sql: `SELECT id,label,created_by,created_at,last_used_at,revoked_at,expires_at,ttl_days,rotated_to,spans,cleanup_done,clock_skew_ms,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?1')}) AS INTEGER) AS quota FROM telemetry_keys ORDER BY created_at DESC,id`,
+  sql: `SELECT id,label,created_by,created_at,last_used_at,revoked_at,expires_at,ttl_days,rotated_to,spans,cleanup_done,clock_skew_ms,${undelivered} AS undelivered,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?1')}) AS INTEGER) AS quota FROM telemetry_keys ORDER BY created_at DESC,id`,
 });
 const issue = write<
   [id: string, hash: string, label: string, actor: string, now: number, limit: number, days: number, expiry: number],
@@ -42,11 +52,12 @@ const issue = write<
   sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at)
     SELECT ?1,?2,?3,?4,?5,?7,?8 WHERE ${liveTelemetryCount('?5')}<?6 RETURNING id`,
 });
-const successor = write<[id: string, hash: string, actor: string, now: number, prior: string], { expires_at: number; ttl_days: number }>({
+/** A successor keeps its key's creator, whose Projects decide where its reports land, whoever rotates it. */
+const successor = write<[id: string, hash: string, now: number, prior: string], { expires_at: number; ttl_days: number }>({
   name: 'telemetryKeys.successor',
   sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at)
-    SELECT ?1,?2,label,?3,?4,ttl_days,?4+ttl_days*${KEY_DAY_MS} FROM telemetry_keys
-    WHERE id=?5 AND ${liveTelemetryKey('?4')} RETURNING expires_at,ttl_days`,
+    SELECT ?1,?2,label,created_by,?3,ttl_days,?3+ttl_days*${KEY_DAY_MS} FROM telemetry_keys
+    WHERE id=?4 AND ${liveTelemetryKey('?3')} RETURNING expires_at,ttl_days`,
 });
 const supersede = write<[prior: string, id: string, now: number]>({
   name: 'telemetryKeys.supersede',
@@ -91,8 +102,8 @@ export async function insertTelemetryKey(
   return await first(db, issue.bind(key.id, key.hash, key.label, key.actor, key.now, TELEMETRY_KEY_LIMIT, days, keyExpiry(key.now, days))) !== null;
 }
 
-export async function rotateTelemetryKey(db: RelationalStore, key: { prior: string; id: string; hash: string; actor: string; now: number }) {
-  const [issued] = await commit(db, successor.bind(key.id, key.hash, key.actor, key.now, key.prior),
+export async function rotateTelemetryKey(db: RelationalStore, key: { prior: string; id: string; hash: string; now: number }) {
+  const [issued] = await commit(db, successor.bind(key.id, key.hash, key.now, key.prior),
     supersede.bind(key.prior, key.id, key.now));
   return issued.results[0] ?? null;
 }

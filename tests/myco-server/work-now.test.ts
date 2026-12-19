@@ -244,6 +244,17 @@ describe('Myco’s work now', () => {
     expect(await get('/api/work/now')).toMatchObject({ status: 200, body: { scope: 'deployment' } });
     expect((await get('/api/work/now?project=proj_1&project=proj_2')).status).toBe(400);
     expect((await get('/api/work/now?project=proj_missing')).status).toBe(404);
+    // Over one Project or every one, the heartbeat names the scope the session read does, as each role and as the Projects change.
+    const scopes = async () => new Set(await Promise.all(['/auth/me', '/api/work/now', '/api/work/now?project=proj_1'].map(async path => (await get(path)).body.viewerScope)));
+    const told: unknown[] = [];
+    for (const change of ["UPDATE members SET role='admin'", "UPDATE members SET role='member' WHERE id='mem_machine_1'", "INSERT INTO projects(project_id,name,created_at) VALUES('proj_new','New',1)"]) {
+      h.sqlite.run(change);
+      const [scope, ...others] = await scopes();
+      expect([scope, others]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/), []]);
+      told.push(scope);
+    }
+    expect(new Set(told).size).toBe(3);
+    h.sqlite.run("UPDATE members SET role='admin'");
 
     const stamp = () => h.sqlite.query(`SELECT value FROM schema_meta WHERE key = ?`).get(LAST_REQUEST_KEY);
     const ask = async (path: string, headers: Record<string, string> = {}) => (await worker.fetch(new Request(`https://s${path}`, {

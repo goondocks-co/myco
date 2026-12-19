@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { GRANT_AGENT_SOURCE } from '../../constants.js';
+import { GRANT_AGENT_SOURCE, IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { commit, read, readSet, write } from '../index.js';
@@ -78,11 +78,13 @@ export interface AgentIdentity {
  *
  * Deployment-scoped: one agent configuration serves every Project the Deployment
  * holds, so this takes no scope. `created_at` is preserved on a re-declaration —
- * the row's identity outlives any one edit of its configuration.
+ * the row's identity outlives any one edit of its configuration. Declaring an agent
+ * imported notes brought makes it one of the server's own.
  */
 const agentUpsert = write<[id: string, name: string, provider: string | null, model: string | null, enabled: number, now: number]>({ name: 'runs.agentUpsert', sql:
   `INSERT INTO agents (id, name, provider, model, source, enabled, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'built-in', ?5, ?6, ?6)
-   ON CONFLICT (id) DO UPDATE SET name = excluded.name, provider = excluded.provider, model = excluded.model, enabled = excluded.enabled, updated_at = excluded.updated_at` });
+   ON CONFLICT (id) DO UPDATE SET name = excluded.name, provider = excluded.provider, model = excluded.model, enabled = excluded.enabled, updated_at = excluded.updated_at,
+     source = IIF(agents.source = '${IMPORTED_AGENT_SOURCE}', excluded.source, agents.source)` });
 export async function upsertAgent(db: RelationalStore, agent: AgentIdentity, now: number): Promise<void> {
   await commit(db, agentUpsert.bind(agent.id, agent.name, agent.provider, agent.model, agent.enabled ? 1 : 0, now));
 }
@@ -91,13 +93,17 @@ export async function ensureAgent(db: RelationalStore, agent: AgentIdentity, now
   await ensureAgentStatement(db, agent, now).run();
 }
 
-/** The server's own agents, and the agent each access key of an admitted Project writes as. */
+/**
+ * The server's own agents, the agent each access key of an admitted Project writes as, and each imported agent with a
+ * note in an admitted Project. `{all}` lists every imported agent, one whose notes are gone included.
+ */
 const agentsList = admittedStatement<{ id: string; name: string; provider: string | null; model: string | null; enabled: number }>('runs.agentsList',
-  `SELECT id, name, provider, model, enabled FROM (
-    SELECT a.id, a.name, a.provider, a.model, a.enabled FROM agents a WHERE a.source <> '${GRANT_AGENT_SOURCE}'
+  `SELECT a.id, a.name, a.provider, a.model, a.enabled FROM agents a INDEXED BY idx_agents_server WHERE a.source <> '${GRANT_AGENT_SOURCE}'
+      AND (a.source <> '${IMPORTED_AGENT_SOURCE}' OR {all} = 1 OR EXISTS (SELECT 1 FROM v CROSS JOIN spores s INDEXED BY idx_spores_agent_project
+        WHERE s.agent_id = a.id AND s.project_id = v.project_id))
     UNION ALL SELECT a.id, a.name, a.provider, a.model, a.enabled FROM v CROSS JOIN external_grants g ON g.project_id = v.project_id
-      CROSS JOIN agents a ON a.id = g.id AND a.source = '${GRANT_AGENT_SOURCE}') ORDER BY id`, { archived: true });
+      CROSS JOIN agents a ON a.id = g.id AND a.source = '${GRANT_AGENT_SOURCE}' ORDER BY id`, { archived: true });
 export async function listAgents(db: RelationalStore, admitted: AdmittedProjects): Promise<AgentIdentity[]> {
-  const [rows] = await readSet(db, bindAdmitted(agentsList, admitted));
+  const [rows] = await readSet(db, bindAdmitted(agentsList, admitted, { all: admitted.kind === 'unrestricted' ? 1 : 0 }));
   return rows.map((r) => ({ ...r, enabled: r.enabled === 1 }));
 }

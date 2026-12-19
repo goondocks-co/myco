@@ -46,7 +46,7 @@ async function history(db: RelationalStore, project: string, prefix: string, fro
 
 async function setup(db: RelationalStore) {
   for (const p of ['a', 'b', 'h', 'o']) await db.prepare('INSERT INTO projects(project_id,name,created_at,archived_at) VALUES(?1,?1,1,?2)').bind(p, p === 'h' ? T - DAY : null).run();
-  await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a','a','built-in',1,1)").run();
+  await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a','a','built-in',1,1),('im','im','imported',1,1)").run();
   await db.prepare("INSERT INTO runners(id,name,created_at) VALUES('rn_0','r',1)").run();
   await db.prepare("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_0','rn_0','h',1,1,?1,'rc_0')").bind(T + DAY).run();
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','m',1)").run();
@@ -102,6 +102,7 @@ async function growOutside(db: RelationalStore, from: number, to: number) {
   if (from === 0) await db.prepare('UPDATE runner_head SET last_completed=last_attempted,last_failed=last_attempted').run();
   await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) SELECT 'h','waits'||i,'a','task-'||i,'queued','automatic',?3-i FROM n`, T);
   await eachUnit(db, from, to, "INSERT INTO run_wait_hour(left_hour,entered_hour,project_id,taken,waits) SELECT ?3-(i%150)*?4,?3-(i%150+i/150+1)*?4,'h',1,1 FROM n", T - T % HOUR, HOUR);
+  await eachUnit(db, from, to, "INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) SELECT 'h','im'||i,'im','gotcha','active','x',1 FROM n");
   await eachUnit(db, from, to, "INSERT INTO agents(id,name,source,enabled,created_at) SELECT 'eg_'||i,'key','grant',1,1 FROM n");
   await eachUnit(db, from, to, "INSERT INTO external_grants(id,project_id,label,key_hash,created_by,created_at) SELECT 'eg_'||i,'h','key','eg_'||i,'mem',1 FROM n");
 }

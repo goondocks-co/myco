@@ -9,6 +9,8 @@ export interface Me {
   login: string;
   owner: boolean;
   member: { id: string; label: string | null; role: 'admin' | 'member' } | null;
+  /** What the server reads for this viewer: their role and Projects, as one digest. Null without a member. */
+  viewerScope: string | null;
   membership: { state: 'active' | 'inactive' | 'unlinked' | 'unclaimed'; reason: string | null };
   permissions: DashboardPermissions;
 }

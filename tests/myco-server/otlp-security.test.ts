@@ -233,15 +233,17 @@ it('leaves a trace due rather than publishing when its Project or creator change
 
     expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
     while ((await runTelemetryWork(f.e.db, NOW)).more) {}
-    await f.send(telemetryBatch([telemetrySpan(1, { trace: 51, conversation: 'race-member', operation: 'invoke_agent' })]));
-    const changedMembership = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => {
-      await changeMembership(f.e.db, { via: 'add', actorId: 'mem_machine_1', memberId: 'mem_machine_1', projectId: 'proj_1', revision: 0, now: NOW });
-    });
-    expect(await reconcileTelemetry(changedMembership.store, NOW)).toBe(0);
-    expect(changedMembership.landed()).toBe(true);
-    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toEqual([]);
-    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
-    expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(1);
+    const own = { actorId: 'mem_machine_1', memberId: 'mem_machine_1', projectId: 'proj_1', now: NOW };
+    for (const [trace, change] of [[51, { ...own, via: 'add', revision: 0 }], [52, { ...own, via: 'remove', revision: 1, startRevision: 1 }]] as const) {
+      const held = trace - 51;
+      await f.send(telemetryBatch([telemetrySpan(1, { trace, conversation: 'race-member', operation: 'invoke_agent' })]));
+      const changedMembership = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => { await changeMembership(f.e.db, change); });
+      expect(await reconcileTelemetry(changedMembership.store, NOW)).toBe(0);
+      expect(changedMembership.landed()).toBe(true);
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held);
+      while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held + 1);
+    }
 
     // Overlapping wakes: a slow wake ending an old requeue cannot drop a newer request from unarchive.
     await f.start('overlap', 'proj_1');
