@@ -8,10 +8,10 @@ import { readHookRepairGeneration, updateProvisionRecord, type ProvisionRecord }
 import { canonicalFolder } from '../member/settings-folder-paths.js';
 export { PROVISION_RECORD, UnreadableProvisionRecordError, provisionRecordPath, readProvisionRecord, readProvisionRecordStrict, recordProvision, type ProvisionRecord } from '../member/provision-record.js';
 
-function retainedProvisionMetadata(record: ProvisionRecord | null, agents: readonly string[]): Pick<ProvisionRecord, 'binaries' | 'pendingTrust' | 'pendingLogout' | 'settingsFolders' | 'excludedSettingsFolders'> {
+function retainedProvisionMetadata(record: ProvisionRecord | null, agents: readonly string[]): Pick<ProvisionRecord, 'binaries' | 'pendingTrust' | 'pendingLogout' | 'settingsFolders' | 'excludedSettingsFolders' | 'createdDirectories'> {
   const retain = <V>(entries: Record<string, V> | undefined): Record<string, V> | undefined => entries === undefined ? undefined
     : Object.fromEntries(Object.entries(entries).filter(([id]) => agents.includes(id)));
-  return { binaries: retain(record?.binaries), pendingTrust: retain(record?.pendingTrust), pendingLogout: retain(record?.pendingLogout), settingsFolders: retain(record?.settingsFolders), excludedSettingsFolders: retain(record?.excludedSettingsFolders) };
+  return { createdDirectories: retain(record?.createdDirectories), binaries: retain(record?.binaries), pendingTrust: retain(record?.pendingTrust), pendingLogout: retain(record?.pendingLogout), settingsFolders: retain(record?.settingsFolders), excludedSettingsFolders: retain(record?.excludedSettingsFolders) };
 }
 
 /** Hold a hook trust action until its report is accepted. */
@@ -59,14 +59,15 @@ function withFolder(lists: FolderLists, agent: string, folder: string, held: boo
 }
 
 /**
- * Record that `agent` is set up in `folder`, a settings folder beyond its default one, by its identity, under the
+ * Record that `agent` is set up in `folder` by its identity, under the
  * record lease. A folder the person names is no longer excluded.
  */
-export function recordSettingsFolder(mycoHome: string, agent: string, folder: string, opts: { named?: boolean } = {}): void {
+export function recordSettingsFolder(mycoHome: string, agent: string, folder: string, opts: { named?: boolean; created?: string[] } = {}): void {
   folder = canonicalFolder(folder);
   updateProvisionRecord(mycoHome, record => {
     if (record === null) return;
-    const next = { ...record, settingsFolders: withFolder(record.settingsFolders, agent, folder, true), ...(opts.named ? { excludedSettingsFolders: withFolder(record.excludedSettingsFolders, agent, folder, false) } : {}) };
+    const createdDirectories = opts.created?.reduce((dirs, dir) => withFolder(dirs, agent, canonicalFolder(dir), true), record.createdDirectories) ?? record.createdDirectories;
+    const next = { ...record, createdDirectories, settingsFolders: withFolder(record.settingsFolders, agent, folder, true), ...(opts.named ? { excludedSettingsFolders: withFolder(record.excludedSettingsFolders, agent, folder, false) } : {}) };
     return JSON.stringify(next) === JSON.stringify(record) ? undefined : next;
   });
 }
@@ -89,7 +90,7 @@ export function forgetProvision(mycoHome: string, agent: string): void {
   updateProvisionRecord(mycoHome, record => {
     if (record === null) return;
     const agents = record.agents.filter((id) => id !== agent);
-    return { ...record, agents, ...retainedProvisionMetadata(record, agents) };
+    return { ...record, agents, removedAgents: [...new Set([...record.removedAgents ?? [], agent])], ...retainedProvisionMetadata(record, agents) };
   });
 }
 

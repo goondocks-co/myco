@@ -58,11 +58,11 @@ Shipped skills are linked to the agent's live skills location:
 
 ### Grok Build and Cursor
 
-Set `GROK_HOME` before running Myco and Grok Build to move hooks, tools, skills and transcripts together. Run `myco member provision grok-build` to set up capture. Grok Build can ask you to trust each new folder before running hooks.
+Set `GROK_HOME` before running Myco and Grok Build to move hooks, tools, skills and transcripts together. Run `myco member provision grok-build` to set up capture. Myco remembers the folder for updates, transcript discovery, removal and logout even when the variable is unset. In an interactive session, trust the project folder in Grok Build before its hooks can run.
 
 Myco reads prompts and replies from the session transcript and gets tool results from Grok Build’s hooks. Project instructions arrive with the first tool result. A session with no tools receives no start context. Resuming continues the same session. Capture starts with new work and skips historical imports.
 
-If Grok Build replaced your terminal client, updating Myco transfers capture to Grok Build. Myco keeps the Cursor hooks when it detects the desktop app. Existing Cursor sessions keep their name.
+When the `grok` program is installed and has replaced your terminal client, updating Myco transfers capture to Grok Build. If you removed Grok Build capture, an update respects that choice. Myco keeps the Cursor hooks when it detects the desktop app. Existing Cursor sessions keep their name.
 
 ### Several accounts for one agent
 

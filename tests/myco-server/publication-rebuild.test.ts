@@ -138,6 +138,26 @@ test('a stored transcript is read once after its parser becomes available', asyn
   });
 });
 
+test('a server gaining a parser reads the stored bytes and later appends once', async () => {
+  await withDocumentStores(async (db, target) => {
+    const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN, id = 'tx_30000000000000000000000000000001';
+    const turn = (value: string) => JSON.stringify({ role: 'user', message: { content: '<user_query>' + value + '</user_query>' } }) + '\n'
+      + JSON.stringify({ role: 'assistant', message: { content: 'reply ' + value } }) + '\n' + '{"type":"turn_ended"}\n';
+    const env = await captureDocumentTranscript(db, blobs, 'upgrade', id, turn('one'), at, 0, 'unregistered');
+    await publishDocuments(env, at + 20 * MIN, limits());
+    expect(await one(db, 'SELECT failure,prompt_scheme FROM transcript_publication'), target).toEqual({ failure: 'parser_absent', prompt_scheme: null });
+    await db.prepare("INSERT OR REPLACE INTO projection_catchup(projection,phase,done) VALUES('publication_reopen','publicationParsersV1',1)").run();
+    await db.prepare("UPDATE transcripts SET agent='grok-build' WHERE transcript_id=?1").bind(id).run();
+    await catchUpProjections(db, { blobs, budget: { calls: 500, wallMs: 60_000 } });
+    const words = async () => (await readFixtureRecords(env, 'project', 'upgrade')).map(row => row.text);
+    await publishDocuments(env, at + 21 * MIN, limits());
+    expect(await words(), target).toEqual(['one', 'reply one']);
+    await captureDocumentTranscript(db, blobs, 'upgrade', id, turn('two'), at + 22 * MIN, Buffer.byteLength(turn('one')), 'grok-build');
+    await publishDocuments(env, at + 42 * MIN, limits());
+    expect(await words(), target).toEqual(['one', 'reply one', 'two', 'reply two']);
+  });
+});
+
 test('a later reply snapshot replaces a narration already published for the same turn', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN, id = 'tx_20000000000000000000000000000001';

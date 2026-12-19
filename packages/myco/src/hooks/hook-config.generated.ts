@@ -950,7 +950,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "liveOnly": true,
       "retention": "harness"
     },
-    "subagentTranscripts": "subagents/*.jsonl",
+    "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
     "hookResponse": {
       "format": "json",
       "fieldNames": {

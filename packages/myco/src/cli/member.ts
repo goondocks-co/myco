@@ -69,7 +69,7 @@ import { openBrowser } from './open-browser.js';
 import { CutoverBackup } from '../member/cutover-backup.js';
 import { linkMemberSkills, missingMemberSkills, prepareMemberSkillRemoval, skillsFolder, type SkillLinks } from '../symbionts/member-skill-links.js';
 import { readProvisionRecord, readProvisionRecordStrict, recordProvision, recordSettingsFolder, forgetSettingsFolder, reconcileProvisionAgents, forgetProvision, holdHookTrust, type ProvisionRecord } from '../symbionts/member-provision-record.js';
-import { folderWords, harnessSettingsFolders, withSettingsFolderSnapshot } from '../symbionts/settings-folders.js';
+import { folderWords, harnessSettingsFolders, registrationDirectories, removeRegistrationDirectories, withSettingsFolderSnapshot } from '../symbionts/settings-folders.js';
 import { canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { keepCurrent, reportHarnesses, HARNESS_REPORT_WINDOW_MS, type KeepCurrentResult } from '@myco/cli/member-keep-current.js';
 import { getPluginVersion } from '../version.js';
@@ -481,7 +481,7 @@ function provisionAgent(
 export type ProvisionOutcome =
   | { kind: 'unknown' }
   | { kind: 'refused'; detail: string; code?: string }
-  | { kind: 'provisioned' | 'unchanged'; detail: string; skills?: SkillLinks | null; hooksChanged?: boolean; captureReady?: boolean; written?: string[]; stale?: string[] };
+  | { kind: 'provisioned' | 'unchanged'; detail: string; skills?: SkillLinks | null; hooksChanged?: boolean; trustAction?: string; captureReady?: boolean; written?: string[]; stale?: string[] };
 
 /**
  * Install an agent's member hooks (or plugin) and MCP entry globally, from the
@@ -513,7 +513,7 @@ function skillsTargetIn(manifest: ReturnType<typeof loadManifests>[number], fold
 /** Remove this home's registration under the member repair lock, keeping skills still used by other agents. */
 export function removeGlobalProvision(manifest: ReturnType<typeof loadManifests>[number], mycoHome: string, deps: { packageRoot?: string }): void {
   const agent = manifest.name;
-  const provision = readProvisionRecord(mycoHome);
+  const provision = readProvisionRecordStrict(mycoHome);
   const recordedServer = provision?.serverUrl ?? selectedDeploymentMembership(mycoHome)?.serverUrl;
   let skillOwnersKnown = recordedServer !== undefined;
   const others = new Set([...(provision?.agents ?? []),
@@ -528,6 +528,7 @@ export function removeGlobalProvision(manifest: ReturnType<typeof loadManifests>
     const removeSkills = target !== null && skillOwnersKnown && !sharedSkills.has(skillsFolder(target)) ? prepareMemberSkillRemoval(mycoHome, skillsFolder(target)) : () => {};
     installer.uninstallMemberRegistration();
     removeSkills();
+    removeRegistrationDirectories(manifest, settingsFolder, mycoHome);
   }
   forgetProvision(mycoHome, agent);
 }
@@ -684,7 +685,7 @@ type GlobalProvisionOptions = { packageRoot?: string; legacyHomes?: readonly str
 
 /**
  * Install the agent's member hooks (or plugin), MCP entry and skills in every settings folder Myco writes into for it
- * (`harnessSettingsFolders`), the default one first, recording each folder beyond the default one as it is set up. A
+ * (`harnessSettingsFolders`), recording each moved folder and every exclusive home as it is set up. A
  * refusal in the default folder refuses the agent and leaves the others alone; a refusal in another folder is named
  * in the outcome, leaves that folder as it was, and keeps it recorded if it was.
  */
@@ -694,11 +695,7 @@ export function provisionGlobally(agent: string, root: string | null, mycoHome: 
   const [defaultFolder, ...moved] = harnessSettingsFolders(manifest, mycoHome, { cwd: opts.cwd, named: opts.namedFolders });
   const first = { folder: defaultFolder!, outcome: provisionInFolder(manifest, defaultFolder!, root, mycoHome, opts) };
   if (first.outcome.kind === 'refused') return first.outcome;
-  const others = moved.map(folder => {
-    const outcome = provisionInFolder(manifest, folder, root, mycoHome, opts);
-    if (outcome.kind !== 'refused') recordSettingsFolder(mycoHome, agent, folder.path, { named: opts.namedFolders?.some(named => canonicalFolder(named) === folder.path) });
-    return { folder, outcome };
-  });
+  const others = moved.map(folder => ({ folder, outcome: provisionInFolder(manifest, folder, root, mycoHome, opts) }));
   const results = [first, ...others];
   if (others.length === 0) return first.outcome;
   const outcomes = results.map(result => result.outcome).filter((outcome): outcome is Extract<ProvisionOutcome, { kind: 'provisioned' | 'unchanged' }> => outcome.kind === 'provisioned' || outcome.kind === 'unchanged');
@@ -710,6 +707,7 @@ export function provisionGlobally(agent: string, root: string | null, mycoHome: 
     detail: [...new Set([...outcomes.flatMap(outcome => outcome.detail.split('\n')), ...refusals])].join('\n'),
     skills: (first.outcome as Extract<ProvisionOutcome, { kind: 'provisioned' | 'unchanged' }>).skills,
     hooksChanged: outcomes.some(outcome => outcome.hooksChanged),
+    trustAction: outcomes.find(outcome => outcome.trustAction)?.trustAction,
     captureReady: outcomes.every(outcome => outcome.captureReady !== false),
     written: [...new Set(outcomes.flatMap(outcome => outcome.written ?? []))],
     stale,
@@ -727,6 +725,7 @@ function provisionInFolder(manifest: ReturnType<typeof loadManifests>[number], f
   // Every agent file this may write is copied first; `restore.md` beside the copies puts back what the person had.
   const scan = installer.scanMemberRegistrations();
   const registration = installer.memberGlobalTargets(scan);
+  const created = registrationDirectories(manifest, folder).filter(dir => !fs.existsSync(dir));
   const targets = opts.backup === undefined ? [] : registration.all;
   const absent = targets.filter((file) => !fs.existsSync(file));
   const regular = (file: string) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
@@ -749,14 +748,20 @@ function provisionInFolder(manifest: ReturnType<typeof loadManifests>[number], f
   if (opts.preserveOtherMemberTools && opts.serverUrl !== undefined) {
     if (registration.skipped.length === 0 && !inspectMemberHarness(installer, manifest, mycoHome, scan, folder).current) throw new Error(`${manifest.displayName}'s capture configuration in ${folderWords(folder.path)} is still incomplete`);
     installer.recordMemberProvision(readProvisionRecord(mycoHome)?.version ?? getPluginVersion());
-    if (installed.hooks && manifest.registration?.memberHookTrustAction) holdHookTrust(mycoHome, agent, manifest.registration.memberHookTrustAction);
+  }
+  if (folder.origin !== 'default' || manifest.settingsFolder?.exclusive) {
+    recordSettingsFolder(mycoHome, agent, folder.path, { created, named: opts.namedFolders?.some(named => canonicalFolder(named) === folder.path) });
+  }
+  const trustAction = manifest.registration?.memberHookTrustScope === 'folder' ? manifest.registration.memberHookTrustAction : undefined;
+  if (installed.hooks && opts.serverUrl && (opts.preserveOtherMemberTools || trustAction) && manifest.registration?.memberHookTrustAction) {
+    holdHookTrust(mycoHome, agent, manifest.registration.memberHookTrustAction);
   }
   const stale = installer.staleRegistrationMessages(scan);
   const written = [installed.hooks ? surface : null, installed.mcp ? 'tools' : null, skillsMoved ? 'skills' : null, installed.settings ? 'settings' : null].filter((value): value is string => value !== null);
   const changed = written.length > 0;
   const where = folder.origin === 'default' ? 'globally' : `in ${folderWords(folder.path)}`;
   const detail = changed ? `provisioned ${manifest.displayName} ${where} (${written.join(', ')})` : `no global registration changes for ${manifest.displayName}${folder.origin === 'default' ? '' : ` in ${folderWords(folder.path)}`}`;
-  return { kind: changed ? 'provisioned' : 'unchanged', detail: [detail, ...stale].join('\n'), skills, hooksChanged: installed.hooks, captureReady: registration.hooks !== null, written, stale };
+  return { kind: changed ? 'provisioned' : 'unchanged', detail: [detail, ...(trustAction ? [trustAction] : []), ...stale].join('\n'), trustAction, skills, hooksChanged: installed.hooks, captureReady: registration.hooks !== null, written, stale };
 }
 
 /**
@@ -850,7 +855,7 @@ function installMemberAgents(
     }
     else {
       (outcome.kind === 'provisioned' ? found.provisioned : found.unchanged).push(preview.displayName);
-      (found.notices ??= []).push(...outcome.stale ?? []);
+      (found.notices ??= []).push(...outcome.stale ?? [], ...(outcome.trustAction ? [outcome.trustAction] : []));
     }
     if (opts.preserveOtherMemberTools) {
       const status = memberHarnessStatus(agent, mycoHome, serverUrl, opts);

@@ -75,7 +75,7 @@ for (const family of FAMILIES) {
 }
 const registered = (phase: string) => REGISTERED.get(phase)!;
 const runtimeSeeds: Readonly<Partial<Record<ProjectionPhase, () => Bound[]>>> = {
-  [PARSER_REOPEN_PHASE]: () => [seedParserReopen()],
+  [PARSER_REOPEN_PHASE]: seedParserReopen,
   [SESSION_FAILURE_TOTALS_PHASE]: () => [seedSessionFailureTotals()],
   [WORK_HISTORY_RETAINED_PHASE]: seedWorkRetained,
 };

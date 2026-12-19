@@ -1,13 +1,14 @@
 import { write, type Bound } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { reset } from './rebuild.js';
+import { admittedSchemeSql } from './pins.js';
 import { publicationPolicy } from './publication-policy.js';
 import { PARSERS } from '../../ingest/parsers/registry.js';
 
 export const PUBLICATION_REOPEN_PHASE = 'publicationReopenAdmissionsV1';
 function reopenAdmissions(revision: number, failure = "p.failure IN ('event_refused','record_too_large')", prompt?: string) {
   const eligible = `d.state='live' AND p.state='failed' AND ${failure}
-    AND p.reopen_revision<${revision}
+    ${prompt === undefined ? `AND p.reopen_revision<${revision}` : ''}
     AND NOT EXISTS(SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(p.project_id,p.session_id))`;
   const source = {
     table: `transcript_publication p INDEXED BY idx_publication_reopen JOIN session_documents d
@@ -26,6 +27,10 @@ function reopenAdmissions(revision: number, failure = "p.failure IN ('event_refu
   return {
     source,
     reconcile: [
+      ...(prompt === undefined ? [] : [write<[keys: string]>({ name: 'publication.pinReopened', sql: `UPDATE transcripts AS t
+        SET prompt_identity_scheme=${admittedSchemeSql('t.project_id', 't.session_id', 't.agent')}
+        WHERE (t.project_id,t.transcript_id) IN (SELECT project_id,transcript_id FROM (${selected}))
+          AND t.prompt_identity_scheme IS NULL` })]),
       write<[keys: string]>({name:`publication.armReopened${revision}`,sql:`UPDATE session_documents SET due_at=0
         WHERE (project_id,session_id,generation) IN (SELECT project_id,session_id,generation FROM (${selected}))`}),
       write<[keys: string]>({name:`publication.reopenAdmissions${revision}`,sql:`UPDATE transcript_publication AS p
@@ -35,21 +40,25 @@ function reopenAdmissions(revision: number, failure = "p.failure IN ('event_refu
   };
 }
 
-export const PARSER_REOPEN_PHASE = 'publicationParsersV1';
-const agents = Object.keys(PARSERS).map(agent => `'${agent.replaceAll("'", "''")}'`).join(',');
+const parsers = Object.keys(PARSERS).sort();
+if (!parsers.every(agent => /^[a-z0-9-]+$/.test(agent))) throw new Error('Invalid parser name');
+export const PARSER_REOPEN_PHASE = `publicationParsersX${parsers.join('X').replaceAll('-', 'H')}` as const;
+const agents = parsers.map(agent => `'${agent}'`).join(',');
 const available = `p.failure='parser_absent' AND EXISTS(SELECT 1 FROM transcripts t
   WHERE (t.project_id,t.transcript_id)=(p.project_id,p.transcript_id) AND t.agent IN (${agents}))`;
 const PARSER_REOPEN_REVISION = 2;
 const policy = publicationPolicy('t.prompt_identity_scheme', 't.agent');
 const parserPhase = reopenAdmissions(PARSER_REOPEN_REVISION, available, `(SELECT ${policy.prompt} FROM transcripts t
   WHERE (t.project_id,t.transcript_id)=(p.project_id,p.transcript_id))`);
+const retireParserPhase = write<[]>({ name: 'publication.retireParserReopen', sql: `DELETE FROM projection_catchup
+  WHERE projection='publication_reopen' AND phase GLOB 'publicationParsers*' AND phase<>'${PARSER_REOPEN_PHASE}'` });
 const seedParserPhase = write<[]>({ name: 'publication.seedParserReopen', sql: `INSERT INTO projection_catchup(projection,phase,done)
   VALUES('publication_reopen','${PARSER_REOPEN_PHASE}',0) ON CONFLICT DO NOTHING` });
 
-/** New parser admission uses the existing one-publication catch-up pages. */
-export const seedParserReopen = (): Bound => seedParserPhase.bind();
+/** Only the current parser set owns a cursor, including after a projection reset. */
+export const seedParserReopen = (): Bound[] => [retireParserPhase.bind(), seedParserPhase.bind()];
 
-/** A publication gets one retry per admission revision, even if publishing moves its parser-version key forward. */
+/** Admission failures retry once per revision. A missing parser retries when its agent is in the registry. */
 export const PUBLICATION_REOPEN_CATCHUP = {
   projection: 'publication_reopen',
   phases: { [PUBLICATION_REOPEN_PHASE]: reopenAdmissions(1), [PARSER_REOPEN_PHASE]: parserPhase },

@@ -14,6 +14,12 @@ import { readTrustedPin, reportPinRefusal, type PinRefusalReporter, type PinTrus
 
 export const MYCO_HOME_ENV = 'MYCO_HOME';
 
+/** Some tool hosts forward an unexpanded environment reference when the variable is unset. */
+function configuredHome(env: NodeJS.ProcessEnv): string | undefined {
+  const value = env[MYCO_HOME_ENV]?.trim();
+  return !value || value === '${MYCO_HOME}' || value === '${MYCO_HOME:-}' ? undefined : value;
+}
+
 /**
  * Filename of the home pin — a plaintext, single-line home path, in a
  * project's `.myco/` or in the default `~/.myco/`, written beside a
@@ -82,7 +88,7 @@ export function resolveMycoHome(options: MycoHomeOptions = {}): string {
 /** {@link resolveMycoHome} with the rule that produced the answer. */
 export function resolveMycoHomeWithSource(options: MycoHomeOptions = {}): ResolvedMycoHome {
   const env = options.env ?? process.env;
-  const configured = env[MYCO_HOME_ENV]?.trim();
+  const configured = configuredHome(env);
   if (configured) return { home: path.resolve(expandHome(configured, options.homeDir)), source: 'env' };
 
   const project = findProjectHomePin(options);
@@ -122,7 +128,7 @@ export function findProjectHomePin(options: MycoHomeOptions = {}): { home: strin
 /** The pin path for the machine scope: `<MYCO_HOME or ~/.myco>/runtime.home`. */
 export function machineHomePinPath(options: MycoHomeOptions = {}): string {
   const env = options.env ?? process.env;
-  const configured = env[MYCO_HOME_ENV]?.trim();
+  const configured = configuredHome(env);
   const base = configured
     ? path.resolve(expandHome(configured, options.homeDir))
     : defaultMycoHome(options.homeDir);

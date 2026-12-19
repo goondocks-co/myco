@@ -39,7 +39,7 @@ import { scanLegacyRegistrations, staleRegistrationWords, type LegacyFinding } f
 import { managedBinaryPath } from '../install/managed-binary.js';
 import { resolveBinary } from '../runtime/binary-resolution.js';
 import { BUNDLED_TEMPLATES } from './templates.generated.js';
-import { exclusiveSettingsFolder, canonicalFolder, pathInSettingsFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
+import { exclusiveSettingsFolders, canonicalFolder, pathInSettingsFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { heldTargetEscapes } from './settings-folders.js';
 
 function managedHookGroup(group: Record<string, unknown>, matches = isMycoHookCommand): Record<string, unknown> {
@@ -330,7 +330,7 @@ export class SymbiontInstaller {
     // The member home used for registry and provisioning reads.
     private memberHome?: string,
   ) {
-    this.settingsFolder = exclusiveSettingsFolder(manifest);
+    this.settingsFolder = exclusiveSettingsFolders(manifest, manifest.name, memberHome)[0];
   }
 
   private get hooksRootKey(): string {
@@ -568,7 +568,11 @@ export class SymbiontInstaller {
   private ownRoutedMcp(entry: unknown): boolean {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
     const server = entry as Record<string, unknown>;
-    if (server.env !== undefined || server.environment !== undefined) return false;
+    if (server.environment !== undefined) return false;
+    if (server.env !== undefined) {
+      const template = this.loadMcpTemplate()?.[MYCO_MCP_SERVER_NAME] as Record<string, unknown> | undefined;
+      if (server.url !== undefined || !isDeepStrictEqual(server.env, template?.env)) return false;
+    }
     const recorded = readProvisionRecord(this.memberHomeDir())?.binaries?.[this.manifest.name];
     const binary = this.helperWords(server)?.[0] ?? this.launcherBinary(server);
     if (binary == null || ![this.binaryPath(), managedBinaryPath(this.memberHomeDir(), process.platform), recorded].includes(binary) && !this.takesOver(binary)) return false;
@@ -1569,6 +1573,7 @@ export class SymbiontInstaller {
     this.uninstallMemberHooks();
     this.uninstallMemberMcp();
     this.uninstallSettings();
+    if (this.inspectMemberHooks().member) throw new Error(`Myco hooks remain registered for ${this.manifest.displayName}`);
   }
 
   uninstallMemberHooks(): boolean {

@@ -17,6 +17,7 @@ import { assertMemberTranscriptDestination } from './transcript-routing.js';
 import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { CHILD_TOKEN, delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
 import path from 'node:path';
 import { extractUserPromptRecordsWithDrops } from '../member/prompt-kind.js';
 import { deriveTranscriptId } from '../member/transcript-id.js';
@@ -100,7 +101,7 @@ export function remintedPointer(pointer: TranscriptPointer, machineId: string): 
 export function siblingTranscripts(agent: string, sessionId: string, transcriptPath: string): string[] {
   const pattern = HOOK_CONFIG[agent]?.subagentTranscripts;
   if (pattern === undefined) return [];
-  const segments = pattern.split('/').filter((s) => s.length > 0).map((s) => s.split('{sessionId}').join(sessionId));
+  const segments = pattern.replaceAll(CHILD_TOKEN, '*').split('/').filter((s) => s.length > 0).map((s) => s.split('{sessionId}').join(sessionId));
   let candidates = [path.dirname(transcriptPath)];
   for (const segment of segments) {
     const next: string[] = [];
@@ -117,6 +118,7 @@ export function siblingTranscripts(agent: string, sessionId: string, transcriptP
     candidates = next;
   }
   return candidates.filter((file) => {
+    if (pattern.includes(CHILD_TOKEN) && delegatedTranscript(file, pattern)?.parentId !== sessionId) return false;
     try { return fs.statSync(file).isFile(); } catch { return false; }
   }).sort();
 }

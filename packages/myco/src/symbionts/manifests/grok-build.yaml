@@ -2,7 +2,7 @@ name: grok-build
 displayName: Grok Build
 binary: grok
 configDir: .grok
-detectionDir: ~/.grok
+detectionDir: ~/.grok/agent-host
 settingsFolder:
   path: ~/.grok
   variable: GROK_HOME
@@ -39,12 +39,14 @@ capture:
     liveOnly: true
     roots: ["~/.grok/agent-host/projects"]
     patterns: ["*/agent-transcripts/{sessionId}/{sessionId}.jsonl"]
-  subagentTranscripts: "subagents/*.jsonl"
+  subagentTranscripts: "subagents/{childId}/{childId}.jsonl"
 registration:
   hooksTarget: .grok/hooks/myco.json
   memberHooksTarget: .grok/hooks/myco.json
   globalHooksTarget: ~/.grok/hooks/myco.json
   hooksFileOwned: true
+  memberHookTrustScope: folder
+  memberHookTrustAction: "Open the project in Grok Build and trust the folder to run Myco's hooks"
   hookResponse:
     format: json
     fieldNames: { additionalContext: additionalContext, systemMessage: systemMessage }

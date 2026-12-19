@@ -48,17 +48,20 @@ export const cursorAdapter: SymbiontAdapter = {
    */
   promptForHook(records, { sessionId, transcriptId, toolKey }) {
     if (transcriptId === undefined) return undefined;
+    const promptAt = (offset: number) => ({ scheme: 'offset-v2', namespace: 'cursor-prompt', sessionId, transcriptId, offset } as const);
+    let newest: number | undefined;
     let found = toolKey === undefined;
     for (const { value, offset } of records) {
       if (!found) {
         const content = (value.message as { content?: unknown } | undefined)?.content;
         found = value.role === 'assistant' && Array.isArray(content)
           && content.some(block => block?.type === 'tool_use' && block.id === toolKey);
+        if (!found && newest === undefined && cursorLinePrompt(value) !== '') newest = offset;
         continue;
       }
-      if (cursorLinePrompt(value) !== '') return { scheme: 'offset-v2', namespace: 'cursor-prompt', sessionId, transcriptId, offset };
+      if (cursorLinePrompt(value) !== '') return promptAt(offset);
     }
-    return undefined;
+    return !found && newest !== undefined ? promptAt(newest) : undefined;
   },
 
   parseTurns(content: string): TranscriptTurn[] {

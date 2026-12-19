@@ -111,7 +111,7 @@ export function keepCurrent(mycoHome: string, deps: { binaryFound?: (binary: str
       // Set up a terminal successor before retiring this installation's entries for its predecessor.
       const replacements = new Map(manifests.filter(m => discovered.includes(m.name)).flatMap(m => {
         const successor = terminalReplacement(m, deps.binaryFound);
-        return successor ? [[m.name, successor] as const] : [];
+        return successor && !record.removedAgents?.includes(successor.name) ? [[m.name, successor] as const] : [];
       }));
       const agents = new Set([...Array.from(replacements.values(), m => m.name), ...discovered]);
       for (const id of agents) {
@@ -126,11 +126,11 @@ export function keepCurrent(mycoHome: string, deps: { binaryFound?: (binary: str
           installer.assertMemberProvisionAllowed();
           const successor = replacements.get(id);
           if (successor) {
-            if (!result.harnesses.some(fact => fact.id === successor.name && fact.state === 'ready')) continue;
+            if (!result.harnesses.some(fact => fact.id === successor.name && (fact.state === 'ready' || fact.state === 'trust_required'))) continue;
             removeGlobalProvision(manifest, mycoHome, deps);
             continue;
           }
-          const installed = hasSymbiontInstallation(manifest, deps.binaryFound);
+          const installed = hasSymbiontInstallation(manifest, deps.binaryFound, mycoHome);
           let status = installed ? memberHarnessStatus(id, mycoHome, record.serverUrl, deps) : { current: false };
           if (installed && (!status.current || record.version !== getPluginVersion())) {
             const backup = provisionBackup(mycoHome);

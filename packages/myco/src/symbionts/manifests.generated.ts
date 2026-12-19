@@ -1992,7 +1992,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     "displayName": "Grok Build",
     "binary": "grok",
     "configDir": ".grok",
-    "detectionDir": "~/.grok",
+    "detectionDir": "~/.grok/agent-host",
     "settingsFolder": {
       "path": "~/.grok",
       "variable": "GROK_HOME",
@@ -2086,11 +2086,13 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "liveOnly": true,
         "retention": "harness"
       },
-      "subagentTranscripts": "subagents/*.jsonl"
+      "subagentTranscripts": "subagents/{childId}/{childId}.jsonl"
     },
     "registration": {
       "hooksTarget": ".grok/hooks/myco.json",
       "memberHooksTarget": ".grok/hooks/myco.json",
+      "memberHookTrustAction": "Open the project in Grok Build and trust the folder to run Myco's hooks",
+      "memberHookTrustScope": "folder",
       "globalHooksTarget": "~/.grok/hooks/myco.json",
       "globalMcpTarget": [
         {

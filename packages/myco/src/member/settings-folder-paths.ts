@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { expandHome } from '../paths/home.js';
+import { expandHome, resolveMycoHome } from '../paths/home.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { readProvisionRecord } from './provision-record.js';
 
@@ -83,9 +83,24 @@ export function movedSettingsFolders(mycoHome: string, env: NodeJS.ProcessEnv = 
   return [...new Set([...recorded, ...named])];
 }
 
-/** A home override moves the harness as a whole, including transcript discovery. */
-export function exclusiveSettingsFolder(manifest: SettingsFolderPlacement, env = process.env, cwd = process.cwd()): SettingsFolder | undefined {
-  if (!manifest.settingsFolder?.exclusive) return undefined;
-  const folder = settingsVariableFolder(manifest, env, cwd);
-  return folder === null ? undefined : { path: folder, origin: 'variable' };
+/** Active and previously provisioned homes take the place of an implicit default. */
+export function exclusiveSettingsFolders(manifest: SettingsFolderPlacement, agent: string, mycoHome?: string,
+  env = process.env, cwd = process.cwd()): SettingsFolder[] {
+  if (!manifest.settingsFolder?.exclusive) return [];
+  const named = settingsVariableFolder(manifest, env, cwd);
+  const recorded = readProvisionRecord(mycoHome ?? resolveMycoHome({ env, cwd }))?.settingsFolders?.[agent] ?? [];
+  const folders: SettingsFolder[] = named === null ? [] : [{ path: canonicalFolder(named), origin: 'variable' }];
+  for (const folder of recorded) {
+    const path = canonicalFolder(folder);
+    if (!folders.some(entry => entry.path === path)) folders.push({ path, origin: 'recorded' });
+  }
+  return folders;
+}
+
+/** Both hook lookup and activity scans resolve the transcript roots of an exclusive home here. */
+export function exclusiveTranscriptDiscovery<T extends { roots: string[] }>(manifest: SettingsFolderPlacement, agent: string,
+  discovery: T, mycoHome?: string, env = process.env): T {
+  const folders = exclusiveSettingsFolders(manifest, agent, mycoHome, env);
+  if (folders.length === 0) return discovery;
+  return { ...discovery, roots: folders.flatMap(folder => discovery.roots.map(root => pathInSettingsFolder(manifest, root, folder, env.HOME))) };
 }

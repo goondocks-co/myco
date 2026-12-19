@@ -120,7 +120,7 @@ export function normalizeHookInput(input: unknown, hook?: string): NormalizedHoo
   if (manifest === null) return { agent: NO_AGENT, raw: input };
   const fields = manifest.hookFields;
   const readText = (field: HookFieldPath) => select(input, field, text) ?? undefined;
-  let transcriptPath = readText(fields.transcriptPath);
+  const transcriptPath = readText(fields.transcriptPath);
   const sessionIdFromInput = hookPayloadSessionId(input, fields);
   if (sessionIdFromInput === null) throw new HookInputRefusal('session id must be text');
   let sessionId = sessionIdFromInput
@@ -134,14 +134,12 @@ export function normalizeHookInput(input: unknown, hook?: string): NormalizedHoo
   const delegationType = fields.delegationType && readText(fields.delegationType);
   let delegationId = fields.delegationId && readText(fields.delegationId);
   if (fields.delegationId !== undefined) {
-    // A child has both a flat transcript and a nested copy. Only the flat file carries turn boundaries.
-    const child = delegatedTranscript(transcriptPath);
+    const child = delegatedTranscript(transcriptPath, HOOK_CONFIG[manifest.name]?.subagentTranscripts);
     const lifecycle = hook === 'subagent-start' || hook === 'subagent-stop';
     if (child && child.childId === sessionId) {
       if (hook !== 'post-tool-use' && hook !== 'post-tool-use-failure' && hook !== 'subagent-stop') return { agent: manifest.name, raw: input };
       childId = delegationId = sessionId;
       sessionId = child.parentId;
-      transcriptPath = child.flat;
     } else if (child || (!lifecycle && (delegationType || delegationId)) || (lifecycle && (!delegationId || delegationId === sessionId))) {
       // The parent owns lifecycle events even before the child's transcript exists.
       return { agent: manifest.name, raw: input };

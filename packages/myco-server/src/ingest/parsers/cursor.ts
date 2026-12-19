@@ -27,6 +27,7 @@ import {
 /** The line that closes a turn. */
 const TURN_ENDED = 'turn_ended';
 
+import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { uuidv5 } from '../../hash.js';
 import { canonicalSubagentId } from '@goondocks/myco-shared/record-identity';
 import { cursorLinePrompt, delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
@@ -58,7 +59,7 @@ export const cursorParser: TranscriptParser = {
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const { lines, sessionId, now, openPromptId } = input;
     const events: DerivedEvent[] = [];
-    const child = input.role === 'subagent' ? delegatedTranscript(input.originPath) : undefined;
+    const child = input.role === 'subagent' ? delegatedTranscript(input.originPath, CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === this.agent)?.subagentTranscripts) : undefined;
     const threadId = child?.parentId === sessionId ? await canonicalSubagentId(uuidv5, sessionId, child.childId) : undefined;
     let promptId: string | undefined = openPromptId;
     let reply: { parts: ReplyPart[]; promptId?: string } | null = null;

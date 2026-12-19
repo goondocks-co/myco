@@ -717,23 +717,28 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect((await hook('session-start', { source: 'new' })).stdout).not.toContain('additionalContext');
   const dir = path.join(mycoHome, 'agent-transcripts', session);
   const tx = path.join(dir, session + '.jsonl');
-  const child = path.join(dir, 'subagents', 'child');
-  fs.mkdirSync(child, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
   const lines = fs.readFileSync(path.join(FIXTURES, 'grok-build-parse-basic.jsonl'), 'utf8');
   fs.writeFileSync(tx, lines);
   const first = await hook('post-tool-use', { transcript_path: tx, tool_name: 'read_file', tool_use_id: 'call-a\nfc_1', tool_response: 'contents' });
   expect(first.stdout).toContain('additionalContext');
-  const delegation = { transcript_path: tx, subagentId: 'child', subagentType: 'reader' };
-  await hook('subagent-start', delegation);
-  const nested = { session_id: 'child', subagentType: 'reader' };
-  await hook('session-start', nested);
-  const copy = lines.split('{"type":"turn_ended"}')[0]!.replace('Check the fixture', 'Read it').replace('fc_1', 'fc_3');
-  fs.writeFileSync(child + '.jsonl', copy + '{"type":"turn_ended"}\n');
-  const inner = path.join(child, 'child.jsonl');
-  fs.writeFileSync(inner, copy);
-  await hook('post-tool-use', { ...nested, transcriptPath: inner, toolName: 'read_file', toolUseId: 'call-a\nfc_3', toolResult: 'inner' });
-  await hook('session-end', { ...nested, transcript_path: inner });
-  await hook('subagent-stop', delegation);
+  for (const [parent, id, text] of [[session, 'child', 'Read it'], ['child', 'grandchild', 'Read more']] as const) {
+    const delegation = { transcript_path: tx, subagentId: id, subagentType: 'reader' };
+    await hook('subagent-start', delegation);
+    const nested = { session_id: id, subagentType: 'reader' };
+    await hook('session-start', nested);
+    const full = path.join(dir, 'subagents', id, id + '.jsonl');
+    const flat = path.join(path.dirname(dir), parent, 'subagents', id + '.jsonl');
+    const copy = lines.split('{"type":"turn_ended"}')[0]!.replace('Check the fixture', text).replace('fc_1', id);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.mkdirSync(path.dirname(flat), { recursive: true });
+    fs.writeFileSync(full, copy);
+    fs.writeFileSync(flat, copy.replace('"id":"call-a\\n' + id + '",', '') + '{"type":"turn_ended"}\n');
+    await hook('post-tool-use', { ...nested, transcriptPath: full, toolName: 'read_file', toolUseId: 'call-a\n' + id, toolResult: id });
+    await hook('session-end', { ...nested, transcript_path: full });
+    await hook('subagent-stop', delegation);
+  }
+  await hook('post-tool-use', { transcript_path: tx, tool_name: 'read_file', tool_use_id: 'missing', tool_response: 'late' });
   await hook('post-tool-use-failure', { transcript_path: tx, tool_name: 'shell', tool_use_id: 'call-a\nfc_2', error: 'exit 1' });
   await hook('stop', { transcript_path: tx });
   await hook('session-end', { transcript_path: tx });
@@ -743,8 +748,8 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect(rig.env.sqlite.query('SELECT agent,session_id FROM sessions').all()).toEqual([{ agent: 'grok-build', session_id: session }]);
   expect(memberKinds().filter(k => k === 'session.start')).toHaveLength(1);
   expect(rig.rows("events WHERE kind='turn'")).toBe(1);
-  expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Try again']);
-  expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Failed']);
+  expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Read more', 'Try again']);
+  expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Checked', 'Failed']);
   const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
   const prompt = (text: string) => rows.find(row => row.k === 'prompt' && row.text === text)!;
   const delegated = rig.env.sqlite.query("SELECT payload FROM events WHERE kind='subagent.start'").get() as { payload: string };
@@ -752,7 +757,9 @@ it('captures one Grok Build session across load and shutdown, with each result o
   const tool = (key: string) => rows.find(row => row.k === 'tool' && row.id === canonicalRecordId(deriveId, { kind: 'tool-call', sessionId: session, source: { key, block: 0 } }));
   expect(tool('call-a\nfc_1')).toMatchObject({ prompt_id: prompt('Check the fixture').id, output_preview: 'contents' });
   expect(tool('call-a\nfc_2')).toMatchObject({ prompt_id: prompt('Try again').id, error_message: 'exit 1' });
-  expect(tool('call-a\nfc_3')).toMatchObject({ prompt_id: prompt('Read it').id, output_preview: 'inner' });
+  expect(tool('call-a\nchild')).toMatchObject({ prompt_id: prompt('Read it').id, output_preview: 'child' });
+  expect(tool('call-a\ngrandchild')).toMatchObject({ prompt_id: prompt('Read more').id, output_preview: 'grandchild' });
+  expect(tool('missing')).toMatchObject({ prompt_id: prompt('Try again').id, output_preview: 'late' });
 });
 
 describe('member hooks through the worker: cursor', () => {

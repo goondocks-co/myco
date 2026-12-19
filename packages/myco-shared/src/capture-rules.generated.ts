@@ -73,6 +73,7 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
   },
   {
     "name": "claude-code",
+    "subagentTranscripts": "{sessionId}/subagents/*.jsonl",
     "rules": [
       {
         "event": "session_start",
@@ -1015,6 +1016,7 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
   },
   {
     "name": "grok-build",
+    "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
     "rules": [],
     "transcriptEvidence": {
       "toolCalls": "observed",

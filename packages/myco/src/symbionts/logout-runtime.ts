@@ -7,7 +7,7 @@ import {
   type LogoutDeps, type LogoutReport, type LogoutRuntime,
 } from '../member/logout.js';
 import { prepareMemberSkillRemoval, skillsFolder } from './member-skill-links.js';
-import { harnessSettingsFolders } from './settings-folders.js';
+import { harnessSettingsFolders, removeRegistrationDirectories } from './settings-folders.js';
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { loadManifests, resolvePackageRoot } from './detect.js';
 import { MemberFileReconciliation, SymbiontInstaller } from './installer.js';
@@ -66,6 +66,9 @@ export function logoutDeployment(
               ? found.map(folder => skillsFolder(pathInSettingsFolder(manifest, manifest.registration!.globalSkillsTarget!, folder))) : []));
             const removals = [...folders].map(folder => prepareMemberSkillRemoval(mycoHome, folder));
             for (const remove of removals) remove();
+            for (const [manifest, homes] of settingsFolders) {
+              for (const folder of homes) removeRegistrationDirectories(manifest, folder, mycoHome);
+            }
           }
           reconcileProvisionDeployment(mycoHome, serverUrl, nextDefault, [...problems.keys()]);
         },
