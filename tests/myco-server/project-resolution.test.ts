@@ -203,6 +203,24 @@ describe('a repository’s address', () => {
     }
   });
 
+  it('raced for by a join that names a Project and by a new Project goes to one, and the join that lost it is told so', async () => {
+    const r = await rig(), address = (run: number) => `github.com/acme/named-${run}`;
+    await r.join(MEMBER, 'proj_1');
+    const ask = (person: typeof ADMIN | typeof MEMBER, path: string, projectId?: string) => (run: number) => async (db: RelationalStore) =>
+      json(await r.send(person, path, { name: 'engine', label: 'engine', rootKey: ROOT, remote: `https://${address(run)}`, projectId }, db as never));
+    const won = new Set<boolean>();
+    await sweep(r.env.MYCO_DB, {
+      left: ask(MEMBER, '/members/projects/resolve', 'proj_1'), right: ask(ADMIN, '/members/projects'),
+      after: async (run, answers, at) => {
+        const joined = answers.find(answer => answer.projectId === 'proj_1');
+        const holders = r.rows('SELECT project_id AS id FROM project_remotes WHERE remote=?', address(run)).map(row => row.id);
+        expect({ at, count: holders.length, named: holders[0] === 'proj_1' }).toEqual({ at, count: 1, named: joined !== undefined });
+        won.add(joined !== undefined);
+      },
+    });
+    expect([...won].sort()).toEqual([false, true]);
+  });
+
   it('and another, asked for at once by one person, each have their Project', async () => {
     const r = await rig(), ask = (side: string) => (run: number) => async (db: RelationalStore) => json(await r.send(MEMBER, '/members/projects', { name: side, remote: `https://github.com/acme/${side}-${run}` }, db as never));
     await sweep(r.env.MYCO_DB, { left: ask('left'), right: ask('right'), after: async (_run, answers, at) => {

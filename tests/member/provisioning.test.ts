@@ -141,6 +141,23 @@ describe('myco member join / leave', () => {
     expect(out.join('\n')).not.toContain(rig.token);
   });
 
+  it('joins nothing on a server that answers with another Project than the one named', async () => {
+    const err: string[] = [];
+    // A server from before joining by id does not read it and places the remote itself.
+    const earlier = async (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (new URL(req.url).pathname !== '/members/projects/resolve') return rig.fetch(req);
+      const { projectId: _named, ...body } = await req.json() as Record<string, unknown>;
+      return rig.fetch(new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(body) }));
+    };
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/earlier.git'], { cwd: projectRoot });
+    expect(await join(['https://server.example', '--project', PROJECT, '--token-stdin', '--root', projectRoot], {
+      fetch: earlier, stdin: () => rig.token, stderr: (l: string) => err.push(l) })).toBeNull();
+    expect(err.join('\n')).toContain('Update the server, then join again.');
+    expect(readRegistryEntry(projectRoot, mycoHome)).toBeNull();
+    process.exitCode = 0;
+  });
+
   it('takes the token from stdin and never from a flag', async () => {
     const err: string[] = [];
     const entry = await join(['https://server.example', '--project', PROJECT, '--token-stdin', '--root', projectRoot], {

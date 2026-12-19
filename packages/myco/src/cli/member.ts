@@ -247,7 +247,8 @@ async function placeFolder(post: (route: string, body: Record<string, unknown>) 
   root: string, mycoHome: string, projectId: string): Promise<string | null> {
   const { rootKey, label, remote } = repositoryAt(root, mycoHome);
   const placed = await post(RESOLVE_PROJECT_PATH, { rootKey, label, projectId, ...(remote === null ? {} : { remote: `https://${remote}` }) });
-  if (placed.ok) return null;
+  // A server from before joining by id answers with the project it found or made for the remote.
+  if (placed.ok) return placed.value.projectId === projectId ? null : 'This server cannot join a folder to a Project by its id yet, so nothing was joined. Update the server, then join again.';
   const { code, message } = placed.error;
   return code !== 'no_project' ? message : message === REPOSITORY_HELD ? message : 'This Project is unavailable to this credential. Capture stays on this machine.';
 }
