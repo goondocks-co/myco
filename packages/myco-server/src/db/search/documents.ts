@@ -1,7 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
-import { read, readSet, type Bound } from '../index.js';
+import { read, readSet } from '../index.js';
 import { SEARCH_DOCUMENTS_CATCHUP } from './catchup.js';
 
 /**
@@ -10,28 +10,21 @@ import { SEARCH_DOCUMENTS_CATCHUP } from './catchup.js';
  * full-text index. `hydration.ts` reads a page's documents back with their records.
  */
 
-const newest = read<[match: string, low: number, high: number, limit: number, excluded: string], { doc_id: number }>({ name: 'searchDocuments.windowNewest',
-  sql: 'SELECT rowid AS doc_id FROM search_documents_fts WHERE search_documents_fts MATCH ?1 AND rowid >= ?2 AND rowid <= ?3 AND rowid NOT IN (SELECT value FROM json_each(?5)) ORDER BY rowid DESC LIMIT ?4' });
 const oldest = read<[match: string, low: number, high: number, limit: number], { doc_id: number }>({ name: 'searchDocuments.windowOldest',
-  sql: 'SELECT rowid AS doc_id FROM search_documents_fts WHERE search_documents_fts MATCH ?1 AND rowid >= ?2 AND rowid <= ?3 ORDER BY rowid LIMIT ?4' });
+  sql: 'SELECT rowid AS doc_id FROM search_documents_fts WHERE search_documents_fts MATCH ?1 AND rowid >= CAST(?2 AS INTEGER) AND rowid <= CAST(?3 AS INTEGER) ORDER BY rowid LIMIT ?4' });
 const present = read<[match: string, ids: string], { doc_id: number }>({ name: 'searchDocuments.present',
   sql: 'SELECT rowid AS doc_id FROM search_documents_fts WHERE search_documents_fts MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))' });
 
-/** One window: up to `limit` matches of `match` with `doc_id` in `[low, high]`, newest or oldest first. */
-export interface WindowRead { match: string; low: number; high: number; limit: number; direction: 'newest' | 'oldest'; excluded?: readonly number[] }
+/** Time-ordered windows; ranking's newest windows also carry per-word plan companions. */
+export async function oldestWindows(db: RelationalStore, windows: readonly { match: string; low: number; high: number; limit: number }[]) {
+  const rows = await readSet(db, ...windows.map(w => oldest.bind(w.match, w.low, w.high, w.limit)));
+  return rows.map(found => found.map(row => Number(row.doc_id)));
+}
 
-/** Each window's `doc_id`s and, after them, each presence lookup's `doc_id`s, in one read set. */
-export async function readWindows(db: RelationalStore, windows: readonly WindowRead[], lookups: readonly { match: string; ids: readonly number[] }[] = []): Promise<{ windows: number[][]; lookups: Set<number>[] }> {
-  const bound: Bound<{ doc_id: number }, 'read'>[] = [
-    ...windows.map((w) => w.direction === 'newest' ? newest.bind(w.match, w.low, w.high, w.limit, JSON.stringify(w.excluded ?? [])) : oldest.bind(w.match, w.low, w.high, w.limit)),
-    ...lookups.map((l) => present.bind(l.match, JSON.stringify(l.ids))),
-  ];
-  if (bound.length === 0) return { windows: [], lookups: [] };
-  const rows = await readSet(db, ...bound);
-  return {
-    windows: rows.slice(0, windows.length).map((found) => found.map((row) => Number(row.doc_id))),
-    lookups: rows.slice(windows.length).map((found) => new Set(found.map((row) => Number(row.doc_id)))),
-  };
+/** A plan's documents may be far apart in time. Check only their distinct scoped ids. */
+export async function presentDocuments(db: RelationalStore, lookups: readonly { match: string; ids: readonly number[] }[]) {
+  const rows = await readSet(db, ...lookups.map(l => present.bind(l.match, JSON.stringify([...new Set(l.ids)]))));
+  return new Set(rows.flat().map(row => Number(row.doc_id)));
 }
 
 const docPlans = read<[ids: string, sections: number, projects: string], { doc_id: number; plan: string }>({ name: 'searchDocuments.docPlans',

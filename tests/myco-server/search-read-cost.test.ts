@@ -10,12 +10,15 @@ import { MAX_NAMED_PROJECTS, type AdmittedProjects } from '@myco-server-worker/r
 import { sporesSharingWords } from '@myco-server-worker/core/search.js';
 import { searchAcross, searchDeployment } from './helpers/search-fixture.js';
 import { pendingSearchBlobs, searchBacklog } from '@myco-server-worker/db/search/blob-index.js';
-import { SEARCH_WINDOW, SEARCH_MAX_TERMS, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
+import { SEARCH_WINDOW, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
 import { SEARCH_WINDOWS_PER_READER } from '@myco-server-worker/db/search/result-windows.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { schemaD1Root } from './helpers/schema-template.js';
+import { sqliteBudgetMeter, type MeterStatement } from './helpers/budget-meter.js';
+import { withDocumentStores } from './helpers/document-stores.js';
+import { measuredStore } from './helpers/read-budget.js';
 import { d1TwoScale, eachUnit, expectTwoScale, type CostCase, type CostRun } from './helpers/two-scale.js';
 
 const PROJECTS = ['proj_0', 'proj_1', 'proj_2'];
@@ -59,16 +62,49 @@ async function setup(db: RelationalStore) {
 }
 
 /** Each unit is a matching spore (every third with the word in its line), plan, titled session and turn card of the first Project. */
-async function grow(db: RelationalStore, from: number, to: number) {
+async function grow(db: RelationalStore, from: number, to: number, words = '') {
+  const extra = words ? `|| ?3 || CASE WHEN i < ${SEARCH_WORD_CEILING} THEN ' island' ELSE '' END` : '';
+  const binds = words ? [` ${words}`] : [];
   await eachUnit(db, from, to, `INSERT INTO spores(project_id,id,agent_id,session_id,observation_type,status,content,agent_line,created_at)
-    SELECT 'proj_0','sp-'||i,'agent','s1','gotcha','active','cobalt body '||i,CASE WHEN i%3=0 THEN 'cobalt line' END,1000000+i*1000 FROM n`);
+    SELECT 'proj_0','sp-'||i,'agent','s1','gotcha','active','cobalt body '||i${extra},CASE WHEN i%3=0 THEN 'cobalt line' END,1000000+i*1000 FROM n`, ...binds);
   await eachUnit(db, from, to, `INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
-    SELECT 'proj_0','pl-'||i,'s1','e-'||i,'m','plan','cobalt plan '||i,'h','active',1000000+i*1000,1,'t',1 FROM n`);
+    SELECT 'proj_0','pl-'||i,'s1','e-'||i,'m','plan','cobalt plan '||i${extra},'h','active',1000000+i*1000,1,'t',1 FROM n`, ...binds);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,title,holds_content)
-    SELECT 'proj_0','other-'||i,'m','t',1000000+i*1000,1,'codex','main','cobalt session '||i,1 FROM n`);
+    SELECT 'proj_0','other-'||i,'m','t',1000000+i*1000,1,'codex','main','cobalt session '||i${extra},1 FROM n`, ...binds);
   await eachUnit(db, from, to, `INSERT INTO turn_cards(project_id,session_id,turn_key,state,card,created_at)
-    SELECT 'proj_0','s1','t-'||i,'carded','cobalt turn '||i,1000000+i*1000 FROM n`);
+    SELECT 'proj_0','s1','t-'||i,'carded','cobalt turn '||i${extra},1000000+i*1000 FROM n`, ...binds);
 }
+
+it('a full question mixing common words and old matches stays within twice the statements and six times the reads of a short one', async () => {
+  const meter = sqliteBudgetMeter();
+  try {
+    await withDocumentStores(async (store, target, sqlite) => {
+      await setup(store);
+      const words = Array.from({ length: SEARCH_MAX_TERMS - 1 }, (_, i) => `coast${i}`).join(' ');
+      const cost = async (query: string) => {
+        const measured = sqlite ? undefined : measuredStore(store as never);
+        const source = measured?.db ?? store;
+        const statements: MeterStatement[] = [];
+        const db: RelationalStore = { prepare: sql => source.prepare(sql), batch: batch => {
+          statements.push(...batch as unknown as MeterStatement[]);
+          return source.batch(batch);
+        } };
+        const answer = await REACHES.project!(db, { query, mode: 'fts', match: 'any' });
+        expect(answer.hits.length).toBeGreaterThan(0);
+        return { statements: statements.length, reads: sqlite ? meter.reads(sqlite, statements) : measured!.reads() };
+      };
+      let from = 0;
+      for (const size of [SEARCH_WINDOW, SEARCH_WINDOW * 4]) {
+        await grow(store, from, size, words);
+        from = size;
+        const short = await cost('coast0 coast1 island');
+        const long = await cost(`${words} island`);
+        expect(long.statements, target).toBeLessThanOrEqual(short.statements * 2);
+        expect(long.reads, target).toBeLessThanOrEqual(short.reads * 6);
+      }
+    });
+  } finally { meter.close(); }
+}, 60_000);
 
 /**
  * The second page stores its ranking; the pages that follow read it. Each size reads as a

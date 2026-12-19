@@ -1,8 +1,9 @@
 import type { RelationalStore } from './adapters.js';
-import { documentOrdering, documentsOfPlans, plansOfDocuments, readWindows, type WindowRead } from '../db/search/documents.js';
-import { windowPresence, windowMatches } from '../db/search/relevance.js';
+import { documentOrdering, documentsOfPlans, plansOfDocuments, presentDocuments } from '../db/search/documents.js';
+import { wordPresence, type ScoreWindow } from './search-words.js';
+import { newestWindows } from '../db/search/relevance.js';
 import { SEARCH_MAX_LIMIT, SEARCH_WORD_CEILING, SEARCH_RELEVANCE_WEIGHTS } from '@goondocks/myco-shared/search-types';
-import { docIdRange, documentKinds, kindExpression, projectExpression, windowExpression, headlineExpression, textExpression, type DocumentKind, type SearchRequest } from './search-query.js';
+import { docIdRange, documentKinds, projectExpression, windowExpression, windowPrefix, wordExpression, type DocumentKind, type SearchRequest } from './search-query.js';
 
 /** A kind's remaining historical walk and the global candidates it must not repeat. */
 export interface KindWindow { low: number; partial: boolean; excluded?: number[]; resume?: number; anchor?: string; omitted?: string[]; deferred?: [id: number, score: number][] }
@@ -62,6 +63,18 @@ export function knowledgeFirst(window: RankedWindow, prior?: RankedWindow['kinds
 /** Each kind's share of a window of `size` matches. */
 const windowShare = (size: number, kinds: number) => Math.min(size, Math.max(SEARCH_MAX_LIMIT, Math.floor(size / Math.max(1, kinds))));
 
+/** A capped list is complete down to its last id. Below that point a missing id is unknown. */
+function knownNewest(request: SearchRequest, kind: DocumentKind, limit: number, low: number) {
+  const postings = request.terms.map(term => request.wordMatches![kind]!.get(term)!.ids);
+  const capped = postings.filter(ids => ids.size > SEARCH_WORD_CEILING);
+  const edge = Math.max(low, ...capped.map(ids => Math.min(...ids)));
+  const union = new Set(postings.flatMap(ids => [...ids]));
+  const ids = [...union].filter(id => id >= edge && (request.match === 'any' || postings.every(list => list.has(id))))
+    .sort((a, b) => b - a).slice(0, limit);
+  const exhausted = request.match === 'all' && postings.some(list => list.size <= SEARCH_WORD_CEILING && [...list].every(id => id >= edge));
+  return { ids, high: exhausted ? low - 1 : edge - 1 };
+}
+
 /**
  * Ranks candidates admitted by capped scoped frequencies; a continuation ranks the remaining newest matches below its fence. A plan holds
  * a match its title, its inline text and its stored body's chunks hold together: with several words, each word's plan and chunk matches are read
@@ -76,41 +89,57 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   // Each remaining kind keeps its original budget as other kinds finish or wait for knowledge to finish.
   const share = windowShare(request.window, documentKinds(request).length);
   const { low } = docIdRange(request.filters);
-  const selection = (kind: DocumentKind, terms: readonly string[], limit: number, strategy: 'admitted' | 'newest' = 'admitted') => {
+  const selection = (kind: DocumentKind, terms: readonly string[], size: number, strategy: 'main' | 'companion' = 'main') => {
     const frequencies = request.frequencies?.[kind];
     const rarest = [...terms].sort((a, b) => (frequencies?.get(a) ?? 0) - (frequencies?.get(b) ?? 0))[0]!;
-    const eligible = terms.filter((term) => (frequencies?.get(term) ?? 0) <= SEARCH_WORD_CEILING);
-    const relevant = strategy === 'admitted' && !older && eligible.length > 0;
+    const eligible = terms.filter(term => (frequencies?.get(term) ?? 0) <= SEARCH_WORD_CEILING);
+    const relevant = strategy === 'main' && !older && eligible.length > 0;
     const anchor = terms.length === 1 ? terms[0]! : previous[kind]?.anchor ?? rarest;
     const chosen = request.match === 'all' ? [anchor] : relevant ? eligible : terms;
-    const capacity = relevant ? SEARCH_WORD_CEILING * (request.match === 'all' ? 1 : eligible.length) + (limit - 1) : older || strategy === 'admitted' ? limit - 1 : Math.min(limit - 1, SEARCH_WORD_CEILING);
-    const expression = `${kindExpression(kind, request)} AND {headline body}:(${chosen.join(' OR ')})`;
-    const read: WindowRead = { match: older ? windowExpression(kind, projects, request, terms) : `${projectExpression(projects)} AND ${expression}`, low, high: highs[kind]!,
-      limit: capacity + 1, direction: 'newest', excluded: previous[kind]?.excluded };
-    const prefixes = terms.map((term) => [...(request.wordMatches?.[kind]?.get(term)?.ids ?? [])]);
-    const cutoff = Math.max(low, ...prefixes.map((ids) => ids.at(-1) ?? low));
-    return { read, expression, cutoff, head: Math.max(low, ...prefixes.map((ids) => ids[0] ?? low)), terms: chosen, prefix: kindExpression(kind, request), kind, relevant, capacity, limit: limit - 1, anchor, omitted: request.match === 'any' && chosen.length < terms.length };
+    const capacity = relevant ? SEARCH_WORD_CEILING * chosen.length + size : strategy === 'companion' && !older ? Math.min(size, SEARCH_WORD_CEILING) : size;
+    const lists = terms.map(term => request.wordMatches?.[kind]?.get(term)?.ids);
+    const head = Math.max(low, ...lists.map(ids => ids?.values().next().value ?? low));
+    return { kind, terms: chosen, head, relevant, capacity, anchor, omitted: request.match === 'any' && chosen.length < terms.length };
   };
-  const selections = kinds.map((kind) => selection(kind, request.terms, share + 1));
-  const planKinds = (['plan', 'chunk'] as const).filter((kind) => kinds.includes(kind));
+  const selections = kinds.map(kind => selection(kind, request.terms, share));
+  const planKinds = (['plan', 'chunk'] as const).filter(kind => kinds.includes(kind));
   const perWord = planKinds.length > 0 && request.match === 'all' && request.terms.length > 1;
   const wordShare = Math.max(1, Math.floor(share / request.terms.length));
-  if (perWord) for (const term of request.terms) for (const kind of planKinds) selections.push(selection(kind, [term], wordShare + 1, 'newest'));
-  const newest = older ? [] : (await readWindows(db, kinds.map((kind) => ({ match: windowExpression(kind, projects, request), low, high: highs[kind]!, limit: share + 1, direction: 'newest' as const })))).windows;
-  const raw = older ? (await readWindows(db, selections.map((s) => s.read))).windows : selections.map((s, i) => {
+  if (perWord) for (const term of request.terms) for (const kind of planKinds) selections.push(selection(kind, [term], wordShare, 'companion'));
+
+  // An admitted all-word match belongs to the rarest list, so its complete intersection fits in that list's ceiling.
+  const newest: number[][] = [];
+  const reads = kinds.flatMap((kind, i) => {
+    const limit = request.match === 'all' && selections[i]!.relevant ? Math.max(share + 1, SEARCH_WORD_CEILING) : share + 1;
+    const { ids, high } = older ? { ids: [], high: highs[kind]! } : knownNewest(request, kind, limit, low);
+    newest[i] = ids;
+    if (ids.length === limit || high < low) return [];
+    return [{ kind, i, high, limit: limit - ids.length, expressions: [wordExpression(request.terms, request.match)] }];
+  });
+  if (older && perWord) planKinds.forEach((kind, index) => {
+    reads.push({ kind, i: kinds.length + index, high: highs[kind]!, limit: wordShare + 1,
+      expressions: request.terms.map(term => wordExpression([term], 'all')) });
+  });
+  const looked = await newestWindows(db, reads.map(({ kind, expressions, limit, high }) => ({
+    prefix: windowPrefix(kind, projects, request), low, high, excluded: previous[kind]?.excluded, expressions, limit,
+  })));
+  reads.forEach(({ i }, r) => looked[r]!.forEach((ids, t) => {
+    const index = i + t * planKinds.length;
+    newest[index] = [...(newest[index] ?? []), ...ids];
+  }));
+  const raw = older ? newest : selections.map((s, i) => {
     if (i < kinds.length && !s.relevant) return newest[i]!;
-    const words = request.match === 'all' && !s.relevant && i < kinds.length ? request.terms : s.terms;
-    const lists = words.map((term) => [...(request.wordMatches?.[s.kind]?.get(term)?.ids ?? [])]);
-    const ids = [...new Set(lists.flat())].sort((a, b) => b - a);
-    const matches = request.match === 'all' && !s.relevant && i < kinds.length
-      ? ids.filter((id) => id >= s.cutoff && lists.every((list) => list.includes(id))) : ids;
-    if (i < kinds.length) return [...new Set([...matches, ...newest[i]!.slice(0, share)])].sort((a, b) => b - a).slice(0, s.capacity + 1);
-    return matches.slice(0, s.capacity + 1);
+    const ids = s.terms.flatMap(term => [...request.wordMatches![s.kind]!.get(term)!.ids]);
+    if (i < kinds.length) ids.push(...newest[i]!.slice(0, share));
+    return [...new Set(ids)].sort((a, b) => b - a).slice(0, s.capacity + 1);
   });
   const held = await documentOrdering(db, projects, options.listed ?? []);
-  const full = request.match === 'all' && !older ? await windowMatches(db, { scope: projectExpression(projects),
-    windows: kinds.map((kind, i) => ({ expression: `${kindExpression(kind, request)} AND {headline body}:(${request.terms.join(' AND ')})`, ids: selections[i]!.relevant ? raw[i]! : [] })) }) : [];
-  const found = raw.map((rows, i) => rows.slice(0, selections[i]!.capacity).filter((id) => i >= kinds.length || older || !selections[i]!.relevant || request.match !== 'all' || full[i]!.has(id)));
+  const found = raw.map((rows, i) => {
+    const candidates = rows.slice(0, selections[i]!.capacity);
+    if (!selections[i]!.relevant || request.match !== 'all') return candidates;
+    const full = new Set(newest[i]);
+    return candidates.filter(id => full.has(id));
+  });
   const window: RankedWindow = { entries: [], conversations: [], kinds: {}, fences: {}, scores: new Map<number, number>() };
   const byKind = new Map<DocumentKind, number[]>();
   kinds.forEach((kind, i) => {
@@ -143,12 +172,18 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   }
   const scoreIds = new Set([...byKind.values()].flat());
   const scored = new Set<number>();
-  const windows = selections.flatMap((s, i) => {
-    const ids = raw[i]!.filter((id) => scoreIds.has(id) && !scored.has(id));
+  const windows: ScoreWindow[] = [];
+  selections.forEach((s, i) => {
+    const ids = raw[i]!.filter(id => scoreIds.has(id) && !scored.has(id));
+    if (!ids.length) return;
     for (const id of ids) scored.add(id);
-    return ids.length ? [{ kind: s.kind, expression: s.expression, prefix: s.prefix, terms: s.terms, ids }] : [];
+    const recent = new Set(i < kinds.length ? newest[i] : []);
+    const latest = ids.filter(id => recent.has(id));
+    const admitted = ids.filter(id => !recent.has(id));
+    if (latest.length) windows.push({ kind: s.kind, ids: latest, terms: request.terms });
+    if (admitted.length) windows.push({ kind: s.kind, ids: admitted, terms: s.terms });
   });
-  window.scores = await presenceScores(db, [...scoreIds], older ? { ...request, wordMatches: undefined } : request, { scope: projectExpression(projects), windows });
+  window.scores = await presenceScores(db, [...scoreIds], older ? { ...request, wordMatches: undefined } : request, projectExpression(projects), windows);
   const order = await documentOrdering(db, projects, [...scoreIds]);
   const compare = (a: number, b: number) => window.scores.get(b)! - window.scores.get(a)! || (order.get(b)?.at ?? 0) - (order.get(a)?.at ?? 0)
     || ((order.get(a)?.key ?? '') < (order.get(b)?.key ?? '') ? -1 : (order.get(a)?.key ?? '') > (order.get(b)?.key ?? '') ? 1 : 0);
@@ -165,8 +200,9 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   if (older) {
     const excludedPlans = await plansOfDocuments(db, projects, Object.values(previous).flatMap((kind) => kind?.excluded ?? []));
     for (const owned of excludedPlans.values()) for (const plan of owned) listedAbove.add(plan);
-    const matching = await matchingPlanDocuments(db, projects, request, [...new Set([...plans.values()].flat())]);
-    for (const [plan, docs] of matching) if (docs.some((doc) => doc.doc_id > (highs[doc.kind] ?? -1))) listedAbove.add(plan);
+    const remaining = [...new Set([...plans.values()].flat())].filter(plan => !listedAbove.has(plan));
+    const matching = await matchingPlanDocuments(db, projects, request, remaining, highs);
+    for (const plan of matching.keys()) listedAbove.add(plan);
   }
   const owned = new Set<string>();
   const sections = new Set<string>();
@@ -193,67 +229,26 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
 
 /**
  * Each plan's documents (its own and its body's chunks) that match the request, as the plan and chunk windows match them,
- * within the request's time range.
+ * within the request's time range and above any supplied fences.
  */
-export async function matchingPlanDocuments(db: RelationalStore, projects: readonly string[], request: SearchRequest, plans: readonly string[]):
+export async function matchingPlanDocuments(db: RelationalStore, projects: readonly string[], request: SearchRequest,
+  plans: readonly string[], above: Partial<Record<DocumentKind, number>> = {}):
   Promise<Map<string, { doc_id: number; kind: 'plan' | 'chunk' }[]>> {
   const range = docIdRange(request.filters);
-  const docs = (await documentsOfPlans(db, projects, plans)).filter((doc) => doc.doc_id >= range.low && doc.doc_id <= range.high);
+  const docs = (await documentsOfPlans(db, projects, plans))
+    .filter(doc => doc.doc_id > (above[doc.kind] ?? -1) && doc.doc_id >= range.low && doc.doc_id <= range.high);
   const kinds = (['plan', 'chunk'] as const).map((kind) => ({ kind, ids: docs.filter((doc) => doc.kind === kind).map((doc) => doc.doc_id) })).filter((k) => k.ids.length > 0);
-  const present = (await readWindows(db, [], kinds.map(({ kind, ids }) => ({ match: windowExpression(kind, projects, request), ids })))).lookups;
-  const matched = new Set(kinds.flatMap((_, i) => [...present[i]!]));
+  const matched = await presentDocuments(db, kinds.map(({ kind, ids }) => ({ match: windowExpression(kind, projects, request), ids })));
   const found = new Map<string, { doc_id: number; kind: 'plan' | 'chunk' }[]>();
   for (const doc of docs) if (matched.has(doc.doc_id)) found.set(doc.plan, [...(found.get(doc.plan) ?? []), { doc_id: doc.doc_id, kind: doc.kind }]);
   return found;
 }
 
-/**
- * Each id's score from the words its headline holds, weighted by how few of the window's headlines hold each word.
- * A word anywhere in the text counts at half a headline's weight.
- */
-async function presenceScores(db: RelationalStore, ids: readonly number[], request: SearchRequest, windows: { scope: string; windows: { kind: DocumentKind; expression: string; prefix: string; terms: readonly string[]; ids: number[] }[] }): Promise<Map<number, number>> {
-  const scores = new Map(ids.map((id) => [id, 0]));
-  if (ids.length === 0) return scores;
-  const present = request.terms.map(() => ({ headline: new Set<number>(), text: new Set<number>() }));
-  if (request.wordMatches === undefined) {
-    const looked = (await readWindows(db, [], request.terms.flatMap((term) => [{ match: headlineExpression(term), ids }, { match: textExpression(term), ids }]))).lookups;
-    request.terms.forEach((_, t) => { present[t] = { headline: looked[t * 2]!, text: looked[t * 2 + 1]! }; });
-  } else {
-    const candidates = new Set(ids);
-    request.terms.forEach((term, t) => {
-      for (const byTerm of Object.values(request.wordMatches!)) {
-        const match = byTerm?.get(term);
-        for (const id of match?.ids ?? []) if (candidates.has(id)) present[t]!.text.add(id);
-        for (const id of match?.headline ?? []) if (candidates.has(id)) present[t]!.headline.add(id);
-      }
-    });
-    const missing = windows.windows.flatMap((window) => {
-      const targets = request.terms.filter((term) => {
-        const match = request.wordMatches?.[window.kind]?.get(term);
-        return (match?.ids.size ?? 0) > SEARCH_WORD_CEILING && window.ids.some((id) => id < Math.min(...match!.ids));
-      });
-      return targets.length ? [{ ...window, targets }] : [];
-    });
-    // The bounded lookup reads only records holding one of the window's less common words; a window that also ranks newest matches is looked up directly.
-    const bounded = (window: typeof missing[number]) => {
-      const own = new Set(window.terms.filter((term) => (request.frequencies?.[window.kind]?.get(term) ?? 0) <= SEARCH_WORD_CEILING)
-        .flatMap((term) => [...(request.wordMatches?.[window.kind]?.get(term)?.ids ?? [])]));
-      return own.size > 0 && window.ids.every((id) => own.has(id));
-    };
-    const ranges = missing.filter(bounded);
-    if (ranges.length) {
-      const looked = await windowPresence(db, { scope: windows.scope, windows: ranges, terms: request.terms });
-      looked.forEach((match, t) => { for (const id of match.headline) present[t]!.headline.add(id); for (const id of match.text) present[t]!.text.add(id); });
-    }
-    const direct = missing.filter((window) => !bounded(window)).flatMap((window) => window.targets.flatMap((term) => [
-      { term, field: 'headline' as const, match: headlineExpression(term), ids: window.ids },
-      { term, field: 'text' as const, match: textExpression(term), ids: window.ids },
-    ]));
-    if (direct.length) {
-      const looked = (await readWindows(db, [], direct)).lookups;
-      direct.forEach((lookup, i) => { for (const id of looked[i]!) present[request.terms.indexOf(lookup.term)]![lookup.field].add(id); });
-    }
-  }
+/** A headline contributes its own weight and the weight of a text match. */
+async function presenceScores(db: RelationalStore, ids: readonly number[], request: SearchRequest, scope: string, windows: ScoreWindow[]): Promise<Map<number, number>> {
+  const scores = new Map(ids.map(id => [id, 0]));
+  if (!ids.length) return scores;
+  const present = await wordPresence(db, ids, request, scope, windows);
   let best = 0;
   request.terms.forEach((_, t) => {
     const headline = present[t]!.headline;

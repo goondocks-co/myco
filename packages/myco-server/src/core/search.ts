@@ -8,7 +8,7 @@ import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import { type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { EmbeddingUnavailable } from './embedding/provider.js';
 import { pendingSearchBlobs } from '../db/search/blob-index.js';
-import { plansOfDocuments, reachProjects, readWindows, searchIndexReadiness } from '../db/search/documents.js';
+import { plansOfDocuments, reachProjects, oldestWindows, searchIndexReadiness } from '../db/search/documents.js';
 import { heldWindow, storeWindow } from '../db/search/result-windows.js';
 import {
   decodeCursor, docIdRange, documentKinds, encodeCursor, recordMs, searchBinding, searchRequest, refuseSearch, windowExpression,
@@ -227,7 +227,7 @@ async function timePage(walk: Walk, kinds: readonly DocumentKind[], after: { a: 
   let lastPlan: number | undefined;
   const step = Math.max(request.limit + 1, SEARCH_PAGE_BATCH);
   while (hits.length < request.limit && examined < SEARCH_WINDOW) {
-    const found = (await readWindows(env.db, kinds.map((kind) => ({ match: windowExpression(kind, projects, request), low, high: range.high, limit: step, direction: 'oldest' as const })))).windows;
+    const found = await oldestWindows(env.db, kinds.map((kind) => ({ match: windowExpression(kind, projects, request), low, high: range.high, limit: step })));
     const full = found.filter((ids) => ids.length === step);
     const cut = full.length === 0 ? Infinity : Math.min(...full.map((ids) => ids.at(-1)!));
     const ids = found.flat().filter((id) => id < cut || full.length === 0).sort((a, b) => a - b);

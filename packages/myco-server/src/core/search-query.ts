@@ -132,17 +132,16 @@ export function kindExpression(kind: DocumentKind, request: SearchRequest): stri
   return parts.join(' AND ');
 }
 
-function windowPrefix(kind: DocumentKind, projects: readonly string[], request: SearchRequest): string {
+export function windowPrefix(kind: DocumentKind, projects: readonly string[], request: SearchRequest): string {
   return `${projectExpression(projects)} AND ${kindExpression(kind, request)}`;
 }
 
-export function windowExpression(kind: DocumentKind, projects: readonly string[], request: SearchRequest, terms: readonly string[] = request.terms): string {
-  return `${windowPrefix(kind, projects, request)} AND {headline body}:(${terms.join(request.match === 'all' ? ' AND ' : ' OR ')})`;
-}
+export const wordExpression = (terms: readonly string[], match: SearchRequest['match']) =>
+  `{headline body}:(${terms.join(match === 'all' ? ' AND ' : ' OR ')})`;
 
-/** One word's presence in a record's headline, or anywhere in its text. */
-export const headlineExpression = (term: string) => `headline:(${term})`;
-export const textExpression = (term: string) => `{headline body}:(${term})`;
+export function windowExpression(kind: DocumentKind, projects: readonly string[], request: SearchRequest, terms: readonly string[] = request.terms): string {
+  return `${windowPrefix(kind, projects, request)} AND ${wordExpression(terms, request.match)}`;
+}
 
 /** The `doc_id` range `since` and `until` (epoch seconds) cover: a document's id orders it by its record's second. */
 export function docIdRange(filters: SearchFilters): { low: number; high: number } {
