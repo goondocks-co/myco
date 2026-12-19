@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { exclusiveTranscriptDiscovery } from '../member/settings-folder-paths.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import type { TranscriptDiscovery } from './manifest-schema.js';
@@ -23,13 +24,16 @@ const SESSION_ID_TOKEN = '{sessionId}';
  * `systemEnvelopePrefixes` uses, so adapter behavior and audit tooling agree
  * by construction.
  */
-export function manifestTranscriptDiscovery(agent: string): TranscriptDiscovery | undefined {
-  return HOOK_CONFIG[agent]?.transcriptDiscovery;
+export function manifestTranscriptDiscovery(agent: string, mycoHome?: string): TranscriptDiscovery | undefined {
+  const entry = HOOK_CONFIG[agent];
+  const discovery = entry?.transcriptDiscovery;
+  if (!entry || !discovery) return discovery;
+  return exclusiveTranscriptDiscovery(entry, agent, discovery, mycoHome);
 }
 
 /** Locate a transcript using the agent's manifest-declared layout. */
 export function findTranscriptFor(agent: string, sessionId: string, mycoHome?: string): string | null {
-  return resolveTranscriptPath(manifestTranscriptDiscovery(agent), sessionId, mycoHome);
+  return resolveTranscriptPath(manifestTranscriptDiscovery(agent, mycoHome), sessionId, mycoHome);
 }
 
 /**

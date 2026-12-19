@@ -26,6 +26,7 @@ import { repositoryMycoEntries } from '@myco/symbionts/repository-entries.js';
 import { SymbiontInstaller, MemberProvisionConflictError, MemberMcpConflictError } from '../symbionts/installer.js';
 import { joinSentences } from '@myco/utils/sentences.js';
 import { readProvisionRecord, UnreadableProvisionRecordError } from '../symbionts/member-provision-record.js';
+import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { missingMemberSkills } from '../symbionts/member-skill-links.js';
 import { excludedVariableFolder, folderOriginWords, folderWords, harnessSettingsFolders, missingSettingsFolders, rejectedSettingsFolders, withSettingsFolderSnapshot } from '../symbionts/settings-folders.js';
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
@@ -212,7 +213,7 @@ function setupChecksNow(mycoHome: string, version: string): Array<DoctorCheck & 
     }
     const target = manifest.registration?.globalSkillsTarget;
     if (!target) continue;
-    const absent = missingMemberSkills(mycoHome, target);
+    const absent = missingMemberSkills(mycoHome, pathInSettingsFolder(manifest, target, harnessSettingsFolders(manifest, mycoHome)[0]!));
     if (absent.length > 0) missing.push(`${manifest.displayName} (${absent.join(', ')})`);
   }
   if (missing.length > 0) issues.push(row('Setup', 'warn', `skills are missing for ${missing.join('; ')}. Run \`myco member provision --refresh\` to update them.`));
@@ -250,6 +251,9 @@ function settingsFolderNotes(agents: readonly string[], mycoHome: string, record
     const gone = missingSettingsFolders(manifest, mycoHome).map(folder => row('Setup', 'warn',
       `${name}'s settings folder ${folderWords(folder)}, set up before, no longer exists. If it moved, run \`myco member provision ${manifest.name} ${SETTINGS_FOLDER_FLAG} <its new place>\`; to stop setting it up, run \`myco member provision ${manifest.name} ${FORGET_SETTINGS_FOLDER_FLAG} ${folderWords(folder)}\`.`));
     const trust = record?.pendingTrust?.[manifest.name];
+    if (manifest.registration?.memberHookTrustScope === 'folder' && manifest.registration.memberHookTrustAction) {
+      return [...gone, row('Setup', trust ? 'warn' : 'ok', manifest.registration.memberHookTrustAction)];
+    }
     const folders = trust === undefined ? [] : harnessSettingsFolders(manifest, mycoHome);
     const review = trust === undefined ? [] : [row('Setup', 'warn', joinSentences(
       `${name} skips Myco's hooks until you review them, in ${folders.map(folder => folderWords(folder.path)).join(', ')}`,

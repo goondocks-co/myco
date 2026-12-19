@@ -8,7 +8,7 @@ Use Claude Code today and Codex tomorrow. Bring a teammate into the project. The
 
 ## How it works
 
-1. **Capture the work.** Myco records sessions and plans from Claude Code, Codex, Cursor, OpenCode, Pi and Cline.
+1. **Capture the work.** Myco records sessions and plans from Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi and Cline.
 2. **Learn from it.** Myco's agent draws out what is worth keeping, updates earlier knowledge and gives sessions useful titles. It can also learn from a connected repository and build a code map.
 3. **Bring it back.** Your agents receive project instructions at session start and relevant spores and plans with each prompt. They can search further and record what they learn through Myco's tools.
 

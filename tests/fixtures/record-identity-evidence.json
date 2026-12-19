@@ -1256,5 +1256,42 @@
       "session-1",
       "call-a"
     ]
+  },
+  {
+    "agent": "grok-build",
+    "kind": "response",
+    "label": "explicit-position",
+    "facts": {
+      "record": {
+        "role": "assistant",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "A"
+            }
+          ]
+        }
+      }
+    },
+    "offset": 123,
+    "source": {
+      "position": true,
+      "block": 0
+    },
+    "sourceId": "6bbd6077-5dbc-5a4c-849c-156d09254c3f",
+    "legacyId": "46ac81ec-47dc-50af-8894-f65f9125e997",
+    "parts": [
+      "source-position-v1",
+      "transcript-1",
+      "response",
+      "123",
+      "0"
+    ],
+    "legacyParts": [
+      "response",
+      "session-1",
+      "123"
+    ]
   }
 ]

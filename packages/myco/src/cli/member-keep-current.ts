@@ -10,9 +10,9 @@ import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { getPluginVersion } from '@myco/version.js';
 import type { SymbiontManifest } from '@myco/symbionts/manifest-schema.js';
 import { LifecycleLock, withFileLockSync } from '@myco/utils/lifecycle-lock.js';
-import { hasSymbiontInstallation, loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
+import { terminalReplacement, hasSymbiontInstallation, loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { readProvisionRecord, settleHookTrust, UnreadableProvisionRecordError, type ProvisionRecord } from '@myco/symbionts/member-provision-record.js';
-import { provisionGlobally, withManagedMemberHarnesses, memberHarnessStatus, provisionBackup } from '@myco/cli/member.js';
+import { provisionGlobally, removeGlobalProvision, withManagedMemberHarnesses, memberHarnessStatus, provisionBackup } from '@myco/cli/member.js';
 import type { ProvisionedHarnessFact } from '@goondocks/myco-shared/harness-health';
 import { deadlineBudget, canStartRequest, subRequestBudget } from '@myco/member/budget.js';
 import { updateProvisionRecord } from '@myco/member/provision-record.js';
@@ -108,7 +108,13 @@ export function keepCurrent(mycoHome: string, deps: { binaryFound?: (binary: str
       rememberProvisionProblem(mycoHome, null);
       const result: KeepCurrentResult = { serverUrl: record.serverUrl, harnesses: [], ready: [] };
       const manifests = loadManifests();
-      for (const id of discovered) {
+      // Set up a terminal successor before retiring this installation's entries for its predecessor.
+      const replacements = new Map(manifests.filter(m => discovered.includes(m.name)).flatMap(m => {
+        const successor = terminalReplacement(m, deps.binaryFound);
+        return successor && !record.removedAgents?.includes(successor.name) ? [[m.name, successor] as const] : [];
+      }));
+      const agents = new Set([...Array.from(replacements.values(), m => m.name), ...discovered]);
+      for (const id of agents) {
         const manifest = manifests.find((m) => m.name === id);
         let state: ProvisionedHarnessFact['state'] = 'ready';
         let action: string | undefined;
@@ -116,8 +122,15 @@ export function keepCurrent(mycoHome: string, deps: { binaryFound?: (binary: str
         let waitingForLogout = false;
         try {
           if (manifest === undefined) throw new Error('This build has no manifest for the provisioned harness');
-          new SymbiontInstaller(manifest, mycoHome, deps.packageRoot ?? resolvePackageRoot(), false, mycoHome).withoutProjectRoot().forDeployment(record.serverUrl).assertMemberProvisionAllowed();
-          const installed = hasSymbiontInstallation(manifest, deps.binaryFound);
+          const installer = new SymbiontInstaller(manifest, mycoHome, deps.packageRoot ?? resolvePackageRoot(), false, mycoHome).withoutProjectRoot().forDeployment(record.serverUrl);
+          installer.assertMemberProvisionAllowed();
+          const successor = replacements.get(id);
+          if (successor) {
+            if (!result.harnesses.some(fact => fact.id === successor.name && (fact.state === 'ready' || fact.state === 'trust_required'))) continue;
+            removeGlobalProvision(manifest, mycoHome, deps);
+            continue;
+          }
+          const installed = hasSymbiontInstallation(manifest, deps.binaryFound, mycoHome);
           let status = installed ? memberHarnessStatus(id, mycoHome, record.serverUrl, deps) : { current: false };
           if (installed && (!status.current || record.version !== getPluginVersion())) {
             const backup = provisionBackup(mycoHome);

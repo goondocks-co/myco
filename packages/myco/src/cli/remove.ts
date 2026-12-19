@@ -11,7 +11,7 @@ import { loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { MemberFileReconciliation, SymbiontInstaller } from '../symbionts/installer.js';
 import { forgetProvision, readProvisionRecord } from '../symbionts/member-provision-record.js';
 import { prepareMemberSkillRemoval, skillsFolder } from '../symbionts/member-skill-links.js';
-import { folderWords, harnessSettingsFolders } from '../symbionts/settings-folders.js';
+import { folderWords, harnessSettingsFolders, removeRegistrationDirectories } from '../symbionts/settings-folders.js';
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { sweepWorkerServices, type WorkerServiceDeps } from './worker-service.js';
@@ -223,7 +223,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
       if (registered) installer.assertMemberUninstallable();
       const target = manifest.registration?.globalSkillsTarget;
       const removeSkills = target && (memberOwned || registered) ? prepareMemberSkillRemoval(home, skillsFolder(pathInSettingsFolder(manifest, target, folder))) : () => {};
-      return { manifest, installer, registered, removeSkills };
+      return { manifest, installer, folder, registered, removeSkills };
     });
     return registration === null ? [] : [registration];
   }));
@@ -238,10 +238,11 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     assertUnchangedHome();
     const sweep = sweepWorkerServices({ ...deps.worker, mycoHome: home }, { onlyThisHome: true });
     for (const unit of sweep.kept) console.log(`Preserved ${unit.unitFile}: ${unit.reason}`);
-    for (const { manifest, installer, registered, removeSkills } of registrations) {
+    for (const { manifest, installer, folder, registered, removeSkills } of registrations) {
       reconciliation.attempt(manifest, () => {
         if (registered) installer.uninstallMemberRegistration();
         removeSkills();
+        removeRegistrationDirectories(manifest, folder, home);
       });
     }
     for (const agent of new Set(registrations.map(({ manifest }) => manifest.name))) {

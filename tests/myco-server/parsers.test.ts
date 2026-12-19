@@ -29,6 +29,7 @@ const FIXTURE_FOR: Record<string, string> = {
   cline: 'cline-parse-basic.jsonl',
   codex: 'codex-parse-basic.jsonl',
   cursor: 'cursor-parse-basic.jsonl',
+  'grok-build': 'grok-build-parse-basic.jsonl',
   opencode: 'opencode-parse-basic.jsonl',
   pi: 'pi-parse-basic.jsonl',
   copilot: 'copilot-parse-basic.jsonl',
@@ -80,6 +81,7 @@ describe('parser registry', () => {
     cline: { prompt: 1, response: 1, 'tool.use': 1, 'tool.failure': 1 },
     codex: { prompt: 1, response: 1, 'tool.use': 1 },
     cursor: { prompt: 2, response: 2 },
+    'grok-build': { prompt: 2, response: 2 },
     opencode: { prompt: 1, response: 1, 'tool.use': 1, 'tool.failure': 1 },
     pi: { prompt: 1, response: 1, 'tool.use': 1 },
     copilot: { prompt: 1, response: 1, 'tool.use': 1 },
@@ -568,6 +570,7 @@ it('Antigravity replaces a mid-turn reply snapshot when the final answer arrives
 it('every harness keeps unknown envelopes out of human-authored prompts', async () => {
   const text = '<relay sender="planner">Read tasks/next.md</relay>';
   for (const [agent, value] of Object.entries({
+    'grok-build': { role: 'user', message: { content: `<user_query>${text}</user_query>` } },
     cursor: { role: 'user', message: { content: `<user_query>${text}</user_query>` } },
     antigravity: { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 0, content: `<USER_REQUEST>${text}</USER_REQUEST>` },
     pi: { type: 'message', message: { role: 'user', content: text } },

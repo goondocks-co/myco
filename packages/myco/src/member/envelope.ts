@@ -1,5 +1,5 @@
 import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
-import { canonicalSubagentId, promptPlanKey } from '@goondocks/myco-shared/record-identity';
+import { canonicalRecordId, canonicalSubagentId, promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -228,7 +228,9 @@ function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts:
   const output = toolOutputText(input.toolOutput);
   return {
     payload: {
-      toolCallId: opts.toolCallId ?? mintId(),
+      toolCallId: opts.toolCallId ?? (input.toolKey === undefined ? mintId()
+        : canonicalRecordId(deriveId, { kind: 'tool-call', sessionId: ctx.sessionId, source: { key: input.toolKey, block: 0 } })),
+      ...(input.childId && { nested: true }),
       promptId: opts.promptId,
       toolName,
       ...spilled.fields,
@@ -323,7 +325,8 @@ export function responseEvent(ctx: EnvelopeContext, facts: { text: string; promp
 
 /** A harness without delegation ids identifies its sub-agent by type. Only the label is masked and bounded. */
 export function subagentIdentity(ctx: EnvelopeContext, input: NormalizedHookInput) {
-  const { agent_id: id, agent_type: type } = input.raw;
+  const id = input.delegationId ?? input.raw.agent_id;
+  const type = input.delegationType ?? input.raw.agent_type;
   const original = typeof id === 'string' && id.length > 0 ? id : typeof type === 'string' && type.length > 0 ? type : 'unknown';
   return { subagentId: subagentIdFor(ctx.sessionId, original), agentType: trunc(ctx, type, BOUNDS.agentType) };
 }

@@ -223,6 +223,12 @@ describe('a member of a loopback http native Deployment', () => {
     }
     expect(fs.readdirSync(m.home)).toEqual(['machine_id']);
     expect(proxied).toEqual([]);
+    m.env[ENV_SERVER_URL] = loopback;
+    const input = JSON.stringify({ sessionId, cwd: m.checkout, source: 'new' });
+    for (const hook of ['session-start', 'stop']) {
+      expect((await cli(m, ['hook', hook, '--symbiont', 'grok-build', '--credential', 'env', '--ship', 'inline'], input)).status).toBe(0);
+    }
+    expect(landed(sessionId)).toBe(true);
   }, 90_000);
 
   it('env join code: the first hook redeems the code and captures, the second captures on the same credential, and the reads answer', async () => {

@@ -53,8 +53,10 @@ const sessionAgent = write<BindValue[], { applied: number }>({ name: 'capture.tr
   `UPDATE sessions SET agent = COALESCE(agent, ${agentSlots.at('agent')}) WHERE project_id = ${agentSlots.at('project')} AND session_id = ${agentSlots.at('session')}
     AND ${storedByThisRequest(agentSlots.at('project'), agentSlots.at('event'), agentSlots.at('nonce'))} AND ${segmentWritten(agentSlots)} RETURNING 1 AS applied` });
 
-const transcriptRow = read<[project: string, transcript: string], { size: number; segment_count: number; machine_id: string; head_hash: string | null }>({
-  name: 'capture.transcriptHeld', sql: 'SELECT size, segment_count, machine_id, head_hash FROM transcripts WHERE project_id = ?1 AND transcript_id = ?2' });
+const transcriptRow = read<[project: string, transcript: string], { size: number; segment_count: number; machine_id: string; head_hash: string | null; last_offset: number | null }>({
+  name: 'capture.transcriptHeld', sql: `SELECT size, segment_count, machine_id, head_hash,
+    (SELECT MAX(base_offset) FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2) AS last_offset
+  FROM transcripts WHERE project_id = ?1 AND transcript_id = ?2` });
 const segmentRow = read<[project: string, transcript: string, offset: number], { blob_key: string; length: number }>({ name: 'capture.segmentHeld', sql:
   'SELECT blob_key, length FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset = ?3' });
 const blobSize = read<[project: string, blob: string], { size: number }>({ name: 'capture.segmentBlobSize', sql:

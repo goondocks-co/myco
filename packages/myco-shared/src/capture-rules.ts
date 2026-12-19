@@ -12,6 +12,7 @@ export function claudeRecordBelongsToSession(record: Record<string, unknown>, se
 }
 
 export interface CaptureRuleBundle {
+  subagentTranscripts?: string;
   name: string;
   rules: readonly CaptureRule[];
   displayEnvelopeTags?: readonly string[];

@@ -27,6 +27,12 @@ export interface TranscriptPointer {
   headHash?: string;
   /** The next byte offset to ship; the server's held size after an ack. */
   nextOffset: number;
+  /** For a transcript its agent rewrites: the digest of the file's first `nextOffset` bytes, which a later version must still start with. */
+  heldDigest?: string;
+  /** For a transcript its agent rewrites: digests of the whole file as the latest ends of its turns, subagent or session each saw it. In such a version the last line is final, in whatever order the hooks record. */
+  settledVersions?: string[];
+  /** For a transcript its agent rewrites: the instant of the last line sent. The next segment is dated after it. */
+  datedTo?: number;
   /** Bytes of the transcript the member has already read for its own derivations: plan-file writes, and for an agent whose hooks write its turn rows, prompts, plans and images. */
   parsedSize: number;
   /** The code the Deployment refused this transcript with for good, when it has; nothing ships under this identity again. */

@@ -9,6 +9,7 @@ Myco works beside the coding agents you already use. It records their sessions a
 | Claude Code | `claude-code` |
 | Codex | `codex` |
 | Cursor | `cursor` |
+| Grok Build | `grok-build` |
 | OpenCode | `opencode` |
 | Pi | `pi` |
 | Cline | `cline` |
@@ -37,6 +38,7 @@ Provisioning writes each agent's **global user configuration**, shared across re
 | Claude Code | `~/.claude/settings.json` | `~/.claude.json` |
 | Codex | `~/.codex/hooks.json` | `~/.codex/config.toml` |
 | Cursor | `~/.cursor/hooks.json` | `~/.cursor/mcp.json` |
+| Grok Build | `~/.grok/hooks/myco.json` | `~/.grok/config.toml` |
 | OpenCode | `~/.config/opencode/plugins/myco.ts` | `~/.config/opencode/opencode.json` |
 | Pi | `~/.pi/agent/extensions/myco/index.ts` | The extension |
 | Cline | `~/.cline/plugins/myco.ts` | Cline's global MCP settings |
@@ -52,6 +54,15 @@ Shipped skills are linked to the agent's live skills location:
 | Codex, Cursor, OpenCode, Pi, Copilot CLI and Windsurf | `~/.agents/skills` |
 | Antigravity | `~/.gemini/config/skills` |
 | Cline | `~/.cline/skills` |
+| Grok Build | `~/.grok/skills` |
+
+### Grok Build and Cursor
+
+Set `GROK_HOME` before running Myco and Grok Build to move hooks, tools, skills and transcripts together. Run `myco member provision grok-build` to set up capture. Myco remembers the folder for updates, transcript discovery, removal and logout even when the variable is unset. In an interactive session, trust the project folder in Grok Build before its hooks can run.
+
+Myco reads prompts and replies from the session transcript and gets tool results from Grok Build’s hooks. Project instructions arrive with the first tool result. A session with no tools receives no start context. Resuming continues the same session. Capture starts with new work and skips historical imports.
+
+When the `grok` program is installed and has replaced your terminal client, updating Myco transfers capture to Grok Build. If you removed Grok Build capture, an update respects that choice. Myco keeps the Cursor hooks when it detects the desktop app. Existing Cursor sessions keep their name.
 
 ### Several accounts for one agent
 
@@ -190,11 +201,11 @@ To delete a key’s reports early, confirm **Remove** in Connections. Myco stops
 
 Project instructions arrive at session start. Relevant spores and plans return with each prompt, and the [agent tools](agent-tools.md) let agents search further or record findings. The project's **Context for sessions** switch is on by default.
 
-Cursor and OpenCode use a small local connection to reach Myco's tools. They read and write the same project knowledge as the other agents.
+Cursor, Grok Build and OpenCode use a small local connection to reach Myco's tools. They read and write the same project knowledge as the other agents.
 
 **Known limit:** with two Deployments on one machine, an agent's Myco tools may reach only one. Use `myco doctor` to check the setup ([#1724](https://github.com/goondocks-co/myco/issues/1724)).
 
-For connected projects on a machine with two Deployments, Claude Code uses private project entries in its user configuration, keyed by the canonical repository root shared by subfolders and worktrees. Codex resolves tools from the session folder. Claude Code accepts trust for the project or an ancestor folder; Myco leaves that trust decision to you. After a repository auto-joins, its waiting session receives a notice to reconnect Myco tools with `/mcp`. Doctor names each project's tools destination and any missing trust. Cursor and OpenCode still have the routing limit above.
+For connected projects on a machine with two Deployments, Claude Code uses private project entries in its user configuration, keyed by the canonical repository root shared by subfolders and worktrees. Codex and Grok Build resolve tools from the session folder. Claude Code accepts trust for the project or an ancestor folder; Myco leaves that trust decision to you. After a repository auto-joins, its waiting session receives a notice to reconnect Myco tools with `/mcp`. Doctor names each project's tools destination and any missing trust. Cursor and OpenCode still have the routing limit above.
 
 ## Who sees what
 

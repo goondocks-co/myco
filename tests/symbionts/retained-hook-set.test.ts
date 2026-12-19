@@ -49,7 +49,7 @@ describe('the retained hook set', () => {
 
   it('covers the transcript-owned harnesses', () => {
     const transcriptFirst = manifests.filter((m) => m.capabilities?.turnRowSource === 'transcript').map((m) => m.name).sort();
-    expect(transcriptFirst).toEqual(['antigravity', 'claude-code', 'codex', 'copilot', 'cursor']);
+    expect(transcriptFirst).toEqual(['antigravity', 'claude-code', 'codex', 'copilot', 'cursor', 'grok-build']);
   });
 
   for (const manifest of manifests) {

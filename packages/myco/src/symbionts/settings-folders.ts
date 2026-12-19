@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expandHome } from '@myco/paths/home.js';
 import { readProvisionRecord } from '../member/provision-record.js';
-import { canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
+import { exclusiveSettingsFolders, exclusiveTranscriptDiscovery, canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import type { SymbiontManifest, TranscriptDiscovery } from './manifest-schema.js';
 import { BUNDLED_MANIFESTS } from './manifests.generated.js';
 
@@ -107,9 +107,11 @@ function scanHome(manifest: FolderManifest, home: string): HomeScan {
 export function harnessSettingsFolders(manifest: FolderManifest, mycoHome: string, context: SettingsFolderContext = {}): SettingsFolder[] {
   const env = context.env ?? process.env;
   const home = homeOf(env, context.homeDir);
+  const overrides = exclusiveSettingsFolders(manifest, manifest.name, mycoHome, env, context.cwd);
+  if (overrides.length) return overrides;
   const defaultPath = defaultFolderOf(manifest, home);
   const folders: SettingsFolder[] = [{ path: defaultPath, origin: 'default' }];
-  if (manifest.settingsFolder === undefined) return folders;
+  if (manifest.settingsFolder === undefined || manifest.settingsFolder.exclusive) return folders;
   const record = readProvisionRecord(mycoHome);
   const excluded = new Set((record?.excludedSettingsFolders?.[manifest.name] ?? []).map(canonicalFolder));
   const named = new Set((context.named ?? []).map(canonicalFolder));
@@ -166,9 +168,31 @@ function landing(target: string): string | null {
   }
 }
 
+/** Directories a registration can create inside a home that moves as a unit. */
+export function registrationDirectories(manifest: FolderManifest, folder: SettingsFolder): string[] {
+  const reg = manifest.registration;
+  if (!manifest.settingsFolder?.exclusive || !reg) return [];
+  const placed = (target: string) => pathInSettingsFolder(manifest, target, folder);
+  const dirs = [reg.globalHooksTarget && path.dirname(placed(reg.globalHooksTarget)),
+    reg.globalSkillsTarget && placed(reg.globalSkillsTarget), folder.path];
+  return [...new Set(dirs.filter((dir): dir is string => !!dir && (dir === folder.path || dir.startsWith(folder.path + path.sep))))];
+}
+
+/** Remove only empty registration directories created by this installation. */
+export function removeRegistrationDirectories(manifest: FolderManifest, folder: SettingsFolder, mycoHome: string): void {
+  if (!manifest.settingsFolder?.exclusive) return;
+  const owned = readProvisionRecord(mycoHome)?.createdDirectories?.[manifest.name] ?? [];
+  for (const dir of registrationDirectories(manifest, folder)) {
+    if (!owned.includes(canonicalFolder(dir))) continue;
+    try { fs.rmdirSync(dir); } catch (error) {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    }
+  }
+}
+
 /** The targets that would land outside `folder` once every link along them is followed. */
-export function settingsFolderEscapes(folder: string, targets: readonly string[]): string[] {
-  const root = realDirectory(folder);
+export function settingsFolderEscapes(folder: string, targets: readonly string[], allowNew = false): string[] {
+  const root = allowNew ? landing(folder) : realDirectory(folder);
   if (root === null) return [...targets];
   return targets.filter((target) => {
     const lands = landing(target);
@@ -186,7 +210,7 @@ export function heldTargetEscapes(manifest: FolderManifest, folder: SettingsFold
   const declared = [reg.globalHooksTarget, reg.globalSettingsTarget, reg.globalSkillsTarget, ...(reg.globalMcpTarget ?? []).map((entry) => entry.path)]
     .filter((target): target is string => typeof target === 'string');
   const held = [...new Set(declared.map((target) => pathInSettingsFolder(manifest, target, folder, homeDir)).filter((target, index) => target !== expandHome(declared[index]!, homeDir)))];
-  return settingsFolderEscapes(folder.path, held);
+  return settingsFolderEscapes(folder.path, held, manifest.settingsFolder?.exclusive);
 }
 
 /**
@@ -199,6 +223,7 @@ export function transcriptDiscoveryOf(
   const discovery = manifest.capture?.transcriptDiscovery;
   if (discovery === undefined || manifest.settingsFolder === undefined) return discovery;
   const homeDir = homeOf(env);
+  if (manifest.settingsFolder.exclusive) return exclusiveTranscriptDiscovery(manifest, manifest.name, discovery, mycoHome, env);
   const moved = harnessSettingsFolders(manifest, mycoHome, { env, homeDir }).slice(1).flatMap((folder) => discovery.roots.flatMap((root) => {
     const inFolder = pathInSettingsFolder(manifest, root, folder, homeDir);
     return inFolder === expandHome(root, homeDir) ? [] : [inFolder];

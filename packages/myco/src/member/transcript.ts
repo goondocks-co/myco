@@ -17,6 +17,7 @@ import { assertMemberTranscriptDestination } from './transcript-routing.js';
 import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { CHILD_TOKEN, delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
 import path from 'node:path';
 import { extractUserPromptRecordsWithDrops } from '../member/prompt-kind.js';
 import { deriveTranscriptId } from '../member/transcript-id.js';
@@ -55,6 +56,37 @@ export function parseTranscriptLines(content: string): Array<Record<string, unkn
   return out;
 }
 
+/** Whether `agent` replaces its transcript files whole at each step, rather than appending to them. */
+export const rewritesTranscript = (agent: string | undefined): boolean => agent !== undefined && HOOK_CONFIG[agent]?.transcriptWrites === 'rewritten';
+
+/** One version of a file and when it was written, read through one descriptor: a rename between two reads would mix two versions. */
+function readVersion(file: string): { bytes: Buffer; mtimeMs: number } {
+  const fd = fs.openSync(file, 'r');
+  try { return { mtimeMs: fs.fstatSync(fd).mtimeMs, bytes: fs.readFileSync(fd) }; } finally { fs.closeSync(fd); }
+}
+
+/** The digest of the whole file as it stands, for the hook that ends a turn, a subagent or a session to record. */
+export function versionDigest(file: string): string | undefined {
+  try { const { bytes } = readVersion(file); return digestOf(bytes, bytes.length); } catch { return undefined; }
+}
+
+const digestOf = (file: Buffer, length: number): string | undefined =>
+  length > 0 && length <= file.length ? crypto.createHash('sha256').update(file.subarray(0, length)).digest('hex') : undefined;
+
+/** Whether this version of a rewritten file still starts with the bytes already sent from it. */
+const startsAsSent = (pointer: TranscriptPointer, file: Buffer): boolean =>
+  pointer.heldDigest === undefined || digestOf(file, pointer.nextOffset) === pointer.heldDigest;
+
+/**
+ * The transcript that took the place of `pointer`'s at its path. Every hook that sees it derives the same id. Of the
+ * ends recorded it takes the one that saw `file`, the version it starts from: the others ended the transcript before it.
+ */
+const successorPointer = (pointer: TranscriptPointer, machineId: string, file?: Buffer): TranscriptPointer => ({
+  path: pointer.path, inode: pointer.inode, nextOffset: 0, parsedSize: 0,
+  settledVersions: file && pointer.settledVersions?.filter((ended) => ended === digestOf(file, file.length)),
+  transcriptId: deriveTranscriptId({ machineId, transcriptPath: pointer.path, inode: 0, headHash: pointer.transcriptId }),
+});
+
 /**
  * The transcript pointer for a path.
  *
@@ -65,8 +97,11 @@ export function parseTranscriptLines(content: string): Array<Record<string, unkn
  * transcript. A pointer minted before the file had enough bytes for a digest
  * keeps its id and gains the digest once the file is long enough, so an
  * ordinary append never re-mints a live transcript.
+ *
+ * A file its `agent` rewrites has a new inode at every step, so its identity is
+ * (machine, path) for as long as it still starts with the bytes already sent.
  */
-export function transcriptPointerFor(transcriptPath: string, machineId: string, previous?: TranscriptPointer): TranscriptPointer | null {
+export function transcriptPointerFor(transcriptPath: string, machineId: string, previous?: TranscriptPointer, agent?: string): TranscriptPointer | null {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(transcriptPath);
@@ -74,6 +109,14 @@ export function transcriptPointerFor(transcriptPath: string, machineId: string, 
     return null;
   }
   const inode = Number(stat.ino);
+  if (rewritesTranscript(agent)) {
+    if (previous?.path !== transcriptPath) {
+      return { path: transcriptPath, transcriptId: deriveTranscriptId({ machineId, transcriptPath, inode: 0 }), inode, nextOffset: 0, parsedSize: 0 };
+    }
+    if (previous.heldDigest === undefined) return previous;
+    try { return startsAsSent(previous, fs.readFileSync(transcriptPath)) ? previous : successorPointer(previous, machineId); }
+    catch { return null; }
+  }
   const headHash = transcriptHeadHash(transcriptPath) ?? undefined;
   if (previous && previous.path === transcriptPath && previous.inode === inode && (previous.headHash === undefined || headHash === undefined || previous.headHash === headHash)) {
     return previous.headHash === undefined && headHash !== undefined ? { ...previous, headHash } : previous;
@@ -100,7 +143,7 @@ export function remintedPointer(pointer: TranscriptPointer, machineId: string): 
 export function siblingTranscripts(agent: string, sessionId: string, transcriptPath: string): string[] {
   const pattern = HOOK_CONFIG[agent]?.subagentTranscripts;
   if (pattern === undefined) return [];
-  const segments = pattern.split('/').filter((s) => s.length > 0).map((s) => s.split('{sessionId}').join(sessionId));
+  const segments = pattern.replaceAll(CHILD_TOKEN, '*').split('/').filter((s) => s.length > 0).map((s) => s.split('{sessionId}').join(sessionId));
   let candidates = [path.dirname(transcriptPath)];
   for (const segment of segments) {
     const next: string[] = [];
@@ -117,6 +160,7 @@ export function siblingTranscripts(agent: string, sessionId: string, transcriptP
     candidates = next;
   }
   return candidates.filter((file) => {
+    if (pattern.includes(CHILD_TOKEN) && delegatedTranscript(file, pattern)?.parentId !== sessionId) return false;
     try { return fs.statSync(file).isFile(); } catch { return false; }
   }).sort();
 }
@@ -281,7 +325,8 @@ export interface ShipResult {
    * `rejected`: refused for good, and recorded on the pointer. `refused`: refused for now; the same bytes are sent
    * again later. `ordered`: nothing sent, the session's start is still waiting in its journal, and a transcript never
    * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left belong to a turn that has not
-   * ended, against a Deployment told of turn ends by the transcript (`holdTail`); they ship once it ends.
+   * ended, against a Deployment told of turn ends by the transcript (`holdTail`), or are the last line of a file its
+   * agent rewrites; they ship once it ends.
    */
   endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held';
 }
@@ -312,14 +357,28 @@ function completeTail(bytes: Buffer): boolean {
   }
 }
 
+/** Ends kept per transcript: more than the hooks of one session that can overtake each other. */
+export const SETTLED_VERSIONS_KEPT = 4;
+
+/** How much of a rewritten file is final: all of the version its turn, subagent or session ended on, else all but its last line. */
+const settledLength = (pointer: TranscriptPointer, file: Buffer, idle: boolean): number =>
+  idle || (pointer.settledVersions?.length && pointer.settledVersions.includes(digestOf(file, file.length)!)) ? file.length
+    : file.length < 2 ? 0 : file.lastIndexOf(LF, file.length - 2) + 1;
+
+const lineCount = (bytes: Buffer): number => {
+  let lines = bytes.at(-1) === LF ? 0 : 1;
+  for (let at = bytes.indexOf(LF); at !== -1; at = bytes.indexOf(LF, at + 1)) lines += 1;
+  return lines;
+};
+
 /** Round a mid-write mark forward to its record end. Only an overlong line can cross a slice boundary. */
-function transcriptSlice(file: string, offset: number, size: number, releaseTail: boolean, mark?: TurnEndAt): Buffer {
+function transcriptSlice(read: (offset: number, length: number) => Buffer, offset: number, size: number, releaseTail: boolean, mark?: TurnEndAt): Buffer {
   const limit = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
   const target = mark === undefined ? limit : Math.min(limit, mark.atSize - offset);
-  let bytes = readSlice(file, offset, target);
+  let bytes = read(offset, target);
   if (bytes.at(-1) === LF) return bytes;
   if (target < limit && bytes.length === target) {
-    const more = readSlice(file, offset + target, limit - target);
+    const more = read(offset + target, limit - target);
     const next = more.indexOf(LF);
     if (next >= 0) return Buffer.concat([bytes, more.subarray(0, next + 1)]);
     bytes = Buffer.concat([bytes, more]);
@@ -379,6 +438,7 @@ export async function shipTranscriptSegments(
   spool.assertClientDestination(client);
   const now = opts.now ?? Date.now;
   const slot = opts.slot ?? PRIMARY_SLOT;
+  const rewritten = rewritesTranscript(ctx.agent);
   const { sessionId } = ctx;
   const state = readSessionState(spool.dir, sessionId);
   let pointer = slotPointer(state, slot);
@@ -411,13 +471,13 @@ export async function shipTranscriptSegments(
       // Called on the Deployment's answer for a segment (acknowledged, or resliced to what it holds): a delivery.
       s.lastDeliveryAt = now();
       if (stored?.transcriptId !== next.transcriptId) return;
-      setSlotPointer(s, slot, { ...stored, nextOffset: next.nextOffset });
+      setSlotPointer(s, slot, { ...stored, nextOffset: next.nextOffset, ...(rewritten && { heldDigest: next.heldDigest, datedTo: next.datedTo }) });
       applied = true;
     }, now());
     if (applied) pointer = next;
     return applied;
   };
-  /** Replace the pointer outright: the Deployment says the file under this identity is not the file it holds. Only while the stored pointer is still the one that was refused. */
+  /** Replace the pointer outright: the file under this identity is not the one the Deployment holds. Only while the stored pointer is still the one that was refused. */
   const replace = (replaced: TranscriptPointer, next: TranscriptPointer): boolean => {
     let applied = false;
     updateSessionState(spool, sessionId, (s) => {
@@ -427,6 +487,22 @@ export async function shipTranscriptSegments(
     }, now());
     if (applied) pointer = next;
     return applied;
+  };
+  /**
+   * The Deployment's last segment of a rewritten file, sent again as this version holds it. A size alone says nothing
+   * of the bytes behind it: after a lost answer, or with the session's state lost, the Deployment may hold a version
+   * since replaced. It takes a segment it already holds as a duplicate and refuses any other there, so its answer is
+   * the evidence: a duplicate carries on from its end, anything else starts a transcript of its own. It is sent from the
+   * version that met the overlap, whose first line the Deployment had just compared.
+   */
+  let proof: { from: number; to: number; version: ReturnType<typeof readVersion> } | undefined;
+  const reached = (nextOffset: number, version?: Buffer, datedTo?: number): TranscriptPointer =>
+    ({ ...pointer!, nextOffset, heldDigest: version && digestOf(version, nextOffset), datedTo: Math.max(pointer!.datedTo ?? 0, datedTo ?? 0) });
+  /** Start the file that took the place of the one sent; false when another hook already moved the pointer. */
+  const succeed = (file: Buffer): boolean => {
+    proof = undefined;
+    lastReslice = -1;
+    return opts.machineId !== undefined && replace(pointer!, successorPointer(pointer!, opts.machineId, file));
   };
   let shipped = 0;
   let lastReslice = -1;
@@ -442,14 +518,32 @@ export async function shipTranscriptSegments(
     if (opts.until !== undefined && now() >= opts.until) return { shipped, endedBy: 'budget' };
     if (!canStartRequest(budget, now())) return { shipped, endedBy: 'budget' };
 
-    const offset = pointer.nextOffset;
+    const offset = proof?.from ?? pointer.nextOffset;
     // A segment includes at most the record containing the first outstanding mark.
     const transcriptId = pointer.transcriptId;
     const ahead = (opts.turnEnds ?? []).filter((mark) => mark.transcriptId === transcriptId && mark.atSize > offset).sort((a, b) => a.atSize - b.atSize);
     const releaseTail = state.endedAt !== undefined || now() - mtimeMs >= TAIL_IDLE_MS;
     if (opts.holdTail && !releaseTail && !ahead.length) return { shipped, endedBy: 'held' };
     let slice: Buffer;
-    try { slice = transcriptSlice(pointer.path, offset, size, releaseTail, ahead[0]); }
+    let version: { bytes: Buffer; mtimeMs: number } | undefined;
+    try {
+      if (rewritten) {
+        version = proof?.version ?? readVersion(pointer.path);
+        if (!startsAsSent(pointer, version.bytes)) {
+          if (!succeed(version.bytes)) return { shipped, endedBy: 'done' };
+          continue;
+        }
+        // The session's end says nothing of a line written since, or of a subagent still running: only this version's own end does.
+        const { bytes: file } = version;
+        if (proof !== undefined && proof.to > file.length) {
+          if (!succeed(file)) return { shipped, endedBy: 'done' };
+          continue;
+        }
+        const end = proof !== undefined ? proof.to : settledLength(pointer, file, now() - version.mtimeMs >= TAIL_IDLE_MS);
+        if (end <= offset) return { shipped, endedBy: 'held' };
+        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, ahead[0]);
+      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail, ahead[0]);
+    }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
       throw error;
@@ -460,10 +554,13 @@ export async function shipTranscriptSegments(
 
     // The turn end this segment ends at, if any: the segment is stamped with the turn's own end.
     const turnEnd = ahead.find((mark) => mark.atSize <= offset + bytes.byteLength);
-    const segmentCtx = turnEnd === undefined ? ctx : { ...ctx, now: () => turnEnd.at };
+    // The last line of a rewritten file ships after its turn's end. The Deployment dates a segment's lines one millisecond
+    // apart from the segment's own date, so the file's lines are dated to end when it was written, each after the one before.
+    const at = turnEnd?.at ?? (version && Math.max((pointer.datedTo ?? 0) + 1, Math.min(now(), Math.trunc(version.mtimeMs)) - lineCount(version.bytes.subarray(offset))));
+    const segmentCtx = at === undefined ? ctx : { ...ctx, now: () => at };
     const event = transcriptSegmentEvent(segmentCtx, {
       transcriptId: pointer.transcriptId, baseOffset: offset, blobSource: source, originPath: pointer.path,
-      headHash: opts.headHash ?? pointer.headHash, role: slot.role === 'subagent' ? 'subagent' : 'primary',
+      headHash: version ? digestOf(version.bytes, version.bytes.indexOf(LF) + 1) : opts.headHash ?? pointer.headHash, role: slot.role === 'subagent' ? 'subagent' : 'primary',
     });
     // Every refusal is logged. One that is permanent for these bytes is also
     // recorded on the pointer, so no later pass uploads this transcript again;
@@ -497,31 +594,46 @@ export async function shipTranscriptSegments(
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), { turnEnd: turnEnd !== undefined });
     switch (outcome.class) {
-      case 'acked':
+      case 'acked': {
         spool.clearLatch();
         shipped += 1;
+        proof = undefined;
+        const end = offset + bytes.byteLength;
         // A pointer that no longer names this transcript ends the pass: the
         // session moved on, and whoever moved it ships what it names now.
-        if (!persist({ ...pointer, nextOffset: outcome.transcript?.size ?? offset + bytes.byteLength })) return { shipped, endedBy: 'done' };
+        if (!persist(version ? reached(end, version.bytes, at! + lineCount(slice)) : reached(outcome.transcript?.size ?? end))) return { shipped, endedBy: 'done' };
         continue;
-      case 'reslice':
-        if (outcome.heldSize === lastReslice) return { shipped, endedBy: 'refused' };
-        lastReslice = outcome.heldSize;
-        if (!persist({ ...pointer, nextOffset: outcome.heldSize })) return { shipped, endedBy: 'done' };
+      }
+      case 'reslice': {
+        const { heldSize, lastOffset } = outcome;
+        if (version !== undefined && heldSize > pointer.nextOffset) {
+          // Past what was confirmed. The segment just refused is no proof of the same segment.
+          if (proof !== undefined || lastOffset === undefined || (lastOffset === offset && heldSize === offset + bytes.byteLength)) {
+            if (!succeed(version.bytes)) return { shipped, endedBy: 'done' };
+          } else proof = { from: lastOffset, to: heldSize, version };
+          continue;
+        }
+        if (heldSize === lastReslice) return { shipped, endedBy: 'refused' };
+        lastReslice = heldSize;
+        if (!persist(reached(heldSize, version?.bytes))) return { shipped, endedBy: 'done' };
         continue;
+      }
       case 'refused': {
         if (spool.retireIfMissing(client, outcome, now(), event.envelope)) return { shipped, endedBy: 'retired' };
         // The file under this identity is not the one the Deployment holds.
         // Its bytes are a transcript of their own and ship under a fresh id,
-        // once: a second disagreement under the fresh id is a refusal.
-        const fresh = outcome.code === REPLACED_CODE && !reminted && opts.machineId !== undefined ? remintedPointer(pointer, opts.machineId) : null;
+        // once: a second disagreement under the fresh id is a refusal. A rewritten
+        // file walks its successors until one the Deployment does not hold: it may
+        // hold several when the session's state was lost.
+        const fresh = outcome.code === REPLACED_CODE && (rewritten || !reminted) && opts.machineId !== undefined
+          ? rewritten ? successorPointer(pointer, opts.machineId, version?.bytes) : remintedPointer(pointer, opts.machineId) : null;
         if (fresh !== null && replace(pointer, fresh)) {
           reminted = true;
           process.stderr.write(`[myco] member: transcript ${pointer.path} was replaced under its identity; shipping it again as ${fresh.transcriptId}\n`);
           continue;
         }
         // A second disagreement under a fresh identity is final; so is any code final for these bytes.
-        const permanent = refusalPermanent(outcome.code) || (outcome.code === REPLACED_CODE && reminted);
+        const permanent = refusalPermanent(outcome.code) || (outcome.code === REPLACED_CODE && reminted && !rewritten);
         spool.endPass(outcome, now());
         return { shipped, endedBy: logRefusal(outcome.code, outcome.reason, permanent, outcome.serverCode) };
       }

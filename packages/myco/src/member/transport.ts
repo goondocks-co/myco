@@ -60,7 +60,7 @@ export type TimeoutPhase = 'headers' | 'body';
 
 export type Outcome =
   | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
-  | { class: 'reslice'; code: MemberCode; heldSize: number }
+  | { class: 'reslice'; code: MemberCode; heldSize: number; lastOffset?: number }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
   | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; reason: string }
   | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean }
@@ -395,8 +395,11 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
   const code = memberCode(body.code);
   if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, reason: reasonOf(body) || 'unclassified refusal' };
   if (RESLICE_CODES.includes(code)) {
-    const transcript = body.transcript as { size?: unknown } | undefined;
-    return { class: 'reslice', code, heldSize: typeof transcript?.size === 'number' ? transcript.size : 0 };
+    const transcript = body.transcript as { size?: unknown; lastOffset?: unknown } | undefined;
+    return {
+      class: 'reslice', code, heldSize: typeof transcript?.size === 'number' ? transcript.size : 0,
+      ...(typeof transcript?.lastOffset === 'number' && { lastOffset: transcript.lastOffset }),
+    };
   }
   if (code === PARKED_CODE) return { class: 'parked', code, reason: reasonOf(body) };
   if (code === 'no_project' && raw.protocolHeader && body[shape] === false) return { class: 'refused', code, authenticatedMissing: true, reason: reasonOf(body) };

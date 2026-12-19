@@ -42,7 +42,7 @@ import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } fr
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
-import { transcriptPointerFor } from './transcript.js';
+import { rewritesTranscript, SETTLED_VERSIONS_KEPT, transcriptPointerFor, versionDigest } from './transcript.js';
 
 export interface HookMainOptions {
   /** The declared credential source; read from `--credential` on argv when absent. */
@@ -300,6 +300,9 @@ export async function runMemberHook(
       if (input.transcriptPath !== undefined) recoverPluginCapture(spool, now, {
         path: input.transcriptPath, route: credential, pendingRootKey: rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome),
       });
+      // What an ending hook saw, read before anything else runs: a later version of the file belongs to what came after.
+      const ends = input.childId === undefined ? hookName === 'stop' || hookName === 'session-end' : hookName === 'subagent-stop';
+      const settledVersion = ends && input.transcriptPath !== undefined && rewritesTranscript(input.agent) ? versionDigest(input.transcriptPath) : undefined;
       const outcome = await handle(run);
       response = outcome.response ?? {};
       if (hold !== null && hold.notice !== null) response = withNotice(hold.notice, response);
@@ -315,9 +318,16 @@ export async function runMemberHook(
         outcome.record?.(state);
         // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
         // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
-        if (transcriptPath && state.transcript === undefined) {
-          const pointer = transcriptPointerFor(transcriptPath, getMachineId());
+        if (transcriptPath && input.childId !== undefined) {
+          const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath], input.agent);
+          if (sibling) state.siblings[transcriptPath] = sibling;
+        } else if (transcriptPath && (state.transcript === undefined || (state.transcript.path === transcriptPath && rewritesTranscript(input.agent)))) {
+          const pointer = transcriptPointerFor(transcriptPath, getMachineId(), state.transcript, input.agent);
           if (pointer) state.transcript = pointer;
+        }
+        const ended = input.childId === undefined ? state.transcript : state.siblings[transcriptPath ?? ''];
+        if (settledVersion !== undefined && ended !== undefined && ended.path === transcriptPath) {
+          ended.settledVersions = [...(ended.settledVersions ?? []).filter((held) => held !== settledVersion), settledVersion].slice(-SETTLED_VERSIONS_KEPT);
         }
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();

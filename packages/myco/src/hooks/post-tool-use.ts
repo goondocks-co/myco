@@ -46,7 +46,7 @@ export async function main(opts: HookMainOptions = {}) {
       : state.turn !== undefined && state.turn.id === input.promptKey ? state.turn.promptId : (shipsTools || planPaths.length > 0) ? hookPromptIdentity(run, 'tool', state)?.renderedIn : undefined;
     // The transcript already holds this call for a symbiont whose transcript carries tool calls.
     const events: OutboundEvent[] = shipsTools ? [toolCompletionEvent(ctx, input, { promptId })] : [];
-    const served = HOOK_CONFIG[agent]?.capabilities.postToolUseInjection === true ? sessionBlock(run, state) : {};
+    const served = !input.childId && HOOK_CONFIG[agent]?.capabilities.postToolUseInjection === true ? sessionBlock(run, state) : {};
     const respond: HookOutcome['respond'] = HOOK_CONFIG[agent]?.capabilities.promptRecallToolDelivery === true && state.promptRecall !== undefined
       ? async () => ({ events: [], claim: next => toolPromptContext(run, next, served.response) }) : undefined;
     // A repository still joining has no project to key a plan to; the turn's end reads the write again once it has one.

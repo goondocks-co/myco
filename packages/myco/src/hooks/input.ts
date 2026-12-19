@@ -21,7 +21,7 @@ export async function readHookInput(hook: string, now = Date.now): Promise<Norma
   let raw: unknown;
   try {
     raw = JSON.parse(await readStdin());
-    return normalizeHookInput(raw);
+    return normalizeHookInput(raw, hook);
   } catch (error) {
     if (!(error instanceof HookInputRefusal || error instanceof SyntaxError)) throw error;
     const cwd = isHookObject(raw) ? hookCwd({ raw }) : process.cwd();

@@ -46,7 +46,7 @@ Options:
   --default      Make this deployment the one new repositories join, when
                  this machine is signed in to another already.
 
-Every agent installed on this machine (Claude Code, Codex, Cursor, OpenCode, ...)
+Every agent installed on this machine (Claude Code, Codex, Cursor, Grok Build, OpenCode, ...)
 is set up to capture. An agent whose settings belong to another Myco
 installation is left as it is and named.
 

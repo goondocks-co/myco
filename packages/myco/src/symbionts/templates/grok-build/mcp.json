@@ -1,0 +1,9 @@
+{
+  "myco": {
+    "command": "{{mycoBinary}}",
+    "env": { "MYCO_HOME": "${MYCO_HOME:-}" },
+    "args": [
+      "mcp"
+    ]
+  }
+}

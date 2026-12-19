@@ -6,7 +6,7 @@ import { findTranscriptFor } from './transcript-discovery.js';
 import { cursorLinePrompt } from '@goondocks/myco-shared/cursor-parser';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 
 /**
  * Cursor stores conversation transcripts in:
@@ -25,12 +25,6 @@ const ASSISTANT_MARKER = '\nassistant:\n';
 const TOOL_CALL_MARKER = '[Tool call]';
 const TOOL_RESULT_MARKER = '[Tool result]';
 const THINKING_MARKER = '[Thinking]';
-
-function getCursorProjectsBase(): string {
-  return path.join(os.homedir(), '.cursor', 'projects');
-}
-
-const CURSOR_PROJECTS = getCursorProjectsBase();
 
 export const cursorAdapter: SymbiontAdapter = {
   name: 'cursor',
@@ -52,12 +46,22 @@ export const cursorAdapter: SymbiontAdapter = {
    * A hook's prompt is the newest line the Deployment's parser reads as one, named as a newly published transcript
    * names it: by the transcript's id and the line's position.
    */
-  promptForHook(records, { sessionId, transcriptId }) {
+  promptForHook(records, { sessionId, transcriptId, toolKey }) {
     if (transcriptId === undefined) return undefined;
+    const promptAt = (offset: number) => ({ scheme: 'offset-v2', namespace: 'cursor-prompt', sessionId, transcriptId, offset } as const);
+    let newest: number | undefined;
+    let found = toolKey === undefined;
     for (const { value, offset } of records) {
-      if (cursorLinePrompt(value) !== '') return { scheme: 'offset-v2', namespace: 'cursor-prompt', sessionId, transcriptId, offset };
+      if (!found) {
+        const content = (value.message as { content?: unknown } | undefined)?.content;
+        found = value.role === 'assistant' && Array.isArray(content)
+          && content.some(block => block?.type === 'tool_use' && block.id === toolKey);
+        if (!found && newest === undefined && cursorLinePrompt(value) !== '') newest = offset;
+        continue;
+      }
+      if (cursorLinePrompt(value) !== '') return promptAt(offset);
     }
-    return undefined;
+    return !found && newest !== undefined ? promptAt(newest) : undefined;
   },
 
   parseTurns(content: string): TranscriptTurn[] {
@@ -187,3 +191,12 @@ function parseCursorText(content: string): TranscriptTurn[] {
 
     return turns;
 }
+
+export const grokBuildAdapter: SymbiontAdapter = {
+  ...cursorAdapter,
+  name: 'grok-build',
+  displayName: 'Grok Build',
+  pluginRootEnvVar: 'GROK_PLUGIN_ROOT',
+  hookFields: HOOK_CONFIG['grok-build']!.hookFields,
+  findTranscript: (sessionId) => findTranscriptFor('grok-build', sessionId),
+};

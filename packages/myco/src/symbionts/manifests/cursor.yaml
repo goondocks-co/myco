@@ -2,10 +2,19 @@ name: cursor
 displayName: Cursor
 binary: cursor
 health:
-  installLocations: ["~/.cursor", "/Applications/Cursor.app", "~/Applications/Cursor.app"]
+  installLocations: ["~/.cursor"]
   activityLocations: [{ kind: file, path: "@transcripts" }]
 configDir: .cursor
 detectionDir: ~/.cursor
+terminalSuccessor:
+  name: grok-build
+  desktopLocations:
+    - /Applications/Cursor.app
+    - ~/Applications/Cursor.app
+    - ~/AppData/Local/Programs/cursor/Cursor.exe
+    - ~/AppData/Roaming/Cursor
+    - ~/.config/Cursor
+    - ~/Library/Application Support/Cursor
 pluginRootEnvVar: CURSOR_PLUGIN_ROOT
 settingsPath: .cursor/mcp.json
 projectDirEnvVar: CURSOR_PROJECT_DIR

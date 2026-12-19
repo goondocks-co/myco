@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { expandHome, resolveMycoHome } from '@myco/paths/home.js';
+import { exclusiveSettingsFolders, pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { harnessSettingsFolders } from './settings-folders.js';
 
 const MANIFESTS_SUBDIR = 'symbionts/manifests';
@@ -73,9 +74,13 @@ function byName(manifests: SymbiontManifest[]): SymbiontManifest[] {
 /** Detect each harness from its declared settings folders, executable or installation locations. */
 export function detectMachineInstalledSymbionts(): SymbiontManifest[] {
   return loadManifests().filter(manifest => {
+    if (desktopInstalled(manifest)) return true;
+    if (terminalReplacement(manifest)) return false;
     const directory = manifest.detectionDir;
     if (directory === null) return false;
     if (directory === undefined) return hasSymbiontInstallation(manifest);
+    const homes = exclusiveSettingsFolders(manifest, manifest.name);
+    if (homes.length) return homes.some(folder => installedDirectory(pathInSettingsFolder(manifest, directory, folder))) || isBinaryOnPath(manifest.binary);
     return installedDirectory(directory) || movedSettingsFolderFound(manifest) || isBinaryOnPath(manifest.binary);
   });
 }
@@ -94,8 +99,24 @@ function installedDirectory(location: string): boolean {
   catch { return false; }
 }
 
+function desktopInstalled(manifest: SymbiontManifest): boolean {
+  return manifest.terminalSuccessor?.desktopLocations.some(location => fs.existsSync(expandHome(location))) ?? false;
+}
+
+/** A stale terminal settings directory alone is not evidence of a desktop installation. */
+export function terminalReplacement(manifest: SymbiontManifest, binaryFound = isBinaryOnPath): SymbiontManifest | undefined {
+  const successor = manifest.terminalSuccessor;
+  if (!successor || binaryFound(manifest.binary) || desktopInstalled(manifest)) return;
+  const replacement = loadManifests().find(candidate => candidate.name === successor.name);
+  if (replacement === undefined) return;
+  if (binaryFound(replacement.binary)) return replacement;
+}
+
 /** Configuration managed by Myco is not installation evidence unless the manifest declares it. */
-export function hasSymbiontInstallation(manifest: SymbiontManifest, binaryFound = isBinaryOnPath): boolean {
+export function hasSymbiontInstallation(manifest: SymbiontManifest, binaryFound = isBinaryOnPath, mycoHome?: string): boolean {
+  const overrides = exclusiveSettingsFolders(manifest, manifest.name, mycoHome);
+  if (overrides.length) return overrides.some(folder => installedDirectory(folder.path)) || binaryFound(manifest.binary);
+  if (desktopInstalled(manifest)) return true;
   return binaryFound(manifest.binary) || (manifest.health?.installLocations ?? []).some(location => fs.existsSync(expandHome(location)));
 }
 

@@ -51,6 +51,8 @@ export interface HookConfigEntry {
   transcriptDiscovery?: TranscriptDiscovery;
   /** Glob, relative to the session transcript's directory, of the subagent transcripts a session writes beside it. */
   subagentTranscripts?: string;
+  /** Each step replaces the transcript file whole and may change its last line; see the manifest schema. */
+  transcriptWrites?: 'rewritten';
   hookResponse?: NonNullable<SymbiontRegistration['hookResponse']>;
   mcpReconnectNotice?: string;
   capturePrompts?: CapturePrompts;
@@ -65,7 +67,7 @@ export interface HookConfigEntry {
   /** A session start whose payload `field` equals `equals` continues one compacted. */
   compactionStart?: { field: string; equals: string };
   /** The settings folder declaration this harness uses to move manifest home paths. */
-  settingsFolder?: { path: string; variable: string; carries?: Record<string, string> };
+  settingsFolder?: { path: string; variable: string; exclusive?: boolean; carries?: Record<string, string> };
   /** Mutating file-path tools declared by this harness's manifest, excluding shell-arg extractors. */
   planWriteTools?: ReadonlyArray<{ tool: string; pathField: string; extract?: 'patch' }>;
   /** How this symbiont's prompts are named; see the manifest schema's `promptIdentity`. */
@@ -873,6 +875,98 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       }
     ]
   },
+  "grok-build": {
+    "pluginRootEnvVar": "GROK_PLUGIN_ROOT",
+    "configDir": ".grok",
+    "hookFields": withHookFields({
+      "sessionId": [
+        "session_id",
+        "sessionId"
+      ],
+      "transcriptPath": [
+        "transcript_path",
+        "transcriptPath"
+      ],
+      "lastResponse": [
+        "last_assistant_message",
+        "lastAssistantMessage"
+      ],
+      "toolName": [
+        "tool_name",
+        "toolName"
+      ],
+      "toolInput": [
+        "tool_input",
+        "toolInput"
+      ],
+      "toolOutput": [
+        "tool_response",
+        "toolResponse",
+        "tool_result",
+        "toolResult",
+        "tool_output",
+        "toolOutput",
+        "result"
+      ],
+      "toolError": [
+        "tool_error",
+        "toolError",
+        "error"
+      ],
+      "toolKey": [
+        "tool_use_id",
+        "toolUseId"
+      ],
+      "delegationId": [
+        "subagentId",
+        "subagent_id"
+      ],
+      "delegationType": [
+        "subagentType",
+        "subagent_type"
+      ],
+      "shutdownReason": "shutdown"
+    }),
+    "hookEvents": {"PostToolUse": hookEvent("post-tool-use", 5), "PostToolUseFailure": hookEvent("post-tool-use-failure", 5), "SessionEnd": hookEvent("session-end", 10), "SessionStart": hookEvent("session-start", 10), "Stop": hookEvent("stop", 30), "SubagentStart": hookEvent("subagent-start", 5), "SubagentStop": hookEvent("subagent-stop", 5)},
+    "planDirs": [],
+    "planTags": [],
+    "capabilities": withHookCapabilities({
+      "sessionStartInjection": false,
+      "sessionStartOnce": true,
+      "postToolUseInjection": true,
+      "promptRecallToolDelivery": false,
+      "subagentRowSource": "hook",
+      "transcriptFidelity": "no_tool_results"
+    }),
+    "promptIdentity": {
+      "kind": "transcript-only",
+      "scheme": "offset-v1"
+    },
+    "transcriptDiscovery": {
+      "roots": [
+        "~/.grok/agent-host/projects"
+      ],
+      "patterns": [
+        "*/agent-transcripts/{sessionId}/{sessionId}.jsonl"
+      ],
+      "liveOnly": true,
+      "retention": "harness"
+    },
+    "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
+    "transcriptWrites": "rewritten",
+    "hookResponse": {
+      "format": "json",
+      "fieldNames": {
+        "additionalContext": "additionalContext",
+        "systemMessage": "systemMessage"
+      }
+    },
+    "settingsFolder": {
+      "path": "~/.grok",
+      "variable": "GROK_HOME",
+      "exclusive": true
+    }
+  },
   "opencode": {
     "pluginRootEnvVar": "OPENCODE_PLUGIN_ROOT",
     "configDir": ".opencode",
@@ -1010,11 +1104,11 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
   }
 } as const;
 
-/** Hosts that can launch a hook for a different harness and have no capture adapter. */
+/** Hosts that can launch a hook for a different harness through compatibility settings. */
 export const HOOK_HOSTS: readonly HookHostManifest[] = [
   {
     "name": "grok-build",
-    "capture": false,
+    "capture": true,
     "environment": {
       "GROK_AGENT": "1"
     },

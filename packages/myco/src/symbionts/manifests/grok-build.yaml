@@ -1,0 +1,86 @@
+name: grok-build
+displayName: Grok Build
+binary: grok
+configDir: .grok
+detectionDir: ~/.grok/agent-host
+settingsFolder:
+  path: ~/.grok
+  variable: GROK_HOME
+  exclusive: true
+health:
+  installLocations: ["~/.grok"]
+  activityLocations: [{ kind: file, path: "@transcripts" }]
+pluginRootEnvVar: GROK_PLUGIN_ROOT
+settingsPath: .grok/config.toml
+hookInput: { workspaceFromStdin: cwd }
+hookFields:
+  sessionId: [session_id, sessionId]
+  transcriptPath: [transcript_path, transcriptPath]
+  lastResponse: [last_assistant_message, lastAssistantMessage]
+  toolName: [tool_name, toolName]
+  toolInput: [tool_input, toolInput]
+  toolOutput: [tool_response, toolResponse, tool_result, toolResult, tool_output, toolOutput, result]
+  toolError: [tool_error, toolError, error]
+  toolKey: [tool_use_id, toolUseId]
+  delegationId: [subagentId, subagent_id]
+  delegationType: [subagentType, subagent_type]
+  shutdownReason: shutdown
+capture:
+  transcriptEvidence:
+    # Tool calls reach Myco through this agent's hooks, never its transcript.
+    toolCalls: observed
+    failedTools: observed
+    mycoCalls: observed
+    filesEdited: not_visible
+    commits: member_report_required
+  transcriptTimestamps: synthetic
+  displayEnvelopeTags: [timestamp, attached_files, user_info, additional_data, pasted_content]
+  transcriptDiscovery:
+    liveOnly: true
+    roots: ["~/.grok/agent-host/projects"]
+    patterns: ["*/agent-transcripts/{sessionId}/{sessionId}.jsonl"]
+  subagentTranscripts: "subagents/{childId}/{childId}.jsonl"
+  transcriptWrites: rewritten
+registration:
+  hooksTarget: .grok/hooks/myco.json
+  memberHooksTarget: .grok/hooks/myco.json
+  globalHooksTarget: ~/.grok/hooks/myco.json
+  hooksFileOwned: true
+  memberHookTrustScope: folder
+  memberHookTrustAction: "Open the project in Grok Build and trust the folder to run Myco's hooks"
+  hookResponse:
+    format: json
+    fieldNames: { additionalContext: additionalContext, systemMessage: systemMessage }
+  mcpFormat: toml
+  memberMcpRouting: session-cwd
+  mcpTarget: .grok/config.toml
+  globalMcpTarget: ~/.grok/config.toml
+  skillsTarget: .grok/skills
+  globalSkillsTarget: ~/.grok/skills
+capabilities:
+  sessionStartInjection: false
+  sessionStartOnce: true
+  postToolUseInjection: true
+  turnRowSource: transcript
+  subagentRowSource: hook
+  transcriptFidelity: no_tool_results
+  pathBearingTools:
+    - { tool: read_file, pathField: file_path }
+
+promptIdentity:
+  kind: transcript-only
+  scheme: offset-v1
+
+recordIdentity:
+  scheme: source-record-v1
+  schemes:
+    legacy-session-v1:
+      response:
+        position: true
+        withinRecord: "record-text"
+        evidence: "tests/fixtures/record-identity-evidence.json"
+    source-record-v1:
+      response:
+        position: true
+        withinRecord: "record-text"
+        evidence: "tests/fixtures/record-identity-evidence.json"

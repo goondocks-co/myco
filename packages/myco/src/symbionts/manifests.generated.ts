@@ -61,7 +61,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "brain/{sessionId}/.system_generated/logs/transcript.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".agents/hooks.json",
@@ -490,6 +491,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "retention": "harness"
       },
       "subagentTranscripts": "{sessionId}/subagents/*.jsonl",
+      "transcriptWrites": "appended",
       "compactionStart": {
         "field": "source",
         "equals": "compact"
@@ -754,7 +756,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         ],
         "transcriptCwdPath": "cwd",
         "retention": "member"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".cline/plugins/myco.ts",
@@ -1151,6 +1154,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "transcriptRepositoryPath": "payload.git.repository_url",
         "retention": "harness"
       },
+      "transcriptWrites": "appended",
       "subagentParentPath": "source.subagent.thread_spawn.parent_thread_id",
       "subagentThreadIdPath": "id",
       "subagentLabelPath": "source.subagent.thread_spawn"
@@ -1430,7 +1434,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "{sessionId}/events.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".github/hooks/myco-hooks.json",
@@ -1760,11 +1765,20 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     "binary": "cursor",
     "configDir": ".cursor",
     "detectionDir": "~/.cursor",
+    "terminalSuccessor": {
+      "name": "grok-build",
+      "desktopLocations": [
+        "/Applications/Cursor.app",
+        "~/Applications/Cursor.app",
+        "~/AppData/Local/Programs/cursor/Cursor.exe",
+        "~/AppData/Roaming/Cursor",
+        "~/.config/Cursor",
+        "~/Library/Application Support/Cursor"
+      ]
+    },
     "health": {
       "installLocations": [
-        "~/.cursor",
-        "/Applications/Cursor.app",
-        "~/Applications/Cursor.app"
+        "~/.cursor"
       ],
       "activityLocations": [
         {
@@ -1834,7 +1848,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "*/agent-transcripts/{sessionId}/{sessionId}.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".cursor/hooks.json",
@@ -1979,6 +1994,182 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     }
   },
   {
+    "name": "grok-build",
+    "displayName": "Grok Build",
+    "binary": "grok",
+    "configDir": ".grok",
+    "detectionDir": "~/.grok/agent-host",
+    "settingsFolder": {
+      "path": "~/.grok",
+      "variable": "GROK_HOME",
+      "exclusive": true
+    },
+    "health": {
+      "installLocations": [
+        "~/.grok"
+      ],
+      "activityLocations": [
+        {
+          "kind": "file",
+          "path": "@transcripts"
+        }
+      ]
+    },
+    "pluginRootEnvVar": "GROK_PLUGIN_ROOT",
+    "settingsPath": ".grok/config.toml",
+    "hookFields": {
+      "sessionId": [
+        "session_id",
+        "sessionId"
+      ],
+      "transcriptPath": [
+        "transcript_path",
+        "transcriptPath"
+      ],
+      "lastResponse": [
+        "last_assistant_message",
+        "lastAssistantMessage"
+      ],
+      "prompt": "prompt",
+      "toolName": [
+        "tool_name",
+        "toolName"
+      ],
+      "toolInput": [
+        "tool_input",
+        "toolInput"
+      ],
+      "toolOutput": [
+        "tool_response",
+        "toolResponse",
+        "tool_result",
+        "toolResult",
+        "tool_output",
+        "toolOutput",
+        "result"
+      ],
+      "toolError": [
+        "tool_error",
+        "toolError",
+        "error"
+      ],
+      "toolKey": [
+        "tool_use_id",
+        "toolUseId"
+      ],
+      "delegationId": [
+        "subagentId",
+        "subagent_id"
+      ],
+      "delegationType": [
+        "subagentType",
+        "subagent_type"
+      ],
+      "shutdownReason": "shutdown"
+    },
+    "hookInput": {
+      "workspaceFromStdin": "cwd"
+    },
+    "capture": {
+      "planDirs": [],
+      "planTags": [],
+      "rules": [],
+      "displayEnvelopeTags": [
+        "timestamp",
+        "attached_files",
+        "user_info",
+        "additional_data",
+        "pasted_content"
+      ],
+      "transcriptTimestamps": "synthetic",
+      "transcriptDiscovery": {
+        "roots": [
+          "~/.grok/agent-host/projects"
+        ],
+        "patterns": [
+          "*/agent-transcripts/{sessionId}/{sessionId}.jsonl"
+        ],
+        "liveOnly": true,
+        "retention": "harness"
+      },
+      "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
+      "transcriptWrites": "rewritten"
+    },
+    "registration": {
+      "hooksTarget": ".grok/hooks/myco.json",
+      "memberHooksTarget": ".grok/hooks/myco.json",
+      "memberHookTrustAction": "Open the project in Grok Build and trust the folder to run Myco's hooks",
+      "memberHookTrustScope": "folder",
+      "globalHooksTarget": "~/.grok/hooks/myco.json",
+      "globalMcpTarget": [
+        {
+          "path": "~/.grok/config.toml"
+        }
+      ],
+      "globalSkillsTarget": "~/.grok/skills",
+      "hooksFormat": "json",
+      "hooksFileOwned": true,
+      "hookResponse": {
+        "format": "json",
+        "fieldNames": {
+          "additionalContext": "additionalContext",
+          "systemMessage": "systemMessage"
+        }
+      },
+      "mcpTarget": ".grok/config.toml",
+      "mcpFormat": "toml",
+      "mcpServersKey": "mcpServers",
+      "memberMcpRouting": "session-cwd",
+      "skillsTarget": ".grok/skills",
+      "settingsFormat": "json"
+    },
+    "capabilities": {
+      "preToolUseInjection": false,
+      "sessionStartInjection": false,
+      "sessionStartOnce": true,
+      "subagentStartInjection": false,
+      "postToolUseInjection": true,
+      "promptRecallToolDelivery": false,
+      "promptSubmitInjection": true,
+      "turnRowSource": "transcript",
+      "subagentRowSource": "hook",
+      "transcriptFidelity": "no_tool_results",
+      "canopyReadTools": [],
+      "pathBearingTools": [
+        {
+          "tool": "read_file",
+          "pathField": "file_path",
+          "pathKind": "file",
+          "mutates": false
+        }
+      ]
+    },
+    "hooks": {},
+    "promptIdentity": {
+      "kind": "transcript-only",
+      "scheme": "offset-v1"
+    },
+    "recordIdentity": {
+      "scheme": "source-record-v1",
+      "schemes": {
+        "legacy-session-v1": {
+          "response": {
+            "position": true,
+            "withinRecord": "record-text",
+            "evidence": "tests/fixtures/record-identity-evidence.json"
+          }
+        },
+        "source-record-v1": {
+          "response": {
+            "position": true,
+            "withinRecord": "record-text",
+            "evidence": "tests/fixtures/record-identity-evidence.json"
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "opencode",
     "displayName": "OpenCode",
     "binary": "opencode",
@@ -2031,7 +2222,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         ],
         "transcriptCwdPath": "cwd",
         "retention": "member"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".opencode/plugins/myco.ts",
@@ -2227,7 +2419,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "sessionIdPattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         "transcriptCwdPath": "cwd",
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".pi/extensions/myco/index.ts",
@@ -2416,7 +2609,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "{sessionId}.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".windsurf/hooks.json",

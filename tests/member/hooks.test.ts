@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HOOK_CONFIG } from '@myco/hooks/hook-config.generated.js';
 import { evaluateUserPromptRules, resolveSubagentThread } from '@myco/hooks/capture-rules.js';
+import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { deriveId, mintId, planKeyForPromptTag, promptEvent, type EnvelopeContext } from '@myco/member/envelope.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { MEMBER_SESSION_STATE_RETENTION_MS, TRANSCRIPT_HEAD_HASH_BYTES } from '@myco/member/constants.js';
@@ -708,6 +709,213 @@ describe('member hooks through the worker: codex', () => {
     expect((await readFixtureRecords(rig.env.serverEnv,'proj_1')).filter(row=>row.k==='tool')).toHaveLength(1);
     expect((rig.env.sqlite.query('SELECT agent FROM sessions').get() as { agent: string }).agent).toBe('codex');
     assertNoRetired();
+  });
+});
+
+it('captures one Grok Build session across load and shutdown, with each result on its transcript prompt', async () => {
+  const hook = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>) => run(name, raw, undefined, 'grok-build');
+  expect((await hook('session-start', { source: 'new' })).stdout).not.toContain('additionalContext');
+  const dir = path.join(mycoHome, 'agent-transcripts', session);
+  const tx = path.join(dir, session + '.jsonl');
+  fs.mkdirSync(dir, { recursive: true });
+  const lines = fs.readFileSync(path.join(FIXTURES, 'grok-build-parse-basic.jsonl'), 'utf8');
+  fs.writeFileSync(tx, lines);
+  const first = await hook('post-tool-use', { transcript_path: tx, tool_name: 'read_file', tool_use_id: 'call-a\nfc_1', tool_response: 'contents' });
+  expect(first.stdout).toContain('additionalContext');
+  for (const [parent, id, text] of [[session, 'child', 'Read it'], ['child', 'grandchild', 'Read more']] as const) {
+    const delegation = { transcript_path: tx, subagentId: id, subagentType: 'reader' };
+    await hook('subagent-start', delegation);
+    const nested = { session_id: id, subagentType: 'reader' };
+    await hook('session-start', nested);
+    const full = path.join(dir, 'subagents', id, id + '.jsonl');
+    const flat = path.join(path.dirname(dir), parent, 'subagents', id + '.jsonl');
+    const copy = lines.split('{"type":"turn_ended"}')[0]!.replace('Check the fixture', text).replace('fc_1', id);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.mkdirSync(path.dirname(flat), { recursive: true });
+    fs.writeFileSync(full, copy);
+    fs.writeFileSync(flat, copy.replace('"id":"call-a\\n' + id + '",', '') + '{"type":"turn_ended"}\n');
+    await hook('post-tool-use', { ...nested, transcriptPath: full, toolName: 'read_file', toolUseId: 'call-a\n' + id, toolResult: id });
+    await hook('session-end', { ...nested, transcript_path: full });
+    await hook('subagent-stop', { ...nested, transcript_path: full, subagentId: id });
+  }
+  await hook('post-tool-use', { transcript_path: tx, tool_name: 'read_file', tool_use_id: 'missing', tool_response: 'late' });
+  await hook('post-tool-use-failure', { transcript_path: tx, tool_name: 'shell', tool_use_id: 'call-a\nfc_2', error: 'exit 1' });
+  await hook('stop', { transcript_path: tx });
+  await hook('session-end', { transcript_path: tx });
+  await hook('stop', { transcript_path: tx, reason: 'shutdown' });
+  await hook('session-start', { transcript_path: tx, source: 'load' });
+  await parseAll();
+  expect(rig.env.sqlite.query('SELECT agent,session_id FROM sessions').all()).toEqual([{ agent: 'grok-build', session_id: session }]);
+  expect(memberKinds().filter(k => k === 'session.start')).toHaveLength(1);
+  expect(rig.rows("events WHERE kind='turn'")).toBe(1);
+  expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Read more', 'Try again']);
+  expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Checked', 'Failed']);
+  const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
+  const prompt = (text: string) => rows.find(row => row.k === 'prompt' && row.text === text)!;
+  const delegated = rig.env.sqlite.query("SELECT payload FROM events WHERE kind='subagent.start'").get() as { payload: string };
+  expect(prompt('Read it')).toMatchObject({ origin: 'agent_dispatch', thread_id: JSON.parse(delegated.payload).subagentId });
+  const tool = (key: string) => rows.find(row => row.k === 'tool' && row.id === canonicalRecordId(deriveId, { kind: 'tool-call', sessionId: session, source: { key, block: 0 } }));
+  expect(tool('call-a\nfc_1')).toMatchObject({ prompt_id: prompt('Check the fixture').id, output_preview: 'contents' });
+  expect(tool('call-a\nfc_2')).toMatchObject({ prompt_id: prompt('Try again').id, error_message: 'exit 1' });
+  expect(tool('call-a\nchild')).toMatchObject({ prompt_id: prompt('Read it').id, output_preview: 'child' });
+  expect(tool('call-a\ngrandchild')).toMatchObject({ prompt_id: prompt('Read more').id, output_preview: 'grandchild' });
+  expect(tool('missing')).toMatchObject({ prompt_id: prompt('Try again').id, output_preview: 'late' });
+});
+
+describe('member hooks through the worker: an agent that replaces its transcript at each step', () => {
+  let tx = '';
+  beforeEach(() => { tx = path.join(mycoHome, 'agent-transcripts', session, `${session}.jsonl`); });
+  const user = (text: string) => ({ role: 'user', message: { content: [{ type: 'text', text: `<user_query>\n${text}\n</user_query>` }] } });
+  const reply = (text: string, ...ids: string[]) => ({
+    role: 'assistant', message: { content: [{ type: 'text', text }, ...ids.map((id) => ({ type: 'tool_use', id, name: 'read_file', input: {} }))] },
+  });
+  const rewrite = (file: string, ...records: object[]) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.next`, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
+    fs.renameSync(`${file}.next`, file);
+  };
+  const hook = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown> = {}, opts: Partial<Parameters<typeof runHook>[2]> = {}) =>
+    runHook(name, { session_id: session, transcript_path: tx, ...raw }, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'grok-build', ...opts });
+  const tool = (raw: Record<string, unknown> = {}) => hook('post-tool-use', { tool_name: 'read_file', tool_use_id: crypto.randomUUID(), tool_response: 'contents', ...raw });
+  const held = (role = 'primary') => (rig.env.sqlite.query('SELECT size FROM transcripts WHERE role=? ORDER BY first_received_at, size').all(role) as Array<{ size: number }>).map((row) => row.size);
+  const told = async () => { await parseAll(); return [await texts('prompt'), await texts('reply')]; };
+  const forget = () => fs.rmSync(sessionStatePath(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session));
+  const P = [user('old'), reply('one')];
+
+  it('keeps one transcript per file, and sends a last line once its own turn or subagent ended', async () => {
+    const child = path.join(path.dirname(tx), 'subagents', 'child', 'child.jsonl');
+    const inChild = { transcript_path: child, session_id: 'child', subagentType: 'reader' };
+    rewrite(tx, user('First'), reply('Looking', 'call-1'));
+    await tool();
+    rewrite(tx, user('First'));
+    await tool();
+    rewrite(tx, user('First'), reply('Looking', 'call-1', 'call-2'));
+    rewrite(child, user('Read it'), reply('Reading', 'call-3'));
+    await tool(inChild);
+    await hook('stop');
+    rewrite(child, user('Read it'), reply('Reading', 'call-3', 'call-4'), reply('The heading'));
+    await hook('subagent-stop', { ...inChild, subagentId: 'child' });
+    rewrite(tx, user('First'), reply('Looking', 'call-1', 'call-2'), reply('Answer'), user('Second'), reply('Done'));
+    await hook('stop');
+    expect([held(), held('subagent')]).toEqual([[fs.statSync(tx).size], [fs.statSync(child).size]]);
+    expect(await told()).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer', 'Reading\n\nThe heading']]);
+  });
+
+  it.each(['stop', 'session-end'] as const)('sends nothing a late %s did not see', async (ending) => {
+    rewrite(tx, ...P);
+    await hook(ending, {}, { helpers: 'record' });
+    // The same size as the version that ended, then more: neither is the one the hook read.
+    rewrite(tx, user('old'), reply('two'));
+    await tool();
+    expect(held()).toEqual([Buffer.byteLength(`${JSON.stringify(P[0])}\n`)]);
+    rewrite(tx, user('old'), reply('two long'), user('resume'), reply('work'));
+    await tool();
+    rewrite(tx, user('old'), reply('two long'), user('resume'), reply('working'));
+    await hook('stop');
+    expect(held()).toEqual([fs.statSync(tx).size]);
+    expect(await told()).toEqual([['old', 'resume'], ['two long', 'working']]);
+  });
+
+  it('never takes a size for proof of what the Deployment holds', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    // The session's state is lost and the file is another one, twice.
+    for (const file of [[user('between'), reply('half')], [user('new'), reply('two'), user('end'), reply('fin')]]) {
+      forget();
+      rewrite(tx, ...file);
+      await hook('stop');
+    }
+    expect(await told()).toEqual([['between', 'end', 'new', 'old'], ['fin', 'half', 'one', 'two']]);
+  });
+
+  const Q = [user('new'), reply('two')];
+  const R = [user('end'), reply('fin')];
+  it.each([
+    ['carries on past bytes that stayed', [...P, ...Q, ...R], 1, [['end', 'new', 'old'], ['fin', 'one', 'two']]],
+    ['keeps bytes of the same size that took their place', [...P, user('alt'), reply('yes')], 2, [['alt', 'new', 'old', 'old'], ['one', 'one', 'two', 'yes']]],
+    ['keeps longer bytes that took their place', [...P, user('kept'), reply('yes'), ...R], 2, [['end', 'kept', 'new', 'old', 'old'], ['fin', 'one', 'one', 'two', 'yes']]],
+  ] as const)('after a lost answer, %s', async (_what, next, transcripts, expected) => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...P, ...Q);
+    await hook('stop', {}, { fetch: async (input, init) => {
+      const answer = await fetchSpy.fetch(input, init);
+      if (typeof init?.body === 'string' && init.body.includes('transcript.segment')) throw new TypeError('fetch failed');
+      return answer;
+    } });
+    rewrite(tx, ...next);
+    await hook('stop');
+    expect(held()).toHaveLength(transcripts);
+    expect(held()).toContain(fs.statSync(tx).size);
+    expect(await told()).toEqual(expected.map((texts) => [...texts]));
+  });
+
+  it('carries on with one transcript when a session grew after its state was lost', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    forget();
+    rewrite(tx, ...P, ...Q);
+    await hook('stop');
+    expect(held()).toEqual([fs.statSync(tx).size]);
+    expect(await told()).toEqual([['new', 'old'], ['one', 'two']]);
+  });
+
+  it('sends the end of a turn when the end of an older one is recorded after it', async () => {
+    rewrite(tx, ...P, ...Q);
+    await hook('stop', {}, { helpers: 'record' });
+    rewrite(tx, ...P);
+    await hook('stop', {}, { helpers: 'record' });
+    rewrite(tx, ...P, ...Q);
+    await tool();
+    expect(held()).toEqual([fs.statSync(tx).size]);
+  });
+
+  it('keeps a first line that changed while the server was asked what it holds', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...P, ...Q);
+    await hook('stop');
+    forget();
+    let replaced = false;
+    await hook('stop', {}, { fetch: async (input, init) => {
+      const answer = await fetchSpy.fetch(input, init);
+      if (!replaced && typeof init?.body === 'string' && init.body.includes('transcript.segment')) {
+        replaced = true;
+        rewrite(tx, user('alt'), P[1]!, ...Q);
+      }
+      return answer;
+    } });
+    await hook('stop');
+    expect(held()).toHaveLength(2);
+    expect((await told())[0]).toContain('alt');
+  });
+
+  it('takes no end of an earlier transcript for the end of the one that follows', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...Q);
+    await hook('stop');
+    rewrite(tx, ...P);
+    await tool();
+    rewrite(tx, user('old'), reply('one long'));
+    await hook('stop');
+    expect(held()).toHaveLength(3);
+    expect((await told())[1]).toEqual(['one', 'one long', 'two']);
+  });
+
+  it('notices a shorter file at any hook, and keeps the turns of one write in order', async () => {
+    rewrite(tx, user('a much longer opening question'), reply('one'));
+    await hook('stop');
+    rewrite(tx, ...P, user('next'), reply('two'), user('end'));
+    await tool();
+    expect(held()).toHaveLength(2);
+    rewrite(tx, ...P, user('next'), reply('two'), user('end'), reply('fin'));
+    fs.utimesSync(tx, Date.now() / 1000 - 3, Date.now() / 1000 - 3);
+    await hook('stop');
+    await parseAll();
+    const order = (await readFixtureRecords(rig.env.serverEnv, 'proj_1')).filter((row) => row.k === 'prompt')
+      .sort((a, b) => Number(a.created_at) - Number(b.created_at)).map((row) => row.text);
+    expect(order.slice(-3)).toEqual(['old', 'next', 'end']);
   });
 });
 
