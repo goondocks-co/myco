@@ -106,7 +106,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
     if (i < kinds.length) return [...new Set([...matches, ...newest[i]!.slice(0, share)])].sort((a, b) => b - a).slice(0, s.capacity + 1);
     return matches.slice(0, s.capacity + 1);
   });
-  const held = await documentOrdering(db, options.listed ?? []);
+  const held = await documentOrdering(db, projects, options.listed ?? []);
   const full = request.match === 'all' && !older ? await windowMatches(db, { scope: projectExpression(projects),
     windows: kinds.map((kind, i) => ({ expression: `${kindExpression(kind, request)} AND {headline body}:(${request.terms.join(' AND ')})`, ids: selections[i]!.relevant ? raw[i]! : [] })) }) : [];
   const found = raw.map((rows, i) => rows.slice(0, selections[i]!.capacity).filter((id) => i >= kinds.length || older || !selections[i]!.relevant || request.match !== 'all' || full[i]!.has(id)));
@@ -148,7 +148,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
     return ids.length ? [{ kind: s.kind, expression: s.expression, prefix: s.prefix, terms: s.terms, ids }] : [];
   });
   window.scores = await presenceScores(db, [...scoreIds], older ? { ...request, wordMatches: undefined } : request, { scope: projectExpression(projects), windows });
-  const order = await documentOrdering(db, [...scoreIds]);
+  const order = await documentOrdering(db, projects, [...scoreIds]);
   const compare = (a: number, b: number) => window.scores.get(b)! - window.scores.get(a)! || (order.get(b)?.at ?? 0) - (order.get(a)?.at ?? 0)
     || ((order.get(a)?.key ?? '') < (order.get(b)?.key ?? '') ? -1 : (order.get(a)?.key ?? '') > (order.get(b)?.key ?? '') ? 1 : 0);
   for (const [kind, pool] of byKind) {
@@ -170,7 +170,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   const owned = new Set<string>();
   const sections = new Set<string>();
   if (older && previous.section?.excluded) {
-    for (const doc of (await documentOrdering(db, previous.section.excluded)).values()) sections.add(doc.key);
+    for (const doc of (await documentOrdering(db, projects, previous.section.excluded)).values()) sections.add(doc.key);
   }
   for (const id of ranked) {
     const doc = order.get(id);

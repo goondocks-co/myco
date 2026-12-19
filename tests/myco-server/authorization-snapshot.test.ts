@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { lastActivityAt } from '@myco-server-worker/core/activity.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
-import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
+import { projectKey, admittedProjects, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
@@ -275,9 +275,9 @@ it('admits the same live member and Project through dashboard, wire and tool ope
       { kind: 'member', memberId: 'mem_reader' }, { query: new URLSearchParams('project=other&project=project&project=other') }, now);
     if (selected.kind !== 'authorized' || selected.scope.kind !== 'set') throw new Error('Expected a named set');
     expect(selected.scope.named?.map(row => [row.projectId, row.startRevision])).toEqual([['other', null], ['project', 1]]);
-    expect(projectFilter(selected.scope)).toEqual({ all: false, projectIds: ['other', 'project'] });
+    expect(admittedProjects(selected.scope)).toEqual({ kind: 'named', projectIds: ['other', 'project'] });
     const copy = { ...selected.scope } as typeof selected.scope;
-    expect(() => projectFilter(copy)).toThrow('Expected an admitted Project set');
+    expect(() => admittedProjects(copy)).toThrow('Expected an admitted Project set');
     const scoped = admittedStore(selected, Date.now);
     const rename = (id: string) => scoped.prepare("UPDATE projects SET name='changed' WHERE project_id=?").bind(id);
     const pair = { actorId: 'mem_admin', memberId: 'mem_reader', projectId: 'project', now };

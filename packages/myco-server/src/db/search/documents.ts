@@ -1,4 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { read, readSet, type Bound } from '../index.js';
 import { SEARCH_DOCUMENTS_CATCHUP } from './catchup.js';
 
@@ -47,13 +49,17 @@ export async function plansOfDocuments(db: RelationalStore, ids: readonly number
   return plans;
 }
 
-const ordering = read<[ids: string], { doc_id: number; record_at: number; kind: string; source_key: string }>({ name: 'searchDocuments.ordering',
-  sql: `SELECT d.doc_id, d.record_at, CASE WHEN d.section_plan IS NULL THEN d.kind ELSE 'section' END AS kind, COALESCE(d.section_key,d.source_key) AS source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value` });
+const ordering = read<[ids: string, projects: string], { doc_id: number; record_at: number; kind: string; source_key: string }>({ name: 'searchDocuments.ordering',
+  sql: `SELECT d.doc_id, d.record_at, CASE WHEN d.section_plan IS NULL THEN d.kind ELSE 'section' END AS kind, COALESCE(d.section_key,d.source_key) AS source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value
+    WHERE d.project_id IN (SELECT value FROM json_each(?2))` });
 
-/** Each document's record instant and identity, which order documents of equal score: newest first, then by identity. */
-export async function documentOrdering(db: RelationalStore, ids: readonly number[]): Promise<Map<number, { at: number; key: string; kind: string }>> {
+/**
+ * Each document's record instant and identity, which order documents of equal score: newest first, then by identity. An id
+ * can come from a caller's cursor, so one outside `projects` is answered as one no document has.
+ */
+export async function documentOrdering(db: RelationalStore, projects: readonly string[], ids: readonly number[]): Promise<Map<number, { at: number; key: string; kind: string }>> {
   if (ids.length === 0) return new Map();
-  const [rows] = await readSet(db, ordering.bind(JSON.stringify(ids)));
+  const [rows] = await readSet(db, ordering.bind(JSON.stringify(ids), JSON.stringify(projects)));
   return new Map(rows.map((row) => [Number(row.doc_id), { at: Number(row.record_at), kind: row.kind, key: JSON.stringify([row.kind, row.source_key]) }]));
 }
 
@@ -81,13 +87,11 @@ export async function searchIndexReadiness(db: RelationalStore): Promise<'ready'
   return held !== undefined && Number(held.phases) === Object.keys(SEARCH_DOCUMENTS_CATCHUP.phases).length && held.done === 1 ? 'ready' : 'building';
 }
 
-const visibleProjects = read<[], { project_id: string }>({ name: 'searchDocuments.visibleProjects', sql: 'SELECT project_id FROM projects WHERE archived_at IS NULL ORDER BY project_id' });
-const namedProjects = read<[ids: string], { project_id: string }>({ name: 'searchDocuments.namedProjects',
-  sql: 'SELECT project_id FROM projects WHERE project_id IN (SELECT value FROM json_each(?1)) ORDER BY project_id' });
+const reachable = admittedStatement<{ project_id: string }>('searchDocuments.reach', 'SELECT project_id FROM v ORDER BY project_id');
 
-/** The Projects a search covers right now: every Project accepting capture, or those of `named` that exist. */
-export async function reachProjects(db: RelationalStore, named: readonly string[] | null): Promise<string[]> {
-  const [rows] = await readSet(db, named === null ? visibleProjects.bind() : namedProjects.bind(JSON.stringify(named)));
+/** The Projects a search covers right now, as the caller is admitted to them. */
+export async function reachProjects(db: RelationalStore, admitted: AdmittedProjects): Promise<string[]> {
+  const [rows] = await readSet(db, bindAdmitted(reachable, admitted));
   return rows.map((row) => row.project_id);
 }
 

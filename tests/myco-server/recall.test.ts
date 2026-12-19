@@ -687,20 +687,6 @@ describe('a session start', () => {
     expect(await forSession(db)).toEqual(emptyStart(['repeat']));
     expect(sessionRows(sqlite)).toHaveLength(1);
   });
-
-  /**
-   * The capability holds back what the Deployment generates and stores. It does
-   * not hold back the Project id: a write is refused without it, so a Project
-   * that is not admitted still has to be told what its writes must name.
-   */
-  it('names the Project even where the Project is not admitted to cortex', async () => {
-    const { db, sqlite } = store();
-    const served = await forSession(db, { capabilityOn: false });
-    expect(served.context).toBe(PROJECT_LINE);
-    expect(served.parts).toEqual([{ kind: 'project' }]);
-    expect(served.skipped).toEqual(['capability']);
-    expect(sessionRows(sqlite)).toHaveLength(1);
-  });
 });
 
 describe('a subagent start', () => {
@@ -714,13 +700,6 @@ describe('a subagent start', () => {
       'Apply them to your assigned task, and defer broad orchestration decisions back to the parent agent.',
     ]);
     expect(served.parts).toEqual([{ kind: 'project' }, { kind: 'instructions' }]);
-  });
-
-  it('is served the Project line and the template, and nothing generated', async () => {
-    const { db } = store();
-    const served = await forSession(db, { kind: 'subagent', agentType: 'code-reviewer', leaves: { ...ON } });
-    expect(served.parts).toEqual([{ kind: 'project' }, { kind: 'instructions' }]);
-    expect(served.context).toBe(`${PROJECT_LINE}\n\n${SUBAGENT_CORTEX_GUIDANCE}\n\n${TEMPLATE}`);
   });
 
   it('serves every delegation, keyed on its own id, and the session start beside them', async () => {
@@ -1061,6 +1040,7 @@ describe('POST /context/session', () => {
       expect(await answer(e, token, body))
         .toEqual({ persisted: true, context: projectLine('proj_1'), parts: [{ kind: 'project' }], skipped: ['capability'], kind });
     }
+    expect(e.sqlite.query('SELECT kind FROM session_injections').all()).toHaveLength(3);
   });
 
   it('answers the instructions once, and the subagent block under its own kind', async () => {

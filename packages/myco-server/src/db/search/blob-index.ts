@@ -2,7 +2,8 @@ import type { SearchBlobFailure } from '@goondocks/myco-shared/vocabulary';
 import { SECTION_WORK } from './sections.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
-import type { ProjectFilter } from '../../read/scope.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { assertion, commit, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
 import { SEARCH_BLOB_WORK } from './blob-index-schema.js';
 import { allocateDocId, SEARCH_DOCUMENTS_PROJECTION } from './documents-schema.js';
@@ -130,18 +131,16 @@ const READY = read<[], { done: number }>({ name: 'searchIndex.ready',
   sql: `SELECT done FROM projection_catchup WHERE projection = '${SEARCH_DOCUMENTS_PROJECTION}' AND phase = 'searchBlobRefs'` });
 const PENDING = {
   project: read<[project: string], { pending: number }>({ name: 'searchIndex.pendingProject', sql: 'SELECT COALESCE(SUM(pending), 0) AS pending FROM search_index_status WHERE project_id = ?1' }),
-  named: read<[projects: string], { pending: number }>({ name: 'searchIndex.pendingNamed',
-    sql: 'SELECT COALESCE(SUM(pending), 0) AS pending FROM search_index_status WHERE project_id IN (SELECT value FROM json_each(?1))' }),
-  all: read<[], { pending: number }>({ name: 'searchIndex.pendingAll',
-    sql: 'SELECT COALESCE(SUM(s.pending), 0) AS pending FROM search_index_status s WHERE s.project_id IN (SELECT project_id FROM projects WHERE archived_at IS NULL)' }),
   deployment: read<[], { pending: number }>({ name: 'searchIndex.pendingDeployment', sql: 'SELECT COALESCE(SUM(pending), 0) AS pending FROM search_index_status' }),
 };
+const PENDING_ADMITTED = admittedStatement<{ pending: number }>('searchIndex.pendingAdmitted',
+  'SELECT COALESCE(SUM(s.pending), 0) AS pending FROM v CROSS JOIN search_index_status s ON s.project_id = v.project_id');
 const WAITING_SINCE = read<[], { since: number | null }>({ name: 'searchIndex.waitingSince', sql: `SELECT MIN(pending_since) AS since FROM search_blobs WHERE state = 'pending'` });
 
 /** Plan bodies waiting for the index, in one Project, a set, or the whole Deployment: `building` until every existing body is counted. */
-export async function pendingSearchBlobs(db: RelationalStore, reach?: string | ProjectFilter): Promise<number | 'building'> {
+export async function pendingSearchBlobs(db: RelationalStore, reach?: string | AdmittedProjects): Promise<number | 'building'> {
   const count = reach === undefined ? PENDING.deployment.bind() : typeof reach === 'string' ? PENDING.project.bind(reach)
-    : reach.all ? PENDING.all.bind() : PENDING.named.bind(JSON.stringify(reach.projectIds));
+    : bindAdmitted(PENDING_ADMITTED, reach);
   const [ready, rows] = await readSet(db, READY.bind(), count);
   return ready[0]?.done === 1 ? Number(rows[0]?.pending ?? 0) : 'building';
 }

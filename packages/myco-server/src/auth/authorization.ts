@@ -17,7 +17,7 @@ import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
 import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
-import type { AdmittedProjects, ProjectFilter, ProjectKey } from '../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
@@ -73,15 +73,6 @@ export type ProjectSet = SelectedProjects;
 
 export function projectKey(scope: ReadScope): ProjectKey {
   return { projectId: SingleProject.destination(scope).projectId };
-}
-
-export function projectFilter(scope: ProjectSet): ProjectFilter {
-  const named = SelectedProjects.destinations(scope);
-  if (named) return { all: false, projectIds: named.map(row => row.projectId) };
-  const { relation } = scope;
-  if (relation.kind === 'bound') return { all: false, projectIds: [relation.projectId] };
-  if (relation.kind === 'mine' && relation.restriction != null) return { all: false, projectIds: [relation.restriction] };
-  return { all: true };
 }
 
 /** The relation a read across Projects covers: the Projects named, or every one the caller may see. */

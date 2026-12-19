@@ -60,7 +60,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -482,7 +482,7 @@ function setBindings(db: RelationalStore, decision: Authorized, { env, now }: Se
   const named: NamedProjects = admitted.kind === 'named' ? admitted.projectIds : 'all';
   return {
     db, named, admitted, readable, memberId, now, admin,
-    search: (request: SearchRequest) => searchAcross({ ...env, db }, projectFilter(scope), request, `member:${memberId}`, now),
+    search: (request: SearchRequest) => searchAcross({ ...env, db }, admitted, request, `member:${memberId}`, now),
     taskDescriptions: () => readTaskDescriptions({ ...env, db }, admitted),
     workNow: (cursor: ProjectCursor | null) => readWorkNow({ ...env, db }, admitted, readable, now, admin, cursor),
   };

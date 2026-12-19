@@ -45,7 +45,8 @@ the window's time edge when newer history was selected, otherwise null. A partia
 no hits when its filters exclude the current window; follow `nextCursor` to continue checking.
 `coverage.state` and `pendingBlobs` report whether older records or stored plan bodies are still
 being made searchable. Later pages remain available for 15 minutes after the second page; restart
-without a cursor after `cursor_expired`. `order: "time"` lists one type (spore, plan or card) oldest first.
+without a cursor after `cursor_expired`, which also answers when the Projects a search covers changed
+since its first page. `order: "time"` lists one type (spore, plan or card) oldest first.
 
 Repeated words and case variants count once. Questions with more than 16 distinct meaningful words
 use the rarer words; `wordTruncation` reports `actual`, `searched` and the selected `words`, including

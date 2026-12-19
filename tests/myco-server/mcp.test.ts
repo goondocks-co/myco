@@ -667,6 +667,18 @@ describe('POST /mcp over an External Agent grant', () => {
     expect(search.result.hits).toMatchObject([{ type: 'spore', id: spores.result.spores[0].id }]);
   });
 
+  it('finds nothing of another Project for an access key, whose cursor carrying that Project\'s document number answers as one carrying nobody\'s', async () => {
+    const { sqlite, grant, callAs, memberCall } = await grantSetup();
+    for (const [project, content] of [['proj_1', 'cobalt'], ['proj_1', 'cobalt amber'], ['proj_1', 'cobalt again'], ['proj_2', 'cobalt amber elsewhere']]) await memberCall('myco_spores', { op: 'save', type: 'gotcha', content, project });
+    const search = async (cursor?: string) => (await callAs(grant.key, 'myco_search', { query: 'cobalt amber', match: 'any', mode: 'fts', type: 'spore', limit: 1, cursor })).result;
+    const cursor = JSON.parse(Buffer.from((await search()).nextCursor, 'base64url').toString());
+    const carrying = async (id: number) => (await search(Buffer.from(JSON.stringify({ ...cursor, l: [...cursor.l, [id, 0]] })).toString('base64url'))).hits;
+    const theirs = sqlite.query("SELECT doc_id FROM search_documents WHERE project_id = 'proj_2'").get() as { doc_id: number };
+    expect(await carrying(theirs.doc_id)).toEqual(await carrying(1));
+    expect(await carrying(1)).toHaveLength(1);
+    expect((await callAs(grant.key, 'myco_search', { query: 'elsewhere' })).result.hits).toEqual([]);
+  });
+
   it('refuses conversation content to a grant and names the summary call it can make', async () => {
     const { grant, callAs } = await grantSetup();
     const answer = (await callAs(grant.key, 'myco_sessions', { op: 'get', id: 'session', prompt_id: 'prompt', collection: 'responses' })).result;

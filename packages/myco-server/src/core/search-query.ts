@@ -5,6 +5,7 @@ import {
   SEARCH_DOCUMENT_KINDS, type SearchAnswer, type SearchInput, type SearchOptions, type SearchRefusal, type SearchType,
 } from '@goondocks/myco-shared/search-types';
 import { DOC_IDS_PER_SECOND } from '../db/search/documents-schema.js';
+import { sha256Hex } from '../hash.js';
 
 export const refuseSearch = (code: SearchRefusal['code'], message: string): SearchRefusal => ({ kind: 'refused', code, message });
 
@@ -154,12 +155,14 @@ export function docIdRange(filters: SearchFilters): { low: number; high: number 
 /** The start of the record second a `doc_id` orders by, in epoch milliseconds. */
 export const recordMs = (docId: number) => Math.floor(docId / DOC_IDS_PER_SECOND) * 1000;
 
-/** The query, filters and reach a cursor belongs to, as a short digest: a cursor from another search is refused. */
-export function searchBinding(reach: string, request: SearchRequest): string {
-  const text = JSON.stringify([reach, request.types, request.sourceTerms, request.mode, request.match, request.order, request.filters]);
-  let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(text)) { hash ^= byte; hash = Math.imul(hash, 0x01000193) >>> 0; }
-  return hash.toString(36);
+/**
+ * What a cursor and a stored ranking belong to: a digest of the Projects covered, a dot, and a digest of the question and
+ * its filters. The Projects themselves are the key, not a revision number, which a rewind takes back.
+ */
+export async function searchBinding(projects: readonly string[], request: SearchRequest): Promise<string> {
+  const asked = [request.types, request.sourceTerms, request.mode, request.match, request.order, request.filters];
+  const digests = await Promise.all([[...projects].sort(), asked].map((part) => sha256Hex(JSON.stringify(part))));
+  return digests.map((digest) => digest.slice(0, 32)).join('.');
 }
 
 /** A safe integer and its separator, written out. */
@@ -184,6 +187,8 @@ export function encodeCursor(cursor: SearchCursor): string {
 
 const foreign = () => refuseSearch('cursor_foreign', 'cursor is not one this search returned: send the nextCursor of the previous page of the same search, or none for the first page');
 
+const scopeChanged = () => refuseSearch('cursor_expired', 'the Projects this search covers changed since its first page: request the first page again, with no cursor, to start over');
+
 export function decodeCursor(value: string, binding: string): SearchCursor | SearchRefusal {
   if (value.length > CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/.test(value)) return foreign();
   let parsed: unknown;
@@ -192,7 +197,8 @@ export function decodeCursor(value: string, binding: string): SearchCursor | Sea
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch { return foreign(); }
   const c = parsed as Record<string, unknown>;
-  if (typeof c !== 'object' || c === null || c.b !== binding) return foreign();
+  if (typeof c !== 'object' || c === null || typeof c.b !== 'string') return foreign();
+  if (c.b !== binding) return c.b.split('.')[1] === binding.split('.')[1] ? scopeChanged() : foreign();
   if (c.q !== undefined && (!Array.isArray(c.q) || c.q.length > SEARCH_MAX_TERMS || !c.q.every((term) => typeof term === 'string'))) return foreign();
   const selected = c.q === undefined ? {} : { q: c.q as string[] };
   const ids = (value: unknown) => Array.isArray(value) && value.every((id) => Number.isSafeInteger(id));
