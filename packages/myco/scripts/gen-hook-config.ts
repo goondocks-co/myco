@@ -83,6 +83,7 @@ interface HookConfigEntry {
   };
   transcriptDiscovery?: unknown;
   subagentTranscripts?: string;
+  transcriptWrites?: 'rewritten';
   hookResponse?: unknown;
   mcpReconnectNotice?: string;
   capturePrompts?: unknown;
@@ -203,6 +204,7 @@ function hookConfigEntryFor(manifest: SymbiontManifest): HookConfigEntry {
     entry.transcriptDiscovery = manifest.capture.transcriptDiscovery;
   }
   if (manifest.capture?.subagentTranscripts) entry.subagentTranscripts = manifest.capture.subagentTranscripts;
+  if (manifest.capture?.transcriptWrites === 'rewritten') entry.transcriptWrites = 'rewritten';
   const hookResponse = manifest.registration?.hookResponse;
   if (hookResponse) entry.hookResponse = hookResponse;
   if (manifest.registration?.memberMcpReconnectNotice) entry.mcpReconnectNotice = manifest.registration.memberMcpReconnectNotice;
@@ -424,6 +426,8 @@ export interface HookConfigEntry {
   transcriptDiscovery?: TranscriptDiscovery;
   /** Glob, relative to the session transcript's directory, of the subagent transcripts a session writes beside it. */
   subagentTranscripts?: string;
+  /** Each step replaces the transcript file whole and may change its last line; see the manifest schema. */
+  transcriptWrites?: 'rewritten';
   hookResponse?: NonNullable<SymbiontRegistration['hookResponse']>;
   mcpReconnectNotice?: string;
   capturePrompts?: CapturePrompts;

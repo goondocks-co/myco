@@ -252,7 +252,7 @@ export function transcriptCandidate(
   try { stat = fs.statSync(filePath); } catch { return null; }
   if (!stat.isFile() || stat.size === 0) return null;
   if (now - stat.mtimeMs < IMPORT_ACTIVE_FLOOR_MS) return 'active';
-  const pointer = transcriptPointerFor(filePath, machineId);
+  const pointer = transcriptPointerFor(filePath, machineId, undefined, agent);
   if (pointer === null) return null;
   return {
     sessionId, transcriptId: pointer.transcriptId, agent, filePath,
@@ -535,7 +535,7 @@ export async function shipSession(
   const at = () => candidate.modifiedAt;
   const ctx: EnvelopeContext = { agent: candidate.agent, sessionId, stage: spool.stagerFor(sessionId), now: at, channel: 'import' };
 
-  const pointer = transcriptPointerFor(filePath, machineId);
+  const pointer = transcriptPointerFor(filePath, machineId, undefined, candidate.agent);
   if (pointer === null) return 'absent';
 
   // The session's facts once, not once per run. They are the same two events

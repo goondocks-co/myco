@@ -225,6 +225,12 @@ const CaptureManifestSchema = z.object({
    */
   subagentTranscripts: z.string().optional(),
   /**
+   * How this agent writes its transcript files. `appended`: bytes once written stay. `rewritten`: each step replaces
+   * the whole file, and only its last line may still change. A new inode is then the same transcript while its start
+   * holds what was sent, and the last line waits until another follows it or its turn, subagent or session ends.
+   */
+  transcriptWrites: z.enum(['appended', 'rewritten']).default('appended'),
+  /**
    * Dot-path (relative to the transcript's session_meta payload, the same
    * object `transcript_meta_field_exists` reads) to the sub-agent's PARENT
    * thread/session id. Present only on transcripts spawned as a sub-agent

@@ -51,6 +51,8 @@ export interface HookConfigEntry {
   transcriptDiscovery?: TranscriptDiscovery;
   /** Glob, relative to the session transcript's directory, of the subagent transcripts a session writes beside it. */
   subagentTranscripts?: string;
+  /** Each step replaces the transcript file whole and may change its last line; see the manifest schema. */
+  transcriptWrites?: 'rewritten';
   hookResponse?: NonNullable<SymbiontRegistration['hookResponse']>;
   mcpReconnectNotice?: string;
   capturePrompts?: CapturePrompts;
@@ -951,6 +953,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "retention": "harness"
     },
     "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
+    "transcriptWrites": "rewritten",
     "hookResponse": {
       "format": "json",
       "fieldNames": {

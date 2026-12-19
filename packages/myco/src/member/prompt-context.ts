@@ -210,7 +210,7 @@ export function hookPromptIdentity(run: PromptRenderRun, kind: 'tool' | 'subagen
     if (transcript === null || transcript === undefined) return undefined;
     assertMemberTranscriptDestination(transcript, run.credential, run.spool.mycoHome);
     // The id this machine ships the transcript under: its held pointer's, or the one its first shipment will mint.
-    const transcriptId = transcriptPointerFor(transcript, getMachineId(), pointersOf(state).find(pointer => pointer.path === transcript))?.transcriptId;
+    const transcriptId = transcriptPointerFor(transcript, getMachineId(), pointersOf(state).find(pointer => pointer.path === transcript), run.agent)?.transcriptId;
     const request = adapter.promptForHook(recentRecords(transcript), { sessionId: run.sessionId, raw: run.input.raw, kind, transcriptId, toolKey: run.input.toolKey });
     return request === undefined ? undefined : { renderedIn: canonicalPromptId(deriveId, request), renderedScheme: request.scheme };
   } catch (error) {

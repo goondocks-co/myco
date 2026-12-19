@@ -64,7 +64,7 @@ export function recoverPluginCapture(spool: MemberSpool, now: () => number, sour
       store ??= createPluginCaptureStore({ note, home: () => spool.mycoHome, routing: () => key, transcript, format: FORMAT });
       if (!store.recoverInbox(scope.directory, scope.agent, scope.sessionId)) { more = true; continue; }
       const state = readSessionState(spool.dir, scope.sessionId);
-      const pointer = transcriptPointerFor(file, getMachineId(), state.transcript);
+      const pointer = transcriptPointerFor(file, getMachineId(), state.transcript, scope.agent);
       if (pointer === null) throw new Error('Recovered plugin transcript is unavailable');
       const size = fs.statSync(file).size;
       if (state.transcript?.transcriptId === pointer.transcriptId && pointer.nextOffset >= size) continue;

@@ -736,7 +736,7 @@ it('captures one Grok Build session across load and shutdown, with each result o
     fs.writeFileSync(flat, copy.replace('"id":"call-a\\n' + id + '",', '') + '{"type":"turn_ended"}\n');
     await hook('post-tool-use', { ...nested, transcriptPath: full, toolName: 'read_file', toolUseId: 'call-a\n' + id, toolResult: id });
     await hook('session-end', { ...nested, transcript_path: full });
-    await hook('subagent-stop', delegation);
+    await hook('subagent-stop', { ...nested, transcript_path: full, subagentId: id });
   }
   await hook('post-tool-use', { transcript_path: tx, tool_name: 'read_file', tool_use_id: 'missing', tool_response: 'late' });
   await hook('post-tool-use-failure', { transcript_path: tx, tool_name: 'shell', tool_use_id: 'call-a\nfc_2', error: 'exit 1' });
@@ -760,6 +760,58 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect(tool('call-a\nchild')).toMatchObject({ prompt_id: prompt('Read it').id, output_preview: 'child' });
   expect(tool('call-a\ngrandchild')).toMatchObject({ prompt_id: prompt('Read more').id, output_preview: 'grandchild' });
   expect(tool('missing')).toMatchObject({ prompt_id: prompt('Try again').id, output_preview: 'late' });
+});
+
+it('keeps one Grok Build transcript per file while each step replaces the file and changes its last line', async () => {
+  const dir = path.join(mycoHome, 'agent-transcripts', session);
+  const tx = path.join(dir, `${session}.jsonl`);
+  const child = path.join(dir, 'subagents', 'child', 'child.jsonl');
+  const user = (text: string) => ({ role: 'user', message: { content: [{ type: 'text', text: `<user_query>\n${text}\n</user_query>` }] } });
+  const reply = (text: string, ...ids: string[]) => ({
+    role: 'assistant', message: { content: [{ type: 'text', text }, ...ids.map((id) => ({ type: 'tool_use', id, name: 'read_file', input: {} }))] },
+  });
+  const rewrite = (file: string, ...records: object[]) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.next`, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
+    fs.renameSync(`${file}.next`, file);
+  };
+  const hook = (name: Parameters<typeof runHook>[0], file: string, raw: Record<string, unknown> = {}) =>
+    run(name, { transcript_path: file, ...raw }, undefined, 'grok-build');
+  const tool = (file: string, id: string, raw: Record<string, unknown> = {}) =>
+    hook('post-tool-use', file, { tool_name: 'read_file', tool_use_id: id, tool_response: 'contents', ...raw });
+  const inChild = { session_id: 'child', subagentType: 'reader' };
+
+  rewrite(tx, user('First question'), reply('Looking', 'call-1'));
+  await tool(tx, 'call-1');
+  rewrite(tx, user('First question'), reply('Looking', 'call-1', 'call-2'));
+  await tool(tx, 'call-2');
+  rewrite(tx, user('First question'));
+  await tool(tx, 'call-2b');
+  rewrite(tx, user('First question'), reply('Looking', 'call-1', 'call-2', 'call-3'));
+  rewrite(child, user('Read it'), reply('Reading', 'call-4'));
+  await tool(child, 'call-4', inChild);
+  rewrite(child, user('Read it'), reply('Reading', 'call-4', 'call-5'));
+  await tool(child, 'call-5', inChild);
+  rewrite(child, user('Read it'), reply('Reading', 'call-4', 'call-5'), reply('The heading'));
+  await hook('subagent-stop', child, { ...inChild, subagentId: 'child' });
+  rewrite(tx, user('First question'), reply('Looking', 'call-1', 'call-2', 'call-3'), reply('First answer'));
+  await hook('stop', tx);
+  rewrite(tx, user('First question'), reply('Looking', 'call-1', 'call-2', 'call-3'), reply('First answer'), user('Second question'), reply('Second answer'));
+  await hook('stop', tx);
+  await parseAll();
+
+  const held = rig.env.sqlite.query('SELECT role, size, origin_path FROM transcripts ORDER BY role').all();
+  expect(held).toEqual([
+    { role: 'primary', size: fs.statSync(tx).size, origin_path: expect.stringContaining(`${session}.jsonl`) },
+    { role: 'subagent', size: fs.statSync(child).size, origin_path: expect.stringContaining('child.jsonl') },
+  ]);
+  expect((await texts('prompt')).sort()).toEqual(['First question', 'Read it', 'Second question']);
+  expect((await texts('reply')).sort()).toEqual(['Looking\n\nFirst answer', 'Reading\n\nThe heading', 'Second answer']);
+
+  // Bytes already sent that changed make the file another transcript, sent whole.
+  rewrite(tx, user('Another question'), reply('Another answer'));
+  await hook('stop', tx);
+  expect(rig.env.sqlite.query("SELECT COUNT(*) AS n FROM transcripts WHERE role='primary'").get()).toEqual({ n: 2 });
 });
 
 describe('member hooks through the worker: cursor', () => {

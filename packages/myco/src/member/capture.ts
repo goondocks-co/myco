@@ -1,4 +1,5 @@
 import { resumeRetirement } from './project-gone.js';
+import fs from 'node:fs';
 import { captureCredentials } from './capture-credentials.js';
 import { withCaptureMask } from './capture-mask.js';
 import { recoverPluginCapture } from './plugin-capture.js';
@@ -42,7 +43,7 @@ import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } fr
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
-import { transcriptPointerFor } from './transcript.js';
+import { rewritesTranscript, transcriptPointerFor } from './transcript.js';
 
 export interface HookMainOptions {
   /** The declared credential source; read from `--credential` on argv when absent. */
@@ -316,11 +317,18 @@ export async function runMemberHook(
         // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
         // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
         if (transcriptPath && input.childId !== undefined) {
-          const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath]);
+          const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath], input.agent);
           if (sibling) state.siblings[transcriptPath] = sibling;
         } else if (transcriptPath && state.transcript === undefined) {
-          const pointer = transcriptPointerFor(transcriptPath, getMachineId());
+          const pointer = transcriptPointerFor(transcriptPath, getMachineId(), undefined, input.agent);
           if (pointer) state.transcript = pointer;
+        }
+        if (transcriptPath && rewritesTranscript(input.agent)) {
+          const ended = input.childId === undefined ? hookName === 'stop' || hookName === 'session-end' : hookName === 'subagent-stop';
+          const pointer = input.childId === undefined ? state.transcript : state.siblings[transcriptPath];
+          if (ended && pointer?.path === transcriptPath) {
+            try { pointer.settledSize = fs.statSync(transcriptPath).size; } catch { /* the last line waits for the session's end */ }
+          }
         }
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();

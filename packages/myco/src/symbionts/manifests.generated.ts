@@ -61,7 +61,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "brain/{sessionId}/.system_generated/logs/transcript.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".agents/hooks.json",
@@ -490,6 +491,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "retention": "harness"
       },
       "subagentTranscripts": "{sessionId}/subagents/*.jsonl",
+      "transcriptWrites": "appended",
       "compactionStart": {
         "field": "source",
         "equals": "compact"
@@ -754,7 +756,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         ],
         "transcriptCwdPath": "cwd",
         "retention": "member"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".cline/plugins/myco.ts",
@@ -1151,6 +1154,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "transcriptRepositoryPath": "payload.git.repository_url",
         "retention": "harness"
       },
+      "transcriptWrites": "appended",
       "subagentParentPath": "source.subagent.thread_spawn.parent_thread_id",
       "subagentThreadIdPath": "id",
       "subagentLabelPath": "source.subagent.thread_spawn"
@@ -1430,7 +1434,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "{sessionId}/events.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".github/hooks/myco-hooks.json",
@@ -1843,7 +1848,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "*/agent-transcripts/{sessionId}/{sessionId}.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".cursor/hooks.json",
@@ -2086,7 +2092,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "liveOnly": true,
         "retention": "harness"
       },
-      "subagentTranscripts": "subagents/{childId}/{childId}.jsonl"
+      "subagentTranscripts": "subagents/{childId}/{childId}.jsonl",
+      "transcriptWrites": "rewritten"
     },
     "registration": {
       "hooksTarget": ".grok/hooks/myco.json",
@@ -2215,7 +2222,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         ],
         "transcriptCwdPath": "cwd",
         "retention": "member"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".opencode/plugins/myco.ts",
@@ -2411,7 +2419,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "sessionIdPattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         "transcriptCwdPath": "cwd",
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".pi/extensions/myco/index.ts",
@@ -2600,7 +2609,8 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           "{sessionId}.jsonl"
         ],
         "retention": "harness"
-      }
+      },
+      "transcriptWrites": "appended"
     },
     "registration": {
       "hooksTarget": ".windsurf/hooks.json",

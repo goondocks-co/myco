@@ -98,7 +98,7 @@ export function transcriptPhase(run: HookRun): TranscriptPhase {
   if (backfill !== undefined) captureTranscriptPrompts(spool, sessionId, backfill, run.now);
   const machineId = getMachineId();
   const state = readSessionState(spool.dir, sessionId);
-  const pointer = transcriptPointerFor(transcriptPath, machineId, state.transcript);
+  const pointer = transcriptPointerFor(transcriptPath, machineId, state.transcript, agent);
   // A file whose head no longer matches the pointer minted over it is a new
   // transcript under an old name: it ships whole under its own id, and what the
   // member had read of its predecessor is read again.
@@ -108,7 +108,7 @@ export function transcriptPhase(run: HookRun): TranscriptPhase {
   const current = pointer ? { ...state, transcript: pointer } : state;
   const root = planRootFor(credential.root, typeof input.raw.cwd === 'string' ? input.raw.cwd : undefined);
   const siblings = siblingTranscripts(agent, sessionId, transcriptPath)
-    .map((file): [string, TranscriptPointer | null] => [file, transcriptPointerFor(file, machineId, state.siblings[file])])
+    .map((file): [string, TranscriptPointer | null] => [file, transcriptPointerFor(file, machineId, state.siblings[file], agent)])
     .filter((entry): entry is [string, TranscriptPointer] => entry[1] !== null);
   const readable: ReadTranscript[] = [
     ...(pointer ? [{ path: transcriptPath, pointer, slot: { role: 'primary' as const } }] : []),
