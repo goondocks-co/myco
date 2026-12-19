@@ -571,6 +571,7 @@
         "tokenScope": "unverified"
       },
       "binary": "cursor-agent",
+      "notVersion": "^grok\\b",
       "launch": {
         "kind": "subcommand",
         "args": [

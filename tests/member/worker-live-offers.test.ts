@@ -110,7 +110,7 @@ describe('live worker offers', () => {
       const offers: Array<{ installed: boolean; authenticated: boolean }> = [];
       const catalogSets: string[][] = [];
       const stop = new AbortController();
-      const install = () => writeFileSync(binary, `#!/bin/sh\n[ -f ${quote(marker)} ]\n`, { mode: 0o755 });
+      const install = () => writeFileSync(binary, `#!/bin/sh\n[ "$1" = --version ] && echo 1.0.0 || [ -f ${quote(marker)} ]\n`, { mode: 0o755 });
       const authenticate = () => {
         writeFileSync(marker, 'fixture');
         if (login !== null && harness.credential.kind !== 'command') {

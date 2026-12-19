@@ -761,6 +761,8 @@ const RunnerWorkerSchema = z.object({
   /** What to look for on PATH. */
   binary: z.string().min(1),
   omitInherited: Strings.optional(),
+  /** What `--version` prints where the binary of this name is another agent's program: the machine then has no such harness. */
+  notVersion: z.string().min(1).optional(),
   launch: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('native') }).strict(),
     z.object({ kind: z.literal('subcommand'), args: Strings }).strict(),

@@ -511,6 +511,7 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "default": "Run cursor-agent login on this runner."
     },
     "binary": "cursor-agent",
+    "notVersion": "^grok\\b",
     "launch": {
       "kind": "subcommand",
       "args": [
