@@ -160,7 +160,7 @@ it('appending a full batch does not rescan the held trace per span', async () =>
   expectTwoScale(costs);
 }, 120000);
 
-it('revocation writes one authority row and cleanup takes a fixed page', async () => {
+it('revocation writes one authority row, invocation pages skip withdrawn history and cleanup takes a fixed page', async () => {
   let key = '';
   const costs = await d1TwoScale({
     sizes: [100, 700],
@@ -176,13 +176,15 @@ it('revocation writes one authority row and cleanup takes a fixed page', async (
           "INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_rev','worker','machine','credential',1,1)",
         )
         .run();
-      for (const size of [100, 700]) {
-        const id = `revoke-${size}`;
-        await insertTelemetryKey(db, { id, hash: id, label: 'Revoked sender', actor: 'member', now: NOW });
-      }
+      await insertTelemetryKey(db, { id: 'visible', hash: 'visible', label: 'Live sender', actor: 'member', now: NOW });
+      const spans = parseTraces(telemetryBatch([telemetrySpan(1, { conversation: 'worker', operation: 'invoke_agent' })])).spans;
+      await storeTelemetrySpans(db, { key: 'visible', spans, now: NOW });
+      await reconcileTelemetry(db, NOW);
     },
-    grow: async (db, _from, to) => {
+    grow: async (db, from, to) => {
       key = `revoke-${to}`;
+      await insertTelemetryKey(db, { id: key, hash: key, label: 'Revoked sender', actor: 'member', now: NOW });
+      await eachUnit(db, from, to, "INSERT INTO projects(project_id,name,created_at) SELECT 'proj_'||i,'other'||i,1 FROM n");
       await eachUnit(
         db,
         0,
@@ -205,6 +207,22 @@ it('revocation writes one authority row and cleanup takes a fixed page', async (
         name: 'end key authority',
         run: async (db) =>
           expect(await revokeTelemetryKey(db, { id: key, actor: 'member', now: NOW })).toBe(true),
+      },
+      {
+        name: 'mixed senders before cleanup',
+        run: async (db) => {
+          const page = await invocationsForSession(db, 'proj_rev', 'worker');
+          expect(page.rows.map(row => row.keyId)).toEqual(['visible']);
+          expect(page.nextCursor).toBeNull();
+        },
+      },
+      {
+        name: 'archived before reconciliation',
+        run: async (db, { store }) => {
+          await store.prepare("UPDATE projects SET archived_at=?1 WHERE project_id='proj_rev'").bind(NOW).run();
+          expect(await invocationsForSession(db, 'proj_rev', 'worker')).toEqual({ rows: [], nextCursor: null });
+          await store.prepare("UPDATE projects SET archived_at=NULL WHERE project_id='proj_rev'").run();
+        },
       },
       {
         name: 'remove one revoked page',

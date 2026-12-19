@@ -215,6 +215,7 @@
         "db/schema-vNEXT-setup-completion.ts",
         "db/schema-vNEXT-spend-expiry.ts",
         "db/schema-vNEXT-telemetry-exact.ts",
+        "db/schema-vNEXT-telemetry-intake.ts",
         "db/schema-vNEXT-telemetry-scope.ts",
         "db/schema-vNEXT-telemetry.ts",
         "db/schema-vNEXT-turn-lead.ts",

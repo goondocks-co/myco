@@ -6,6 +6,19 @@ import { projectIdGrammar } from './project-id.js';
 import { NEXT_TELEMETRY } from './schema-vNEXT-telemetry.js';
 import { reaching, type SchemaStep } from './schema-step.js';
 
+export const telemetrySpanAdded = (wake: string) =>
+  `CREATE TRIGGER IF NOT EXISTS telemetry_span_added AFTER INSERT ON telemetry_spans BEGIN
+      UPDATE telemetry_totals SET spans=spans+1,${wake},work_due=0 WHERE id=1;
+      UPDATE telemetry_keys SET spans=spans+1,clock_skew_ms=NEW.received_at-COALESCE(NEW.receipt_newest_ms,NEW.end_ms) WHERE id=NEW.key_id;
+      ${telemetryKeyUseSql('NEW.key_id', 'NEW.received_at')};
+      INSERT INTO telemetry_traces(key_id,trace_id,received_at,last_received_at,next_check,revision,spans) VALUES(NEW.key_id,NEW.trace_id,NEW.received_at,NEW.received_at,NULL,1,1)
+        ON CONFLICT(key_id,trace_id) DO UPDATE SET last_received_at=MAX(last_received_at,NEW.received_at),revision=revision+1,spans=spans+1;
+      INSERT INTO telemetry_trace_keys(trace_id,key_id,spans,next_check) VALUES(NEW.trace_id,NEW.key_id,1,0)
+        ON CONFLICT(trace_id,key_id) DO UPDATE SET spans=spans+1;
+      UPDATE telemetry_trace_keys SET next_check=0 WHERE trace_id=NEW.trace_id AND key_id=NEW.key_id AND (next_check IS NULL OR next_check>0);
+      INSERT INTO telemetry_counts(key_id,hour,accepted) VALUES(NEW.key_id,NEW.received_at/3600000,1)
+      ON CONFLICT(key_id,hour) DO UPDATE SET accepted=accepted+1; END`;
+
 /** Ingest credentials carry no member, Project or editorial authority. */
 export const TELEMETRY_STEPS: readonly SchemaStep[] = [
   {
@@ -55,17 +68,7 @@ export const TELEMETRY_STEPS: readonly SchemaStep[] = [
       `CREATE TRIGGER IF NOT EXISTS telemetry_key_added AFTER INSERT ON telemetry_keys BEGIN UPDATE telemetry_totals SET keys=keys+1 WHERE id=1; END`,
       `CREATE TRIGGER IF NOT EXISTS telemetry_key_removed AFTER DELETE ON telemetry_keys BEGIN UPDATE telemetry_totals SET keys=keys-1 WHERE id=1; END`,
       `CREATE TRIGGER IF NOT EXISTS telemetry_key_revoked AFTER UPDATE OF revoked_at ON telemetry_keys WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL BEGIN UPDATE telemetry_totals SET work_due=0 WHERE id=1; END`,
-      `CREATE TRIGGER IF NOT EXISTS telemetry_span_added AFTER INSERT ON telemetry_spans BEGIN
-      UPDATE telemetry_totals SET spans=spans+1,wake_revision=wake_revision+(work_due IS NOT 0),work_due=0 WHERE id=1;
-      UPDATE telemetry_keys SET spans=spans+1,clock_skew_ms=NEW.received_at-COALESCE(NEW.receipt_newest_ms,NEW.end_ms) WHERE id=NEW.key_id;
-      ${telemetryKeyUseSql('NEW.key_id', 'NEW.received_at')};
-      INSERT INTO telemetry_traces(key_id,trace_id,received_at,last_received_at,next_check,revision,spans) VALUES(NEW.key_id,NEW.trace_id,NEW.received_at,NEW.received_at,NULL,1,1)
-        ON CONFLICT(key_id,trace_id) DO UPDATE SET last_received_at=MAX(last_received_at,NEW.received_at),revision=revision+1,spans=spans+1;
-      INSERT INTO telemetry_trace_keys(trace_id,key_id,spans,next_check) VALUES(NEW.trace_id,NEW.key_id,1,0)
-        ON CONFLICT(trace_id,key_id) DO UPDATE SET spans=spans+1;
-      UPDATE telemetry_trace_keys SET next_check=0 WHERE trace_id=NEW.trace_id AND key_id=NEW.key_id AND (next_check IS NULL OR next_check>0);
-      INSERT INTO telemetry_counts(key_id,hour,accepted) VALUES(NEW.key_id,NEW.received_at/3600000,1)
-      ON CONFLICT(key_id,hour) DO UPDATE SET accepted=accepted+1; END`,
+      telemetrySpanAdded('wake_revision=wake_revision+(work_due IS NOT 0)'),
       `CREATE TRIGGER IF NOT EXISTS telemetry_span_removed AFTER DELETE ON telemetry_spans BEGIN
       UPDATE telemetry_totals SET spans=spans-1,work_due=0 WHERE id=1;
       UPDATE telemetry_keys SET spans=spans-1 WHERE id=OLD.key_id;
