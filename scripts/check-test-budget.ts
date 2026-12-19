@@ -124,6 +124,24 @@ export function ratioRoseAboveOne(before: LineCounts, after: LineCounts): boolea
   return aboveOne && rose && after.test > before.test;
 }
 
+/** The file that records each test-line allowance the owner approved: `{ "exceptions": { "<id>": { "lines", "approved", "why" } } }`. */
+export const RATIO_EXCEPTIONS_FILE = 'scripts/test-ratio-exceptions.json';
+
+function exceptionsAt(repo: string, revision: string): Record<string, { lines: number }> {
+  if (git(repo, ['ls-tree', '--name-only', revision, RATIO_EXCEPTIONS_FILE]).trim() === '') return {};
+  const exceptions = JSON.parse(git(repo, ['show', `${revision}:${RATIO_EXCEPTIONS_FILE}`])).exceptions;
+  for (const [id, entry] of Object.entries(exceptions ?? {})) {
+    if (!Number.isSafeInteger((entry as { lines?: unknown }).lines) || (entry as { lines: number }).lines <= 0) throw new Error(`${RATIO_EXCEPTIONS_FILE} at ${revision}: ${id} needs a positive whole number of lines`);
+  }
+  return exceptions ?? {};
+}
+
+/** Test lines the ratio may grow by: only exceptions that HEAD adds and the base lacks, so each one is spent once. */
+export function ratioAllowance(repo: string, base: string): number {
+  const before = exceptionsAt(repo, base);
+  return Object.entries(exceptionsAt(repo, 'HEAD')).filter(([id]) => !(id in before)).reduce((sum, [, entry]) => sum + entry.lines, 0);
+}
+
 export function ratioRefusal(before: LineCounts, after: LineCounts): string {
   const added = after.test - before.test;
   return `Test-to-product line ratio rose from ${formatRatio(before)} to ${formatRatio(after)} while above 1.0 `
@@ -223,7 +241,10 @@ export function checkTestBudget(options: BudgetCheck = {}): string[] {
   if (!options.skipRatio) {
     const base = mergeBase(repo, options.base ?? 'origin/main');
     const before = lineCountsAt(repo, base);
-    const after = lineCountsAt(repo, 'HEAD');
+    const counted = lineCountsAt(repo, 'HEAD');
+    const allowance = ratioAllowance(repo, base);
+    if (allowance > 0) console.log(`An owner-approved exception in ${RATIO_EXCEPTIONS_FILE} allows ${allowance} more test lines in this change.`);
+    const after = { test: counted.test - Math.min(allowance, Math.max(0, counted.test - before.test)), product: counted.product };
     if (ratioRoseAboveOne(before, after)) refusals.push(ratioRefusal(before, after));
     else console.log(`Test-to-product line ratio ${formatRatio(after)} did not rise above 1.0 from ${formatRatio(before)}.`);
   }

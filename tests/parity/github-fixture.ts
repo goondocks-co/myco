@@ -4,9 +4,11 @@
  * the modelled release history. It runs unchanged in Bun and in workerd, so it holds no Node or Bun import.
  *
  * Shapes follow GitHub's documentation:
+ * https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#2-users-are-redirected-back-to-your-site-by-github
  * https://docs.github.com/en/rest/apps/apps#get-the-authenticated-app
  * https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app
  * https://docs.github.com/en/rest/apps/apps#get-an-installation-for-the-authenticated-app
+ * https://docs.github.com/en/rest/apps/apps#get-a-repository-installation-for-the-authenticated-app
  * https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app
  * https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation
  * https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token
@@ -40,7 +42,11 @@ export function parityGitHub(next: Fetch): Fetch {
   return async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    // Sign-in: the code a browser brings back names the account that signed in, and so does the token it is exchanged for.
+    if (url.href === 'https://github.com/login/oauth/access_token') return Response.json({ access_token: `gho_parity_${(await request.json() as { code: string }).code}` });
     if (url.origin !== 'https://api.github.com') return next(input, init);
+    const account = /^Bearer gho_parity_(\d+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
+    if (url.pathname === '/user' && account !== undefined) return Response.json({ id: Number(account), login: `account-${account}` });
     if (init?.redirect !== 'manual') throw new TypeError('GitHub requests leave redirects to the caller');
     if (!request.headers.get('authorization')?.startsWith('Bearer ')) return Response.json({ message: 'Requires authentication' }, { status: 401 });
     const path = url.pathname;
@@ -72,6 +78,12 @@ export function parityGitHub(next: Fetch): Fetch {
     if (request.method === 'GET' && match) {
       const repository = held(installationOfToken).find(entry => entry.id === Number(match![1]));
       return repository === undefined ? Response.json({ message: 'Not Found' }, { status: 404 }) : Response.json(repository);
+    }
+    // A repository by its name: the installation that reads it, and the repository it names.
+    match = /^\/repos\/([^/]+\/[^/]+?)(\/installation)?$/.exec(path);
+    if (request.method === 'GET' && match) {
+      const repository = (match[2] === undefined ? held(installationOfToken) : PARITY_REPOSITORIES).find(entry => entry.full_name === match![1]);
+      if (repository !== undefined) return Response.json(match[2] === undefined ? repository : installation(PARITY_OPERATOR));
     }
     if (/^\/repositories\/\d+\//.test(path)) return reads(input, init);
     return Response.json({ message: 'Not Found' }, { status: 404 });
