@@ -1,5 +1,4 @@
 import { resumeRetirement } from './project-gone.js';
-import fs from 'node:fs';
 import { captureCredentials } from './capture-credentials.js';
 import { withCaptureMask } from './capture-mask.js';
 import { recoverPluginCapture } from './plugin-capture.js';
@@ -43,7 +42,7 @@ import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } fr
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
-import { rewritesTranscript, transcriptPointerFor } from './transcript.js';
+import { rewritesTranscript, transcriptPointerFor, versionDigest } from './transcript.js';
 
 export interface HookMainOptions {
   /** The declared credential source; read from `--credential` on argv when absent. */
@@ -301,6 +300,9 @@ export async function runMemberHook(
       if (input.transcriptPath !== undefined) recoverPluginCapture(spool, now, {
         path: input.transcriptPath, route: credential, pendingRootKey: rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome),
       });
+      // What an ending hook saw, read before anything else runs: a later version of the file belongs to what came after.
+      const ends = input.childId === undefined ? hookName === 'stop' || hookName === 'session-end' : hookName === 'subagent-stop';
+      const settledVersion = ends && input.transcriptPath !== undefined && rewritesTranscript(input.agent) ? versionDigest(input.transcriptPath) : undefined;
       const outcome = await handle(run);
       response = outcome.response ?? {};
       if (hold !== null && hold.notice !== null) response = withNotice(hold.notice, response);
@@ -319,17 +321,12 @@ export async function runMemberHook(
         if (transcriptPath && input.childId !== undefined) {
           const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath], input.agent);
           if (sibling) state.siblings[transcriptPath] = sibling;
-        } else if (transcriptPath && state.transcript === undefined) {
-          const pointer = transcriptPointerFor(transcriptPath, getMachineId(), undefined, input.agent);
+        } else if (transcriptPath && (state.transcript === undefined || (state.transcript.path === transcriptPath && rewritesTranscript(input.agent)))) {
+          const pointer = transcriptPointerFor(transcriptPath, getMachineId(), state.transcript, input.agent);
           if (pointer) state.transcript = pointer;
         }
-        if (transcriptPath && rewritesTranscript(input.agent)) {
-          const ended = input.childId === undefined ? hookName === 'stop' || hookName === 'session-end' : hookName === 'subagent-stop';
-          const pointer = input.childId === undefined ? state.transcript : state.siblings[transcriptPath];
-          if (ended && pointer?.path === transcriptPath) {
-            try { pointer.settledSize = fs.statSync(transcriptPath).size; } catch { /* the last line waits for the session's end */ }
-          }
-        }
+        const ended = input.childId === undefined ? state.transcript : state.siblings[transcriptPath ?? ''];
+        if (settledVersion !== undefined && ended !== undefined && ended.path === transcriptPath) ended.settledVersion = settledVersion;
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();
         if (asked) state.contextAsks = withAsk(state.contextAsks, asked);
