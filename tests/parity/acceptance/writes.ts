@@ -147,11 +147,7 @@ const unlinked = async ({ target }: Asked): Promise<Needed> => {
   return Object.fromEntries(held.map(({ id, account }) => [String(id), String(account)]));
 };
 const relinked = async ({ target }: Asked, held: Needed) => { for (const [memberId, githubId] of Object.entries(held)) await standing(target, { change: 'account', memberId, githubId }); };
-const embeddingRun = async ({ target, project: projectId }: Asked): Promise<Needed> => {
-  const { status, body } = await browser(target, '/__parity/dispatched', {}, { projectId, task: 'embedding-reconcile' });
-  expect(status).toBe(200);
-  return body;
-};
+const embeddingRun = ({ target, project: projectId }: Asked): Promise<Needed> => posted(target, '/__parity/dispatched', { projectId, task: 'embedding-reconcile' });
 const claimOf = ({ runId }: Needed) => ({ id: runId, agentId: 'myco-agent', task: 'embedding-reconcile', captureDriven: true, harness: 'myco', provider: 'ollama', model: null });
 const claimed = async (asked: Asked): Promise<Needed> => {
   const run = await embeddingRun(asked);
@@ -231,7 +227,8 @@ const GIVEN: Record<string, Writing> = {
   'POST /spores/save': { ask: () => ({ body: { id: crypto.randomUUID(), agentId: 'user', observationType: 'gotcha', content: 'Kept by a machine', agentLine: LINE } }) },
   'POST /spores/resolve': { needs: noted, ask: (_, { sporeId }) => ({ body: { eventId: crypto.randomUUID(), agentId: 'user', sporeId, action: 'obsolete', status: 'obsolete', reason, createdAt: 1_000 } }) },
   'POST /context/discard': {
-    needs: async asked => { const sessionId = crypto.randomUUID(); return { sessionId, receiptId: (await promptContext(by(asked), sessionId, crypto.randomUUID(), 'What does the queue wait for when delivery stalls?')).receiptId }; },
+    // It names the Project's own word: a question that names none is near its notes or not by the letters of this run's ids.
+    needs: async asked => { const sessionId = crypto.randomUUID(); return { sessionId, receiptId: (await promptContext(by(asked), sessionId, crypto.randomUUID(), `What does the ${asked.held.word} queue wait for when delivery stalls?`)).receiptId }; },
     ask: (_, { sessionId, receiptId }) => ({ body: { sessionId, receiptId } }),
   },
   'POST /worker/claim': {

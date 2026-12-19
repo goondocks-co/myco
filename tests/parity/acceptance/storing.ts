@@ -1,10 +1,11 @@
 import { succeeded, summary, unnamed, type Answer } from './compare.ts';
 import { confined, declaredRefusal, presents, type Persona } from './personas.ts';
 import { asking, failsFor, moves, pathOf, secretsOf, send, type Others, type Walker } from './walk.ts';
-import { settleSignIns, strangely, type Held } from './worlds.ts';
+import { renew, settleSignIns, strangely, type Held } from './worlds.ts';
 import type { Asked } from './values.ts';
 import { inOrder, WRITES, type Needed, type Write } from './writes.ts';
 import type { ParityTarget } from '../harness.ts';
+import { WORKER_HEARTBEAT_MS } from '@myco-server-worker/constants.js';
 
 type Rows = Record<string, string[]>;
 /** When a key was last used is written whoever it asked about and whatever it was told. */
@@ -50,7 +51,10 @@ async function put(write: Write, at: Asked, needed: Needed, answer: Answer): Pro
  */
 export async function walkWrites(walker: Walker, personas: readonly Persona[], { own, others: { active, archived, never }, holder }: Places): Promise<void> {
   const { cases, coverage, target } = walker, owner = personas.find(({ name }) => name === 'owner')!;
+  let beat = 0;
   for (const entry of inOrder(cases)) {
+    // The runs' own runners send their heartbeats between the cases: a wake ends a run whose lease has lapsed, and its credential with it.
+    if (Date.now() - beat >= WORKER_HEARTBEAT_MS) { await renew(target, walker.at); beat = Date.now(); }
     const write = WRITES[entry.name];
     if (write === undefined) { coverage.fail(entry, 'everyone', 'writes.ts gives it no request'); continue; }
     await settleSignIns(target);

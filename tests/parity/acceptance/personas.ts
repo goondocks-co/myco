@@ -3,7 +3,7 @@ import type { Action, SubjectKind } from '@myco-server-worker/auth/policy.js';
 import { RUN_TOOL_MAP } from '@myco-server-worker/mcp/run-allowlist.js';
 import { blob, transcript } from '../clients/capture.ts';
 import { asMember } from '../clients/runs.ts';
-import { assignRole, browser, client, person } from '../clients/identity.ts';
+import { assignRole, client, person } from '../clients/identity.ts';
 import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } from '../harness.ts';
 import type { Standing } from '../owner-review/stop-race.ts';
 import { actionsOf, type Case } from './cases.ts';
@@ -75,9 +75,7 @@ async function signedIn(target: ParityTarget, session: Record<string, string>, m
 }
 const tokensOf = (signed: readonly SignedIn[]): string[] => signed.map(({ token }) => token);
 
-export async function standing(target: ParityTarget, change: Standing): Promise<void> {
-  expect((await browser(target, '/__parity/standing', {}, change)).status).toBe(200);
-}
+export const standing = (target: ParityTarget, change: Standing): Promise<void> => posted(target, '/__parity/standing', change);
 export const removeFrom = (target: ParityTarget, memberId: string, projectId: string) => standing(target, { change: 'remove', memberId, projectId });
 export const addTo = (target: ParityTarget, memberId: string, projectId: string): Promise<void> => posted(target, `/api/projects/${projectId}/members/${memberId}`, {}, 200, 'PUT');
 
