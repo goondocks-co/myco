@@ -10,7 +10,7 @@ import { MAX_NAMED_PROJECTS, type AdmittedProjects } from '@myco-server-worker/r
 import { sporesSharingWords } from '@myco-server-worker/core/search.js';
 import { searchAcross, searchDeployment } from './helpers/search-fixture.js';
 import { pendingSearchBlobs, searchBacklog } from '@myco-server-worker/db/search/blob-index.js';
-import { SEARCH_WINDOW, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
+import { SEARCH_WINDOW, SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
 import { SEARCH_WINDOWS_PER_READER } from '@myco-server-worker/db/search/result-windows.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
@@ -75,13 +75,13 @@ async function grow(db: RelationalStore, from: number, to: number, words = '') {
     SELECT 'proj_0','s1','t-'||i,'carded','cobalt turn '||i${extra},1000000+i*1000 FROM n`, ...binds);
 }
 
-it('a full question mixing common words and old matches stays within twice the statements and six times the reads of a short one', async () => {
+it('long questions stay within twice the statements and 4.2 times the reads of short ones, with no extra statements for older plans', async () => {
   const meter = sqliteBudgetMeter();
   try {
     await withDocumentStores(async (store, target, sqlite) => {
       await setup(store);
       const words = Array.from({ length: SEARCH_MAX_TERMS - 1 }, (_, i) => `coast${i}`).join(' ');
-      const cost = async (query: string) => {
+      const cost = async (query: string, page: 'first' | 'older plans' = 'first') => {
         const measured = sqlite ? undefined : measuredStore(store as never);
         const source = measured?.db ?? store;
         const statements: MeterStatement[] = [];
@@ -89,9 +89,20 @@ it('a full question mixing common words and old matches stays within twice the s
           statements.push(...batch as unknown as MeterStatement[]);
           return source.batch(batch);
         } };
-        const answer = await REACHES.project!(db, { query, mode: 'fts', match: 'any' });
+        const opts: SearchOptions = page === 'first' ? { query, mode: 'fts', match: 'any' }
+          : { query, mode: 'fts', match: 'all', type: 'plan', limit: SEARCH_MAX_LIMIT };
+        let answer = await REACHES.project!(db, opts);
+        if (page === 'older plans') {
+          const horizon = answer.coverage.horizon!;
+          for (let n = 0; n < SEARCH_WINDOW && answer.coverage.horizon === horizon; n += SEARCH_MAX_LIMIT) {
+            expect(answer.nextCursor).toBeTruthy();
+            statements.length = 0;
+            answer = await REACHES.project!(db, { ...opts, cursor: answer.nextCursor! });
+          }
+          expect(answer.coverage.horizon!).toBeLessThan(horizon);
+        }
         expect(answer.hits.length).toBeGreaterThan(0);
-        return { statements: statements.length, reads: sqlite ? meter.reads(sqlite, statements) : measured!.reads() };
+        return { statements: statements.length, reads: () => sqlite ? meter.reads(sqlite, statements) : measured!.reads() };
       };
       let from = 0;
       for (const size of [SEARCH_WINDOW, SEARCH_WINDOW * 4]) {
@@ -100,8 +111,10 @@ it('a full question mixing common words and old matches stays within twice the s
         const short = await cost('coast0 coast1 island');
         const long = await cost(`${words} island`);
         expect(long.statements, target).toBeLessThanOrEqual(short.statements * 2);
-        expect(long.reads, target).toBeLessThanOrEqual(short.reads * 6);
+        expect(long.reads(), target).toBeLessThanOrEqual(short.reads() * 4.2);
       }
+      const older = await cost('coast0 coast1', 'older plans');
+      expect((await cost(words, 'older plans')).statements, target).toBeLessThanOrEqual(older.statements);
     });
   } finally { meter.close(); }
 }, 60_000);

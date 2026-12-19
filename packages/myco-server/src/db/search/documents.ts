@@ -15,7 +15,7 @@ const oldest = read<[match: string, low: number, high: number, limit: number], {
 const present = read<[match: string, ids: string], { doc_id: number }>({ name: 'searchDocuments.present',
   sql: 'SELECT rowid AS doc_id FROM search_documents_fts WHERE search_documents_fts MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))' });
 
-/** Time-ordered windows; ranking's newest windows also carry per-word plan companions. */
+/** Time-ordered windows, oldest matches first. */
 export async function oldestWindows(db: RelationalStore, windows: readonly { match: string; low: number; high: number; limit: number }[]) {
   const rows = await readSet(db, ...windows.map(w => oldest.bind(w.match, w.low, w.high, w.limit)));
   return rows.map(found => found.map(row => Number(row.doc_id)));
