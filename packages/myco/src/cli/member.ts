@@ -1094,7 +1094,7 @@ function relinquish(remove: () => boolean, removed: string, subject: string, out
   }
 }
 
-const LEAVE_USAGE = 'leave [--root <dir>] [--purge]';
+const LEAVE_USAGE = 'leave [--root <dir>] [--purge] | leave --purge --server <url> --project <id>';
 
 /** Disconnect a repository while keeping its Project's delivery spool unless explicitly purged. */
 export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}): Promise<boolean> {
