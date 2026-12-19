@@ -10,6 +10,8 @@ export const cutoverAbsentFolder = (projectId: string, root: string | null): str
   `${projectId}: folder ${root ?? '(not recorded)'} is absent or unsafe; vault history only. Use --map <dir>=<root> for retained transcripts.`;
 export const cutoverForeignBinding = (projectId: string, root: string, boundTo: string, serverUrl: string): string =>
   `${projectId}: ${root} is bound to ${boundTo}; repository route and transcripts stay there. Vault history goes to ${serverUrl}.`;
+export const cutoverMissingProject = (projectId: string, serverUrl: string): string =>
+  `${projectId}: ${serverUrl} holds no project you can reach with this id, so its 1.4 history has nowhere to go. Send it to another Myco with --route ${projectId}=<address>, or leave its 1.4 data where it is with --skip ${projectId}.`;
 export type CodexInstallationRule = 'root' | 'contains-home' | 'contains-run' | 'contains-temp' | 'overlaps-codex-login' | 'overlaps-myco-home' | 'overlaps-codex-home';
 const CODEX_INSTALLATION_REASONS: Readonly<Record<CodexInstallationRule, string>> = {
   root: 'is the filesystem root',

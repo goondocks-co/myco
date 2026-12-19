@@ -236,25 +236,9 @@ describe('one server product, two deployment targets', () => {
     agreeing(out, { status: 200, body: { persisted: false, code: 'body_cap', reason: expect.stringContaining(`the limit is ${MAX_BODY_BYTES} bytes`) } });
   });
 
-  it('resolves a Project neither target has seen, identically on both, and admits the event into it', async () => {
-    // `resolveProject` decides on `meta.changes` from an `INSERT ... SELECT ... WHERE`,
-    // and each target computes that in its own adapter — Cloudflare from D1's own
-    // metadata, self-hosted from whether bun:sqlite reports the statement as producing
-    // rows. A statement that inserts nothing and one that inserts a row must be
-    // distinguishable the same way on both, or one target creates Projects the other
-    // refuses.
+  it('answers an event for a Project neither target has as no Project, identically on both, and creates none', async () => {
     const out = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope(), '/events', { [PROJECT_HEADER]: 'proj_unseen' })));
-    agreeing(out, { status: 200, body: { persisted: true, projected: true } });
-  });
-
-  it('refuses past the Project ceiling identically on both, once each target is full', async () => {
-    const out = await onBoth(async (t) => {
-      const held = (await t.env.db.prepare(`SELECT COUNT(*) AS c FROM projects`).first<{ c: number }>())!.c;
-      const rows = Array.from({ length: MAX_PROJECTS - held }, (_, i) => `('fill_${i}','fill_${i}',0)`).join(',');
-      await t.env.db.prepare(`INSERT INTO projects (project_id, name, created_at) VALUES ${rows}`).run();
-      return t.fetch(memberPost(await t.token(), envelope(), '/events', { [PROJECT_HEADER]: 'proj_over' }));
-    });
-    agreeing(out, { status: 503, body: { persisted: false, code: 'unavailable', reason: 'unavailable' } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'no_project', reason: expect.any(String) } });
   });
 
   it('answers an authenticated member on an unmatched path identically on both', async () => {

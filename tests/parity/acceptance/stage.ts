@@ -26,8 +26,7 @@ export const joiningWalk = (walk: Walk, name: string, works: boolean, taken: (st
       const own = await worked(await fill(target, target.projectId, { word: unique('alpha'), count: 3, at: now - 3_600_000, repository: 'example/map' }, at));
       const arrive = async (arriving: Arriving): Promise<Others> => {
         await renew(target, at);
-        const word = unique('hidden'), [first, second] = [`p-${crypto.randomUUID()}`, `p-${crypto.randomUUID()}`] as const;
-        for (const id of [first, second]) expect((await createProject(target, id, `Project ${word}`)).status).toBe(201);
+        const word = unique('hidden'), first = await createProject(target, `Project ${word}`), second = await createProject(target, `Project ${word}`);
         const active = await worked(await fill(target, first, { word, ...arriving, at: now - 20 * DAY, agent: 'codex', repository: 'example/source' }, at));
         const archived = await fill(target, second, { word: `${word}old`, count: 3, at: now - 40 * DAY, repository: 'example/repo' }, at);
         expect((await owner(target, `/api/projects/${second}/archive`, { method: 'POST', body: '{}' })).status).toBe(200);

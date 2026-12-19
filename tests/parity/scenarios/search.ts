@@ -86,8 +86,7 @@ export const search: ParityScenario = {
     const base = `${target.url}/api/projects/${target.projectId}/search`;
     expect((await fetch(`${base}?q=${word}`, { headers: target.memberHeaders() })).status).toBe(401);
     expect((await fetch(`${base}?q=${word}&type=canopy`, { headers: target.ownerHeaders() })).status).toBe(400);
-    const foreign = `proj_foreign_${stamp}`;
-    expect((await createProject(target, foreign, 'Foreign')).status).toBe(201);
+    const foreign = await createProject(target, 'Foreign');
     expect((await owner<SearchAnswer>(target, `/api/projects/${foreign}/search?q=${word}`)).body.hits).toEqual([]);
 
     // Across Projects: the same ranking over the whole set, words only.

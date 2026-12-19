@@ -19,8 +19,7 @@ export const storage: ParityScenario = {
       expect(first.limit.state).toBe('known');
       for (const refused of [await putSetting(target, 'storage.plan', 'free'), await resetSetting(target, 'storage.plan')]) expect(refused.status).toBe(400);
     }
-    const named = { ...target, projectId: 'proj_storage' };
-    expect((await createProject(target, named.projectId, 'Storage')).status).toBe(201);
+    const named = { ...target, projectId: await createProject(target, 'Storage') };
     await captureSession(named, 'storage-session', 'How full is the database?', { ended: true });
     await target.clockWake();
 
@@ -31,7 +30,7 @@ export const storage: ParityScenario = {
     expect(figures.asOf).toBeGreaterThan(0);
     expect(figures.size.value).toBeGreaterThan(0);
     expect(figures.space).toMatchObject({ state: 'known', estimate: true });
-    expect(figures.space.projects.find((row: any) => row.projectId === 'proj_storage')).toMatchObject({ name: 'Storage' });
+    expect(figures.space.projects.find((row: any) => row.projectId === named.projectId)).toMatchObject({ name: 'Storage' });
     // One recorded day gives no rate, so no date either.
     expect(figures.growth.bytesPerDay).toEqual({ state: 'unknown', reason: 'history_too_short' });
     expect(figures.reachesLimit).toEqual({ state: 'unknown', reason: 'history_too_short' });

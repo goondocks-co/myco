@@ -58,13 +58,13 @@ async function main() {
   const token = MYCO_TOKENS.member.format(randomBytes(32).toString('base64url'));
   const memberId = `mem_${suffix}`;
   const machineId = `machine_${suffix}`;
-  const projectId = `proj_${suffix}`;
+  let projectId = '';
   const sessionId = `session_${suffix}`;
   const sub = String(Date.now());
   const body = `container persistence fixture ${suffix}\n`;
   const key = createHash('sha256').update(body).digest('hex');
   let owner: { cookie: string };
-  const member = { authorization: `Bearer ${token}`, 'x-myco-project': projectId, 'x-myco-protocol': '1' };
+  const member = { authorization: `Bearer ${token}`, 'x-myco-project': '', 'x-myco-protocol': '1' };
   const start = (name: string, selectedImage: string) => docker('run', '-d', '--name', name, '-v', `${mount}:/data`,
     '-p', `127.0.0.1:${PORT}:${PORT}`, '-e', `MYCO_PORT=${PORT}`, '-e', 'MYCO_BIND=all',
     '-e', `SESSION_SECRET=${secret}`, '-e', 'GITHUB_CLIENT_ID=container-smoke',
@@ -119,8 +119,10 @@ async function main() {
     if (!deploymentId) throw new Error('Bootstrap returned no Deployment identity');
     owner = { cookie: cookie(secret, sub, deploymentId) };
 
-    await request(`/api/projects`, { method: 'POST', headers: { ...owner, origin: BASE, 'content-type': 'application/json' },
-      body: JSON.stringify({ projectId, name: 'Container persistence smoke' }) }, 201);
+    const created = await (await request(`/api/projects`, { method: 'POST', headers: { ...owner, origin: BASE, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Container persistence smoke' }) }, 201)).json();
+    if (!created || typeof created !== 'object' || !('projectId' in created) || typeof created.projectId !== 'string') throw new Error('project creation answered no id');
+    projectId = member['x-myco-project'] = created.projectId;
     const bytes = Buffer.from(body);
     const stored = await (await request(`/blobs/${key}`, { method: 'POST',
       headers: { ...member, 'content-type': 'text/plain', 'content-length': String(bytes.length) }, body: bytes }, 200)).json();

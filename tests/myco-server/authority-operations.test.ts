@@ -7,7 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { activateSuccessor, detectLineageReplay, refreshMemberToken } from '@myco-server-worker/auth/tokens.js';
-import { admitProject, unarchiveProject } from '@myco-server-worker/db/storage/projects.js';
+import { createProject, unarchiveProject } from '@myco-server-worker/db/storage/projects.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
@@ -28,8 +28,8 @@ describe('active project count', () => {
   it('matches the projects through create, archive, unarchive, delete and restore', async () => {
     const { sqlite, db } = rig();
     expect(active(sqlite)).toEqual(realActive(sqlite));
-    await admitProject(db, { projectId: 'p1', name: 'One', now: NOW }, { kind: 'operator' });
-    await admitProject(db, { projectId: 'p2', name: 'Two', now: NOW }, { kind: 'operator' });
+    await createProject(db, 'p1', 'One', NOW);
+    await createProject(db, 'p2', 'Two', NOW);
     expect(active(sqlite)).toEqual(realActive(sqlite));
     await archiveProject(db, 'p1', 'mem_machine_1', NOW);
     expect(active(sqlite)).toEqual(realActive(sqlite));
@@ -44,14 +44,14 @@ describe('active project count', () => {
 
   it('refuses a create and an unarchive at the limit, in the commit that would exceed it', async () => {
     const { sqlite, db } = rig();
-    await admitProject(db, { projectId: 'held', name: 'Held', now: NOW }, { kind: 'operator' });
+    await createProject(db, 'held', 'Held', NOW);
     await archiveProject(db, 'held', 'mem_machine_1', NOW);
     const room = MAX_PROJECTS - realActive(sqlite).active;
     for (let i = 0; i < room; i += 1) sqlite.run(`INSERT INTO projects(project_id,name,created_at) VALUES('fill_${i}','Fill',1)`);
     expect(active(sqlite)).toEqual({ active: MAX_PROJECTS });
 
-    const refused = await admitProject(db, { projectId: 'over', name: 'Over', now: NOW }, { kind: 'operator' });
-    expect(refused).toEqual({ resolved: false, reason: 'refused' });
+    const refused = await createProject(db, 'over', 'Over', NOW);
+    expect(refused).toBe(false);
     expect(await unarchiveProject(db, 'held')).toEqual({ reason: 'project_limit', active: MAX_PROJECTS, limit: MAX_PROJECTS });
     expect(sqlite.query("SELECT archived_at FROM projects WHERE project_id='held'").get()).toEqual({ archived_at: NOW });
 
@@ -59,14 +59,6 @@ describe('active project count', () => {
     expect(active(sqlite)).toEqual({ active: MAX_PROJECTS - 1 });
     expect(await unarchiveProject(db, 'held')).toBe('restored');
     expect(active(sqlite)).toEqual({ active: MAX_PROJECTS });
-  });
-
-  it('binds a remote only to the project this admission created', async () => {
-    const { sqlite, db } = rig();
-    await admitProject(db, { projectId: 'p5', name: 'Five', now: NOW, remote: 'github.com/o/a' }, { kind: 'operator' });
-    expect(sqlite.query("SELECT project_id FROM project_remotes WHERE remote='github.com/o/a'").get()).toEqual({ project_id: 'p5' });
-    await admitProject(db, { projectId: 'p5', name: 'Five', now: NOW + 1, remote: 'github.com/o/other' }, { kind: 'operator' });
-    expect(sqlite.query("SELECT COUNT(*) AS n FROM project_remotes WHERE remote='github.com/o/other'").get()).toEqual({ n: 0 });
   });
 });
 

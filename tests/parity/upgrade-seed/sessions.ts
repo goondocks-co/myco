@@ -38,9 +38,14 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   await event(target, captured.sessionId, 'session.start', { agent: 'claude-code', branch: 'upgrade', startedAt: stamp }, stamp);
   const context = await fetch(`${target.url}/context/session`, {
     method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId: captured.sessionId, kind: 'start', remote: `https://example.test/upgrade/repo-${stamp}.git` }),
+    body: JSON.stringify({ sessionId: captured.sessionId, kind: 'start' }),
   });
   expect(context.status).toBe(200);
+  const joined = await fetch(`${target.url}/members/projects/resolve`, {
+    method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' },
+    body: JSON.stringify({ rootKey: 'a'.repeat(16), label: 'upgrade', projectId: target.projectId, remote: `https://example.test/upgrade/repo-${stamp}.git` }),
+  });
+  await expectPersisted(joined, 'upgrade join');
 
   await event(target, captured.sessionId, 'prompt', { promptId: captured.promptIds[0], text: `Plan the upgrade ${word}`, origin: 'user' }, stamp + 1);
   await event(target, captured.sessionId, 'attachment', { attachmentId: captured.attachmentId, promptId: captured.promptIds[0], blob: await blob(target, PNG, 'image/png'), description: 'a screenshot' }, stamp + 2);

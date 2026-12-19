@@ -8,7 +8,6 @@ import { browser, person, selectOwner, stopMember } from '../clients/identity.ts
 import { rawFixtureActors, seedSiblingTranscript, seedUnattributedRaw, type RawActors, type RawViewer, unlinkAccount } from '../owner-review/historical-authority.ts';
 
 type RequestFetch = (request: Request) => Promise<Response>;
-const PROJECT = 'proj_raw_privacy';
 const ATTACHMENT_PNG = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 96, 96, 96, 0, 0, 0, 5, 0, 1, 165, 246, 69, 64, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
 
 type Viewer = RawViewer;
@@ -16,8 +15,9 @@ type Viewer = RawViewer;
 /** The same raw-serving contract through either target's actual request pipeline. */
 export async function assertRawPrivacy(target: ParityTarget, requestFetch: RequestFetch = (request) => fetch(request), secret = SESSION_SECRET, actors?: RawActors): Promise<void> {
   const now = Date.now();
-  const created = await requestFetch(new Request(`${target.url}/api/projects`, { method: 'POST', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: JSON.stringify({ projectId: PROJECT, name: 'raw privacy' }) }));
+  const created = await requestFetch(new Request(`${target.url}/api/projects`, { method: 'POST', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'raw privacy' }) }));
   expect(created.status).toBe(201);
+  const { projectId: PROJECT } = await created.json() as { projectId: string };
   const people = actors ?? rawFixtureActors(target, async (sub, login) => `${SESSION_COOKIE}=${await signSession(secret, { aud: target.deploymentId, sub, login, iat: now, exp: now + 3_600_000 })}`);
   const [uploader, other, admin] = await people.enroll() as [Viewer, Viewer, Viewer];
   const readers = [

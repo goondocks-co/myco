@@ -304,22 +304,6 @@ describe('a prompt', () => {
   });
 });
 
-describe('a session start\'s repository remote', () => {
-  it('is asked of git by the helper, which sends it with the start: the Deployment binds it to the Project', async () => {
-    const repo = removeWhenTestsEnd(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-remote-'))));
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
-    git('init', '-q', '-b', 'main');
-    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'a');
-    git('remote', 'add', 'origin', 'https://github.com/acme/remote-binding.git');
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt, root: repo });
-    // The hook names where to ask, and reads no remote itself.
-    await runHook('session-start', { session_id: 'sess-remote', transcript_path: transcript('sess-remote'), cwd: repo }, { fetch: rig.fetch });
-    expect(readSessionState(spool().dir, 'sess-remote').contextAsks).toEqual([expect.objectContaining({ kind: 'start', remoteFrom: repo })]);
-    await runHook('user-prompt-submit', { session_id: 'sess-remote', prompt: 'p', transcript_path: transcript('sess-remote'), cwd: repo }, { helpers: 'run', fetch: rig.fetch });
-    expect(rig.env.sqlite.query(`SELECT remote FROM project_remotes`).all()).toEqual([{ remote: 'github.com/acme/remote-binding' }]);
-  });
-});
-
 describe('a session start', () => {
   const instructions = (text: string | null) => {
     rig.env.sqlite.query(`INSERT OR REPLACE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'cortex', ?, ?, 'test')`).run(text === null ? 0 : 1, Date.now());

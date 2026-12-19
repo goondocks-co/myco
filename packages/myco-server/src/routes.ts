@@ -216,7 +216,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleWorkerModels.declaration, method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },
   { authorization: handleMcp.declaration, method: 'POST', path: '/mcp', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: handleMcp },
   { authorization: handleJoin.declaration, method: 'POST', path: '/members/join', auth: 'enroll', handler: handleJoin },
-  { authorization: handleLinkGithub.declaration, method: 'POST', path: '/members/link-github', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, mintsAuthority: true, handler: handleLinkGithub },
+  { authorization: handleLinkGithub.declaration, method: 'POST', path: '/members/link-github', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleLinkGithub },
   // Deployment Settings as a member's CLI reads them: Deployment-wide, so no Project is read or created; writes stay on the dashboard's admin routes.
   { authorization: handleCreateMemberProject.declaration, method: 'POST', path: '/members/projects', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleCreateMemberProject },
   { authorization: handleResolveMemberProject.declaration, method: 'POST', path: '/members/projects/resolve', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleResolveMemberProject },
@@ -253,7 +253,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleStatus.declaration, method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
   { authorization: handleDiagnostics.declaration, method: 'GET', path: '/api/diagnostics', auth: 'session', authority: 'admin', handler: handleDiagnostics },
   { authorization: handleProjects.declaration, method: 'GET', path: '/api/projects', auth: 'session', authority: 'member', handler: handleProjects },
-  { authorization: handleCreateProject.declaration, method: 'POST', path: '/api/projects', auth: 'session', authority: 'admin', handler: handleCreateProject },
+  { authorization: handleCreateProject.declaration, method: 'POST', path: '/api/projects', auth: 'session', authority: 'member', handler: handleCreateProject },
   { authorization: handleArchiveProject.declaration, method: 'POST', path: '/api/projects/{projectId}/archive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/archive$`), auth: 'session', authority: 'admin', handler: handleArchiveProject },
   { authorization: handleUnarchiveProject.declaration, method: 'POST', path: '/api/projects/{projectId}/unarchive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/unarchive$`), auth: 'session', authority: 'admin', handler: handleUnarchiveProject },
   { authorization: handleRenameProject.declaration, method: 'PATCH', path: '/api/projects/{projectId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRenameProject },

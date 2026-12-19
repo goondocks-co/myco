@@ -22,7 +22,7 @@ import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { RECEIPT_COLLISIONS_META_KEY } from '@myco-server-worker/db/schema.js';
-import { failingStatement } from './helpers/store-faults.js';
+import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { sqliteD1, unmasked } from './helpers/d1.js';
 import { blobPost, envelope, memberHeaders, publishFixtureDocuments, sqliteEnv, uuid } from './helpers/fixtures.js';
@@ -108,11 +108,9 @@ describe('a session block for a session this machine may not write', () => {
   it('answers the refusal over the route when the session is deleted after the route admitted it', async () => {
     const { e, token, ctx } = await member();
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', ?, 'machine_1', ?, 1, 1)`, [SESSION, ctx.tokenId]);
-    // The repository binding is the route's first write after its read; the session is deleted the moment it lands.
-    e.sqlite.run(`CREATE TRIGGER deleted_after_admission AFTER INSERT ON project_remotes BEGIN
-      INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES ('proj_1', '${SESSION}', 1, 'm'); END`);
-    const res = await worker.fetch(new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(token),
-      body: JSON.stringify({ sessionId: SESSION, kind: 'start', remote: 'https://github.com/example/repo.git' }) }), e.env);
+    const deleting = changingAtStatement(e.db, 'context.sessionRecord', () => e.sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES ('proj_1', '${SESSION}', 1, 'm')`));
+    const res = await worker.fetch(start(token), { ...e.env, MYCO_DB: deleting.store });
+    expect(deleting.landed()).toBe(true);
     expect(await res.json()).toMatchObject({ persisted: false, code: 'session_tombstoned' });
     expect(rows(e.sqlite, `SELECT 1 FROM session_injections`)).toEqual([]);
   });

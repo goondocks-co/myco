@@ -1,3 +1,4 @@
+import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
@@ -57,7 +58,7 @@ function rig(options: { key?: boolean } = {}) {
   };
   /** Seeds a Project whose machine joined from `remote`, that remote bound by `boundBy` (an administrator unless named). */
   const project = async (projectId: string, name: string, remote: string, boundBy: string | null = PRINCIPAL.id) => {
-    expect((await call('POST', '/api/projects', { projectId, name })).status).toBe(201);
+    await createProject(fixture.db, projectId, name, 1);
     bind(projectId, remote, boundBy);
   };
   const bind = (projectId: string, remote: string, boundBy: string | null = PRINCIPAL.id) =>
@@ -188,7 +189,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     await r.call('POST', '/api/github-app/accounts', { installationId: OPERATOR.installationId });
     await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId });
     await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
-    for (const id of ['proj_c', 'proj_d']) expect((await r.call('POST', '/api/projects', { projectId: id, name: id.slice(-1) })).status).toBe(201);
+    for (const id of ['proj_c', 'proj_d']) await createProject(r.db, id, id.slice(-1), 1);
     for (const id of ['proj_2', 'proj_c', 'proj_d']) await r.call('PUT', `/api/projects/${id}/repository`, { installationId: STRANGER.installationId, repositoryId: 7770001, branch: 'main', revision: null });
     r.github.state.suspended.add(STRANGER.installationId);
     const sampled = await r.setup();

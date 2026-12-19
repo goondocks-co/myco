@@ -77,7 +77,7 @@ import { legacyProjectNames, legacyRealpath, legacyVaultStamp } from '@myco/memb
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
-import { cutoverAbsentFolder, cutoverForeignBinding } from '@goondocks/myco-shared/setup-guidance';
+import { cutoverAbsentFolder, cutoverForeignBinding, cutoverMissingProject } from '@goondocks/myco-shared/setup-guidance';
 import { folderTranscriptDiscovery } from '../symbionts/settings-folders.js';
 
 export const CUTOVER_HELP = `Usage: myco cutover [options]
@@ -685,8 +685,18 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
         err('   Nothing was changed.');
         return false;
       }
-      deps.onPlan?.(plan.flatMap((s) => s.actions.flatMap((a) => a.outcomes)));
       const state = readCutoverState(mycoHome);
+      const destinationEnd = async (projectId: string, serverUrl: string) => {
+        const membership = listDeploymentMemberships(mycoHome).find(member => deploymentUrl(member.serverUrl) === serverUrl);
+        return membership === undefined ? 'sign-in-required' as const : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, deps.fetch));
+      };
+      // History goes to the project of the same id, which an import never creates.
+      for (const { projectId, vault, destination } of cutover.projects) {
+        if (destination.kind !== 'destination' || completedLegacyVault(state.migrations?.[vault]?.projects[projectId]?.vault)) continue;
+        if (await destinationEnd(projectId, destination.serverUrl) === 'project_deleted') problem(cutoverMissingProject(projectId, destination.serverUrl));
+      }
+      if (!ok) { err('   Nothing was changed.'); return false; }
+      deps.onPlan?.(plan.flatMap((s) => s.actions.flatMap((a) => a.outcomes)));
       let stoppedSources = vaults;
       const consentedSource = JSON.stringify(cutoverSourcePlan(cutover));
       let acknowledgedSource = consentedSource;
@@ -844,10 +854,6 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             }
             out(`   ${legacyMovedNotice(projectNames.get(project.projectId)!, endedBy === 'project_archived' ? 'archived' : 'deleted')}`);
           };
-          const destinationEnd = async () => {
-            const membership = listDeploymentMemberships(mycoHome).find(member => deploymentUrl(member.serverUrl) === dest.serverUrl);
-            return membership === undefined ? 'sign-in-required' as const : legacyDestinationEnd(new ServerClient({ ...membership, projectId: project.projectId }, deps.fetch));
-          };
           if (!resumedVault) {
             const legacy: LegacyImportReport = await runLegacyImport({ sources: [copies.get(project.vault)!], project: project.projectId, serverUrl: dest.serverUrl, dryRun: dry, includeTranscripts: cutover.options.importTranscripts === true }, { ...importDeps, progress: (l) => out(`   ${l}`) });
             for (const line of legacyReportLines(legacy, dry, { policySummary: false })) out(`   ${line}`);
@@ -873,7 +879,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             continue;
           }
           if (resumedVault) {
-            const endedBy = await destinationEnd();
+            const endedBy = await destinationEnd(project.projectId, dest.serverUrl);
             if (endedBy === 'project_archived' || endedBy === 'project_deleted') {
               finishTerminal(endedBy);
               continue;
@@ -895,7 +901,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
           );
           const transcriptsComplete = transcriptImportComplete(transcripts) && transcripts.projects.every((p) => !p.notAttempted);
           if (!transcriptsComplete && completedLegacyVault(receipt?.vault)) {
-            const endedBy = await destinationEnd();
+            const endedBy = await destinationEnd(project.projectId, dest.serverUrl);
             if (endedBy === 'project_archived' || endedBy === 'project_deleted') { finishTerminal(endedBy); continue; }
           }
           if (receipt !== undefined) {

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { first } from '@myco-server-worker/db/index.js';
 import { remoteProject } from '@myco-server-worker/db/storage/project-remotes.js';
 import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
@@ -65,78 +64,6 @@ describe('normalizeRemote', () => {
       'file:///Users/chris/upstream.git',
     ];
     expect(notRemotes.map(normalizeRemote)).toEqual(notRemotes.map(() => null));
-  });
-});
-
-/**
- * The binding itself, executed.
- *
- * `remote` is the primary key, so one remote naming at most one Project is a
- * property of the table rather than a rule a writer keeps. These read the rows
- * back rather than asserting the call's answer: `recordProjectRemote` answers
- * false both for a collision and for a repeat, and only the stored row says
- * which Project the name still points at.
- */
-describe('binding a remote to a Project', () => {
-  const NOW = 1_700_000_000_000;
-  const A = 'proj_one';
-  const B = 'proj_two';
-
-  function store(): { db: RelationalStore; sqlite: Database } {
-    const sqlite = schemaSqlite();
-    for (const p of [A, B]) sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, ?)`).run(p, p, NOW);
-    return { db: sqliteRelationalStore(sqlite), sqlite };
-  }
-
-  it('binds on first sight and answers the Project the remote names', async () => {
-    const { db } = store();
-    const remote = normalizeRemote('git@github.com:goondocks/myco.git')!;
-    expect(await projectForRemote(db, remote)).toBeNull();
-    expect(await recordProjectRemote(db, A, remote, NOW, null)).toBe(true);
-    expect(await projectForRemote(db, remote)).toBe(A);
-  });
-
-  it('answers false for the same Project sending the same remote again, and rebinds nothing', async () => {
-    const { db, sqlite } = store();
-    const remote = normalizeRemote('https://github.com/goondocks/myco')!;
-    expect(await recordProjectRemote(db, A, remote, NOW, null)).toBe(true);
-    expect(await recordProjectRemote(db, A, remote, NOW + 1000, null)).toBe(false);
-    expect(sqlite.query(`SELECT project_id AS p, first_seen_at AS t FROM project_remotes`).all())
-      .toEqual([{ p: A, t: NOW }]);
-  });
-
-  /**
-   * The collision is the one-remote-one-Project rule doing its job. The second
-   * Project is not told, and the ignored write is emitted so an owner can see a
-   * repository resolving to someone else's Project rather than wonder why.
-   */
-  it('leaves a bound remote with the Project that claimed it, and emits the ignored write', async () => {
-    const { db, sqlite } = store();
-    const remote = normalizeRemote('git@github.com:goondocks/myco.git')!;
-    await recordProjectRemote(db, A, remote, NOW, null);
-
-    const emitted: string[] = [];
-    const log = console.log;
-    console.log = (line: string) => { emitted.push(line); };
-    try {
-      expect(await recordProjectRemote(db, B, remote, NOW + 1, null)).toBe(false);
-    } finally {
-      console.log = log;
-    }
-    expect(await projectForRemote(db, remote)).toBe(A);
-    expect(sqlite.query(`SELECT COUNT(*) AS n FROM project_remotes`).get()).toEqual({ n: 1 });
-    expect(emitted.map((l) => JSON.parse(l) as Record<string, unknown>).filter((event) => event.kind === 'remote_bound'))
-      .toEqual([{ kind: 'remote_bound', remote, projectId: B, status: 'held' }]);
-  });
-
-  it('keeps two spellings of one repository on one row, and two repositories apart', async () => {
-    const { db, sqlite } = store();
-    for (const written of ['git@github.com:goondocks/myco.git', 'https://github.com/goondocks/myco']) {
-      await recordProjectRemote(db, A, normalizeRemote(written)!, NOW, null);
-    }
-    await recordProjectRemote(db, B, normalizeRemote('git@gitlab.com:goondocks/myco.git')!, NOW, null);
-    expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes ORDER BY remote`).all())
-      .toEqual([{ remote: 'github.com/goondocks/myco', p: A }, { remote: 'gitlab.com/goondocks/myco', p: B }]);
   });
 });
 

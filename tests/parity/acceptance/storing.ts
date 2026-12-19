@@ -59,7 +59,7 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
     if (write === undefined) { coverage.fail(entry, 'everyone', 'writes.ts gives it no request'); continue; }
     await settleSignIns(target);
     const placed = entry.projects === 'one' && entry.names, control = presents(entry, owner) ? owner : holder;
-    const sending = personas.filter(persona => presents(entry, persona)), closed = sending.filter(persona => declaredRefusal(entry, persona)), admitted = sending.filter(persona => !closed.includes(persona) && !(write.owed && confined(persona)));
+    const sending = personas.filter(persona => presents(entry, persona)), closed = sending.filter(persona => declaredRefusal(entry, persona)), admitted = sending.filter(persona => !closed.includes(persona));
     /** Sends one request, named as its sender, the Project and the records it needed say, and keeps what it said. */
     const sends = async (persona: Persona, held: Held, needed: Needed, project = held.projectId) => {
       const asked = asking(walker, persona, held, project), ask = await write.ask(asked, needed), answer = await send(entry, asked, ask);

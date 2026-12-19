@@ -38,6 +38,7 @@ export const IMPORT_STOP_WORDS: Readonly<Record<string, string>> = {
   route_missing: 'that Deployment does not offer import; ask its operator to update the Deployment, then run the command again',
   protocol: 'the Deployment and this machine use incompatible Myco versions; update both, then run the command again',
   retry: 'the request could not finish; check the connection and run the command again',
+  no_project: 'that Deployment holds no project you can reach for these records; they stay on this machine, and its operator can say which project should hold them',
   refused: 'the Deployment refused a record; review the causes above, correct the record or ask its operator for help, then run the command again',
   unreachable: 'the connection did not recover in time; check the connection and run the command again',
   failed: 'some records could not be sent; fix the causes above and run the command again',

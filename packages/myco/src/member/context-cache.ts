@@ -44,8 +44,8 @@ export interface ProjectContextCache {
 
 /** What a hook asks the helper to fetch for its session. */
 export type ContextAskRequest =
-  | { kind: 'start'; remote?: string; remoteFrom?: string; at: number }
-  | { kind: 'compact'; compaction: number; remote?: string; remoteFrom?: string; at: number }
+  | { kind: 'start'; at: number }
+  | { kind: 'compact'; compaction: number; at: number }
   | { kind: 'subagent'; subagentId?: string; agentId?: string; agentType?: string; at: number }
   /**
    * A `v1` ask (`identity` set) names its prompt by the id the agent's declaration derives, with the scheme it derived

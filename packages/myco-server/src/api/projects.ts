@@ -1,5 +1,6 @@
 import { createProjectOperation, deploymentSummary, projectCommand } from '../auth/operation-handler.js';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
+import { CREATION_REFUSED } from './member-projects.js';
 import { badRequest, notFound, ok } from './scope.js';
 
 /** `GET /api/projects`: the projects that accept capture; `?include=archived` lists the archived ones too. */
@@ -35,9 +36,19 @@ export const handleRenameProject = projectCommand('rename', ({ form, fields }) =
   return name.length === 0 || name.length > PROJECT_NAME_MAX ? badRequest('name is required') : name;
 }, (outcome, { projectId, input: name }) => outcome === 'absent' ? notFound() : ok({ projectId, name }));
 
-/** Create a project. The owner API onboards a project so a first token can be minted for it; `scripts/mint-local.ts` remains the break-glass mirror. */
-export const handleCreateProject = createProjectOperation(({ form, unnamed, name }) => {
+/**
+ * `POST /api/projects` with `{ name }`: a project with its creator in it, for any member while this Deployment lets
+ * members create projects, and for an administrator always. Its id is this Deployment's to choose, and in the answer.
+ */
+export const handleCreateProject = createProjectOperation(({ form, fields: { name } }) => {
   if (form !== 'object') return badRequest('body must be a JSON object');
-  if (unnamed) return badRequest('projectId must match the project-id grammar');
-  return typeof name === 'string' ? { name } : badRequest('name is required');
-}, result => result.refused === undefined ? Response.json(result, { status: 201 }) : badRequest(result.refused === 'exists' ? 'project already exists' : result.refused));
+  return typeof name === 'string' ? { name, remote: null } : badRequest(CREATION_REFUSED.invalid_field);
+}, (result, now) => {
+  if (!('refused' in result)) return Response.json({ projectId: result.projectId, name: result.name, createdAt: now }, { status: 201 });
+  switch (result.refused) {
+    case 'invalid_field': return badRequest(CREATION_REFUSED.invalid_field);
+    case 'auto_create_off': return Response.json({ error: result.refused, reason: 'only an admin creates projects on this server' }, { status: 403 });
+    case 'refused': return Response.json({ error: 'project_limit', reason: CREATION_REFUSED.refused }, { status: 409 });
+    case 'held': case 'archived': throw new Error('A creation without an address was refused for one');
+  }
+});

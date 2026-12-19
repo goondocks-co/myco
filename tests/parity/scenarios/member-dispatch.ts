@@ -52,8 +52,7 @@ export const memberDispatch: ParityScenario = {
       expect((await dispatch(admin, {})).status).toBe(200);
 
       // A task a capability gates is refused, to a member and an admin alike, where the Project has it off.
-      const gated = `parity-member-gate-${Date.now()}`;
-      expect((await createProject(target, gated, gated)).status).toBe(201);
+      const gated = await createProject(target, 'Gated');
       expect((await putCapability(target, 'vault_evolution', false, gated)).status).toBe(200);
       for (const headers of [member, admin]) {
         const res = await fetch(`${target.url}/api/harness/dispatch`, { method: 'POST', headers, body: JSON.stringify({ task: 'extract-curate', projectId: gated }) });

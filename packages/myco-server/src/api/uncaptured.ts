@@ -64,7 +64,8 @@ export interface ConnectRequest {
 /**
  * Why a connect is refused, in `error`, with words in `reason`: the project that holds the repository's remote is
  * archived (409), another project holds its remote (409), or no project holds it and the machine's member may not
- * start one (400).
+ * start one (400). A remote held by a project this person is not in answers `no_project` (409), in the words
+ * `REPOSITORY_HELD`.
  */
 export type ConnectRefusalCode = typeof connectRefusal.values[number];
 

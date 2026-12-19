@@ -9,12 +9,11 @@ import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
-import { admittedProjects, exchangeAdmission, registeredDecision, type Authorized } from './auth/authorization.js';
+import { admittedProjects, exchangeAdmission, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
-import { ProjectNotRegistered } from './core/project-creation.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
@@ -47,7 +46,7 @@ import { forbiddenToMember } from './auth/roles.js';
 import { authenticateGrant, GRANT_KEY_PATTERN, touchGrant } from './auth/grants.js';
 import { sha256Hex } from './hash.js';
 import { readBoundedBody, blobCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from './ingest/body.js';
-import { PROJECT_ARCHIVED } from './ingest/projects.js';
+import { PROJECT_ARCHIVED } from './db/storage/project-archive.js';
 import { classify, emit, SchemaMismatchError, UNAVAILABLE, WriteFencedError, type Classifier } from './telemetry.js';
 import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
@@ -278,14 +277,6 @@ function protocolSupported(request: Request): boolean {
 
 /** A handler failure on any member route, classified once for all: it answers 503 in the route's shape and is retried — a token revoked between its authentication and a write that requires it live included; the retry meets the token's new state at authentication. */
 function failed(env: ServerEnv, auth: MemberAuth, route: MemberRoute, err: unknown): Response {
-  // Creation that is off or at its ceiling is 503 with retry-after, NOT a terminal refusal. Both are the Deployment's
-  // and only an operator can clear them — nothing the member sends differs next time,
-  // which is the definition of the retryable side of a member route's contract. A
-  // terminal answer here would misname the cause.
-  if (err instanceof ProjectNotRegistered) {
-    emit({ kind: err.off ? 'project_creation_disabled' : 'project_limit_reached', memberId: auth.memberId, tokenId: auth.tokenId });
-    return unavailableFor(route);
-  }
   const shape = shapeOf(route);
   const errorClass = classify(err, errorClassifierOf(env));
   emit({ kind: shape === 'stored' ? 'blob_error' : shape === 'refreshed' ? 'refresh_error' : shape === 'answered' ? 'mcp_error' : 'ingest_error', memberId: auth.memberId, tokenId: auth.tokenId, error_class: errorClass });
@@ -311,7 +302,7 @@ function machineContractHeaders(request: Request): { machineSettingsFeature?: tr
   };
 }
 
-/** Order: route → public → source identity → credential shape → authenticate → successor activation (a successor's first authenticated use takes over its predecessor's held bytes and revokes it, once) → token limit → protocol window → route kind → machine identity (a token without one is refused every write, on every member route, in the route's shape) → project header (a request naming no Project in grammar is refused before its body is read) → body (json routes: bounded read; stream routes: content-length required and capped, body left to the handler) → project resolution (the first write on the path, so it runs after every refusal the caller cannot retry into success; a Deployment at its Project ceiling answers 503 with retry-after rather than a refusal: nothing the caller sends differs next time) → handler. The source bucket is charged only when a request ends without a member identity: that refusal answers 429 once the bucket is exhausted and 401 before. An authenticated member never charges the source bucket and is never refused by source, on matched and unmatched routes alike. After authentication, a failure of the caller's own request answers 200 with a reason and is never retried; a failure on the server's side — a limiter, a handler, or the storage behind it — answers 503 with retry-after and is retried, in the route's own refusal shape once the route is known. Every response after authentication carries the server's protocol number; responses before it do not. */
+/** Order: route → public → source identity → credential shape → authenticate → successor activation (a successor's first authenticated use takes over its predecessor's held bytes and revokes it, once) → token limit → protocol window → route kind → machine identity (a token without one is refused every write, on every member route, in the route's shape) → project header (a request naming no Project in grammar is refused before its body is read) → body (json routes: bounded read; stream routes: content-length required and capped, body left to the handler) → project admission (a Project the caller may not see and one that never existed answer alike, and neither is created) → handler. The source bucket is charged only when a request ends without a member identity: that refusal answers 429 once the bucket is exhausted and 401 before. An authenticated member never charges the source bucket and is never refused by source, on matched and unmatched routes alike. After authentication, a failure of the caller's own request answers 200 with a reason and is never retried; a failure on the server's side — a limiter, a handler, or the storage behind it — answers 503 with retry-after and is retried, in the route's own refusal shape once the route is known. Every response after authentication carries the server's protocol number; responses before it do not. */
 export function createServer(deps: ServerDeps) {
   async function run(request: Request, env: ServerEnv, contextTimings?: ContextTimings): Promise<Response> {
     const url = new URL(request.url);
@@ -660,16 +651,14 @@ export function createServer(deps: ServerDeps) {
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'project_header');
 
     const admit = async (body?: string): Promise<Response | Authorized> => {
-      const asked = await authorizeHttp(env, route.authorization, principal,
+      const decision = await authorizeHttp(env, route.authorization, principal,
         { projectId, params, capture: captureRoute(route), body: body && route.authorization.resource !== 'protocol' ? parseJsonObject(body) ?? {} : {} }, now);
-      const decision = asked.kind === 'refused' ? asked : await registeredDecision(asked, deps.now, now);
       if (decision.kind === 'refused') {
         switch (decision.code) {
           case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
           case 'spore_import': return refuse(auth, shapeOf(route), SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
           case 'project_archived': return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
-          case 'bootstrap': return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
-          case 'malformed': case 'no_selector': case 'write_target': case 'lookup_miss':
+          case 'bootstrap': case 'repository_held': case 'malformed': case 'no_selector': case 'write_target': case 'lookup_miss':
           case 'not_found': case 'ended': case 'unserved': case 'not_admin':
           case 'fresh_needs_admin': case 'not_owner': case 'owner_pending': case 'member_revoked':
           case 'not_claimant': case 'credential_edit': case 'no_run': case 'run_scope':
@@ -702,10 +691,6 @@ export function createServer(deps: ServerDeps) {
       const sentAt = request.headers.get(MEMBER_SENT_AT_HEADER);
       if (sentAt !== null && (!/^\d+$/.test(sentAt) || !Number.isSafeInteger(Number(sentAt)))) {
         return refuse(auth, shapeOf(route), `${MEMBER_SENT_AT_HEADER} must be a non-negative safe integer in epoch milliseconds`, 'invalid_field');
-      }
-      if (route.authorization.action === 'bootstrap') {
-        const malformed = emptyBodyRefusal(body.text);
-        if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
       const admission = await admit(body.text);
       if (admission instanceof Response) return admission;
@@ -751,7 +736,7 @@ export function createServer(deps: ServerDeps) {
       if (authorization.kind === 'refused') {
         const { code, message } = authorization;
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
-        if (code === 'no_project') return refuse(auth, shapeOf(route), message, code);
+        if (code === 'no_project' || code === 'repository_held') return refuse(auth, shapeOf(route), message, 'no_project');
         if (code === 'not_found' && route.authorization.resolver === 'member') return Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] });
         if (code === 'bootstrap') return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });

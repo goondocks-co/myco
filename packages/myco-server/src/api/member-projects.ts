@@ -5,19 +5,17 @@
  * the projects to pick one, or creates one named for the folder. Both are credential-scoped member routes, answered to
  * any live member.
  *
- * Creating a project is not new authority. A member's capture already creates the project its header names the first
- * time the Deployment sees it (`ingest/projects.ts` `resolveProject`), under the same `MAX_PROJECTS` ceiling; this
- * route makes that creation explicit and named, so the dashboard shows the project before its first session.
- * Renaming, archiving and every other change to a project stay with an admin on the dashboard.
+ * A member creates a project while this Deployment lets members create them, and is in the project they create. Renaming, archiving and every other change to a project stay with an admin on the dashboard.
  */
 import { emptyBody } from '../auth/members.js';
 import { credentialOperation, credentialSummary, joinProjectOperation, remoteLookupOperation, repositoryOperation } from '../auth/operation-handler.js';
-import { MAX_PROJECTS } from '../constants.js';
+import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import {
   HELD_STATES,
   type HeldState,
+  isProjectId,
   MAX_REMOTE_CHARS,
-  normalizeRemote,
+  normalizeRemote, REPOSITORY_HELD,
 } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { RepositoryState } from '../core/repository-placement.js';
@@ -25,11 +23,11 @@ import { ROOT_KEY } from '../core/settings.js';
 import { isUncapturedReason, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { ok } from './scope.js';
 
-/** What a member's machine is told when no Project was created for it. */
-const CREATION_REFUSED = {
+/** What a person is told when no Project was created for them. */
+export const CREATION_REFUSED = {
   invalid_field: `name is required, at most ${PROJECT_NAME_MAX} characters`,
   auto_create_off: 'this server creates projects only on the dashboard; an admin connects this repository',
-  refused: `this server already holds ${MAX_PROJECTS} projects; an admin can archive one from the dashboard`,
+  refused: PROJECT_LIMIT_REACHED,
 };
 
 /** `POST /members/projects/list`: every project that accepts capture, newest activity first, with its session count. */
@@ -42,12 +40,22 @@ export const handleMemberProjectByRemote = remoteLookupOperation(
   project => ok({ persisted: true, project }));
 
 /**
- * `POST /members/projects` with `{ name }`: create a project for the member to connect a folder to, under the same
- * ceiling capture creates projects under. Answers the new project's id; a Deployment at its ceiling creates nothing and
- * says so.
+ * `POST /members/projects` with `{ name, remote? }`: create a project for the member to connect a folder to, holding the
+ * folder's remote. A remote a project already holds creates nothing: `created: false` names that project, where the
+ * member may reach it. A Deployment at its ceiling creates nothing and says so.
  */
-export const handleCreateMemberProject = joinProjectOperation(({ name }) => ({ name: typeof name === 'string' ? name : '' }), result =>
-  ok(result.refused === undefined ? { persisted: true, ...result } : { persisted: false, code: result.refused, reason: CREATION_REFUSED[result.refused] }));
+export const handleCreateMemberProject = joinProjectOperation(({ fields: { name, remote } }) => {
+  const misnamed = remoteRefusal(remote);
+  if (misnamed !== null) return invalid(misnamed);
+  return { name: typeof name === 'string' ? name : '', remote: typeof remote === 'string' ? normalizeRemote(remote) : null };
+}, result => {
+  if (!('refused' in result)) return ok({ persisted: true, ...result });
+  switch (result.refused) {
+    case 'held': return heldElsewhere();
+    case 'archived': return ok({ persisted: false, code: result.refused, reason: missedReason(result.refused, 'holder') });
+    case 'invalid_field': case 'auto_create_off': case 'refused': return ok({ persisted: false, code: result.refused, reason: CREATION_REFUSED[result.refused] });
+  }
+});
 
 /** The longest folder name a repository is reported under. */
 const LABEL_MAX = 128;
@@ -68,7 +76,8 @@ function repositoryOf(body: Readonly<Record<string, unknown>>): { rootKey: strin
   if (!ROOT_KEY.test(rootKey)) return 'rootKey must be a repository key';
   const label = typeof body.label === 'string' ? body.label.trim() : '';
   if (label.length === 0 || label.length > LABEL_MAX || !LABEL.test(label)) return `label must be a folder name of at most ${LABEL_MAX} characters`;
-  if (body.remote !== undefined && (typeof body.remote !== 'string' || body.remote.length > MAX_REMOTE_CHARS)) return `remote must be at most ${MAX_REMOTE_CHARS} characters`;
+  const misnamed = remoteRefusal(body.remote);
+  if (misnamed !== null) return misnamed;
   const held = body.held ?? 'held';
   if (!(HELD_STATES as readonly unknown[]).includes(held)) return 'held must be held, full or expired';
   const sessions = body.sessions ?? 1;
@@ -82,6 +91,11 @@ type RepositoryAnswer =
   | { persisted: false; code: UncapturedReason | 'invalid_field' | 'no_project'; reason: string };
 
 const invalid = (reason: string): Response => ok({ persisted: false, code: 'invalid_field', reason } satisfies RepositoryAnswer);
+/** A remote as a request may carry it; a checkout whose remote names no host is an ordinary one, and is read as having none. */
+const remoteRefusal = (remote: unknown): string | null =>
+  remote === undefined || (typeof remote === 'string' && remote.length <= MAX_REMOTE_CHARS) ? null : `remote must be at most ${MAX_REMOTE_CHARS} characters`;
+/** The address belongs to a Project this person is not in. */
+const heldElsewhere = (): Response => ok({ persisted: false, code: 'no_project', reason: REPOSITORY_HELD } satisfies RepositoryAnswer);
 /** What a machine is told when its stored connections kept an edit from landing. */
 const unwritten = ({ refused, detail }: { refused: string; detail?: string }): Response =>
   Response.json({ persisted: false, code: refused, reason: detail ?? 'the connections changed; retry the edit' }, { status: refused === 'conflict' ? 409 : 400 });
@@ -93,21 +107,23 @@ function missedReason(missed: UncapturedReason, of: 'told' | 'holder' | null): s
 }
 
 /**
- * `POST /members/projects/resolve` with `{ rootKey, label, remote? }`: the project a repository on the member's machine
- * joins. A repository the machine is told to connect joins what it is told; any other joins the project its remote
- * names, or one created for it under its folder name while this Deployment lets machines create projects. A repository
- * with no remote joins only when it is told to. A repository that joins is no longer reported; one that cannot is
+ * `POST /members/projects/resolve` with `{ rootKey, label, remote?, projectId? }`: the project a repository on the
+ * member's machine joins. It joins the project named, or else what the machine is told to connect it to, and its remote
+ * is bound there while no project holds it. Any other joins the project its remote names, or one created for it under its
+ * folder name while this Deployment lets machines create projects. A repository with no remote joins only by name. A
+ * remote held by a project the member is not in joins nothing and is not reported. A repository that joins is no longer reported; one that cannot is
  * reported for "Needs you", with why.
  */
 export const handleResolveMemberProject = repositoryOperation('resolve', ({ fields }) => {
   const repository = repositoryOf(fields);
   if (typeof repository === 'string') return invalid(repository);
+  if (fields.projectId !== undefined && (typeof fields.projectId !== 'string' || !isProjectId(fields.projectId))) return invalid('projectId must be a project id');
   const { label, held, sessions } = repository;
   return { label, held, sessions };
 }, result => {
   if ('projectId' in result) return ok({ persisted: true, projectId: result.projectId, name: result.name, created: result.created } satisfies RepositoryAnswer);
   if ('missed' in result) return ok({ persisted: false, code: result.missed, reason: missedReason(result.missed, result.of) } satisfies RepositoryAnswer);
-  if (result.refused === 'no_project') return ok({ persisted: false, code: result.refused, reason: 'Project not found' } satisfies RepositoryAnswer);
+  if (result.refused === 'held') return heldElsewhere();
   return unwritten(result);
 });
 

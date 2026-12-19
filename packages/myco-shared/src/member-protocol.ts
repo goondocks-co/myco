@@ -468,6 +468,8 @@ export const MACHINE_UNCAPTURED_REASONS = ['outside_folders', 'no_remote'] as co
 
 /** Where a machine asks which project a repository joins: `{ rootKey, label, remote? }`. */
 export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';
+/** What a person is told of a repository whose address belongs to a Project they may not see, whatever state it is in. */
+export const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
 /** Where a member looks up an existing Project by the normalized repository remote. */
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** Where a machine reports a repository it will not join on its own: `{ rootKey, label, remote?, reason }`. */

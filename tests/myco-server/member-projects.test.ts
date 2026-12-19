@@ -1,13 +1,12 @@
 /**
  * `POST /members/projects/list` and `POST /members/projects`: a member's own view of the Deployment's projects, and
- * the project it creates to connect a folder to (#1499). Any live member reaches both over its CLI credential;
- * creation is capture's own implicit creation made explicit, under the same ceiling.
+ * the project it creates to connect a folder to (#1499). Any live member reaches both over its CLI credential.
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
-import { resolveProject } from '@myco-server-worker/ingest/projects.js';
+import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 
 const post = (path: string, token: string, body: unknown) =>
@@ -63,15 +62,11 @@ describe('a member\'s projects', () => {
     expect(count()).toBe(before);
     for (let i = count(); i < MAX_PROJECTS; i += 1) e.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 0)`, [`proj_fill_${i}`, `fill ${i}`]);
     const full = await (await worker.fetch(post('/members/projects', t.token, { name: 'one more' }), e.env)).json() as { persisted: boolean; reason: string };
-    expect(full.persisted).toBe(false);
-    expect(full.reason).toContain(`${MAX_PROJECTS} projects`);
+    expect(full).toMatchObject({ persisted: false, reason: PROJECT_LIMIT_REACHED });
     expect(count()).toBe(MAX_PROJECTS);
-    // The remedy it names holds: an archived project no longer counts toward the ceiling, for a member's creation and for
-    // capture's own.
+    // An archived project no longer counts toward the ceiling.
     e.sqlite.run(`UPDATE projects SET archived_at = 1, archived_by = 'mem_m' WHERE project_id = 'proj_fill_${MAX_PROJECTS - 1}'`);
     const made = await (await worker.fetch(post('/members/projects', t.token, { name: 'one more' }), e.env)).json() as { persisted: boolean };
     expect(made.persisted).toBe(true);
-    e.sqlite.run(`UPDATE projects SET archived_at = 1, archived_by = 'mem_m' WHERE project_id = 'proj_fill_${MAX_PROJECTS - 2}'`);
-    expect(await resolveProject(e.db, 'proj_captured_first', Date.now())).toEqual({ resolved: true, archived: false });
   });
 });

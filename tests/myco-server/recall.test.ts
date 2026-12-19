@@ -1003,15 +1003,12 @@ describe('POST /context/session', () => {
       expect(String(sub.context)).toContain(SUBAGENT_CORTEX_GUIDANCE);
     }
     expect(e.sqlite.query(`SELECT COUNT(*) AS n FROM session_injections`).get()).toEqual({ n: 0 });
-    // Nor does a preview bind the repository it names: no session start has named it.
-    expect((await answer(e, token, { kind: 'start', preview: true, remote: 'https://github.com/acme/previewed.git' })).persisted).toBe(true);
-    expect(e.sqlite.query(`SELECT COUNT(*) AS n FROM project_remotes`).get()).toEqual({ n: 0 });
     // A preview names no session; one that does is refused, and the session's own start is served as ever.
     expect((await answer(e, token, { sessionId: 's1', kind: 'start', preview: true })).code).toBe('parse');
     expect((await answer(e, token, { sessionId: 's1', kind: 'start' })).context).toContain('Keep the plan current.');
-    // A session's own start binds the remote it names, recording the member whose machine bound it.
-    await answer(e, token, { sessionId: 's2', kind: 'start', remote: 'https://github.com/acme/bound.git' });
-    expect(e.sqlite.query(`SELECT remote, project_id, bound_by FROM project_remotes`).all()).toEqual([{ remote: 'github.com/acme/bound', project_id: 'proj_1', bound_by: 'mem_machine_1' }]);
+    // A start places nothing: a remote it names is bound to no Project.
+    expect((await answer(e, token, { sessionId: 's2', kind: 'start', remote: 'https://github.com/acme/named.git' })).persisted).toBe(true);
+    expect(e.sqlite.query(`SELECT COUNT(*) AS n FROM project_remotes`).get()).toEqual({ n: 0 });
   });
 
   it('serves only identity on start, subagent, compact and preview when cortex is explicitly off', async () => {

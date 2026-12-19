@@ -9,9 +9,8 @@ export const hookPlacement: ParityScenario = {
   name: 'hook placement: session and Project hints, delivery, and unplaced hook records',
   async run(target) {
     await withRecallSettings(target, async () => {
-      const session = `hook-placement-${crypto.randomUUID()}`, otherSession = session + '-other', foreign = `proj_${crypto.randomUUID()}`;
+      const session = `hook-placement-${crypto.randomUUID()}`, otherSession = session + '-other', foreign = await createProject(target, 'Other');
       const [previous, late, wrongSession, wrongProject] = Array.from({ length: 4 }, () => crypto.randomUUID());
-      expect((await createProject(target, foreign, 'Other')).status).toBe(201);
       await event(target, session, 'session.start', { agent: 'claude-code', startedAt: Date.now() });
       const prompt = (id: string, ownSession = session, project = target.projectId) => event(target, ownSession, 'prompt', { promptId: id, text: 'same text', origin: 'user' }, Date.now(), project);
       await prompt(previous); await prompt(wrongSession, otherSession); await prompt(wrongProject, session, foreign);

@@ -126,19 +126,19 @@ export const dashboardPolicies = {
   invite: httpPolicy({ kind: 'body', operation: 'enrollment' }, 'enrollment', invitationAction, 'enrollment'),
   deviceRequest: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'),
   deviceApproval: httpPolicy({ kind: 'self' }, 'enrollment', 'enroll.self', 'self-enrollment'),
-  projectCreate: httpPolicy({ kind: 'place', intent: 'dashboardCreate', requestedNewId: 'projectId' }, 'settings', 'admin', 'deployment'),
+  projectCreate: httpPolicy({ kind: 'place', intent: 'dashboardCreate' }, 'project', 'create', 'deployment'),
   repositoryResolve: httpPolicy({ kind: 'place', intent: 'machineResolve' }, 'processed', 'read', 'deployment'),
   repositoryConnect: httpPolicy({ kind: 'place', intent: 'connect' }, 'machine-settings', 'claimant.edit', 'machine'),
   repositoryAsking: httpPolicy({ kind: 'self' }, 'machine-settings', 'claimant.edit', 'machine'),
   joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', 'create', 'deployment'),
   remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
-  events: httpPolicy({ kind: 'header', operation: 'register' }, 'processed', 'capture', 'project'),
-  upload: httpPolicy({ kind: 'header', operation: 'register' }, 'raw', 'append', 'project', ['member']),
-  importPlan: httpPolicy({ kind: 'header', operation: 'register' }, 'plan', 'capture', 'project', ['member']),
-  machineMemory: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']),
-  machineSpores: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', 'read', 'project', ['member']),
-  machineSporeWrites: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', sporeWriteAction, 'project', ['member']),
-  firstLink: httpPolicy({ kind: 'self', target: 'bootstrapHeader' }, 'member', 'bootstrap', 'member'),
+  events: httpPolicy({ kind: 'header' }, 'processed', 'capture', 'project'),
+  upload: httpPolicy({ kind: 'header' }, 'raw', 'append', 'project', ['member']),
+  importPlan: httpPolicy({ kind: 'header' }, 'plan', 'capture', 'project', ['member']),
+  machineMemory: httpPolicy({ kind: 'header' }, 'processed', 'read', 'project', ['member']),
+  machineSpores: httpPolicy({ kind: 'header' }, 'spore', 'read', 'project', ['member']),
+  machineSporeWrites: httpPolicy({ kind: 'header' }, 'spore', sporeWriteAction, 'project', ['member']),
+  firstLink: httpPolicy({ kind: 'self' }, 'member', 'bootstrap', 'member'),
 } as const;
 
 export function credentialListScope(subject: AuthorizationSubject): { memberId?: string; excludedMemberId?: string } {
@@ -161,6 +161,7 @@ export function sessionRefusal(refusal: Denial, memberId?: string): Response {
     case 'owner_pending': case 'member_revoked': return Response.json({ error: refusal.code }, { status: 409 });
     case 'not_owner': return Response.json({ error: refusal.code }, { status: 403 });
     case 'credential_edit': return Response.json({ revoked: false, revokedBy: memberId });
+    case 'repository_held': return Response.json({ error: 'no_project', reason: refusal.message }, { status: 409 });
     case 'not_claimant': case 'no_selector': case 'write_target': case 'no_project': case 'lookup_miss':
     case 'not_found': case 'spore_import': case 'bootstrap': case 'no_run':
     case 'run_scope': case 'project_archived': case 'runner_removed':

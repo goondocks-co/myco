@@ -875,16 +875,11 @@ describe('POST /mcp addressed by git remote', () => {
   const REMOTE = 'git@github.com:Goondocks/Myco.git';
   const SSH_ON_443 = 'ssh://git@ssh.github.com:443/goondocks/myco.git';
   const NAME = 'github.com/goondocks/myco';
+  const held = (sqlite: Database) => sqlite.run("INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,'proj_1',1)", [NAME]);
 
-  it('binds the remote at session start and then resolves a member read by it', async () => {
-    const { env, sqlite, call, t1 } = await setup();
-    const bind = await worker.fetch(
-      new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify({ sessionId: 's_remote', kind: 'start', remote: REMOTE }) }),
-      env,
-    );
-    expect(bind.status).toBe(200);
-    expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes`).all()).toEqual([{ remote: NAME, p: 'proj_1' }]);
-
+  it('resolves a member read by any spelling of the remote its Project holds', async () => {
+    const { sqlite, call, t1 } = await setup();
+    held(sqlite);
     expect((await call(t1.token, 'myco_sessions', {}, { [PROJECT_HEADER]: SSH_ON_443 })).result).toEqual({ sessions: [], cursor: null });
     for (const project of [REMOTE, SSH_ON_443])
       expect((await call(t1.token, 'myco_sessions', { project })).result).toEqual({ sessions: [], cursor: null });
@@ -908,33 +903,9 @@ describe('POST /mcp addressed by git remote', () => {
     expect(sqlite.query('SELECT project_id FROM plans').all()).toEqual([{ project_id: 'proj_1' }]);
   });
 
-  it('serves a session block for a checkout whose origin is a path, and binds nothing', async () => {
-    const { env, sqlite, t1 } = await setup();
-    const res = await worker.fetch(
-      new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify({ sessionId: 's_path', kind: 'start', remote: '/srv/git/repo.git' }) }),
-      env,
-    );
-    const body = await res.json() as any;
-    expect({ status: res.status, persisted: body.persisted }).toEqual({ status: 200, persisted: true });
-    expect(body.parts.map((p: any) => p.kind)).toContain('project');
-    expect(sqlite.query(`SELECT COUNT(*) AS n FROM project_remotes`).get()).toEqual({ n: 0 });
-  });
-
-  it('refuses a remote past the bound rather than dropping it', async () => {
-    const { env, t1 } = await setup();
-    const res = await worker.fetch(
-      new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify({ sessionId: 's_long', kind: 'start', remote: `https://github.com/${'a'.repeat(600)}` }) }),
-      env,
-    );
-    expect((await res.json() as any).persisted).toBe(false);
-  });
-
   it('admits a grant naming its own Project by remote, and refuses another Project by remote', async () => {
-    const { env, sqlite, grant, callAs, t1 } = await grantSetup();
-    await worker.fetch(
-      new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify({ sessionId: 's_g', kind: 'start', remote: REMOTE }) }),
-      env,
-    );
+    const { sqlite, grant, callAs } = await grantSetup();
+    held(sqlite);
     sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_other', 'proj_other', 0)`).run();
     sqlite.query(`INSERT INTO project_remotes (remote, project_id, first_seen_at) VALUES ('github.com/goondocks/other', 'proj_other', 0)`).run();
 
@@ -943,13 +914,9 @@ describe('POST /mcp addressed by git remote', () => {
   });
 
   it('admits a run naming its own Project by remote', async () => {
-    const { env, sqlite, harness, dispatch, call, member } = await runSetup();
+    const { sqlite, harness, dispatch, call } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP);
-    await worker.fetch(
-      new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(member.token), body: JSON.stringify({ sessionId: 's_r', kind: 'start', remote: REMOTE }) }),
-      env,
-    );
-    expect(sqlite.query(`SELECT remote FROM project_remotes`).all()).toEqual([{ remote: NAME }]);
+    held(sqlite);
     expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: REMOTE })).error).toBeUndefined();
   });
 });

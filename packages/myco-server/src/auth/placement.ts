@@ -16,8 +16,8 @@ export function placementOf(snapshot: AuthorizationSnapshot, { root, selection, 
     const project = projects.find(row => row.projectId === id);
     return project ? { projectId: id, archived: project.archivedAt !== null } : null;
   };
-  // A request naming a Project says so itself. A machine asking has the one it is told.
-  const requested = (selection?.directive ? told : null) || (projectId ?? null);
+  // A request naming a Project comes first. A machine naming none has the one it is told.
+  const requested = projectId ?? ((selection?.directive ? told : null) || null);
   return Object.freeze({
     machineId, rootKey, documents, told, mayCreate,
     remote: selection?.directive ? selection.remote ?? null : null,
@@ -25,5 +25,6 @@ export function placementOf(snapshot: AuthorizationSnapshot, { root, selection, 
     reported: reported && Object.freeze({ label: reported.label, remote: reported.remote }),
     holder: remoteHolder === null ? null : admitted(remoteHolder) ?? { projectId: null, archived: false },
     requested: requested === null ? null : admitted(requested),
+    named: requested,
   });
 }

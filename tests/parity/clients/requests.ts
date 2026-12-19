@@ -45,7 +45,11 @@ const revisioned = async (target: RouteTarget, path: string, method: 'PUT' | 'DE
 export const putSetting = (target: RouteTarget, leaf: string, value: unknown) => revisioned(target, `/api/settings/${leaf}`, 'PUT', { value });
 export const resetSetting = (target: RouteTarget, leaf: string) => revisioned(target, `/api/settings/${leaf}`, 'DELETE');
 export const putCapability = (target: RouteTarget, capability: string, enabled: boolean, projectId = target.projectId) => revisioned(target, `/api/projects/${projectId}/capabilities/${capability}`, 'PUT', { enabled });
-export const createProject = (target: RouteTarget, projectId: string, name: string) => owner(target, '/api/projects', { method: 'POST', body: JSON.stringify({ projectId, name }) });
+/** Creates a Project as the dashboard does. The server names it: answers its id. */
+export async function createProject(target: RouteTarget, name: string): Promise<string> {
+  const made = await owner(target, '/api/projects', { method: 'POST', body: JSON.stringify({ name }) });
+  expect(made.status).toBe(201); return made.body.projectId as string;
+}
 export async function archived(target: RouteTarget, projectId: string, body: () => Promise<void>): Promise<void> {
   expect((await owner(target, `/api/projects/${projectId}/archive`, { method: 'POST' })).status).toBe(200); try { await body(); } finally { expect((await owner(target, `/api/projects/${projectId}/unarchive`, { method: 'POST' })).status).toBe(200); }
 }

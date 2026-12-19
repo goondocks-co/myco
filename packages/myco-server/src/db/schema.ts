@@ -662,8 +662,8 @@ const V6_STATEMENTS: readonly string[] = [
   /**
    * Per-Project capability admission.
    *
-   * State rather than config: a Project is created by a member's first write
-   * (`resolveProject`) and cannot have a settings file that predates it.
+   * State rather than config: a member creates a Project at any time, and it
+   * cannot have a settings file that predates it.
    *
    * ABSENCE MEANS DISABLED. This is the inverse of the member-side predicate,
    * where every master gate defaults true and a new project is made capture-only

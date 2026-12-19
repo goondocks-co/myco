@@ -286,7 +286,7 @@ export class ServerClient {
   }
 
   async linkGithub(budget: RequestBudget): Promise<LinkOutcome> {
-    const raw = await this.request('POST', LINK_GITHUB_PATH, { body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget });
+    const raw = await this.request('POST', LINK_GITHUB_PATH, { body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: 'deployment' });
     return classifyLinkAnswer(raw);
   }
 

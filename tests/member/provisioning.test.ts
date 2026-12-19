@@ -113,7 +113,7 @@ describe('myco member join / leave', () => {
     runJoin(args, { mycoHome, cwd: projectRoot, fetch: rig.fetch, packageRoot: PKG_ROOT, stdout: () => {}, stderr: () => {},
       worker: workerFor(), ...deps });
 
-  it('verifies without writing to the server, records the entry, and provisions the agent', async () => {
+  it('joins the Project it names on the server first, then records the entry and provisions the agent', async () => {
     const platform = recordingPlatform();
     const seen: string[] = [];
     const watching = async (input: string | URL | Request, init?: RequestInit) => {
@@ -127,9 +127,9 @@ describe('myco member join / leave', () => {
       fetch: watching, env: { JOIN_TOKEN: rig.token }, stdout: (l: string) => out.push(l), worker: workerFor(platform),
     });
 
-    // The health check, the Project's blocks previewed for the cache (recorded for no session), and the read of this
-    // machine's settings the join caches (#1393); nothing is written.
-    expect(seen).toEqual(['GET /health', 'POST /context/session', 'POST /context/session', 'POST /members/settings']);
+    // The health check, the join itself, the Project's blocks previewed for the cache (recorded for no session), and the
+    // read of this machine's settings the join caches (#1393).
+    expect(seen).toEqual(['GET /health', 'POST /members/projects/resolve', 'POST /context/session', 'POST /context/session', 'POST /members/settings']);
     expect(platform.commands).toEqual([]);
     expect(entry!.token).toBe(rig.token);
     expect(readRegistryEntry(projectRoot, mycoHome)!.projectId).toBe(PROJECT);

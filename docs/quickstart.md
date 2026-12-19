@@ -50,7 +50,7 @@ The terminal prints a URL and a code. Open that URL in a browser already signed 
 
 Myco sets up the installed capture agents in their **global** configuration: Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi and Cline. Start a new agent session after setup. See [Agents](agents.md) for locations and controls.
 
-Git repositories under `~/Repos` join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) to use other parent folders.
+Git repositories under `~/Repos` join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. If that project is one you are not in, Myco says so: ask an administrator to add you. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) to use other parent folders.
 
 For a repository elsewhere, run this inside it:
 

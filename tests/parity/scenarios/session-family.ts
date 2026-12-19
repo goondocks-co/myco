@@ -87,8 +87,7 @@ export const sessionFamilyParity: ParityScenario = {
     expect(await Promise.all(['mid', 'leaf'].map((name) => route(target, ownerHeaders, id(name))))).toEqual(before);
 
     // Three leads that are not live sessions of this Project: one in another Project, one deleted, one never captured.
-    const elsewhere = `parity-family-elsewhere-${stamp}`;
-    expect((await createProject(target, elsewhere, 'Family elsewhere')).status).toBe(201);
+    const elsewhere = await createProject(target, 'Family elsewhere');
     await start('foreign', stamp + 4, {}, elsewhere);
     await start('doomed', stamp + 4);
     const leads = { foreign: id('foreign'), deleted: id('doomed'), unknown: id('never-captured') };
