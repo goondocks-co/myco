@@ -779,6 +779,7 @@ describe('member hooks through the worker: an agent that replaces its transcript
   const tool = (raw: Record<string, unknown> = {}) => hook('post-tool-use', { tool_name: 'read_file', tool_use_id: crypto.randomUUID(), tool_response: 'contents', ...raw });
   const held = (role = 'primary') => (rig.env.sqlite.query('SELECT size FROM transcripts WHERE role=? ORDER BY first_received_at, size').all(role) as Array<{ size: number }>).map((row) => row.size);
   const told = async () => { await parseAll(); return [await texts('prompt'), await texts('reply')]; };
+  const forget = () => fs.rmSync(sessionStatePath(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session));
   const P = [user('old'), reply('one')];
 
   it('keeps one transcript per file, and sends a last line once its own turn or subagent ended', async () => {
@@ -819,25 +820,54 @@ describe('member hooks through the worker: an agent that replaces its transcript
     rewrite(tx, ...P);
     await hook('stop');
     // The session's state is lost and the file is another one, twice.
-    const Q = [user('new'), reply('two'), user('end'), reply('fin')];
-    for (const file of [[user('between'), reply('half')], Q]) {
-      fs.rmSync(sessionStatePath(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session));
+    for (const file of [[user('between'), reply('half')], [user('new'), reply('two'), user('end'), reply('fin')]]) {
+      forget();
       rewrite(tx, ...file);
       await hook('stop');
     }
     expect(await told()).toEqual([['between', 'end', 'new', 'old'], ['fin', 'half', 'one', 'two']]);
-    // The Deployment takes a segment and its answer is lost; the bytes it was for are then replaced.
-    const lossy: typeof fetchSpy.fetch = async (input, init) => {
+  });
+
+  const Q = [user('new'), reply('two')];
+  const R = [user('end'), reply('fin')];
+  it.each([
+    ['carries on past bytes that stayed', [...P, ...Q, ...R], 1, [['end', 'new', 'old'], ['fin', 'one', 'two']]],
+    ['keeps bytes of the same size that took their place', [...P, user('alt'), reply('yes')], 2, [['alt', 'new', 'old', 'old'], ['one', 'one', 'two', 'yes']]],
+    ['keeps longer bytes that took their place', [...P, user('kept'), reply('yes'), ...R], 2, [['end', 'kept', 'new', 'old', 'old'], ['fin', 'one', 'one', 'two', 'yes']]],
+  ] as const)('after a lost answer, %s', async (_what, next, transcripts, expected) => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...P, ...Q);
+    await hook('stop', {}, { fetch: async (input, init) => {
       const answer = await fetchSpy.fetch(input, init);
       if (typeof init?.body === 'string' && init.body.includes('transcript.segment')) throw new TypeError('fetch failed');
       return answer;
-    };
-    rewrite(tx, ...Q, user('gone'), reply('x'));
-    await hook('stop', {}, { fetch: lossy });
-    rewrite(tx, ...Q, user('kept'), reply('y'), user('last'), reply('z'));
+    } });
+    rewrite(tx, ...next);
     await hook('stop');
-    expect((await told())[0]).toEqual(expect.arrayContaining(['kept', 'last']));
+    expect(held()).toHaveLength(transcripts);
     expect(held()).toContain(fs.statSync(tx).size);
+    expect(await told()).toEqual(expected.map((texts) => [...texts]));
+  });
+
+  it('carries on with one transcript when a session grew after its state was lost', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    forget();
+    rewrite(tx, ...P, ...Q);
+    await hook('stop');
+    expect(held()).toEqual([fs.statSync(tx).size]);
+    expect(await told()).toEqual([['new', 'old'], ['one', 'two']]);
+  });
+
+  it('sends the end of a turn when the end of an older one is recorded after it', async () => {
+    rewrite(tx, ...P, ...Q);
+    await hook('stop', {}, { helpers: 'record' });
+    rewrite(tx, ...P);
+    await hook('stop', {}, { helpers: 'record' });
+    rewrite(tx, ...P, ...Q);
+    await tool();
+    expect(held()).toEqual([fs.statSync(tx).size]);
   });
 
   it('notices a shorter file at any hook, and keeps the turns of one write in order', async () => {

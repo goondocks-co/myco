@@ -79,7 +79,7 @@ const startsAsSent = (pointer: TranscriptPointer, file: Buffer): boolean =>
 
 /** The transcript that took the place of `pointer`'s at its path. Every hook that sees it derives the same id. */
 const successorPointer = (pointer: TranscriptPointer, machineId: string): TranscriptPointer => ({
-  path: pointer.path, inode: pointer.inode, nextOffset: 0, parsedSize: 0, settledVersion: pointer.settledVersion,
+  path: pointer.path, inode: pointer.inode, nextOffset: 0, parsedSize: 0, settledVersions: pointer.settledVersions,
   transcriptId: deriveTranscriptId({ machineId, transcriptPath: pointer.path, inode: 0, headHash: pointer.transcriptId }),
 });
 
@@ -353,9 +353,12 @@ function completeTail(bytes: Buffer): boolean {
   }
 }
 
+/** Ends kept per transcript: more than the hooks of one session that can overtake each other. */
+export const SETTLED_VERSIONS_KEPT = 4;
+
 /** How much of a rewritten file is final: all of the version its turn, subagent or session ended on, else all but its last line. */
 const settledLength = (pointer: TranscriptPointer, file: Buffer, idle: boolean): number =>
-  idle || (pointer.settledVersion !== undefined && digestOf(file, file.length) === pointer.settledVersion) ? file.length
+  idle || (pointer.settledVersions?.length && pointer.settledVersions.includes(digestOf(file, file.length)!)) ? file.length
     : file.length < 2 ? 0 : file.lastIndexOf(LF, file.length - 2) + 1;
 
 const lineCount = (bytes: Buffer): number => {
@@ -482,21 +485,20 @@ export async function shipTranscriptSegments(
     return applied;
   };
   /**
-   * The pointer moved to the size the Deployment holds, or null when this version of a rewritten file is not known to
-   * be what it holds there: a size alone says nothing of the bytes. Within what was already sent the prefix was checked
-   * before this pass. Past it, the bytes are the ones last offered; with no offer on record the session's state was
-   * lost, and the first line's digest, which the Deployment compares on every segment, is what vouches for the file.
+   * The Deployment's last segment of a rewritten file, sent again as this version holds it. A size alone says nothing
+   * of the bytes behind it: after a lost answer, or with the session's state lost, the Deployment may hold a version
+   * since replaced. It takes a segment it already holds as a duplicate and refuses any other there, so its answer is
+   * the evidence: a duplicate carries on from its end, anything else starts a transcript of its own.
    */
-  const reached = (nextOffset: number, version: Buffer | undefined): TranscriptPointer | null => {
-    const held = pointer!;
-    if (version === undefined || nextOffset === 0) return { ...held, nextOffset, heldDigest: undefined };
-    const heldDigest = digestOf(version, nextOffset);
-    const offered = held.offered?.size === nextOffset ? held.offered : undefined;
-    const known = nextOffset <= held.nextOffset || (offered === undefined ? held.offered === undefined && held.nextOffset === 0 : offered.digest === heldDigest);
-    return heldDigest === undefined || !known ? null : { ...held, nextOffset, heldDigest, datedTo: offered?.datedTo ?? held.datedTo };
-  };
+  let proof: { from: number; to: number } | undefined;
+  const reached = (nextOffset: number, version?: Buffer, datedTo?: number): TranscriptPointer =>
+    ({ ...pointer!, nextOffset, heldDigest: version && digestOf(version, nextOffset), datedTo: Math.max(pointer!.datedTo ?? 0, datedTo ?? 0) });
   /** Start the file that took the place of the one sent; false when another hook already moved the pointer. */
-  const succeed = (): boolean => opts.machineId !== undefined && replace(pointer!, successorPointer(pointer!, opts.machineId));
+  const succeed = (): boolean => {
+    proof = undefined;
+    lastReslice = -1;
+    return opts.machineId !== undefined && replace(pointer!, successorPointer(pointer!, opts.machineId));
+  };
   let shipped = 0;
   let lastReslice = -1;
   let reminted = false;
@@ -511,7 +513,7 @@ export async function shipTranscriptSegments(
     if (opts.until !== undefined && now() >= opts.until) return { shipped, endedBy: 'budget' };
     if (!canStartRequest(budget, now())) return { shipped, endedBy: 'budget' };
 
-    const offset = pointer.nextOffset;
+    const offset = proof?.from ?? pointer.nextOffset;
     // A segment includes at most the record containing the first outstanding mark.
     const transcriptId = pointer.transcriptId;
     const ahead = (opts.turnEnds ?? []).filter((mark) => mark.transcriptId === transcriptId && mark.atSize > offset).sort((a, b) => a.atSize - b.atSize);
@@ -528,9 +530,13 @@ export async function shipTranscriptSegments(
         }
         // The session's end says nothing of a line written since, or of a subagent still running: only this version's own end does.
         const { bytes: file } = version;
-        const end = settledLength(pointer, file, now() - version.mtimeMs >= TAIL_IDLE_MS);
+        if (proof !== undefined && proof.to > file.length) {
+          if (!succeed()) return { shipped, endedBy: 'done' };
+          continue;
+        }
+        const end = proof !== undefined ? proof.to : settledLength(pointer, file, now() - version.mtimeMs >= TAIL_IDLE_MS);
         if (end <= offset) return { shipped, endedBy: 'held' };
-        slice = transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, ahead[0]);
+        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, ahead[0]);
       } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail, ahead[0]);
     }
     catch (error) {
@@ -543,9 +549,9 @@ export async function shipTranscriptSegments(
 
     // The turn end this segment ends at, if any: the segment is stamped with the turn's own end.
     const turnEnd = ahead.find((mark) => mark.atSize <= offset + bytes.byteLength);
-    // The last line of a rewritten file ships after its turn's end. The Deployment dates a segment's lines one
-    // millisecond apart from the segment's own date, so they are dated to end when the file was written, after every line sent before.
-    const at = turnEnd?.at ?? (version && Math.max((pointer.datedTo ?? 0) + 1, Math.min(now(), Math.trunc(version.mtimeMs)) - lineCount(slice)));
+    // The last line of a rewritten file ships after its turn's end. The Deployment dates a segment's lines one millisecond
+    // apart from the segment's own date, so the file's lines are dated to end when it was written, each after the one before.
+    const at = turnEnd?.at ?? (version && Math.max((pointer.datedTo ?? 0) + 1, Math.min(now(), Math.trunc(version.mtimeMs)) - lineCount(version.bytes.subarray(offset))));
     const segmentCtx = at === undefined ? ctx : { ...ctx, now: () => at };
     const event = transcriptSegmentEvent(segmentCtx, {
       transcriptId: pointer.transcriptId, baseOffset: offset, blobSource: source, originPath: pointer.path,
@@ -581,36 +587,30 @@ export async function shipTranscriptSegments(
     }
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
-    if (version !== undefined) {
-      const size = offset + bytes.byteLength;
-      const next: TranscriptPointer = { ...pointer, offered: { size, digest: digestOf(version.bytes, size)!, datedTo: at! + lineCount(slice) } };
-      let noted = false;
-      updateSessionState(spool, sessionId, (s) => {
-        const stored = slotPointer(s, slot);
-        if (stored?.transcriptId !== next.transcriptId) return;
-        setSlotPointer(s, slot, { ...stored, offered: next.offered });
-        noted = true;
-      }, now());
-      if (!noted) return { shipped, endedBy: 'done' };
-      pointer = next;
-    }
     const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), { turnEnd: turnEnd !== undefined });
     switch (outcome.class) {
       case 'acked': {
         spool.clearLatch();
         shipped += 1;
-        const next = reached(outcome.transcript?.size ?? offset + bytes.byteLength, version?.bytes);
+        proof = undefined;
+        const end = offset + bytes.byteLength;
         // A pointer that no longer names this transcript ends the pass: the
         // session moved on, and whoever moved it ships what it names now.
-        if (next === null ? !succeed() : !persist(next)) return { shipped, endedBy: 'done' };
+        if (!persist(version ? reached(end, version.bytes, at! + lineCount(slice)) : reached(outcome.transcript?.size ?? end))) return { shipped, endedBy: 'done' };
         continue;
       }
       case 'reslice': {
-        if (outcome.heldSize === lastReslice) return { shipped, endedBy: 'refused' };
-        lastReslice = outcome.heldSize;
-        const next = reached(outcome.heldSize, version?.bytes);
-        if (next === null ? !succeed() : !persist(next)) return { shipped, endedBy: 'done' };
-        if (next === null) lastReslice = -1;
+        const { heldSize, lastOffset } = outcome;
+        if (version !== undefined && heldSize > pointer.nextOffset) {
+          // Past what was confirmed. The segment just refused is no proof of the same segment.
+          if (proof !== undefined || lastOffset === undefined || (lastOffset === offset && heldSize === offset + bytes.byteLength)) {
+            if (!succeed()) return { shipped, endedBy: 'done' };
+          } else proof = { from: lastOffset, to: heldSize };
+          continue;
+        }
+        if (heldSize === lastReslice) return { shipped, endedBy: 'refused' };
+        lastReslice = heldSize;
+        if (!persist(reached(heldSize, version?.bytes))) return { shipped, endedBy: 'done' };
         continue;
       }
       case 'refused': {

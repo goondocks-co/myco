@@ -370,7 +370,7 @@ describe('kind catalogue', () => {
     expect(await json(await worker.fetch(seg(0, 0, ka, a.byteLength), e.env))).toEqual({ persisted: true, projected: true, transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(1, a.byteLength + 5, kb, b.byteLength), e.env))).toEqual({ persisted: false, code: 'offset_gap', reason: 'transcript offset gap', transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(2, 0, ka, a.byteLength), e.env))).toEqual({ persisted: true, duplicate: true, transcript: { size: a.byteLength, segmentCount: 1 } });
-    expect(await json(await worker.fetch(seg(3, 0, kb, b.byteLength), e.env))).toEqual({ persisted: false, code: 'offset_overlap', reason: 'transcript offset overlap', transcript: { size: a.byteLength, segmentCount: 1 } });
+    expect(await json(await worker.fetch(seg(3, 0, kb, b.byteLength), e.env))).toEqual({ persisted: false, code: 'offset_overlap', reason: 'transcript offset overlap', transcript: { size: a.byteLength, segmentCount: 1, lastOffset: 0 } });
     expect(await json(await worker.fetch(seg(4, a.byteLength, kb, b.byteLength + 1), e.env))).toEqual({ persisted: false, code: 'blob_length_mismatch', reason: 'blob size does not match length', transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(5, a.byteLength, kb, b.byteLength), e.env))).toEqual({ persisted: true, projected: true, transcript: { size: a.byteLength + b.byteLength, segmentCount: 2 } });
     expect(count(e.sqlite, 'events')).toBe(2);

@@ -42,7 +42,7 @@ import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } fr
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
-import { rewritesTranscript, transcriptPointerFor, versionDigest } from './transcript.js';
+import { rewritesTranscript, SETTLED_VERSIONS_KEPT, transcriptPointerFor, versionDigest } from './transcript.js';
 
 export interface HookMainOptions {
   /** The declared credential source; read from `--credential` on argv when absent. */
@@ -326,7 +326,9 @@ export async function runMemberHook(
           if (pointer) state.transcript = pointer;
         }
         const ended = input.childId === undefined ? state.transcript : state.siblings[transcriptPath ?? ''];
-        if (settledVersion !== undefined && ended !== undefined && ended.path === transcriptPath) ended.settledVersion = settledVersion;
+        if (settledVersion !== undefined && ended !== undefined && ended.path === transcriptPath) {
+          ended.settledVersions = [...(ended.settledVersions ?? []).filter((held) => held !== settledVersion), settledVersion].slice(-SETTLED_VERSIONS_KEPT);
+        }
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();
         if (asked) state.contextAsks = withAsk(state.contextAsks, asked);

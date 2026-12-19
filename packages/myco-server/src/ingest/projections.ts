@@ -325,6 +325,23 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
     const transcript = rows[0]?.[0] as { size: number; segment_count: number; machine_id: string } | undefined;
     return transcript && transcript.machine_id === ctx.machineId ? transcript : null;
   };
+  const refused = (rows: ReadRows): Refusal => {
+    const transcript = rows[0]?.[0] as { size: number; head_hash: string | null } | undefined;
+    const blobRow = rows[2]?.[0] as { size: number } | undefined;
+    if (blobRow !== undefined && blobRow.size !== length)
+      return refusal('blob size does not match length', 'blob_length_mismatch');
+    if (transcript?.head_hash != null && headHash !== null && transcript.head_hash !== headHash) {
+      return refusal('transcript was replaced under the same identity', 'transcript_replaced');
+    }
+    const heldSize = transcript?.size ?? 0;
+    if (baseOffset > heldSize) return refusal('transcript offset gap', 'offset_gap');
+    return refusal('transcript offset overlap', 'offset_overlap');
+  };
+  const duplicate = (rows: ReadRows): boolean => {
+    if (owned(rows) === null) return false;
+    const segment = rows[1]?.[0] as { blob_key: string; length: number } | undefined;
+    return segment !== undefined && segment.blob_key === blob && segment.length === length;
+  };
   return {
     identities: [transcriptId],
     segment: { blob, length, transcriptId, baseOffset, headHash },
@@ -339,28 +356,16 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
     // the overlay is resolved with the segment's own write.
     incidental: [presentedDatesAfterSegment({ project: ctx.projectId, session: e.sessionId, gate: lifecycleGate(ctx, e), transcriptId, baseOffset })],
     reads: [...segmentReads(ctx.projectId, { transcriptId, baseOffset, blob })],
-    refusal: (rows) => {
-      const transcript = rows[0]?.[0] as { size: number; head_hash: string | null } | undefined;
-      const blobRow = rows[2]?.[0] as { size: number } | undefined;
-      if (blobRow !== undefined && blobRow.size !== length)
-        return refusal('blob size does not match length', 'blob_length_mismatch');
-      if (transcript?.head_hash != null && headHash !== null && transcript.head_hash !== headHash) {
-        return refusal('transcript was replaced under the same identity', 'transcript_replaced');
-      }
-      const heldSize = transcript?.size ?? 0;
-      if (baseOffset > heldSize) return refusal('transcript offset gap', 'offset_gap');
-      return refusal('transcript offset overlap', 'offset_overlap');
-    },
-    heldDuplicate: (rows) => {
-      if (owned(rows) === null) return false;
-      const segment = rows[1]?.[0] as { blob_key: string; length: number } | undefined;
-      return segment !== undefined && segment.blob_key === blob && segment.length === length;
-    },
+    refusal: refused,
+    heldDuplicate: duplicate,
     conflict: () => 'transcript segment already stored',
     extra: (rows) => {
-      const transcript = rows[0]?.[0] as { size: number; segment_count: number; machine_id: string } | undefined;
+      const transcript = rows[0]?.[0] as { size: number; segment_count: number; machine_id: string; last_offset: number | null } | undefined;
       if (transcript && transcript.machine_id !== ctx.machineId) return {};
-      return { transcript: { size: transcript?.size ?? 0, segmentCount: transcript?.segment_count ?? 0 } };
+      return { transcript: {
+        size: transcript?.size ?? 0, segmentCount: transcript?.segment_count ?? 0,
+        ...(transcript?.last_offset != null && !duplicate(rows) && refused(rows).classifier === 'offset_overlap' && { lastOffset: transcript.last_offset }),
+      } };
     },
   };
 };
