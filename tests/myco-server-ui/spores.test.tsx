@@ -267,7 +267,7 @@ describe('the spore stream', () => {
     expect(await screen.findByText('An older port match')).toBeTruthy();
   });
 
-  it('reads a search again from its first page when the matches changed under it, discarding the pages read', async () => {
+  it('reads a search again from its first page by itself when its later pages expired, discarding the pages read', async () => {
     const hit = (id: string, title: string) => ({ id, type: 'spore', title, preview: '', score: 1, created_at: NOW - MINUTE, projectId: MYCO });
     const answer = (results: unknown[], cursor: string | null) => Response.json({ hits: results, mode: 'fts', provider_unavailable: false, coverage: { state: 'ready', pendingBlobs: 0, horizon: null }, partial: false, asOf: 0, nextCursor: cursor });
     const FIRST = '/api/search?q=port&type=spore&limit=20&status=active';
@@ -275,13 +275,11 @@ describe('the spore stream', () => {
     const { requested } = server(base({
       '/api/spores?status=active&limit=25': () => stream(ROWS),
       [FIRST]: () => (++firstReads === 1 ? answer([hit('gotcha-1', 'The first reading')], 'c1') : answer([hit('gotcha-9', 'Read again after the change')], null)),
-      [`${FIRST}&cursor=c1`]: () => Response.json({ error: 'stale_cursor', reason: 'the matches changed since the first page of this search' }, { status: 409 }),
+      [`${FIRST}&cursor=c1`]: () => Response.json({ error: 'cursor_expired', reasonCode: 'cursor_expired', reason: 'request the first page again' }, { status: 410 }),
     }));
     mount('/knowledge?q=port');
     expect(await screen.findByText('The first reading')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    expect(await screen.findByText('The list changed while you were reading it.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Read it again from the top' }));
     expect(await screen.findByText('Read again after the change')).toBeTruthy();
     expect(screen.queryByText('The first reading')).toBeNull();
     expect(requested.filter((path) => path === FIRST)).toHaveLength(2);

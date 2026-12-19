@@ -72,6 +72,7 @@ export interface WorkOutcome {
   failedWithOutput: number;
   /** Failed runs that produced nothing. */
   failed: number;
+  /** Failed runs a fallback run was queued for, told to an administrator alone; any other reader's count among `failed`. */
   handedOn?: number;
   /** Failed runs without output in this window, and whether a later run of this Project and task has resolved them. */
   failure: { runs: number; latestAt: number; latestRunId: string; unresolved: boolean } | null;
@@ -184,8 +185,8 @@ export async function readUpkeep(db: RelationalStore, admitted: AdmittedProjects
 }
 
 /** The rollups' answer for a supported UTC window, or null while they are still building. */
-async function summaryOf(db: RelationalStore, admitted: AdmittedProjects, window: UtcWindow, now: number): Promise<WorkOutcome[] | null> {
-  const read = await workSummary(db, admitted, window, window.until > now);
+async function summaryOf(db: RelationalStore, admitted: AdmittedProjects, window: UtcWindow, now: number, includeSignIn: boolean): Promise<WorkOutcome[] | null> {
+  const read = await workSummary(db, admitted, window, window.until > now, includeSignIn);
   if (!read.ready.history || !read.ready.admission) return null;
   const sessionsBy = new Map(read.sessions.map(row => [wordsKey(row.project_id, row.task), num(row.sessions)]));
   const headsBy = new Map(read.heads.map(row => [wordsKey(row.project_id, row.task), row]));
@@ -274,7 +275,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
       maps: kind === 'map' && produced ? 1 : 0,
     },
     sessionId: kind === 'title' ? titled : null,
-    failure: !failed ? null : { ...(row.fallback_run_id != null ? { fallbackQueued: true } : {}), ...(repositoryFailure === null ? {} : { repositoryFailure }), code: code ?? 'run_failed', cause: error ?? 'the run failed without saying why', ...(row.error_reason == null ? {} : { reason: String(row.error_reason) }), error, source: 'error' },
+    failure: !failed ? null : { ...(includeSignIn && row.fallback_run_id != null ? { fallbackQueued: true } : {}), ...(repositoryFailure === null ? {} : { repositoryFailure }), code: code ?? 'run_failed', cause: error ?? 'the run failed without saying why', ...(row.error_reason == null ? {} : { reason: String(row.error_reason) }), error, source: 'error' },
     tokens: orNull(row.tokens_used),
     costUsd: orNull(row.cost_usd),
   };
@@ -284,7 +285,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
 export async function readWork(db: RelationalStore, admitted: AdmittedProjects, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
   const window = supportedUtcWindow(since, until);
   const [summary, timeline, maps, upkeep, ready] = await Promise.all([
-    window === null || cursor !== undefined ? Promise.resolve(null) : summaryOf(db, admitted, window, now),
+    window === null || cursor !== undefined ? Promise.resolve(null) : summaryOf(db, admitted, window, now, includeSignIn),
     workTimeline(db, admitted, since, until, cursor, includeRoutine),
     currentMaps(db, admitted),
     readUpkeep(db, admitted, since, until),

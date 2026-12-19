@@ -1,4 +1,5 @@
 import { recordedRunPayer } from './accounting.js';
+import { recordedRunErrorCodes, visibleRunErrorCode } from '../core/reader-codes.js';
 import { interruptedEndings } from '../db/runs/interruptions.js';
 /**
  * The Runs page: when runs finished, per runner and hour, and what failed, grouped by cause, runner, agent and task
@@ -9,7 +10,7 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
  */
 import type { RelationalStore } from '../core/adapters.js';
 import type { AdmittedProjects } from './scope.js';
-import { endedRuns, runHourWindow, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
+import { endedRuns, runHourWindow, type EndedRunCursor, type EndedRunFilters, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
 
 /** The spans the page reads: a day by the hour, or a week by the day. */
@@ -21,8 +22,8 @@ const OUTCOME: Readonly<Record<RunResult, RunOutcome>> = { produced: 'worked', u
 /** The dimensions failures are grouped by. */
 export const FAILURE_DIMENSIONS = ['cause', 'runner', 'agent', 'task'] as const;
 type FailureDimension = typeof FAILURE_DIMENSIONS[number];
-const KEY_OF: Readonly<Record<FailureDimension, (row: RunHourRow) => string>> = {
-  cause: (row) => row.error_code, runner: (row) => row.runner_id, agent: (row) => row.harness, task: (row) => row.task,
+const KEY_OF: Readonly<Record<FailureDimension, (row: RunHourRow, includeSignIn: boolean) => string>> = {
+  cause: (row, includeSignIn) => visibleRunErrorCode(row.error_code, includeSignIn) ?? '', runner: (row) => row.runner_id, agent: (row) => row.harness, task: (row) => row.task,
 };
 
 interface Counts { worked: number; unchanged: number; failed: number; interrupted?: number }
@@ -59,7 +60,8 @@ export function runWindow(name: RunWindow, now: number): { since: number; until:
   return { since: until - RUN_WINDOWS[name].hours * HOUR_MS, until };
 }
 
-export async function readRunHours(db: RelationalStore, admitted: AdmittedProjects, name: RunWindow, now: number): Promise<RunHoursAnswer> {
+/** The window's counts; a failure's cause is the code its run's detail shows the same reader. */
+export async function readRunHours(db: RelationalStore, admitted: AdmittedProjects, name: RunWindow, now: number, includeSignIn = false): Promise<RunHoursAnswer> {
   const { since, until } = runWindow(name, now);
   const span = until - since;
   const sliceMs = RUN_WINDOWS[name].sliceHours * HOUR_MS;
@@ -81,7 +83,7 @@ export async function readRunHours(db: RelationalStore, admitted: AdmittedProjec
     }
     if (outcome !== 'failed') continue;
     for (const dimension of FAILURE_DIMENSIONS) {
-      const key = KEY_OF[dimension](row);
+      const key = KEY_OF[dimension](row, includeSignIn);
       const group = groups[dimension].get(key) ?? { runs: 0, prior: 0, slices: Array.from({ length: span / sliceMs }, () => 0), latestHour: null };
       groups[dimension].set(key, group);
       if (!current) { group.prior += row.runs; continue; }
@@ -129,12 +131,15 @@ export interface FinishedRun {
   queuedAt: number | null; startedAt: number | null; completedAt: number; interruptionMachine?: string | null;
 }
 
+/** A page of finished runs as a reader asks for it: its cause is a code as that reader is shown it, '' for runs that recorded none. */
+export interface FinishedRunsPage extends Omit<EndedRunPage, 'filters'> { filters: Omit<EndedRunFilters, 'errorCodes'> & { cause?: string } }
+
 /**
  * A page of the runs that finished in the window, newest first, and the cursor of the next page: the last run listed
  * when another match follows, else null.
  */
-export async function readFinishedRuns(db: RelationalStore, admitted: AdmittedProjects, page: EndedRunPage, includeSignIn = false) {
-  const { rows, next } = await endedRuns(db, admitted, page);
+export async function readFinishedRuns(db: RelationalStore, admitted: AdmittedProjects, { filters: { cause, ...filters }, ...page }: FinishedRunsPage, includeSignIn = false): Promise<{ rows: FinishedRun[]; cursor: EndedRunCursor | null }> {
+  const { rows, next } = await endedRuns(db, admitted, { ...page, filters: { ...filters, ...(cause === undefined ? {} : { errorCodes: recordedRunErrorCodes(cause, includeSignIn) }) } });
   const endings = await interruptedEndings(db, rows.map(row => ({ projectId: row.project_id, runId: row.id })));
   return {
     rows: rows.map((row): FinishedRun => {
@@ -145,7 +150,7 @@ export async function readFinishedRuns(db: RelationalStore, admitted: AdmittedPr
         ...(!includeSignIn || row.fallback_run_id === null ? {} : { fallbackQueued: true }),
         ...(ending === undefined ? {} : { interruptionMachine: ending.machine }),
         dryRun: Number(row.dry_run) === 1,
-        projectId: row.project_id, projectName: row.project_name, runId: row.id, task: named(row.task), result: row.result, errorCode: named(row.error_code),
+        projectId: row.project_id, projectName: row.project_name, runId: row.id, task: named(row.task), result: row.result, errorCode: visibleRunErrorCode(named(row.error_code), includeSignIn),
         harness: named(row.harness), model: row.model, runner: row.runner_id === '' ? null : { id: row.runner_id, name: row.runner_name },
         queuedAt: row.queued_at, startedAt: row.started_at, completedAt: Number(row.completed_at),
       };

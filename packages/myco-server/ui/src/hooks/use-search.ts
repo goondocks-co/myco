@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SearchAcrossAnswer, SearchAcrossResult, SearchAnswer, SearchInput, SearchRefusal, SearchResult } from '@goondocks/myco-shared/search-types';
+import type { SearchAcrossAnswer, SearchAcrossResult, SearchAnswer, SearchInput, SearchResult } from '@goondocks/myco-shared/search-types';
 import { SEARCH_API_LIMIT } from '@goondocks/myco-shared/search-types';
-import { ApiError, fetchJson } from '../lib/api';
+import { fetchJson } from '../lib/api';
+import { useSearchRestart } from './cursor-retry';
 import { planPagePath } from './use-knowledge';
 import { live } from '../lib/live';
 
@@ -63,8 +64,11 @@ export function searchQuery(scope: SearchScope, filters: SearchFilters, enabled 
   });
 }
 
-export function useSearch(scope: SearchScope, filters: SearchFilters, enabled: boolean) {
-  return useQuery(searchQuery(scope, filters, enabled));
+/** One page of a search: the first, or the one `filters.cursor` continues to. `leave` drops that cursor when the server refuses it. */
+export function useSearch(scope: SearchScope, filters: SearchFilters, enabled: boolean, leave: () => void) {
+  const query = useQuery(searchQuery(scope, filters, enabled));
+  const restarting = useSearchRestart(filters.cursor !== undefined, query.error, searchQuery(scope, { ...filters, cursor: undefined }).queryKey, leave);
+  return { data: query.data, isFetching: query.isFetching, isError: query.isError && !restarting, refetch: query.refetch };
 }
 
 type PageFilters = Omit<SearchFilters, 'cursor' | 'mode'>;
@@ -89,25 +93,25 @@ export function searchPages(...[scope, filters, family, enabled = true]:
 /**
  * Every match of a search, a page at a time by word: the best of the newest first, `more()` continuing by the cursor the
  * page answered, into older matches, until none follow. A search never counts its matches. A search's later pages
- * expire after a while; reading one then starts the walk again from the first page. The list does not follow capture:
+ * expire after a while; reading one then starts the walk again from the first page (`useSearchRestart`). The list does not follow capture:
  * `refresh()` reads it again.
  */
 export function useSearchPages(scope: SearchScope, filters: Omit<SearchFilters, 'cursor' | 'order' | 'mode'>, enabled: boolean) {
   const client = useQueryClient();
   const options = searchPages(scope, filters, 'search', enabled);
   const query = useInfiniteQuery(options);
+  const restarting = useSearchRestart(query.data !== undefined, query.error, options.queryKey);
   const hits = useMemo(() => [...new Map((query.data?.pages.flatMap((page) => page.hits) ?? []).map((hit) => [`${hit.projectId}/${hit.type}/${hit.section?.id ?? hit.id}`, hit])).values()], [query.data]);
-  const restart = () => client.resetQueries({ queryKey: options.queryKey, exact: true });
   return {
     hits,
     isPending: query.isPending,
-    error: query.error,
+    error: restarting ? null : query.error,
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     // A page already on its way is joined, never asked for again.
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { if (query.error instanceof ApiError && query.error.code === ('cursor_expired' satisfies SearchRefusal['code'])) void restart(); else void query.refetch(); },
-    refresh: () => { void restart(); },
+    retry: () => { void query.refetch(); },
+    refresh: () => { void client.resetQueries({ queryKey: options.queryKey, exact: true }); },
   };
 }
 

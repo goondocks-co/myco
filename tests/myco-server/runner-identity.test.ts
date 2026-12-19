@@ -1366,9 +1366,7 @@ describe('runner agent sign-in choice', () => {
       expect(waiting.storedKeyFailures).toMatchObject([{ failure: 'out_of_credit' }]);
       expect(waiting.fallbackNotices).toBeUndefined();
       expect((await read('/api/runners/agents')).agents[0].waiting).toMatchObject([{ runnerId, failure: 'out_of_credit' }]);
-      const work = await read('/api/work');
-      expect(work.summary.find((outcome: Json) => outcome.task === 'title-summary')).toMatchObject({ failed: 1, handedOn: 1, failure: { runs: 1, latestRunId: withoutKey.id, unresolved: true } });
-      expect(work.timeline.find((run: Json) => run.id === first.id)?.failure).toMatchObject({ fallbackQueued: true });
+      expect((await read('/api/work')).summary.find((outcome: Json) => outcome.task === 'title-summary')).toMatchObject({ failed: 1, handedOn: 1, failure: { runs: 1, latestRunId: withoutKey.id, unresolved: true } });
       const retry = (await r.claim(token)).run;
       expect(retry.credentialEnv).toEqual({});
       expect((await read(`/api/projects/proj_1/runs/${retry.id}`)).run).toMatchObject({
@@ -1401,6 +1399,46 @@ describe('runner agent sign-in choice', () => {
       await r.queueTitling();
       expect(Object.keys((await r.claim(token)).run.credentialEnv)).toHaveLength(1);
     } finally { r.e.sqlite.close(); }
+  });
+
+  describe('a stored-key failure and its fallback, as a member and an administrator read them', () => {
+    /** The stored key's failed run and the fallback's own failure, with the codes run detail shows each reader. */
+    const failedTwice = async () => {
+      const r = rig(), ids: string[] = [];
+      await r.storeKey();
+      const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
+      await r.queueTitling();
+      for (const _ of ['stored key', 'fallback']) { const { run } = await r.claim(token); ids.push(run.id); await r.end(token, run, NO_CREDIT); }
+      const as = (sub: string) => (path: string): Promise<Json> => r.json(r.asSession(path, {}, sub, 'GET'));
+      const shown = (read: ReturnType<typeof as>) => Promise.all(ids.map(async (id) => [id, (await read(`/api/projects/proj_1/runs/${id}`)).run.errorCode]));
+      const member = as(MEMBER_SUB), admin = as(OWNER_SUB);
+      return { ids, member, admin, memberSees: await shown(member), adminSees: await shown(admin) };
+    };
+    it('groups run hours by the cause run detail shows', async () => {
+      const { member, admin } = await failedTwice();
+      const causes = async (read: typeof member) => Object.fromEntries((await read('/api/runs/hours')).failures.cause.map((group: Json) => [group.key, group.runs]));
+      expect(await causes(member)).toEqual({ agent_out_of_credit: 2 });
+      expect(await causes(admin)).toEqual({ agent_out_of_credit: 1, stored_key_out_of_credit: 1 });
+    });
+    it('lists and filters finished runs by that cause, a page at a time', async () => {
+      const { ids: [first, retry], member, admin, memberSees, adminSees } = await failedTwice();
+      const finished = async (read: typeof member, query = '') => (await read(`/api/runs/finished?${query}`)).rows.map((row: Json) => [row.runId, row.errorCode]);
+      expect([new Map(await finished(member)), new Map(await finished(admin))]).toEqual([new Map(memberSees as [string, string][]), new Map(adminSees as [string, string][])]);
+      const page = await member('/api/runs/finished?cause=agent_out_of_credit&limit=1');
+      const rest = await finished(member, `cause=agent_out_of_credit&limit=1&cursor=${encodeURIComponent(page.cursor)}`);
+      expect([page.rows[0].runId, rest[0][0]].sort()).toEqual([first, retry].sort());
+      expect(await member('/api/runs/finished?cause=stored_key_out_of_credit')).toEqual({ rows: [], cursor: null });
+      for (const [id, code] of adminSees) expect(await finished(admin, `cause=${code}`)).toEqual([[id, code]]);
+    });
+    it('tells only the administrator that work was handed to a fallback', async () => {
+      const { ids: [first], member, admin, memberSees, adminSees } = await failedTwice();
+      for (const [read, sees, failed, handedOn] of [[member, memberSees, 2, undefined], [admin, adminSees, 1, 1]] as const) {
+        const { summary: [titles], timeline } = await read('/api/work');
+        expect([titles.failed, titles.failure.runs, titles.handedOn]).toEqual([failed, failed, handedOn]);
+        const told = timeline.filter((run: Json) => run.failure !== null).map((run: Json) => [run.id, [run.failure.code, run.failure.fallbackQueued]]);
+        expect(new Map(told)).toEqual(new Map(sees.map(([id, code]) => [id, [code, id === first ? handedOn && true : undefined]])));
+      }
+    });
   });
 
   it('takes a queued retry on the newly chosen stored key and settles a second refusal without requeueing', async () => {

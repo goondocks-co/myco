@@ -48,9 +48,10 @@ export const RUN_OUTCOMES = ['worked', 'unchanged', 'failed', 'interrupted'] as 
 export type RunOutcome = typeof RUN_OUTCOMES[number];
 /**
  * What narrows the page of finished runs: an absent filter keeps every run; '' keeps the runs that recorded none
- * (no task, runner, agent or error code); any other value keeps the runs that recorded it.
+ * (no task, runner, agent or error code); any other value keeps the runs that recorded it. `errorCodes` keeps the runs that
+ * recorded any one of them, and no run when it names none.
  */
-export interface EndedRunFilters { task?: string; runnerId?: string; harness?: string; errorCode?: string; outcome?: RunOutcome }
+export interface EndedRunFilters { task?: string; runnerId?: string; harness?: string; errorCodes?: readonly string[]; outcome?: RunOutcome }
 export interface EndedRunCursor { completedAt: number; projectId: string; runId: string }
 export interface EndedRunRow {
   dry_run: number;
@@ -61,7 +62,7 @@ export interface EndedRunRow {
 
 /** The page leads with the first supplied field in fact index order. */
 const FILTER_KEYS = {
-  error_code: 'errorCode', runner_id: 'runnerId', harness: 'harness', task: 'task', outcome: 'outcome',
+  error_code: 'errorCodes', runner_id: 'runnerId', harness: 'harness', task: 'task', outcome: 'outcome',
 } as const satisfies Record<FactFilter, keyof EndedRunFilters>;
 const FILTER_FIELDS = FACT_FILTERS.map(column => [FILTER_KEYS[column], column] as const);
 
@@ -105,18 +106,26 @@ const endedPages = new Map(LEADS.map((lead) => [lead, [false, true].map((keyed) 
 /** One page of finished runs: the window [since, until), the filters, how many rows, and the run the page continues after. */
 export interface EndedRunPage { since: number; until: number; filters: EndedRunFilters; limit: number; cursor?: EndedRunCursor }
 
+const descending = <Value extends string | number>(a: Value, b: Value) => (a < b ? 1 : a > b ? -1 : 0);
+/** The order `endedSql` lists runs in. */
+const newestEndFirst = (a: EndedRunRow, b: EndedRunRow) =>
+  descending(Number(a.completed_at), Number(b.completed_at)) || descending(a.project_id, b.project_id) || descending(a.id, b.id);
+
 /**
  * Up to `limit` runs of the admitted Projects that finished in the window, newest end first, after `cursor` where one
  * is given, and where the next page starts: after the last row listed when another match follows, else null. Each
- * Project seeks by the first filter given, else by its own ends, and the other filters narrow inside that seek.
+ * Project seeks by the first filter given, else by its own ends, and the other filters narrow inside that seek. Each
+ * error code is its own seek, and their pages merge in the list's order.
  */
 export async function endedRuns(db: RelationalStore, admitted: AdmittedProjects, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
+  if (filters.errorCodes?.length === 0) return { rows: [], next: null };
   const first = FILTER_FIELDS.find(([field]) => filters[field] !== undefined);
   const page = endedPages.get(first?.[1] ?? null)![Number(cursor !== undefined)]!;
   const values: Record<string, BindValue> = { since, until, take: limit + 1,
-    ...Object.fromEntries(FILTER_FIELDS.map(([field]) => [field, filters[field] ?? null])),
+    ...Object.fromEntries(FILTER_FIELDS.map(([field]) => [field, field === 'errorCodes' ? null : filters[field] ?? null])),
     at: cursor?.completedAt ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null };
-  const [found] = await readSet(db, bindAdmitted(page, admitted, values));
+  const pages = await readSet(db, ...(filters.errorCodes ?? [null]).map((errorCodes) => bindAdmitted(page, admitted, { ...values, errorCodes })));
+  const found = pages.length === 1 ? pages[0]! : pages.flat().sort(newestEndFirst);
   const rows = found.slice(0, limit);
   const last = rows.at(-1);
   return { rows, next: found.length > limit && last !== undefined ? { completedAt: Number(last.completed_at), projectId: last.project_id, runId: last.id } : null };
