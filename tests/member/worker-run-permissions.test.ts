@@ -283,7 +283,7 @@ describe('the run\'s own git', () => {
 
   it('leaves any other Git in the run\'s environment unable to run', () => {
     const run = sourceRun();
-    const result = spawnSync('git', ['-C', 'repo', 'diff', '--no-index', '--output=../made-direct', 'a', '/etc/hosts'], { cwd: run.scratchDir, env: { ...process.env, ...GIT_TRIPWIRE_ENV }, encoding: 'utf8' });
+    const result = spawnSync('git', ['-C', 'repo', 'diff', '--no-index', '--output=../made-direct', 'a', '/etc/hosts'], { cwd: run.scratchDir, env: { ...process.env, GIT_CONFIG_KEY_0: 'core.pager', GIT_CONFIG_VALUE_0: 'cat', ...GIT_TRIPWIRE_ENV }, encoding: 'utf8' });
     expect({ status: result.status, made: existsSync(join(run.scratchDir, 'made-direct')) }).toEqual({ status: 128, made: false });
   });
 
@@ -509,7 +509,7 @@ describe('the environment a harness is started in', () => {
       path: env.PATH!.split(':')[0],
       setup: env.CLAUDE_ENV_FILE,
       tripwire: env.GIT_CONFIG_COUNT,
-    }).toEqual({ path: join(run.scratchDir, 'bin'), setup: join(run.scratchDir, 'shell-env.sh'), tripwire: '1' });
+    }).toEqual({ path: join(run.scratchDir, 'bin'), setup: join(run.scratchDir, 'shell-env.sh'), tripwire: GIT_TRIPWIRE_ENV.GIT_CONFIG_COUNT });
   });
 
   it('starts OpenCode in an agent of the run\'s own under which every call asks, with a shell that reads no startup file and no plugin loaded', async () => {

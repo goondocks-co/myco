@@ -76,10 +76,12 @@ const DIRECTORY_OPTION = '-C';
 const NO_PAGER_OPTIONS: readonly string[] = ['--no-pager', '-P'];
 
 /**
- * A Git configuration no Git will parse: a count of one entry, with the entry
- * missing. Every Git command that reads configuration stops on it.
+ * A Git configuration no Git will parse: a count that is not a number. Every
+ * Git command that reads configuration stops on it, whatever entries the
+ * machine's own environment already holds: a count of entries left missing
+ * would be satisfied by a runner started with those entries set.
  */
-export const GIT_TRIPWIRE_ENV: Readonly<Record<string, string>> = { GIT_CONFIG_COUNT: '1' };
+export const GIT_TRIPWIRE_ENV: Readonly<Record<string, string>> = { GIT_CONFIG_COUNT: 'closed' };
 
 /** What the run's `git` sets for the Git it runs, over an environment with every other Git variable removed. */
 const SHIM_GIT_ENV: Readonly<Record<string, string>> = {
