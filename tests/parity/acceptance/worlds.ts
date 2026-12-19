@@ -171,6 +171,14 @@ async function end(target: ParityTarget, runner: Runner, run: ClaimedRun, status
     usage: { inputTokens: 7, outputTokens: 7, costUsd: 0.25 } }, runner.token)).body).toMatchObject({ ended: true, status });
 }
 
+/** Titles a session. One that ended and has no title is given a run of its own once its end settles, which a slow walk would be handed unasked. */
+async function titled(target: ParityTarget, worker: Runner, sessionId: string, word: string): Promise<ClaimedRun> {
+  const run = await claim(target, worker, await askTitle(target, sessionId));
+  for (const args of [{ op: 'material' }, { op: 'title', title: `Title ${word}`, summary: `Summary of ${word}.` }]) await runTool(target, run, 'myco_run_sessions', args);
+  await report(target, run, 'summary', `Titled ${word}`);
+  return end(target, worker, run).then(() => run);
+}
+
 /** How much a Project is given, and when. `at` is the instant its newest session started. */
 interface Filling { word: string; count: number; at: number; agent?: string; repository: string; curated?: boolean }
 
@@ -219,11 +227,8 @@ export async function fill(base: ParityTarget, projectId: string, { word, count,
   expect(await mcp(target, 'myco_spores', { op: 'consolidate', id: merged[0], new_spore_id: merged[1], reason: 'Same situation.' })).toMatchObject({ status: 'consolidated' });
   held.unit = { id: String((await owner(target, `${project}/spores/${merged[0]}/curation`)).body.curation.unit.id), sporeId: merged[1]! };
 
-  const finished = await claim(target, worker, await askTitle(target, held.sessions[0]!));
-  await runTool(target, finished, 'myco_run_sessions', { op: 'material' });
-  await runTool(target, finished, 'myco_run_sessions', { op: 'title', title: `Title ${word}`, summary: `Summary of ${word}.` });
-  await report(target, finished, 'summary', `Titled ${word}`);
-  await end(target, worker, finished);
+  const finished = await titled(target, worker, held.sessions[0]!, word);
+  for (const sessionId of held.sessions.slice(3)) await titled(target, worker, sessionId, word);
   const failed = await claim(target, worker, await askTitle(target, held.sessions[1]!));
   await end(target, worker, failed, 'failed');
   held.remote = await mapped(target, worker, word, named);
@@ -279,7 +284,7 @@ export async function working(base: ParityTarget, held: Held, at: Deployment): P
   const target = inProject(base, held.projectId);
   const work = { runs: { 'title-summary': held.live } } as Work;
   expect((await putCapability(target, 'spore_curation', true)).status).toBe(200);
-  const ended = work.learnedSession = await quietSession(target, held.word);
+  const ended = work.learnedSession = await quietSession(target, at.worker, held.word);
   // The schedule offers cards and learning alone while they are taken; the other tasks are dispatched by name below.
   const unscheduled = Object.fromEntries(['title-summary', 'canopy-map', 'curate-plans'].map(task => [task, { schedule: { maxRunsPerDay: 0 } }]));
   await set(target, { 'agent.tasks': { ...WAITING, ...unscheduled }, 'agent.scheduled_tasks_enabled': true });
@@ -300,7 +305,7 @@ export async function working(base: ParityTarget, held: Held, at: Deployment): P
   await runTool(target, work.runs['extract-curate'], 'myco_run_learning', { op: 'material' });
   expect(await runTool(target, work.runs['extract-curate'], 'myco_run', { op: 'state_set', key: STATE_KEY, value: `${held.word} was reached` })).toMatchObject({ applied: true });
   // Its turns come due only now: a due card is always taken before anything is learned.
-  const carded = await quietSession(target, held.word);
+  const carded = await quietSession(target, at.worker, held.word);
   work.runs['turn-cards'] = await keep(target, at, runner => pulled(target, runner, carded));
   expect(work.runs['turn-cards'].task).toBe('turn-cards');
   work.cardTurn = (await runTool<CardMaterial>(target, work.runs['turn-cards'], 'myco_run_cards', { op: 'material' })).turns[0]!.turn_key;
@@ -323,13 +328,13 @@ export async function session(target: ParityTarget, text: string, at: number): P
   await event(target, sessionId, 'prompt', { promptId, text, origin: 'user' }, at + 1);
   return { sessionId, promptId };
 }
-/** A session that ended an hour ago, quiet enough to be carded. */
-async function quietSession(target: ParityTarget, word: string): Promise<string> {
+/** A titled session that ended an hour ago, quiet enough to be carded. */
+async function quietSession(target: ParityTarget, worker: Runner, word: string): Promise<string> {
   const at = Date.now() - 3_600_000, { sessionId, promptId } = await session(target, `Learn from ${word}`, at);
   await event(target, sessionId, 'response', { responseId: crypto.randomUUID(), promptId, text: `Learned ${word}.` }, at + 2);
   await event(target, sessionId, 'session.end', { endedAt: at + 3 }, at + 3);
   await documentsPublished(target, sessionId);
-  return sessionId;
+  return (await titled(target, worker, sessionId, word)) && sessionId;
 }
 
 /** The run a runner is handed for the Project once the session's cards are due. */

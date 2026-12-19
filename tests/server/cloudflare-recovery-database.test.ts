@@ -18,13 +18,10 @@ function fixture(priced=false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hosted-import-'));
   const databasePath = path.join(root, 'source.sqlite');
   // A priced source holds the current schema; any other is one step behind it, so recovery migrates what it imports.
-  if (priced) {
-    const current = schemaSqlite({ foreignKeys: false });
-    try { fs.writeFileSync(databasePath, current.serialize()); } finally { current.close(); }
-  }
+  const held = schemaSqlite({ foreignKeys: false, through: priced ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1 });
+  try { fs.writeFileSync(databasePath, held.serialize()); } finally { held.close(); }
   const source = new Database(databasePath);
   const destination = new Database(':memory:');
-  if (!priced) for (const step of SCHEMA_STEPS.filter((step) => step.version < SERVER_SCHEMA_VERSION)) source.exec(step.statements.join(';\n'));
   const now=Date.now();
   seedRecoveryBudget(source,priced,now);
   source.exec("INSERT INTO schema_meta(key,value) VALUES('fixture_note','durable knowledge')");

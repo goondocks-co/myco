@@ -65,7 +65,7 @@ async function everyRow(db: RelationalStore): Promise<Record<string, string[]>> 
   const held: Record<string, string[]> = {};
   for (let at = 0; at < names.length; at += 40) {
     const page = names.slice(at, at + 40), rows = await db.batch(page.map(name => db.prepare(`SELECT * FROM "${name}"`)));
-    page.forEach((name, index) => { held[name] = rows[index]!.results.map(row => JSON.stringify(row)).sort(); });
+    page.forEach((name, index) => { held[name] = rows[index]!.results.map(row => JSON.stringify(row, (_, value) => value instanceof Uint8Array ? String(value) : value)).sort(); });
   }
   return held;
 }
