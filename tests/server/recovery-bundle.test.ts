@@ -94,6 +94,7 @@ function addBackup(f: ReturnType<typeof fixture>, id = 'pinned', { recorded = tr
 const sameLengthSubstitute = (body: string): string => body.replace('lineage', 'LINEAGE');
 
 describe('verified recovery artifacts', () => {
+  // Two whole bundle copies and a verification: about 10 s on a laptop and 24 s on a CI runner, so it declares its own limit.
   it('carries the exact upload of a restore that has started applying rows', async () => {
     const f = fixture();
     try {
@@ -142,7 +143,7 @@ describe('verified recovery artifacts', () => {
       });
       expect(accepted).toMatchObject({ status: 'complete', uncopiedObjects: [{ key, reason: 'restore_ended' }] });
     } finally { f.cleanup(); }
-  });
+  }, 60_000);
 
   it('reports a missing pack proof during recovery and omits the pack from portable backup', async () => {
     const f = fixture();
