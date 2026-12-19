@@ -4,7 +4,7 @@ import {
 } from '@goondocks/myco-shared/search-types';
 import { fuseWindow } from './search-fusion.js';
 import type { ServerEnv } from './adapters.js';
-import type { ProjectFilter, ProjectKey } from '../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import { type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { EmbeddingUnavailable } from './embedding/provider.js';
 import { pendingSearchBlobs } from '../db/search/blob-index.js';
@@ -30,7 +30,7 @@ type SearchReader = string;
 
 /** Both front doors ask for the same ranking. A fused continuation uses its held order and never embeds again. */
 export async function searchDeployment(env: ServerEnv, scope: ProjectKey, request: SearchRequest, reader: SearchReader, now = Date.now()) {
-  const search: WordSearch = { env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader, now,
+  const search: WordSearch = { surface: 'project', env, projects: [scope.projectId], request, reader, now,
     coverage: await coverageOf(env, scope.projectId) };
   if (request.mode !== 'fts' && request.order === 'relevance') {
     if (request.types.every(type => type === 'card')) search.fallback = 'no_vectors';
@@ -54,15 +54,15 @@ export async function searchDeployment(env: ServerEnv, scope: ProjectKey, reques
 }
 
 /** A search across Projects: every Project accepting capture, or the ones named; always words alone. */
-export async function searchAcross(env: ServerEnv, set: ProjectFilter, request: SearchRequest, reader: SearchReader, now = Date.now()) {
+export async function searchAcross(env: ServerEnv, admitted: AdmittedProjects, request: SearchRequest, reader: SearchReader, now = Date.now()) {
   if (request.mode === 'semantic') return refuseSearch('invalid_query', 'semantic search reads one project; across projects send mode auto or fts');
-  const projects = await reachProjects(env.db, set.all ? null : set.projectIds);
-  const answer = await wordSearch({ env, projects, reach: set.all ? 'all' : `named:${[...set.projectIds].sort().join(',')}`, request, reader, now, coverage: await coverageOf(env, set) });
+  const projects = await reachProjects(env.db, admitted);
+  const answer = await wordSearch({ surface: 'across', env, projects, request, reader, now, coverage: await coverageOf(env, admitted) });
   if (isRefusal(answer)) return answer;
   return { ...answer, mode: 'fts' as const, provider_unavailable: false as const };
 }
 
-async function coverageOf(env: ServerEnv, reach: string | ProjectFilter): Promise<SearchCoverage> {
+async function coverageOf(env: ServerEnv, reach: string | AdmittedProjects): Promise<SearchCoverage> {
   const [state, pendingBlobs] = await Promise.all([searchIndexReadiness(env.db), pendingSearchBlobs(env.db, reach)]);
   return { state, pendingBlobs, horizon: null };
 }
@@ -74,7 +74,7 @@ interface WordSearch {
   meaning?: { semantic: SemanticSearch; query: string };
   fallback?: SearchAnswer['fallback_reason'];
   fused?: boolean;
-  env: ServerEnv; projects: readonly string[]; reach: string; request: SearchRequest; reader: SearchReader; now: number; coverage: SearchCoverage;
+  surface: 'project' | 'across'; env: ServerEnv; projects: readonly string[]; request: SearchRequest; reader: SearchReader; now: number; coverage: SearchCoverage;
 }
 
 /** A word search with the binding its cursors carry and the page input its rankings feed. */
@@ -99,11 +99,11 @@ async function wordSearch(search: WordSearch): Promise<WordAnswer | SearchRefusa
 }
 
 async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRefusal> {
-  const { env, projects, request, reader, now, coverage } = search;
+  const { surface, env, projects, request, reader, now, coverage } = search;
   const kinds = documentKinds(request);
   const empty: WordAnswer = { hits: [], coverage, partial: false, asOf: now, nextCursor: null };
-  const binding = searchBinding(search.reach, request);
-  const cursor = request.cursor === null ? null : decodeCursor(request.cursor, binding);
+  const binding = await searchBinding(surface, projects, request);
+  const cursor = request.cursor === null ? null : decodeCursor(request.cursor, binding, kinds);
   if (cursor && isRefusal(cursor)) return cursor;
   if (kinds.length === 0 || projects.length === 0) return empty;
   const refused = await selectSearchWords(env.db, projects, request, { held: cursor?.q, probe: request.order === 'relevance' && (cursor === null || cursor.o === 'r'), highs: cursor?.o === 'r' ? cursor.f : undefined });
@@ -135,7 +135,7 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
     const page = await pageOfHits(input(window.scores), window.entries, 0);
     const more = page.next < window.entries.length || anyPartial(window.kinds);
     const listed = window.entries.slice(0, page.next).map(entryKey).filter(([id, plan]) => page.listed.has(`${id}:${plan}`));
-    return answerOf(page.hits, window.kinds, now, coverage, more ? encodeCursor({ o: 'r', b: binding, at: now, f: window.fences, l: listed, q: request.terms }) : null);
+    return answerOf(page.hits, window.kinds, now, coverage, more ? encodeCursor({ o: 'r', b: binding, f: window.fences, l: listed, q: request.terms }) : null);
   }
   if (cursor.o === 'r') {
     const window = await rankWindow(env.db, projects, request, { highs: cursor.f, listed: cursor.l.map(([id]) => id) });
@@ -154,6 +154,7 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
   if (held.reader !== reader || held.binding !== binding) return refuseSearch('cursor_foreign', 'cursor belongs to another reader or search: request the first page again without a cursor');
   walk.fused = search.fused = held.search_id.startsWith('fused-');
   const stored = JSON.parse(held.hits) as [number, number, string[]?][];
+  if (cursor.n > stored.length) return refuseSearch('cursor_foreign', 'cursor points past this ranking: request the first page again without a cursor');
   const kindsHeld = JSON.parse(held.kinds) as Partial<Record<DocumentKind, KindWindow>>;
   if (cursor.n < stored.length) {
     const entries = stored.map(([id, , plans]): RankedEntry => (plans === undefined ? { id } : { id, plans }));
@@ -254,7 +255,7 @@ async function timePage(walk: Walk, kinds: readonly DocumentKind[], after: { a: 
  */
 async function oldestOwners(walk: Walk, kinds: readonly DocumentKind[], ids: readonly number[]): Promise<RankedEntry[]> {
   if (!kinds.includes('plan') && !kinds.includes('chunk')) return ids.map((id) => ({ id }));
-  const plans = await plansOfDocuments(walk.env.db, ids);
+  const plans = await plansOfDocuments(walk.env.db, walk.projects, ids);
   const matching = await matchingPlanDocuments(walk.env.db, walk.projects, walk.request, [...new Set([...plans.values()].flat())]);
   const oldest = new Map([...matching].map(([plan, docs]) => [plan, Math.min(...docs.map((doc) => doc.doc_id))]));
   return ids.flatMap((id) => {
@@ -276,7 +277,7 @@ export async function sporesSharingWords(env: ServerEnv, scope: ProjectKey, word
   const request = searchRequest({ query: kept.join(' '), type: 'spore', status: 'active', match: 'any', mode: 'fts', limit: options.limit });
   if (isRefusal(request)) throw new InvalidNearMatchSearch(request);
   request.window = options.window;
-  const answer = await wordSearch({ env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader: 'near-match',
+  const answer = await wordSearch({ surface: 'project', env, projects: [scope.projectId], request, reader: 'near-match',
     now: options.now ?? Date.now(), coverage: { state: 'ready', pendingBlobs: 0, horizon: null } });
   if (isRefusal(answer)) throw new InvalidNearMatchSearch(answer);
   return answer.hits.map((hit) => hit.id);

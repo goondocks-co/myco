@@ -2,7 +2,7 @@ import { isRefusal } from '@goondocks/myco-shared/contract';
 import type { SearchOptions, SearchRefusal } from '@goondocks/myco-shared/search-types';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { searchRequest } from '@myco-server-worker/core/search-query.js';
-import type { ProjectFilter, ProjectKey } from '@myco-server-worker/read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '@myco-server-worker/read/scope.js';
 import { searchAcross as across, searchDeployment as project } from '@myco-server-worker/core/search.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
@@ -18,8 +18,8 @@ export async function projectOutcome(env: ServerEnv, scope: ProjectKey, options:
   return isRefusal(request) ? request : project(env, scope, request, reader, now);
 }
 export const searchDeployment = (...args: Parameters<typeof projectOutcome>) => projectOutcome(...args).then(admitted);
-export const searchAcross = (env: ServerEnv, set: ProjectFilter, options: SearchOptions, reader: string, now?: number) =>
-  across(env, set, admitted(searchRequest(options, 'across')), reader, now).then(admitted);
+export const searchAcross = (env: ServerEnv, reach: AdmittedProjects, options: SearchOptions, reader: string, now?: number) =>
+  across(env, reach, admitted(searchRequest(options, 'across')), reader, now).then(admitted);
 
 type Row = Record<string, string | number | null>;
 

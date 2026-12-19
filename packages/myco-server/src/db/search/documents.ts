@@ -1,4 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import type { AdmittedProjects } from '../../read/scope.js';
+import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { read, readSet, type Bound } from '../index.js';
 import { SEARCH_DOCUMENTS_CATCHUP } from './catchup.js';
 
@@ -32,42 +34,49 @@ export async function readWindows(db: RelationalStore, windows: readonly WindowR
   };
 }
 
-const docPlans = read<[ids: string, sections: number], { doc_id: number; plan: string }>({ name: 'searchDocuments.docPlans',
+const docPlans = read<[ids: string, sections: number, projects: string], { doc_id: number; plan: string }>({ name: 'searchDocuments.docPlans',
   sql: `SELECT d.doc_id, json_array(d.project_id, d.source_key) AS plan FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value WHERE d.kind = 'plan' AND (?2=0 OR d.section_state IS NOT 1)
+      AND d.project_id IN (SELECT value FROM json_each(?3))
     UNION ALL SELECT d.doc_id, json_array(r.project_id, r.plan_key) AS plan FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value
-      CROSS JOIN search_blob_refs r ON r.project_id = d.project_id AND r.blob_key = d.blob_key WHERE d.kind = 'chunk'
+      CROSS JOIN search_blob_refs r ON r.project_id = d.project_id AND r.blob_key = d.blob_key WHERE d.kind = 'chunk' AND d.project_id IN (SELECT value FROM json_each(?3))
       AND (?2=0 OR NOT EXISTS (SELECT 1 FROM search_documents h WHERE h.project_id=r.project_id AND h.kind='plan' AND h.source_key=r.plan_key AND h.section_state=1))` });
 
-/** The plans each plan or chunk document of `ids` belongs to: a chunk belongs to every plan whose proved body it is part of. */
-export async function plansOfDocuments(db: RelationalStore, ids: readonly number[], sections = false): Promise<Map<number, string[]>> {
+/** The plans each plan or chunk document of `ids` in `projects` belongs to: a chunk belongs to every plan whose proved body it is part of. */
+export async function plansOfDocuments(db: RelationalStore, projects: readonly string[], ids: readonly number[], sections = false): Promise<Map<number, string[]>> {
   const plans = new Map<number, string[]>();
   if (ids.length === 0) return plans;
-  const [rows] = await readSet(db, docPlans.bind(JSON.stringify(ids), sections ? 1 : 0));
+  const [rows] = await readSet(db, docPlans.bind(JSON.stringify(ids), sections ? 1 : 0, JSON.stringify(projects)));
   for (const row of rows) plans.set(Number(row.doc_id), [...(plans.get(Number(row.doc_id)) ?? []), JSON.stringify(JSON.parse(row.plan))]);
   return plans;
 }
 
-const ordering = read<[ids: string], { doc_id: number; record_at: number; kind: string; source_key: string }>({ name: 'searchDocuments.ordering',
-  sql: `SELECT d.doc_id, d.record_at, CASE WHEN d.section_plan IS NULL THEN d.kind ELSE 'section' END AS kind, COALESCE(d.section_key,d.source_key) AS source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value` });
+const ordering = read<[ids: string, projects: string], { doc_id: number; record_at: number; kind: string; source_key: string }>({ name: 'searchDocuments.ordering',
+  sql: `SELECT d.doc_id, d.record_at, CASE WHEN d.section_plan IS NULL THEN d.kind ELSE 'section' END AS kind, COALESCE(d.section_key,d.source_key) AS source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value
+    WHERE d.project_id IN (SELECT value FROM json_each(?2))` });
 
-/** Each document's record instant and identity, which order documents of equal score: newest first, then by identity. */
-export async function documentOrdering(db: RelationalStore, ids: readonly number[]): Promise<Map<number, { at: number; key: string; kind: string }>> {
+/**
+ * Each document's record instant and identity, which order documents of equal score: newest first, then by identity. An id
+ * can come from a caller's cursor, so one outside `projects` is answered as one no document has.
+ */
+export async function documentOrdering(db: RelationalStore, projects: readonly string[], ids: readonly number[]): Promise<Map<number, { at: number; key: string; kind: string }>> {
   if (ids.length === 0) return new Map();
-  const [rows] = await readSet(db, ordering.bind(JSON.stringify(ids)));
+  const [rows] = await readSet(db, ordering.bind(JSON.stringify(ids), JSON.stringify(projects)));
   return new Map(rows.map((row) => [Number(row.doc_id), { at: Number(row.record_at), kind: row.kind, key: JSON.stringify([row.kind, row.source_key]) }]));
 }
 
-const planDocs = read<[plans: string], { doc_id: number; kind: 'plan' | 'chunk'; plan: string }>({ name: 'searchDocuments.planDocs',
+const planDocs = read<[plans: string, projects: string], { doc_id: number; kind: 'plan' | 'chunk'; plan: string }>({ name: 'searchDocuments.planDocs',
   sql: `SELECT d.doc_id, d.kind, j.value AS plan FROM json_each(?1) j CROSS JOIN search_documents d
       ON d.project_id = json_extract(j.value, '$[0]') AND d.kind = 'plan' AND d.source_key = json_extract(j.value, '$[1]')
+      WHERE d.project_id IN (SELECT value FROM json_each(?2))
     UNION ALL SELECT d.doc_id, d.kind, j.value AS plan FROM json_each(?1) j
       CROSS JOIN search_blob_refs r ON r.project_id = json_extract(j.value, '$[0]') AND r.plan_key = json_extract(j.value, '$[1]')
-      CROSS JOIN search_documents d ON d.project_id = r.project_id AND d.blob_key = r.blob_key AND d.kind = 'chunk'` });
+      CROSS JOIN search_documents d ON d.project_id = r.project_id AND d.blob_key = r.blob_key AND d.kind = 'chunk'
+      WHERE d.project_id IN (SELECT value FROM json_each(?2))` });
 
-/** Every document of each plan in `plans` (as `[project, plan_key]`): its own, and each chunk of its proved body. */
-export async function documentsOfPlans(db: RelationalStore, plans: readonly string[]): Promise<{ doc_id: number; kind: 'plan' | 'chunk'; plan: string }[]> {
+/** Every document of each plan in `plans` (as `[project, plan_key]`) that `projects` hold: its own, and each chunk of its proved body. */
+export async function documentsOfPlans(db: RelationalStore, projects: readonly string[], plans: readonly string[]): Promise<{ doc_id: number; kind: 'plan' | 'chunk'; plan: string }[]> {
   if (plans.length === 0) return [];
-  const [rows] = await readSet(db, planDocs.bind(`[${plans.join(',')}]`));
+  const [rows] = await readSet(db, planDocs.bind(`[${plans.join(',')}]`, JSON.stringify(projects)));
   return rows.map((row) => ({ ...row, doc_id: Number(row.doc_id), plan: JSON.stringify(JSON.parse(row.plan)) }));
 }
 
@@ -81,13 +90,11 @@ export async function searchIndexReadiness(db: RelationalStore): Promise<'ready'
   return held !== undefined && Number(held.phases) === Object.keys(SEARCH_DOCUMENTS_CATCHUP.phases).length && held.done === 1 ? 'ready' : 'building';
 }
 
-const visibleProjects = read<[], { project_id: string }>({ name: 'searchDocuments.visibleProjects', sql: 'SELECT project_id FROM projects WHERE archived_at IS NULL ORDER BY project_id' });
-const namedProjects = read<[ids: string], { project_id: string }>({ name: 'searchDocuments.namedProjects',
-  sql: 'SELECT project_id FROM projects WHERE project_id IN (SELECT value FROM json_each(?1)) ORDER BY project_id' });
+const reachable = admittedStatement<{ project_id: string }>('searchDocuments.reach', 'SELECT project_id FROM v ORDER BY project_id');
 
-/** The Projects a search covers right now: every Project accepting capture, or those of `named` that exist. */
-export async function reachProjects(db: RelationalStore, named: readonly string[] | null): Promise<string[]> {
-  const [rows] = await readSet(db, named === null ? visibleProjects.bind() : namedProjects.bind(JSON.stringify(named)));
+/** The Projects a search covers right now, as the caller is admitted to them. */
+export async function reachProjects(db: RelationalStore, admitted: AdmittedProjects): Promise<string[]> {
+  const [rows] = await readSet(db, bindAdmitted(reachable, admitted));
   return rows.map((row) => row.project_id);
 }
 

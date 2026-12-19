@@ -667,6 +667,26 @@ describe('POST /mcp over an External Agent grant', () => {
     expect(search.result.hits).toMatchObject([{ type: 'spore', id: spores.result.spores[0].id }]);
   });
 
+  it('finds nothing of another Project for an access key, whose cursor carrying that Project\'s document number answers as one carrying nobody\'s', async () => {
+    const { sqlite, grant, callAs, memberCall } = await grantSetup();
+    for (const [project, content] of [['proj_1', 'cobalt'], ['proj_1', 'cobalt amber'], ['proj_1', 'cobalt again'], ['proj_2', 'cobalt amber elsewhere']]) {
+      await memberCall('myco_spores', { op: 'save', type: 'gotcha', content, project });
+      sqlite.run(`INSERT INTO plans (project_id, plan_key, session_id, machine_id, event_id, token_id, status, title, content, content_hash, created_at, updated_at, received_at) VALUES (?, ?, 's', 'm', 'e', 't', 'active', 'plan', ?, 'h', 1000, 1000, 1000)`, [project!, content!, content!]);
+    }
+    for (const [type, other] of [['spore', 'plan'], ['plan', 'spore']]) {
+      const search = async (cursor?: string) => (await callAs(grant.key, 'myco_search', { query: 'cobalt amber', match: 'any', mode: 'fts', type, limit: 1, cursor })).result;
+      const cursor = JSON.parse(Buffer.from((await search()).nextCursor, 'base64url').toString());
+      const crafted = (over: object) => search(Buffer.from(JSON.stringify({ ...cursor, ...over })).toString('base64url'));
+      const carrying = async (id: number) => (await crafted({ l: [...cursor.l, [id, 0]] })).hits;
+      const theirs = sqlite.query("SELECT doc_id FROM search_documents WHERE project_id = 'proj_2' AND kind = ?").get(type!) as { doc_id: number };
+      expect(await carrying(theirs.doc_id)).toEqual(await carrying(1));
+      expect(await carrying(1)).toHaveLength(1);
+      // A kind is a word of the query: text that would widen it past the Project, or one this search does not read, is refused.
+      for (const kind of ['x OR {headline body}:("elsewhere") OR facets:kx', other!]) expect(await crafted({ f: { ...cursor.f, [kind]: theirs.doc_id } })).toMatchObject({ error: expect.stringContaining('cursor_foreign') });
+    }
+    expect((await callAs(grant.key, 'myco_search', { query: 'elsewhere' })).result.hits).toEqual([]);
+  });
+
   it('refuses conversation content to a grant and names the summary call it can make', async () => {
     const { grant, callAs } = await grantSetup();
     const answer = (await callAs(grant.key, 'myco_sessions', { op: 'get', id: 'session', prompt_id: 'prompt', collection: 'responses' })).result;

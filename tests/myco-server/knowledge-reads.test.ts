@@ -165,12 +165,12 @@ describe('the spore stream', () => {
 });
 
 describe('search leads a spore with its line', () => {
-  it('previews a spore by its line where it has one, and by a snippet of its body where it has none', async () => {
+  it('previews a spore by its line where it has one, and by a snippet of its own body where it has none, when several rows match', async () => {
     const h = harness();
     h.spore('proj_1', 'sp_lined', { content: 'cobalt appears deep in a long body of text', line: 'Cobalt keys expire after a day' });
-    h.spore('proj_1', 'sp_plain', { content: 'cobalt without a line' });
+    for (const [id, content] of [['sp_plain', 'cobalt without a line'], ['sp_other', 'cobalt of another body']]) h.spore('proj_1', id!, { content });
     const previews = Object.fromEntries(((await h.get('/api/search?q=cobalt&type=spore')).body.hits as any[]).map((r) => [r.id, r.preview]));
-    expect(previews).toEqual({ sp_lined: 'Cobalt keys expire after a day', sp_plain: expect.stringContaining('cobalt without a line') });
+    expect(previews).toEqual({ sp_lined: 'Cobalt keys expire after a day', sp_plain: expect.stringContaining('cobalt without a line'), sp_other: expect.stringContaining('cobalt of another body') });
     const inProject = Object.fromEntries(((await h.get('/api/projects/proj_1/search?q=cobalt&type=spore&mode=fts')).body.hits as any[]).map((r) => [r.id, r.preview]));
     expect(inProject.sp_lined).toBe('Cobalt keys expire after a day');
   });

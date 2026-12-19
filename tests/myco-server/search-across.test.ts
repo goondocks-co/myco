@@ -11,7 +11,6 @@ import { registerBlob } from './helpers/d1.js';
 import { MEMBER_SUB, OWNER_ENV, ownerGet, seedMemberRoleAccount } from './helpers/owner.js';
 import { MAX_NAMED_PROJECTS } from '@myco-server-worker/read/scope.js';
 import { SEARCH_API_LIMIT, SEARCH_MAX_LIMIT } from '@goondocks/myco-shared/search-types';
-import { searchAcross } from './helpers/search-fixture.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 
 const NOW = 1_700_000_000_000;
@@ -163,26 +162,11 @@ describe('search across Projects', () => {
     expect(byId.pr_inline).toContain('spillneedle in an inline plan');
   });
 
-  it('previews each inline row from its own text, when several rows match', async () => {
+  it('refuses the cursor of a Project\'s own search, and is refused there, though both cover that Project alone', async () => {
     const h = harness();
-    h.spore('proj_1', 'sp_first', 'pinneedle alphatext only here');
-    h.spore('proj_1', 'sp_second', 'pinneedle betatext only here');
-    const previews = Object.fromEntries(((await h.get('/api/search?q=pinneedle&type=spore')).body.hits as any[]).map((r) => [r.id, r.preview]));
-    expect({ first: /alphatext/.test(previews.sp_first), second: /betatext/.test(previews.sp_second) }).toEqual({ first: true, second: true });
-  });
-
-  it('answers a page of the limit, says more follow, and continues to every match across Projects', async () => {
-    const h = harness();
-    for (let i = 0; i < 30; i += 1) h.spore(i % 2 === 0 ? 'proj_1' : 'proj_2', `sp_${i}`, `cobalt ${i}`);
-    const first = await searchAcross(h.fixture.serverEnv, { all: true }, { query: 'cobalt', type: 'spore', limit: 5 }, 'member:a');
-    expect({ n: first.hits.length, more: first.nextCursor !== null }).toEqual({ n: 5, more: true });
-    const seen = first.hits.map((r) => `${r.projectId}/${r.id}`);
-    for (let cursor = first.nextCursor; cursor !== null;) {
-      const next = await searchAcross(h.fixture.serverEnv, { all: true }, { query: 'cobalt', type: 'spore', limit: 5, cursor }, 'member:a');
-      seen.push(...next.hits.map((r) => `${r.projectId}/${r.id}`));
-      cursor = next.nextCursor;
-    }
-    expect({ n: seen.length, unique: new Set(seen).size }).toEqual({ n: 30, unique: 30 });
+    for (const id of ['sp_a', 'sp_b']) h.spore('proj_1', id, 'cobalt');
+    const own = '/api/projects/proj_1/search?q=cobalt&mode=fts&type=spore&limit=1', across = '/api/search?project=proj_1&q=cobalt&mode=fts&type=spore&limit=1';
+    for (const [from, to] of [[own, across], [across, own]]) expect(await h.get(`${to}&cursor=${(await h.get(from!)).body.nextCursor}`)).toMatchObject({ status: 400, body: { reasonCode: 'cursor_foreign' } });
   });
 
   it('breaks a tie of score and time by the newest record, the same at every page size', async () => {
@@ -208,12 +192,21 @@ describe('search across Projects', () => {
     expect((await h.get('/api/projects/proj_1/search?q=cobalt%0D%0A')).body.hits.map((r: any) => r.id)).toEqual(['sp_a']);
   });
 
-  it('is read by a member who is not an admin', async () => {
+  it('stops a member\'s walk at each kind of cursor once the Projects it covers change, though as many remain, and continues it when they are the same again', async () => {
     const h = harness();
     seedMemberRoleAccount(h.sqlite);
-    h.spore('proj_1', 'sp_a', 'cobalt');
-    const { status, body } = await h.get('/api/search?q=cobalt', MEMBER_SUB);
-    expect(status).toBe(200);
-    expect(body.hits.map((r: any) => r.id)).toEqual(['sp_a']);
+    h.archive('proj_3');
+    for (let i = 0; i < 8; i += 1) h.spore(i % 2 === 0 ? 'proj_1' : 'proj_2', `sp_${i}`, `cobalt ${i}`);
+    const page = (order: string, cursor = '') => h.get(`/api/search?q=cobalt&type=spore&limit=2&order=${order}&cursor=${cursor}`, MEMBER_SUB);
+    const first = (await page('relevance')).body.nextCursor;
+    const held = [['relevance', first], ['relevance', (await page('relevance', first)).body.nextCursor], ['time', (await page('time')).body.nextCursor]] as const;
+    const next = async () => { const answers = []; for (const [order, cursor] of held) answers.push(await page(order, cursor)); return answers; };
+    h.archive('proj_2');
+    h.sqlite.run("UPDATE projects SET archived_at = NULL, archived_by = NULL WHERE project_id = 'proj_3'");
+    const stopped = { status: 410, body: { reasonCode: 'cursor_expired', reason: expect.stringContaining('request the first page again') } };
+    expect(await next()).toMatchObject([stopped, stopped, stopped]);
+    h.archive('proj_3');
+    h.sqlite.run("UPDATE projects SET archived_at = NULL, archived_by = NULL WHERE project_id = 'proj_2'");
+    expect((await next()).map(({ status, body }) => [status, body.hits?.length])).toEqual([[200, 2], [200, 2], [200, 2]]);
   });
 });

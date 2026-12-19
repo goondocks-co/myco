@@ -7,13 +7,8 @@ export interface ProjectKey {
   readonly projectId: string;
 }
 
-/** The Projects a search covers: every Project, or at most MAX_NAMED_PROJECTS explicit keys. */
-export type ProjectFilter =
-  | { readonly all: true }
-  | { readonly all: false; readonly projectIds: readonly string[] };
-
 /**
- * The Projects a list, count or summary may read, as the access decision admitted them: every Project, the caller's
+ * The Projects a list, count, summary or search may read, as the access decision admitted them: every Project, the caller's
  * own, or the Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it,
  * and only `admittedProjectsSql` turns it into rows.
  */

@@ -110,7 +110,7 @@ it('names the reach a search across every Project loses as myco_search, and its 
   const [, path] = /over HTTP, GET (\S+?)\.$/.exec(reason) ?? [];
   expect(new URL(path!, 'https://s').pathname).toBe('/api/search');
   const http = namedPath(reason);
-  expect((await searchAcross(f.serverEnv, { all: true }, { ...http, limit: 100 }, 'member:test')).hits.map((r) => `${r.projectId}/${r.id}`).sort())
+  expect((await searchAcross(f.serverEnv, { kind: 'unrestricted' }, { ...http, limit: 100 }, 'member:test')).hits.map((r) => `${r.projectId}/${r.id}`).sort())
     .toEqual(['proj_1/proj_1_0', 'proj_1/proj_1_1', 'proj_1/proj_1_2', 'proj_2/proj_2_0', 'proj_2/proj_2_1', 'proj_2/proj_2_2']);
 });
 

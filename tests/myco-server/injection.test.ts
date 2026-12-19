@@ -334,6 +334,11 @@ describe('the record', () => {
     await insertSpore(db, OTHER, spore('a'));
     const served = await select(db, { scope: OTHER, promptId: 'p1', promptHash: 'h1' });
     expect(served.items.map((s) => s.id)).toEqual(['a']);
+    // A vector index that answers another Project's vectors attaches nothing of theirs.
+    await insertSpore(db, OTHER, spore('theirs'));
+    const { provider, vectors } = await semanticRecall(db, OTHER)();
+    const leaking = async () => ({ provider, vectors: { ...vectors, query: (asked: Parameters<typeof vectors.query>[0], options: Parameters<typeof vectors.query>[1]) => vectors.query({ ...asked, projectId: OTHER.projectId }, options) } });
+    expect(await selectSporesForPrompt(db, SCOPE, ON, true, { sessionId: 's2', admission: admit(SCOPE.projectId, 's2'), promptId: 'p2', promptHash: 'h2', prompt: PROMPT, now: NOW }, leaking)).toMatchObject({ items: [], context: '' });
   });
 });
 

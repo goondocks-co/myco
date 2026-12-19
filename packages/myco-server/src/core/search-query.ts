@@ -5,6 +5,7 @@ import {
   SEARCH_DOCUMENT_KINDS, type SearchAnswer, type SearchInput, type SearchOptions, type SearchRefusal, type SearchType,
 } from '@goondocks/myco-shared/search-types';
 import { DOC_IDS_PER_SECOND } from '../db/search/documents-schema.js';
+import { sha256Hex } from '../hash.js';
 
 export const refuseSearch = (code: SearchRefusal['code'], message: string): SearchRefusal => ({ kind: 'refused', code, message });
 
@@ -154,12 +155,15 @@ export function docIdRange(filters: SearchFilters): { low: number; high: number 
 /** The start of the record second a `doc_id` orders by, in epoch milliseconds. */
 export const recordMs = (docId: number) => Math.floor(docId / DOC_IDS_PER_SECOND) * 1000;
 
-/** The query, filters and reach a cursor belongs to, as a short digest: a cursor from another search is refused. */
-export function searchBinding(reach: string, request: SearchRequest): string {
-  const text = JSON.stringify([reach, request.types, request.sourceTerms, request.mode, request.match, request.order, request.filters]);
-  let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(text)) { hash ^= byte; hash = Math.imul(hash, 0x01000193) >>> 0; }
-  return hash.toString(36);
+/**
+ * What a cursor and a stored ranking belong to: a digest of the Projects covered, a dot, and a digest of the question, its
+ * filters and the search it was put to, which lists plans and reads meaning its own way. The Projects themselves are the
+ * key, not a revision number, which a rewind takes back.
+ */
+export async function searchBinding(surface: 'project' | 'across', projects: readonly string[], request: SearchRequest): Promise<string> {
+  const asked = [surface, request.sections, request.types, request.sourceTerms, request.mode, request.match, request.order, request.filters];
+  const digests = await Promise.all([[...projects].sort(), asked].map((part) => sha256Hex(JSON.stringify(part))));
+  return digests.map((digest) => digest.slice(0, 32)).join('.');
 }
 
 /** A safe integer and its separator, written out. */
@@ -173,7 +177,7 @@ const CURSOR_MAX_CHARS = Math.ceil(((2 * SEARCH_MAX_LIMIT + 8) * ID_CHARS + 256 
 /** Where a page ends: after a document listed by time, after page one of a ranking, or at a place in a stored ranking. */
 export type SearchCursor =
   | { o: 't'; b: string; a: number; k?: number; q?: string[] }
-  | { o: 'r'; b: string; at: number; f: Partial<Record<DocumentKind, number>>; l: [number, number][]; q?: string[] }
+  | { o: 'r'; b: string; f: Partial<Record<DocumentKind, number>>; l: [number, number][]; q?: string[] }
   | { o: 'w'; b: string; s: string; r: number; n: number; q?: string[] };
 
 export function encodeCursor(cursor: SearchCursor): string {
@@ -184,7 +188,16 @@ export function encodeCursor(cursor: SearchCursor): string {
 
 const foreign = () => refuseSearch('cursor_foreign', 'cursor is not one this search returned: send the nextCursor of the previous page of the same search, or none for the first page');
 
-export function decodeCursor(value: string, binding: string): SearchCursor | SearchRefusal {
+const scopeChanged = () => refuseSearch('cursor_expired', 'the Projects this search covers changed since its first page: request the first page again, with no cursor, to start over');
+
+const BINDING = /^[0-9a-f]{32}\.[0-9a-f]{32}$/;
+const PLAN_HASH_MAX = 0xffffffff;
+
+/**
+ * A cursor is the caller's text, whoever wrote it: every field is held to a closed set or a range here, and nothing else
+ * of it is read. `kinds` are the ones this request searches, so a cursor never names what its search would not.
+ */
+export function decodeCursor(value: string, binding: string, kinds: readonly DocumentKind[]): SearchCursor | SearchRefusal {
   if (value.length > CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/.test(value)) return foreign();
   let parsed: unknown;
   try {
@@ -192,20 +205,19 @@ export function decodeCursor(value: string, binding: string): SearchCursor | Sea
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch { return foreign(); }
   const c = parsed as Record<string, unknown>;
-  if (typeof c !== 'object' || c === null || c.b !== binding) return foreign();
-  if (c.q !== undefined && (!Array.isArray(c.q) || c.q.length > SEARCH_MAX_TERMS || !c.q.every((term) => typeof term === 'string'))) return foreign();
+  if (typeof c !== 'object' || c === null || typeof c.b !== 'string' || !BINDING.test(c.b)) return foreign();
+  if (c.b !== binding) return c.b.split('.')[1] === binding.split('.')[1] ? scopeChanged() : foreign();
+  if (c.q !== undefined && (!Array.isArray(c.q) || c.q.length === 0 || c.q.length > SEARCH_MAX_TERMS || !c.q.every((term) => typeof term === 'string'))) return foreign();
   const selected = c.q === undefined ? {} : { q: c.q as string[] };
-  const ids = (value: unknown) => Array.isArray(value) && value.every((id) => Number.isSafeInteger(id));
-  if (c.o === 't' && Number.isSafeInteger(c.a) && (c.k === undefined || Number.isSafeInteger(c.k))) {
-    return { o: 't', b: binding, a: c.a as number, ...selected, ...(c.k === undefined ? {} : { k: c.k as number }) };
+  const natural = (value: unknown, most = Number.MAX_SAFE_INTEGER): value is number => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= most;
+  if (c.o === 't' && natural(c.a) && (c.k === undefined || natural(c.k, PLAN_HASH_MAX))) {
+    return { o: 't', b: binding, a: c.a, ...selected, ...(c.k === undefined ? {} : { k: c.k }) };
   }
-  const keys = (value: unknown) => Array.isArray(value) && value.every((key) => Array.isArray(key) && key.length === 2 && ids(key));
-  if (c.o === 'r' && Number.isSafeInteger(c.at) && typeof c.f === 'object' && c.f !== null && keys(c.l) && (c.l as unknown[]).length <= SEARCH_MAX_LIMIT
-    && Object.values(c.f).every((id) => Number.isSafeInteger(id))) {
-    return { o: 'r', b: binding, at: c.at as number, f: c.f as Partial<Record<DocumentKind, number>>, l: c.l as [number, number][], ...selected };
-  }
-  if (c.o === 'w' && typeof c.s === 'string' && Number.isSafeInteger(c.r) && Number.isSafeInteger(c.n)) {
-    return { o: 'w', b: binding, s: c.s, r: c.r as number, n: c.n as number, ...selected };
-  }
+  const fences = (value: unknown): value is Partial<Record<DocumentKind, number>> => typeof value === 'object' && value !== null && !Array.isArray(value)
+    && Object.entries(value).every(([kind, id]) => kinds.some((searched) => searched === kind) && natural(id));
+  const keys = (value: unknown): value is [number, number][] => Array.isArray(value) && value.length <= SEARCH_MAX_LIMIT
+    && value.every((key) => Array.isArray(key) && key.length === 2 && natural(key[0]) && natural(key[1], PLAN_HASH_MAX));
+  if (c.o === 'r' && fences(c.f) && keys(c.l)) return { o: 'r', b: binding, f: c.f, l: c.l, ...selected };
+  if (c.o === 'w' && typeof c.s === 'string' && natural(c.r) && natural(c.n)) return { o: 'w', b: binding, s: c.s, r: c.r, n: c.n, ...selected };
   return foreign();
 }

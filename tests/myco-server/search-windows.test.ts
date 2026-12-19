@@ -63,7 +63,7 @@ it(`ranks an old relevant note first and walks past ${SEARCH_WINDOW} matches to 
       expect((await searchDeployment(env, scope, options({ ...over, type: 'spore', limit: 10 }), 'member:a', NOW)).hits[0]?.id).toBe('sp0300');
     expect(shortened.wordTruncation?.words).toContain('absolute');
     expect({ target, listed: one.length, unique: new Set(one).size }).toEqual({ target, listed: SEARCH_WINDOW + 150, unique: SEARCH_WINDOW + 150 });
-    const across = await walk((cursor) => searchAcross(env, { all: true }, options({ type: 'spore', ...(cursor === undefined ? {} : { cursor }) }), 'member:a', NOW));
+    const across = await walk((cursor) => searchAcross(env, { kind: 'unrestricted' }, options({ type: 'spore', ...(cursor === undefined ? {} : { cursor }) }), 'member:a', NOW));
     expect({ target, unique: new Set(across).size }).toEqual({ target, unique: SEARCH_WINDOW + 190 });
     const mixed = await walk((cursor) => searchDeployment(env, scope, options({ limit: 37, ...(cursor === undefined ? {} : { cursor }) }), 'member:a', NOW));
     expect(mixed.at(-1)).toStartWith('session:');
