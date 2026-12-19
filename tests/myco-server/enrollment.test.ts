@@ -2,9 +2,8 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * Enrollment authorities: the invitation a join exchanges for a credential.
  *
- * The single-use property is a concurrency correctness problem, not a policy
- * flag — a read-then-mark-used spend admits two joins on one key under a race.
- * These assert the properties, not the implementation.
+ * These assert what a key stores, records and does once revoked; the join tests
+ * assert how often one is spent and each refusal of it.
  */
 import { describe, it, expect } from 'bun:test';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
@@ -37,35 +36,12 @@ describe('enrollment authorities', () => {
     expect(all.includes(issued.key)).toBe(false);
   });
 
-  it('spends once, and a second presentation is refused as already used', async () => {
-    const { db } = store();
-    const issued = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
-    expect(await joined(db, issued.key, NOW, 'runtime_a')).toMatchObject({ joined: true });
-    expect(await joined(db, issued.key, NOW, 'runtime_b')).toMatchObject({ joined: false, code: 'enrollment_used' });
-  });
-
-  it('admits exactly one winner when many runtimes redeem the same key concurrently', async () => {
-    const { db } = store();
-    const issued = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
-    const results = await Promise.all(Array.from({ length: 16 }, (_, i) => joined(db, issued.key, NOW, `runtime_${i}`)));
-    expect(results.filter((r) => r.joined).length).toBe(1);
-    expect(results.filter((r) => !r.joined).every((r) => r.code === 'enrollment_used')).toBe(true);
-  });
-
   it('records which runtime spent it, for operator provenance', async () => {
     const { db, sqlite } = store();
     const issued = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
     await joined(db, issued.key, NOW, 'laptop-1');
     const row = sqlite.query(`SELECT used_by_runtime, used_at FROM enrollment_authorities WHERE id = ?`).get(issued.id) as { used_by_runtime: string; used_at: number };
     expect({ runtime: row.used_by_runtime, usedAt: row.used_at }).toEqual({ runtime: 'laptop-1', usedAt: NOW });
-  });
-
-  it('refuses an expired key, and expiry does not mark it used', async () => {
-    const { db, sqlite } = store();
-    const issued = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member', ttlMs: 1_000 });
-    expect(await joined(db, issued.key, NOW + 2_000, 'r')).toMatchObject({ joined: false, code: 'enrollment_expired' });
-    const row = sqlite.query(`SELECT used_at FROM enrollment_authorities WHERE id = ?`).get(issued.id) as { used_at: number | null };
-    expect(row.used_at).toBeNull();
   });
 
   it('refuses a revoked key, and revoking a spent key reports no change', async () => {
@@ -77,11 +53,5 @@ describe('enrollment authorities', () => {
     const b = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
     await joined(db, b.key, NOW, 'r');
     expect(await revokeEnrollmentAuthority(db, b.id, NOW, 'mem_machine_1')).toEqual({ revoked: false });
-  });
-
-  it('refuses an unknown key, and text that is not a key at all', async () => {
-    const { db } = store();
-    expect(await joined(db, 'A'.repeat(43), NOW, 'r')).toMatchObject({ joined: false, code: 'enrollment_unknown' });
-    expect(await joined(db, 'not-a-key', NOW, 'r')).toMatchObject({ joined: false, code: 'enrollment_unknown' });
   });
 });
