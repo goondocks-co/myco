@@ -315,7 +315,10 @@ export async function runMemberHook(
         outcome.record?.(state);
         // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
         // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
-        if (transcriptPath && state.transcript === undefined) {
+        if (transcriptPath && input.childId !== undefined) {
+          const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath]);
+          if (sibling) state.siblings[transcriptPath] = sibling;
+        } else if (transcriptPath && state.transcript === undefined) {
           const pointer = transcriptPointerFor(transcriptPath, getMachineId());
           if (pointer) state.transcript = pointer;
         }

@@ -48,7 +48,7 @@ The terminal prints a URL and a code. Open that URL in a browser already signed 
 
 ## 3. Let repositories join
 
-Myco sets up the installed capture agents in their **global** configuration: Claude Code, Codex, Cursor, OpenCode, Pi and Cline. Start a new agent session after setup. See [Agents](agents.md) for locations and controls.
+Myco sets up the installed capture agents in their **global** configuration: Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi and Cline. Start a new agent session after setup. See [Agents](agents.md) for locations and controls.
 
 Git repositories under `~/Repos` join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) to use other parent folders.
 

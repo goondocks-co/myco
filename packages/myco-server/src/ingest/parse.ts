@@ -123,6 +123,7 @@ export interface ParseTarget {
     recordScheme: string;
     /** How the transcript is registered; absent where the selection did not read it. */
     role?: TranscriptRole;
+    originPath?: string;
     /** The turn open where the cursor stands, recorded by the pass that stopped there. */
     openPromptId: string | null;
     /** The checkpoint carries a prompt forward under another prompt generation than its parser's (`PROMPT_IDENTITY_STALE`). */
@@ -469,7 +470,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const setAside = new Map<number, SetAsideReason>();
     for (const offset of malformedOffsets) if (offset < windowEnd) setAside.set(offset, 'invalid_json');
     const input: ParserInput = { ...({view:true,identities:new Map<string,readonly string[]>(),toolPrompts:new ToolPromptLinks()}), lines: lines!, sessionId: target.sessionId, transcriptId: target.transcriptId, recordScheme, scheme, now, openPromptId: target.openPromptId ?? undefined, transcriptMeta, state, owners,
-      ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
+      originPath: target.originPath, ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
       onSetAside: (line, reason) => {
         if (setAside.has(line.offset)) return;
         setAside.set(line.offset, reason);

@@ -8,6 +8,8 @@ Skills, and one MCP entry pointing at your Myco deployment. That is the whole of
 
 It carries **no binary and no hooks**. A hook command is the absolute path of the `myco` binary on your own machine, resolved when that binary is installed, so a downloadable bundle has neither the binary nor the path it will live at. Sessions are therefore not captured by the plugin alone.
 
+For Grok Build, run `myco member provision grok-build` after connecting the binary. It registers tools in `config.toml` and capture in `hooks/myco.json` under `GROK_HOME` (by default, `~/.grok`).
+
 Installing the binary as well adds session capture, plan capture, import and the worker. The **myco-setup** skill in this bundle walks through it.
 
 ## Configuring it

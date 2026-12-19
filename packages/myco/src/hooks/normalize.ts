@@ -13,6 +13,7 @@ import { HOOK_CONFIG, type HookConfigEntry } from './hook-config.generated.js';
 import { readSymbiontFlag } from './symbiont-flag.js';
 import type { HookFieldPath } from '../symbionts/adapter.js';
 import { getAtPath } from '../utils/dot-path.js';
+import { delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
 import { normalizePromptKey } from '@goondocks/myco-shared/prompt-identity';
 
 /** Canonical hook input with normalized field names. */
@@ -27,6 +28,10 @@ export interface NormalizedHookInput {
   toolInput?: string | Record<string, unknown>;
   toolOutput?: string | number | boolean | Record<string, unknown> | unknown[];
   toolError?: string;
+  toolKey?: string;
+  delegationId?: string;
+  delegationType?: string;
+  childId?: string;
   /** The harness's own key for this submission, at the field its manifest's `promptIdentity.hookKey` names; absent when the harness sent none. */
   promptKey?: string;
   /** The full raw input for any fields not covered by the mapping. */
@@ -109,25 +114,49 @@ export function hookPayloadSessionId(input: Record<string, unknown>, fields: Hoo
 
 export class HookInputRefusal extends Error {}
 
-export function normalizeHookInput(input: unknown): NormalizedHookInput {
+export function normalizeHookInput(input: unknown, hook?: string): NormalizedHookInput {
   if (!isHookObject(input)) throw new HookInputRefusal('hook input must be a JSON object');
   const manifest = detectManifest();
   if (manifest === null) return { agent: NO_AGENT, raw: input };
   const fields = manifest.hookFields;
   const readText = (field: HookFieldPath) => select(input, field, text) ?? undefined;
-  const transcriptPath = readText(fields.transcriptPath);
+  let transcriptPath = readText(fields.transcriptPath);
   const sessionIdFromInput = hookPayloadSessionId(input, fields);
   if (sessionIdFromInput === null) throw new HookInputRefusal('session id must be text');
-  const sessionId = sessionIdFromInput
+  let sessionId = sessionIdFromInput
     ?? deriveSessionIdFromTranscriptPath(manifest, transcriptPath)
     ?? (fields.sessionIdEnv ? process.env[fields.sessionIdEnv] : undefined)
     ?? process.env.MYCO_SESSION_ID;
+  if (hook === 'stop' && fields.shutdownReason !== undefined && input.reason === fields.shutdownReason) {
+    return { agent: manifest.name, raw: input };
+  }
+  let childId: string | undefined;
+  const delegationType = fields.delegationType && readText(fields.delegationType);
+  let delegationId = fields.delegationId && readText(fields.delegationId);
+  if (fields.delegationId !== undefined) {
+    // A child has both a flat transcript and a nested copy. Only the flat file carries turn boundaries.
+    const child = delegatedTranscript(transcriptPath);
+    const lifecycle = hook === 'subagent-start' || hook === 'subagent-stop';
+    if (child && child.childId === sessionId) {
+      if (hook !== 'post-tool-use' && hook !== 'post-tool-use-failure' && hook !== 'subagent-stop') return { agent: manifest.name, raw: input };
+      childId = delegationId = sessionId;
+      sessionId = child.parentId;
+      transcriptPath = child.flat;
+    } else if (child || (!lifecycle && (delegationType || delegationId)) || (lifecycle && (!delegationId || delegationId === sessionId))) {
+      // The parent owns lifecycle events even before the child's transcript exists.
+      return { agent: manifest.name, raw: input };
+    }
+  }
   const promptKey = manifest.promptKeyField === undefined ? undefined : normalizePromptKey(getAtPath(input, manifest.promptKeyField));
 
   return {
     agent: manifest.name,
     sessionId,
     transcriptPath,
+    ...(childId && { childId }),
+    ...(delegationId && { delegationId }),
+    ...(delegationType && { delegationType }),
+    ...(fields.toolKey && { toolKey: readText(fields.toolKey) }),
     lastResponse: readText(fields.lastResponse),
     prompt: readText(fields.prompt),
     toolName: readText(fields.toolName),

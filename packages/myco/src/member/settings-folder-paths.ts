@@ -44,7 +44,7 @@ export function canonicalFolder(target: string): string {
 
 /** The part of a manifest's `settingsFolder` declaration that places paths. */
 export interface SettingsFolderPlacement {
-  settingsFolder?: { path: string; variable: string; carries?: Record<string, string> };
+  settingsFolder?: { path: string; variable: string; exclusive?: boolean; carries?: Record<string, string> };
 }
 
 /**
@@ -81,4 +81,11 @@ export function movedSettingsFolders(mycoHome: string, env: NodeJS.ProcessEnv = 
     return folder === null ? [] : [folder];
   });
   return [...new Set([...recorded, ...named])];
+}
+
+/** A home override moves the harness as a whole, including transcript discovery. */
+export function exclusiveSettingsFolder(manifest: SettingsFolderPlacement, env = process.env, cwd = process.cwd()): SettingsFolder | undefined {
+  if (!manifest.settingsFolder?.exclusive) return undefined;
+  const folder = settingsVariableFolder(manifest, env, cwd);
+  return folder === null ? undefined : { path: folder, origin: 'variable' };
 }

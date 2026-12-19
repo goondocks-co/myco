@@ -39,7 +39,7 @@ import { scanLegacyRegistrations, staleRegistrationWords, type LegacyFinding } f
 import { managedBinaryPath } from '../install/managed-binary.js';
 import { resolveBinary } from '../runtime/binary-resolution.js';
 import { BUNDLED_TEMPLATES } from './templates.generated.js';
-import { canonicalFolder, pathInSettingsFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
+import { exclusiveSettingsFolder, canonicalFolder, pathInSettingsFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { heldTargetEscapes } from './settings-folders.js';
 
 function managedHookGroup(group: Record<string, unknown>, matches = isMycoHookCommand): Record<string, unknown> {
@@ -330,6 +330,7 @@ export class SymbiontInstaller {
     // The member home used for registry and provisioning reads.
     private memberHome?: string,
   ) {
+    this.settingsFolder = exclusiveSettingsFolder(manifest);
   }
 
   private get hooksRootKey(): string {
@@ -560,7 +561,8 @@ export class SymbiontInstaller {
   }
 
   private sessionMcpRouting(): boolean {
-    return this.manifest.registration?.memberMcpRouting === 'session-cwd' && this.multipleMcpDeployments();
+    const reg = this.manifest.registration;
+    return reg?.memberMcpRouting === 'session-cwd' && (!reg.memberMcpHeadersHelperKey || this.multipleMcpDeployments());
   }
 
   private ownRoutedMcp(entry: unknown): boolean {

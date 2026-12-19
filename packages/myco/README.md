@@ -2,7 +2,7 @@
 
 Your agents learn from the work you have already done. Myco captures coding sessions; its own agent turns them into durable knowledge, alongside your agents' plans. Project instructions return at session start, and relevant spores and plans return with each prompt.
 
-Capture works with Claude Code, Codex, Cursor, OpenCode, Pi and Cline. One server holds your projects, member machines send it sessions, and separately registered runners provide the signed-in agents that do Myco's own work.
+Capture works with Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi and Cline. One server holds your projects, member machines send it sessions, and separately registered runners provide the signed-in agents that do Myco's own work.
 
 ## Install and join
 

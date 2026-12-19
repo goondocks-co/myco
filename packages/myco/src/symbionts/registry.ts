@@ -1,6 +1,6 @@
 import type { SymbiontAdapter, TranscriptTurn } from './adapter.js';
 import { claudeCodeAdapter } from './claude-code.js';
-import { cursorAdapter } from './cursor.js';
+import { cursorAdapter, grokBuildAdapter } from './cursor.js';
 import { codexAdapter } from './codex.js';
 import { antigravityAdapter } from './antigravity.js';
 import { windsurfAdapter } from './windsurf.js';
@@ -15,6 +15,7 @@ import fs from 'node:fs';
 const ALL_ADAPTERS: SymbiontAdapter[] = [
   claudeCodeAdapter,
   cursorAdapter,
+  grokBuildAdapter,
   codexAdapter,
   antigravityAdapter,
   windsurfAdapter,

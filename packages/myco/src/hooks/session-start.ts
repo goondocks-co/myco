@@ -62,10 +62,12 @@ export async function main(opts: HookMainOptions = {}) {
       ? { kind: 'compact', compaction, ...named, at: run.now() }
       : { kind: 'start', ...named, at: run.now() };
     const delivered = sessionInjectionKind(ask);
-    // A symbiont whose harness discards a SessionStart answer is served nothing, and the helper fetches nothing for it.
+    // A harness that accepts context only with a tool result needs the block fetched before that result.
     // One that has been served this kind already (a resumed session) is served nothing again, and asks nothing.
-    const due = HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true && !readSessionState(run.spool.dir, sessionId).delivered.includes(delivered);
-    const served = due ? sessionStartBlock(run, ask.kind === 'compact' ? 'compact' : 'start', git.branch) : undefined;
+    const capabilities = HOOK_CONFIG[agent]?.capabilities;
+    const due = (capabilities?.sessionStartInjection || capabilities?.postToolUseInjection)
+      && !readSessionState(run.spool.dir, sessionId).delivered.includes(delivered);
+    const served = due && capabilities.sessionStartInjection ? sessionStartBlock(run, ask.kind === 'compact' ? 'compact' : 'start', git.branch) : undefined;
     const response = served?.response;
     // A harness with no prompt hook (`capture.promptsFromTranscript`) has its prompts read from the transcript by the helper.
     const backfill = transcriptPromptBackfill(agent, transcriptPath, run.now());

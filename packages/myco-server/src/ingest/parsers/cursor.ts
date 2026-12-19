@@ -27,7 +27,9 @@ import {
 /** The line that closes a turn. */
 const TURN_ENDED = 'turn_ended';
 
-import { cursorLinePrompt } from '@goondocks/myco-shared/cursor-parser';
+import { uuidv5 } from '../../hash.js';
+import { canonicalSubagentId } from '@goondocks/myco-shared/record-identity';
+import { cursorLinePrompt, delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
 export { cursorPromptText as promptTextOf } from '@goondocks/myco-shared/prompt-text';
 
 const REDACTED = /[ \t]*\[REDACTED\][ \t]*/g;
@@ -56,6 +58,8 @@ export const cursorParser: TranscriptParser = {
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const { lines, sessionId, now, openPromptId } = input;
     const events: DerivedEvent[] = [];
+    const child = input.role === 'subagent' ? delegatedTranscript(input.originPath) : undefined;
+    const threadId = child?.parentId === sessionId ? await canonicalSubagentId(uuidv5, sessionId, child.childId) : undefined;
     let promptId: string | undefined = openPromptId;
     let reply: { parts: ReplyPart[]; promptId?: string } | null = null;
 
@@ -90,8 +94,9 @@ export const cursorParser: TranscriptParser = {
       if (role === 'user') {
         await flushReply();
         promptId = await promptIdAtOffset('cursor-prompt', sessionId, offset, input);
-        const label = recordedPromptLabel({ agent: this.agent, input, record: value, text, label: { origin: 'user', kind: 'user_query' } });
-        events.push({ kind: 'prompt', payload: { promptId, text, origin: label.origin, promptKind: label.kind }, createdAt, offset });
+        const label = recordedPromptLabel({ agent: this.agent, input, record: value, text,
+          label: input.role === 'subagent' ? { origin: 'agent_dispatch', kind: 'sidechain' } : { origin: 'user', kind: 'user_query' } });
+        events.push({ kind: 'prompt', payload: { promptId, text, ...(threadId && { threadId }), origin: label.origin, promptKind: label.kind }, createdAt, offset });
         continue;
       }
       if (reply === null) reply = { parts: [], promptId };

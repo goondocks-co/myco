@@ -104,6 +104,6 @@ to the existing plan-intent nudge because it is part of selection input.
 
 Claude Code and Codex supply `prompt`; Copilot and Cline map `prompt`; Pi and
 OpenCode explicitly forward prompt text. Memory-capable hooks use the same send
-path. Windsurf currently captures its prompt without asking for memory. Cursor
+path. Windsurf currently captures its prompt without asking for memory. Cursor, Grok Build
 and Antigravity currently wire no prompt-memory hook. No attachment-path field
 was verified in the manifests, hook mappings, templates or captured fixtures.

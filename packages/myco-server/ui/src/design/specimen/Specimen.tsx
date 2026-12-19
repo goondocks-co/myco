@@ -58,6 +58,7 @@ const AGENTS = [
   { value: 'claude-code', label: 'Claude Code' },
   { value: 'codex', label: 'Codex' },
   { value: 'cursor', label: 'Cursor' },
+  { value: 'grok-build', label: 'Grok Build' },
   { value: 'opencode', label: 'OpenCode' },
 ];
 const WINDOWS = [

@@ -99,6 +99,7 @@ export interface ParserInput {
   claims?: Map<string, string>;
   /** How the transcript is registered: the session's own, or a delegated agent's. Absent where no registration names it. */
   role?: TranscriptRole;
+  originPath?: string;
 }
 
 /** The record that owns a harness key, by its thread and uuid. */

@@ -1014,6 +1014,56 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
     }
   },
   {
+    "name": "grok-build",
+    "rules": [],
+    "transcriptEvidence": {
+      "toolCalls": "observed",
+      "failedTools": "observed",
+      "mycoCalls": "observed",
+      "filesEdited": "not_visible",
+      "commits": "member_report_required"
+    },
+    "planTags": [],
+    "fileTools": [
+      {
+        "tool": "read_file",
+        "pathField": "file_path",
+        "mutates": false
+      }
+    ],
+    "displayEnvelopeTags": [
+      "timestamp",
+      "attached_files",
+      "user_info",
+      "additional_data",
+      "pasted_content"
+    ],
+    "transcriptTimestamps": "synthetic",
+    "promptIdentity": {
+      "kind": "transcript-only",
+      "scheme": "offset-v1"
+    },
+    "recordIdentity": {
+      "scheme": "source-record-v1",
+      "schemes": {
+        "legacy-session-v1": {
+          "response": {
+            "position": true,
+            "withinRecord": "record-text",
+            "evidence": "tests/fixtures/record-identity-evidence.json"
+          }
+        },
+        "source-record-v1": {
+          "response": {
+            "position": true,
+            "withinRecord": "record-text",
+            "evidence": "tests/fixtures/record-identity-evidence.json"
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "opencode",
     "rules": [],
     "transcriptEvidence": {

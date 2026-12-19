@@ -67,7 +67,7 @@ export function startedWords(startedAt: number, periodStart: number, now: number
 }
 
 /** The agents Myco captures from, in the order the filter offers them. */
-export const KNOWN_AGENTS = ['claude-code', 'codex', 'cursor', 'opencode', 'pi', 'antigravity', 'copilot', 'windsurf'] as const;
+export const KNOWN_AGENTS = ['claude-code', 'codex', 'cursor', 'grok-build', 'opencode', 'pi', 'antigravity', 'copilot', 'windsurf'] as const;
 
 /**
  * The agent filter: every agent Myco captures from, plus any the listed rows or

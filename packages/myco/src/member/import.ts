@@ -297,7 +297,7 @@ export function collectCandidates(
   scan: for (const agent of agents) {
     if (shouldStop()) break;
     const discovery = opts.discovery === undefined ? manifestTranscriptDiscovery(agent) : opts.discovery(agent, mycoHome);
-    if (discovery === undefined) continue;
+    if (discovery === undefined || discovery.liveOnly) continue;
     // Enumerated WHOLE, and trimmed only after the sort. A walk answers in
     // directory order, so a cap applied during it keeps whatever the
     // filesystem listed first — which on a real store is neither the newest

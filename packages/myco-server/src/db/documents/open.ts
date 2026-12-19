@@ -12,7 +12,7 @@ export interface DocumentRow extends DocumentTurnEdges {
   prompts: number; token_id: string; ended_at: number | null; working_since: number | null; last_turn_end_at: number | null;
 }
 export interface TranscriptRow {
-  priority: number; first_received_at: number; transcript_id: string; agent: string | null; role: string | null; size: number; machine_id: string; token_id: string;
+  priority: number; first_received_at: number; transcript_id: string; agent: string | null; role: string | null; origin_path: string | null; size: number; machine_id: string; token_id: string;
   prompt_identity_scheme: string | null; imported_at: number | null; last_received_at: number;
   publication_parser_version: number | null; diagnostic: string | null; published_offset: number | null; segment_lines: number | null; open_prompt_id: string | null; unfinished: number | null;
   reply_unfinished: number | null; reply_latest_at: number | null; prompt_scheme: string | null; record_scheme: string | null;
@@ -35,7 +35,7 @@ const control = read<[string, string], DocumentRow>({ name: 'publication.control
   FROM session_documents d JOIN sessions s ON s.project_id=d.project_id AND s.session_id=d.session_id
   WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.generation IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM session_tombstones WHERE project_id=?1 AND session_id=?2)` });
-const transcripts = read<[string, string, number, number, number, string], TranscriptRow>({ name: 'publication.transcriptPage', sql: `SELECT t.transcript_id,t.agent,t.role,t.size,t.machine_id,t.token_id,t.prompt_identity_scheme,t.imported_at,t.last_received_at,
+const transcripts = read<[string, string, number, number, number, string], TranscriptRow>({ name: 'publication.transcriptPage', sql: `SELECT t.transcript_id,t.agent,t.role,t.origin_path,t.size,t.machine_id,t.token_id,t.prompt_identity_scheme,t.imported_at,t.last_received_at,
   ${TRANSCRIPT_PRIORITY} priority,t.first_received_at,
   p.parser_version AS publication_parser_version,p.diagnostic,p.published_offset,p.segment_lines,p.open_prompt_id,p.unfinished,p.reply_unfinished,p.reply_latest_at,
   CASE WHEN p.published_offset IS NULL THEN ${policy.prompt} ELSE p.prompt_scheme END prompt_scheme,

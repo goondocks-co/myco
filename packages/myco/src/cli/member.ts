@@ -510,6 +510,28 @@ function skillsTargetIn(manifest: ReturnType<typeof loadManifests>[number], fold
   return target == null ? null : pathInSettingsFolder(manifest, target, folder);
 }
 
+/** Remove this home's registration under the member repair lock, keeping skills still used by other agents. */
+export function removeGlobalProvision(manifest: ReturnType<typeof loadManifests>[number], mycoHome: string, deps: { packageRoot?: string }): void {
+  const agent = manifest.name;
+  const provision = readProvisionRecord(mycoHome);
+  const recordedServer = provision?.serverUrl ?? selectedDeploymentMembership(mycoHome)?.serverUrl;
+  let skillOwnersKnown = recordedServer !== undefined;
+  const others = new Set([...(provision?.agents ?? []),
+    ...(recordedServer === undefined ? [] : registeredMemberHarnesses(mycoHome, recordedServer,
+      { ...deps, onInspectionError: () => { skillOwnersKnown = false; } }))].filter(id => id !== agent));
+  const sharedSkills = new Set(loadManifests().filter(other => others.has(other.name)).flatMap(other =>
+    harnessSettingsFolders(other, mycoHome).flatMap(folder => { const target = skillsTargetIn(other, folder); return target === null ? [] : [skillsFolder(target)]; })));
+  for (const settingsFolder of harnessSettingsFolders(manifest, mycoHome)) {
+    const installer = globalInstaller(manifest, null, mycoHome, deps, settingsFolder);
+    if (recordedServer !== undefined) installer.forDeployment(recordedServer);
+    const target = skillsTargetIn(manifest, settingsFolder);
+    const removeSkills = target !== null && skillOwnersKnown && !sharedSkills.has(skillsFolder(target)) ? prepareMemberSkillRemoval(mycoHome, skillsFolder(target)) : () => {};
+    installer.uninstallMemberRegistration();
+    removeSkills();
+  }
+  forgetProvision(mycoHome, agent);
+}
+
 /** Manifest-backed evidence of prior provisioning in this home's global registrations. */
 export function registeredMemberHarnesses(mycoHome: string, serverUrl: string, opts: { packageRoot?: string; exclude?: string[]; onInspectionError?: (message: string) => void } = {}): string[] {
   return withSettingsFolderSnapshot(() => loadManifests().filter((manifest) => !opts.exclude?.includes(manifest.name)).flatMap((manifest) => {
@@ -926,7 +948,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     if (agent === undefined || refresh || remove) return fail(`${SETTINGS_FOLDER_FLAG} names another settings folder of one agent: myco member provision <agent> ${SETTINGS_FOLDER_FLAG} <folder>`);
     const named = loadManifests().find((candidate) => candidate.name === agent);
     if (named === undefined) return fail(`unknown agent "${agent}"`);
-    if (named.settingsFolder === undefined) return fail(`${named.displayName} keeps its settings in one folder, so ${SETTINGS_FOLDER_FLAG} does not apply to it`);
+    if (!named.settingsFolder || named.settingsFolder.exclusive) return fail(`${named.displayName} keeps its settings in one folder, so ${SETTINGS_FOLDER_FLAG} does not apply to it`);
     const missing = namedFolders.find((folder) => { try { return !fs.statSync(folder).isDirectory(); } catch { return true; } });
     if (missing !== undefined) return fail(`${missing} is not a folder; create it, or start ${named.displayName} once with ${named.settingsFolder.variable}=${missing}, then run this again`);
   }
@@ -980,25 +1002,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     const manifest = loadManifests().find((candidate) => candidate.name === agent);
     if (manifest === undefined) return fail(`unknown agent "${agent}"`);
     try {
-      withMemberRepair(mycoHome, 'myco member provision --remove', () => {
-        const provision = readProvisionRecord(mycoHome);
-        const recordedServer = provision?.serverUrl ?? selectedDeploymentMembership(mycoHome)?.serverUrl;
-        let skillOwnersKnown = recordedServer !== undefined;
-        const others = new Set([...(provision?.agents ?? []),
-          ...(recordedServer === undefined ? [] : registeredMemberHarnesses(mycoHome, recordedServer,
-            { ...deps, onInspectionError: () => { skillOwnersKnown = false; } }))].filter(id => id !== agent));
-        const sharedSkills = new Set(loadManifests().filter(other => others.has(other.name)).flatMap(other =>
-          harnessSettingsFolders(other, mycoHome).flatMap(folder => { const target = skillsTargetIn(other, folder); return target === null ? [] : [skillsFolder(target)]; })));
-        for (const settingsFolder of harnessSettingsFolders(manifest, mycoHome)) {
-          const installer = globalInstaller(manifest, null, mycoHome, deps, settingsFolder);
-          if (recordedServer !== undefined) installer.forDeployment(recordedServer);
-          const target = skillsTargetIn(manifest, settingsFolder);
-          const removeSkills = target !== null && skillOwnersKnown && !sharedSkills.has(skillsFolder(target)) ? prepareMemberSkillRemoval(mycoHome, skillsFolder(target)) : () => {};
-          installer.uninstallMemberRegistration();
-          removeSkills();
-        }
-        forgetProvision(mycoHome, agent);
-      }, { wait: true });
+      withMemberRepair(mycoHome, 'myco member provision --remove', () => removeGlobalProvision(manifest, mycoHome, deps), { wait: true });
     } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
     out(`Removed Myco's hooks and MCP entry for ${manifest.displayName}.`);
     return true;
@@ -1046,7 +1050,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
 function forgetNamedSettingsFolders(agent: string, folders: readonly string[], mycoHome: string, deps: MemberCliDeps, out: (line: string) => void, fail: (line: string) => false): boolean {
   const manifest = loadManifests().find((candidate) => candidate.name === agent);
   if (manifest === undefined) return fail(`unknown agent "${agent}"`);
-  if (manifest.settingsFolder === undefined) return fail(`${manifest.displayName} keeps its settings in one folder, so ${FORGET_SETTINGS_FOLDER_FLAG} does not apply to it`);
+  if (!manifest.settingsFolder || manifest.settingsFolder.exclusive) return fail(`${manifest.displayName} keeps its settings in one folder, so ${FORGET_SETTINGS_FOLDER_FLAG} does not apply to it`);
   const own = harnessSettingsFolders(manifest, mycoHome)[0]!.path;
   if (folders.some(folder => canonicalFolder(folder) === canonicalFolder(own))) return fail(`${folderWords(own)} is ${manifest.displayName}'s default folder; disconnect the agent with \`myco member provision --remove ${agent}\``);
   const named = settingsVariableFolder(manifest);

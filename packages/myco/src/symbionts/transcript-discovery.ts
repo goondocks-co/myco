@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { exclusiveSettingsFolder, pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import type { TranscriptDiscovery } from './manifest-schema.js';
@@ -24,7 +25,11 @@ const SESSION_ID_TOKEN = '{sessionId}';
  * by construction.
  */
 export function manifestTranscriptDiscovery(agent: string): TranscriptDiscovery | undefined {
-  return HOOK_CONFIG[agent]?.transcriptDiscovery;
+  const entry = HOOK_CONFIG[agent];
+  const discovery = entry?.transcriptDiscovery;
+  if (!entry || !discovery) return discovery;
+  const override = exclusiveSettingsFolder(entry);
+  return override ? { ...discovery, roots: discovery.roots.map(root => pathInSettingsFolder(entry, root, override)) } : discovery;
 }
 
 /** Locate a transcript using the agent's manifest-declared layout. */

@@ -88,9 +88,9 @@ function session(db: Database, id: string, at: number): void {
     ON CONFLICT(id) DO UPDATE SET time_updated = excluded.time_updated`, [id, at, at]);
 }
 
-it('all nine manifests count session records and exclude worker identities without reading session contents', async () => {
+it('all ten manifests count session records and exclude worker identities without reading session contents', async () => {
   const manifests = loadManifests();
-  expect(manifests).toHaveLength(9);
+  expect(manifests).toHaveLength(10);
   for (const manifest of manifests) {
     expect(manifest.health?.activityLocations.length).toBeGreaterThan(0);
     if (manifest.name === 'opencode') {

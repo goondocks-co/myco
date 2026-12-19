@@ -10,6 +10,7 @@ import { serviceGuardEnvironment, guardedServicePath } from './test-service-exec
 export function sandboxTestHome(root: string): string {
   const home = fs.mkdtempSync(path.join(root, 'h-'));
   process.env.HOME = home;
+  delete process.env.GROK_HOME;
   process.env.USERPROFILE = home;
   process.env.CODEX_HOME = path.join(home, '.codex');
   process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
@@ -60,7 +61,7 @@ export function sandboxChildEnv(root: string, overrides: NodeJS.ProcessEnv = {},
   if (process.env.MYCO_TEST_RUN_ROOT) assertTestPath(process.env.MYCO_TEST_RUN_ROOT, root, 'child fixture root');
   const home = overrides.HOME ?? root;
   const env: NodeJS.ProcessEnv = {
-    ...base, TMPDIR: root, TEMP: root, TMP: root,
+    ...base, GROK_HOME: undefined, TMPDIR: root, TEMP: root, TMP: root,
     HOME: home, USERPROFILE: home,
     CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     XDG_CONFIG_HOME: path.join(home, '.config'), MYCO_HOME: path.join(home, '.myco'),

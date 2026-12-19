@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
+import { keepCurrent } from '@myco/cli/member-keep-current.js';
+import { findTranscriptFor } from '@myco/symbionts/transcript-discovery.js';
 import { run as logoutCli } from '@myco/cli/logout.js';
 import { run as memberCli } from '@myco/cli/member.js';
 import { normalizeHookInput } from '@myco/hooks/normalize.js';
@@ -176,4 +179,39 @@ it('keeps shared skills when a peer configuration cannot be inspected', async ()
   fs.writeFileSync(path.join(home, '.codex/hooks.json'), '{unreadable');
   await memberCli(['provision', '--remove', 'copilot'], deps);
   expect(fs.existsSync(path.join(home, '.agents/skills/myco/SKILL.md'))).toBe(true);
+});
+
+it('moves terminal capture to GROK_HOME on refresh and keeps an installed Cursor desktop', async () => {
+  const deps = { cwd: scratch, mycoHome, env: {}, stdout: () => {}, stderr: () => {} };
+  const config = path.join(home, 'custom');
+  const file = path.join(config, 'config.toml');
+  const before = process.env.GROK_HOME;
+  try {
+    write('.cursor/hooks.json', { version: 1 });
+    await memberCli(['provision', 'cursor', '--server', 'https://myco.example'], deps);
+    process.env.GROK_HOME = config;
+    fs.mkdirSync(config);
+    fs.writeFileSync(file, 'theme = "dark"\n');
+    const refresh = () => keepCurrent(mycoHome, { binaryFound: () => false });
+    expect(refresh()?.ready).toContain('Grok Build');
+    expect(read('.cursor/hooks.json')).toEqual({ version: 1 });
+    expect(fs.existsSync(path.join(home, '.agents/skills/myco/SKILL.md'))).toBe(false);
+    expect(readProvisionRecord(mycoHome)?.agents).toEqual(['grok-build']);
+    expect(read('custom/hooks/myco.json').hooks.PostToolUse[0].hooks[0].command).toContain('hook post-tool-use --symbiont grok-build');
+    expect(parseToml(fs.readFileSync(file, 'utf8'))).toMatchObject({ theme: 'dark', mcp_servers: { myco: { args: ['mcp', '--credential', 'registry'] } } });
+    expect(fs.existsSync(path.join(config, 'skills/myco/SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(home, '.grok'))).toBe(false);
+    process.argv = ['myco', 'hook', 'post-tool-use', '--symbiont', 'grok-build'];
+    expect(normalizeHookInput({ sessionId: 'two', transcriptPath: 'C:\\logs\\one\\subagents\\two\\two.jsonl' }, 'post-tool-use'))
+      .toMatchObject({ sessionId: 'one', transcriptPath: 'C:\\logs\\one\\subagents\\two.jsonl' });
+    const tx = 'custom/agent-host/projects/example/agent-transcripts/one/one.jsonl';
+    write(tx, { type: 'turn_ended' });
+    expect(findTranscriptFor('grok-build', 'one')).toBe(path.join(home, tx));
+    fs.mkdirSync(path.join(home, 'Applications/Cursor.app'), { recursive: true });
+    await memberCli(['provision', 'cursor', '--server', 'https://myco.example'], deps);
+    expect(refresh()?.ready).toContain('Cursor');
+    expect(read('.cursor/hooks.json').hooks.sessionStart).toBeDefined();
+  } finally {
+    if (before === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = before;
+  }
 });

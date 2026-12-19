@@ -38,7 +38,7 @@ const bounded = (parser: TranscriptParser): TranscriptParser => ({
 });
 
 export const PARSERS: Readonly<Record<string, TranscriptParser>> = Object.fromEntries(
-  [claudeCodeParser, clineParser, codexParser, cursorParser, opencodeParser, piParser, copilotParser, antigravityParser]
+  [claudeCodeParser, clineParser, codexParser, cursorParser, { ...cursorParser, agent: 'grok-build' }, opencodeParser, piParser, copilotParser, antigravityParser]
     .map((parser) => [parser.agent, bounded(withParserContinuation(parser))]),
 );
 

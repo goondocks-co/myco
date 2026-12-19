@@ -26,3 +26,12 @@ export function cursorLinePrompt(line: Record<string, unknown>): string {
   return cursorPromptText(content.flatMap((block: { type?: unknown; text?: unknown } | null) =>
     block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n\n'));
 }
+
+/** A delegated conversation is named by its parent directory and its own file name in either layout. */
+export function delegatedTranscript(file: string | undefined) {
+  const match = /[/\\]([^/\\]+)([/\\]subagents[/\\])([^/\\]+)(?:[/\\]\3)?\.jsonl$/.exec(file ?? '');
+  if (!match || !file) return;
+  const [, parentId, directory, childId] = match;
+  const flat = file.slice(0, match.index + 1) + parentId + directory + childId + '.jsonl';
+  return { parentId: parentId!, childId: childId!, flat };
+}

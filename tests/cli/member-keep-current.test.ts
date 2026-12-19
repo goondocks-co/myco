@@ -317,8 +317,8 @@ function harnessFiles(): string[] {
   return files;
 }
 
-it('healthy passes preserve bytes inode and mtime of every harness file across all nine manifests', () => {
-  expect(loadManifests()).toHaveLength(9);
+it('healthy passes preserve bytes inode and mtime of every harness file across all ten manifests', () => {
+  expect(loadManifests()).toHaveLength(10);
   for (const manifest of loadManifests()) {
     const reg = manifest.registration;
     const targets = [reg?.globalHooksTarget, reg?.globalSettingsTarget, ...(Array.isArray(reg?.globalMcpTarget) ? reg.globalMcpTarget : [reg?.globalMcpTarget])];

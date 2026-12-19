@@ -93,7 +93,7 @@ interface HookConfigEntry {
   subagentLabelPath?: string;
   promptsFromTranscript?: boolean;
   compactionStart?: { field: string; equals: string };
-  settingsFolder?: { path: string; variable: string; carries?: Record<string, string> };
+  settingsFolder?: { path: string; variable: string; exclusive?: boolean; carries?: Record<string, string> };
   planWriteTools?: ReadonlyArray<{ tool: string; pathField: string; extract?: 'patch' }>;
   promptIdentity: PromptIdentityDeclaration;
 }
@@ -221,6 +221,7 @@ function hookConfigEntryFor(manifest: SymbiontManifest): HookConfigEntry {
     entry.settingsFolder = {
       path: manifest.settingsFolder.path,
       variable: manifest.settingsFolder.variable,
+      ...(manifest.settingsFolder.exclusive ? { exclusive: true } : {}),
       ...(manifest.settingsFolder.carries ? { carries: manifest.settingsFolder.carries } : {}),
     };
   }
@@ -437,7 +438,7 @@ export interface HookConfigEntry {
   /** A session start whose payload \`field\` equals \`equals\` continues one compacted. */
   compactionStart?: { field: string; equals: string };
   /** The settings folder declaration this harness uses to move manifest home paths. */
-  settingsFolder?: { path: string; variable: string; carries?: Record<string, string> };
+  settingsFolder?: { path: string; variable: string; exclusive?: boolean; carries?: Record<string, string> };
   /** Mutating file-path tools declared by this harness's manifest, excluding shell-arg extractors. */
   planWriteTools?: ReadonlyArray<{ tool: string; pathField: string; extract?: 'patch' }>;
   /** How this symbiont's prompts are named; see the manifest schema's \`promptIdentity\`. */
@@ -457,7 +458,7 @@ const hookEvent = (hook: string, timeout?: number): HookEventEntry => timeout ==
 
 export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = ${body} as const;
 
-/** Hosts that can launch a hook for a different harness and have no capture adapter. */
+/** Hosts that can launch a hook for a different harness through compatibility settings. */
 export const HOOK_HOSTS: readonly HookHostManifest[] = ${JSON.stringify(hosts, null, 2)} as const;
 `;
 

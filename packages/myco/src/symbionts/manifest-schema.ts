@@ -143,6 +143,7 @@ export const TranscriptDiscoverySchema = z.object({
    * are dash-delimited. Declaring the id's shape resolves it exactly.
    */
   sessionIdPattern: z.string().optional(),
+  liveOnly: z.boolean().optional(),
   /**
    * Dot-path to the working directory recorded inside the transcript, used to
    * attribute a transcript found on disk to a project.
@@ -996,23 +997,25 @@ const SettingsFolderSchema = z.object({
   path: z.string().regex(/^~\/[^/]/, 'A settings folder is a path under the home folder, written ~/...'),
   /** The environment variable the harness reads for a moved folder; a relative value is read against its working directory. */
   variable: z.string().regex(/^[A-Z_][A-Z0-9_]*$/),
+  /** The variable replaces the default folder and disables sibling discovery. */
+  exclusive: z.boolean().optional(),
   /**
    * What the harness writes in a folder on its first run there: files and directories that, all present as real entries
    * of that type with no link along them, mark a direct child of the home folder as a settings folder of this harness,
    * which Myco sets up like the default one.
    */
   markers: z.object({ files: z.array(MarkerPathSchema).default([]), directories: z.array(MarkerPathSchema).default([]) })
-    .refine((markers) => markers.files.length + markers.directories.length > 0, 'A settings folder declares at least one marker'),
+    .refine((markers) => markers.files.length + markers.directories.length > 0, 'A settings folder declares at least one marker').optional(),
   /** Home paths outside `path` that live inside a moved folder, by the relative path they take there. */
   carries: z.record(z.string().regex(/^~\//), z.string().min(1)).optional(),
-});
+}).refine(folder => folder.exclusive || folder.markers !== undefined, 'A non-exclusive settings folder declares discovery markers');
 
 export type SettingsFolderDeclaration = z.infer<typeof SettingsFolderSchema>;
 
-/** A harness that can run another harness's hook commands but has no capture adapter. */
+/** A harness that can run another harness's hook commands through compatibility settings. */
 export const HookHostManifestSchema = z.strictObject({
   name: z.string().min(1),
-  capture: z.literal(false),
+  capture: z.boolean(),
   environment: z.record(z.string().min(1), z.string().min(1)).refine((markers) => Object.keys(markers).length > 0),
   sessionIdEnv: z.string().min(1),
 });
@@ -1026,6 +1029,8 @@ export const SymbiontManifestSchema = z.object({
   configDir: z.string(),
   /** Global detection directory. Omission also allows health install locations. Null disables detection. */
   detectionDir: z.string().nullable().optional(),
+  /** The terminal client moved to this harness. Keep the editor registration where the desktop app is present. */
+  terminalSuccessor: z.object({ name: z.string(), desktopLocations: z.array(z.string()) }).optional(),
   settingsFolder: SettingsFolderSchema.optional(),
   health: z.object({
     installLocations: z.array(z.string()),
@@ -1065,6 +1070,11 @@ export const SymbiontManifestSchema = z.object({
     toolOutput: HookFieldPathSchema.default(['tool_output', 'tool_response']),
     /** Error carried by a completion hook that also reports successful calls. */
     toolError: HookFieldPathSchema.optional(),
+    toolKey: HookFieldPathSchema.optional(),
+    /** A delegation whose own hooks carry its id as the session, beneath the parent transcript. */
+    delegationId: HookFieldPathSchema.optional(),
+    delegationType: HookFieldPathSchema.optional(),
+    shutdownReason: z.string().optional(),
     /** Env var fallback for session ID (e.g., GEMINI_SESSION_ID). */
     sessionIdEnv: z.string().optional(),
     /**

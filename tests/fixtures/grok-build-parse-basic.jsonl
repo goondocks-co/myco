@@ -1,0 +1,7 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>2026-01-01</timestamp>\n<user_query>Check the fixture</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Read","id":"call-a\nfc_1","input":{"file_path":"fixture.txt"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Checked"}]}}
+{"type":"turn_ended"}
+{"role":"user","message":{"content":[{"type":"text","text":"<user_query>Try again</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","id":"call-a\nfc_2","input":{"command":"false"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Failed"}]}}

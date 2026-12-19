@@ -11,5 +11,6 @@ export const PROJECT_DIR_ENV_VARS: Readonly<Record<string, string>> = {
 
 /** Each harness that names its workspace only in the hook payload, and the payload field (`hookInput.workspaceFromStdin`). */
 export const STDIN_WORKSPACE_FIELDS: Readonly<Record<string, string>> = {
-  "antigravity": "workspacePaths"
+  "antigravity": "workspacePaths",
+  "grok-build": "cwd"
 };
