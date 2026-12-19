@@ -283,7 +283,7 @@ export interface ShipResult {
    * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left belong to a turn that has not
    * ended, against a Deployment told of turn ends by the transcript (`holdTail`); they ship once it ends.
    */
-  endedBy: 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held';
+  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held';
 }
 
 const readSlice = (file: string, offset: number, length: number): Buffer => {
@@ -479,12 +479,14 @@ export async function shipTranscriptSegments(
       return 'rejected';
     };
 
+    if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const blob = await client.postBlob(bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()), 'transcript');
     if (blob.class !== 'acked') {
       // One policy for what an outcome does: the spool's `endPass` owns the
       // latch and the diagnostics, here as much as on the event path — and,
       // as `endPass` documents, the caller logs its own refusal.
       if (blob.class === 'refused') {
+        if (spool.retireIfMissing(client, blob, now(), event.envelope)) return { shipped, endedBy: 'retired' };
         spool.endPass(blob, now());
         return { shipped, endedBy: logRefusal(blob.code, blob.reason, refusalPermanent(blob.code), blob.serverCode) };
       }
@@ -492,6 +494,7 @@ export async function shipTranscriptSegments(
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };
     }
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
+    if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), { turnEnd: turnEnd !== undefined });
     switch (outcome.class) {
       case 'acked':
@@ -507,6 +510,7 @@ export async function shipTranscriptSegments(
         if (!persist({ ...pointer, nextOffset: outcome.heldSize })) return { shipped, endedBy: 'done' };
         continue;
       case 'refused': {
+        if (spool.retireIfMissing(client, outcome, now(), event.envelope)) return { shipped, endedBy: 'retired' };
         // The file under this identity is not the one the Deployment holds.
         // Its bytes are a transcript of their own and ship under a fresh id,
         // once: a second disagreement under the fresh id is a refusal.

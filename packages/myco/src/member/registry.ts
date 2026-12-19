@@ -790,7 +790,7 @@ export function removeRegistryEntry(root: string, mycoHome: string = resolveMyco
 }
 
 /** Disconnect one repository and retain data-free refusals at its previous keys. Caller holds the registry lock. */
-function disconnectRootBindings(root: string, mycoHome: string, serverUrl?: string, identity = canonicalRootIdentity(root)): Set<string> | null {
+export function disconnectRootBindings(root: string, mycoHome: string, serverUrl?: string, identity = canonicalRootIdentity(root)): Set<string> | null {
   const snapshot = rootBindingFiles(mycoHome);
   const records = snapshot.records.filter(record => record.identity === identity);
   const files = new Set(records.filter(record => serverUrl === undefined || deploymentUrl(record.binding.serverUrl) === serverUrl).map(record => record.file));
@@ -1098,8 +1098,12 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
   for (const file of files) fs.rmSync(file, { force: true });
 }
 
+export function environmentTokenId(record: Pick<DeploymentMembership, 'token'>): string {
+  return 'env:' + membershipTokenDigest(record);
+}
+
 /** A journal may identify a credential without retaining its secret. */
-export function membershipTokenDigest(membership: DeploymentMembership): string {
+export function membershipTokenDigest(membership: Pick<DeploymentMembership, 'token'>): string {
   const { member } = MYCO_TOKENS;
   const input = member.pattern.test(membership.token) ? member.digestInput(membership.token) : membership.token;
   return crypto.createHash('sha256').update(input).digest('hex');

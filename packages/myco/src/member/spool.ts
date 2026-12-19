@@ -1,3 +1,4 @@
+import { retireProject, resumeRetirement } from './project-gone.js';
 import { maskedBytes, memberMask } from './capture-mask.js';
 import { settlePromptRecall } from './prompt-context.js';
 /**
@@ -221,7 +222,7 @@ function endsMidLine(file: string): boolean {
 }
 
 /** `refused` and `unreadable` end a pass that holds a record of the session's own: a refusal of it for now, or staged bytes that could not be read. */
-export type DrainEnd = Outcome['class'] | 'budget' | 'protocol_mismatch' | 'drained' | 'unreadable';
+export type DrainEnd = Outcome['class'] | 'budget' | 'protocol_mismatch' | 'retired' | 'drained' | 'unreadable';
 /** Pass endings that hold a record of the session's own and say nothing about any other session. */
 export const HOLD_ENDS: readonly DrainEnd[] = ['refused', 'unreadable'];
 
@@ -869,6 +870,16 @@ export class MemberSpool {
     if (!destination.ok || this.routing === null || !sameRoutingIdentity(memberRoutingIdentity(destination.value), this.routing)) throw new Error('Member spool destination is unavailable or mismatched');
   }
 
+  retired(client: ServerClient): boolean {
+    return this.routing !== null && resumeRetirement(this.routing, this.mycoHome, client.credentialSource === 'env' ? client.captureIdentity.tokenId! : undefined);
+  }
+
+  retireIfMissing(client: ServerClient, answer: Outcome, at: number, record?: Pick<MemberEnvelope, 'eventId' | 'sessionId' | 'kind'>): boolean {
+    if (!this.routing || answer.class !== 'refused' || !answer.authenticatedMissing) return false;
+    return retireProject(this.routing, { ...client.captureIdentity, mycoHome: this.mycoHome, at,
+      onRetired: () => this.appendRefused({ eventId: record?.eventId ?? '', sessionId: record?.sessionId ?? '', kind: record?.kind ?? 'import.plan', code: answer.code, reason: answer.reason, at }) });
+  }
+
   /** Check the persisted spool identity and the client before any delivery. */
   assertClientDestination(client: ServerClient): void {
     this.assertDestination();
@@ -910,6 +921,7 @@ export class MemberSpool {
     this.assertClientDestination(client);
     const now = opts.now ?? Date.now;
     const result: DrainResult = { sessionId, sent: 0, acked: 0, refused: 0, remaining: 0, endedBy: 'drained' };
+    if (this.retired(client)) return { ...result, endedBy: 'retired', remaining: this.depth(sessionId) };
     if (!budget.drains) return { ...result, skipped: 'never-drains', remaining: this.depth(sessionId) };
     if (!this.shouldDial(now(), opts.force)) return { ...result, skipped: 'latched', remaining: this.depth(sessionId) };
     const wait = readSessionState(this.dir, sessionId).eventRetry;
@@ -1030,6 +1042,7 @@ export class MemberSpool {
           result.endedBy = 'protocol_mismatch';
           break;
         }
+        if (this.retired(activeClient)) { result.endedBy = 'retired'; break; }
         let sourceMissing = false;
         if (record._blobSource) {
           const blobOutcome = await this.uploadBlob(activeClient, record, budget, now, uploaded);
@@ -1042,6 +1055,7 @@ export class MemberSpool {
           } else if (blobOutcome === 'missing') {
             sourceMissing = true;
           } else if (blobOutcome.class === 'refused') {
+            if (this.retireIfMissing(activeClient, blobOutcome, now(), record)) { result.endedBy = 'retired'; break; }
             // The record's bytes were refused: the refusal of the bytes is the record's.
             if (refuse(record, blobOutcome.code, blobOutcome.reason, false, blobOutcome.serverCode)) continue;
             result.endedBy = 'refused';
@@ -1051,6 +1065,7 @@ export class MemberSpool {
             break;
           }
         }
+        if (record._blobSource && this.retired(activeClient)) { result.endedBy = 'retired'; break; }
         const wire = toWire(record);
         const key = record._blobSource && uploaded.get(record._blobSource.sha256);
         if (key && wire.payload.blob !== key) wire.payload = { ...wire.payload, blob: key };
@@ -1083,6 +1098,7 @@ export class MemberSpool {
             persist(i, true, record);
             continue;
           case 'refused':
+            if (this.retireIfMissing(activeClient, outcome, now(), record)) { result.endedBy = 'retired'; break pass; }
             if (refuse(record, outcome.code, outcome.reason, sourceMissing, outcome.serverCode)) continue;
             result.endedBy = 'refused';
             break pass;

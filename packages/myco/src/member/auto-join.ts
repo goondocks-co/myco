@@ -797,16 +797,18 @@ export function markSessionsReported(rootKey: string, count: number, mycoHome: s
   writePrivateFileAtomic(seenPath(rootKey, mycoHome, serverUrl), `${JSON.stringify({ ...seen, unreported: Math.max(0, seen.unreported - count) })}\n`);
 }
 
+interface LeftRepository { root: string; serverUrl?: string; projectId?: string }
+
 const leftPath = (rootKey: string, mycoHome: string): string => path.join(autoJoinDir(mycoHome), 'left', `${rootKey}.json`);
 
 /**
  * Opt a repository out of auto-join, as `myco member leave` there does: its hooks capture nothing, hold nothing and say
  * nothing, until it is joined again. Ordinary leave markers also accept a connection from "Needs you".
  */
-export function markLeft(rootKey: string, mycoHome: string, now: number, opts: { explicitJoinOnly?: true; locked?: true; repository?: { root: string; serverUrl?: string } } = {}): void {
+export function markLeft(rootKey: string, mycoHome: string, now: number, opts: { explicitJoinOnly?: true; locked?: true; repository?: LeftRepository } = {}): void {
   const mark = (): void => {
     const file = leftPath(rootKey, mycoHome);
-    const held = readPrivateJson<{ explicitJoinOnly?: true; repository?: { root: string; serverUrl?: string } }>(file);
+    const held = readPrivateJson<{ explicitJoinOnly?: true; repository?: LeftRepository }>(file);
     if (!held.ok && !(held.reason === 'missing' && pathIsAbsent(file))) throw new Error('Could not read the repository opt-out; it was left in place');
     const strict = compatibleRootKeys(rootKey, mycoHome).some(key => {
       const read = readPrivateJson<{ explicitJoinOnly?: true }>(leftPath(key, mycoHome));
@@ -822,16 +824,16 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
 }
 
 /** Local opt-outs, including older markers whose repository identity was not recorded. */
-export function listLeftRepositories(mycoHome: string): ({ key: string; root?: string; serverUrl?: string; explicitJoinOnly: boolean } | { key: string; error: string })[] {
+export function listLeftRepositories(mycoHome: string): ({ key: string; root?: string; serverUrl?: string; projectId?: string; explicitJoinOnly: boolean } | { key: string; error: string })[] {
   const dir = path.join(autoJoinDir(mycoHome), 'left');
   if (pathIsAbsent(dir)) return [];
   return fs.readdirSync(dir).sort().filter(name => name.endsWith('.json')).map(name => {
     const file = path.join(dir, name);
     try {
-      const read = readPrivateJson<{ at: number; explicitJoinOnly?: true; repository?: { root: string; serverUrl?: string } }>(file);
+      const read = readPrivateJson<{ at: number; explicitJoinOnly?: true; repository?: LeftRepository }>(file);
       if (!read.ok || !Number.isFinite(read.value?.at)) throw new Error(`Repository opt-out ${file} could not be read`);
       const repository = read.value.repository;
-      if (repository !== undefined && (repository === null || typeof repository.root !== 'string' || (repository.serverUrl !== undefined && typeof repository.serverUrl !== 'string'))) throw new Error(`Invalid repository opt-out ${file}`);
+      if (repository !== undefined && (repository === null || typeof repository.root !== 'string' || (repository.serverUrl !== undefined && typeof repository.serverUrl !== 'string') || (repository.projectId !== undefined && typeof repository.projectId !== 'string'))) throw new Error(`Invalid repository opt-out ${file}`);
       return { key: name.slice(0, -'.json'.length), ...repository, explicitJoinOnly: read.value.explicitJoinOnly === true };
     } catch (error) {
       return { key: name.slice(0, -'.json'.length), error: error instanceof Error ? error.message : String(error) };
@@ -883,7 +885,7 @@ export function clearLeft(rootKey: string, mycoHome: string): void {
 }
 
 /** Whether this session has not been told on this Deployment yet, marking it told. A marker that cannot be written tells it again next time. */
-export function noticeOnce(sessionId: string, mycoHome: string, now: number, serverUrl?: string, purpose?: 'tools'): boolean {
+export function noticeOnce(sessionId: string, mycoHome: string, now: number, serverUrl?: string, purpose?: 'tools' | 'project-gone'): boolean {
   const dir = path.join(autoJoinDir(mycoHome), 'noticed');
   const identity = serverUrl === undefined ? sessionId : `${deploymentUrl(serverUrl)}\0${sessionId}`;
   const marker = path.join(dir, crypto.createHash('sha256').update(purpose === undefined ? identity : `${purpose}\0${identity}`).digest('hex').slice(0, 32));

@@ -1,3 +1,5 @@
+import { sessionStartEvent } from '@myco/member/envelope.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawn, execFileSync } from 'node:child_process';
@@ -44,15 +46,16 @@ function querySession(database: string): number {
   finally { db.close(); }
 }
 
-async function createDeployment(index: number): Promise<Deployment> {
+async function createDeployment(index: number, bound = false): Promise<Deployment> {
   const dir = path.join(scratch, `deployment-${index}`);
   fs.mkdirSync(dir, { recursive: true });
   const database = path.join(dir, 'myco.sqlite');
   const sqlite = schemaSqlite();
   sqlite.query('INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 0)').run(PROJECT, `route-${index}`);
   sqlite.query('INSERT INTO members (id, label, created_at, revoked_at) VALUES (?, ?, 0, NULL)').run(`mem_route_${index}`, `route-${index}`);
-  const { token } = await issueMemberToken(sqliteRelationalStore(sqlite),
+  const { token, tokenId } = await issueMemberToken(sqliteRelationalStore(sqlite),
     { memberId: `mem_route_${index}`, machineId: 'machine_routing_same' }, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false });
+  if (bound) sqlite.run("UPDATE member_credentials SET purpose='sandbox', bound_project_id=?, source_enrollment_id='e' WHERE id=?", [PROJECT, tokenId]);
   fs.writeFileSync(database, sqlite.serialize());
   sqlite.close();
 
@@ -210,3 +213,26 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('routes one machine and ide
     expect(text).not.toContain(`routing capture marker ${1 - index}`);
   }
 }, 120_000);
+
+it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project while the other folder delivers through the compiled member', async () => {
+  const deployment = await createDeployment(2, true);
+  const connect = async (projectId: string) => {
+    const root = path.join(scratch, projectId);
+    execFileSync('git', ['init', '-q', root], { env: childEnv() });
+    const joined = await cli(root, ['member', 'join', deployment.url, '--project', projectId, '--token-stdin', '--no-worker'], deployment.token);
+    expect(joined.code, joined.err).toBe(0);
+    const spool = new MemberSpool(readRegistryEntry(root, mycoHome)!, { mycoHome });
+    spool.append(SESSION, sessionStartEvent({ agent: 'claude-code', sessionId: SESSION, stage: spool.stagerFor(SESSION) }, { startedAt: Date.now() }));
+    return { root, spool };
+  };
+  const gone = await connect('proj_missing');
+  const live = await connect(PROJECT);
+  for (const { root } of [gone, live]) {
+    const drained = await cli(root, ['member', 'drain']);
+    expect(drained.code, drained.err).toBe(0);
+  }
+  expect(readRegistryEntry(gone.root, mycoHome)).toBeNull();
+  expect(gone.spool.depth(SESSION)).toBe(1);
+  expect(querySession(deployment.database)).toBe(1);
+  expect(live.spool.depth(SESSION)).toBe(0);
+}, 60_000);

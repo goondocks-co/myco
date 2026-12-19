@@ -1,3 +1,6 @@
+import { connectProject } from '../member/project-gone.js';
+import { observeRetirement } from '../member/capture-observations.js';
+import { retiredCaptureChecks } from './doctor-capture.js';
 import { PROMPT_FILE_READER_VERB } from '../member/prompt-file-policy.js';
 import { importSignInHistory, withSignInCapture, type SignInHistory } from './signin-capture.js';
 import { scanLegacyRegistrations } from '@myco/member/legacy-registration-files.js';
@@ -52,10 +55,10 @@ import { repairRefusedRenewals } from '../member/renewal-repair.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
-import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
+import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
-import { listRoutingEntries, listRoutingEntriesResult, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
+import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, anyRetirement, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
 import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js';
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
@@ -70,7 +73,7 @@ import { folderWords, harnessSettingsFolders, withSettingsFolderSnapshot } from 
 import { canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { keepCurrent, reportHarnesses, HARNESS_REPORT_WINDOW_MS, type KeepCurrentResult } from '@myco/cli/member-keep-current.js';
 import { getPluginVersion } from '../version.js';
-import { openDeployment, openDeploymentRequests, ROUTE_MISSING } from './deployment-reader.js';
+import { openDeployment, openDeploymentRequests, postRoute, ROUTE_MISSING } from './deployment-reader.js';
 import { detectMachineInstalledSymbionts, loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { MemberPendingLogoutError, MemberProvisionConflictError, SymbiontInstaller } from '../symbionts/installer.js';
 import { ensureGitIgnored } from '@myco/utils/git-exclude.js';
@@ -272,7 +275,13 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   // The root this join is ABOUT resolves the home, so `--root <dir>` cannot
   // record a membership in one home and pin the project to another.
   const mycoHome = homeFor(deps, root);
-  const existing = readRegistryEntry(root, mycoHome);
+  if (retirement({ serverUrl: parsed.serverUrl, projectId: parsed.project }, mycoHome)) {
+    const listed = await postRoute(client, unboundedBudget(), MEMBER_PROJECTS_LIST_PATH, {});
+    if (!listed.ok) return fail(listed.error.message);
+    if (!Array.isArray(listed.value.projects) || !listed.value.projects.some(project => project?.projectId === parsed.project)) {
+      return fail('This Project is unavailable to this credential. Capture stays on this machine.');
+    }
+  }
   const entry: RegistryEntry = {
     version: REGISTRY_VERSION,
     projectId: parsed.project,
@@ -280,10 +289,10 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
     token,
     root,
     machineId: getMachineId(),
-    joinedAt: existing?.joinedAt ?? now(),
+    joinedAt: now(),
     updatedAt: now(),
   };
-  writeRegistryEntry(entry, { mycoHome, resolveConflict: true });
+  connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -406,14 +415,13 @@ async function connectFolder(
     }
   }
 
-  const existing = readRegistryEntry(root, mycoHome);
   const currentMembership = readDeploymentMembership(serverUrl, mycoHome);
   if (currentMembership === null) return fail('the Deployment membership is unavailable after connecting');
   const entry: RegistryEntry = {
     ...currentMembership, version: REGISTRY_VERSION, projectId: project.projectId, serverUrl, root,
-    machineId: membership.machineId ?? getMachineId(), joinedAt: existing?.joinedAt ?? now(), updatedAt: now(),
+    machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now(),
   };
-  writeRegistryEntry(entry, { mycoHome, resolveConflict: true });
+  connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -1094,13 +1102,34 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const err = deps.stderr ?? ((l) => process.stderr.write(`${l}\n`));
   const fail = (message: string): false => { err(`myco member leave: ${message}`); process.exitCode = 2; return false; };
   let rootArg: string | undefined;
+  let serverUrl: string | undefined;
+  let projectId: string | undefined;
   let purge = false;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--purge' && !purge) purge = true;
+    else if (args[i] === '--server' && !serverUrl && args[i + 1]) serverUrl = args[++i];
+    else if (args[i] === '--project' && !projectId && args[i + 1]) projectId = args[++i];
     else if (args[i] === '--root' && rootArg === undefined) {
       rootArg = args[++i];
       if (!rootArg || rootArg.startsWith('--')) return fail('--root needs a directory');
     } else return fail(`usage: myco member ${LEAVE_USAGE}`);
+  }
+  if (serverUrl !== undefined || projectId !== undefined) {
+    if (!purge || rootArg !== undefined || !serverUrl || !admitMemberServerUrl(serverUrl) || !projectId || !isProjectId(projectId)) {
+      return fail('usage: myco member leave --purge --server <url> --project <id>');
+    }
+    const route = { serverUrl, projectId };
+    const home = homeFor(deps);
+    return withRegistryLock(() => {
+      const registry = listRegistryEntriesResult(home);
+      if (!registry.readable || registry.unavailableEntries || registry.conflicts?.length || registry.entries.some(entry => sameRoutingIdentity(entry, route))) {
+        return fail('cannot confirm that no folder is connected to this Project');
+      }
+      if (!anyRetirement(route, home) || !listSpoolDestinationsResult(home).destinations.some(entry => sameRoutingIdentity(entry, route))) return fail('only a retired Project can be discarded by address');
+      fs.rmSync(new MemberSpool(route, { mycoHome: home, initialize: false }).dir, { recursive: true });
+      out('retired spool discarded');
+      return true;
+    }, home);
   }
   const target = path.resolve(deps.cwd ?? process.cwd(), rootArg ?? '.');
   const folder = repositoryFolder(target);
@@ -1229,6 +1258,10 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
       process.exitCode = 2;
       return [];
     }
+    if (retirement({ serverUrl, projectId }, mycoHome)) {
+      out('Capture kept on this machine. Run myco member join to reconnect this Project.');
+      return [];
+    }
     const entry = routingEntry({ serverUrl, projectId }, mycoHome);
     if (entry === null) {
       (deps.stderr ?? console.error)('myco member drain: this home holds no membership for the named Deployment');
@@ -1262,8 +1295,9 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
         break;
       }
       const backlog = await drainEntryBacklog(entry, { mycoHome, fetch, now, budget });
-      for (const line of backlogLines(entry.projectId, backlog)) out(line);
-      if (deps.signInCapture !== undefined && backlog.endedBy !== 'done') out('Some capture is still waiting; myco member drain retries it.');
+      if (backlog.endedBy === 'retired') out(`${entry.projectId}: capture kept on this machine. Run myco member join to reconnect this Project.`);
+      else for (const line of backlogLines(entry.projectId, backlog)) out(line);
+      if (deps.signInCapture !== undefined && backlog.endedBy !== 'done' && backlog.endedBy !== 'retired') out('Some capture is still waiting; myco member drain retries it.');
       // Retention follows the drain so acknowledged archive copies can be removed.
       const retention = applySpoolRetention(new MemberSpool(entry, { mycoHome }), now());
       if (retention.releasedBlobs > 0) out(`${entry.projectId}: released ${retention.releasedBlobs} staged file(s)`);
@@ -1309,9 +1343,11 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     return;
   }
   const selection = registrySelection(args, deps);
+  for (const check of retiredCaptureChecks(mycoHome)) out(formatCheck(check));
   out(formatCheck(checkInstallation(mycoHome)));
   out(formatCheck(checkAutomaticUpdate(mycoHome)));
   for (const entry of selection.entries) {
+    if (observeRetirement(entry, mycoHome) === 'retired') continue;
     const facts = projectDiagnostics(entry, mycoHome, now());
     const { membership, spool, latch, refusals } = facts;
     out(`project:    ${membership.projectId}`);
@@ -1808,7 +1844,9 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      End this repository's connection. --root names the folder, even one that is no longer
                      there. The repository's own Myco tools entries are removed from your agents, which keep
                      the Myco tools installed for all projects. Capture not yet sent is kept; --purge discards
-                     it, unless another connected folder sends to the same Project.`,
+                     it, unless another connected folder sends to the same Project.
+  leave --purge --server <url> --project <id>
+                     Discard capture held for a retired Project with no connected folder.`,
     run: async (rest, deps) => { await runLeave(rest, deps); },
   },
   'routing-key': {

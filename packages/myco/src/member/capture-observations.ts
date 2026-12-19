@@ -1,3 +1,4 @@
+import { anyRetirement, retirementPath, type MemberRoutingIdentity } from './routing.js';
 import { observeSpool } from './spool-observations.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,14 @@ import { MemberSpool as DeliverySpool, REFUSED_LOG_FILE, STATE_FILE_SUFFIX, type
 import { CaptureLossLedger as DeliveryLossLedger, CAPTURE_LOSS_DAY_MS, CAPTURE_LOSS_DAYS } from './capture-loss.js';
 import { assertMemberPathContained, pathIsAbsent, reportSkippedPrivateFile } from './store.js';
 import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionStateRead } from './session-state.js';
+
+export function observeRetirement(route: MemberRoutingIdentity, home: string): 'active' | 'retired' | 'unavailable' {
+  try { return anyRetirement(route, home) ? 'retired' : 'active'; }
+  catch (error) {
+    reportSkippedPrivateFile('Project retirement', retirementPath(route, home), { reason: 'unreadable', detail: String(error) });
+    return 'unavailable';
+  }
+}
 
 /**
  * Whether a line of the refusal log is one `appendRefused` wrote.
@@ -16,9 +25,8 @@ import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionS
 function isRefusedEntry(value: unknown): value is RefusedEntry {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
-  for (const field of ['sessionId', 'code'] as const) {
-    if (typeof row[field] !== 'string' || row[field] === '') return false;
-  }
+  if (typeof row.code !== 'string' || !row.code) return false;
+  if (typeof row.sessionId !== 'string' || (!row.sessionId && row.kind !== 'import.plan')) return false;
   for (const field of ['eventId', 'kind', 'reason'] as const) {
     if (typeof row[field] !== 'string') return false;
   }

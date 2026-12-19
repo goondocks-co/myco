@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isProjectId } from './constants.js';
 import { deploymentKeyFor, deploymentUrl, listRegistryEntries, membershipForUse, REGISTRY_VERSION, readDeploymentMembership, type RegistryEntry } from './registry.js';
-import { assertMemberPathContained, ensurePrivateFile, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
+import { assertMemberPathContained, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** The immutable destination of a member's Project state. */
 export interface MemberRoutingIdentity {
@@ -54,7 +54,7 @@ export function liveRoutingEntry(entry: RegistryEntry, mycoHome: string): Regist
 /** `liveRoutingEntry`, or null once this home holds no membership of the destination. */
 export function heldRoutingEntry(entry: RegistryEntry, mycoHome: string): RegistryEntry | null {
   const membership = membershipForUse(entry.serverUrl, mycoHome);
-  return membership === null ? null : { ...entry, ...membership, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
+  return membership === null ? null : { ...entry, ...membership, joinedAt: entry.joinedAt, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
 }
 
 /** The membership for an immutable buffered destination, including one whose repository was rebound. */
@@ -63,7 +63,7 @@ export function routingEntry(route: MemberRoutingIdentity, mycoHome: string, bin
   const membership = readDeploymentMembership(identity.serverUrl, mycoHome);
   if (membership === null) return null;
   const binding = bindings.find((entry) => sameRoutingIdentity(entry, identity));
-  return { ...membership, version: REGISTRY_VERSION, ...identity, root: binding?.root ?? '' };
+  return { ...membership, version: REGISTRY_VERSION, ...identity, root: binding?.root ?? '', joinedAt: binding?.joinedAt ?? membership.joinedAt };
 }
 
 export interface BufferedDestinationIssue {
@@ -114,6 +114,13 @@ export function listRoutingEntriesResult(mycoHome: string, bindings: readonly Re
   const { destinations, issues } = listSpoolDestinationsResult(mycoHome);
   for (const route of destinations) {
     if (!selected(route)) continue;
+    try {
+      if (retirement(route, mycoHome)) { entries.delete(routingKey(route)); continue; }
+    } catch {
+      entries.delete(routingKey(route));
+      issues.push({ key: routingKey(route), reason: 'destination-unavailable' });
+      continue;
+    }
     if (entries.has(routingKey(route))) continue;
     const entry = routingEntry(route, mycoHome, bindings);
     if (entry !== null) entries.set(routingKey(route), entry);
@@ -143,5 +150,45 @@ export function pinMemberDestination<T>(file: string, destination: T, matches: (
       if (!matches(held.value, destination)) throw new Error(`${label} destination mismatch`);
     } else if (held.reason === 'missing') writePrivateFileAtomic(file, `${JSON.stringify(destination)}\n`);
     else throw new Error(`${label} destination is unreadable`);
+  });
+}
+
+export interface RetiredProject extends MemberRoutingIdentity {
+  at: number;
+  tokenId: string | null;
+}
+
+const ENV_MARKER = /^retired-env-([a-f0-9]{64})\.json$/;
+
+export function retirementPath(route: MemberRoutingIdentity, home: string, environmentId?: string): string {
+  const dir = routedSpoolDir(route, home);
+  if (environmentId === undefined) return path.join(dir, 'retired.json');
+  if (!/^env:[a-f0-9]{64}$/.test(environmentId)) throw new Error('Invalid environment credential identity');
+  return path.join(dir, `retired-env-${environmentId.slice('env:'.length)}.json`);
+}
+
+/** Delivery consults only its own marker, even in a shared home. */
+export function retirement(route: MemberRoutingIdentity, home: string, environmentId?: string): RetiredProject | null {
+  const file = retirementPath(route, home, environmentId);
+  if (pathIsAbsent(file)) return null;
+  assertMemberPathContained(file, home);
+  const read = readPrivateJson<RetiredProject>(file, { entry: 'owned-file' });
+  if (!read.ok || !Number.isFinite(read.value?.at) || !sameRoutingIdentity(read.value, route)
+    || (read.value.tokenId !== null && typeof read.value.tokenId !== 'string')
+    || (environmentId === undefined ? read.value.tokenId?.startsWith('env:') : read.value.tokenId !== environmentId)) {
+    throw new Error(`Unreadable Project retirement at ${file}`);
+  }
+  return read.value;
+}
+
+/** Reporting, retention and cleanup cover the whole destination. */
+export function anyRetirement(route: MemberRoutingIdentity, home: string): boolean {
+  if (retirement(route, home)) return true;
+  const dir = routedSpoolDir(route, home);
+  if (pathIsAbsent(dir)) return false;
+  assertMemberPathContained(dir, home);
+  return fs.readdirSync(dir).some(name => {
+    const match = ENV_MARKER.exec(name);
+    return match !== null && retirement(route, home, 'env:' + match[1]) !== null;
   });
 }

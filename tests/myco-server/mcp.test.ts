@@ -186,7 +186,7 @@ describe('POST /mcp', () => {
     expect((await response.json() as any).result.structuredContent.result.total).toBe(0);
     expect(sqlite.query('SELECT COUNT(*) AS count FROM projects').get()).toEqual(before);
     const malformed = await worker.fetch(post(t1.token, rpc('tools/list'), { [PROJECT_HEADER]: 'invalid project' }), env);
-    expect((await malformed.json() as any).error.data.code).toBe('no_project');
+    expect((await malformed.json() as any).error.data.code).toBe('project_header');
   });
 
   it('refuses a body that is not JSON-RPC as a parse error at 400, in the same envelope', async () => {

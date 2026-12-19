@@ -1,3 +1,4 @@
+import { resumeRetirement } from './project-gone.js';
 /**
  * One pass of the member helper over a project (`member/helper.ts`): context and backlog delivery together, then
  * retention. What a detached helper runs, and what a hook that must deliver
@@ -7,7 +8,7 @@ import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, type DrainEntr
 import { deadlineBudget } from './budget.js';
 import type { HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
-import type { RegistryEntry } from './registry.js';
+import { environmentTokenId, type RegistryEntry } from './registry.js';
 import { applySpoolRetention } from './retention.js';
 import { routingEntry, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
@@ -33,6 +34,7 @@ function buildHelperPass(
 ): HelperPass {
   const now = deps.now ?? Date.now;
   return async (deadline, { force }) => {
+    if (resumeRetirement(route, mycoHome, deps.entry && environmentTokenId(deps.entry))) return;
     // Roots bound to one Deployment and Project share the same spool.
     const entry = deps.entry ?? routingEntry(route, mycoHome);
     if (entry == null) {

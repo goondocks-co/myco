@@ -1,3 +1,4 @@
+import { resumeRetirement } from './project-gone.js';
 import { recordTranscriptUnavailable } from './capture-health.js';
 /**
  * The project's backlog: what sessions other than the caller's captured and the
@@ -233,6 +234,7 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
   spool.assertClientDestination(client);
   const now = opts.now ?? Date.now;
   const report: BacklogReport = { sessions: [], endedBy: 'done' };
+  if (spool.retired(client)) return { ...report, endedBy: 'retired' };
   if (!budget.drains) return report;
   recoverArchivedQuarantine(spool, now(), () => canStartRequest(budget, now()));
   // A transcript grows without a hook of its session: every walk reads each session's pointers against its files.
@@ -335,6 +337,7 @@ export async function drainEntryBacklogWith(
   const fetchImpl = opts.fetch ?? globalThis.fetch;
   const registryCredential = opts.credentialSource !== 'env';
   const budget = opts.budget ?? unboundedBudget();
+  if (registryCredential && resumeRetirement(entry, opts.mycoHome)) return { sessions: [], endedBy: 'retired' };
   const current = registryCredential ? await deliveryEntry(entry, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget }) : entry;
   if (current.root !== '') {
     attemptHeldMigrationForCapture(() => flushHeldCapture(current.root, current, { mycoHome: opts.mycoHome, now: now(), deadline: budget.deadline }));
@@ -350,7 +353,7 @@ export async function drainEntryBacklogWith(
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the
     // record retried once.
     onUnauthorized: registryCredential ? async () => rotatedCredential(current.root, current, opts.mycoHome) : undefined,
-    clientFor: (record) => new ServerClient(record, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
+    clientFor: (record) => new ServerClient({ ...record, root: current.root, joinedAt: current.joinedAt }, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
   });
   // A refused token is asked once whether it still rotates, so a refusal that is final is recorded and said.
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {

@@ -62,6 +62,12 @@ Choose an existing project or create one when asked. To choose directly, use `my
 
 Use `myco member leave --root <dir>` to end a repository's connection even if its folder is missing. Sessions already delivered stay in the Project.
 
+If the Deployment says a connected Project is no longer available, Myco disconnects its folders and keeps you signed in. Each session capturing there gets this notice once. If none receives it, the next session does.
+
+> This Project is no longer available to you on &lt;server&gt;. Myco stopped capturing this folder. What it had not sent stays on this machine; run `myco doctor` to review it.
+
+`myco doctor` and `myco member status` show how much capture is held. To resume after access returns, run `myco member join` in the folder. This can import sessions from the time you were disconnected. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
+
 ## 4. See the session on Today
 
 Start a **new** session in your coding agent and do some work. Open the dashboard at your Myco's address and select the project on **Today**. The session should appear there; **Sessions** lets you open it later. **Knowledge** holds the project's spores, plans and code map.

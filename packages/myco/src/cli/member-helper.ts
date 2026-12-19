@@ -20,7 +20,7 @@ import { refreshMemberSetup, MEMBER_REFRESH_TIMEOUT_MS } from '@myco/member/refr
 import { readProvisionRecord } from '@myco/member/provision-record.js';
 import { keepCurrent, reportHarnesses } from '@myco/cli/member-keep-current.js';
 import { machineSettingsDelivery } from '../member/machine-settings-sync.js';
-import { routingEntry } from '../member/routing.js';
+import { retirement, routingEntry } from '../member/routing.js';
 import { MemberSpool } from '../member/spool.js';
 import { deadlineBudget } from '../member/budget.js';
 import { terminalText } from '../utils/terminal-text.js';
@@ -139,7 +139,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
     try {
       if (finalPass !== undefined) await settings?.flush(() => {
         const entry = serverUrl === undefined ? null : routingEntry({ projectId, serverUrl }, mycoHome);
-        return entry !== null && new MemberSpool(entry, { mycoHome }).shouldDial(now(), finalPass!.force) ? entry : null;
+        return entry !== null && !retirement(entry, mycoHome) && new MemberSpool(entry, { mycoHome }).shouldDial(now(), finalPass!.force) ? entry : null;
       }, deadlineBudget(finalPass.deadline));
     } catch (error) {
       process.stderr.write(`[myco] member: machine settings exchange failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);

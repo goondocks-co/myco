@@ -1,3 +1,4 @@
+import { retirement } from '../member/routing.js';
 /**
  * Joining a repository with no connection of its own to the machine's default Deployment (#1547), or saying why it
  * cannot. The member helper's join bucket runs it (`joinPass`): for each repository a hook asked about, and once over
@@ -265,7 +266,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const committed = withRegistryLock(() => {
     const held = readRegistryEntryResult(root, mycoHome);
     if (held.status !== 'missing') return held;
-    if (isLeft(repo.rootKey, mycoHome)) return { status: 'left' as const };
+    if (isLeft(repo.rootKey, mycoHome) || retirement({ projectId, serverUrl }, mycoHome)) return { status: 'left' as const };
     if (origin !== null) {
       const source = readRegistryEntryResult(origin.root, mycoHome);
       if (source.status !== 'present' || source.entry.projectId !== projectId || source.entry.serverUrl !== serverUrl) return { status: 'unavailable' as const };
@@ -346,6 +347,7 @@ async function bringHistory(pending: import('../member/auto-join.js').PendingImp
   } else {
     reason ??= report === null ? null : importTerminalReason(report);
     const attempts = (pending.attempts ?? 0) + (report !== null && importDeadlineReached(report) ? 0 : 1);
+    if (retirement(pending, mycoHome)) return report;
     queueImport({ ...pending, attempts, retryAt: report !== null && importDeadlineReached(report) ? undefined : nextAttemptAfter(now(), attempts),
       ...(reason === null ? {} : { terminal: { at: now(), reason } }) }, mycoHome);
     if (report !== null || reason !== null) err(`auto-join ${pending.root}: history import incomplete: ${reason ?? report?.stoppedBy ?? report?.projects.map(p => p.endedBy).filter(Boolean).join(', ')}; ${reason === null ? 'will retry' : 'held for review; run myco member join here after resolving the refusal'}`);

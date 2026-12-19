@@ -111,7 +111,7 @@ describe('the member tool surface over a real Deployment', () => {
     expect({ ok: notServed.envelope.ok, code: notServed.envelope.error?.code }).toEqual({ ok: false, code: 'not_served' });
 
     const refused = await cli(memberEnv(url, token, '..'), 'call', 'myco_plans', '--input', '{}');
-    expect({ ok: refused.envelope.ok, code: refused.envelope.error?.code }).toEqual({ ok: false, code: 'no_project' });
+    expect({ ok: refused.envelope.ok, code: refused.envelope.error?.code }).toEqual({ ok: false, code: 'project_header' });
 
     const client = new Client({ name: 'myco-agent-test', version: '1.0.0' });
     const transport = new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp', '--credential', 'env'], cwd: scratchCwd(), env, stderr: 'pipe' });

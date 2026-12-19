@@ -26,7 +26,7 @@ export const RETIRED_SERVER_CODES = ['quota', 'route_retired', 'project_mismatch
 export const MEMBER_CODES = [
   ...RETIRED_SERVER_CODES,
   'refused', 'parse', 'body_cap', 'blob_cap', 'plan_cap', 'content_length', 'media_type', 'digest_mismatch', 'empty_body',
-  'blob_absent', 'no_project', 'offset_gap', 'offset_overlap', 'identity_mismatch', 'no_machine_identity', 'blob_length_mismatch',
+  'blob_absent', 'project_header', 'no_project', 'offset_gap', 'offset_overlap', 'identity_mismatch', 'no_machine_identity', 'blob_length_mismatch',
   'unknown_kind', 'unknown_field', 'id_grammar', 'clock_skew', 'event_id_conflict', 'projection_conflict',
   'refresh_too_early', 'lineage_expired', 'stale', 'non_rotating', 'link_requires_admin',
   ...joinRefusal.values,
@@ -71,7 +71,7 @@ export const REFUSAL_SUBJECT: Readonly<Record<MemberCode, RefusalSubject>> = {
   body_cap: 'record', blob_cap: 'record', plan_cap: 'record', digest_mismatch: 'record', media_type: 'record', blob_length_mismatch: 'record',
   parse: 'record', id_grammar: 'record', invalid_field: 'record', event_id_conflict: 'record', projection_conflict: 'record', identity_mismatch: 'record',
   stale: 'record', spore_erased: 'record', session_tombstoned: 'session',
-  no_project: 'deployment', project_archived: 'deployment', blob_absent: 'deployment', offset_gap: 'deployment', offset_overlap: 'deployment',
+  project_header: 'deployment', no_project: 'deployment', project_archived: 'deployment', blob_absent: 'deployment', offset_gap: 'deployment', offset_overlap: 'deployment',
   transcript_replaced: 'deployment', import_disabled: 'deployment', content_length: 'deployment', empty_body: 'deployment', unavailable: 'deployment',
   link_requires_admin: 'deployment',
   quota: 'credential', no_machine_identity: 'credential', refresh_too_early: 'credential', lineage_expired: 'credential', non_rotating: 'credential',

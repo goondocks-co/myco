@@ -1,3 +1,6 @@
+import { runStatus } from '@myco/cli/member.js';
+import { retirementPath } from '@myco/member/routing.js';
+import { writePrivateFileAtomic } from '@myco/member/store.js';
 import { recordMissingMembership, MISSING_MEMBERSHIP_RETENTION_MS } from '@myco/member/no-membership.js';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
@@ -199,6 +202,21 @@ describe('home doctor', () => {
     expect(failed.ok).toBe(false);
     expect(failed.text).toContain('FAIL Deployment:');
     expect(failed.lines.find(line => line.startsWith('  Also checked:'))).not.toContain('Deployment');
+  });
+
+  it('shows retired capture as kept, outside the delivery queue, in doctor and status', async () => {
+    const { root, spool } = connectedCapture();
+    const { serverUrl, projectId, tokenId } = readRegistryEntry(root, home)!;
+    transcript(spool, 'kept', now - 120_000);
+    writePrivateFileAtomic(retirementPath({ serverUrl, projectId }, home), JSON.stringify({ serverUrl, projectId, tokenId: tokenId ?? null, at: now }));
+    const lines: string[] = [];
+    runStatus(['--all'], { mycoHome: home, stdout: line => lines.push(line) });
+    for (const text of [(await output()).text, lines.join('\n')]) {
+      expect(text).toContain('1 session(s)');
+      expect(text).toContain('bytes kept');
+      expect(text).toContain(`myco member leave --purge --server ${serverUrl} --project ${projectId}`);
+      expect(text).not.toContain('1 session needs delivery');
+    }
   });
 
   it('counts sessions with events and transcripts once, including transcript-only sessions', async () => {
