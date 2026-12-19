@@ -1,22 +1,21 @@
 import { expect } from 'bun:test';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
-import { assignRole, client } from '../clients/identity.ts';
+import { assignRole, browser } from '../clients/identity.ts';
 import { archived as whileArchived, createProject } from '../clients/requests.ts';
 import { lit, memberHeadersFor } from '../harness.ts';
 import { carried, succeeded } from './compare.ts';
 import type { Persona, SignedIn } from './personas.ts';
 import { raced, type Subject } from './races.ts';
 import { secretsOf, type Walker } from './walk.ts';
-import type { Held } from './worlds.ts';
+import { rootKey, type Held } from './worlds.ts';
 
 /** A sandbox credential for Project `own`, and the two Projects its person never joined. */
 interface Sandbox { walker: Walker; own: Held; active: Held; archived: Held; bound: Persona }
 
-const rootKey = (): string => crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 const unheld = (): string => `github.com/parity/${crypto.randomUUID()}`;
 const ask = async ({ walker: { target }, own }: Sandbox, { token }: SignedIn, path: string, body: unknown): Promise<Record<string, any>> =>
-  (await client(target, path, body, token, request => { request.headers.set('x-myco-project', own.projectId); return fetch(request); })).body;
+  (await browser(target, path, memberHeadersFor(token, own.projectId), body)).body;
 const starts = (sandbox: Sandbox, machine: SignedIn, remote: string) => ask(sandbox, machine, '/context/session', { kind: 'start', sessionId: crypto.randomUUID(), remote: `https://${remote}` });
 const meets = (sandbox: Sandbox, machine: SignedIn, remote: string) => ask(sandbox, machine, '/members/projects/resolve', { rootKey: rootKey(), label: 'met', remote: `https://${remote}` });
 const looksUp = (sandbox: Sandbox, machine: SignedIn, remote: string) => ask(sandbox, machine, '/members/projects/by-remote', { remote });

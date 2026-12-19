@@ -3,13 +3,11 @@ import type { Action, SubjectKind } from '@myco-server-worker/auth/policy.js';
 import { RUN_TOOL_MAP } from '@myco-server-worker/mcp/run-allowlist.js';
 import { blob, transcript } from '../clients/capture.ts';
 import { asMember } from '../clients/runs.ts';
-import { owner } from '../clients/requests.ts';
-import { assignRole, deviceMachine, person } from '../clients/identity.ts';
-import type { ParityTarget } from '../harness.ts';
-import { documentsPublished, MEMBER_ID, memberHeadersFor } from '../harness.ts';
+import { assignRole, browser, client, person } from '../clients/identity.ts';
+import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } from '../harness.ts';
 import type { Standing } from '../owner-review/stop-race.ts';
 import { actionsOf, type Case } from './cases.ts';
-import { settledSignIn, type Deployment, type Task, type Work } from './worlds.ts';
+import { posted, rootKey, signIn, type Deployment, type Task, type Work } from './worlds.ts';
 
 /**
  * Whether a member sees only the Projects they are in. While this is false a member sees every active Project, and the
@@ -68,43 +66,29 @@ const bearing = (tokens: readonly string[]) => {
   let sent = 0;
   return (projectId: string, { projects }: Case) => memberHeadersFor(tokens[projects === 'none' ? 0 : (sent += 1) % tokens.length]!, projectId);
 };
-/** More credentials for a machine its person already signed in. */
-async function signIns(target: ParityTarget, session: Record<string, string>, machineId: string, count: number): Promise<Array<{ token: string; tokenId: string }>> {
-  const signed = [];
-  for (let index = 0; index < count; index += 1) {
-    signed.push(await deviceMachine(target, session, machineId));
-    await settledSignIn(target, machineId);
-  }
+/** How many more credentials a person's machine has. */
+const EXTRA = 3;
+async function signedIn(target: ParityTarget, session: Record<string, string>, machineId: string): Promise<SignedIn[]> {
+  const signed: SignedIn[] = [];
+  for (let index = 0; index < EXTRA; index += 1) signed.push(await signIn(target, session, machineId));
   return signed;
 }
-const EXTRA = 3;
-/** Another machine the person signs in on. */
-const another = (target: ParityTarget, session: Record<string, string>) => async (): Promise<SignedIn> => {
-  const machine = await deviceMachine(target, session);
-  await settledSignIn(target, machine.machineId);
-  return machine;
-};
+const tokensOf = (signed: readonly SignedIn[]): string[] => signed.map(({ token }) => token);
 
 export async function standing(target: ParityTarget, change: Standing): Promise<void> {
-  const response = await fetch(`${target.url}/__parity/standing`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) });
-  expect(response.status).toBe(200);
+  expect((await browser(target, '/__parity/standing', {}, change)).status).toBe(200);
 }
 export const removeFrom = (target: ParityTarget, memberId: string, projectId: string) => standing(target, { change: 'remove', memberId, projectId });
-
-export async function addTo(target: ParityTarget, memberId: string, projectId: string): Promise<void> {
-  const response = await fetch(`${target.url}/api/projects/${projectId}/members/${memberId}`, { method: 'PUT', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: '{}' });
-  expect({ status: response.status, body: response.ok ? null : await response.text() }).toEqual({ status: 200, body: null });
-}
+export const addTo = (target: ParityTarget, memberId: string, projectId: string): Promise<void> => posted(target, `/api/projects/${projectId}/members/${memberId}`, {}, 200, 'PUT');
 
 let accounts = 0;
 const account = (): string => String(810_000_000 + (accounts += 1));
-const rootKey = (): string => crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 
 /** A repository the machine holding `token` reported and cannot capture, which its own person may connect or dismiss. */
-export async function reportRepository(target: ParityTarget, token: string, key: string): Promise<void> {
-  const response = await fetch(`${target.url}/members/uncaptured`, { method: 'POST', headers: { ...memberHeadersFor(token, target.projectId), 'content-type': 'application/json' },
-    body: JSON.stringify({ rootKey: key, label: 'scratch', reason: 'outside_folders' }) });
-  expect(await response.json() as unknown).toMatchObject({ persisted: true });
+export async function reportRepository(target: ParityTarget, token: string): Promise<{ rootKey: string }> {
+  const held = { rootKey: rootKey() };
+  expect((await client(target, '/members/uncaptured', { ...held, label: 'scratch', reason: 'outside_folders' }, token)).body).toMatchObject({ persisted: true });
+  return held;
 }
 
 /** A screenshot and a transcript the machine holding `token` uploaded to the Project. */
@@ -117,38 +101,32 @@ async function uploads(target: ParityTarget, token: string, name: string): Promi
 
 /** A person in the Project, with a browser, a machine and a repository it reported. */
 async function someone(target: ParityTarget, name: 'administrator' | 'member' | 'removed member', role: 'admin' | 'member'): Promise<Persona> {
-  const joined = await person(target, account(), { login: name.replace(' ', '-') });
-  if (role === 'admin') expect((await assignRole(target, joined.id, 'admin')).status).toBe(200);
-  await addTo(target, joined.id, target.projectId);
-  const key = rootKey();
-  await reportRepository(target, joined.token, key);
-  return { name, kinds: ['member', 'account'], standing: role, session: joined.session, spare: another(target, joined.session), bearer: bearing([joined.token, ...(await signIns(target, joined.session, joined.machineId, EXTRA)).map(({ token }) => token)]), own: { memberId: joined.id, machineId: joined.machineId, tokenId: joined.tokenId, rootKey: key, ...await uploads(target, joined.token, name) } };
+  const { id, session, machineId, token, tokenId } = await person(target, account(), { login: name.replace(' ', '-') });
+  if (role === 'admin') expect((await assignRole(target, id, 'admin')).status).toBe(200);
+  await addTo(target, id, target.projectId);
+  return { name, kinds: ['member', 'account'], standing: role, session, spare: () => signIn(target, session), bearer: bearing([token, ...tokensOf(await signedIn(target, session, machineId))]),
+    own: { memberId: id, machineId, tokenId, ...await reportRepository(target, token), ...await uploads(target, token, name) } };
 }
 
 /** A sandbox credential bound to `target.projectId`, on a person who is in it, and another of the same standing that reads nothing until it is asked to. */
 export async function boundCredential(target: ParityTarget): Promise<{ bound: Persona; again: Persona }> {
-  const sponsor = await person(target, account(), { login: 'sponsor' });
-  await addTo(target, sponsor.id, target.projectId);
-  const bind = async (): Promise<Persona> => {
-    const machine = await deviceMachine(target, sponsor.session), own = { memberId: sponsor.id, machineId: machine.machineId, tokenId: machine.tokenId, rootKey: rootKey(), ...await uploads(target, machine.token, 'a sandbox') };
-    await settledSignIn(target, machine.machineId);
-    const signed = [machine, ...await signIns(target, sponsor.session, machine.machineId, EXTRA)], spare = another(target, sponsor.session);
-    for (const { tokenId } of signed) await standing(target, { change: 'bind', tokenId, projectId: target.projectId });
-    return { name: 'bound credential', kinds: ['member'], standing: 'member', bearer: bearing(signed.map(({ token }) => token)), own,
-      spare: async () => { const machine = await spare(); await standing(target, { change: 'bind', tokenId: machine.tokenId, projectId: target.projectId }); return machine; } };
+  const { id, session } = await person(target, account(), { login: 'sponsor' }), { projectId } = target;
+  await addTo(target, id, projectId);
+  const bind = async (machine: SignedIn): Promise<SignedIn> => { await standing(target, { change: 'bind', tokenId: machine.tokenId, projectId }); return machine; };
+  const sandbox = async (): Promise<Persona> => {
+    const machine = await signIn(target, session), { machineId, tokenId, token } = machine, own = { memberId: id, machineId, tokenId, rootKey: rootKey(), ...await uploads(target, token, 'a sandbox') };
+    const signed = [machine, ...await signedIn(target, session, machineId)];
+    for (const each of signed) await bind(each);
+    return { name: 'bound credential', kinds: ['member'], standing: 'member', bearer: bearing(tokensOf(signed)), own, spare: async () => bind(await signIn(target, session)) };
   };
-  return { bound: await bind(), again: await bind() };
+  return { bound: await sandbox(), again: await sandbox() };
 }
 
 const NOBODY: Own = { memberId: '', machineId: '', tokenId: '', rootKey: '', blobKey: '', transcriptSession: '' };
 /** A Project's access key, and `others` of the same Project that share its requests. A key acts on its own notes alone, so one that writes has none. */
 export async function accessKey(target: ParityTarget, key: string, others = EXTRA): Promise<Persona> {
   const keys = [key];
-  for (let index = 0; index < others; index += 1) {
-    const issued = await owner(target, `/api/projects/${target.projectId}/grants`, { method: 'POST', body: JSON.stringify({ label: `walk key ${index}` }) });
-    expect(issued.status).toBe(201);
-    keys.push(String(issued.body.key));
-  }
+  for (let index = 0; index < others; index += 1) keys.push((await posted(target, `/api/projects/${target.projectId}/grants`, { label: `walk key ${index}` }, 201)).key);
   let sent = 0;
   return { name: 'access key', kinds: ['grant'], standing: 'member', bearer: () => ({ authorization: `Bearer ${keys[(sent += 1) % keys.length]}`, 'cf-connecting-ip': '1.2.3.4' }), own: NOBODY };
 }
@@ -162,10 +140,10 @@ const TASK_OF: Record<string, Task> = { 'myco_run_sessions material': 'title-sum
 const taskOf = ({ name }: Case): Task => TASK_OF[name] ?? 'extract-curate';
 
 /** The owner, whose own machine, credential and reported repository are the ones the Deployment was given. */
-async function ownerOf(target: ParityTarget, at: Deployment): Promise<Persona> {
-  at.tokens.push(...(await signIns(target, target.ownerHeaders(), at.machineId, EXTRA)).map(({ token }) => token));
-  return { name: 'owner', kinds: ['member', 'account'], standing: 'owner', session: target.ownerHeaders(), spare: another(target, target.ownerHeaders()), bearer: bearing(at.tokens),
-    own: { memberId: MEMBER_ID, machineId: at.machineId, tokenId: at.machineTokenId, rootKey: at.rootKey, ...await uploads(target, at.machineToken, 'the owner') } };
+async function ownerOf(target: ParityTarget, { machineId, machineToken, machineTokenId: tokenId, rootKey, tokens }: Deployment): Promise<Persona> {
+  const session = target.ownerHeaders();
+  tokens.push(...tokensOf(await signedIn(target, session, machineId)));
+  return { name: 'owner', kinds: ['member', 'account'], standing: 'owner', session, spare: () => signIn(target, session), bearer: bearing(tokens), own: { memberId: MEMBER_ID, machineId, tokenId, rootKey, ...await uploads(target, machineToken, 'the owner') } };
 }
 
 /** The people of the walk: the owner, an administrator, a member of the Project, and one who will be added to another and removed. */

@@ -1,8 +1,8 @@
 import { expect } from 'bun:test';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { A as END_COMMIT, B as START_COMMIT } from '../../myco-server/helpers/github-fake.ts';
-import { client, deviceMachine, registerRunner, selectOwner } from '../clients/identity.ts';
-import { allowWorkerClaims, event, mcp, owner, putCapability, putSetting, runTool, untilPublished, type ClaimedRun, type RouteTarget } from '../clients/requests.ts';
+import { browser, client, deviceMachine, registerRunner, selectOwner } from '../clients/identity.ts';
+import { allowWorkerClaims, event, mcp, owner, putCapability, putSetting, runTool, untilPublished, type ClaimedRun } from '../clients/requests.ts';
 import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
@@ -16,7 +16,7 @@ import { revisionHeaders } from '../settings-revision.ts';
 import { ageRows, documentsPublished, lit, type ParityTarget } from '../harness.ts';
 import { telemetryBatch, telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
 
-const DAY = 86_400_000;
+export const DAY = 86_400_000;
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), char => char.charCodeAt(0));
 
 /** What one Project holds, by the ids the Deployment answered. A route or tool argument takes its value from here by name. */
@@ -53,8 +53,6 @@ interface CardMaterial { revision: string; turns: Array<{ turn_key: string }> }
 export const TASKS = ['title-summary', 'extract-curate', 'turn-cards', 'canopy-map', 'curate-plans', 'curate-spores'] as const;
 export type Task = typeof TASKS[number];
 
-export interface Runner { runnerId: string; token: string }
-
 /** What the Deployment itself holds, shared by every Project. */
 export interface Deployment {
   machineId: string; machineToken: string; machineTokenId: string;
@@ -69,13 +67,30 @@ export interface Deployment {
 }
 
 /** An address for quick jobs with no model to ask there leaves titles to a runner, on a server that has models of its own as on one that has none. */
-export const TITLES_ON_RUNNERS = ['single_turn.base_url', 'https://models.example.test/v1'] as const;
+export const TITLES_ON_RUNNERS = { 'single_turn.base_url': 'https://models.example.test/v1' };
 /** A task given to an agent no runner of the walk has, so a run of it waits for as long as the walk reads. */
 const WAITS = 'vault-seed', WAITING = { [WAITS]: { harness: 'codex' } };
 
 /** The Project `projectId` as the parity member's own client names it. */
 export const inProject = (target: ParityTarget, projectId: string): ParityTarget => ({ ...target, projectId,
   memberHeaders: (extra = {}) => target.memberHeaders({ 'x-myco-project': projectId, ...extra }) });
+
+/** What the owner's request answers, which must succeed as it is promised to. */
+export async function posted(target: ParityTarget, path: string, body: unknown = {}, promised = 200, method = 'POST'): Promise<any> {
+  const { status, body: answer } = await owner(target, path, { method, body: JSON.stringify(body) });
+  expect({ path, status, body: status === promised ? null : answer }).toEqual({ path, status: promised, body: null });
+  return answer;
+}
+/** Changes settings of the Deployment, each of which it must take. */
+export async function set(target: ParityTarget, settings: Record<string, unknown>): Promise<void> {
+  for (const [leaf, value] of Object.entries(settings)) expect({ leaf, status: (await putSetting(target, leaf, value)).status }).toEqual({ leaf, status: 200 });
+}
+/** Reports spans as a sender's own tool does, all of one moment and the first trace beginning at a number of its own. */
+export async function reportSpans(target: ParityTarget, { telemetryKey }: Deployment, spansOf: (shared: { trace: number; at: number }) => ReturnType<typeof telemetrySpan>[]): Promise<void> {
+  const spans = spansOf({ trace: crypto.getRandomValues(new Uint32Array(1))[0]!, at: Date.now() });
+  expect((await browser(target, '/v1/traces', { authorization: `Bearer ${telemetryKey}` }, telemetryBatch(spans))).status).toBe(200);
+}
+export const rootKey = (): string => crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 
 /** The same names, each changed to one of its shape that nothing ever had. */
 export function strangely<T>(named: T): T {
@@ -92,6 +107,20 @@ export const neverHeld = (like: Held): Held => ({ ...strangely(like), live: { ..
 /** One address may start ten sign-ins a minute, so a machine's settled ones are aged past that minute. */
 export const settledSignIn = (target: ParityTarget, machineId: string) => ageRows(target, { table: 'device_requests', column: 'created_at', byMs: 61_000, match: { machine_id: machineId } });
 
+/** A machine a person signs in on from their browser. */
+export async function signIn(target: ParityTarget, session: Record<string, string>, machineId?: string) {
+  const machine = await deviceMachine(target, session, machineId);
+  await settledSignIn(target, machine.machineId);
+  return machine;
+}
+export interface Runner { runnerId: string; token: string; name: string }
+/** A runner an administrator approved. */
+export async function register(target: ParityTarget): Promise<Runner> {
+  const name = `walk-runner-${crypto.randomUUID().slice(0, 8)}`, registered = await registerRunner(target, target.ownerHeaders(), name);
+  await settledSignIn(target, name);
+  return { ...registered, name };
+}
+
 /** Lets go of every sign-in nobody answered, and of the minute the settled ones were begun in. */
 export async function settleSignIns(target: ParityTarget): Promise<void> {
   // No client sees the address a sign-in was begun from, which is what the server counts sign-ins by.
@@ -100,45 +129,24 @@ export async function settleSignIns(target: ParityTarget): Promise<void> {
 }
 
 /** The settings, machines and senders every world shares. They are in place before the first world is recorded. */
-export async function deploymentOf(target: ParityTarget, holders = 3): Promise<Deployment> {
+export async function deploymentOf(target: ParityTarget, holding: number): Promise<Deployment> {
   await selectOwner(target);
   await allowWorkerClaims(target);
-  for (const [leaf, value] of [['agent.budget.daily_usd', 1000], ['agent.limits.concurrent_runs', 24], ['agent.limits.task_concurrent_runs', 24], ['agent.scheduled_tasks_enabled', false], ['agent.tasks', WAITING], TITLES_ON_RUNNERS] as const)
-    expect({ leaf, status: (await putSetting(target, leaf, value)).status }).toEqual({ leaf, status: 200 });
-  const register = async () => {
-    const name = `walk-runner-${crypto.randomUUID().slice(0, 8)}`, registered = await registerRunner(target, target.ownerHeaders(), name);
-    await settledSignIn(target, name);
-    return registered;
-  };
-  const working = await register(), waiting: Runner[] = [];
-  for (let index = 0; index < holders; index += 1) waiting.push(await register());
-  const machine = await deviceMachine(target, target.ownerHeaders());
-  const rootKey = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
-  const mine = { ...target.memberHeaders({ 'content-type': 'application/json' }), authorization: `Bearer ${machine.token}` };
-  for (const [path, body] of [['/members/uncaptured', { rootKey, label: 'scratch', reason: 'outside_folders' }],
-    ['/members/harnesses/report', { harnesses: [{ id: 'codex', provisioned: true, state: 'ready', ranAt: Date.now() }] }]] as const)
-    expect((await fetch(`${target.url}${path}`, { method: 'POST', headers: mine, body: JSON.stringify(body) })).status).toBe(200);
-  const issued = await owner(target, '/api/telemetry/keys', { method: 'POST', body: JSON.stringify({ label: 'walk sender' }) });
-  expect(issued.status).toBe(201);
-  expect((await owner(target, '/api/github-app/accounts', { method: 'POST', body: JSON.stringify({ installationId: PARITY_OPERATOR.installationId }) })).status).toBe(200);
-  return { machineId: machine.machineId, machineToken: machine.token, machineTokenId: machine.tokenId, tokens: [machine.token], rootKey, runnerId: working.runnerId, worker: working, holders: waiting, kept: [], telemetryKeyId: issued.body.id, telemetryKey: issued.body.key,
-    installationId: String(PARITY_OPERATOR.installationId), accountId: String(PARITY_OPERATOR.account.id), switchId: 'sw_never', ...await operated(target) };
-}
-
-/** A backup, a restore of it and a transcript reread, as an administrator's pages list them. */
-async function operated(target: ParityTarget): Promise<Pick<Deployment, 'backupId' | 'restoreId' | 'rereadJobId'>> {
-  const ask = async (path: string, body: unknown = {}) => owner(target, path, { method: 'POST', body: JSON.stringify(body) });
-  const created = await ask('/api/backups');
-  expect(created.status).toBe(200);
-  const backupId = String(created.body.backup.id);
-  let restore = await ask(`/api/backups/${backupId}/restore`);
-  const restoreId = String(restore.body.job.id);
-  for (let pass = 0; pass < 40 && restore.status === 202; pass += 1) restore = await ask(`/api/backups/restores/${restoreId}/continue`);
-  const reread = await ask('/api/transcripts/reread', { agent: 'cursor' });
-  expect(reread.status).toBe(202);
-  const rereadJobId = String(reread.body.job.id);
+  await set(target, { 'agent.budget.daily_usd': 1000, 'agent.limits.concurrent_runs': 24, 'agent.limits.task_concurrent_runs': 24, 'agent.scheduled_tasks_enabled': false, 'agent.tasks': WAITING, ...TITLES_ON_RUNNERS });
+  const worker = await register(target), holders: Runner[] = [];
+  for (let index = 0; index < holding; index += 1) holders.push(await register(target));
+  const { machineId, token: machineToken, tokenId: machineTokenId } = await signIn(target, target.ownerHeaders()), key = rootKey();
+  for (const [path, body] of [['/members/uncaptured', { rootKey: key, label: 'scratch', reason: 'outside_folders' }], ['/members/harnesses/report', { harnesses: [{ id: 'codex', provisioned: true, state: 'ready', ranAt: Date.now() }] }]] as const)
+    expect((await client(target, path, body, machineToken)).body).toMatchObject({ persisted: true });
+  const { installationId, account } = PARITY_OPERATOR, issued = await posted(target, '/api/telemetry/keys', { label: 'walk sender' }, 201);
+  await posted(target, '/api/github-app/accounts', { installationId });
+  // A backup, a restore of it and a transcript reread, as an administrator's pages list them.
+  const backupId = String((await posted(target, '/api/backups')).backup.id), begun = await owner(target, `/api/backups/${backupId}/restore`, { method: 'POST', body: '{}' }), restoreId = String(begun.body.job.id);
+  for (let pass = 0, { status } = begun; pass < 40 && status === 202; pass += 1) ({ status } = await owner(target, `/api/backups/restores/${restoreId}/continue`, { method: 'POST', body: '{}' }));
+  const rereadJobId = String((await posted(target, '/api/transcripts/reread', { agent: 'cursor' }, 202)).job.id);
   await untilPublished(target, () => owner(target, `/api/transcripts/reread/${rereadJobId}`), answer => answer.body.job.state === 'complete');
-  return { backupId, restoreId, rereadJobId };
+  return { machineId, machineToken, machineTokenId, tokens: [machineToken], rootKey: key, runnerId: worker.runnerId, worker, holders, kept: [], telemetryKeyId: issued.id, telemetryKey: issued.key,
+    installationId: String(installationId), accountId: String(account.id), switchId: 'sw_never', backupId, restoreId, rereadJobId };
 }
 
 /** Makes meaning searchable, as an administrator's embedding choice does. The returned function ends what serves it. */
@@ -168,14 +176,10 @@ interface Filling { word: string; count: number; at: number; agent?: string; rep
 
 /** Fills a Project with `count` of everything, all through the routes a member, an administrator and a runner use. */
 export async function fill(base: ParityTarget, projectId: string, { word, count, at, agent = 'claude-code', repository: named, curated = false }: Filling, deployment: Deployment): Promise<Held> {
-  const { telemetryKey, machineToken, worker } = deployment;
-  const target = inProject(base, projectId);
-  const project = `/api/projects/${projectId}`;
+  const { machineToken, worker } = deployment, target = inProject(base, projectId), project = `/api/projects/${projectId}`;
   const held = { projectId, word, sessions: [], prompts: [], responses: [], toolCalls: [], plans: [], spores: [] } as unknown as Held;
-  for (const capability of ['vault_evolution', 'cortex', 'canopy'])
-    expect((await putCapability(target, capability, true)).status).toBe(200);
-  const image = new Uint8Array([...PNG, ...new TextEncoder().encode(word)]);
-  held.blobKey = await blob(target, image, 'image/png');
+  for (const capability of ['vault_evolution', 'cortex', 'canopy']) expect((await putCapability(target, capability, true)).status).toBe(200);
+  held.blobKey = await blob(target, new Uint8Array([...PNG, ...new TextEncoder().encode(word)]), 'image/png');
   for (let index = 0; index < count; index += 1) {
     const sessionId = crypto.randomUUID(), start = at - index * DAY;
     const promptId = crypto.randomUUID(), responseId = crypto.randomUUID(), toolCallId = crypto.randomUUID();
@@ -202,15 +206,10 @@ export async function fill(base: ParityTarget, projectId: string, { word, count,
   await transcript(asMember(target, machineToken), held.transcriptSession, ['user', 'assistant'].map(role => `${JSON.stringify({ role, message: { content: [{ type: 'text', text: `A ${word} question` }] } })}\n`).join(''));
   held.importedSession = crypto.randomUUID(); held.eventId = crypto.randomUUID();
   await imported(asMember(target, machineToken) as ParityTarget, held, at + 20);
-  held.deletedSession = crypto.randomUUID();
-  await event(target, held.deletedSession, 'session.start', { agent, startedAt: at + 10 }, at + 10);
-  await event(target, held.deletedSession, 'prompt', { promptId: crypto.randomUUID(), text: `Forget ${word}`, origin: 'user' }, at + 11);
-  const spans = { trace: crypto.getRandomValues(new Uint32Array(1))[0]!, at: Date.now() };
-  const traced = await fetch(`${target.url}/v1/traces`, { method: 'POST', headers: { authorization: `Bearer ${telemetryKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify(telemetryBatch([telemetrySpan(1, { ...spans, conversation: held.sessions[0]! }), telemetrySpan(2, { ...spans, parent: 1, conversation: held.sessions[1]!, operation: 'invoke_agent', agent: word })])) });
-  expect(traced.status).toBe(200);
+  held.deletedSession = (await session(target, `Forget ${word}`, at + 10)).sessionId;
+  await reportSpans(target, deployment, shared => [telemetrySpan(1, { ...shared, conversation: held.sessions[0]! }), telemetrySpan(2, { ...shared, parent: 1, conversation: held.sessions[1]!, operation: 'invoke_agent', agent: word })]);
   for (const sessionId of [...held.sessions, held.transcriptSession, held.importedSession, held.deletedSession]) await documentsPublished(target, sessionId);
-  expect((await owner(target, `${project}/sessions/${held.deletedSession}/tombstone`, { method: 'POST', body: '{}' })).status).toBe(202);
+  await posted(target, `${project}/sessions/${held.deletedSession}/tombstone`, {}, 202);
   await untilPublished(target, () => owner(target, `${project}/sessions/${held.deletedSession}/deletion`), answer => answer.body.deletion.state === 'complete', 60);
   await untilPublished(target, () => owner(target, `${project}/sessions/${held.sessions[1]}/invocations`), answer => answer.body.rows.length > 0);
   const { locator } = (await owner(target, `${project}/sessions/${held.sessions[0]}/turns/${held.prompts[0]}`)).body.prompt;
@@ -234,18 +233,18 @@ export async function fill(base: ParityTarget, projectId: string, { word, count,
   const queued = await dispatch(target, WAITS);
   held.runs = { finished: finished.id, failed: failed.id, held: held.live.id, queued: queued.runId };
 
-  const grant = await owner(target, `${project}/grants`, { method: 'POST', body: JSON.stringify({ label: `key ${word}` }) });
-  expect(grant.status).toBe(201);
-  held.grant = { id: String(grant.body.id), key: String(grant.body.key) };
+  const { id, key } = await posted(target, `${project}/grants`, { label: `key ${word}` }, 201);
+  held.grant = { id, key };
   return held;
 }
 
 /** A repository connected through the App, and the map a run wrote of it. */
 async function mapped(target: ParityTarget, worker: Runner, word: string, named: string): Promise<string> {
-  const { url } = await repository(target, named);
-  await writeMap(target, worker, word, 'a'.repeat(40));
-  const connected = await owner(target, `/api/projects/${target.projectId}/repository/remote`, { method: 'POST', body: '{}' });
-  expect({ status: connected.status, body: connected.status === 200 ? null : connected.body }).toEqual({ status: 200, body: null });
+  const { url } = await repository(target, named), run = await mapRun(target, worker, 'a'.repeat(40));
+  expect(await runTool(target, run, 'myco_run_map', { op: 'write', artifact: mapOf(word) })).toMatchObject({ written: true });
+  await report(target, run, MAP_ACTION, `mapped ${word}`);
+  await end(target, worker, run);
+  await posted(target, `/api/projects/${target.projectId}/repository/remote`);
   return url.replace('https://', '');
 }
 
@@ -260,12 +259,6 @@ async function mapRun(target: ParityTarget, runner: Runner, commit: string): Pro
 export function mapOf(word: string) {
   const evidence = { path: `src/${word}.ts`, sha256: 'c'.repeat(64) };
   return { directories: [{ path: 'src', annotation: `Source of ${word}.`, groundedIn: [evidence] }], domains: [{ id: 'main', title: word, files: [{ path: evidence.path, annotation: `Starts ${word}.`, groundedIn: [evidence] }] }] };
-}
-async function writeMap(target: ParityTarget, worker: Runner, word: string, commit: string): Promise<void> {
-  const run = await mapRun(target, worker, commit);
-  expect(await runTool(target, run, 'myco_run_map', { op: 'write', artifact: mapOf(word) })).toMatchObject({ written: true });
-  await report(target, run, MAP_ACTION, `mapped ${word}`);
-  await end(target, worker, run);
 }
 
 /** A curation run that answered for a group of notes without applying it. */
@@ -288,8 +281,8 @@ export async function working(base: ParityTarget, held: Held, at: Deployment): P
   expect((await putCapability(target, 'spore_curation', true)).status).toBe(200);
   const ended = work.learnedSession = await quietSession(target, held.word);
   // The schedule offers cards and learning alone while they are taken; the other tasks are dispatched by name below.
-  expect((await putSetting(target, 'agent.tasks', { ...WAITING, ...Object.fromEntries(['title-summary', 'canopy-map', 'curate-plans'].map(task => [task, { schedule: { maxRunsPerDay: 0 } }])) })).status).toBe(200);
-  expect((await putSetting(target, 'agent.scheduled_tasks_enabled', true)).status).toBe(200);
+  const unscheduled = Object.fromEntries(['title-summary', 'canopy-map', 'curate-plans'].map(task => [task, { schedule: { maxRunsPerDay: 0 } }]));
+  await set(target, { 'agent.tasks': { ...WAITING, ...unscheduled }, 'agent.scheduled_tasks_enabled': true });
   // Every due turn is carded before anything is learned, so a runner cards until extraction is what it is handed.
   work.runs['extract-curate'] = await keep(target, at, async runner => {
     for (let pass = 0; pass < 12; pass += 1) {
@@ -311,8 +304,7 @@ export async function working(base: ParityTarget, held: Held, at: Deployment): P
   work.runs['turn-cards'] = await keep(target, at, runner => pulled(target, runner, carded));
   expect(work.runs['turn-cards'].task).toBe('turn-cards');
   work.cardTurn = (await runTool<CardMaterial>(target, work.runs['turn-cards'], 'myco_run_cards', { op: 'material' })).turns[0]!.turn_key;
-  expect((await putSetting(target, 'agent.scheduled_tasks_enabled', false)).status).toBe(200);
-  expect((await putSetting(target, 'agent.tasks', WAITING)).status).toBe(200);
+  await set(target, { 'agent.scheduled_tasks_enabled': false, 'agent.tasks': WAITING });
   work.runs['canopy-map'] = await keep(target, at, runner => mapRun(target, runner, 'b'.repeat(40)));
   await ageRows(target, { table: 'plans', column: 'updated_at', byMs: 30 * DAY, match: { project_id: held.projectId, plan_key: held.plans[0]! } });
   work.stalePlan = held.plans[0]!;
@@ -324,11 +316,16 @@ export async function working(base: ParityTarget, held: Held, at: Deployment): P
 }
 export const cardsOf = (turn: string, text: string) => [{ turns: [turn], signal: 'high', card: { asked: text, done: text, outcome: 'done', decisions: [], rejected: [], errors: [], corrections: [], files: [], commands: [], open_questions: [] } }];
 
+/** A session with one prompt. */
+export async function session(target: ParityTarget, text: string, at: number): Promise<{ sessionId: string; promptId: string }> {
+  const sessionId = crypto.randomUUID(), promptId = crypto.randomUUID();
+  await event(target, sessionId, 'session.start', { agent: 'claude-code', startedAt: at }, at);
+  await event(target, sessionId, 'prompt', { promptId, text, origin: 'user' }, at + 1);
+  return { sessionId, promptId };
+}
 /** A session that ended an hour ago, quiet enough to be carded. */
 async function quietSession(target: ParityTarget, word: string): Promise<string> {
-  const sessionId = crypto.randomUUID(), promptId = crypto.randomUUID(), at = Date.now() - 3_600_000;
-  await event(target, sessionId, 'session.start', { agent: 'claude-code', startedAt: at }, at);
-  await event(target, sessionId, 'prompt', { promptId, text: `Learn from ${word}`, origin: 'user' }, at + 1);
+  const at = Date.now() - 3_600_000, { sessionId, promptId } = await session(target, `Learn from ${word}`, at);
   await event(target, sessionId, 'response', { responseId: crypto.randomUUID(), promptId, text: `Learned ${word}.` }, at + 2);
   await event(target, sessionId, 'session.end', { endedAt: at + 3 }, at + 3);
   await documentsPublished(target, sessionId);

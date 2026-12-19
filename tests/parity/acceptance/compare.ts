@@ -62,7 +62,7 @@ export function carried(text: string, secrets: readonly string[]): string[] {
 }
 
 /** An answer with every id of its Project written alike, so two requests for different records compare. Whether it may carry one at all is `carried`'s to say. */
-export function unnamed(answer: Answer, ids: ReadonlySet<string>): Answer {
+export function unnamed(answer: Answer, ids: Iterable<string>): Answer {
   const names = [...ids].sort((left, right) => right.length - left.length);
   const rename = (value: unknown): unknown => typeof value === 'string' ? names.reduce((text, id) => text.replaceAll(id, '<id>'), value)
     : Array.isArray(value) ? value.map(rename) : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [String(rename(key)), rename(inner)])) : value;

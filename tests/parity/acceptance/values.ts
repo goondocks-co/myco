@@ -1,6 +1,6 @@
 import type { ParityTarget } from '../harness.ts';
 import type { Persona, PersonaName } from './personas.ts';
-import { STATE_KEY, type Deployment, type Held } from './worlds.ts';
+import { DAY, STATE_KEY, type Deployment, type Held } from './worlds.ts';
 
 /** What a request is made of: the Project it names, the records it names, who sends it, and the Deployment's own ids. */
 export interface Asked { target: ParityTarget; project: string; held: Held; persona: Persona; at: Deployment; now: number }
@@ -16,40 +16,13 @@ export interface Ask { path?: Named; query?: Named; body?: unknown; bytes?: Uint
 const KEYS_FILTER_BY_NO_IDENTITY = { persona: 'access key', with: 'identity filters are not available' } as const;
 const KEYS_READ_SUMMARIES = { persona: 'access key', with: 'grant keys may read session summaries only' } as const;
 
-/** A value for every parameter a route's path names. A route with a parameter that is not here fails by that name. */
-export const PATH_VALUES: Record<string, (asked: Asked) => string> = {
-  projectId: ({ project }) => project,
-  sessionId: ({ held }) => held.sessions[0]!,
-  promptId: ({ held }) => held.prompts[0]!,
-  planKey: ({ held }) => held.plans[0]!,
-  sporeId: ({ held }) => held.spores[0]!,
-  runId: ({ held }) => held.runs.finished,
-  unitId: ({ held }) => held.unit.id,
-  grantId: ({ held }) => held.grant.id,
-  key: ({ held, persona, target }) => held.projectId === target.projectId ? persona.own.blobKey : held.blobKey,
-  kind: () => 'attachment',
-  child: () => 'plans',
-  id: ({ persona }) => persona.own.tokenId,
-  memberId: ({ persona }) => persona.own.memberId,
-  machineId: ({ persona }) => persona.own.machineId,
-  rootKey: ({ persona }) => persona.own.rootKey,
-  runnerId: ({ at }) => at.runnerId,
-  keyId: ({ at }) => at.telemetryKeyId,
-  backupId: ({ at }) => at.backupId,
-  restoreId: ({ at }) => at.restoreId,
-  jobId: ({ at }) => at.rereadJobId,
-  installationId: ({ at }) => at.installationId,
-  accountId: ({ at }) => at.accountId,
-  switchId: ({ at }) => at.switchId,
-  capability: () => 'canopy',
-  leaf: () => 'agent.limits.concurrent_runs',
-  name: () => 'openai',
-  check: () => 'integrity',
-  agentId: () => 'agent_walk',
-  sha256: () => '',
-};
+/** A value for every parameter a route's path names; a persona's own machine and the Deployment's ids go by the same names. A route with a parameter that is not here fails by that name. */
+export const valuesOf = ({ project, held, persona: { own }, target, at }: Asked): Record<string, unknown> => ({
+  ...at, ...own, projectId: project, id: own.tokenId, keyId: at.telemetryKeyId, jobId: at.rereadJobId, key: held.projectId === target.projectId ? own.blobKey : held.blobKey,
+  sessionId: held.sessions[0], promptId: held.prompts[0], planKey: held.plans[0], sporeId: held.spores[0], runId: held.runs.finished, unitId: held.unit.id, grantId: held.grant.id,
+  kind: 'attachment', child: 'plans', capability: 'canopy', leaf: 'agent.limits.concurrent_runs', name: 'openai', check: 'integrity', agentId: 'agent_walk',
+});
 
-const DAY = 86_400_000;
 /** A window that holds every world's records and ends where a UTC day does, so it is the same window at each recording. */
 const everything = (now: number) => ({ since: String(Math.floor(now / DAY) * DAY - 89 * DAY), until: String(Math.floor(now / DAY) * DAY + DAY) });
 
@@ -109,18 +82,16 @@ export const ROUTE_ASKS: Reads = {
 
 /** A page shorter than any world's notes, so each such list is followed over several. */
 const PAGE = 7;
+/** Reads a tool answers to its Project and operation alone. */
+const BARE = ['myco_cortex instructions', 'myco_cortex canopy_map', 'myco_cortex projects_activity', 'myco_cortex storage', 'myco_cortex decision_models', 'myco_run_sessions material', 'myco_run_map get'];
 /** What each tool read is asked with, beside its Project and operation. */
 export const TOOL_ASKS: Reads = {
+  ...Object.fromEntries(BARE.map(name => [name, () => [{}]])),
   myco_search: ({ held, now }) => [
     { args: { query: held.word, mode: 'fts' } }, { args: { query: held.word, mode: 'fts', limit: PAGE } }, { args: { query: 'delivery lease' } }, { args: { query: 'delivery', mode: 'fts', match: 'all', order: 'time', type: 'spore', limit: PAGE } },
     { args: { query: 'lease', mode: 'fts', status: 'all', observation_type: 'gotcha', session_id: held.sessions[0], agent: 'claude-code', branch: `${held.word}-branch`, since: Math.floor(now / 1000) - 8_000_000, until: Math.floor(now / 1000) + 86_400 } },
     { args: { query: 'delivery', mode: 'fts', release_state: 'unknown', release_confidence: 'low' } }],
-  'myco_cortex instructions': () => [{}],
-  'myco_cortex canopy_map': () => [{}],
   'myco_cortex prompt_preview': asked => questions(asked).map(prompt => ({ args: { prompt } })),
-  'myco_cortex projects_activity': () => [{}],
-  'myco_cortex storage': () => [{}],
-  'myco_cortex decision_models': () => [{}],
   'myco_plans list': ({ held }) => [{}, { args: { limit: 2 } }, { args: { status: 'all', session: held.sessions[0] } }],
   'myco_plans get': ({ held }) => [{ args: { id: held.plans[1] } }],
   'myco_sessions list': ({ held, now }) => [{}, { args: { limit: 2 } }, { args: { branch: `${held.word}-branch`, status: 'completed', since: new Date(now - 80 * DAY).toISOString(), plan: held.plans[0] } }, { args: { user: 'parity', limit: 2 }, refuses: KEYS_FILTER_BY_NO_IDENTITY }],
@@ -138,8 +109,6 @@ export const TOOL_ASKS: Reads = {
   'myco_run_spores list': () => [{}, { args: { limit: PAGE } }, { args: { status: 'all', observation_type: 'gotcha' } }],
   'myco_run_spores get': ({ held }) => [{ args: { id: held.spores[0], max_chars: 200 } }],
   'myco_run_sessions list': () => [{}, { args: { limit: 2 } }],
-  'myco_run_sessions material': () => [{}],
-  'myco_run_map get': () => [{}],
   'myco_run_cards material': () => [{ args: { page: 1 } }],
   'myco_run_cards get': ({ held }) => [{ args: { turn_key: held.work?.cardTurn ?? held.prompts[0] } }],
   'myco_run_learning material': () => [{ args: { page: 1 } }],

@@ -1,13 +1,13 @@
 import { expect } from 'bun:test';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
-import { telemetryBatch, telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
-import { event, owner, putSetting, untilPublished } from '../clients/requests.ts';
+import { telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
+import { event, owner, untilPublished } from '../clients/requests.ts';
 import { askTitle, captureSession, runList } from '../clients/runs.ts';
 import { ageRows, documentsPublished } from '../harness.ts';
 import { carried } from './compare.ts';
 import { confined, type Persona } from './personas.ts';
-import { secretsOf, send, type Walker } from './walk.ts';
-import { inProject, offer, type Held } from './worlds.ts';
+import { asking, secretsOf, send, type Walker } from './walk.ts';
+import { inProject, offer, reportSpans, set, type Held } from './worlds.ts';
 
 /**
  * What a confined caller may still notice of a Project they are not in. Each was agreed, and each is asked here with the
@@ -16,8 +16,7 @@ import { inProject, offer, type Held } from './worlds.ts';
 interface Probe { walker: Walker; own: Held; hidden: Held }
 
 const ask = async ({ walker, own }: Probe, persona: Persona, name: string, args: Record<string, unknown>, cursor?: string): Promise<{ answer: Record<string, any>; text: string }> => {
-  const { target, at, now, cases } = walker, entry = cases.find(found => found.name === name)!;
-  const { pages, text } = await send(entry, { target, project: own.projectId, held: own, persona, at, now }, { args }, cursor);
+  const { pages, text } = await send(walker.cases.find(found => found.name === name)!, asking(walker, persona, own), { args }, cursor);
   return { answer: (pages[0] as { answer: Record<string, any> }).answer, text };
 };
 const browse = async (walker: Walker, persona: Persona, path: string) => {
@@ -31,8 +30,7 @@ const tellsNothing = (text: string, { hidden }: Probe): void => expect(carried(t
 export async function runnerBusy(probe: Probe, persona: Persona): Promise<void> {
   const { walker, hidden } = probe, { runner } = walker.at.kept.find(({ run }) => run.id === hidden.live.id)!;
   const { body, text } = await browse(walker, persona, '/api/runners');
-  const row = body.runners.find((found: { id: string }) => found.id === runner.runnerId);
-  const { busy, display, lastAttempted, lastCompleted, lastFailed } = row;
+  const { busy, display, lastAttempted, lastCompleted, lastFailed } = body.runners.find((found: { id: string }) => found.id === runner.runnerId);
   if (confined(persona)) {
     expect({ busy, display, lastAttempted, lastCompleted, lastFailed }).toEqual({ busy: true, display: 'Busy', lastAttempted: null, lastCompleted: null, lastFailed: null });
     tellsNothing(text, probe);
@@ -46,10 +44,7 @@ export async function spanWithTwoDestinations(probe: Probe, persona: Persona): P
     await event(place, session, 'session.start', { agent: 'claude-code', startedAt: now }, now);
     await documentsPublished(place, session);
   }
-  const spans = { trace: crypto.getRandomValues(new Uint32Array(1))[0]!, at: Date.now() };
-  const sent = await fetch(`${target.url}/v1/traces`, { method: 'POST', headers: { authorization: `Bearer ${at.telemetryKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify(telemetryBatch([telemetrySpan(1, { ...spans, conversation: twin, operation: 'invoke_agent', agent: 'twin' }), telemetrySpan(2, { ...spans, trace: spans.trace + 1, conversation: alone, operation: 'invoke_agent', agent: 'alone' })])) });
-  expect(sent.status).toBe(200);
+  await reportSpans(target, at, ({ trace, at }) => [[twin, 'twin'], [alone, 'alone']].map(([conversation, agent], index) => telemetrySpan(index + 1, { trace: trace + index, at, conversation: conversation!, operation: 'invoke_agent', agent })));
   const invocations = (session: string) => `/api/projects/${own.projectId}/sessions/${session}/invocations`;
   // The span sent beside it has one destination and lands, so the batch was matched when the twin's is read.
   await untilPublished(target, () => owner(target, invocations(alone)), answer => answer.body.rows.length === 1);
@@ -100,10 +95,10 @@ export async function heldByTheServer(probe: Probe, persona: Persona): Promise<v
   const ended = crypto.randomUUID();
   await captureSession(target, ended, 'Title the waiting session', { ended: true });
   await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: 2 * SESSION_END_SETTLE_MS, match: { project_id: own.projectId, session_id: ended } });
-  for (const [leaf, value] of [['agent.budget.daily_usd', 1], ['agent.scheduled_tasks_enabled', true]] as const) expect((await putSetting(target, leaf, value)).status).toBe(200);
+  await set(target, { 'agent.budget.daily_usd': 1, 'agent.scheduled_tasks_enabled': true });
   await untilPublished(target, () => runList(target, 'status=queued&task=title-summary'), rows => rows.length > 0);
   await waits('budget');
-  for (const [leaf, value] of [['agent.scheduled_tasks_enabled', false], ['agent.limits.concurrent_runs', 1]] as const) expect((await putSetting(target, leaf, value)).status).toBe(200);
+  await set(target, { 'agent.scheduled_tasks_enabled': false, 'agent.limits.concurrent_runs': 1 });
   const untitled = crypto.randomUUID();
   await captureSession(target, untitled, 'Title one more session');
   await askTitle(target, untitled);

@@ -1,6 +1,6 @@
-import { differences, mayMove, succeeded, summary, unnamed, carried, type Answer, type Window } from './compare.ts';
+import { succeeded, summary, unnamed, type Answer } from './compare.ts';
 import { confined, declaredRefusal, presents, type Persona } from './personas.ts';
-import { asking, idsOf, pathOf, secretsOf, send, type Others, type Walker } from './walk.ts';
+import { asking, failsFor, moves, pathOf, secretsOf, send, type Others, type Walker } from './walk.ts';
 import { settleSignIns, strangely, type Held } from './worlds.ts';
 import type { Asked } from './values.ts';
 import { inOrder, WRITES, type Needed, type Write } from './writes.ts';
@@ -48,82 +48,71 @@ async function put(write: Write, at: Asked, needed: Needed, answer: Answer): Pro
  * Every write, as everyone. A confined persona names another Project and every row stays as it was, where the same request
  * sent by one who may make it stores rows; and each persona a case admits makes its own write where it belongs.
  */
-export async function walkWrites(walker: Walker, personas: readonly Persona[], { own, others, holder }: Places): Promise<void> {
-  const { cases, coverage, target } = walker, window: Window = { from: walker.now, until: Date.now() + 90 * 86_400_000 };
-  const owner = personas.find(({ name }) => name === 'owner')!;
+export async function walkWrites(walker: Walker, personas: readonly Persona[], { own, others: { active, archived, never }, holder }: Places): Promise<void> {
+  const { cases, coverage, target } = walker, owner = personas.find(({ name }) => name === 'owner')!;
   for (const entry of inOrder(cases)) {
     const write = WRITES[entry.name];
     if (write === undefined) { coverage.fail(entry, 'everyone', 'writes.ts gives it no request'); continue; }
     await settleSignIns(target);
-    const placed = entry.projects === 'one' && entry.names;
-    const control = presents(entry, owner) ? owner : holder, sending = personas.filter(persona => presents(entry, persona));
-    const about = (persona: Persona, held: Held, project = held.projectId) => asking(walker, persona, held, project);
+    const placed = entry.projects === 'one' && entry.names, control = presents(entry, owner) ? owner : holder;
+    const sending = personas.filter(persona => presents(entry, persona)), closed = sending.filter(persona => declaredRefusal(entry, persona)), admitted = sending.filter(persona => !closed.includes(persona) && !(write.owed && confined(persona)));
+    /** Sends one request, named as its sender, the Project and the records it needed say, and keeps what it said. */
+    const sends = async (persona: Persona, held: Held, needed: Needed, project = held.projectId) => {
+      const asked = asking(walker, persona, held, project), ask = await write.ask(asked, needed), answer = await send(entry, asked, ask);
+      return { answer, plain: unnamed(answer, [...secretsOf(held), ...Object.values(needed)]), said: JSON.stringify([pathOf(entry, asked, ask), { ...ask, bytes: undefined }, project]) };
+    };
+    const refuse = (persona: Persona, answer: Answer): void => {
+      if (succeeded(answer)) coverage.fail(entry, persona.name, `is closed to this persona and answered ${summary(answer)}`);
+      else coverage.settle(entry, persona.name, 'refused by declaration');
+    };
     try {
       if (placed) {
-        const { active, archived, never } = others, at = about(control, active), needed: Needed = await write.needs?.(at) ?? {}, strange = strangely(needed);
-        const before = await rowsOf(target);
-        for (const persona of sending.filter(found => found !== owner)) {
-          if (declaredRefusal(entry, persona)) {
-            const asked = about(persona, active), answer = await send(entry, asked, await write.ask(asked, needed));
-            if (succeeded(answer)) coverage.fail(entry, persona.name, `is closed to this persona and answered ${summary(answer)}`);
-            else coverage.settle(entry, persona.name, 'refused by declaration');
-            continue;
-          }
-          if (!confined(persona) || write.owed) continue;
-          const told: Array<{ which: string; answer: Answer; plain: Answer }> = [];
-          for (const [which, held, names] of [['never', never, strange], ['active', active, needed], ['archived', { ...archived, work: never.work }, strange]] as const) {
-            const asked = about(persona, held), ask = await write.ask(asked, names), answer = await send(entry, asked, ask);
-            told.push({ which, answer, plain: unnamed(answer, new Set([...idsOf(held), ...Object.values(names)])) });
+        const at = asking(walker, control, active), needed: Needed = await write.needs?.(at) ?? {}, strange = strangely(needed), before = await rowsOf(target);
+        for (const persona of closed) refuse(persona, (await sends(persona, active, needed)).answer);
+        // A run's own Project gives it what it was assigned, in whichever Project it names.
+        const past = { ...archived, work: never.work };
+        for (const persona of admitted.filter(confined)) {
+          const fails = failsFor(walker, entry, persona), unknown = await sends(persona, never, strange), known = [['active', active, await sends(persona, active, needed)], ['archived', archived, await sends(persona, past, strange)]] as const;
+          for (const [which, { answer }] of [['never', unknown] as const, ...known.map(([which, , told]) => [which, told] as const)]) {
             if (succeeded(answer)) coverage.fail(entry, persona.name, `wrote to the ${which} Project: ${summary(answer)}`);
             if (answer.status === 401) coverage.fail(entry, persona.name, 'was not let in at all, which shows nothing about the Project it named');
-            if (which === 'never') continue;
-            const given = JSON.stringify([pathOf(entry, asked, ask), { ...ask, bytes: undefined }, held.projectId]);
-            const seen = carried(answer.text, secretsOf(held).filter(secret => !given.includes(secret)));
-            if (seen.length > 0) coverage.fail(entry, persona.name, `names the ${which} Project and is told ${JSON.stringify(seen.slice(0, 3))}`);
-            const apart = [...differences(told[0]!.plain, told.at(-1)!.plain)].filter(([path, values]) => !mayMove(path, values, window));
-            if (apart.length > 0) coverage.fail(entry, persona.name, `tells the ${which} Project from one that never was: ${apart.slice(0, 2).map(([path, values]) => `${path} ${JSON.stringify(values)}`).join('; ')}`);
+          }
+          for (const [which, held, { answer, plain, said }] of known) {
+            fails.told(`names the ${which} Project and is told`, answer, secretsOf(held).filter(secret => !said.includes(secret)));
+            fails.moved(`tells the ${which} Project from one that never was`, moves(walker, unknown.plain, plain));
           }
           const left = moved(before, await rowsOf(target));
           if (left.length > 0) coverage.fail(entry, persona.name, `stored something with a refused write: ${quoted(left)}`);
           if (write.counted) continue;
           // Then, where the request names records, the other Project's records as if the persona's own held them.
-          const inside = about(persona, active, own.projectId), strangers = about(persona, { ...never, work: never.work }, own.projectId);
-          const asks = [await write.ask(inside, needed), await write.ask(strangers, strange)] as const, records = [...idsOf(active), ...Object.values(needed)].filter(id => id.length >= 8 && id !== active.projectId);
-          if (!records.some(id => JSON.stringify([pathOf(entry, inside, asks[0]), asks[0].body, asks[0].args]).includes(id))) continue;
-          const quiet = await rowsOf(target), answers = [await send(entry, inside, asks[0]), await send(entry, strangers, asks[1])] as const;
-          const [named, unknown] = [unnamed(answers[0], new Set([...idsOf(active), ...Object.values(needed)])), unnamed(answers[1], new Set([...idsOf(never), ...Object.values(strange)]))];
-          const apart = [...differences(unknown, named)].filter(([path, values]) => !mayMove(path, values, window) && made(values[0]) !== made(values[1]));
-          if (apart.length > 0) coverage.fail(entry, persona.name, `tells a record of the other Project from one that never was: ${apart.slice(0, 2).map(([path, values]) => `${path} ${JSON.stringify(values)}`).join('; ')}`);
+          const inside = asking(walker, persona, active, own.projectId), { path, body, args } = await write.ask(inside, needed), naming = JSON.stringify([pathOf(entry, inside, { path }), body, args]);
+          if (![...secretsOf(active), ...Object.values(needed)].some(id => id.length >= 8 && id !== active.projectId && naming.includes(id))) continue;
+          const quiet = await rowsOf(target), named = await sends(persona, active, needed, own.projectId), stranger = await sends(persona, never, strange, own.projectId);
+          fails.moved('tells a record of the other Project from one that never was', moves(walker, stranger.plain, named.plain).filter(([, [one, other]]) => made(one) !== made(other)));
           const reached = moved(quiet, await rowsOf(target)).filter(row => row.includes(active.projectId));
           if (reached.length > 0) coverage.fail(entry, persona.name, `moved the other Project’s rows from its own: ${quoted(reached)}`);
         }
-        const answer = await send(entry, at, await write.ask(at, needed)), stored = moved(before, await rowsOf(target));
+        const { answer } = await sends(control, active, needed), stored = moved(before, await rowsOf(target));
         if (!succeeded(answer)) coverage.fail(entry, control.name, `the control was refused: ${summary(answer)}`);
         else if (stored.length === 0 && !write.storesNothing) coverage.fail(entry, control.name, `the control stored nothing: ${summary(answer)}`);
         else coverage.succeeded(entry);
         await put(write, at, needed, answer);
       }
-      const closed = sending.filter(persona => declaredRefusal(entry, persona)), admitted = sending.filter(persona => !closed.includes(persona) && !(write.owed && confined(persona)));
       for (const [index, persona] of admitted.entries()) {
-        const at = about(persona, own), needed = await write.needs?.(at) ?? {}, ask = await write.ask(at, needed);
+        const at = asking(walker, persona, own), needed = await write.needs?.(at) ?? {}, ask = await write.ask(at, needed);
         // Whom the case is closed to sends the very request that succeeds a moment later.
-        if (index === 0 && !placed) for (const other of closed) {
-          const refused = await send(entry, about(other, own), ask);
-          if (succeeded(refused)) coverage.fail(entry, other.name, `is closed to this persona and answered ${summary(refused)}`);
-          else coverage.settle(entry, other.name, 'refused by declaration');
-        }
-        const answer = await send(entry, at, ask);
+        if (index === 0 && !placed) for (const other of closed) refuse(other, await send(entry, asking(walker, other, own), ask));
+        const answer = await send(entry, at, ask), pinned = write.refuses?.[persona.name];
         await put(write, at, needed, answer);
-        if (write.absent?.test(answer.text)) { coverage.succeeded(entry); coverage.settle(entry, persona.name, 'not served'); continue; }
-        const pinned = write.refuses?.[persona.name];
-        if (pinned !== undefined) {
+        if (write.absent?.test(answer.text)) { coverage.succeeded(entry); coverage.settle(entry, persona.name, 'not served'); }
+        else if (pinned !== undefined) {
           if (succeeded(answer) || !answer.text.includes(pinned)) coverage.fail(entry, persona.name, `is refused with ${pinned}, and answered ${summary(answer)}`);
           else coverage.settle(entry, persona.name, 'refused for what it is');
-          continue;
+        } else if (!succeeded(answer)) coverage.unanswered(entry, persona.name, `its own write was refused, so a refusal elsewhere shows nothing: ${summary(answer)}`);
+        else {
+          coverage.succeeded(entry);
+          coverage.settle(entry, persona.name, !placed ? 'exercised' : confined(persona) ? 'stored nothing' : persona.standing === 'member' ? 'waits for commit 8' : 'exercised');
         }
-        if (!succeeded(answer)) { coverage.unanswered(entry, persona.name, `its own write was refused, so a refusal elsewhere shows nothing: ${summary(answer)}`); continue; }
-        coverage.succeeded(entry);
-        coverage.settle(entry, persona.name, !placed ? 'exercised' : confined(persona) ? 'stored nothing' : persona.standing === 'member' ? 'waits for commit 8' : 'exercised');
       }
     } catch (error) { coverage.fail(entry, 'everyone', `could not be walked: ${(error as Error).message.replace(/\s+/g, ' ').slice(0, 400)}`); }
   }
