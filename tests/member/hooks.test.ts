@@ -870,6 +870,39 @@ describe('member hooks through the worker: an agent that replaces its transcript
     expect(held()).toEqual([fs.statSync(tx).size]);
   });
 
+  it('keeps a first line that changed while the server was asked what it holds', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...P, ...Q);
+    await hook('stop');
+    forget();
+    let replaced = false;
+    await hook('stop', {}, { fetch: async (input, init) => {
+      const answer = await fetchSpy.fetch(input, init);
+      if (!replaced && typeof init?.body === 'string' && init.body.includes('transcript.segment')) {
+        replaced = true;
+        rewrite(tx, user('alt'), P[1]!, ...Q);
+      }
+      return answer;
+    } });
+    await hook('stop');
+    expect(held()).toHaveLength(2);
+    expect((await told())[0]).toContain('alt');
+  });
+
+  it('takes no end of an earlier transcript for the end of the one that follows', async () => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...Q);
+    await hook('stop');
+    rewrite(tx, ...P);
+    await tool();
+    rewrite(tx, user('old'), reply('one long'));
+    await hook('stop');
+    expect(held()).toHaveLength(3);
+    expect((await told())[1]).toEqual(['one', 'one long', 'two']);
+  });
+
   it('notices a shorter file at any hook, and keeps the turns of one write in order', async () => {
     rewrite(tx, user('a much longer opening question'), reply('one'));
     await hook('stop');
