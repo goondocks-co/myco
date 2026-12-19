@@ -89,22 +89,21 @@ describe('portable machine identities', () => {
     } finally { target.sqlite.close(); }
   });
 
-  it('discards member-worker reports from a schema 872 backup and restores the project', async () => {
+  it('discards retired worker and telemetry lineage report tables from an older backup and restores the project', async () => {
     const target = sqliteEnv();
     try {
       const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db), schemaVersion: 872,
-        createdAt: 1, producer: 'test', counts: { worker_contacts: 1, worker_model_catalogs: 1, projects: 1 } };
+        createdAt: 1, producer: 'test', counts: { worker_contacts: 1, worker_model_catalogs: 1, telemetry_lineage_reports: 1, projects: 1 } };
       const project = { project_id: 'proj_worker_backup', name: 'Retained project', created_at: 1 };
       const text = [
         header,
         { t: 'worker_contacts', r: { credential_id: 'mt_old', machine_id: 'old', last_seen_at: 1, updated_at: 1 } },
         { t: 'worker_model_catalogs', r: { machine_id: 'old', harness: 'codex', catalog: '{}', resolutions: '{}', fetched_at: 1, received_at: 1 } },
+        { t: 'telemetry_lineage_reports', r: { key_id: 'tk_old', project_id: 'proj_worker_backup', session_id: 's1', parent_project_id: 'proj_worker_backup', parent_session_id: 's0', matched_by: 'exact', service_name: 'sender', trace_id: '1'.repeat(32), span_id: '1'.repeat(16) } },
         { t: 'projects', r: project },
       ].map(row => JSON.stringify(row)).join('\n') + '\n';
       const outcome = await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text });
-      expect(outcome.tables.worker_contacts).toBeUndefined();
-      expect(outcome.tables.worker_model_catalogs).toBeUndefined();
-      expect(outcome.retiredNotice).toBeUndefined();
+      expect([outcome.tables.worker_contacts, outcome.tables.worker_model_catalogs, outcome.tables.telemetry_lineage_reports, outcome.retiredNotice]).toEqual([undefined, undefined, undefined, undefined]);
       expect(target.sqlite.query('SELECT * FROM projects WHERE project_id=?').get(project.project_id)).toMatchObject(project);
     } finally { target.sqlite.close(); }
   });

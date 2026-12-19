@@ -1,5 +1,6 @@
 import { RETIRED_BACKUP_TABLES } from '@goondocks/myco-shared/backup-words';
 import { NEXT_RETIRE_WORKER_TABLES } from './schema-vNEXT-retire-worker-tables.js';
+import { NEXT_RETIRE_TELEMETRY_REPORTS } from './schema-vNEXT-retire-telemetry-reports.js';
 import { ACTIVITY_TABLES } from './activity/table-declarations.js';
 import { CANOPY_TABLES } from './canopy/table-declarations.js';
 import { CAPTURE_TABLES } from './capture/table-declarations.js';
@@ -149,6 +150,7 @@ export const RETIRED_TABLE_NAMES: readonly RetiredTableName[] = [
   { table: 'step_up_authorities', retiredAt: 759, artifact: 'skip' },
   { table: 'worker_contacts', retiredAt: NEXT_RETIRE_WORKER_TABLES, artifact: 'skip' },
   { table: 'worker_model_catalogs', retiredAt: NEXT_RETIRE_WORKER_TABLES, artifact: 'skip' },
+  { table: 'telemetry_lineage_reports', retiredAt: NEXT_RETIRE_TELEMETRY_REPORTS, artifact: 'skip' },
   ...RETIRED_INPUT_NAMES,
   ...[...RETIRED_BACKUP_TABLES].map(([table, { version }]): RetiredTableName =>
     ({ table, retiredAt: version, artifact: 'report' })),
