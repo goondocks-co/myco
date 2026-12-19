@@ -38,20 +38,24 @@ export const handleInvitations = administration('invitations', ({ searchParams }
  * key is answered once.
  *
  * `role` defaults to `member`. An existing member keeps their effective authority.
- * Invitations that grant admin or owner authority require the owner. `projectId` binds
- * the invitation to one Project, which a sandbox requires and a person does
- * not — an invitation without one admits a person to the Deployment, and a
- * sandbox presenting it is refused rather than bound to a guess. The decision
+ * Invitations that grant admin or owner authority require the owner. With
+ * `projectId` the key signs a sandbox in to that one active Project, as
+ * `memberId` or else the administrator who asks: it takes no `role`, and the
+ * person it names must be an administrator or a member of the Project. A key
+ * without a Project admits a person, and neither kind works for the other. The decision
  * reads the member and the Project, so a missing one is answered before the rest of the body is judged.
  */
-export const handleMintInvitation = administration('invite', ({ form, fields: { ttlMinutes, role = 'member' }, unreadableRecipient }) => {
+export const handleMintInvitation = administration('invite', ({ form, fields: { ttlMinutes, role }, unreadableRecipient }) => {
   if (form !== 'object') return badRequest('body must be a JSON object');
   if (unreadableRecipient) return badRequest('memberId must match the member-id grammar');
   if (ttlMinutes !== undefined && (typeof ttlMinutes !== 'number' || !Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > MAX_INVITATION_MINUTES))
     return badRequest(`ttlMinutes must be an integer from 1 to ${MAX_INVITATION_MINUTES}`);
-  const granted = asMemberRole(role);
+  const granted = role === undefined ? undefined : asMemberRole(role);
   return granted === null ? badRequest('role must be admin or member') : { role: granted, ttlMs: ttlMinutes === undefined ? ENROLLMENT_TTL_MS : ttlMinutes * MINUTE_MS };
-}, issued => Response.json(issued, { status: 201 }), error => {
+}, issued => {
+  if (!('refused' in issued)) return Response.json(issued, { status: 201 });
+  return issued.refused === 'sandbox_takes_no_role' ? badRequest('a sandbox takes no role: leave out role or projectId') : Response.json({ error: issued.refused }, { status: 409 });
+}, error => {
   if (error instanceof EnrollmentAuthorizationError) return error.recipientChanged ? Response.json({ error: 'revision_conflict' }, { status: 409 }) : forbiddenToMember();
   throw error;
 });

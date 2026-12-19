@@ -1,3 +1,4 @@
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { Bound } from '../db/index.js';
 import { claimComplete, workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
 import { knowledgeInputForExecution } from './knowledge-execution.js';
@@ -45,7 +46,7 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
   const capability=capabilityOf(candidate.task);
   const admission: WriteAdmission = {limits:await readDispatchLimits(env),now:claim.now,...(capability===null?{}:{capability}),
     budget:{...price,reserveUsd:reserveForStage(candidate.task),active:(await budgetActivation(db)).active},settingsGuard:claim.settingsGuard};
-  const mint=await mintWrite(db,{memberId:HARNESS_MEMBER_ID,machineId:'harness'},claim.now,null,NO_RUNTIME_CLAIMS,{rotates:false,claim:workerCredentialGate(form,claim,admission)});
+  const mint=await mintWrite(db,{memberId:HARNESS_MEMBER_ID,machineId:'harness'},claim.now,{purpose:credentialPurpose.key.run},NO_RUNTIME_CLAIMS,{rotates:false,claim:workerCredentialGate(form,claim,admission)});
   const dispatchedBy=mint.issued.tokenId;
   const setup=[ensureMemberWrite(db,HARNESS_MEMBER_ID,claim.now,'member','harness runtime'),
     ensureAgentWrite(db,{id:'myco-agent',name:'myco-agent',provider:claim.harness,model:null,enabled:true},claim.now),mint.statement] as const;

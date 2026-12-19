@@ -1,5 +1,4 @@
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
-import { run as login } from '@myco/cli/login.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
@@ -42,7 +41,7 @@ const input = (session_id: string) => {
 const prompt = (id: string, fetch = rig.fetch) => runHook('user-prompt-submit',
   { ...input(id), hook_event_name: 'UserPromptSubmit', prompt: 'sample' }, { fetch, helpers: 'run' });
 const link = async () => serverUrl + '/join#' + (await issueEnrollmentAuthority(rig.env.db, Date.now(),
-  { issuer: { kind: 'operator' }, role: 'member', projectId, memberId: 'mem_machine_1' })).key;
+  { issuer: { kind: 'operator' }, projectId, memberId: 'mem_machine_1' })).key;
 const grant = () => rig.env.sqlite.run("UPDATE member_credentials SET bound_project_id=NULL, purpose='person', source_enrollment_id=NULL WHERE id=?", [rig.tokenId]);
 const args = ['--server', serverUrl, '--project', projectId];
 const deps = (fetch: FetchLike) => ({ mycoHome: home, cwd: entry.root, fetch, stdout: () => {} });
@@ -163,13 +162,6 @@ it('redeems a fresh join code and captures on the same hook', async () => {
   await runHook('session-start', input('sess_code'), { env: { ...process.env, MYCO_JOIN_CODE: await link() }, fetch: rig.fetch });
   expect(spool.sessionIds()).toContain('sess_code');
   expect(joinStanding(entry.root, rootKeyFor(entry.root, home), serverUrl, home, Date.now()).standing).not.toBe('left');
-});
-
-it('a Project sign-in link delivers the retired journal', async () => {
-  await drain();
-  expect(await login([await link(), '--root', entry.root, '--no-agents'], { ...deps(rig.fetch), fetch: rig.fetch as typeof fetch })).toBe(true);
-  expect(rig.rows('events')).toBe(1);
-  expect(readRegistryEntry(entry.root, home)?.projectId).toBe(projectId);
 });
 
 it('retires an unbound journal, reports it outside waiting and permits scoped purge', async () => {

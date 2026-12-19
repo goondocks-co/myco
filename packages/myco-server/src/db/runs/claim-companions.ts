@@ -1,16 +1,19 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { LEARNING_RETRY_KEY } from '../run-context.js';
-import { TOKEN_LIVE } from '../identity/capture-credential.js';
 import { write, type Bound } from '../index.js';
 import { queueEnteredSql } from './queue-stay.js';
 import { prepareBound } from '../kernel/statement.js';
 import type { RelationalStore } from '../../core/adapters.js';
-const ROTATING_PREDECESSOR = 'EXISTS (SELECT 1 FROM member_credentials WHERE id = ? AND rotates = 1)';
 
 export const prepareClaimCompanion = (db: RelationalStore, bound: Bound) => prepareBound(db, bound);
-export const CREDENTIAL_INSERT_SQL = `INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, revoked_at, bytes_written, predecessor_id, lineage_root, lineage_started_at, first_used_at, runtime_label, runtime_kind, rotates)
-              SELECT ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL, ?, ?, ?
-               WHERE (? IS NULL OR (${TOKEN_LIVE} AND ${ROTATING_PREDECESSOR}))`;
+/** A root is stored with what it is issued as; a successor with what the row it replaces holds, whatever the request believed that was. */
+const issuedAs = (column: string, root: string) => `CASE WHEN ?7 IS NULL THEN ${root} ELSE (SELECT ${column} FROM member_credentials WHERE id=?7) END`;
+/** The slots are its own fifteen: a condition appended to it binds after them. */
+export const CREDENTIAL_INSERT_SQL = `INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, revoked_at, bytes_written, predecessor_id, lineage_root, lineage_started_at, first_used_at, runtime_label, runtime_kind, rotates,
+                purpose, bound_project_id, source_enrollment_id, binding_ended_at)
+              SELECT ?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, ?7, ?8, ?9, NULL, ?10, ?11, ?12,
+                ${issuedAs('purpose', '?13')}, ${issuedAs('bound_project_id', '?14')}, ${issuedAs('source_enrollment_id', '?15')}, ${issuedAs('binding_ended_at', 'NULL')}
+               WHERE (?7 IS NULL OR EXISTS (SELECT 1 FROM member_credentials WHERE id=?7 AND revoked_at IS NULL AND rotates=1))`;
 export const credentialInsert = write<readonly unknown[]>({name:'claim.credentialInsert',sql:CREDENTIAL_INSERT_SQL+' RETURNING id'});
 /** Record the agent and runner versions reported when the runner claimed the attempt. */
 export const pricedAttemptInsert = write<readonly unknown[]>({name:'claim.pricedAttemptRunner',sql:`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,machine_id,claimed_at,owner_kind,runner_id,estimate_usd,profile_json,agent_version,runner_version,waited_for,waited_since,runner_payer,runner_fallback_reason)

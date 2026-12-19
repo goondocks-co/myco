@@ -9,12 +9,12 @@ export interface ProjectKey {
 
 /**
  * The Projects a list, count, summary or search may read, as the access decision admitted them: every Project, the caller's
- * own, or the Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it,
+ * own (the one Project in `restriction` where their credential is bound to it), or the Projects named (one for a read of one Project). It carries no authority; only the decision lowers to it,
  * and only `admittedProjectsSql` turns it into rows.
  */
 export type AdmittedProjects = Readonly<
   | { kind: 'unrestricted' }
-  | { kind: 'mine'; memberId: string }
+  | { kind: 'mine'; memberId: string; restriction?: string | null }
   | { kind: 'named'; projectIds: readonly string[] }>;
 
 /**

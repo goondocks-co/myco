@@ -225,7 +225,7 @@ describe('member, invitation and grant pages', () => {
       expect(two.body.cursor).toBeNull();
       expect((await get(handleMembers, 'cursor=nope')).status).toBe(400);
 
-      for (let n = 0; n < 3; n += 1) await issueEnrollmentAuthority(db, NOW + n, { role: 'member', ttlMs: MEMBER_TOKEN_TTL_MS, issuer: { kind: 'operator' }, memberId: null, projectId: null });
+      for (let n = 0; n < 3; n += 1) await issueEnrollmentAuthority(db, NOW + n, { role: 'member', ttlMs: MEMBER_TOKEN_TTL_MS, issuer: { kind: 'operator' } });
       const invitations = await get(handleInvitations, 'limit=2');
       expect(invitations.body.invitations).toHaveLength(2);
       const rest = await get(handleInvitations, `limit=2&cursor=${encodeURIComponent(invitations.body.cursor!)}`);

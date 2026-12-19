@@ -1,6 +1,5 @@
 import { normalizeMemberServerAddress, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { deviceLogin } from './device-login.js';
-import { warmProjectContext } from '../member/prefetch.js';
 import { machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '../member/default-deployment.js';
 import { MACHINE_IDENTITY_NOTE, rejoinHint } from '@goondocks/myco-shared/member-protocol';
@@ -8,11 +7,9 @@ import { getMachineId } from '../machine-id.js';
 import path from 'node:path';
 import { hostname, platform } from 'node:os';
 import { memberHomeFor, pinnedHomeLine } from '../member/home-for-folder.js';
-import { isSafeProjectRoot } from '../project-root.js';
-import { resolveMemberProjectRoot } from '../member/credential.js';
 import { exchangeJoinCode, parseJoinCode, recordJoinAnswer, runtimeLabelOf, JOIN_CODE_REFUSALS } from '../member/join-code.js';
 import type { WorkerServiceDeps } from './worker-service.js';
-import { importSignInHistory, withSignInCapture, type SignInHistory } from './signin-capture.js';
+import { withSignInCapture } from './signin-capture.js';
 import { drainEntryBacklog } from '../member/backlog.js';
 import { deploymentUrl, listRegistryEntries } from '../member/registry.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
@@ -39,8 +36,8 @@ expires. If yours is refused, ask for a fresh one. The dashboard creates
 Deployment invitations; use myco member join to connect a specific project.
 
 Options:
-  --root <dir>   The project to connect, when this directory is one.
-                 Defaults to the project you are in.
+  --root <dir>   Sign in to the Myco home this folder uses. Defaults to the
+                 folder you are in.
   --no-agents    Sign in without setting up your agents. Set them up later
                  with \`myco member provision\`.
   --default      Make this deployment the one new repositories join, when
@@ -56,9 +53,9 @@ agent works in it: the project that already holds its remote, or a new one named
 after the folder. A repository you connect elsewhere with \`myco member join\`
 stays where you put it.
 
-In a sandbox or a CI job, set MYCO_JOIN_CODE to a Deployment invite link instead
-of running this command. The first agent session redeems it. Repositories join
-through the same capture-folder rules described above.
+In a sandbox or a CI job, set MYCO_JOIN_CODE to a sandbox link instead of running
+this command. An administrator creates one for a project. The first agent session
+redeems it and captures to that project only.
 `;
 
 export interface LoginDeps {
@@ -66,7 +63,7 @@ export interface LoginDeps {
   provisionTimeoutMs?: number;
   /** Deferral leaves the agent choice unrecorded for a later provisioning step. */
   provision?: 'now' | 'defer';
-  setupCapture?: { connectsProject: boolean; deferHistory: (history: SignInHistory) => void };
+  setupCapture?: { connectsProject: boolean };
   fetch?: typeof fetch;
   now?: () => number;
   cwd?: string;
@@ -165,32 +162,20 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   }
 
   const answer = exchange.answer;
-  let root: string | undefined;
-  if (answer.projectId !== null) {
-    root = parsed.root ?? resolveMemberProjectRoot(deps.cwd);
-    if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory`);
-  }
-
   // The home this folder's capture reads (`memberHomeFor`): signing in anywhere else would leave its hooks with no membership.
-  const folder = path.resolve(root ?? parsed.root ?? deps.cwd ?? process.cwd());
+  const folder = path.resolve(parsed.root ?? deps.cwd ?? process.cwd());
   const chosen = deps.mycoHome === undefined ? memberHomeFor(folder) : null;
   const mycoHome = deps.mycoHome ?? chosen!.home;
-  recordJoinAnswer(code, answer, { mycoHome, root, now: deps.now?.() ?? Date.now(), machineId });
+  recordJoinAnswer(code, answer, { mycoHome, now: deps.now?.() ?? Date.now(), machineId });
   const isDefault = recordDefaultDeployment(code.serverUrl, { mycoHome, now: deps.now?.() ?? Date.now(), replace: parsed.makeDefault });
   // The settings the Deployment holds for this machine, cached before the first session reads them.
   await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
-  // And the Project's blocks: the first session in the folder is served them whole.
-  if (answer.projectId !== null && root !== undefined) {
-    // A warm that fails costs the first session its block, never the sign-in.
-    await warmProjectContext({ serverUrl: code.serverUrl, token: answer.token, projectId: answer.projectId }, { mycoHome, fetch: deps.fetch, now: deps.now }).catch(() => 0);
-  }
 
   const pinned = chosen === null ? null : pinnedHomeLine(chosen, folder);
   if (pinned !== null) out(pinned);
   out(`Signed in to ${code.serverUrl} as ${answer.memberLabel ?? answer.memberId} (${answer.owner === true ? 'owner' : answer.role}).`);
   out(`Signed in to the wrong Myco? \`myco logout ${code.serverUrl}\` removes this machine from it.`);
-  if (root !== undefined) out(`  Connected ${root} to project ${answer.projectId}. Your agents capture there from now on.`);
-  else if (!deps.setupCapture?.connectsProject) out(`  No project yet. A git repository under the folders this machine captures (${machineAutoJoinLeaves(code.serverUrl, mycoHome).autoJoinRoots.join(', ') || 'none'}) joins the first time an agent works in it, or connect one with \`myco member join\`.`);
+  if (!deps.setupCapture?.connectsProject) out(`  No project yet. A git repository under the folders this machine captures (${machineAutoJoinLeaves(code.serverUrl, mycoHome).autoJoinRoots.join(', ') || 'none'}) joins the first time an agent works in it, or connect one with \`myco member join\`.`);
   const held = readDefaultDeployment(mycoHome);
   if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join.`);
   // Provisioning is separate from sign-in and preserves other installations' settings.
@@ -204,7 +189,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
     }
     else {
       try {
-        const found = provisionDetectedAgents(mycoHome, code.serverUrl, root ?? null, { packageRoot: deps.packageRoot, agents: deps.agents, timeoutMs: deps.provisionTimeoutMs });
+        const found = provisionDetectedAgents(mycoHome, code.serverUrl, null, { packageRoot: deps.packageRoot, agents: deps.agents, timeoutMs: deps.provisionTimeoutMs });
         for (const line of detectedProvisionLines(found)) out(`  ${line}`);
       } catch (error) {
         if (!(error instanceof MemberRepairBusyError)) throw error;
@@ -214,15 +199,9 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   }
 
   const now = deps.now ?? Date.now;
-  const history: SignInHistory | undefined = root === undefined ? undefined : capture => importSignInHistory({ serverUrl: code.serverUrl }, {
-    now, cwd: deps.cwd, mycoHome, machineId, stdout: out, stderr: err,
-  }, capture);
-  if (deps.setupCapture) {
-    if (history) deps.setupCapture.deferHistory(history);
-    return true;
-  }
+  if (deps.setupCapture) return true;
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
-  if (entries.length === 0 && history === undefined) return true;
+  if (entries.length === 0) return true;
   await withSignInCapture({ fetch: deps.fetch, now, stdout: out }, async capture => {
     const { fetch: fetchImpl, budget, signal } = capture;
     const deadline = budget.deadline;
@@ -240,7 +219,6 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
         err(`  Could not deliver waiting capture in ${entry.root} (${(error as Error).message}); \`myco member drain\` retries it.`);
       }
     }
-    await history?.(capture);
   });
   return true;
 }

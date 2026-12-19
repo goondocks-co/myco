@@ -2,7 +2,7 @@ import { MACHINE_UPDATE_LEAVES } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
-import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
+import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound, type Statement } from '../index.js';
 import { CONNECT_ROOTS_LEAF, rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
 /** The machine's claimant is still the actor and still a live member: a claim revoked mid-request never writes. */
@@ -27,6 +27,18 @@ function connectionsIn(document: string, withheld: (entry: string) => string): s
     THEN (SELECT json_group_object(j.key,json(CASE WHEN j.type IN ('object','array') THEN j.value WHEN j.type IN ('true','false') THEN j.type ELSE json_quote(j.value) END))
       FROM json_each(${document}) j WHERE NOT (${outside})) ELSE ${document} END`;
 }
+/**
+ * One person's machines lose every connection to a Project that `left` holds for, while `within` holds. A document that
+ * names none, or that cannot be read, stays exactly as it is stored.
+ */
+export const clearConnections = (name: string, left: (project: string) => string, within: string): Statement<[member: string, project: string | null, actor: string, now: number], never, 'write'> => write({
+  name: `machineSettings.${name}`,
+  sql: `WITH kept AS (SELECT s.machine_id,${connectionsIn('s.value', entry => left(`${entry}.value`))} AS value
+      FROM machine_claims c CROSS JOIN machine_settings s ON s.machine_id=c.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' WHERE c.member_id=?1)
+    UPDATE machine_settings SET value=(SELECT k.value FROM kept k WHERE k.machine_id=machine_settings.machine_id),updated_at=?4,updated_by=?3
+    WHERE leaf='${CONNECT_ROOTS_LEAF}' AND machine_id IN (SELECT machine_id FROM kept)
+      AND value IS NOT (SELECT k.value FROM kept k WHERE k.machine_id=machine_settings.machine_id) AND ${within}`,
+});
 const applied = `json_extract(c.settings_cached_values,'$."${CONNECT_ROOTS_LEAF}"')`;
 /**
  * What the member's own machine is set to, and what it last confirmed, naming only the Projects the reader may see. A

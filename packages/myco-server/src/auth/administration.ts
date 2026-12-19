@@ -4,10 +4,11 @@ import { ownershipOperations } from '../core/ownership-operations.js';
 import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
 import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
+import { sandboxRefusal } from '../db/identity/enrollment.js';
 import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
 import { emit } from '../telemetry.js';
 import { approveDevice, denyDevice, previewDevice } from './device.js';
-import { issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
+import { EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
 import { isSystemMember } from './member-kind.js';
 import { ResourceWriteRefused } from './member-write-refusal.js';
@@ -88,11 +89,22 @@ export const administrationOperations = {
   unresolvedPlacements: ({ env }: Administrator, { source, ...ask }: { source: PlacementSource } & Parameters<typeof unresolvedPage>[2]) => unresolvedPage(env.db, source, ask),
   dismissPlacement: ({ env, memberId, now }: Administrator, { generation }: { generation: number }) => dismissPlacement(env.db, generation, memberId, now),
   invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
-  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role: MemberRole; ttlMs: number }) {
-    const invited = recipient?.id ?? null;
-    const issued = await issueEnrollmentAuthority(env.db, now, { role, ttlMs, issuer: { kind: 'member', memberId }, memberId: invited, projectId });
-    emit({ kind: 'invitation_issued', invitationId: issued.id, memberId: invited, createdBy: memberId });
-    return { key: issued.key, id: issued.id, expiresAt: issued.expiresAt, role, projectId };
+  /** A code for a person, or with a Project for a sandbox there, sponsored by the person named or by the administrator who asks. */
+  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role?: MemberRole; ttlMs: number }) {
+    if (projectId !== null && role !== undefined) return { refused: 'sandbox_takes_no_role' as const };
+    const issuer = { kind: 'member' as const, memberId };
+    const invited = recipient?.id ?? (projectId === null ? null : memberId);
+    const granted = projectId === null ? role ?? 'member' : null;
+    try {
+      const issued = await issueEnrollmentAuthority(env.db, now, projectId === null || invited === null
+        ? { role: granted ?? 'member', ttlMs, issuer, memberId: invited } : { ttlMs, issuer, memberId: invited, projectId });
+      emit({ kind: 'invitation_issued', invitationId: issued.id, memberId: invited, createdBy: memberId });
+      return { key: issued.key, id: issued.id, expiresAt: issued.expiresAt, role: granted, projectId };
+    } catch (error) {
+      const refused = error instanceof EnrollmentAuthorizationError && projectId !== null && invited !== null ? await sandboxRefusal(env.db, invited, projectId) : null;
+      if (refused === null) throw error;
+      return { refused };
+    }
   },
   async revokeInvitation({ env, memberId, now }: Administrator, { id }: { id: string }) {
     const { revoked } = await revokeEnrollmentAuthority(env.db, id, now, memberId);

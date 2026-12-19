@@ -4,7 +4,7 @@ import { V102_STATEMENTS } from '@myco-server-worker/db/schema-v102.js';
 import { memberRunsPerDay } from '@myco-server-worker/core/schedule-rules.js';
 import { taskOverridesResolution, settingsWriter } from '@myco-server-worker/core/settings.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
+import { heldBefore } from './helpers/member-token.js';
 
 it('preserves extraction choices and unrelated preferences through the pause migration on both stores', async () => {
   await withDocumentStores(async db => {
@@ -31,12 +31,10 @@ it('ends queued rows and retires only their credentials while preserving held at
   await withDocumentStores(async db => {
     await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,1)").run();
     await ensureMember(db,'mem_harness',1,'member');
-    const credentials = new Map<string,string>();
     for (const [id, status, task] of [['queued','queued','extract-curate'], ['held','running','extract-curate'], ['title','queued','title-summary']]) {
-      const token=await issueMemberToken(db,{memberId:'mem_harness',machineId:'harness'},1);
-      credentials.set(id!,token.tokenId);
+      await heldBefore(db,`mt_${id}`,'mem_harness','harness');
       await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at,lease_expires_at,instruction,dispatched_by) VALUES('project',?,'myco-agent',?,?,1,2,999,'kept',?)")
-        .bind(id, task, status,token.tokenId).run();
+        .bind(id, task, status,`mt_${id}`).run();
     }
     await db.batch(V102_STATEMENTS.map(sql => db.prepare(sql)));
     expect(await db.prepare("SELECT status,run_context FROM agent_runs WHERE id='queued'").first())
@@ -44,10 +42,9 @@ it('ends queued rows and retires only their credentials while preserving held at
     expect(await db.prepare("SELECT status,started_at,lease_expires_at,instruction FROM agent_runs WHERE id='held'").first())
       .toEqual({ status: 'running', started_at: 2, lease_expires_at: 999, instruction: 'kept' });
     expect(await db.prepare("SELECT status FROM agent_runs WHERE id='title'").first()).toEqual({ status: 'queued' });
-    for(const [id,tokenId] of credentials) {
-      const row=await db.prepare('SELECT revoked_at FROM member_credentials WHERE id=?').bind(tokenId).first<{revoked_at:number|null}>();
-      expect(row!==null).toBe(true);
-      expect(row!.revoked_at===null).toBe(id!=='queued');
+    for(const id of ['queued','held','title']) {
+      const row=await db.prepare('SELECT revoked_at FROM member_credentials WHERE id=?').bind(`mt_${id}`).first<{revoked_at:number|null}>();
+      expect({id,live:row!.revoked_at===null}).toEqual({id,live:id!=='queued'});
     }
   }, 101);
 }, 30_000);

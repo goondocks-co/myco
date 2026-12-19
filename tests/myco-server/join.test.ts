@@ -32,7 +32,7 @@ const rig = async (opts: { sourceLimit?: number } = {}) => {
   return {
     e, now, members, seededMembers,
     join: (body: unknown) => worker.fetch(joinRequest(body), e.env),
-    key: (options: Partial<Parameters<typeof issueEnrollmentAuthority>[2]> = {}) => issueEnrollmentAuthority(e.db, now, { issuer: { kind: 'operator' }, role: 'member', ...options }),
+    key: (options: { role?: 'admin' | 'member'; memberId?: string | null; ttlMs?: number; issuer?: Parameters<typeof issueEnrollmentAuthority>[2]['issuer'] } = {}) => issueEnrollmentAuthority(e.db, now, { issuer: { kind: 'operator' }, role: 'member', ...options }),
     credential: (id: string) => e.sqlite.query(`SELECT member_id, machine_id, runtime_label, runtime_kind, predecessor_id, bytes_written FROM member_credentials WHERE id = ?`).get(id) as Record<string, unknown>,
   };
 };

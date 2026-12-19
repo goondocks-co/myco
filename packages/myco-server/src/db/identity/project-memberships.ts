@@ -8,6 +8,7 @@ import { guardedStore } from '../kernel/guarded-store.js';
 import { MAINTENANCE_CLAIM_KEY, type MaintenanceClaim } from '../meta/write-fence.js';
 import { NEXT_PROJECT_MEMBERSHIP } from '../schema-vNEXT-project-membership.js';
 import { evidence, type Candidate, type Fact, type Key, type Placement as ProvenPair, type RestoredEvidence } from './membership-evidence.js';
+import { exitEndings } from './binding-endings.js';
 import { revokeLineageWrite } from './credentials.js';
 import { enrollmentRevoke } from './enrollment.js';
 import { assertion, commit, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
@@ -148,7 +149,7 @@ function compose(change: Change | Placement) {
   if (exit && !Number.isSafeInteger(start)) throw new Error('An exit requires the exact start revision');
   const request: Request = [pairs, change.via, actor, start];
   return [admitted.bind(...request), ...creation, append.bind(...request, change.now),
-    exit ? close.bind(change.memberId, change.projectId, change.startRevision) : open.bind(pairs),
+    ...(exit ? [close.bind(change.memberId, change.projectId, change.startRevision), ...exitEndings(change)] : [open.bind(pairs)]),
     advance.bind(pairs), advanced.bind(pairs), state.bind(pairs)] as const;
 }
 

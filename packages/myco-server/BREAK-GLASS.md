@@ -13,6 +13,14 @@ bun scripts/mint-enrollment.ts 30
 bun scripts/mint-enrollment.ts 30 --print-key
 ```
 
+Such a key admits an administrator. To sign a sandbox in instead, name its Project and the member who sponsors it:
+
+```bash
+bun scripts/mint-enrollment.ts 30 <PROJECT_ID> <SPONSOR_MEMBER_ID> --print-key
+```
+
+That key grants no role and works only in a sandbox, whose credential reaches that one Project while its sponsor is an administrator or a member of it. Applying the statement fails with `_mint_refused_project_or_sponsor` when the Project is archived or missing, or the sponsor is neither.
+
 Apply it on the hosted target:
 
 ```bash

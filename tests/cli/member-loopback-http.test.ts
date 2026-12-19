@@ -36,7 +36,7 @@ import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/cred
 import { deploymentPath, registryEntryPath } from '@myco/member/registry.js';
 
 const CLI = path.resolve('packages/myco/src/cli.ts');
-const PROJECT = 'proj_1';
+const PROJECT = 'proj_1', SPONSOR = 'mem_sponsor';
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterAll(async () => { for (const step of cleanup.reverse()) await step(); });
@@ -54,11 +54,12 @@ let orchestratorToken: string;
 let proxyUrl: string;
 const proxied: string[] = [];
 
-/** A Project-bound invitation, as an administrator mints one for a person or a sandbox. */
-async function invitation(): Promise<{ id: string; code: string }> {
+/** An invitation for a person, or a link that signs a sandbox in to the Project. */
+async function invitation(sandbox: boolean): Promise<{ id: string; code: string }> {
   const db = new Database(databasePath);
   try {
-    const issued = await issueEnrollmentAuthority(sqliteRelationalStore(db), Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: PROJECT });
+    const issued = await issueEnrollmentAuthority(sqliteRelationalStore(db), Date.now(), sandbox
+      ? { issuer: { kind: 'operator' }, projectId: PROJECT, memberId: SPONSOR } : { issuer: { kind: 'operator' }, role: 'member' });
     return { id: issued.id, code: `${loopback}/join#${issued.key}` };
   } finally {
     db.close();
@@ -94,7 +95,7 @@ beforeAll(async () => {
   databasePath = path.join(root, 'myco.sqlite');
   const sqlite = schemaFile(databasePath);
   sqlite.query(`INSERT INTO projects (project_id,name,created_at) VALUES (?,?,0)`).run(PROJECT, 'loopback');
-  sqlite.query(`INSERT INTO members (id,label,created_at,revoked_at) VALUES ('mem_orchestrated','orchestrated',0,NULL)`).run();
+  sqlite.query(`INSERT INTO members (id,label,created_at,revoked_at,role) VALUES ('mem_orchestrated','orchestrated',0,NULL,'member'),(?,'sponsor',0,NULL,'admin')`).run(SPONSOR);
   ({ token: orchestratorToken } = await issueMemberToken(sqliteRelationalStore(sqlite), { memberId: 'mem_orchestrated', machineId: 'machine_orchestrated' }, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false }));
   sqlite.close();
   const started = await serve({ databasePath, blobDir: path.join(root, 'blobs'), port: 0, bind: 'loopback', transport: 'loopback', sourceFrom: 'socket' });
@@ -176,9 +177,10 @@ describe('a member of a loopback http native Deployment', () => {
 
   it('registry: joins with `myco login`, captures a session, and answers search and stats', async () => {
     const m = machine();
-    const invite = await invitation();
+    const invite = await invitation(false);
     const login = await cli(m, ['login', invite.code]);
     expect(login.status).toBe(0);
+    expect((await cli(m, ['member', 'join', '--project', PROJECT, '--no-agents', '--no-worker'])).status).toBe(0);
     expect(spent(invite.id)).toBe(true);
 
     const hook = await sessionStart(m, 'sess-loopback-registry', 'registry');
@@ -232,7 +234,7 @@ describe('a member of a loopback http native Deployment', () => {
   }, 90_000);
 
   it('env join code: the first hook redeems the code and captures, the second captures on the same credential, and the reads answer', async () => {
-    const invite = await invitation();
+    const invite = await invitation(true);
     const m = machine({ [ENV_JOIN_CODE]: invite.code });
     const first = await sessionStart(m, 'sess-loopback-code-1', 'env');
     expect(first.stderr).not.toContain('no capture');

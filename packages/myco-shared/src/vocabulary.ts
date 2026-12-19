@@ -110,6 +110,7 @@ export type MembershipVia = typeof membershipVia.values[number];
 export const membershipKind = vocabulary('start', 'end');
 export type MembershipKind = typeof membershipKind.values[number];
 export const enrollmentPurpose = vocabulary('invite', 'device', 'bootstrap', 'sandbox');
+export type EnrollmentPurpose = typeof enrollmentPurpose.values[number];
 /** What a credential was issued for: a person's own machine, a sandbox bound to one Project, or one agent run. */
 export const credentialPurpose = vocabulary('person', 'sandbox', 'run');
 export type CredentialPurpose = typeof credentialPurpose.values[number];

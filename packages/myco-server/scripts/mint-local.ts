@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import { ensureMemberWrite } from '../src/auth/enrollment.ts';
 import { issueExternalGrant } from '../src/auth/grants.ts';
 import { prepareClaimCompanion } from '../src/db/runs/claim-companions.ts';
 import { mintWrite, NO_RUNTIME_CLAIMS } from '../src/auth/tokens.ts';
 import { nonAdminCredential } from '../src/db/identity/credentials.ts';
-import { sqlCapture } from './sql-capture.ts';
+import { mintedGuard, sqlCapture } from './sql-capture.ts';
 
 const USAGE = [
   'usage: bun scripts/mint-local.ts <member_id> <machine_id> (--rotating | --non-rotating) [--print-token]',
@@ -35,13 +36,6 @@ const valueOf = (flag: string): string | undefined => {
 const now = Date.now();
 const { db, statements } = sqlCapture();
 
-/** Fails the applied SQL, naming why, unless the credential it minted exists: a non-rotating mint for a member that administers the Deployment writes none. */
-const NON_ADMIN_GUARD = (tokenId: string): string[] => [
-  `CREATE TABLE IF NOT EXISTS _mint_refused_member_administers_deployment (ok INTEGER NOT NULL CONSTRAINT _mint_refused_member_administers_deployment CHECK (ok = 1))`,
-  `INSERT INTO _mint_refused_member_administers_deployment (ok) SELECT CASE WHEN EXISTS (SELECT 1 FROM member_credentials WHERE id = '${tokenId}') THEN 1 ELSE 0 END`,
-  `DROP TABLE _mint_refused_member_administers_deployment`,
-];
-
 if (args.includes('--grant')) {
   const projectId = valueOf('--grant')!;
   const issued = await issueExternalGrant(db, { projectId }, valueOf('--label') ?? null, valueOf('--by') ?? 'operator', now);
@@ -65,11 +59,11 @@ if (args.includes('--grant')) {
   // insert lands only while that member is one, and the guard after it fails the applied SQL by name when it did not —
   // a member that already administers the Deployment is never downgraded, and never handed one.
   await prepareClaimCompanion(db, ensureMemberWrite(db, memberId, now, nonRotating ? 'member' : 'admin')).run();
-  const { statement, issued } = await mintWrite(db, { memberId, machineId }, now, null, NO_RUNTIME_CLAIMS, nonRotating
+  const { statement, issued } = await mintWrite(db, { memberId, machineId }, now, { purpose: credentialPurpose.key.person }, NO_RUNTIME_CLAIMS, nonRotating
     ? { rotates: false, claim: { write: nonAdminCredential, values: [memberId] } }
     : {});
   await prepareClaimCompanion(db, statement).run();
-  if (nonRotating) statements.push(...NON_ADMIN_GUARD(issued.tokenId));
+  if (nonRotating) statements.push(...mintedGuard('_mint_refused_member_administers_deployment', 'member_credentials', issued.tokenId));
   console.log(`-- token_id ${issued.tokenId} expires_at ${issued.expiresAt}${nonRotating ? ` non-rotating, for member ${memberId} which must not administer the Deployment` : ''}`);
   for (const statement of statements) console.log(`${statement};`);
   if (printToken) console.error(`MYCO_MEMBER_TOKEN=${issued.token}`);

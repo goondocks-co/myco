@@ -3,7 +3,6 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
@@ -16,7 +15,7 @@ import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXIT_WINDOW_MS = 5_000;
 
-for (const [operation, tty, stalled] of [['login', false, true], ['login', true, true], ['setup', false, true], ['login', false, false], ['invite', false, true], ['setup-new', false, true]] as const) {
+for (const [operation, tty, stalled] of [['login', false, true], ['login', true, true], ['setup', false, true], ['login', false, false], ['setup-new', false, true]] as const) {
   it.skipIf(tty && process.platform === 'win32')(`${operation} exits after its capture summary with ${stalled ? 'stalled' : 'responsive'} backlog (${tty ? 'TTY' : 'pipe'})`, async () => {
     const isSetup = operation.startsWith('setup');
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-login-exit-'));
@@ -34,11 +33,11 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       if (url.pathname === '/members/credential/revoke' && revokeMissing) return new Response('<html>Not Found</html>', { status: 404 });
       if (url.pathname === '/events') {
         events++;
-        if (stalled && operation !== 'invite') return new Promise<Response>(() => {});
+        if (stalled) return new Promise<Response>(() => {});
       }
       if (url.pathname === '/import/plan') {
         importPlans++;
-        if (operation === 'invite' || operation === 'setup-new') return new Promise<Response>(() => {});
+        if (operation === 'setup-new') return new Promise<Response>(() => {});
       }
       const serverEnv = { ...e.serverEnv, secrets: OWNER_ENV };
       const response = await deployment.handleRequest(request, serverEnv);
@@ -77,13 +76,8 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
         logoutBindings(env.MYCO_HOME!).filter(binding => binding.serverUrl === other.serverUrl), env.MYCO_HOME!), env.MYCO_HOME);
 
     }
-    let address = serverUrl;
     let transcript: string | undefined;
     const history = `${JSON.stringify({ type: 'user', cwd: root, message: { content: 'past session' } })}\n`;
-    if (operation === 'invite') {
-      const invitation = await issueEnrollmentAuthority(e.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1' });
-      address = `${serverUrl}/join#${invitation.key}`;
-    }
     if (operation !== 'setup') {
       const directory = path.join(env.CLAUDE_CONFIG_DIR!, 'projects', `-${rootSlug(root)}`);
       fs.mkdirSync(directory, { recursive: true });
@@ -95,7 +89,7 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
 
     const binary = process.env.MYCO_LOGIN_TEST_BINARY;
     const projectArgs = operation === 'setup-new' ? ['--new', 'Fixture'] : ['--project', 'proj_1'];
-    const args = !isSetup ? ['login', address, ...(operation === 'invite' ? ['--root', root] : [])] : ['setup', '--join', serverUrl, '--root', root, ...projectArgs, '--no-agents', '--no-runner', '--no-cutover', '--yes'];
+    const args = !isSetup ? ['login', serverUrl] : ['setup', '--join', serverUrl, '--root', root, ...projectArgs, '--no-agents', '--no-runner', '--no-cutover', '--yes'];
     const command = binary ? [binary, ...args] : [process.execPath, '--tsconfig-override', path.join(REPO, 'tsconfig.json'), path.join(REPO, 'tests/cli/fixtures/login-exit.ts'), ...args];
     const invocation = !tty ? command : ['python3', path.join(REPO, 'tests/cli/fixtures/terminal-process.py'), ...command];
     const child = spawn(invocation[0]!, invocation.slice(1), { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -132,11 +126,11 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       expect(status, output).toEqual({ code: 0, signal: null });
       expect(Date.now() - summaryAt!).toBeLessThan(operation !== 'setup' ? (stalled ? EXIT_WINDOW_MS : 2_000) : 8_000);
       if (!binary) expect(output).toContain('LOGIN_RETURNED:[]');
-      expect(spool.readRecords('waiting')).toHaveLength(stalled && operation !== 'invite' && operation !== 'setup-new' ? 1 : 0);
-      if (!stalled || operation === 'invite') expect(output).toContain('Delivered 1 session(s)');
+      expect(spool.readRecords('waiting')).toHaveLength(stalled && operation !== 'setup-new' ? 1 : 0);
+      if (!stalled) expect(output).toContain('Delivered 1 session(s)');
       if (transcript !== undefined) {
-        expect(importPlans).toBe(operation === 'invite' || operation === 'setup-new' ? 1 : 0);
-        if (operation === 'invite' || operation === 'setup-new') {
+        expect(importPlans).toBe(operation === 'setup-new' ? 1 : 0);
+        if (operation === 'setup-new') {
           expect(output).toContain('Past sessions are still waiting');
           expect(output).toContain('myco import');
         }

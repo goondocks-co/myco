@@ -99,7 +99,7 @@ describe('the session list across Projects', () => {
       sqlite.exec(`INSERT INTO transcript_publication(project_id,session_id,transcript_id,generation,published_offset,record_scheme,parser_version,updated_at)
         VALUES ('proj_1','transcript','tx_prior',1,10,'legacy',1,1);
         UPDATE session_documents SET due_at=NULL WHERE session_id='transcript'`);
-      for (const sql of SETTLED_SESSION_CONTENT_STEPS[0]!.statements) sqlite.exec(sql);
+      for (const { version, statements } of SCHEMA_STEPS) if (version >= SETTLED_SESSION_CONTENT_STEPS[0]!.version) for (const sql of statements) sqlite.exec(sql);
       const db = sqliteRelationalStore(sqlite);
       expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
       await catchUp(db);

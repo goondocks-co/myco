@@ -102,7 +102,8 @@ export interface InvitationRow {
   createdBy: string | null;
   createdAt: number;
   expiresAt: number;
-  role: 'admin' | 'member';
+  /** The role a new member joins with, or null for a sandbox, which is given none. */
+  role: 'admin' | 'member' | null;
 }
 
 export interface InvitationsAnswer {

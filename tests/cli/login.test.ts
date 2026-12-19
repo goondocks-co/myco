@@ -60,27 +60,28 @@ describe('myco login', () => {
     try { return fs.readdirSync(path.join(home, 'Library', 'LaunchAgents')); } catch { return []; }
   };
 
-  it('redeems a Project-bound link, binding that Project to the named root', async () => {
+  it('signs this machine in with an invitation, and refuses a sandbox link, which stays unspent', async () => {
     const rig = unjoinedRig();
-    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'admin', projectId: 'proj_1' });
+    const sandbox = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, projectId: 'proj_1', memberId: 'mem_machine_1' });
+    expect(await run([`https://s/join#${sandbox.key}`, '--root', root], deps(rig))).toBe(false);
+    expect({ home: readDeploymentMembership('https://s', home), credentials: rig.rows('member_credentials'), unspent: rig.rows('enrollment_authorities WHERE used_at IS NULL') }).toEqual({ home: null, credentials: 0, unspent: 1 });
+    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'admin' });
 
-    expect(await run([`https://s/join#${issued.key}`, '--root', root], deps(rig))).toBe(true);
+    expect(await run([`https://s/join#${issued.key}`], deps(rig))).toBe(true);
 
     expect(readDeploymentMembership('https://s', home)?.token).toBeTruthy();
-    expect(readRegistryEntry(root, home)?.projectId).toBe('proj_1');
     expect(out.join('\n')).toContain('(admin)');
-    expect(out.join('\n')).toContain('proj_1');
     expect(out).toContain('Signed in to the wrong Myco? `myco logout https://s` removes this machine from it.');
   });
 
   it('caches the settings the Deployment holds for this machine as it signs in (#1393)', async () => {
     const rig = unjoinedRig();
-    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1' });
+    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
     expect(await run([`https://s/join#${issued.key}`, '--root', root], deps(rig))).toBe(true);
     // An admin sets this machine's plan folders; the next sign-in on it caches them before any session asks.
     rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES ('machine_person', 'capture.plan_dirs', '["docs/plans"]', 1, 'mem_admin')`);
     fs.rmSync(machineSettingsPath('https://s', home), { force: true });
-    const again = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1', memberId: readDeploymentMembership('https://s', home)!.memberId! });
+    const again = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', memberId: readDeploymentMembership('https://s', home)!.memberId! });
     expect(await run([`https://s/join#${again.key}`, '--root', root], deps(rig))).toBe(true);
     expect(machinePlanDirs('https://s', home)).toEqual(['docs/plans']);
   });
@@ -90,7 +91,7 @@ describe('myco login', () => {
     const at = { s: unjoinedRig(), t: unjoinedRig(), u: unjoinedRig() };
     const fetchAll = ((input: RequestInfo | URL, init?: RequestInit) => at[new URL(new Request(input, init).url).host as 's' | 't' | 'u'].fetch(input as never, init)) as typeof fetch;
     const rig = { ...at.s, fetch: fetchAll } as ReturnType<typeof unjoinedRig>;
-    const link = async (host: 's' | 't' | 'u') => `https://${host}/join#${(await issueEnrollmentAuthority(at[host].env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: null })).key}`;
+    const link = async (host: 's' | 't' | 'u') => `https://${host}/join#${(await issueEnrollmentAuthority(at[host].env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' })).key}`;
     expect(await run([await link('s')], deps(rig))).toBe(true);
     expect(readDefaultDeployment(home)?.serverUrl).toBe('https://s');
     expect(await run([await link('t')], deps(rig))).toBe(true);

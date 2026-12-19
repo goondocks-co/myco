@@ -244,7 +244,7 @@ const GIVEN: Record<string, Writing> = {
   'POST /mcp': { ask: () => ({ body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }) },
 
   'POST /members/join': { needs: ({ target }) => posted(target, '/api/enrollment', { role: 'member' }, 201), ask: (_, { key }) => ({ body: { key, machineId: `machine_${crypto.randomUUID()}` } }) },
-  'POST /members/link-github': { needs: unlinked, undo: relinked, refuses: { member: 'link_requires_admin', 'bound credential': 'non_rotating' } },
+  'POST /members/link-github': { needs: unlinked, undo: relinked, refuses: { member: 'link_requires_admin', 'bound credential': 'link_requires_admin' } },
   'POST /members/projects': { ask: () => ({ body: { name: `made-${crypto.randomUUID()}` } }), refuses: { 'bound credential': 'not_admin' } },
   // A confined persona names the address of the Project it is about, which joins its own and no other. Anyone else meets a repository no Project holds.
   'POST /members/projects/resolve': { ask: ({ persona, held }) => ({ body: { rootKey: rootKey(), label: `met-${crypto.randomUUID()}`,

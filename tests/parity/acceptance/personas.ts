@@ -7,6 +7,7 @@ import { assignRole, client, person } from '../clients/identity.ts';
 import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } from '../harness.ts';
 import type { Standing } from '../owner-review/stop-race.ts';
 import { actionsOf, type Case } from './cases.ts';
+import { sandboxOf } from './sandboxes.ts';
 import { posted, rootKey, signIn, type Deployment, type Task, type Work } from './worlds.ts';
 
 /**
@@ -106,16 +107,21 @@ async function someone(target: ParityTarget, name: 'administrator' | 'member' | 
     own: { memberId: id, machineId, tokenId, ...await reportRepository(target, token), ...await uploads(target, token, name) } };
 }
 
-/** A sandbox credential bound to `target.projectId`, on a person who is in it, and another of the same standing that reads nothing until it is asked to. */
+/** Someone who sponsors sandboxes, and how they come to belong to a Project and leave it. */
+export async function sponsorOf(target: ParityTarget) {
+  const { id } = await person(target, account(), { login: 'sponsor' });
+  return { id, join: (projectId: string) => addTo(target, id, projectId), leave: (projectId: string) => removeFrom(target, id, projectId) };
+}
+
+/** A sandbox signed in to `target.projectId` by a person who is in it, and another of the same standing that reads nothing until it is asked to. */
 export async function boundCredential(target: ParityTarget): Promise<{ bound: Persona; again: Persona }> {
-  const { id, session } = await person(target, account(), { login: 'sponsor' }), { projectId } = target;
-  await addTo(target, id, projectId);
-  const bind = async (machine: SignedIn): Promise<SignedIn> => { await standing(target, { change: 'bind', tokenId: machine.tokenId, projectId }); return machine; };
+  const { id, join } = await sponsorOf(target);
+  await join(target.projectId);
   const sandbox = async (): Promise<Persona> => {
-    const machine = await signIn(target, session), { machineId, tokenId, token } = machine, own = { memberId: id, machineId, tokenId, rootKey: rootKey(), ...await uploads(target, token, 'a sandbox') };
-    const signed = [machine, ...await signedIn(target, session, machineId)];
-    for (const each of signed) await bind(each);
-    return { name: 'bound credential', kinds: ['member'], standing: 'member', bearer: bearing(tokensOf(signed)), own, spare: async () => bind(await signIn(target, session)) };
+    const machine = await sandboxOf(target, id), { machineId, tokenId, token } = machine, own = { memberId: id, machineId, tokenId, rootKey: rootKey(), ...await uploads(target, token, 'a sandbox') };
+    const signed = [machine];
+    for (let index = 0; index < EXTRA; index += 1) signed.push(await sandboxOf(target, id, machineId));
+    return { name: 'bound credential', kinds: ['member'], standing: 'member', bearer: bearing(tokensOf(signed)), own, spare: () => sandboxOf(target, id) };
   };
   return { bound: await sandbox(), again: await sandbox() };
 }

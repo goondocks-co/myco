@@ -4,7 +4,7 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
-import { issueMemberToken } from './helpers/member-token.js';
+import { heldBefore, issueMemberToken } from './helpers/member-token.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { placePeople } from './helpers/placement.js';
 
@@ -22,7 +22,7 @@ async function rig() {
   sqlite.run(`INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES
     ('a','atlas',1,'mem_lin'),('b','ledger',1,'mem_lin'),('c','atlas',1,'mem_sam'),('x','notes',1,NULL),('y','notes',1,NULL),('z','notes',1,NULL)`);
   sqlite.run("INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES ('atlas','s1','unknown',1,1)");
-  await issueMemberToken(db, { memberId: 'mem_bea', machineId: 'm_bea' }, 1);
+  await heldBefore(db, 'mt_bea', 'mem_bea', 'm_bea');
   const ask = async (as: Reader, path: string, method = 'GET', body?: object): Promise<Record<string, any>> => {
     const response = await worker.fetch(new Request(`https://s/api/${path}`, { method, body: body && JSON.stringify(body),
       headers: { cookie: await ownerCookie(db, Date.now(), ACCOUNTS[as]), origin: 'https://s', 'cf-connecting-ip': '1.2.3.4', 'content-type': 'application/json' } }), { ...env, ...OWNER_ENV });
