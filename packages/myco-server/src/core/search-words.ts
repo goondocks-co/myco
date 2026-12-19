@@ -1,7 +1,7 @@
 import { type SearchRefusal, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING } from '@goondocks/myco-shared/search-types';
 import type { RelationalStore } from './adapters.js';
-import { wordFrequencies, wordPostings } from '../db/search/relevance.js';
-import { docIdRange, documentKinds, refuseSearch, projectExpression, kindExpression, type DocumentKind, type SearchRequest } from './search-query.js';
+import { wordFrequencies, wordPostings, windowPresence, type PresenceRange } from '../db/search/relevance.js';
+import { docIdRange, documentKinds, refuseSearch, projectExpression, kindExpression, wordExpression, type DocumentKind, type SearchRequest } from './search-query.js';
 
 /** Select distinct words, rarer first, and admit candidate selection against capped per-kind frequencies. */
 export async function selectSearchWords(db: RelationalStore, projects: readonly string[], request: SearchRequest,
@@ -36,4 +36,53 @@ export async function selectSearchWords(db: RelationalStore, projects: readonly 
     const omitted = selected.filter((term) => request.frequencies?.[kind]?.get(term)! > SEARCH_WORD_CEILING).map((term) => term.slice(1, -1).replace(/""/g, '"'));
     return omitted.length === 0 ? [] : [{ kind, omitted }];
   });
+}
+
+export interface ScoreWindow {
+  kind: DocumentKind;
+  ids: number[];
+  terms: readonly string[];
+}
+
+/**
+ * A newest any-word window bounds every word's postings in its interval. Sparse candidates
+ * outside that interval need the admitting words as an additional constraint. An all-word
+ * window or a companion already establishes text membership for its required words.
+ */
+export async function wordPresence(db: RelationalStore, ids: readonly number[], request: SearchRequest, scope: string, windows: ScoreWindow[]) {
+  const present = request.terms.map(() => ({ headline: new Set<number>(), text: new Set<number>() }));
+  const candidates = new Set(ids);
+  const ranges: PresenceRange[] = [];
+  const targets: { ids: Set<number>; presence: typeof present[number] }[] = [];
+  request.terms.forEach((term, t) => {
+    const presence = present[t]!;
+    for (const byTerm of Object.values(request.wordMatches ?? {})) {
+      const match = byTerm.get(term);
+      for (const id of match?.ids ?? []) if (candidates.has(id)) presence.text.add(id);
+      for (const id of match?.headline ?? []) if (candidates.has(id)) presence.headline.add(id);
+    }
+    for (const window of windows) {
+      const prefix = request.wordMatches?.[window.kind]?.get(term)?.ids;
+      if (prefix && prefix.size <= SEARCH_WORD_CEILING) continue;
+      const edge = prefix ? Math.min(...prefix) : Infinity;
+      const missing = window.ids.filter(id => id < edge);
+      if (!missing.length) continue;
+      const selected = window.terms.includes(term);
+      const knownText = selected && (request.match === 'all' || window.terms.length === 1);
+      if (knownText) for (const id of missing) presence.text.add(id);
+      const constrained = !selected || (request.match === 'all' && window.terms.length > 1);
+      const expression = constrained ? ` AND ${wordExpression(window.terms, request.match)}` : '';
+      ranges.push({ kind: window.kind, expression, term, low: Math.min(...missing), high: Math.max(...missing), knownText });
+      targets.push({ ids: new Set(missing), presence });
+    }
+  });
+  const prefixes = Object.fromEntries([...new Set(windows.map(w => w.kind))].map(kind => [kind, kindExpression(kind, request)]));
+  for (const row of await windowPresence(db, scope, prefixes, ranges)) {
+    const target = targets[row.position]!;
+    for (const id of row.ids) if (target.ids.has(id)) {
+      target.presence.text.add(id);
+      if (row.headline) target.presence.headline.add(id);
+    }
+  }
+  return present;
 }
