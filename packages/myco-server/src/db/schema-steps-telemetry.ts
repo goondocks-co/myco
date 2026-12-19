@@ -86,10 +86,6 @@ export const TELEMETRY_STEPS: readonly SchemaStep[] = [
         read: 'Issuance and ingestion count only the at most eight live keys when admitting a key or computing its current quota.',
       },
       {
-        index: 'idx_telemetry_resolution_newest',
-        read: 'A key selects its latest strongest report for one canonical child.',
-      },
-      {
         index: 'idx_telemetry_key_cleanup',
         read: 'Housekeeping selects the next revoked key without reading retired key history.',
       },

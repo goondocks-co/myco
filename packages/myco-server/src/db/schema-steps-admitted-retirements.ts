@@ -3,6 +3,7 @@ import {
   NEXT_RETIRED_ATTEMPT_INDEXES, NEXT_RETIRED_FINISHED_INDEXES, NEXT_RETIRED_PLAN_INDEXES, NEXT_RETIRED_SESSION_INDEXES, NEXT_RETIRED_SPORE_INDEXES,
   NEXT_RETIRED_WORK_INDEXES,
 } from './schema-vNEXT-admitted-retirements.js';
+import { NEXT_RETIRED_TELEMETRY_INDEXES } from './schema-vNEXT-retire-telemetry-indexes.js';
 
 const retire = (version: number, indexes: readonly string[], reason: string): SchemaStep =>
   ({ version, statements: indexes.map(index => `DROP INDEX IF EXISTS ${index}`), retires: retiring('index', indexes, reason) });
@@ -18,3 +19,9 @@ export const ADMITTED_RETIREMENT_STEPS: readonly SchemaStep[] = [
     'The finished runs seek inside each admitted Project under each filter.'),
   retire(NEXT_RETIRED_ATTEMPT_INDEXES, ['idx_runner_attempt_history'], 'A runner\'s newest attempt is the newest of each Project\'s own, read through idx_runner_attempt_project.'),
 ];
+
+export const RETIRE_TELEMETRY_INDEXES_STEP = retire(
+  NEXT_RETIRED_TELEMETRY_INDEXES,
+  ['idx_telemetry_resolutions_links', 'idx_telemetry_resolution_newest'],
+  'Session lineage uses captured start facts and invocation pages use their own windows.',
+);
