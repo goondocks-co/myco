@@ -16,7 +16,8 @@ import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
  *   later prompt of the same turn steers it and is session-scoped, and hook tool calls name the opener until then.
  *   A claim held while the repository was joining moves with the session's state when it joins.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -398,17 +399,17 @@ it('keeps the masked prompt identity across capture and selection and adds a mas
   const spool = new MemberSpool({ serverUrl: 'https://member-test.invalid', projectId: 'proj_1' }, { mycoHome });
   let queued = '';
   const fetch: FetchLike = (input, init) => {
-    if (String(input).endsWith('/context/prompt')) {
-      const recall = readSessionState(spool.dir, sessionId).promptRecall!;
-      queued = recall.asks[recall.current].request.text;
-    }
+    if (String(input).endsWith('/context/prompt')) queued = Object.values(readSessionState(spool.dir, sessionId).promptRecall!.asks)[0]!.request.text;
     return served.fetch(input, init);
   };
   const opts = { helpers: 'run' as const, fetch };
-  const tx = transcript(sessionId);
+  // The real reader, without its time limit: from source it can start slower than the limit allows (#2729).
+  const start = childProcess.spawnSync as (...call: never[]) => unknown;
+  using _reader = spyOn(childProcess, 'spawnSync').mockImplementation(((file: never, args: never, options?: { input?: unknown }) => start(file, args, (typeof options?.input !== 'string' ? options
+    : { ...options, timeout: 30_000, input: options.input.replace(/"deadline":\d+/, `"deadline":${Date.now() + 30_000}`) }) as never)) as never);
   const prompt = 'Investigate capture delays. Read @other.txt and @task.txt.\n' + CAPTURE_SAMPLE;
-  const common = { session_id: sessionId, cwd: root, transcript_path: tx };
-  fs.writeFileSync(tx, JSON.stringify({ type: 'user', promptId: '11111111-1111-4111-8111-111111111111', uuid: '11111111-1111-4111-8111-111111111111', message: { role: 'user', content: prompt } }) + '\n');
+  const common = { session_id: sessionId, cwd: root, transcript_path: transcript(sessionId) };
+  fs.writeFileSync(common.transcript_path, JSON.stringify({ type: 'user', promptId: '11111111-1111-4111-8111-111111111111', uuid: '11111111-1111-4111-8111-111111111111', message: { role: 'user', content: prompt } }) + '\n');
   await runHook('session-start', common, opts);
   await runHook('user-prompt-submit', { ...common, prompt, prompt_id: '11111111-1111-4111-8111-111111111111' }, opts);
   await runHook('stop', common, opts);
@@ -417,8 +418,6 @@ it('keeps the masked prompt identity across capture and selection and adds a mas
   expect(selected).toBe(queued + '\n\n[File opening]\n' + opening + '**********');
   const { publishFixture, readFixtureRecords } = await import('../myco-server/helpers/fixtures.js');
   await publishFixture(rig.env);
-  const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
-  const parsed = records.find(record => record.k === 'prompt')!;
-  expect(parsed.text).toBe(queued);
+  expect((await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId)).find(record => record.k === 'prompt')!.text).toBe(queued);
   fs.rmSync(root, { recursive: true, force: true });
 });
