@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import { clearPendingImport, dropJoinRequest, markLeft, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { clearLeft, clearPendingImport, dropJoinRequest, markLeft, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { forgetConnectRoot } from './machine-settings.js';
-import { deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock } from './registry.js';
+import { deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock, writeRegistryEntry, type RegistryEntry } from './registry.js';
 import { memberRoutingIdentity, retirement, retirementPath, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { writePrivateFileAtomic } from './store.js';
 
@@ -9,6 +9,7 @@ interface RetirementOptions {
   mycoHome: string;
   at: number;
   root?: string;
+  joinedAt?: number;
   tokenId: string | null;
   onRetired?: () => void;
 }
@@ -19,19 +20,22 @@ export function retireProject(route: MemberRoutingIdentity, opts: RetirementOpti
   return withRegistryLock(() => {
     const sandbox = tokenId?.startsWith('env:') ? tokenId : undefined;
     const held = retirement(route, home, sandbox);
+    const registry = sandbox ? null : listRegistryEntriesResult(home);
+    const entries = registry?.entries.filter(entry => sameRoutingIdentity(entry, route)) ?? [];
     if (!held) {
       if (!opts.onRetired) return false;
-      if (!sandbox) {
+      if (registry && entries.length === 0) {
+        if (!registry.readable || registry.unavailableEntries || registry.conflicts?.length) return false;
+      } else if (registry) {
         const current = root && readRegistryEntryResult(root, home);
-        if (!current || current.status !== 'present' || !sameRoutingIdentity(current.entry, route)) return false;
+        if (!current || current.status !== 'present' || !sameRoutingIdentity(current.entry, route)
+          || current.entry.joinedAt !== opts.joinedAt) return false;
       }
-      writePrivateFileAtomic(retirementPath(route, home), JSON.stringify({ ...memberRoutingIdentity(route), at, tokenId }));
+      writePrivateFileAtomic(retirementPath(route, home, sandbox), JSON.stringify({ ...memberRoutingIdentity(route), at, tokenId }));
       opts.onRetired();
     }
-    if (sandbox || held?.tokenId?.startsWith('env:')) return true;
-    const registry = listRegistryEntriesResult(home);
+    if (!registry) return true;
     if (!registry.readable) throw new Error('Cannot finish Project retirement while the registry is unreadable');
-    const entries = registry.entries.filter(entry => sameRoutingIdentity(entry, route));
     for (const entry of entries) {
       markLeft(rootKeyFor(entry.root, home), home, held?.at ?? at, { locked: true, explicitJoinOnly: true,
         repository: { root: entry.displayRoot ?? entry.root, ...memberRoutingIdentity(route) } });
@@ -54,8 +58,19 @@ export function resumeRetirement(route: MemberRoutingIdentity, home: string, env
   return held.tokenId?.startsWith('env:') || retireProject(route, { at: held.at, tokenId: held.tokenId, mycoHome: home });
 }
 
-/** Only explicit, validated joins may lift a stop. Caller holds the registry lock. */
-export function reconnectProject(route: MemberRoutingIdentity, home: string): void {
+/** Publish the granted binding and lift its local opt-outs in the same registry transaction. */
+export function connectProject(entry: RegistryEntry, opts: { mycoHome: string; locked?: boolean; resolveConflict?: boolean }): void {
+  const home = opts.mycoHome;
+  const connect = () => {
+    writeRegistryEntry(entry, { ...opts, locked: true });
+    clearLeft(rootKeyFor(entry.root, home), home);
+    clearRegistryRetirement(entry, home);
+  };
+  if (opts.locked) connect();
+  else withRegistryLock(connect, home);
+}
+
+function clearRegistryRetirement(route: MemberRoutingIdentity, home: string): void {
   if (!retirement(route, home)) return;
   fs.rmSync(retirementPath(route, home) + '.noticed', { force: true });
   fs.unlinkSync(retirementPath(route, home));

@@ -1,4 +1,3 @@
-import { reconnectProject } from '../member/project-gone.js';
 import { retirement } from '../member/routing.js';
 /**
  * Joining a repository with no connection of its own to the machine's default Deployment (#1547), or saying why it
@@ -138,7 +137,6 @@ export async function settleConnection(entry: RegistryEntry, opts: { mycoHome: s
     }
     assertDeploymentTokenPair(entry, opts.mycoHome);
     if (!opts.explicitJoin && isLeft(rootKey, opts.mycoHome)) throw new Error('This repository was left; background connection repair cannot join it again');
-    if (opts.explicitJoin) reconnectProject(entry, opts.mycoHome);
     clearLeft(rootKey, opts.mycoHome);
   }, opts.mycoHome);
   dropJoinRequest(rootKey, opts.mycoHome, entry.serverUrl);

@@ -187,7 +187,7 @@ export class ServerClient {
   private readonly base: string;
   private readonly protocol: number;
 
-  constructor(private readonly record: DeploymentRecord & { projectId?: string; root?: string; tokenId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
+  constructor(private readonly record: DeploymentRecord & { projectId?: string; root?: string; tokenId?: string; joinedAt?: number }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
     this.record = { ...record };
     this.base = record.serverUrl.replace(/\/+$/, '');
     this.protocol = opts.protocol ?? MEMBER_PROTOCOL;
@@ -206,7 +206,7 @@ export class ServerClient {
   }
 
   get captureIdentity() {
-    return { root: this.record.root, tokenId: this.credentialSource === 'env' ? environmentTokenId(this.record) : this.record.tokenId ?? null };
+    return { root: this.record.root, joinedAt: this.record.joinedAt, tokenId: this.credentialSource === 'env' ? environmentTokenId(this.record) : this.record.tokenId ?? null };
   }
 
   tokenMatches(token: string): boolean {

@@ -171,7 +171,7 @@
     "tests/member/prompt-files.test.ts": 272,
     "tests/member/prompt-identity-hook.test.ts": 13731,
     "tests/member/prompt-kind.test.ts": 117,
-    "tests/member/project-gone.test.ts": 5683,
+    "tests/member/project-gone.test.ts": 6416,
     "tests/member/protocol-pins.test.ts": 9633,
     "tests/member/provision.test.ts": 2464,
     "tests/member/provisioning.test.ts": 12697,

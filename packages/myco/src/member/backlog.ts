@@ -353,7 +353,7 @@ export async function drainEntryBacklogWith(
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the
     // record retried once.
     onUnauthorized: registryCredential ? async () => rotatedCredential(current.root, current, opts.mycoHome) : undefined,
-    clientFor: (record) => new ServerClient({ ...record, root: current.root }, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
+    clientFor: (record) => new ServerClient({ ...record, root: current.root, joinedAt: current.joinedAt }, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
   });
   // A refused token is asked once whether it still rotates, so a refusal that is final is recorded and said.
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {

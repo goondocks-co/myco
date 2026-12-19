@@ -13,7 +13,7 @@ import { listMissingMembershipsResult, MISSING_MEMBERSHIP_RETENTION_MS } from '@
 import { CAPTURE_LOSS_FIELDS, CAPTURE_LOSS_DAYS, CAPTURE_LOSS_DAY_MS } from '@myco/member/capture-loss.js';
 import { captureQueue } from '@myco/member/capture-health.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
-import { listSpoolDestinationsResult, retirement, routingKey } from '@myco/member/routing.js';
+import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
@@ -32,8 +32,8 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
   const rows: DoctorCheck[] = [];
   for (const route of listSpoolDestinationsResult(home).destinations) {
     try {
-      if (!retirement(route, home)) continue;
-      const spool = new MemberSpool(route, { mycoHome: home, initialize: false });
+      if (!anyRetirement(route, home)) continue;
+      const spool = new MemberSpool(route, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
@@ -79,7 +79,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const lossErrors: string[] = [...errors];
   for (const destination of destinations.values()) {
     try {
-      if (retirement(destination, home)) continue;
+      if (anyRetirement(destination, home)) continue;
       const spool = new MemberSpool(destination, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
       sessions += queue.sessions;

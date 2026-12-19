@@ -1,3 +1,4 @@
+import { connectProject } from '../member/project-gone.js';
 import { observeRetirement } from '../member/capture-observations.js';
 import { retiredCaptureChecks } from './doctor-capture.js';
 import { PROMPT_FILE_READER_VERB } from '../member/prompt-file-policy.js';
@@ -54,10 +55,10 @@ import { repairRefusedRenewals } from '../member/renewal-repair.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
-import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
+import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
-import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
+import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, anyRetirement, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
 import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js';
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
@@ -281,7 +282,6 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
       return fail('This Project is unavailable to this credential. Capture stays on this machine.');
     }
   }
-  const existing = readRegistryEntry(root, mycoHome);
   const entry: RegistryEntry = {
     version: REGISTRY_VERSION,
     projectId: parsed.project,
@@ -289,10 +289,10 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
     token,
     root,
     machineId: getMachineId(),
-    joinedAt: existing?.joinedAt ?? now(),
+    joinedAt: now(),
     updatedAt: now(),
   };
-  writeRegistryEntry(entry, { mycoHome, resolveConflict: true });
+  connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -415,14 +415,13 @@ async function connectFolder(
     }
   }
 
-  const existing = readRegistryEntry(root, mycoHome);
   const currentMembership = readDeploymentMembership(serverUrl, mycoHome);
   if (currentMembership === null) return fail('the Deployment membership is unavailable after connecting');
   const entry: RegistryEntry = {
     ...currentMembership, version: REGISTRY_VERSION, projectId: project.projectId, serverUrl, root,
-    machineId: membership.machineId ?? getMachineId(), joinedAt: existing?.joinedAt ?? now(), updatedAt: now(),
+    machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now(),
   };
-  writeRegistryEntry(entry, { mycoHome, resolveConflict: true });
+  connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -1126,7 +1125,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
       if (!registry.readable || registry.unavailableEntries || registry.conflicts?.length || registry.entries.some(entry => sameRoutingIdentity(entry, route))) {
         return fail('cannot confirm that no folder is connected to this Project');
       }
-      if (!retirement(route, home) || !listSpoolDestinationsResult(home).destinations.some(entry => sameRoutingIdentity(entry, route))) return fail('only a retired Project can be discarded by address');
+      if (!anyRetirement(route, home) || !listSpoolDestinationsResult(home).destinations.some(entry => sameRoutingIdentity(entry, route))) return fail('only a retired Project can be discarded by address');
       fs.rmSync(new MemberSpool(route, { mycoHome: home, initialize: false }).dir, { recursive: true });
       out('retired spool discarded');
       return true;

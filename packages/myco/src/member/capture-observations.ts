@@ -1,4 +1,4 @@
-import { retirement, retirementPath, type MemberRoutingIdentity } from './routing.js';
+import { anyRetirement, retirementPath, type MemberRoutingIdentity } from './routing.js';
 import { observeSpool } from './spool-observations.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { assertMemberPathContained, pathIsAbsent, reportSkippedPrivateFile } fro
 import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionStateRead } from './session-state.js';
 
 export function observeRetirement(route: MemberRoutingIdentity, home: string): 'active' | 'retired' | 'unavailable' {
-  try { return retirement(route, home) ? 'retired' : 'active'; }
+  try { return anyRetirement(route, home) ? 'retired' : 'active'; }
   catch (error) {
     reportSkippedPrivateFile('Project retirement', retirementPath(route, home), { reason: 'unreadable', detail: String(error) });
     return 'unavailable';

@@ -1,3 +1,6 @@
+import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
+import { run as login } from '@myco/cli/login.js';
+import { homeReport } from '@myco/cli/member-doctor.js';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
@@ -31,8 +34,16 @@ function append(target: MemberSpool, sessionId = session) {
 }
 const drain = (target = spool, route = entry, fetch = rig.fetch) =>
   target.drainSession(session, new ServerClient(route, fetch, { mycoHome: home }), unboundedBudget(), { force: true });
-const prompt = (sessionId: string, fetch = rig.fetch) => runHook('user-prompt-submit',
-  { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'sample', cwd: entry.root }, { fetch });
+const input = (session_id: string) => {
+  const transcript_path = path.join(home, session_id + '.jsonl');
+  fs.writeFileSync(transcript_path, '{}\n');
+  return { session_id, transcript_path, cwd: entry.root };
+};
+const prompt = (id: string, fetch = rig.fetch) => runHook('user-prompt-submit',
+  { ...input(id), hook_event_name: 'UserPromptSubmit', prompt: 'sample' }, { fetch, helpers: 'run' });
+const link = async () => serverUrl + '/join#' + (await issueEnrollmentAuthority(rig.env.db, Date.now(),
+  { issuer: { kind: 'operator' }, role: 'member', projectId, memberId: 'mem_machine_1' })).key;
+const grant = () => rig.env.sqlite.run("UPDATE member_credentials SET bound_project_id=NULL, purpose='person', source_enrollment_id=NULL WHERE id=?", [rig.tokenId]);
 const args = ['--server', serverUrl, '--project', projectId];
 const deps = (fetch: FetchLike) => ({ mycoHome: home, cwd: entry.root, fetch, stdout: () => {} });
 
@@ -67,13 +78,16 @@ it('disconnects every matching folder while both other destinations deliver', as
 it('keeps the journal byte-for-byte and sends zero requests from later hooks, helper, drain and an open spool', async () => {
   const before = spool.readRecords(session);
   await drain();
+  // The hook starts while the marker and a live binding coexist.
+  bind('first');
   const spy = recordingFetch(rig.fetch);
-  await prompt('sess_later', spy.fetch);
+  await runHook('session-start', input('sess_later'), { fetch: spy.fetch, helpers: 'run' });
   await helperPass(entry, home, { fetch: spy.fetch })(Date.now() + 5000, { force: true });
   const lines: string[] = [];
   await runDrain(args, { ...deps(spy.fetch), stdout: line => lines.push(line) });
   await drain(spool, entry, spy.fetch);
   expect(spy.requests.length).toBe(0);
+  expect(spool.sessionIds()).toEqual([session]);
   expect(lines.join(' ')).toContain('myco member join');
   expect(spool.readRecords(session)).toEqual(before);
   expect(spool.readRefused().entries.map(r => [r.code, r.held])).toEqual([['no_project', undefined]]);
@@ -93,7 +107,7 @@ it('ignores cached and fresh connection directives until a validated join delive
   direct();
   await drain();
   expect(machineAutoJoinLeaves(serverUrl, home).connectRoots[key]).toBeUndefined();
-  rig.env.sqlite.run("UPDATE member_credentials SET bound_project_id=NULL, purpose='person', source_enrollment_id=NULL WHERE id=?", [rig.tokenId]);
+  grant();
   direct();
   expect(joinStanding(entry.root, key, serverUrl, home, Date.now()).standing).toBe('left');
   expect(await runJoin([serverUrl, '--project', projectId, '--root', entry.root], deps(rig.fetch))).toBeTruthy();
@@ -103,8 +117,6 @@ it('ignores cached and fresh connection directives until a validated join delive
 });
 
 it('keeps the connection on header loss, archive, service failure and context refusal', async () => {
-  const client = new ServerClient(entry, rig.fetch, { mycoHome: home });
-  expect(await client.postPersisted('/context/session', {}, unboundedBudget())).toMatchObject({ code: 'no_project' });
   expect((await drain(spool, entry, (url, init) => {
     const headers = new Headers(init?.headers);
     headers.delete('x-myco-project');
@@ -113,6 +125,11 @@ it('keeps the connection on header loss, archive, service failure and context re
   expect(spool.readRefused().entries[0].code).toBe('project_header');
   expect((await drain(spool, entry, async () => Response.json({ persisted: false, code: 'project_archived' }, { headers: rig.headers() }))).endedBy).toBe('refused');
   expect((await drain(spool, entry, async () => new Response(null, { status: 503 }))).endedBy).toBe('retry');
+  const spy = recordingFetch((url, init) => new URL(new Request(url, init).url).pathname === '/context/session'
+    ? rig.fetch(url, init) : Promise.resolve(new Response(null, { status: 503 })));
+  await runHook('session-start', input('sess_ask'), { fetch: spy.fetch });
+  await helperPass(entry, home, { fetch: spy.fetch })(Date.now() + 5000, { force: true });
+  expect(spy.requests.some(r => r.path === '/context/session')).toBe(true);
   expect(readRegistryEntry(entry.root, home)?.projectId).toBe(projectId);
 });
 
@@ -131,4 +148,51 @@ it('tells each capturing session once and stays silent for later sessions', asyn
   expect((await prompt(session)).stdout).not.toContain('myco doctor');
   expect((await prompt('sess_second')).stdout).toContain('myco doctor');
   expect((await prompt('sess_later')).stdout).not.toContain('myco doctor');
+});
+
+it('a refused sandbox leaves the signed-in person capturing in the shared home', async () => {
+  registerTestMember({ ...entry, ...await rig.otherMachine(), mycoHome: home });
+  const sandbox = new ServerClient(entry, rig.fetch, { credentialSource: 'env', mycoHome: home });
+  expect((await spool.drainSession(session, sandbox, unboundedBudget())).endedBy).toBe('retired');
+  await runHook('session-start', input('sess_person'), { helpers: 'run', fetch: rig.fetch });
+  expect(rig.env.sqlite.query('SELECT session_id FROM sessions WHERE session_id = ?').get('sess_person')).toBeTruthy();
+});
+
+it('redeems a fresh join code and captures on the same hook', async () => {
+  await drain();
+  await runHook('session-start', input('sess_code'), { env: { ...process.env, MYCO_JOIN_CODE: await link() }, fetch: rig.fetch });
+  expect(spool.sessionIds()).toContain('sess_code');
+  expect(joinStanding(entry.root, rootKeyFor(entry.root, home), serverUrl, home, Date.now()).standing).not.toBe('left');
+});
+
+it('a Project sign-in link delivers the retired journal', async () => {
+  await drain();
+  expect(await login([await link(), '--root', entry.root, '--no-agents'], { ...deps(rig.fetch), fetch: rig.fetch as typeof fetch })).toBe(true);
+  expect(rig.rows('events')).toBe(1);
+  expect(readRegistryEntry(entry.root, home)?.projectId).toBe(projectId);
+});
+
+it('retires an unbound journal, reports it outside waiting and permits scoped purge', async () => {
+  bind('first', 'proj_2');
+  await runDrain(args, deps(rig.fetch));
+  const checks = await homeReport(home, deps(rig.fetch));
+  expect(checks.find(row => row.name === 'Retired Project')?.detail).toContain(projectId);
+  expect(checks.find(row => row.name === 'Capture waiting')?.summary).toContain('nothing waiting');
+  expect(await runLeave(['--purge', ...args], deps(rig.fetch))).toBe(true);
+  expect(readRegistryEntry(entry.root, home)?.projectId).toBe('proj_2');
+});
+
+it('a late refusal cannot undo a fresh join with the same credential', async () => {
+  append(spool, 'sess_other');
+  await drain(spool, entry, async (url, init) => {
+    const late = await rig.fetch(url, init);
+    await spool.drainSession('sess_other', new ServerClient(entry, rig.fetch), unboundedBudget());
+    grant();
+    await runJoin([serverUrl, '--project', projectId, '--root', entry.root], deps(rig.fetch));
+    return late;
+  });
+  const fresh = readRegistryEntry(entry.root, home)!;
+  expect(fresh).toMatchObject({ projectId, tokenId: entry.tokenId });
+  expect(fresh.joinedAt).toBeGreaterThan(entry.joinedAt);
+  expect((await drain(spool, fresh)).acked).toBe(1);
 });
