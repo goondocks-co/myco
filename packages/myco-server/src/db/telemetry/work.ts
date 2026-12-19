@@ -28,7 +28,8 @@ const deadline = `CASE WHEN EXISTS(SELECT 1 FROM telemetry_keys WHERE revoked_at
  COALESCE((SELECT MIN(hour)*${TELEMETRY_HOUR_MS}+${TELEMETRY_DAY_MS}+${TELEMETRY_HOUR_MS} FROM telemetry_counts),${UNSCHEDULED})),${UNSCHEDULED}) END`;
 const refresh = write<[]>({
   name: 'telemetryWork.refresh',
-  sql: `UPDATE telemetry_totals SET work_due=${deadline} WHERE id=1 AND work_due IS NOT (${deadline})`,
+  sql: `UPDATE telemetry_totals SET intake_pending=0,work_due=${deadline}
+    WHERE id=1 AND (intake_pending=1 OR work_due IS NOT (${deadline}))`,
 });
 /** The final operation of a work pass publishes its next source deadline from current rows. */
 export const refreshTelemetryWork = async (db: RelationalStore) => {

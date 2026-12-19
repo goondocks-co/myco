@@ -9,10 +9,14 @@ import { LAST_ADMITTED_RETIREMENTS } from '@myco-server-worker/db/schema-vNEXT-a
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { PROJECT_MEMBERSHIP_STEP } from '@myco-server-worker/db/schema-steps-project-membership.js';
 import { TELEMETRY_EXACT_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-exact.js';
+import { TELEMETRY_INTAKE_STEP } from '@myco-server-worker/db/schema-steps-telemetry-intake.js';
 import { TELEMETRY_SCOPE_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-scope.js';
 import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
 import { describe, expect, it } from 'bun:test';
+import { telemetryWorkDue } from '@myco-server-worker/db/telemetry/work.js';
+import { storeTelemetrySpans } from '@myco-server-worker/db/telemetry/ingest.js';
+import { parseTraces } from '@myco-server-worker/core/otlp.js';
 import { runTelemetryWork } from '@myco-server-worker/core/telemetry-work.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
@@ -344,7 +348,7 @@ describe('OpenTelemetry receiver', () => {
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
-    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP, ...TELEMETRY_SCOPE_STEPS]);
+    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP, ...TELEMETRY_SCOPE_STEPS, TELEMETRY_INTAKE_STEP]);
     sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');
@@ -499,7 +503,7 @@ describe('OpenTelemetry receiver', () => {
     f.e.sqlite.close();
   });
 
-  it('requeues archived Projects on upgrade and restores reports over seven days old on unarchive', async () => {
+  it('requeues archived Projects, coalesces fresh intake wakes after upgrade and archive, and restores old reports on unarchive', async () => {
     const sqlite = schemaSqlite({ through: LAST_ADMITTED_RETIREMENTS });
     const day8 = NOW + TELEMETRY_MATCH_WAIT_MS + TELEMETRY_DAY_MS;
     seedCredential(sqlite, { id: 'mt_up_requeue', expiresAt: NOW + TELEMETRY_RETENTION_MS });
@@ -512,7 +516,14 @@ describe('OpenTelemetry receiver', () => {
     sqlite.query("INSERT INTO telemetry_resolutions(trace_id,span_id,key_id,project_id,session_id,matched_by,invocation) VALUES(?1,'0000000000000001','tk_up','proj_1','s-active','exact',1),(?2,'0000000000000002','tk_up','proj_2','s-arch','exact',1)").run(telemetryId(1, 32), telemetryId(2, 32));
     sqlite.query('UPDATE telemetry_trace_keys SET next_check=NULL').run();
     const db = sqliteD1(sqlite);
-    await applySchemaSteps(db, TELEMETRY_SCOPE_STEPS);
+    sqlite.query('UPDATE telemetry_totals SET work_due=?').run(day8 + TELEMETRY_DAY_MS);
+    await applySchemaSteps(db);
+    expect(await telemetryWorkDue(db, day8)).toBe(true);
+    const fresh = async (trace: number) => {
+      const { spans } = parseTraces(telemetryBatch([telemetrySpan(1, { trace, at: day8 })]), String, day8);
+      return (await storeTelemetrySpans(db, { key: 'tk_up', now: day8, spans })).wake;
+    };
+    expect([await fresh(3), await fresh(4)]).toEqual([true, false]);
     while ((await runTelemetryWork(db, day8)).more) {}
     expect((await invocationsForSession(db, 'proj_1', 's-active')).rows).toHaveLength(1);
     expect((await invocationsForSession(db, 'proj_2', 's-arch')).rows).toEqual([]);
@@ -520,6 +531,8 @@ describe('OpenTelemetry receiver', () => {
     sqlite.query("UPDATE projects SET archived_at=NULL WHERE project_id='proj_2'").run();
     while ((await runTelemetryWork(db, day8)).more) {}
     expect((await invocationsForSession(db, 'proj_2', 's-arch')).rows).toHaveLength(1);
+    sqlite.query("UPDATE projects SET archived_at=? WHERE project_id='proj_2'").run(day8);
+    expect([await fresh(5), await fresh(6)]).toEqual([true, false]);
     sqlite.close();
   });
 });

@@ -43,24 +43,19 @@ export const uniqueCreatorSessionsCte = (keySlot: string, idsSql: string): strin
  */
 export const eligibleInvocationKeysCte = (projectSlot: string, sessionSlot: string): string =>
   `active_target AS MATERIALIZED (
-    SELECT 1 FROM telemetry_resolutions probe INDEXED BY idx_telemetry_invocation_window
-    WHERE probe.project_id=${projectSlot} AND probe.session_id=${sessionSlot} AND probe.invocation=1 LIMIT 1
-  ),
-  member_keys AS MATERIALIZED (
-    SELECT k.id AS key_id, k.label, k.created_by
-    FROM active_target
-    CROSS JOIN telemetry_keys k INDEXED BY idx_telemetry_live_key
-    WHERE k.revoked_at IS NULL
-      AND EXISTS(${telemetryCreatorProjectsSql('k.created_by', ` AND p.project_id=${projectSlot}`)})
+    SELECT 1 FROM sessions target
+    WHERE target.project_id=${projectSlot} AND target.session_id=${sessionSlot} AND ${notTombstonedSql('target')}
+      AND EXISTS (SELECT 1 FROM telemetry_resolutions probe INDEXED BY idx_telemetry_invocation_window
+        WHERE probe.project_id=${projectSlot} AND probe.session_id=${sessionSlot} AND probe.invocation=1)
   ),
   eligible_keys AS MATERIALIZED (
     SELECT mk.key_id, mk.label
-    FROM member_keys mk
+    FROM active_target
+    CROSS JOIN (${eligibleKeysForProjectSql(projectSlot)}) mk
     WHERE NOT EXISTS (
-      ${telemetryCreatorProjectsSql(
-        'mk.created_by',
-        ` AND p.project_id<>${projectSlot} AND EXISTS (SELECT 1 FROM sessions other_s
-          WHERE other_s.project_id=p.project_id AND other_s.session_id=${sessionSlot} AND ${notTombstonedSql('other_s')})`,
-      )}
+      SELECT 1 FROM sessions other_s INDEXED BY idx_sessions_telemetry_id
+      WHERE other_s.session_id=${sessionSlot} AND other_s.project_id<>${projectSlot}
+        AND ${notTombstonedSql('other_s')}
+        AND EXISTS (${telemetryCreatorProjectsSql('mk.created_by', ' AND p.project_id=other_s.project_id')})
     )
   )`;
