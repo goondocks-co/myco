@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { SearchResult, SearchTurn } from '@goondocks/myco-shared/search-types';
+import { useSearchRestart } from './cursor-retry';
 import { SEARCH_MIN_CHARS, searchPages } from './use-search';
 
 export interface ConversationHit {
@@ -22,9 +23,11 @@ const asHit = (result: SearchResult): ConversationHit => ({
 /** The turn cards of one session a query matches, oldest first, each turn once. */
 export function useConversationSearch(projectId: string, sessionId: string, query: string) {
   const enabled = query.length >= SEARCH_MIN_CHARS;
-  const read = useInfiniteQuery(searchPages({ projectId }, {
+  const options = searchPages({ projectId }, {
     query, type: 'card', since: '', observationType: '', sessionId, order: 'time',
-  }, 'conversation-search', enabled));
+  }, 'conversation-search', enabled);
+  const read = useInfiniteQuery(options);
+  const restarting = useSearchRestart(read.data !== undefined, read.error, options.queryKey);
   const hits = [...new Map((read.data?.pages.flatMap((page) => page.hits) ?? []).map(asHit).map((hit) => [hit.key, hit])).values()];
   return {
     hits,
@@ -32,7 +35,7 @@ export function useConversationSearch(projectId: string, sessionId: string, quer
     isPending: enabled && read.isPending,
     /** A first read that failed; a failed refresh or next page keeps `hits` and sets `staleError`. */
     error: read.isError && read.data === undefined ? read.error : null,
-    staleError: read.isError && read.data !== undefined ? read.error : null,
+    staleError: read.isError && read.data !== undefined && !restarting ? read.error : null,
     retry: () => { if (read.isFetchNextPageError) void read.fetchNextPage(); else void read.refetch(); },
     hasMore: read.hasNextPage,
     isFetchingMore: read.isFetchingNextPage,

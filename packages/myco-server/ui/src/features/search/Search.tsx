@@ -102,7 +102,7 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
   const searched = JSON.stringify([scope, query, type, since, observationType]);
   const [older, setOlder] = useState<{ searched: string; cursor: string } | null>(null);
   const cursor = older?.searched === searched ? older.cursor : undefined;
-  const search = useSearch(scope, { query, type, since, observationType: observationType === 'all' ? '' : observationType, cursor }, ready);
+  const search = useSearch(scope, { query, type, since, observationType: observationType === 'all' ? '' : observationType, cursor }, ready, () => setOlder(null));
   const all = scope === 'all';
 
   useEffect(() => {

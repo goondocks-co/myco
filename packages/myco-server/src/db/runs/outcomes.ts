@@ -23,7 +23,7 @@ export const failureHandedOn = (run: string): string =>
   `CASE WHEN json_valid(${run}.run_context) THEN json_extract(${run}.run_context,'$.fallbackRunId') END IS NOT NULL`;
 
 /** Failed starts and failed queued admissions both remain unresolved until a later run starts and completes. */
-export const unresolvedFailure = (run: string, threshold: string) => `(${run}.dry_run=0 AND NOT (${failureHandedOn(run)}) AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
+export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND NOT (${handedOn}) AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
 export function unresolvedFailureRows(projectId: string, task: string): string {
   const threshold = failureThreshold(projectId, task);
   const branch = (range: string, order: string) => `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,

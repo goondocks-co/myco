@@ -3,8 +3,8 @@
  * instructions a session starts from, the Project's repository map, and the
  * activity of every Project its caller may see.
  *
- * The instructions are the `instructions.template` Settings leaf, which any
- * member edits — static text the Deployment stores and serves, not an artifact
+ * The instructions are the `instructions.template` Settings leaf, which an
+ * administrator edits — static text the Deployment stores and serves, not an artifact
  * a run generates. The answer carries the Project id beside it: an agent that
  * reads its instructions over MCP learns, in the same call, the value it must
  * pass as `project` on a write.

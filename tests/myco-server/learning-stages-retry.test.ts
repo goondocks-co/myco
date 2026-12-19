@@ -321,7 +321,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
     expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...ids.slice(0, 2)].sort());
     expect(finished.rows.every(row => row.interruptionMachine === 'Build Mac')).toBe(true);
-    const stopped = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'failed', errorCode: 'run_interrupted_repeated' }, limit: 20 });
+    const stopped = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'failed', cause: 'run_interrupted_repeated' }, limit: 20 });
     expect(stopped.rows.map(row => row.runId)).toEqual([ids.at(-1)!]);
     expect(await dispatchTask(env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker', params: { session_id: 'long' } }, at)).toMatchObject({ dispatched: true });
     const manual = await poll(at + 1);
@@ -369,7 +369,7 @@ it('fails a manual subject interruption without promising or spending automatic 
     await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at, run.claimed.id).run();
     await expireLeases(run.env, at + 1);
     expect((await getRun(db, { projectId: 'project' }, run.claimed.id))?.status).toBe('failed');
-    const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at + 2, filters: { outcome: 'failed', errorCode: 'run_interrupted' }, limit: 20 });
+    const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at + 2, filters: { outcome: 'failed', cause: 'run_interrupted' }, limit: 20 });
     expect(finished.rows.map(row => row.runId)).toEqual([run.claimed.id]);
     const poll = (now: number) => claimNextRun(run.env, { principal: run.principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
     expect(await poll(at + DAY)).toMatchObject({ claimed: false });

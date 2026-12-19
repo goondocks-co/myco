@@ -41,6 +41,10 @@ export function visibleRunErrorCode(code: string | null, includeSignIn: boolean)
   return code;
 }
 
+/** Every recorded code a reader is shown as `shown`: none for a code that reader is never shown. */
+export const recordedRunErrorCodes = (shown: string, includeSignIn: boolean): string[] =>
+  [...new Set([shown, ...Object.values(STORED_KEY_READER_CODES)])].filter((code) => visibleRunErrorCode(code, includeSignIn) === shown);
+
 /** A skipped run's known classifier, or a named fallback for free text. */
 export function skipReasonCode(reason: string | null): string | null {
   if (reason === null) return null;

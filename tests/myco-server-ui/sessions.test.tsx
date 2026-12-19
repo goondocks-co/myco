@@ -1581,6 +1581,17 @@ describe('the session reading page', () => {
       expect(requested.filter((path) => path === lookup)).toHaveLength(1);
     });
 
+    it('starts again from the first page, by itself and once, when the server refuses the cursor it continued with', async () => {
+      let reading = 0;
+      const { requested } = server(routes({ [SEARCH]: (_init, url) => url!.searchParams.get('cursor') !== null
+        ? Response.json({ error: 'bad_request', reasonCode: 'cursor_foreign', reason: 'not one this search returned' }, { status: 400 })
+        : answer([hit({ id: P1, prompt_id: P1, preview: `cobalt reading ${++reading}`, turn: turnOf(P1) })], 'held') }));
+      mount('/p/x/sessions/s1?q=cobalt');
+      fireEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+      await waitFor(async () => expect((await results()).textContent).toContain('reading 2'));
+      expect(searchRequests(requested).map((params) => params.get('cursor'))).toEqual([null, 'held', null]);
+    });
+
     it('lists a hit with no turn in this session without a link', async () => {
       server(routes({ [SEARCH]: () => answer([hit({ id: 'loose', prompt_id: null, preview: 'cobalt outside a turn', turn: null })]) }));
       mount('/p/x/sessions/s1?q=cobalt');

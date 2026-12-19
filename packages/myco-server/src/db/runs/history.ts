@@ -61,20 +61,22 @@ const daily = admittedStatement('runs.workDaily', `SELECT d.project_id,d.task,d.
   GROUP BY d.project_id,d.task,d.status ORDER BY d.project_id,d.task,d.status`);
 const sessions = admittedStatement('runs.workSessions', `SELECT w.project_id,w.task,w.sessions FROM v CROSS JOIN work_window_totals w ON w.project_id=v.project_id
   WHERE w.span_days={span} AND w.end_day={lastday} AND w.task IN (SELECT value FROM json_each({tasks}))`);
+/** A failure handed to a fallback run, for a reader who may know of it; for any other it is a failure like the rest. */
+const handedOnShown = `{signin}=1 AND ${failureHandedOn('r')}`;
 const heads = admittedStatement('runs.workHeads', `SELECT h.*,
     CASE WHEN h.failed_run IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-      WHERE c.project_id=h.project_id AND c.task=h.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=MAX({since},h.threshold) AND c.at<{until} AND ${unresolvedFailure('r', 'h.threshold')}) END AS unresolved FROM (
+      WHERE c.project_id=h.project_id AND c.task=h.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=MAX({since},h.threshold) AND c.at<{until} AND ${unresolvedFailure('r', 'h.threshold', handedOnShown)}) END AS unresolved FROM (
     SELECT p.project_id,p.task,${failureThreshold('p.project_id', 'p.task')} AS threshold,
       (SELECT MAX(c.at) FROM work_run_contribution c INDEXED BY idx_work_run_latest WHERE c.project_id=p.project_id AND c.task=p.task AND c.at>={since} AND c.at<{until}) AS latest_at,
       (SELECT c.run_id FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
         WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>={since} AND c.at<{until}
-          AND NOT (${failureHandedOn('r')}) ORDER BY c.at DESC,c.run_id DESC LIMIT 1) AS failed_run,
+          AND NOT (${handedOnShown}) ORDER BY c.at DESC,c.run_id DESC LIMIT 1) AS failed_run,
       (SELECT MAX(c.at) FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
         WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>={since} AND c.at<{until}
-          AND NOT (${failureHandedOn('r')})) AS failed_at,
+          AND NOT (${handedOnShown})) AS failed_at,
       (SELECT COUNT(*) FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
         WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>={since} AND c.at<{until}
-          AND ${failureHandedOn('r')}) AS handed_on
+          AND ${handedOnShown}) AS handed_on
     FROM (SELECT DISTINCT d.project_id,d.task FROM v CROSS JOIN work_daily d ON d.project_id=v.project_id WHERE d.day BETWEEN {firstday} AND {lastday}) p) h`);
 const queued = admittedStatement('runs.workQueued', `SELECT t.project_id,t.task,t.queued_count AS runs,
     (SELECT MAX(d.queued_at) FROM task_due d WHERE d.project_id=t.project_id AND d.task=t.task AND d.origin=t.origin) AS latest
@@ -84,10 +86,10 @@ const running = admittedStatement('runs.workRunning', `SELECT r.project_id,r.tas
   WHERE r.${IN_FLIGHT_RUN_STATUSES} AND r.${LIVE_RUN_STATUSES} AND r.task IN (SELECT value FROM json_each({tasks}))
   GROUP BY r.project_id,r.task,r.status ORDER BY r.project_id,r.task,r.status`);
 
-/** The admitted Projects' full-window counts by Project, task and status from the rollups, read in one snapshot; `liveNow` adds running and queued work. */
-export async function workSummary(db: RelationalStore, admitted: AdmittedProjects, window: UtcWindow, liveNow: boolean) {
+/** The admitted Projects' full-window counts by Project, task and status from the rollups, read in one snapshot; `liveNow` adds running and queued work, and `includeSignIn` tells failures handed to a fallback run apart. */
+export async function workSummary(db: RelationalStore, admitted: AdmittedProjects, window: UtcWindow, liveNow: boolean, includeSignIn: boolean) {
   const values = { firstday: window.firstDay, lastday: window.lastDay, span: window.spanDays,
-    since: window.since, until: window.until, tasks: TASKS_JSON };
+    since: window.since, until: window.until, tasks: TASKS_JSON, signin: Number(includeSignIn) };
   const [ready, dailyRows, sessionRows, headRows, queuedRows, runningRows] = await readSet(db,
     readiness.bind(),
     ...[daily, sessions, heads, queued, running].map(statement => bindAdmitted(statement, admitted, values)));

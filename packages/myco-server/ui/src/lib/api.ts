@@ -30,16 +30,22 @@ export interface CaptureRow {
 
 /**
  * A refusal or failure answered by the server, carrying the status, the
- * server's error code when it sent one, and the parsed body. The dashboard
+ * server's error and reason codes when it sent them, and the parsed body. The dashboard
  * words known refusals by code and can show the server’s message for an unknown code.
  */
 export class ApiError extends Error {
   readonly code: string | undefined;
+  /** What was refused, where `code` names only the kind of refusal, as `bad_request` does. */
+  readonly reasonCode: string | undefined;
 
   constructor(public readonly status: number, public readonly body: unknown) {
     super(`server answered ${status}`);
-    const code = typeof body === 'object' && body !== null ? Reflect.get(body, 'error') : undefined;
-    this.code = typeof code === 'string' && code.trim() !== '' ? code : undefined;
+    const named = (field: string): string | undefined => {
+      const value: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, field) : undefined;
+      return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+    };
+    this.code = named('error');
+    this.reasonCode = named('reasonCode');
     this.name = 'ApiError';
   }
 }

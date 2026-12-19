@@ -7,13 +7,14 @@
  *   cursor, narrowed by `task`, `runner`, `agent`, `cause` (or `noTask`, `noRunner`, `noAgent`, `noCause` for runs that
  *   recorded none) and `outcome` (`worked`, `unchanged` or `failed`).
  *
- * A member reads both, as on Myco's work.
+ * A member reads both, as on Myco's work. A cause is the code the reader is shown: a stored key's failure reads, groups
+ * and filters as its masked code for a member, and filtering by the code a member is never shown finds no runs.
  */
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectSetRead } from '../auth/operation-handler.js';
 import { badRequest } from './scope.js';
-import { FINISHED_RUNS_PAGE, RUN_WINDOWS, readFinishedRuns, readRunHours, runWindow, type RunWindow } from '../read/run-hours.js';
-import { RUN_OUTCOMES, type EndedRunCursor, type EndedRunFilters, type RunOutcome } from '../db/runs/hour-reads.js';
+import { FINISHED_RUNS_PAGE, RUN_WINDOWS, readFinishedRuns, readRunHours, runWindow, type FinishedRunsPage, type RunWindow } from '../read/run-hours.js';
+import { RUN_OUTCOMES, type EndedRunCursor, type RunOutcome } from '../db/runs/hour-reads.js';
 
 const WINDOW_NAMES = Object.keys(RUN_WINDOWS) as RunWindow[];
 const isWindow = (value: string): value is RunWindow => (WINDOW_NAMES as string[]).includes(value);
@@ -26,7 +27,7 @@ function windowParam(searchParams: URLSearchParams): RunWindow | Response {
 }
 
 export const handleRunHours = projectSetRead(dashboardPolicies.processedAcross, windowParam,
-  ({ db, admitted, now }) => window => readRunHours(db, admitted, window, now));
+  ({ db, admitted, now, admin }) => window => readRunHours(db, admitted, window, now, admin));
 
 /** The run a cursor names, or null for text this route never answered. */
 function cursorKey(raw: string): EndedRunCursor | null {
@@ -42,7 +43,7 @@ function cursorKey(raw: string): EndedRunCursor | null {
  * Each filter's query parameter, beside the field it narrows. `<param>=<value>` keeps the runs that recorded the value;
  * its `no<Param>=1` form keeps the runs that recorded none; neither keeps every run.
  */
-const TEXT_FILTERS = [['task', 'noTask', 'task'], ['runner', 'noRunner', 'runnerId'], ['agent', 'noAgent', 'harness'], ['cause', 'noCause', 'errorCode']] as const;
+const TEXT_FILTERS = [['task', 'noTask', 'task'], ['runner', 'noRunner', 'runnerId'], ['agent', 'noAgent', 'harness'], ['cause', 'noCause', 'cause']] as const;
 
 export const handleFinishedRuns = projectSetRead(dashboardPolicies.processedAcross, searchParams => {
   const window = windowParam(searchParams);
@@ -51,7 +52,7 @@ export const handleFinishedRuns = projectSetRead(dashboardPolicies.processedAcro
   const limit = rawLimit === null ? FINISHED_RUNS_PAGE : Number(rawLimit);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > FINISHED_RUNS_PAGE)
     return badRequest(`limit must be a whole number from 1 to ${FINISHED_RUNS_PAGE}, not ${JSON.stringify(rawLimit)}; omit it for a page of ${FINISHED_RUNS_PAGE}`);
-  const filters: EndedRunFilters = {};
+  const filters: FinishedRunsPage['filters'] = {};
   for (const [param, none, field] of TEXT_FILTERS) {
     const value = searchParams.get(param);
     const recordedNone = searchParams.get(none);
