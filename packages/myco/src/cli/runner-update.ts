@@ -101,11 +101,11 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   if (!isLiveRunner(record)) throw new Error(`this machine is not registered with ${serverUrl}; run \`myco runner register ${serverUrl}\` first`);
   const update = runnerUpdater(serverUrl, deps, out);
   const leavingSource = deps.sourceArtifact === undefined && readInstallMarker(home)?.source === 'checkout';
-  const summary = (suffix: string, checked?: ReturnType<RunnerUpdateController['statusPayload']>): void => {
+  const summary = (suffix: string, checked?: ReturnType<RunnerUpdateController['statusPayload']>, queued?: string): void => {
     const status = checked ?? update.statusPayload();
     const transaction = readRunnerUpdateState(home).transaction;
-    const target = checked ? checked.latestVersion ?? checked.currentVersion
-      : transaction?.toVersion ?? status.lastResult?.toVersion ?? status.currentVersion;
+    const target = queued ?? (checked ? checked.latestVersion ?? checked.currentVersion
+      : transaction?.toVersion ?? status.lastResult?.toVersion ?? status.currentVersion);
     const channel = checked?.channel ?? selection.channel ?? transaction?.installMarker.channel ?? status.channel ?? 'unavailable';
     out(`Myco: from ${status.currentVersion} to ${target} on channel ${channel} (${suffix}).`);
   };
@@ -146,7 +146,9 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
-    summary('queued; binary unchanged until the runner is idle');
+    // Nothing has checked for a release yet, so only a version the request itself names is known.
+    const request = readRunnerUpdateState(home).requests?.[serverUrl];
+    summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
     out(`Runner is busy; the update is queued for between runs. Next: myco runner status --server ${serverUrl}`);
     return true;
   }
