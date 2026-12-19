@@ -162,6 +162,13 @@ describe('search across Projects', () => {
     expect(byId.pr_inline).toContain('spillneedle in an inline plan');
   });
 
+  it('refuses the cursor of a Project\'s own search, and is refused there, though both cover that Project alone', async () => {
+    const h = harness();
+    for (const id of ['sp_a', 'sp_b']) h.spore('proj_1', id, 'cobalt');
+    const own = '/api/projects/proj_1/search?q=cobalt&mode=fts&type=spore&limit=1', across = '/api/search?project=proj_1&q=cobalt&mode=fts&type=spore&limit=1';
+    for (const [from, to] of [[own, across], [across, own]]) expect(await h.get(`${to}&cursor=${(await h.get(from!)).body.nextCursor}`)).toMatchObject({ status: 400, body: { reasonCode: 'cursor_foreign' } });
+  });
+
   it('breaks a tie of score and time by the newest record, the same at every page size', async () => {
     const h = harness();
     h.session('proj_2', 's', 'cobalt tie');

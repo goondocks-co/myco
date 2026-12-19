@@ -71,7 +71,8 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   options: { highs: Partial<Record<DocumentKind, number>>; previous?: Partial<Record<DocumentKind, KindWindow>>; listed?: readonly number[] }): Promise<RankedWindow> {
   const { highs, previous = {} } = options;
   const older = options.previous !== undefined;
-  const kinds = Object.keys(highs) as DocumentKind[];
+  // The request names the kinds; a fence only says where one of them stands.
+  const kinds = documentKinds(request).filter((kind) => highs[kind] !== undefined);
   // Each remaining kind keeps its original budget as other kinds finish or wait for knowledge to finish.
   const share = windowShare(request.window, documentKinds(request).length);
   const { low } = docIdRange(request.filters);
@@ -126,7 +127,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   if (perWord) {
     const words = request.terms.map((_, t) => planKinds.map((kind, k) => ({ kind, ids: found[kinds.length + t * planKinds.length + k]!, partial: raw[kinds.length + t * planKinds.length + k]!.length > selections[kinds.length + t * planKinds.length + k]!.capacity })));
     const reached = words.flat().flatMap((w) => w.ids.slice(0, wordShare));
-    const plans = await plansOfDocuments(db, reached, request.sections);
+    const plans = await plansOfDocuments(db, projects, reached, request.sections);
     const perTerm = words.map((w) => new Set(w.flatMap(({ ids }) => ids.slice(0, wordShare)).flatMap((id) => plans.get(id) ?? [])));
     const listed = new Set([...(byKind.get('plan') ?? []), ...(byKind.get('chunk') ?? [])].flatMap((id) => plans.get(id) ?? []));
     const newest = new Map<string, { id: number; kind: DocumentKind }>();
@@ -158,11 +159,11 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   }
   const ranked = [...new Set([...byKind.values()].flat())].sort(compare);
   const planIds = new Set(planKinds.flatMap((kind) => byKind.get(kind) ?? []));
-  const plans = await plansOfDocuments(db, [...planIds], request.sections);
+  const plans = await plansOfDocuments(db, projects, [...planIds], request.sections);
   // On an older window, a plan one of whose matching documents lies above this window's fence was listed by a newer one.
   const listedAbove = new Set<string>();
   if (older) {
-    const excludedPlans = await plansOfDocuments(db, Object.values(previous).flatMap((kind) => kind?.excluded ?? []));
+    const excludedPlans = await plansOfDocuments(db, projects, Object.values(previous).flatMap((kind) => kind?.excluded ?? []));
     for (const owned of excludedPlans.values()) for (const plan of owned) listedAbove.add(plan);
     const matching = await matchingPlanDocuments(db, projects, request, [...new Set([...plans.values()].flat())]);
     for (const [plan, docs] of matching) if (docs.some((doc) => doc.doc_id > (highs[doc.kind] ?? -1))) listedAbove.add(plan);
@@ -197,7 +198,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
 export async function matchingPlanDocuments(db: RelationalStore, projects: readonly string[], request: SearchRequest, plans: readonly string[]):
   Promise<Map<string, { doc_id: number; kind: 'plan' | 'chunk' }[]>> {
   const range = docIdRange(request.filters);
-  const docs = (await documentsOfPlans(db, plans)).filter((doc) => doc.doc_id >= range.low && doc.doc_id <= range.high);
+  const docs = (await documentsOfPlans(db, projects, plans)).filter((doc) => doc.doc_id >= range.low && doc.doc_id <= range.high);
   const kinds = (['plan', 'chunk'] as const).map((kind) => ({ kind, ids: docs.filter((doc) => doc.kind === kind).map((doc) => doc.doc_id) })).filter((k) => k.ids.length > 0);
   const present = (await readWindows(db, [], kinds.map(({ kind, ids }) => ({ match: windowExpression(kind, projects, request), ids })))).lookups;
   const matched = new Set(kinds.flatMap((_, i) => [...present[i]!]));

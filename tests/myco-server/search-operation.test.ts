@@ -113,6 +113,11 @@ describe('a word search', () => {
     expect(tooLong).toMatchObject({ message: expect.stringContaining(`query has ${SEARCH_QUERY_MAX_CHARS + 1} characters; limit ${SEARCH_QUERY_MAX_CHARS}. Next call: myco_search`) });
     expect(await f.outcome('cobalt', { type: 'prompt' })).toMatchObject({ message: expect.stringContaining('send type card') });
     expect(await f.outcome('cobalt', { mode: 'fts', cursor: 'not-a-cursor' })).toMatchObject({ code: 'cursor_foreign' });
+    for (const id of ['b1', 'b2', 'b3']) f.spore(id, 'bounded');
+    const page = { mode: 'fts', limit: 1 } as const, first = (await f.search('bounded', page)).nextCursor!, second = (await f.search('bounded', { ...page, cursor: first })).nextCursor!;
+    for (const [held, over] of [[second, { n: -1 }], [second, { n: 99 }], [first, { q: [] }], [first, { f: { spore: -1 } }], [first, { b: `${JSON.parse(atob(first)).b}.x` }]] as const) {
+      expect(await f.outcome('bounded', { ...page, cursor: btoa(JSON.stringify({ ...JSON.parse(atob(held)), ...over })).replace(/=+$/, '') }), JSON.stringify(over)).toMatchObject({ code: 'cursor_foreign' });
+    }
     expect(await f.outcome('cobalt', { order: 'time', type: 'session' })).toMatchObject({ message: expect.stringContaining('use type spore, plan or card') });
   });
 

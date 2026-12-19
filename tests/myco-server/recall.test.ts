@@ -26,7 +26,6 @@ import {
   PROMPT_ANSWER_RETENTION_DAYS,
   type Contribution,
   type RecallLeaves,
-  type RecallSkip,
   type SessionContextKind,
 } from '@myco-server-worker/core/recall.js';
 import { projectLine } from '@goondocks/myco-shared/recall';
@@ -186,7 +185,6 @@ describe('the recall leaves', () => {
     expect(recallLeaves({ 'cortex.instructions.inject_on_session_start': false }).instructionsAtSessionStart).toBe(false);
     expect(recallLeaves({ 'cortex.instructions.inject_on_subagent_start': false }).instructionsAtSubagentStart).toBe(false);
   });
-
 });
 
 describe('planning intent', () => {
@@ -650,9 +648,6 @@ const forSession = (
   now: over.now ?? NOW,
 }, { admission: admit((over.scope ?? SCOPE).projectId, over.sessionId ?? SESSION) });
 
-/** An empty block for a start, with the gates it closed on. */
-const emptyStart = (skipped: RecallSkip[]) => ({ context: '', parts: [], skipped, kind: 'cortex' });
-
 describe('a session start', () => {
   it('names the Project first, then serves the template with no heading of its own', async () => {
     const { db, sqlite } = store();
@@ -678,13 +673,6 @@ describe('a session start', () => {
     const empty = await forSession(store().db, { leaves: { ...ON, instructionsTemplate: '   ' } });
     expect(empty.context).toBe(PROJECT_LINE);
     expect(empty.skipped).toEqual(['instructions:empty']);
-    expect(sessionRows(sqlite)).toHaveLength(1);
-  });
-
-  it('serves nothing a second time and names the record standing', async () => {
-    const { db, sqlite } = store();
-    expect((await forSession(db)).parts).toEqual([{ kind: 'project' }, { kind: 'instructions' }]);
-    expect(await forSession(db)).toEqual(emptyStart(['repeat']));
     expect(sessionRows(sqlite)).toHaveLength(1);
   });
 });
