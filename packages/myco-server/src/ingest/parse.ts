@@ -470,6 +470,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const setAside = new Map<number, SetAsideReason>();
     for (const offset of malformedOffsets) if (offset < windowEnd) setAside.set(offset, 'invalid_json');
     const input: ParserInput = { ...({view:true,identities:new Map<string,readonly string[]>(),toolPrompts:new ToolPromptLinks()}), lines: lines!, sessionId: target.sessionId, transcriptId: target.transcriptId, recordScheme, scheme, now, openPromptId: target.openPromptId ?? undefined, transcriptMeta, state, owners,
+      moreBytes: windowEnd < target.size,
       originPath: target.originPath, ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
       onSetAside: (line, reason) => {
         if (setAside.has(line.offset)) return;

@@ -189,11 +189,23 @@ async function v2ClaimKeys(lines: readonly ParsedLine[], sessionId: string): Pro
   return keys;
 }
 
+const TURN_END_REASONS = new Set(['end_turn', 'stop_sequence', 'refusal']);
+
 export const claudeCodeParser: TranscriptParser = {
   agent: 'claude-code',
   fidelity: 'full',
   schemes: ['claude-v1', 'claude-v2'],
   planTags: ['ultraplan'],
+
+  endsTurn(value, sessionId) {
+    return value.type === 'assistant' && claudeRecordBelongsToSession(value, sessionId)
+      && isBlock(value.message) && typeof value.message.stop_reason === 'string'
+      && TURN_END_REASONS.has(value.message.stop_reason);
+  },
+
+  messageId(value, sessionId) {
+    return value.type === 'assistant' && claudeRecordBelongsToSession(value, sessionId) && isBlock(value.message) ? str(value.message.id) : undefined;
+  },
 
   async claimKeys(lines, scheme, sessionId) {
     return scheme === 'claude-v2' ? v2ClaimKeys(lines, sessionId) : new Map();

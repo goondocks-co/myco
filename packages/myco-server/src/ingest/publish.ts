@@ -365,7 +365,7 @@ class SessionPublication {
       parserContext: context, lastReceivedAt: t.last_received_at, sessionEndedAt: this.doc.ended_at, imported: t.imported_at !== null,
       originPath: t.origin_path ?? undefined,
       ...(t.role === 'subagent' || t.role === 'primary' ? { role: t.role } : {}),
-      turnEnded: this.doc.working_since === null && Number(this.doc.last_turn_end_at) > Number(context?.mycoParserReplyLatestAt),
+      turnEnded: t.role !== 'subagent' && this.doc.working_since === null && Number(this.doc.last_turn_end_at) > Number(context?.mycoParserReplyLatestAt),
       launchParentSessionId: this.doc.launch_parent_session_id ?? undefined,
     };
   }
@@ -528,6 +528,12 @@ class SessionPublication {
     emit({ kind: 'document_transcript_fault', projectId: this.projectId, transcriptId: publication.transcript.transcript_id, failure });
   }
 
+  private unfinishedDue({ transcript }: Publication): number {
+    const idle = transcript.last_received_at + TRANSCRIPT_IDLE_MS;
+    const settled = transcriptEndDue(this.doc.ended_at, transcript.last_received_at);
+    return settled === null ? idle : Math.min(idle, settled);
+  }
+
   /** When a transcript waiting out a fault is tried again: the time from its last advance, within the session backoff. */
   private faultDue(publication: Publication): number {
     const since = this.now - (publication.transcript.updated_at ?? this.now);
@@ -684,7 +690,7 @@ class SessionPublication {
     const laterDue = [
       ...(this.scanDue === null ? [] : [this.scanDue]),
       ...this.publications.filter((pub) => this.directorySettled.has(pub.transcript.transcript_id) && pub.state !== 'failed' && pub.fault === undefined && pub.unfinished === 1)
-        .map((pub) => pub.transcript.last_received_at + TRANSCRIPT_IDLE_MS),
+        .map((pub) => this.unfinishedDue(pub)),
       ...this.publications.filter((pub) => this.directorySettled.has(pub.transcript.transcript_id) && pub.fault !== undefined).map((pub) => this.faultDue(pub)),
     ];
     const scanDue = laterDue.length === 0 ? null : Math.min(...laterDue);
