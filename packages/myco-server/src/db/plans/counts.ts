@@ -57,8 +57,8 @@ export function planCountSchemaStatements(): string[] {
   ];
 }
 
-/** Whether the caller named its Projects: a named set waits while any of them retires plans; an implicit one leaves those Projects out. */
-const NAMED = 'json_array_length({vNamed})>0';
+/** Whether the caller reads a set of its own: the Projects it named, or the one its credential is bound to. Such a set waits while any of them retires plans; an implicit one leaves those Projects out. */
+const NAMED = '(json_array_length({vNamed})>0 OR {vBound} IS NOT NULL)';
 const retiring = retiringPlansSql('j.project_id=v.project_id');
 const ready = admittedStatement<{ done: number }>('planCounts.ready', `SELECT done AND NOT (${NAMED} AND EXISTS(SELECT 1 FROM v WHERE ${retiring})) AS done
   FROM projection_catchup WHERE projection='${PLAN_COUNT_PROJECTION}' AND phase='${PLAN_COUNT_PHASE}'`);

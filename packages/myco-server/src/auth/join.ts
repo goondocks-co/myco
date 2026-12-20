@@ -1,4 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import { enrollmentCodes, type joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import { commitNamed, refused } from '../db/index.js';
 import { JOIN_REFUSED, joinIdentityRead, joinWrites } from '../db/identity/join.js';
@@ -8,7 +9,7 @@ import { MEMBER_ID_PREFIX } from '../constants.js';
 import { emit, StorageContractError } from '../telemetry.js';
 import { enrollmentKind, enrollmentTarget, explainEnrollment } from './enrollment.js';
 import { asMemberRole } from './roles.js';
-import { mintWrite } from './tokens.js';
+import { mintWrite, type CredentialIssue } from './tokens.js';
 import { stampRequestWrite } from '../core/activity.js';
 import { sha256Hex } from '../hash.js';
 
@@ -27,7 +28,7 @@ export interface JoinRequest {
   forProject?: boolean;
 }
 
-/** Exchanges admitted enrollment evidence for an attributable machine credential in one transaction. A refused join leaves the key and identity records unchanged. */
+/** Exchanges admitted enrollment evidence for an attributable machine credential in one transaction: a person's, or one bound to the code's Project for a sandbox. A refused join leaves the key and identity records unchanged. */
 export async function joinMember({ db, now }: { db: RelationalStore; now: number }, { key, machineId, forProject = false, ...runtime }: JoinRequest, source: 'device' | 'invitation' = 'invitation') {
   const { runtimeLabel = null, runtimeKind = null } = runtime;
   const refuseJoin = (code: JoinRefusal, reason: string) => {
@@ -37,11 +38,15 @@ export async function joinMember({ db, now }: { db: RelationalStore; now: number
   const kind = enrollmentKind(key, source === 'device');
   if (!kind) return refuseJoin('enrollment_unknown', 'enrollment key unknown');
   if (forProject && kind !== 'sandbox') return refuseJoin('enrollment_no_project', 'enrollment key no project');
+  if (!forProject && kind === 'sandbox') return refuseJoin('enrollment_unknown', 'enrollment key signs in a sandbox only');
   const keyHash = await sha256Hex(MYCO_TOKENS[kind].digestInput(key));
   const invitation = await enrollmentTarget(db, keyHash, kind);
   const memberId = invitation?.memberId ?? `${MEMBER_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(MEMBER_ID_BYTES)))}`;
 
-  const { statement: credential, issued } = await mintWrite(db, { memberId, machineId }, now, null, { runtimeLabel, runtimeKind });
+  // A sandbox key that names no code is refused by the admission, so what it would have been issued as is never stored.
+  const issue: CredentialIssue = kind === 'sandbox' && invitation?.projectId ? { purpose: credentialPurpose.key.sandbox, projectId: invitation.projectId, enrollmentId: invitation.id }
+    : { purpose: credentialPurpose.key.person };
+  const { statement: credential, issued } = await mintWrite(db, { memberId, machineId }, now, issue, { runtimeLabel, runtimeKind });
   const { admitted, member, claim, spend } = joinWrites({ keyHash, now, memberId, machineId, kind, runtimeLabel });
 
   let identityRow: { role?: unknown; memberLabel?: string | null; owner?: number } | undefined;

@@ -1,4 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { enrollmentPurpose } from '@goondocks/myco-shared/vocabulary';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { tryNameMemberFromLogin } from './members-admin.js';
 import { AUTH_SETUP_CODES, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
@@ -211,7 +212,7 @@ export async function approveDevice(actor: Administrator, { userCode }: DeviceAs
   if (row === null) return UNKNOWN_CODE;
   const { sub, login } = visitor();
   await tryNameMemberFromLogin(env.db, memberId, sub, login, env.platform.classifyError);
-  const mint = enrollmentMintWrite(now, row.expires_at - now, { kind: 'member', memberId }, row.device_hash, row.id, { role, memberId });
+  const mint = enrollmentMintWrite(now, row.expires_at - now, { kind: 'member', memberId }, row.device_hash, row.id, { purpose: enrollmentPurpose.key.device, role, memberId });
   return await decideDevice(actor, row, 'approved', mint.write) ? { approved: true } : { refused: 'approval_refused', status: 409 } satisfies DeviceRefused;
 }
 

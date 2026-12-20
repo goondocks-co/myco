@@ -15,6 +15,13 @@ function run(script: string, args: string[]) {
   return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
 }
 
+/** Applies rendered SQL statement by statement, as `wrangler d1 execute` reports each, and answers what failed. */
+function failures(sqlite: ReturnType<typeof schemaSqlite>, out: string): string[] {
+  return out.split('\n').filter((l) => !l.startsWith('--')).join('\n').split(';').map((x) => x.trim()).filter(Boolean).flatMap((statement) => {
+    try { sqlite.run(statement); return []; } catch (error) { return [`${statement.split('(')[0]!.trim()} — ${(error as Error).message}`]; }
+  });
+}
+
 describe('operator scripts', () => {
   it('mint prints a members row and the credential insert, applicable to a fresh database, without the raw token', () => {
     const { code, out, err } = run('mint-local.ts', ['mem_s', 'machine_s', '--rotating']);
@@ -28,7 +35,7 @@ describe('operator scripts', () => {
     for (const s of statements) sqlite.exec(s);
     expect(sqlite.query(`SELECT id, label, role, revoked_at FROM members WHERE id = 'mem_s'`).get())
       .toEqual({ id: 'mem_s', label: 'mem_s', role: 'admin', revoked_at: null });
-    expect((sqlite.query(`SELECT member_id, machine_id, bytes_written FROM member_credentials`).get() as any)).toEqual({ member_id: 'mem_s', machine_id: 'machine_s', bytes_written: 0 });
+    expect((sqlite.query(`SELECT member_id, machine_id, bytes_written, purpose FROM member_credentials`).get() as any)).toEqual({ member_id: 'mem_s', machine_id: 'machine_s', bytes_written: 0, purpose: 'person' });
     const row = sqlite.query(`SELECT id, predecessor_id, lineage_root, lineage_started_at, first_used_at, expires_at FROM member_credentials`).get() as any;
     expect(row).toEqual({ id: row.id, predecessor_id: null, lineage_root: row.id, lineage_started_at: row.expires_at - MEMBER_TOKEN_TTL_MS, first_used_at: null, expires_at: row.expires_at });
   });
@@ -78,15 +85,22 @@ describe('operator scripts', () => {
     expect(code).toBe(0);
     const sqlite = schemaSqlite({ foreignKeys: false });
     sqlite.exec(`INSERT INTO members (id, label, created_at, revoked_at, role) VALUES ('mem_s', 'mem_s', 1, NULL, 'admin')`);
-    // Applied statement by statement, as `wrangler d1 execute` reports each: the guard is the one that fails.
-    const statements = out.split('\n').filter((l) => !l.startsWith('--')).join('\n').split(';').map((x) => x.trim()).filter(Boolean);
-    const failed: string[] = [];
-    for (const statement of statements) {
-      try { sqlite.run(statement); } catch (error) { failed.push(`${statement.split('(')[0]!.trim()} — ${(error as Error).message}`); }
-    }
-    expect(failed).toEqual(['INSERT INTO _mint_refused_member_administers_deployment — CHECK constraint failed: _mint_refused_member_administers_deployment']);
+    expect(failures(sqlite, out)).toEqual(['INSERT INTO _mint_refused_member_administers_deployment — CHECK constraint failed: _mint_refused_member_administers_deployment']);
     expect(sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get()).toEqual({ c: 0 });
     expect(sqlite.query(`SELECT role FROM members WHERE id = 'mem_s'`).get()).toEqual({ role: 'admin' });
+  });
+
+  it('an enrolment key for a Project names a sponsor who is in it and grants nobody a role: without one it is not rendered, and applied for a person outside the Project it fails by name and stores nothing', () => {
+    for (const args of [['30', 'proj_s'], ['30', 'proj_s', 'mem_s', 'admin']]) expect(run('mint-enrollment.ts', args)).toMatchObject({ code: 2, out: '' });
+    const { code, out } = run('mint-enrollment.ts', ['30', 'proj_s', 'mem_s']);
+    expect(code).toBe(0);
+    const sqlite = schemaSqlite({ foreignKeys: false });
+    sqlite.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_s', 'proj_s', 0); INSERT INTO members (id, label, created_at, role) VALUES ('mem_s', 'mem_s', 1, 'member')`);
+    const stored = () => sqlite.query(`SELECT purpose, project_id, member_id FROM enrollment_authorities`).all();
+    expect({ failed: failures(sqlite, out), stored: stored() }).toEqual({ stored: [],
+      failed: ['INSERT INTO _mint_refused_project_or_sponsor — CHECK constraint failed: _mint_refused_project_or_sponsor'] });
+    sqlite.run(`UPDATE members SET role = 'admin' WHERE id = 'mem_s'`);
+    expect({ failed: failures(sqlite, out), stored: stored() }).toEqual({ failed: [], stored: [{ purpose: 'sandbox', project_id: 'proj_s', member_id: 'mem_s' }] });
   });
 
   it('mint refuses to run without a machine id', () => {

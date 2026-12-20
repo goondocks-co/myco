@@ -6,13 +6,13 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { backupSnapshot, BackupApplyError } from '@myco-server-worker/core/backup.js';
 import { restoreFailure } from '@myco-server-worker/core/restore-job.js';
 import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
-import { enrollmentMint, memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
+import { memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
 import { membershipChange, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_PROJECT_MEMBERSHIP } from '@myco-server-worker/db/schema-vNEXT-project-membership.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
-import { issueMemberToken } from './helpers/member-token.js';
+import { heldBefore } from './helpers/member-token.js';
 import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
@@ -35,9 +35,10 @@ const read = async (store: RelationalStore) => ({
 });
 
 async function exercise(db: RelationalStore, target: RelationalStore) {
-  await commit(db, memberIdentityInsert.bind(actorId, 'Creator', now, 'admin'), memberIdentityInsert.bind(memberId, 'Person', now, 'member'),
-    enrollmentMint.bind(null, memberId, 'member', 'enroll', 'hash', now, now + 100, null));
-  const { tokenId } = await issueMemberToken(db, { memberId, machineId: null }, now);
+  await commit(db, memberIdentityInsert.bind(actorId, 'Creator', now, 'admin'), memberIdentityInsert.bind(memberId, 'Person', now, 'member'));
+  await db.prepare("INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,member_id) VALUES ('enroll','hash',?,?,?)").bind(now, now + 100, memberId).run();
+  const tokenId = 'mt_before';
+  await heldBefore(db, tokenId, memberId);
   for (const store of [db, target]) await migrate(store);
   expect(await db.prepare('SELECT label,role,membership_revision FROM members WHERE id=?').bind(memberId).first())
     .toEqual({ label: 'Person', role: 'member', membership_revision: 0 });
@@ -106,7 +107,8 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   await sql("UPDATE projects SET archived_at=1,archived_by=? WHERE project_id='five'", actorId);
   await sql(`INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES
     ('a','five',1,?),('b','none',1,'revoked'),('c','none',1,NULL)`, memberId);
-  const person = await issueMemberToken(db, { memberId: machine, machineId: null }, now);
+  const person = { tokenId: 'mt_person' };
+  await heldBefore(db, person.tokenId, machine);
   await sql("INSERT INTO raw_credentials VALUES (?,NULL,'ambiguous')", person.tokenId);
   const sessions = 'INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)';
   await sql(`${sessions} VALUES ('one','prior',NULL,?1,1,1),('three','last',NULL,?1,1,1)`, person.tokenId);
@@ -141,11 +143,8 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   expect(await target.prepare('SELECT revoked_at,revoked_by FROM members WHERE id=?').bind(memberId).first())
     .toEqual({ revoked_at: now, revoked_by: FOREIGN_LINEAGE_REVOKER });
 
-  const { tokenId } = await issueMemberToken(db, { memberId, machineId: 'm' }, now);
-  const next = (predecessorId: string) => issueMemberToken(db, { memberId, machineId: 'm' }, now, { predecessorId, lineageRoot: tokenId, lineageStartedAt: now });
-  await next((await next(tokenId)).tokenId);
-  await issueMemberToken(db, { memberId: run, machineId: null }, now);
-  const modern = await issueMemberToken(db, { memberId, machineId: null }, now);
+  const tokenId = 'mt_root', modern = { tokenId: 'mt_modern' };
+  for (const [id, member, on, before] of [[tokenId, memberId, 'm', null], ['mt_next', memberId, 'm', tokenId], ['mt_last', memberId, 'm', 'mt_next'], ['mt_run', run, null, null], [modern.tokenId, memberId, null, null]] as const) await heldBefore(db, id, member, on, before);
   await sql("INSERT INTO raw_credentials VALUES ('ambiguous',?,'ambiguous'),('pruned',?,'recorded')", machine, actorId);
   await sql(`WITH RECURSIVE page(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM page WHERE n<124)
     ${sessions} SELECT 'one','s'||n,'m',?,1,1 FROM page`, tokenId);

@@ -5,6 +5,7 @@ import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
 import { assertion, commit, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
+import { demotionEndings } from './binding-endings.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
 
 export class OwnershipRefusal extends Error {
@@ -119,6 +120,7 @@ export async function changeMemberRole(db: RelationalStore, actor: string, membe
   const { change } = await revisionBound(() => commitNamed(db, {
     admitted: roleChangeAdmitted.bind(memberId, held ? 1 : 0, FOREIGN_LINEAGE_REVOKER, revision, before.role, actor, role),
     change: roleChange.bind(role, memberId),
+    ended: role === 'member' ? demotionEndings(memberId, actor, now) : [],
     audit: roleChangeAudit.bind(before.role, actor, now, memberId),
   }));
   const current = change.results[0];

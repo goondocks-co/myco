@@ -697,6 +697,7 @@
     "tests/myco-server/runs-page-cost.test.ts": 11925,
     "tests/myco-server/runs-page.test.ts": 653,
     "tests/myco-server/runs.test.ts": 2153,
+    "tests/myco-server/sandbox-sign-ins.test.ts": 1000,
     "tests/myco-server/scheduled-tasks.test.ts": 2637,
     "tests/myco-server/schema-template.test.ts": 40000,
     "tests/myco-server/schema.test.ts": 54107,

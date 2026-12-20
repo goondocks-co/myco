@@ -1,4 +1,4 @@
-import { runStatus, type FinishedRunStatus, type claimRefusal, type dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
+import { credentialPurpose, runStatus, type FinishedRunStatus, type claimRefusal, type dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
 import { refused } from '../db/index.js';
 import { CARDS_PENDING_HOLD } from '@goondocks/myco-shared/run-holds';
@@ -605,7 +605,7 @@ async function ceilingHolds(db: ServerEnv['db'], ceiling: ActorCeiling | undefin
 export async function launchDispatch(env: ServerEnv, prepared: PreparedDispatch, spec: LaunchSpec, now: number, options: { limits?: DispatchLimits; singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor } = {}): Promise<Launched> {
   if (!hasTaskRuntime(env, prepared.task) || env.harnessLaunch === undefined) throw new Error('harness runtime unbound after preparation');
   const timeoutSeconds = spec.timeoutSeconds ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS;
-  const mint = await mintWrite(env.db, { memberId: HARNESS_MEMBER_ID, machineId: HARNESS_MACHINE_ID }, now, null, NO_RUNTIME_CLAIMS, { rotates: false });
+  const mint = await mintWrite(env.db, { memberId: HARNESS_MEMBER_ID, machineId: HARNESS_MACHINE_ID }, now, { purpose: credentialPurpose.key.run }, NO_RUNTIME_CLAIMS, { rotates: false });
   const minted = mint.issued;
   const setup = [
     ensureMemberStatement(env.db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime'),

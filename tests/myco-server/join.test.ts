@@ -32,7 +32,7 @@ const rig = async (opts: { sourceLimit?: number } = {}) => {
   return {
     e, now, members, seededMembers,
     join: (body: unknown) => worker.fetch(joinRequest(body), e.env),
-    key: (options: Partial<Parameters<typeof issueEnrollmentAuthority>[2]> = {}) => issueEnrollmentAuthority(e.db, now, { issuer: { kind: 'operator' }, role: 'member', ...options }),
+    key: (options: { role?: 'admin' | 'member'; memberId?: string | null; ttlMs?: number; issuer?: Parameters<typeof issueEnrollmentAuthority>[2]['issuer'] } = {}) => issueEnrollmentAuthority(e.db, now, { issuer: { kind: 'operator' }, role: 'member', ...options }),
     credential: (id: string) => e.sqlite.query(`SELECT member_id, machine_id, runtime_label, runtime_kind, predecessor_id, bytes_written FROM member_credentials WHERE id = ?`).get(id) as Record<string, unknown>,
   };
 };
@@ -47,8 +47,6 @@ describe('member join', () => {
     expect(MEMBER_TOKEN_PATTERN.test(body.token as string)).toBe(true);
     expect((body.memberId as string).startsWith('mem_')).toBe(true);
     expect((body.tokenId as string).startsWith('mt_')).toBe(true);
-    // The member is named by the server. Nothing the joiner sent decides it.
-    expect(body.memberId).not.toBe('machine_j');
 
     expect(r.credential(body.tokenId as string)).toEqual({
       member_id: body.memberId, machine_id: 'machine_j', runtime_label: 'laptop', runtime_kind: 'persistent',
@@ -132,6 +130,9 @@ describe('member join', () => {
     expect([a, b].map((o) => o.joined).sort()).toEqual([false, true]);
     expect([a, b].find((o) => o.joined === false)).toMatchObject({ code: 'identity_claimed' });
     expect((r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials WHERE machine_id = 'machine_race'`).get() as any).c).toBe(1);
+    // The one refused leaves no member, and its key unspent.
+    expect(r.members() - r.seededMembers).toBe(1);
+    expect((r.e.sqlite.query(`SELECT COUNT(*) c FROM enrollment_authorities WHERE used_at IS NULL`).get() as any).c).toBe(1);
   });
 
   it('refuses a key that is unknown, spent, expired or revoked, and issues nothing for any of them', async () => {
@@ -210,19 +211,18 @@ describe('a refused join leaves no trace', () => {
     spent: one(e, `SELECT COUNT(*) c FROM enrollment_authorities WHERE used_at IS NOT NULL`),
   });
 
-  it('refuses identity_claimed with the members count and the invitation unchanged', async () => {
+  it('refuses identity_claimed with every row a join writes as it was and the invitation unspent', async () => {
     const r = await rig();
     const joined = await r.key();
     expect((await json(await r.join({ key: joined.key, machineId: 'local_34e40e49' }))).joined).toBe(true);
 
     // A second, new-member invitation, presented by the machine that already joined.
     const contested = await r.key();
-    const before = { members: r.members(), open: openInvitations(r.e) };
+    const before = { ...counts(r.e), open: openInvitations(r.e) };
     const answer = await json(await r.join({ key: contested.key, machineId: 'local_34e40e49' }));
 
     expect(answer).toMatchObject({ joined: false, code: 'identity_claimed' });
-    expect(r.members()).toBe(before.members);
-    expect(openInvitations(r.e)).toBe(before.open);
+    expect({ ...counts(r.e), open: openInvitations(r.e) }).toEqual(before);
     // Redeemable in fact, not only unspent on paper: another machine takes it.
     const second = await json(await r.join({ key: contested.key, machineId: 'other_machine' }));
     expect(second.joined).toBe(true);
@@ -256,62 +256,6 @@ describe('a refused join leaves no trace', () => {
     expect(r.members()).toBe(before);
   });
 
-  it('refuses an unknown key ahead of a contested identity', async () => {
-    const r = await rig();
-    const joined = await r.key();
-    expect((await json(await r.join({ key: joined.key, machineId: 'local_34e40e49' }))).joined).toBe(true);
-    const before = r.members();
-
-    // A well-formed key this Deployment never minted, from the machine that holds an identity.
-    const unknown = `${'k'.repeat(43)}`;
-    const answer = await json(await r.join({ key: unknown, machineId: 'local_34e40e49' }));
-    expect(answer).toMatchObject({ joined: false, code: 'enrollment_unknown' });
-    expect(r.members()).toBe(before);
-  });
-
-  it('refuses a spent key as already_used rather than as a claimed identity', async () => {
-    const r = await rig();
-    const key = await r.key();
-    expect((await json(await r.join({ key: key.key, machineId: 'first_machine' }))).joined).toBe(true);
-    const before = r.members();
-
-    const answer = await json(await r.join({ key: key.key, machineId: 'second_machine' }));
-    expect(answer).toMatchObject({ joined: false, code: 'enrollment_used' });
-    expect(r.members()).toBe(before);
-  });
-
-  it('leaves no claim, no credential and no spend when the identity is held', async () => {
-    const r = await rig();
-    const joined = await r.key();
-    expect((await json(await r.join({ key: joined.key, machineId: 'local_34e40e49' }))).joined).toBe(true);
-    const before = counts(r.e);
-
-    const contested = await r.key();
-    expect((await json(await r.join({ key: contested.key, machineId: 'local_34e40e49' })))).toMatchObject({ joined: false, code: 'identity_claimed' });
-    expect(counts(r.e)).toEqual(before);
-    expect(unspent(r.e)).toBe(1);
-  });
-
-  it('leaves no write at all when the key itself is refused', async () => {
-    const r = await rig();
-    const before = counts(r.e);
-    const expired = await issueEnrollmentAuthority(r.e.db, r.now - ENROLLMENT_TTL_MS - 60_000, { issuer: { kind: 'operator' }, role: 'member' });
-    const answer = await json(await r.join({ key: expired.key, machineId: 'fresh_machine' }));
-    expect(answer).toMatchObject({ joined: false, code: 'enrollment_expired' });
-    expect(counts(r.e)).toEqual(before);
-  });
-
-  it('issues a credential for a machine claiming its own identity in the same transaction', async () => {
-    // The claim the batch inserts must not invalidate the credential's own gate.
-    const r = await rig();
-    const key = await r.key();
-    const answer = await json(await r.join({ key: key.key, machineId: 'brand_new_machine' }));
-    expect(answer.joined).toBe(true);
-    expect(r.credential(answer.tokenId as string)).toMatchObject({ machine_id: 'brand_new_machine' });
-    const claim = r.e.sqlite.query(`SELECT member_id FROM machine_claims WHERE machine_id = ?`).get('brand_new_machine') as { member_id: string };
-    expect(claim.member_id).toBe(answer.memberId as string);
-  });
-
   it.each(['credential', 'activity'] as const)('writes nothing and leaves the key unspent when the %s write faults', async (stage) => {
     const r = await rig();
     const key = await r.key();
@@ -340,6 +284,7 @@ describe('a refused join leaves no trace', () => {
     const revoked = await r.key();
     await revokeEnrollmentAuthority(r.e.db, revoked.id, r.now, 'mem_admin');
 
+    const before = counts(r.e);
     const codes: [string, string][] = [
       ['A'.repeat(43), 'enrollment_unknown'],
       [revoked.key, 'enrollment_revoked'],
@@ -349,6 +294,7 @@ describe('a refused join leaves no trace', () => {
     for (const [key, code] of codes) {
       expect(await json(await r.join({ key, machineId: 'taken_machine' }))).toMatchObject({ joined: false, code });
     }
+    expect(counts(r.e)).toEqual(before);
     // Only a key nothing refuses reports the identity.
     const clean = await r.key();
     expect(await json(await r.join({ key: clean.key, machineId: 'taken_machine' }))).toMatchObject({ joined: false, code: 'identity_claimed' });
@@ -387,38 +333,5 @@ describe('a refused join leaves no trace', () => {
     const r = await rig();
     const db = { ...r.e.db, prepare: () => { throw new Error('storage unavailable'); } };
     expect(await joinMember({ db, now: r.now }, { key: 'malformed', machineId: 'fresh_machine' })).toMatchObject({ joined: false, code: 'enrollment_unknown' });
-  });
-
-  it('refuses a root credential whose admission fails, rather than issuing one unconditionally', async () => {
-    const r = await rig();
-    const holder = await r.key();
-    expect((await json(await r.join({ key: holder.key, machineId: 'taken_machine' }))).joined).toBe(true);
-    const before = counts(r.e);
-
-    // A join mints a ROOT credential, which carries no predecessor; its admission
-    // must still gate the insert.
-    const contested = await r.key();
-    expect(await json(await r.join({ key: contested.key, machineId: 'taken_machine' }))).toMatchObject({ joined: false, code: 'identity_claimed' });
-    expect(counts(r.e).credentials).toBe(before.credentials);
-  });
-
-  it('still decides one holder when two joins present one identity at once', async () => {
-    const r = await rig();
-    const [a, b] = [await r.key(), await r.key()];
-    const before = r.members();
-
-    const [first, second] = await Promise.all([
-      r.join({ key: a.key, machineId: 'shared_machine' }).then(json),
-      r.join({ key: b.key, machineId: 'shared_machine' }).then(json),
-    ]);
-    const joinedCount = [first, second].filter((answer) => answer.joined === true).length;
-    const refusedCount = [first, second].filter((answer) => answer.code === 'identity_claimed').length;
-    expect(joinedCount).toBe(1);
-    expect(refusedCount).toBe(1);
-    // Exactly one credential exists for the contested identity.
-    const credentials = (r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials WHERE machine_id = ?`).get('shared_machine') as { c: number }).c;
-    expect(credentials).toBe(1);
-    expect(r.members()).toBe(before + 1);
-    expect(unspent(r.e)).toBe(1);
   });
 });

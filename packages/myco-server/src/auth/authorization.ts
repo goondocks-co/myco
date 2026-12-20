@@ -88,10 +88,7 @@ export function callerProjects(scope: ReadScope | ProjectSet): AdmittedProjects 
   if (scope.kind === 'one') SingleProject.destination(scope); else SelectedProjects.destinations(scope);
   const { relation } = scope;
   if (relation.kind === 'bound') return Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.projectId]) });
-  if (relation.kind === 'mine') return relation.restriction != null
-    ? Object.freeze({ kind: 'named', projectIds: Object.freeze([relation.restriction]) })
-    : Object.freeze({ kind: 'mine', memberId: relation.memberId });
-  return Object.freeze({ kind: 'unrestricted' });
+  return relation;
 }
 
 type Scope = ReadScope | ProjectSet | Readonly<
@@ -147,7 +144,8 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
   if (subject.kind === 'run') Object.assign(resource, { projectId: held?.projectId, runId: held?.id, tokenId: held?.dispatchedBy, attempt: subject.attempt });
   switch (resolver) {
     case 'self-enrollment': return enrollmentResourceOf(snapshot, subject.memberId ?? '', 'member');
-    case 'enrollment': return enrollmentResourceOf(snapshot, memberId || null, selectors.body.role === 'admin' ? 'admin' : 'member');
+    // A sandbox code grants no role, so an administrator sponsoring their own asks for nothing more than a new invitation does.
+    case 'enrollment': return enrollmentResourceOf(snapshot, memberId && !(memberId === subject.memberId && selectors.body.projectId !== undefined) ? memberId : null, selectors.body.role === 'admin' ? 'admin' : 'member');
     case 'machine': return machineResourcesOf(snapshot, kind as 'machine' | 'machine-settings' | 'credential', [machineId])[0]!;
     case 'credential': return credentialResourceOf(snapshot, tokenId);
     case 'member': {

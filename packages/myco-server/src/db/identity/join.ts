@@ -22,6 +22,7 @@ const joinAdmitted = assertion<[keyHash: string, now: number, memberId: string, 
     AND NOT EXISTS (SELECT 1 FROM machine_claims WHERE machine_id=?4 AND member_id<>?3)
     AND NOT EXISTS (SELECT 1 FROM device_requests WHERE device_hash=?1 AND (machine_id<>?4 OR decision IS NOT 'approved'))`,
 });
+/** A new person's row, at the role their code grants. */
 const joinMember = write<[memberId: string, now: number, keyHash: string]>({
   name: 'enrollment.joinMember',
   sql: 'INSERT OR IGNORE INTO members(id,label,created_at,revoked_at,role) SELECT ?1,?1,?2,NULL,role FROM enrollment_authorities WHERE key_hash=?3',
@@ -42,12 +43,12 @@ const joinIdentity = read<[loginKeyPrefix: string, tokenId: string], { role: unk
 
 interface JoinFacts { keyHash: string; now: number; memberId: string; machineId: string; kind: string; runtimeLabel: string | null }
 
-/** One join's statements for the caller's `commitNamed`: the admission first, so a refusal leaves no member, claim, credential or spend. */
-export function joinWrites(facts: JoinFacts): { admitted: Bound; member: Bound; claim: Bound; spend: Bound<{ id: string }> } {
+/** One join's statements for the caller's `commitNamed`: the admission first, so a refusal leaves no member, claim, credential or spend. A sandbox belongs to the person who sponsors it and adds no member. */
+export function joinWrites(facts: JoinFacts): { admitted: Bound; member: readonly Bound[]; claim: Bound; spend: Bound<{ id: string }> } {
   const { keyHash, now, memberId, machineId, kind, runtimeLabel } = facts;
   return {
     admitted: joinAdmitted.bind(keyHash, now, memberId, machineId, kind),
-    member: joinMember.bind(memberId, now, keyHash),
+    member: kind === 'sandbox' ? [] : [joinMember.bind(memberId, now, keyHash)],
     claim: joinMachineClaim.bind(machineId, memberId, now, runtimeLabel),
     spend: joinSpend.bind(now, machineId, keyHash),
   };

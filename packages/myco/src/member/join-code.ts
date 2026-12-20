@@ -14,9 +14,9 @@ import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protoco
  * sandbox needs one environment variable rather than a server URL, a token and
  * a project id that have to agree.
  *
- * One string, two carriers. A person is handed it as a link and runs
- * `myco login`; a sandbox is handed it as `MYCO_JOIN_CODE` and exchanges it on
- * its first hook. Both land here.
+ * One form, two kinds. A person is handed a link and runs `myco login`; a
+ * sandbox is handed one of its own as `MYCO_JOIN_CODE` and exchanges it on its
+ * first hook. Both land here, and the Deployment spends neither for the other.
  *
  * The exchange is serialized under the registry lock, held across the network
  * call. A join code is single-use, so two hooks starting together would

@@ -14,8 +14,6 @@ const STOP_WRITE = /^UPDATE member_credentials SET revoked_at\s*=/i;
 /** A change no route makes yet, made on the serving store by the test that needs it. */
 export type Standing =
   | { change: 'remove'; memberId: string; projectId: string }
-  | { change: 'bind'; tokenId: string; projectId: string }
-  | { change: 'unbind'; tokenId: string }
   | { change: 'account'; memberId: string; githubId: string | null }
   | { change: 'pauseSwitch'; switchId: string }
   | { change: 'place' };
@@ -34,15 +32,6 @@ async function changeStanding(db: RelationalStore, standing: Standing): Promise<
       await changeMembership(db, { via: 'remove', memberId: standing.memberId, projectId: standing.projectId, actorId: owner.id, now, ...held });
       return;
     }
-    // Replaced by a sandbox sign-in, which makes a bound credential itself, when the sign-in lands.
-    case 'bind':
-      await db.prepare("UPDATE member_credentials SET rotates = 0, purpose = 'sandbox', bound_project_id = ?1, source_enrollment_id = 'parity-sandbox-' || id WHERE id = ?2")
-        .bind(standing.projectId, standing.tokenId).run();
-      return;
-    // Replaced by the sign-in's own end, beside the one above.
-    case 'unbind':
-      await db.prepare('UPDATE member_credentials SET binding_ended_at = ?1 WHERE id = ?2').bind(now, standing.tokenId).run();
-      return;
     // Stays: a Deployment whose administrators never signed in is one setup leaves, and none is left once a walk has people.
     case 'account':
       await db.prepare('UPDATE members SET github_id = ?1 WHERE id = ?2').bind(standing.githubId, standing.memberId).run();
@@ -73,7 +62,7 @@ async function everyRow(db: RelationalStore): Promise<Record<string, string[]>> 
 /** A run the Deployment dispatched to a runtime of its own, recorded as a dispatch records it, with the credential its launch would carry. */
 async function dispatched(db: RelationalStore, { projectId, task }: { projectId: string; task: string }): Promise<{ runId: string; token: string }> {
   const now = Date.now(), runId = `run_${crypto.randomUUID()}`;
-  const mint = await mintWrite(db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now, null, NO_RUNTIME_CLAIMS, { rotates: false });
+  const mint = await mintWrite(db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now, { purpose: 'run' }, NO_RUNTIME_CLAIMS, { rotates: false });
   const recorded = await recordDispatch(db, { projectId }, { id: runId, agentId: HARNESS_AGENT_ID, task, provider: 'ollama', model: null, runContext: null, dispatchedBy: mint.issued.tokenId, startedAt: now },
     { limits: NO_LIMITS, now, setup: [ensureMemberWrite(db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime'), ensureAgentWrite(db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: 'ollama', model: null, enabled: true }, now), mint.statement] });
   if (!recorded) throw new Error(`no ${task} run was recorded`);

@@ -503,7 +503,7 @@ const STEPS: readonly SetupStep[] = [
       await consent(ctx, 'device', { url: answers.url, action: 'Sign this machine in' }, 'Sign this machine in through device approval?', ctx.explicitJoin || ctx.yes);
       const ok = await (ctx.deps.login ?? login)([ctx.deps.loginAddress ?? answers.url], {
         ...ctx.deps.loginDeps, mycoHome: ctx.home, cwd: answers.root, fetch: ctx.deps.fetch, provision: 'defer',
-        setupCapture: { connectsProject: answers.root !== undefined, deferHistory: history => { ctx.signInHistory = history; } },
+        setupCapture: { connectsProject: answers.root !== undefined },
         stdout: ctx.out, stderr: ctx.deps.stderr, now: ctx.deps.now, sleep: ctx.deps.sleep,
       });
       if (!ok) throw new Error('Sign-in did not finish; run myco setup again to resume.');

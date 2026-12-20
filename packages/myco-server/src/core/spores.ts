@@ -257,7 +257,8 @@ export async function listSporePageAcross(db: RelationalStore, admitted: Admitte
   if (o.cursor !== undefined && after === null) return null;
   const limit = limitOf(o.limit);
   const count = counted(o);
-  const only = after === null && admitted.kind === 'named' && admitted.projectIds.length === 1 ? admitted.projectIds[0]! : null;
+  const asked = admitted.kind === 'named' ? admitted.projectIds : admitted.kind === 'mine' && admitted.restriction ? [admitted.restriction] : [];
+  const only = after === null && asked.length === 1 ? asked[0]! : null;
   const [rows, first, later, embedded] = await Promise.all([
     readSporePage(db, { scope: admitted, filters: filtersOf(o), after, limit }),
     count === null || after !== null ? null : sporeTotalAndFacets(db, admitted, readable, count),

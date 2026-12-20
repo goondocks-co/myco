@@ -1,6 +1,8 @@
+import { enrollmentPurpose, type EnrollmentPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { MemberRole } from '../../auth/roles.js';
 import type { Bound } from '../index.js';
-import { read, write } from '../index.js';
+import { first, read, write } from '../index.js';
+import { standingSql } from '../auth/visibility.js';
 import { enrollmentAuthorityPredicate, memberWritePredicate } from '../auth/write-predicates.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { prepareBound } from '../kernel/statement.js';
@@ -18,18 +20,29 @@ const firstOwnerIdentity = write<[id: string, label: string, now: number, role: 
 export const firstOwnerMemberWrite = (id: string, label: string, now: number, role: MemberRole, receiptKey: string): Bound<never, 'write'> =>
   firstOwnerIdentity.bind(id, label, now, role, receiptKey, id);
 
-/** The fixed mint of an invitation or device approval: issuer and recipient authority are decided by this statement. */
-export const enrollmentMint = write<[issuer: string | null, memberId: string | null, role: MemberRole, id: string, keyHash: string, now: number, expiresAt: number, projectId: string | null], { id: string }>({
+/** The fixed mint of an invitation, a device approval or a sandbox code: issuer, recipient and sponsor authority are decided by this statement. */
+export const enrollmentMint = write<[issuer: string | null, memberId: string | null, role: MemberRole, id: string, keyHash: string, now: number, expiresAt: number, projectId: string | null, purpose: EnrollmentPurpose], { id: string }>({
   name: 'enrollment.mint',
-  sql: `INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,used_at,used_by_runtime,revoked_at,created_by_member,member_id,role,project_id)
-    SELECT candidate.id,?5,?6,?7,NULL,NULL,NULL,candidate.created_by_member,candidate.member_id,candidate.role,?8
-      FROM (SELECT ?1 AS created_by_member,?2 AS member_id,?3 AS role,?4 AS id) candidate
+  sql: `INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,used_at,used_by_runtime,revoked_at,created_by_member,member_id,role,project_id,purpose)
+    SELECT candidate.id,?5,?6,?7,NULL,NULL,NULL,candidate.created_by_member,candidate.member_id,candidate.role,candidate.project_id,candidate.purpose
+      FROM (SELECT ?1 AS created_by_member,?2 AS member_id,?3 AS role,?4 AS id,?8 AS project_id,?9 AS purpose) candidate
      WHERE ${enrollmentAuthorityPredicate('candidate')} RETURNING id`,
 });
 
-export const matchesEnrollment = (kind: string) =>
-  `(CASE WHEN EXISTS(SELECT 1 FROM device_requests d WHERE d.device_hash=a.key_hash AND d.id=a.id)
-    THEN 'device' WHEN a.project_id IS NOT NULL THEN 'sandbox' ELSE 'invitation' END)=${kind}`;
+const sandboxSponsor = read<[sponsor: string, project: string], { archived: number; standing: number }>({
+  name: 'enrollment.sandboxSponsor',
+  sql: `SELECT archived_at IS NOT NULL AS archived,${standingSql('?1', '?2')} AS standing FROM projects WHERE project_id=?2`,
+});
+/** Why a Project takes no sandbox of this sponsor, or null where neither is the reason. */
+export async function sandboxRefusal(db: RelationalStore, sponsor: string, project: string): Promise<'project_archived' | 'sponsor_not_in_project' | null> {
+  const row = await first(db, sandboxSponsor.bind(sponsor, project));
+  return row?.archived === 1 ? 'project_archived' : row?.standing === 0 ? 'sponsor_not_in_project' : null;
+}
+
+const stored = enrollmentPurpose.key;
+/** A key spends only the code its own form was issued for, as the code's stored purpose says. */
+export const matchesEnrollment = (kind: string) => `(CASE a.purpose WHEN '${stored.device}' THEN 'device' WHEN '${stored.sandbox}' THEN 'sandbox'
+    WHEN '${stored.invite}' THEN 'invitation' WHEN '${stored.bootstrap}' THEN 'invitation' END)=${kind}`;
 
 export const enrollmentTargetRead = read<[keyHash: string, kind: string], { id: string; member_id: string | null; role: string; project_id: string | null }>({
   name: 'enrollment.target', sql: `SELECT id,member_id,role,project_id FROM enrollment_authorities a WHERE key_hash=?1 AND ${matchesEnrollment('?2')}`,

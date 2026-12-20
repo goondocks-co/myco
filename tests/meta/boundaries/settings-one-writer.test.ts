@@ -45,7 +45,7 @@ describe('settings one writer', () => {
         moduleKey(join(SRC, 'platform', 'bun', 'recovered-deployment.ts')),
         moduleKey(join(SRC, 'operator', 'recovery.ts')),
       ])],
-      [family + 'machines.ts', new Set([moduleKey(join(SRC, 'core', 'machine-settings.ts'))])],
+      [family + 'machines.ts', new Set([moduleKey(join(SRC, 'core', 'machine-settings.ts')), moduleKey(join(SRC, 'db', 'identity', 'binding-endings.ts'))])],
       [family + 'runner-secret-health.ts', new Set([
         moduleKey(join(SRC, 'core', 'worker-claim.ts')),
         moduleKey(join(SRC, 'db', 'schema-steps-runner-secret-health.ts')),

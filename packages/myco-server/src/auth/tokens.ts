@@ -1,4 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import { commitNamed, refused, rows, type Bound } from '../db/index.js';
 import { credentialInsert } from '../db/runs/claim-companions.js';
 import { retireOwnedCredentialWrite } from '../db/identity/member-credential-retirement.js';
@@ -54,6 +55,15 @@ interface TokenLineage {
   lineageStartedAt: number;
 }
 
+/**
+ * What a credential is issued as. A root says its purpose, and a sandbox's the Project it is bound to and the code it
+ * was issued for; a successor names only the chain it joins, and the insert takes the rest from the row it replaces.
+ */
+export type CredentialIssue =
+  | { purpose: typeof credentialPurpose.key.person | typeof credentialPurpose.key.run }
+  | { purpose: typeof credentialPurpose.key.sandbox; projectId: string; enrollmentId: string }
+  | { succeeds: TokenLineage };
+
 /** What a refresh needs of the presented token. */
 type RefreshSubject = Pick<MemberAuth, 'memberId' | 'tokenId' | 'machineId' | 'expiresAt' | 'lineageRoot' | 'lineageStartedAt' | 'runtime'>;
 
@@ -96,28 +106,31 @@ interface MintOptions {
 }
 
 
-/** The one INSERT into member_credentials, prepared and unrun: a fresh token and id, the digest stored, `bytes_written` at 0, the runtime claims as given, whether it rotates, and the lineage columns — its own id and `nowMs` for a root, the inherited chain for a successor. The row expires one TTL from now. A successor's row always rotates, and is written only while its predecessor is still live and rotates at the instant of the insert (the statement's returned row says whether it was); a root has no predecessor. The optional claim definition conjoins its admission. */
+/** The one INSERT into member_credentials, prepared and unrun: a fresh token and id, the digest stored, `bytes_written` at 0, the runtime claims as given, whether it rotates, what it was issued as, and the lineage columns — its own id and `nowMs` for a root, the inherited chain for a successor. The row expires one TTL from now. A successor's row always rotates, and is written only while its predecessor is still live and rotates at the instant of the insert (the statement's returned row says whether it was); a root has no predecessor. The optional claim definition conjoins its admission. */
 function memberTokenInsert(
-  member: { memberId: string; machineId: string | null }, nowMs: number, lineage: TokenLineage | null, tokenId: string, digest: string, runtime: RuntimeClaims,
+  member: { memberId: string; machineId: string | null }, nowMs: number, issue: CredentialIssue, tokenId: string, digest: string, runtime: RuntimeClaims,
   options: MintOptions,
 ): { statement: Bound<{ id: string }, 'write'>; expiresAt: number } {
   const { claim } = options;
+  const lineage = 'succeeds' in issue ? issue.succeeds : null;
+  const purpose = 'succeeds' in issue ? null : issue.purpose;
+  const binding = 'projectId' in issue ? [issue.projectId, issue.enrollmentId] : [null, null];
   const predecessorId = lineage === null ? null : lineage.predecessorId;
   const lineageRoot = lineage === null ? tokenId : lineage.lineageRoot;
   const lineageStartedAt = lineage === null ? nowMs : lineage.lineageStartedAt;
   const rotates = lineage !== null || options.rotates !== false ? 1 : 0;
   const expiresAt = nowMs + MEMBER_TOKEN_TTL_MS;
-  const values = [tokenId, member.memberId, member.machineId, digest, nowMs, expiresAt, predecessorId, lineageRoot, lineageStartedAt, runtime.runtimeLabel, runtime.runtimeKind, rotates, predecessorId, predecessorId, predecessorId];
+  const values = [tokenId, member.memberId, member.machineId, digest, nowMs, expiresAt, predecessorId, lineageRoot, lineageStartedAt, runtime.runtimeLabel, runtime.runtimeKind, rotates, purpose, ...binding];
   const statement = claim === undefined ? credentialInsert.bind(...values) : claim.write.bind(...values,...claim.values);
   return { statement, expiresAt };
 }
 
 export async function mintWrite(db: RelationalStore, member: {memberId:string;machineId:string|null}, nowMs:number,
-  lineage:TokenLineage|null, runtime:RuntimeClaims, options:MintOptions = {}): Promise<{statement:Bound<{ id: string },'write'>;issued:IssuedMemberToken}> {
+  issue:CredentialIssue, runtime:RuntimeClaims, options:MintOptions = {}): Promise<{statement:Bound<{ id: string },'write'>;issued:IssuedMemberToken}> {
   const kind = member.memberId === HARNESS_MEMBER_ID ? 'run' : 'member';
   const token = mintMemberToken(kind);
   const tokenId=`${TOKEN_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(TOKEN_ID_BYTES)))}`;
-  const inserted=memberTokenInsert(member,nowMs,lineage,tokenId,await sha256Hex(MYCO_TOKENS[kind].digestInput(token)),runtime,options);
+  const inserted=memberTokenInsert(member,nowMs,issue,tokenId,await sha256Hex(MYCO_TOKENS[kind].digestInput(token)),runtime,options);
   return {statement:inserted.statement,issued:{token,tokenId,expiresAt:inserted.expiresAt}};
 }
 
@@ -159,7 +172,7 @@ export async function revokeMemberLineage(db: RelationalStore, tokenId: string, 
   return { revoked: (await rows(db, revokeLineageWrite(nowMs, revokedBy, tokenId))).length };
 }
 
-/** The window opens at `expires_at − MEMBER_TOKEN_REFRESH_WINDOW_MS`; earlier, the answer is `refresh_too_early` with the instant it opens. It stays open past the token's own expiry: a token that lapsed with its holder offline still asks for its successor until `MEMBER_LINEAGE_IDLE_MS` after its own `issued_at` (`lineageInactive`); past that it answers `lineage_expired`, the code every member build treats as final. A lineage is never refused for its age: every successor expires one TTL from its refresh. Past both checks, one batch revokes the live, never-used successor this token may already have and inserts the new one, and the answer carries the successor's own window start as `refreshAfter`. Both statements act only while the presented token is still live at that instant (`TOKEN_LIVE` on each): a token revoked in between changes nothing — its banked successor stays as it is — and raises `TokenRevokedError`. The presented token stays live; the successor's first authenticated use revokes it. */
+/** The window opens at `expires_at − MEMBER_TOKEN_REFRESH_WINDOW_MS`; earlier, the answer is `refresh_too_early` with the instant it opens. It stays open past the token's own expiry: a token that lapsed with its holder offline still asks for its successor until `MEMBER_LINEAGE_IDLE_MS` after its own `issued_at` (`lineageInactive`); past that it answers `lineage_expired`, the code every member build treats as final. A lineage is never refused for its age: every successor expires one TTL from its refresh. Past both checks, one batch revokes the live, never-used successor this token may already have and inserts the new one, and the answer carries the successor's own window start as `refreshAfter`. Both statements act only while the presented token is still live at that instant: a token revoked in between changes nothing — its banked successor stays as it is — and raises `TokenRevokedError`. The presented token stays live; the successor's first authenticated use revokes it. */
 export async function refreshMemberToken(db: RelationalStore, subject: RefreshSubject, nowMs: number): Promise<RefreshResult> {
   const opensAt = windowOpensAt(subject.expiresAt);
   if (nowMs < opensAt) return { refreshed: false, code: 'refresh_too_early', reason: REFRESH_TOO_EARLY, refreshAfter: opensAt };
@@ -170,7 +183,7 @@ export async function refreshMemberToken(db: RelationalStore, subject: RefreshSu
   // first authenticated it; carrying the row forward is what keeps a refresh a
   // continuation of one runtime rather than a fresh claim about which runtime it is.
   const successor = await mintWrite(db, { memberId: subject.memberId, machineId: subject.machineId }, nowMs,
-    { predecessorId: subject.tokenId, lineageRoot: subject.lineageRoot, lineageStartedAt: subject.lineageStartedAt }, subject.runtime);
+    { succeeds: { predecessorId: subject.tokenId, lineageRoot: subject.lineageRoot, lineageStartedAt: subject.lineageStartedAt } }, subject.runtime);
   let inserted: { id: string } | undefined;
   try {
     const committed = await commitNamed(db, {

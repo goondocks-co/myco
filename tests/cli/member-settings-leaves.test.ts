@@ -106,7 +106,7 @@ describe('the Deployment leaves a member is answered', () => {
     const rig = unjoinedRig();
     sentinelLeaves(rig.env.sqlite);
     await settingsWriter(rig.env.db).setCapability(PROJECT, 'cortex', false, 'test', Date.now());
-    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: PROJECT });
+    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
     const platform = recordingPlatform();
     const globalsBefore = new Set(Object.getOwnPropertyNames(globalThis));
     const ok = await login([`https://s/join#${issued.key}`, '--root', checkout], {

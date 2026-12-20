@@ -18,9 +18,6 @@ const CARRIED_RESERVATIONS = 256;
  * (`body_cap`, `blob_cap`), the token and source rate limits, and revocation.
  */
 
-/** A token that is still live, as SQL over one bound id: what a runner's claim places on the token it acts for. A member's capture is authorized by its request's decision, held by the store it is written through. */
-export const TOKEN_LIVE = 'EXISTS (SELECT 1 FROM member_credentials WHERE id = ? AND revoked_at IS NULL)';
-
 const stored = read<[token: string], { bytes_written: number }>({ name: 'identity.storedBytes', sql: 'SELECT bytes_written FROM member_credentials WHERE id = ?1' });
 
 /** The bytes a credential has stored — its event bodies and blobs, and its predecessors' carried at rotation — or null when no credential row carries the id. Reported, never compared. */

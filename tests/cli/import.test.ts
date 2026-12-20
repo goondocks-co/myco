@@ -98,7 +98,7 @@ describe('the import verb', () => {
 describe('the join paths', () => {
   // `waiting`: the Deployment answers the import plan 503. `failed`: the plan takes the session, and reading it to ship
   // throws a defect, not a refusal.
-  for (const verb of ['login', 'member join'] as const) for (const outcome of ['waiting', 'failed'] as const) it(`an import that ${outcome === 'waiting' ? 'is still waiting' : 'fails'} never fails ${verb}`, async () => {
+  for (const outcome of ['waiting', 'failed'] as const) it(`an import that ${outcome === 'waiting' ? 'is still waiting' : 'fails'} never fails member join`, async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-import-signin-'));
     const root = path.join(home, 'repo');
     fs.mkdirSync(root);
@@ -125,9 +125,9 @@ describe('the join paths', () => {
     }) as typeof fs.openSync);
     const deps = { fetch: deployment as typeof fetch, mycoHome: home, cwd: root, machineId: 'machine_person', stdout: (line: string) => lines.push(line), stderr: (line: string) => lines.push(line) };
     try {
-      const invitation = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', ...(verb === 'login' ? { projectId: 'proj_1' } : {}) });
-      expect(await login([`https://s/join#${invitation.key}`, '--no-agents', ...(verb === 'login' ? ['--root', root] : [])], deps)).toBe(true);
-      if (verb === 'member join') expect(await runJoin(['--new', '--no-agents', '--no-worker'], deps)).not.toBeNull();
+      const invitation = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
+      expect(await login([`https://s/join#${invitation.key}`, '--no-agents'], deps)).toBe(true);
+      expect(await runJoin(['--new', '--no-agents', '--no-worker'], deps)).not.toBeNull();
       expect(plans).toHaveLength(1);
       expect(readDeploymentMembership('https://s', home)).not.toBeNull();
       expect(readRegistryEntry(root, home)).not.toBeNull();

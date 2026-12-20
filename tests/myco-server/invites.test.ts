@@ -98,7 +98,7 @@ describe('what an invitation grants', () => {
 describe('what an invitation binds', () => {
   it('answers the Project the invitation names, and none when it names none', async () => {
     const r = rig();
-    const bound = await issueEnrollmentAuthority(r.e.db, NOW, { issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1' });
+    const bound = await issueEnrollmentAuthority(r.e.db, NOW, { issuer: { kind: 'operator' }, projectId: 'proj_1', memberId: 'mem_machine_1' });
     expect((await json(await r.join({ key: bound.key, machineId: 'machine_b1', forProject: true }))).projectId).toBe('proj_1');
 
     const free = await issueEnrollmentAuthority(r.e.db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
@@ -118,9 +118,7 @@ describe('what an invitation binds', () => {
 
   it('reports expiry for a sandbox code presented for a Project', async () => {
     const r = rig();
-    const stale = await issueEnrollmentAuthority(r.e.db, NOW - ENROLLMENT_TTL_MS * 2, {
-      issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1',
-    });
+    const stale = await issueEnrollmentAuthority(r.e.db, NOW - ENROLLMENT_TTL_MS * 2, { issuer: { kind: 'operator' }, projectId: 'proj_1', memberId: 'mem_machine_1' });
     const refused = await json(await r.join({ key: stale.key, machineId: 'machine_stale', forProject: true }));
     expect(refused.code).toBe('enrollment_expired');
   });
@@ -192,10 +190,17 @@ describe('who administers membership', () => {
     const r = rig();
     r.e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
     expect((await r.call(await asOwnerPost(r.e.db, '/api/enrollment', { projectId: 'no_such_project' }))).status).toBe(404);
-    expect(await json(await r.call(await asOwnerPost(r.e.db, '/api/enrollment', { projectId: 'proj_1', role: 'admin' })))).toMatchObject({ role: 'admin', projectId: 'proj_1' });
+    r.e.sqlite.run("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES ('proj_old','old',0,1)");
+    for (const [body, status, error] of [[{ projectId: 'proj_1', role: 'member' }, 400, 'bad_request'], [{ projectId: 'proj_old' }, 409, 'project_archived'],
+      [{ projectId: 'proj_1', memberId: 'mem_machine_2' }, 409, 'sponsor_not_in_project']] as const) {
+      const refused = await r.call(await asOwnerPost(r.e.db, '/api/enrollment', body));
+      expect({ body, status: refused.status, error: (await json(refused)).error }).toEqual({ body, status, error });
+    }
+    expect(r.authorities()).toEqual([]);
+    expect(await json(await r.call(await asOwnerPost(r.e.db, '/api/enrollment', { projectId: 'proj_1' })))).toMatchObject({ role: null, projectId: 'proj_1' });
 
     const live = (await listInvitations(r.e.db, NOW)).rows;
-    expect(live.map((i) => ({ role: i.role, projectId: i.projectId }))).toEqual([{ role: 'admin', projectId: 'proj_1' }]);
+    expect(live.map((i) => ({ role: i.role, projectId: i.projectId, sponsor: i.memberId }))).toEqual([{ role: null, projectId: 'proj_1', sponsor: 'mem_machine_1' }]);
   });
 });
 

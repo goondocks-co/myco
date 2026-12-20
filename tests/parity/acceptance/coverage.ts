@@ -21,7 +21,6 @@ export class Coverage {
   private readonly open = new Map<string, string>();
   private readonly alike = new Set<string>();
   private probes = 0;
-  private gaps = 0;
   private races = 0;
   constructor(private readonly cases: readonly Case[]) {}
 
@@ -29,8 +28,6 @@ export class Coverage {
   refusedAlike(entry: Case, persona: PersonaName): void { this.alike.add(`${entry.name}\n${persona}`); }
   /** An agreed residual, held to the exact answer it may give. One that gives more throws where it is asked. */
   async residual(probe: Promise<void>): Promise<void> { await probe; this.probes += 1; }
-  /** A gap the design hands to commit 8, held to the answer it gives today. */
-  async gap(probe: Promise<void>): Promise<void> { await probe; this.gaps += 1; }
   /** A write whose sender's standing ended in front of its rows, which stored nothing. */
   async race(probe: Promise<void>): Promise<void> { await probe; this.races += 1; }
   succeeded(entry: Case): void { this.succeededAt.add(entry.name); }
@@ -54,7 +51,7 @@ export class Coverage {
       for (const persona of expected(entry)) if (!states.has(persona)) this.fail(entry, persona, this.open.get(`${entry.name}\n${persona}`) ?? 'left open: the walk settled nothing for this pair');
     }
     const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-    console.log(`WALK ${walk}: ${this.cases.length} routes and operations, ${total} pairs: ${Object.entries(counts).filter(([, count]) => count > 0).map(([state, count]) => `${count} ${state}`).join(', ')}${this.alike.size === 0 ? '' : `; ${this.alike.size} of them also named another Project and were refused alike`}; ${this.probes} residuals held to their exact answer${this.gaps === 0 ? '' : `, ${this.gaps} gaps owed to commit 8 held to today’s`}${this.races === 0 ? '' : `, ${this.races} races stored nothing`}`);
+    console.log(`WALK ${walk}: ${this.cases.length} routes and operations, ${total} pairs: ${Object.entries(counts).filter(([, count]) => count > 0).map(([state, count]) => `${count} ${state}`).join(', ')}${this.alike.size === 0 ? '' : `; ${this.alike.size} of them also named another Project and were refused alike`}; ${this.probes} residuals held to their exact answer${this.races === 0 ? '' : `, ${this.races} races stored nothing`}`);
     if (this.failures.length > 0) throw new Error(`${walk}: ${this.failures.length} failures\n${[...new Set(this.failures)].join('\n')}`);
     return counts;
   }

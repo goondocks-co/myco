@@ -64,7 +64,7 @@ describe('the home a pinned repository uses', () => {
     return (rig.fetch as typeof fetch)(input, init);
   }) as typeof fetch;
   const invite = async (rig: ReturnType<typeof unjoinedRig>, projectId?: string) =>
-    `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', ...(projectId === undefined ? {} : { projectId }) })).key}`;
+    `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, ...(projectId === undefined ? { role: 'member' } : { projectId, memberId: 'mem_machine_1' }) })).key}`;
   const gitRepo = (dir: string) => { fs.mkdirSync(dir, { recursive: true }); execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' }); return dir; };
   const io = { stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l) };
 
@@ -128,14 +128,13 @@ describe('the home a pinned repository uses', () => {
     const fetch = serving(rig, elsewhere);
     // Run from the pinned repository for a folder no pin covers: the folder's own home, this machine's.
     const free = gitRepo(path.join(base, 'free'));
-    expect(await login([await invite(rig, 'proj_1'), '--root', free, '--no-agents'], { fetch, machineId: 'machine_person', cwd: repo, ...io })).toBe(true);
-    expect(readRegistryEntry(free, path.join(userHome, '.myco'))?.projectId).toBe('proj_1');
-    expect(readRegistryEntry(free, pinnedHome)).toBeNull();
+    expect(await login([await invite(rig), '--root', free, '--no-agents'], { fetch, machineId: 'machine_person', cwd: repo, ...io })).toBe(true);
+    expect([path.join(userHome, '.myco'), pinnedHome].map(home => listDeploymentMemberships(home).length)).toEqual([1, 0]);
     // Run from a free folder for the pinned repository: the pinned home, said so.
     out = [];
     const second = unjoinedRig();
-    expect(await login([await invite(second, 'proj_2'), '--root', repo, '--no-agents'], { fetch: serving(second, elsewhere), machineId: 'machine_person', cwd: free, ...io })).toBe(true);
-    expect(readRegistryEntry(repo, pinnedHome)?.projectId).toBe('proj_2');
+    expect(await login([await invite(second), '--root', repo, '--no-agents'], { fetch: serving(second, elsewhere), machineId: 'machine_person', cwd: free, ...io })).toBe(true);
+    expect(listDeploymentMemberships(pinnedHome)).toHaveLength(1);
     expect(out.join('\n')).toContain(`Using ${pinnedHome}: ${repo} is pinned to it by ${pinPath}.`);
     expect(elsewhere).toEqual([]);
   });

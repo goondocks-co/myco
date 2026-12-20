@@ -108,9 +108,9 @@ async function main() {
         .run(${JSON.stringify(memberId)}, 'container-smoke', ${JSON.stringify(sub)}, now, 'admin');
       db.query('INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)')
         .run(${JSON.stringify(machineId)}, ${JSON.stringify(memberId)}, now);
-      db.query('INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at, rotates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
+      db.query('INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at, rotates, purpose) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')
         .run(${JSON.stringify(memberId)}, ${JSON.stringify(memberId)}, ${JSON.stringify(machineId)}, ${JSON.stringify(createHash('sha256').update(MYCO_TOKENS.member.digestInput(token)).digest('hex'))},
-          now, now + 3_600_000, ${JSON.stringify(memberId)}, now);
+          now, now + 3_600_000, ${JSON.stringify(memberId)}, now, 'person');
       const identity = db.query("SELECT value FROM schema_meta WHERE key = 'deployment_id'").get();
       if (typeof identity?.value !== 'string' || !identity.value) throw new Error('Deployment identity is unavailable');
       process.stdout.write(identity.value);

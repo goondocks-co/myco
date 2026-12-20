@@ -1,4 +1,5 @@
 import { MYCO_TOKENS, invitationToken, ENROLLMENT_KEY_PATTERN } from '@goondocks/myco-shared/secret-shapes';
+import { enrollmentPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
 import type { Bound } from '../db/index.js';
 import { first, rows } from '../db/index.js';
@@ -65,6 +66,17 @@ interface IssuedEnrollmentAuthority {
   expiresAt: number;
 }
 
+const purposes = enrollmentPurpose.key;
+/**
+ * What a code is issued for, stored with it and never inferred later. A person's code grants the role a new member
+ * starts with; a sandbox code names the one Project it signs in to and the person who sponsors it, and grants no role.
+ */
+export type EnrollmentGrant =
+  | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null }
+  | { purpose: typeof purposes.sandbox; projectId: string; sponsorId: string };
+/** The role column of a code that grants none. */
+const NO_GRANT: MemberRole = 'member';
+
 /**
  * The write that stores a fresh key's digest, and the instant it expires.
  *
@@ -75,33 +87,36 @@ interface IssuedEnrollmentAuthority {
  * Whichever it is, it is fixed when the key is minted: the joiner never names its
  * own member, so a stolen key cannot be redirected at somebody else's identity.
  *
- * `role` and `projectId` are fixed at the same moment and for the same reason.
- * `role` is required and grants a new member that role. An existing member keeps
- * their current role and ownership authority. `projectId` binds the key to one Project — a sandbox needs one to
- * write its registry entry, a person joining the Deployment needs none — and a
- * key that carries none is refused the binding rather than given a guess.
+ * The rest of the grant is fixed at the same moment and for the same reason. An
+ * existing member keeps their current role and ownership authority. The write
+ * stores nothing for a sandbox whose Project is not active or whose sponsor has
+ * no standing in it.
  */
 export function enrollmentMintWrite(
   nowMs: number, ttlMs: number, issuer: EnrollmentIssuer, keyHash: string, id: string,
-  grant: { role: MemberRole; memberId?: string | null; projectId?: string | null },
+  grant: EnrollmentGrant,
 ): { write: Bound<{ id: string }, 'write'>; expiresAt: number } {
   const expiresAt = nowMs + ttlMs;
+  const { memberId, role, projectId } = grant.purpose === purposes.sandbox
+    ? { memberId: grant.sponsorId, role: NO_GRANT, projectId: grant.projectId } : { memberId: grant.memberId ?? null, role: grant.role, projectId: null };
   return {
-    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), grant.memberId ?? null, grant.role, id, keyHash, nowMs, expiresAt, grant.projectId ?? null),
+    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), memberId, role, id, keyHash, nowMs, expiresAt, projectId, grant.purpose),
     expiresAt,
   };
 }
 
-/** Sole enrollment minter. Stores the digest and returns the raw key once. `role` grants a new member's authority; existing members keep their authority. The stored write itself refuses an issuer who may not grant it. */
+/** Sole enrollment minter. Stores the digest and returns the raw key once. A code without a Project admits a person, at `role` when they are new; one with a Project admits a sandbox of `memberId`. The stored write itself refuses an issuer who may not grant it. */
 export async function issueEnrollmentAuthority(
   db: RelationalStore, nowMs: number,
-  options: { role: MemberRole; issuer: EnrollmentIssuer; ttlMs?: number; memberId?: string | null; projectId?: string | null },
+  options: { issuer: EnrollmentIssuer; ttlMs?: number } & ({ role: MemberRole; memberId?: string | null; projectId?: undefined } | { projectId: string; memberId: string }),
 ): Promise<IssuedEnrollmentAuthority> {
   const createdByMember = enrollmentIssuerMember(options.issuer);
   const issuer: EnrollmentIssuer = createdByMember === null ? { kind: 'operator' } : { kind: 'member', memberId: createdByMember };
   const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
-  const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, options);
+  const grant: EnrollmentGrant = options.projectId !== undefined ? { purpose: purposes.sandbox, projectId: options.projectId, sponsorId: options.memberId }
+    : { purpose: createdByMember === null ? purposes.bootstrap : purposes.invite, role: options.role, memberId: options.memberId };
+  const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, grant);
   const outcome = await memberWriteOutcome(() => rows(db, mint.write));
   if (!outcome.admitted) throw new EnrollmentAuthorizationError(outcome.resourceChanged);
   if (outcome.value.length !== 1) throw new EnrollmentAuthorizationError();
@@ -159,8 +174,8 @@ export interface InvitationRow {
   createdBy: string | null;
   createdAt: number;
   expiresAt: number;
-  /** What the invitation grants. */
-  role: MemberRole;
+  /** What the invitation grants a new member, or null for a sandbox, which is granted nothing. */
+  role: MemberRole | null;
   /** The Project a sandbox joining on this invitation binds to, or null for a person joining the Deployment. */
   projectId: string | null;
 }
@@ -176,7 +191,7 @@ export async function listInvitations(db: RelationalStore, nowMs: number, opts: 
       createdBy: r.created_by_member,
       createdAt: r.created_at,
       expiresAt: r.expires_at,
-      role: asMemberRole(r.role) ?? 'member',
+      role: r.project_id === null ? asMemberRole(r.role) ?? 'member' : null,
       projectId: r.project_id,
     })),
   };
