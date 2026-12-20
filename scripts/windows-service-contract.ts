@@ -119,6 +119,8 @@ async function contract() {
   const paths = servicePaths(spec);
   const task = spec.unit.unitName;
   const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const expectExit = (code: number) => until(() => platformRunner('powershell.exe', ['-NoProfile', '-Command',
+    "(Get-ScheduledTaskInfo -TaskName '" + task + "').LastTaskResult"]).stdout?.trim() === String(code), 'expected task exit ' + code);
   const launch = () => {
     const outcome = installService(spec);
     assert.ok(outcome.loaded, outcome.detail);
@@ -136,8 +138,7 @@ async function contract() {
     launch();
     await until(() => read(paths.errLog).includes('not registered'), 'built runner did not report its refusal');
     assert.match(read(paths.outLog), /runner starting .*console detached/);
-    await until(() => platformRunner('powershell.exe', ['-NoProfile', '-Command',
-      "(Get-ScheduledTaskInfo -TaskName '" + task + "').LastTaskResult"]).stdout?.trim() === '2', 'runner failure code lost');
+    await expectExit(2);
     uninstallService(spec);
 
     spec.binaryPath = path.join(home, 'myco.exe');
@@ -162,6 +163,7 @@ async function contract() {
       fs.writeFileSync(fault, mode);
       launch();
       await until(() => read(paths.errLog).slice(offset).includes(diagnostic), diagnostic + ' missing from error log');
+      await expectExit(1);
     }
     const offset = read(paths.errLog).length;
     fs.writeFileSync(fault, 'crash');

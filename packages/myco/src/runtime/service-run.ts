@@ -40,7 +40,15 @@ export function enterService(words: string[]): void {
   const files = logFiles(path.join(unit.home, 'logs'), unit.logName);
   const stderr = redirect(files.errLog, 'stderr');
   const stdout = redirect(files.outLog, 'stdout');
-  Object.defineProperty(globalThis, 'console', { value: new Console({ stdout, stderr, ignoreErrors: false }), configurable: true, writable: true });
+  const logs = new Console({ stdout, stderr, ignoreErrors: false });
+  Object.defineProperty(globalThis, 'console', { value: logs, configurable: true, writable: true });
+  // Bun's default exception writer retains the stderr handle from process startup.
+  const fatal = (reason: unknown): never => {
+    logs.error(reason);
+    process.exit(1);
+  };
+  process.on('uncaughtException', fatal);
+  process.on('unhandledRejection', fatal);
   process.env.MYCO_HOME = unit.home;
   process.env.PATH = servicePath(unit.folders);
   const { symbols } = dlopen('kernel32.dll', { GetConsoleProcessList: { args: ['ptr', 'u32'], returns: 'u32' } });
