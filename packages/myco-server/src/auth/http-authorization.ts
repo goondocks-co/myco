@@ -1,3 +1,4 @@
+import { LEGACY_PROJECT_ID_FIELD } from '@goondocks/myco-shared/member-protocol';
 import type { ServerEnv } from '../core/adapters.js';
 import type { RunControlName } from '../core/run-controls.js';
 import { badRequest, notFound } from '../api/scope.js';
@@ -65,6 +66,11 @@ export const sporeWriteAction = {
   actions: ['edit', 'admin'], resolve: input => input.channel === 'import' ? 'admin' : 'edit',
 } satisfies AuthorizationDeclaration['action'];
 
+/** A create call that carries a 1.4 Project's id, whatever it says there, is an administrator's. */
+const joinCreateAction = {
+  actions: ['create', 'admin'], resolve: input => Object.hasOwn(input, LEGACY_PROJECT_ID_FIELD) ? 'admin' : 'create',
+} satisfies AuthorizationDeclaration['action'];
+
 const runDispatchAction = {
   actions: ['dispatch', 'admin'], resolve: input => input.fresh === true ? 'admin' : 'dispatch',
 } satisfies AuthorizationDeclaration['action'];
@@ -130,7 +136,7 @@ export const dashboardPolicies = {
   repositoryResolve: httpPolicy({ kind: 'place', intent: 'machineResolve' }, 'processed', 'read', 'deployment'),
   repositoryConnect: httpPolicy({ kind: 'place', intent: 'connect' }, 'machine-settings', 'claimant.edit', 'machine'),
   repositoryAsking: httpPolicy({ kind: 'self' }, 'machine-settings', 'claimant.edit', 'machine'),
-  joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', 'create', 'deployment'),
+  joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', joinCreateAction, 'deployment'),
   remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
   events: httpPolicy({ kind: 'header' }, 'processed', 'capture', 'project'),
   upload: httpPolicy({ kind: 'header' }, 'raw', 'append', 'project', ['member']),

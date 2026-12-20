@@ -87,7 +87,7 @@ myco login <address>
 myco cutover --dry-run
 ```
 
-Review every destination and proposed agent and service change before `myco cutover`. For several Deployments, sign in to each first. Use `--route <id>=<url>` for an explicit project destination, `--skip <id>` to leave history and spool in place, and, on the manual cutover command, `--map <old-dir>=<repo-root>` for transcripts from old directories. Preview with the same options you will apply. An unresolved or conflicting route needs a decision, not a guessed default.
+Review every destination and proposed agent and service change before `myco cutover`. For several Deployments, sign in to each first. A Deployment that does not hold a 1.4 project yet, such as a new one, gets it created by the move; only an administrator of that Deployment can run such a move. Use `--route <id>=<url>` for an explicit project destination, `--skip <id>` to leave history and spool in place, and, on the manual cutover command, `--map <old-dir>=<repo-root>` for transcripts from old directories. Preview with the same options you will apply. An unresolved or conflicting route needs a decision, not a guessed default.
 
 Importing spores and their history from a Myco 1.4 vault requires an admin. An admin must first enable **Allow spore import** under **Settings → Advanced → New repositories and past sessions**; it is off by default, including after an update. Saving a single spore remains available to members. When the Deployment leaves 1.4 spores in the vault by this policy, cutover still completes once sessions and plans have moved, and agent setup proceeds. The vault stays untouched; an admin can enable the setting later and run `myco import --legacy <vault>` on the machine holding it.
 

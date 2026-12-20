@@ -12,8 +12,8 @@ import { PLACEMENT_CHANGED } from './repository-placement.js';
 
 export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
-const creationFailure = { invalid: 'invalid_field', disabled: 'auto_create_off', refused: 'refused', held: 'held' } as const;
-/** Why a Project was not created: `held` where another holds its address, `refused` where the Deployment holds as many as it may. */
+const creationFailure = { invalid: 'invalid_field', disabled: 'auto_create_off', refused: 'refused', held: 'held', used: 'used' } as const;
+/** Why a Project was not created: `held` where another holds its address, `refused` where the Deployment holds as many as it may, `used` where the id asked for has been a Project's here. */
 export type CreationRefusal = typeof creationFailure[keyof typeof creationFailure];
 
 const autoCreate = leafOffChecks(AUTO_CREATE_LEAF, JSON.stringify(false)).admission;
@@ -121,6 +121,12 @@ const creationRefused = refusalCode(membershipRefusal.key.project_creation_refus
 const invalidCreation = assertion<[]>({
   name: 'storage.invalidCreation', when: '0', refusal: creationRefused, detail: `'${creationFailure.invalid}'`,
 });
+const idNeverUsed = assertion<[project: string]>({
+  name: 'storage.projectIdNeverUsed', refusal: creationRefused, detail: `'${creationFailure.used}'`,
+  when: ['projects', 'project_membership_history', 'sessions', 'events'].map(table => `NOT EXISTS (SELECT 1 FROM ${table} WHERE project_id=?1)`).join(' AND '),
+});
+/** No Project here holds this id, archived ones included, and nothing a deleted one left behind names it. */
+export const projectIdNeverUsed = (projectId: string): Bound => idNeverUsed.bind(projectId);
 const createdProject = assertion<Array<string | null>>({
   name: 'storage.requireProject', refusal: creationRefused,
   when: 'EXISTS (SELECT 1 FROM projects WHERE project_id=?1)',

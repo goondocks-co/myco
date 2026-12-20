@@ -7,8 +7,9 @@ import { browser, client } from '../clients/identity.ts';
 import { archived as whileArchived, event, owner, untilPublished } from '../clients/requests.ts';
 import { askTitle, captureSession, runList } from '../clients/runs.ts';
 import { ageRows, documentsPublished, lit, MEMBER_ID, memberHeadersFor } from '../harness.ts';
-import { carried } from './compare.ts';
-import { addTo, confined, removeFrom, type Persona } from './personas.ts';
+import { carried, succeeded, summary } from './compare.ts';
+import { addTo, confined, presents, removeFrom, type Persona } from './personas.ts';
+import { moved, rowsOf } from './storing.ts';
 import { asking, secretsOf, send, type Others, type Walker } from './walk.ts';
 import { inProject, offer, reportSpans, rootKey, set, type Held } from './worlds.ts';
 
@@ -158,6 +159,30 @@ export async function heldAddress({ target }: Walker, persona: Persona, own: Hel
   if (!sandbox) return;
   await whileArchived(target, own.projectId, () => starts(nobodys));
   expect(await target.sql(`SELECT project_id FROM project_remotes WHERE remote = ${lit(nobodys)}`)).toEqual([]);
+}
+
+/**
+ * A create call that carries a 1.4 Project's id is an administrator's. Anyone else is refused in one answer, whether the
+ * id is held, archived, unused or no id at all, and no refusal stores anything. An administrator takes an unused id and
+ * no other: of one in use they are told so, and are not added to its Project.
+ */
+export async function legacyId(walker: Walker, personas: readonly Persona[], own: Held, { active, archived }: Pick<Others, 'active' | 'archived'>): Promise<void> {
+  const { target, cases } = walker, entry = cases.find(({ name }) => name === 'POST /members/projects')!;
+  const before = await rowsOf(target);
+  for (const persona of personas.filter(({ bearer }) => bearer !== undefined)) {
+    const mayChoose = persona.standing !== 'member' && persona.name !== 'bound credential' && presents(entry, persona);
+    const move = (legacyProjectId: unknown) => send(entry, asking(walker, persona, own), { body: { name: 'moved', legacyProjectId } });
+    const told: Awaited<ReturnType<typeof move>>[] = [];
+    for (const id of [active.projectId, archived.projectId, `proj_${crypto.randomUUID()}`, 'not an id', null].slice(0, mayChoose ? 2 : undefined)) told.push(await move(id));
+    expect({ persona: persona.name, succeeded: told.filter(succeeded).map(summary), alike: told.map(({ status, pages }) => ({ status, pages })) })
+      .toEqual({ persona: persona.name, succeeded: [], alike: told.map(() => ({ status: told[0]!.status, pages: told[0]!.pages })) });
+    if (mayChoose) expect(told[0]!.pages[0]).toMatchObject({ persisted: false, code: 'used' });
+  }
+  expect(moved(before, await rowsOf(target))).toEqual([]);
+  for (const persona of personas.filter(({ name }) => name === 'owner' || name === 'administrator')) {
+    const projectId = `proj_${crypto.randomUUID()}`;
+    expect((await send(entry, asking(walker, persona, own), { body: { name: 'moved', legacyProjectId: projectId } })).pages[0]).toMatchObject({ persisted: true, projectId, created: true });
+  }
 }
 
 /** A Deployment that holds as many Projects as it may says so on every way to create one, and says neither how many that is nor whose they are. */

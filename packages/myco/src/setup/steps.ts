@@ -2,7 +2,7 @@ import { hostname } from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SETUP_CREATE_GUIDANCE } from '@goondocks/myco-shared/setup-guidance';
+import { cutoverWillCreate, SETUP_CREATE_GUIDANCE } from '@goondocks/myco-shared/setup-guidance';
 import { run as login, type LoginDeps } from '@myco/cli/login.js';
 import type { SignInHistory } from '@myco/cli/signin-capture.js';
 import { runJoin, runDrain, provisionDetectedAgents, detectedProvisionLines, recordNoAgents, type MemberCliDeps } from '@myco/cli/member.js';
@@ -31,6 +31,7 @@ import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan
 import { observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
 import { askOnTerminal, askRequired, confirm, type Ask } from '@myco/setup/prompt.js';
 import { planCutover, runCutover, cutoverSourcePlan, cutoverReconciliation, type CutoverDeps, type CutoverPlan } from '@myco/cli/cutover.js';
+import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { observeLegacyMigration, legacyConfirmationObserver } from '@myco/cli/cutover.js';
 
@@ -195,6 +196,7 @@ function showCutoverPreview(ctx: Context, plan: CutoverPlan): void {
   ctx.out(`  Capture agents: ${plan.agents.join(', ') || 'declined or none detected'}`);
   for (const vault of plan.vaults) ctx.out(`  Vault ${vault.vault}: ${JSON.stringify(vault.counts)}; digest ${vault.digest}`);
   for (const project of plan.projects) ctx.out(`  ${project.vault} :: ${project.projectId}: ${project.destination.kind === 'destination' ? project.destination.serverUrl : project.destination.kind}${project.fallback ? ` (${project.fallback === 'default' ? 'default Deployment' : '--server'}; no repository route)` : ''}; folder ${project.root ?? '(absent)'}; ${JSON.stringify(project.counts)}`);
+  for (const project of plan.creations ?? []) ctx.out(`  ${cutoverWillCreate(project)}`);
   for (const step of plan.handover) for (const action of step.actions) ctx.out(`  ${action.would}`);
   for (const copy of plan.copies) ctx.out(`  ${copy.reused ? 'Reuse verified copy' : 'Copy and verify'} ${copy.vault} at ${copy.copy}`);
   ctx.out(`1.4 vaults and history stay on disk: ${plan.vaults.map(vault => vault.vault).join(', ')}. Verified copies and settings backups are retained.`);
@@ -217,15 +219,25 @@ async function conductLegacy(ctx: Context): Promise<void> {
       saveSetupFile(ctx.home, ctx.file);
     },
   };
-  const preview = () => (ctx.deps.planCutover ?? planCutover)(ctx.home, {
-    routes: new Map(Object.entries(ctx.file.answers.routes ?? {})), skips: new Set(ctx.file.answers.skips ?? []),
-    dryRun: true, requireSourceMatch: true, homeDir: ctx.deps.legacyHomeDir ?? deps.env?.HOME, legacyHomes: ctx.deps.legacyHomes,
-  }, deps);
-  let plan = preview();
-  showCutoverPreview(ctx, plan);
   const memberships = listDeploymentMembershipsResult(ctx.home);
   if (!memberships.readable || memberships.unavailableEntries > 0) throw new Error('Deployment memberships could not all be read; restore access before cutover.');
   const needsChoice = (project: CutoverPlan['projects'][number]) => project.destination.kind === 'undecided' || (memberships.memberships.length > 1 && project.fallback !== undefined);
+  /** The plan as it stands, with the Projects it will create once every destination is chosen. */
+  const preview = async (): Promise<CutoverPlan> => {
+    const plan = planned();
+    if (plan.blockers.length === 0 && !plan.projects.some(needsChoice)) {
+      const { missing, problems } = await checkCutoverDestinations(ctx.home, plan.projects, deps);
+      if (problems.length > 0) throw new Error(`${problems.join('\n')}\nNothing was changed. Run myco setup --cutover again once this is settled.`);
+      plan.creations = missing;
+    }
+    showCutoverPreview(ctx, plan);
+    return plan;
+  };
+  const planned = () => (ctx.deps.planCutover ?? planCutover)(ctx.home, {
+    routes: new Map(Object.entries(ctx.file.answers.routes ?? {})), skips: new Set(ctx.file.answers.skips ?? []),
+    dryRun: true, requireSourceMatch: true, homeDir: ctx.deps.legacyHomeDir ?? deps.env?.HOME, legacyHomes: ctx.deps.legacyHomes,
+  }, deps);
+  let plan = await preview();
   while (plan.projects.some(needsChoice)) {
     for (const id of new Set(plan.projects.filter(needsChoice).map(project => project.projectId))) {
       const answer = await askRequired(ctx.ask, `${id}: destination URL, or skip to leave its history on disk?`, `--route ${id}=<url> or --skip ${id}`);
@@ -237,8 +249,7 @@ async function conductLegacy(ctx: Context): Promise<void> {
       }
       saveSetupFile(ctx.home, ctx.file);
     }
-    plan = preview();
-    showCutoverPreview(ctx, plan);
+    plan = await preview();
   }
   if (plan.blockers.length > 0) throw new Error(`${plan.blockers.join('\n')}\nNothing was moved. Resolve these choices, then run myco setup --cutover again.`);
   const reconciliation = cutoverReconciliation(ctx.home);
@@ -247,8 +258,14 @@ async function conductLegacy(ctx: Context): Promise<void> {
     ctx.file.consented.cutover = planFingerprint(cutoverConsentPlan(plan));
     saveSetupFile(ctx.home, ctx.file);
   }
-  await consent(ctx, 'cutover', cutoverConsentPlan(plan), 'Move now? This backs up and changes agent settings, stops 1.4 and imports to the destinations above. Safe to stop and run again.');
+  // An approval given before a Project was found missing does not cover creating it. One that does outlasts an interrupted creation.
+  const creating = (plan.creations ?? []).map(({ projectId, serverUrl }) => ({ id: `cutover-create:${serverUrl}:${projectId}`, approval: planFingerprint({ projectId, serverUrl }) }));
+  if (creating.some(({ id, approval }) => ctx.file.consented[id] !== approval) && ctx.file.consented.cutover === planFingerprint(cutoverConsentPlan(plan))) delete ctx.file.consented.cutover;
+  await consent(ctx, 'cutover', cutoverConsentPlan(plan), 'Move now? This creates any projects named above, backs up and changes agent settings, stops 1.4 and imports to the destinations above. Safe to stop and run again.');
+  for (const { id, approval } of creating) ctx.file.consented[id] = approval;
+  saveSetupFile(ctx.home, ctx.file);
   const execution = (ctx.deps.planCutover ?? planCutover)(ctx.home, { ...plan.options, dryRun: false }, deps, plan.plannedAt);
+  execution.creations = plan.creations;
   if (planFingerprint(cutoverConsentPlan(execution)) !== planFingerprint(cutoverConsentPlan(plan))) throw new Error('The cutover plan changed after consent. Run myco setup --cutover again to review it.');
   const result = await (ctx.deps.runCutover ?? runCutover)(execution, deps);
   const after = legacyMigrationState(ctx.home, { homeDir: ctx.deps.legacyHomeDir, homes: ctx.deps.legacyHomes });

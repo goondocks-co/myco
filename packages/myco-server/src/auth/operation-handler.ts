@@ -912,9 +912,9 @@ export const administration = administrationOver('session');
 /** The same over the credential a member presents. */
 export const credentialAdministration = administrationOver('credential');
 
-/** The route names where a person creates a Project from, which brings its own policy. No request chooses its id; a repository's address comes with the name, where its request has one. */
+/** The route names where a person creates a Project from, which brings its own policy. No request chooses its id but an administrator's that moves a 1.4 Project here; a repository's address comes with the name, where its request has one. */
 function creationOver(declaration: typeof dashboardPolicies.projectCreate | typeof dashboardPolicies.joinCreate) {
-  return (decode: (request: { form: BodyForm; fields: Readonly<Record<string, unknown>> }) => { name: string; remote: string | null } | Response,
+  return (decode: (request: { form: BodyForm; fields: Readonly<Record<string, unknown>> }) => Parameters<typeof createOrJoinProject>[1] | Response,
     present: (result: PlacedProject, now: number) => Response) =>
     memberOperation(declaration, async (db, decision, _memberId, { env, now, form, body }, clock) => {
       const creator = creationAdmission(decision);

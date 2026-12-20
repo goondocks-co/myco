@@ -73,5 +73,5 @@ export function planLegacyProjects(home: string, vaults: readonly { vault: strin
     const urls = new Set(projects.filter(project => project.projectId === id && project.destination.kind === 'destination').map(project => project.destination.kind === 'destination' ? project.destination.serverUrl : ''));
     if (urls.size > 1) refuse(id, `${id}: its repositories route to different Deployments; resolve their bindings before cutover`);
   }
-  return { projects, memberships, fallback, blockers: issues.map(issue => issue.message), issues };
+  return { projects, fallback, blockers: issues.map(issue => issue.message), issues };
 }

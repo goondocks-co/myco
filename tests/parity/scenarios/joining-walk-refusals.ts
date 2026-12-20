@@ -1,6 +1,6 @@
 import { accessKey, addTo, ANYONE, boundCredential, people, runsOf, sponsorOf, type Persona } from '../acceptance/personas.ts';
 import { storesNothing } from '../acceptance/races.ts';
-import { heldAddress, projectCeiling } from '../acceptance/residuals.ts';
+import { heldAddress, legacyId, projectCeiling } from '../acceptance/residuals.ts';
 import { demotedSandbox, endedBeforeItsNote, followsItsSponsor, leavingSandbox } from '../acceptance/sandboxes.ts';
 import { joiningWalk } from '../acceptance/stage.ts';
 import { walkWrites } from '../acceptance/storing.ts';
@@ -25,6 +25,7 @@ export const joiningWalkRefusals = joiningWalk('refusals', 'every write, refused
   const followed = await sponsorOf(target);
   await coverage.residual(followsItsSponsor(target, followed, followed, active.projectId));
   await walkWrites(walker, everyone, { own, others, holder: runsOf(active.work!) });
+  await coverage.residual(legacyId(walker, everyone, own, others));
   await coverage.residual(projectCeiling(walker, member));
   return everyone;
 });
