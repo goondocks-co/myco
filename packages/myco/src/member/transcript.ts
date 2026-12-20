@@ -679,7 +679,8 @@ export async function shipTranscriptSegments(
           if (held !== undefined) {
             const mask = memberMask(spool.mycoHome);
             const sent = client.outgoing(TEXT_MEDIA_TYPE, 'transcript');
-            const proven = provenLength(pointer, version, held, (part) => sent(maskedBytes(part, TEXT_MEDIA_TYPE, mask, 'transcript')), spent);
+            // A Deployment that holds more than this version has was sent another one, whatever part of it matches.
+            const proven = heldSize > version.bytes.length ? undefined : provenLength(pointer, version, held, (part) => sent(maskedBytes(part, TEXT_MEDIA_TYPE, mask, 'transcript')), spent);
             if (!(proven === undefined ? succeed() : persist(reached(proven)))) return { shipped, endedBy: 'done' };
           // The segment just refused is no proof of the same segment.
           } else if (proof !== undefined || lastOffset === undefined || (lastOffset === offset && heldSize === offset + bytes.byteLength)) {

@@ -324,12 +324,14 @@ describe('explicit runner service opt-in', () => {
         answer = newer; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
         answer = () => Response.json([]); await update(); expect(queued()?.manual).toBe(true); expect(queued()?.channel).toBeUndefined();
         for (const [reply, args, spoil] of [
+          [() => Response.json([]), [], () => withRunnerUpdateState(mycoHome, state => { state.transaction = { id: 'tx', serverUrl: SERVER, fromVersion: version, toVersion: '2.0.0-alpha.1', home: mycoHome,
+            binaryPath: scoped.binaryPath, serviceSpec: { binaryPath: scoped.binaryPath }, installMarker: { channel: 'alpha', source: 'curl', bin: scoped.binaryPath }, ownerPid: 1, startedAt: 1, phase: 'waiting' } as never; })],
           [unanswered, [], () => {}],
           [newer, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
           [() => Response.json([]), [], () => expect(readRunnerUpdateState(mycoHome).metadataFailure).toBeDefined()],
           [newer, ['--channel', 'alpha'], () => fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\nexit 1\n')],
         ] as const) {
-          withRunnerUpdateState(mycoHome, state => { delete state.requests; });
+          withRunnerUpdateState(mycoHome, state => { delete state.requests; delete state.transaction; });
           spoil(); answer = reply; await update(...args); expect(queued()?.manual).toBe(true);
         }
         return;

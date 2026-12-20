@@ -98,13 +98,14 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
 /**
  * Whether the newest release is the one installed, so a busy runner has nothing to wait for. Anything unsure is not a
  * yes and is queued: a check or record that cannot be read, a record still to be repaired, a program whose version is
- * unknown, and a request already waiting, which only a new one replaces.
+ * unknown, a request already waiting, which only a new one replaces, and another version being installed.
  */
 async function alreadyCurrent(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void): Promise<boolean> {
   try {
     const { currentVersion } = update.statusPayload();
     const state = readRunnerUpdateState(home);
     if (semver.valid(currentVersion) === null || state.metadataFailure !== undefined || state.requests?.[serverUrl] !== undefined) return false;
+    if (state.transaction !== undefined && state.transaction.toVersion !== currentVersion) return false;
     if (selection.targetVersion !== undefined) return selection.targetVersion === currentVersion;
     out('Runner is busy; checking whether a newer release exists.');
     const found = await update.check(selection);

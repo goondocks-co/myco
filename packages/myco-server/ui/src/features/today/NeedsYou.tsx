@@ -159,7 +159,7 @@ function waitingRows(waiting: AllWaiting, now: number, admin: boolean): Row[] {
   if (group === undefined && others.length === 0) {
     return [{ key: 'repository', tone, title: repositoryWords(alone!, now).title, render: (connect) => <RepositoryItem key="repository" item={alone!} now={now} admin={admin} onConnect={connect} /> }];
   }
-  if (group !== undefined && groups.length === 0 && alone === undefined) {
+  if (group !== undefined && groups.length === 0 && group.repositories === waiting.waiting.repositories) {
     return [{ key: 'folder', tone, title: folderTitle(group), render: (connect) => <FolderGroup key="folder" group={group} items={waiting.items} now={now} admin={admin} onConnect={connect} /> }];
   }
   return [{ key: 'repositories', tone, title: repositoriesTitle(waiting), render: (connect) => <RepositoryGroup key="repositories" waiting={waiting} now={now} admin={admin} onConnect={connect} /> }];
