@@ -25,10 +25,10 @@ type Stored = [project: string, event: string, nonce: string];
 
 const journalSuperseded = write<[...Stored, physical: string, now: number, key: string]>({ name: 'events.journalSupersededBody', sql:
   objectJournalSql(`SELECT ?4,'upload',?5 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blobs WHERE project_id=?1 AND key=?6)`) });
-/** A body whose authority was lost registers nothing, and the proof below refuses the commit. */
-const register = write<[...Stored, key: string, size: number, token: string, now: number, reservation: string]>({ name: 'events.registerBody', sql:
+/** A body whose authority was lost or expired by `liveAt` registers nothing, and the proof below refuses the commit. */
+const register = write<[...Stored, key: string, size: number, token: string, now: number, reservation: string, liveAt: number]>({ name: 'events.registerBody', sql:
   `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-    SELECT ?1,?4,?5,'application/json',?6,?7,?8 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?8)
+    SELECT ?1,?4,?5,'application/json',?6,?7,?8 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?8 AND project_id=?1 AND key=?4 AND size=?5 AND token_id=?6 AND expires_at>?9)
     ON CONFLICT(project_id,key) DO NOTHING` });
 /** The proof names only the generation this request verified: a registration replaced since then proves nothing. */
 const proof = write<[...Stored, key: string, envelopeHash: string, session: string, size: number, now: number, kind: string, source: string, generation: string | null]>({ name: 'events.proveBody', sql:
@@ -43,12 +43,12 @@ const clearIntent = write<[...Stored, physical: string]>({ name: 'events.clearBo
   `DELETE FROM object_settlement_intents WHERE physical=?4 AND ${STORED}` });
 
 /** The statements after the raw insert that settle a verified body: every one takes effect only when this request stored the event. */
-export function eventBodyStatements(body: EventBody, now: number): Bound[] {
+export function eventBodyStatements(body: EventBody, now: number, liveAt: number): Bound[] {
   const held: Stored = [body.projectId, body.eventId, body.nonce];
   const { key, size, upload, source } = body;
   const uploaded = upload === undefined ? [] : [
     journalSuperseded.bind(...held, upload.physical, now, key),
-    register.bind(...held, key, size, body.tokenId, now, upload.reservation),
+    register.bind(...held, key, size, body.tokenId, now, upload.reservation, liveAt),
   ];
   const settled = upload === undefined ? [] : [
     consumeAuthority.bind(...held, upload.reservation),

@@ -160,11 +160,12 @@ describe('direct object-store intake of an event payload', () => {
     } finally { e.sqlite.close(); }
   });
 
-  for (const [name, change, undo] of [
+  for (const [name, change, undo, binding = true] of [
     ['its object authority is lost', 'DELETE FROM blob_reservations', 'SELECT 1'],
+    ['its object authority expires', 'UPDATE blob_reservations SET expires_at=1', 'SELECT 1'],
     ['its credential expires', 'UPDATE member_credentials SET expires_at=1', `UPDATE member_credentials SET expires_at=${Date.now() + 1_000_000}`],
     ['its Project is archived', 'UPDATE projects SET archived_at=1', 'UPDATE projects SET archived_at=NULL'],
-    ['its masked copy is replaced', `UPDATE blobs SET generation='${uuid(999)}' WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')`, "UPDATE blobs SET generation=(SELECT generation FROM registered_content_proofs p WHERE p.key=blobs.key ORDER BY p.rowid LIMIT 1) WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')"],
+    ['its masked copy is replaced', `UPDATE blobs SET generation='${uuid(999)}' WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')`, "UPDATE blobs SET generation=(SELECT generation FROM registered_content_proofs p WHERE p.key=blobs.key ORDER BY p.rowid LIMIT 1) WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')", false],
   ] as const) for (const body of ['an event', 'a masked plan', 'a masked plan already stored'] as const) it(`answers retryable and keeps no body when ${name} before ${body} commits, wherever that lands, and a retry stores it`, async () => {
     const e = sqliteEnv();
     try {
@@ -181,7 +182,7 @@ describe('direct object-store intake of an event payload', () => {
         const answer = await post(e, t.token, event);
         [e.env.MYCO_DB, landed] = [db, changing.landed()];
         e.sqlite.run(undo);
-        if (held(e, event.eventId) > 0) { expect({ at, foreign: scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs p WHERE event_id=? AND NOT EXISTS(SELECT 1 FROM blobs b WHERE b.key=p.key AND b.generation IS p.generation)', event.eventId).n }).toEqual({ at, foreign: 0 }); continue; }
+        if (held(e, event.eventId) > 0) { expect({ at, foreign: scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs p WHERE event_id=? AND NOT EXISTS(SELECT 1 FROM blobs b WHERE b.key=p.key AND b.generation IS p.generation)', event.eventId).n, unauthorized: binding && reserved }).toEqual({ at, foreign: 0, unauthorized: false }); continue; }
         expect({ at, retryable: !reserved || answer.status === 503, proofs: proofsOf(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) }).toEqual({ at, retryable: true, proofs: 0, reservations: 0, public: [] });
         expect({ at, retry: await json(await post(e, t.token, event)), proofs: proofsOf(e, event.eventId) }).toEqual({ at, retry: { persisted: true, projected: true }, proofs: 1 });
       }
