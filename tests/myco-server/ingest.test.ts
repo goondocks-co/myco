@@ -1,11 +1,14 @@
-import { describe, it, expect } from 'bun:test';
-import { ingestEvent, planEventWrite } from './helpers/capture.js';
+import { describe, it, expect, setSystemTime } from 'bun:test';
+import { ingestEvent, uploadBlob, publishDocuments } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { ENVELOPE_FIELDS, PRODUCER_FIELDS } from '@myco-server-worker/ingest/envelope.js';
-import { envelope, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';
+import { envelope, memberPost, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
-import { TOOL_INPUT_PREVIEW_BYTES } from '@myco-server-worker/core/tool-input.js';
-import { counting, failingAt } from './helpers/store-faults.js';
+import worker from '@myco-server-worker/index.js';
+import { definedStatements } from '@myco-server-worker/db/kernel/statement.js';
+import { failingStatement } from './helpers/store-faults.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { reply, tx, user } from './helpers/document-publication.js';
 
 function realDb() {
   const sqlite = seededSqlite();
@@ -39,7 +42,7 @@ describe('ingest', () => {
     expect((sqlite.query('SELECT producer_adapter FROM events').get() as any).producer_adapter).toBe(TRANSCRIPT_PARSE_ADAPTER);
   });
 
-  it('persists, attributes the write, stamps receipt time, and records the producer and payload bytes', async () => {
+  it('attributes the event and its bytes once across replay and conflict', async () => {
     const { db, sqlite } = realDb();
     expect(await ingestEvent(db, ctx, good)).toEqual({ persisted: true, projected: true });
     expect(count(sqlite, 'events')).toBe(1);
@@ -49,29 +52,14 @@ describe('ingest', () => {
       producer_adapter: PRODUCER.adapter, producer_version: PRODUCER.version, blob_key: null,
       payload_bytes: new TextEncoder().encode(JSON.stringify(good.payload)).byteLength,
     });
-  });
-
-  it('charges the body bytes to the token in the same batch', async () => {
-    const { db, sqlite } = realDb();
-    await ingestEvent(db, ctx, good);
-    await ingestEvent(db, { ...ctx, bodyBytes: 50 }, envelope({ eventId: uuid(2), payload: { promptId: uuid(3), text: 'x', origin: 'user' } }));
-    expect(bytes(sqlite, 'mt_1')).toBe(150);
-  });
-
-  it('converges on replay, reports the duplicate, and charges nothing for it', async () => {
-    const { db, sqlite } = realDb();
-    expect(await ingestEvent(db, ctx, good)).toEqual({ persisted: true, projected: true });
     expect(await ingestEvent(db, at(3_000), good)).toEqual({ persisted: true, duplicate: true });
     expect(count(sqlite, 'events')).toBe(1);
     expect(bytes(sqlite, 'mt_1')).toBe(100);
-  });
-
-  it('refuses a reused event id carrying a different payload and keeps the first', async () => {
-    const { db, sqlite } = realDb();
-    await ingestEvent(db, ctx, good);
     expect(await ingestEvent(db, at(3_000), envelope({ payload: { promptId: uuid(2), text: 'changed', origin: 'user' } }))).toEqual({ persisted: false, code: 'event_id_conflict', reason: 'event id conflict' });
     expect(count(sqlite, 'events')).toBe(1);
     expect((sqlite.query('SELECT payload FROM events').get() as any).payload).toBe(JSON.stringify(good.payload));
+    await ingestEvent(db, { ...ctx, bodyBytes: 50 }, envelope({ eventId: uuid(2), payload: { promptId: uuid(3), text: 'x', origin: 'user' } }));
+    expect(bytes(sqlite, 'mt_1')).toBe(150);
   });
 
   it('treats a reused event id with any other envelope field changed as a conflict, not a duplicate — every field of the envelope and of its producer block, taken from the envelope\'s own field list', async () => {
@@ -190,4 +178,84 @@ describe('ingest', () => {
     expect(count(sqlite, 'events')).toBe(0);
     expect(bytes(sqlite, 'mt_1')).toBe(0);
   });
+});
+
+it('propagates an unknown capture outcome even when the event landed', async () => {
+  const { db, sqlite } = realDb();
+  await ingestEvent(db, ctx, envelope({ eventId: uuid(9), kind: 'session.start', payload: { agent: 'codex' } }));
+  const lost = failingStatement(db, 'capture.rawInsert.prompt', { when: 'after', times: 1, error: () => new Error('answer lost') });
+  await expect(ingestEvent(lost.store, ctx, good)).rejects.toThrow('answer lost');
+  expect(count(sqlite, 'events')).toBe(2);
+  sqlite.close();
+});
+
+it('reopens a session whose end is only on its own row in the commit of a newer prompt', async () => {
+  const { db, sqlite } = realDb();
+  await ingestEvent(db, ctx, envelope({ eventId: uuid(9), kind: 'session.start', payload: { agent: 'codex' }, createdAt: 1 }));
+  sqlite.run('UPDATE sessions SET ended_at = 2');
+  await ingestEvent(db, ctx, good);
+  expect(sqlite.query('SELECT ended_at FROM sessions').get()).toEqual({ ended_at: null });
+  sqlite.close();
+});
+
+it('bounds compiled work for the complete member commits of a prompt and a later live segment', async () => {
+  const now = 1_800_000_000_000;
+  const f = sqliteEnv();
+  const { db, sqlite, executed } = f;
+  setSystemTime(new Date(now));
+  try {
+    const { token, tokenId } = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: ctx.machineId }, now);
+    console.log(sqlite.query(`SELECT sqlite_version() AS sqlite, value AS schema, (SELECT foreign_keys FROM pragma_foreign_keys) AS foreign_keys,
+      EXISTS(SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1') AS analyzed FROM schema_meta WHERE key='version'`).get());
+    const names = new Map([...definedStatements()].map(([name, text]) => [text, name]));
+    const measure = (kind: string, sql: string[], ceiling?: number) => {
+      let total = 0, largest = 0, detail = '';
+      for (const text of sql) {
+        const statement = sqlite.prepare(`EXPLAIN ${text}`);
+        try {
+          const program = statement.all() as { addr: number; p4: string | null }[];
+          total += program.length;
+          if (program.length <= largest) continue;
+          largest = program.length;
+          const starts = program.flatMap(({ addr, p4 }, i) => addr === 0 && p4?.startsWith('-- TRIGGER ') ? [{ i, p4 }] : []);
+          const trigger = starts.map(({ i, p4 }, n) => ({ name: p4, size: (starts[n + 1]?.i ?? largest) - i })).sort((a, b) => b.size - a.size)[0];
+          detail = `${names.get(text) ?? text.slice(0, 80)} (${largest}), ${trigger?.name ?? 'no trigger'} (${trigger?.size ?? 0})`;
+        } finally { statement.finalize(); }
+      }
+      const report = `${kind} compiled ${total} instructions, largest ${detail}`;
+      console.log(report);
+      if (ceiling !== undefined) expect(total, report).toBeLessThanOrEqual(ceiling);
+    };
+    const send = async (id: number, kind: string, payload: unknown, ceiling?: number) => {
+      const eventId = uuid(id);
+      const held = () => sqlite.query('SELECT 1 FROM events WHERE event_id=?').get(eventId);
+      let batch: string[] | undefined;
+      f.env.MYCO_DB = { ...db, batch: async (...args: Parameters<typeof db.batch>) => {
+        const from = executed.length;
+        const result = await db.batch(...args);
+        if (!batch && held()) batch = executed.slice(from);
+        return result;
+      } };
+      const res = await worker.fetch(memberPost(token, envelope({ eventId, kind, payload, createdAt: now })), f.env);
+      expect(await res.json()).toMatchObject({ persisted: true, projected: true });
+      expect(held()).toBeTruthy();
+      if (!batch?.length) throw new Error(`No observed commit for ${kind}`);
+      if (ceiling !== undefined) measure(kind, batch, ceiling);
+    };
+    const segment = async (id: number, text: string, baseOffset: number, ceiling?: number) => {
+      const blob = await uploadBlob(f.serverEnv, { ...ctx, tokenId, now }, text);
+      await send(id, 'transcript.segment', { transcriptId: tx, agent: 'codex', blob, length: text.length, baseOffset,
+        ...(baseOffset ? { headHash: 'a'.repeat(64) } : {}) }, ceiling);
+    };
+    await send(10, 'session.start', { agent: 'codex' });
+    await send(11, 'prompt', good.payload, 30_000);
+    const first = user(uuid(2), 'hi');
+    await segment(12, first, 0);
+    await segment(13, reply('done'), first.length, 44_000);
+    expect(sqlite.query('SELECT head_hash FROM transcripts').get()).toEqual({ head_hash: 'a'.repeat(64) });
+    executed.length = 0;
+    const published = await publishDocuments(f.serverEnv, now, { calls: 500, deadline: now + 60_000, clock: () => now });
+    expect(published.changed).toBeGreaterThan(0);
+    measure('publisher', executed);
+  } finally { setSystemTime(); sqlite.close(); }
 });

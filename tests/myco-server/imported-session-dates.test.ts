@@ -255,6 +255,11 @@ describe('an imported session a member goes on capturing live', () => {
     expect((r.sqlite.query('SELECT imported_at FROM transcripts').get() as { imported_at: number | null }).imported_at).not.toBeNull();
     await drain(r.env, r.sqlite);
     expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: null });
+
+    // The session already reads as live here, so only the transcript still says imported.
+    expect(await send(r.serverEnv, r.tokenId, 'transcript.segment', DERIVED_LAST + 15_000,
+      { transcriptId: TRANSCRIPT, baseOffset: size + more.length + later.length, length: later.length, blob: laterKey, agent: 'claude-code' }, 'cli')).toMatchObject({ persisted: true, projected: true });
+    expect(r.sqlite.query('SELECT imported_at FROM transcripts').get()).toEqual({ imported_at: null });
   });
 });
 

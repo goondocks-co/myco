@@ -89,13 +89,24 @@ export async function commitAfter<const Statements extends readonly Bound[]>(
 export async function commitNamed<const Statements extends NamedStatements>(
   db: RelationalStore, statements: Statements,
 ): Promise<NamedResults<Statements>> {
+  const batch = namedBatch(statements);
+  return batch.group(await commit(db, ...batch.statements));
+}
+
+/** A composable part of a batch. Group its own slice of results under the keys that supplied the statements. */
+export function namedBatch<const Statements extends NamedStatements>(statements: Statements) {
   const entries = Object.entries(statements) as [string, Bound | readonly Bound[]][];
   const numeric = entries.find(([key]) => /^(?:0|[1-9]\d*)$/.test(key));
   if (numeric !== undefined) throw new Error(`commitNamed key ${numeric[0]} is an integer, which would reorder the batch; use a word`);
-  const results: StatementResult<unknown>[] = await commit(db, ...entries.flatMap(([, value]) => value));
-  let next = 0;
-  const take = (count: number) => results.slice(next, next += count);
-  return Object.fromEntries(entries.map(([key, value]) => [key, isList(value) ? take(value.length) : take(1)[0]])) as NamedResults<Statements>;
+  const flat = entries.flatMap(([, value]) => value);
+  const group = (results: readonly RunResult[]): NamedResults<Statements> => {
+    if (results.length !== flat.length)
+      throw new StorageContractError(`batch answered ${results.length} results for ${flat.length} statements`);
+    let next = 0;
+    const take = (count: number) => results.slice(next, next += count);
+    return Object.fromEntries(entries.map(([key, value]) => [key, isList(value) ? take(value.length) : take(1)[0]])) as NamedResults<Statements>;
+  };
+  return { statements: flat, group };
 }
 const isList = (value: Bound | readonly Bound[]): value is readonly Bound[] => Array.isArray(value);
 
