@@ -29,10 +29,10 @@ import {
 } from '@goondocks/myco-shared/prompt-identity';
 import { endsTurn, turnStartFrom } from './turns.js';
 import { endTurn, startTurnFromEvent } from '../db/sessions/turns.js';
-import { commit, first, namedBatch, refused as storeRefused, type Bound } from '../db/index.js';
+import { commit, first, namedBatch, type Bound } from '../db/index.js';
 import { captureChecks, eventAdmitted, rawEventInsert, type CaptureFacts } from '../db/capture/admission.js';
 import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered } from '../db/capture/deliveries.js';
-import { captureShapeChanged, chargeStoredBytes, existingSessionWrite, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
+import { commitSessionWrite, chargeStoredBytes, existingSessionWrite, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
 
 import { EVENT_INLINE_PAYLOAD_BYTES, retainedEventPayload } from './event-payload.js';
 import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js';
@@ -152,15 +152,7 @@ export async function ingestEvent(
   if (!planned.ok) return refused(ctx, planned);
   try {
     const { write } = planned;
-    let batch = write.guarded ?? write;
-    let results: RunResult[];
-    try {
-      results = await commit(env.db, ...batch.statements);
-    } catch (error) {
-      if (!write.guarded || !storeRefused(error, captureShapeChanged)) throw error;
-      batch = write;
-      results = await commit(env.db, ...batch.statements);
-    }
+    const { batch, results } = await commitSessionWrite(write, write.guarded, candidate => commit(env.db, ...candidate.statements));
     return batch.interpret(results);
   } finally {
     await planned.write.settleBody?.();

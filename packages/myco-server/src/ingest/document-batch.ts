@@ -4,6 +4,8 @@ import { isInstructionOrigin } from '../read/extraction-origins.js';
 import { toolPromptLinkStatements } from '../db/capture/tool-delivery-links.js';
 import { priorTurnFingerprints } from '../db/documents/turn-fingerprints.js';
 import { contentContribution, contentFingerprint, sourceBytes } from '../content/turn-source.js';
+import { commitSessionWrite, sessionGuard } from '../db/capture/event-write.js';
+import type { DocumentRow } from '../db/documents/open.js';
 import { publishedDocument } from '../db/documents/publication.js';
 import { PublicationDirectory } from '../db/documents/directory.js';
 import { jsonPages, STATEMENT_JSON_BYTES } from '../db/json-pages.js';
@@ -82,7 +84,7 @@ export async function releaseHolders(db: RelationalStore, rows: readonly Holder[
 }
 
 /** The catalog row a batch starts from. */
-export interface BatchDocument extends DocumentTurnEdges {
+export interface BatchDocument extends DocumentTurnEdges, Partial<Pick<DocumentRow, 'dates_unchanged' | 'end_unchanged'>> {
   generation: number;
   next_chunk: number;
   prompts: number;
@@ -125,14 +127,22 @@ const transcriptPlanRows = (plans: ReadonlyMap<string, TranscriptPlan>) => [...p
  * newer than the session's end reopens it. A session an import alone accounts for is presented from its document: its
  * first turn's prompt and its latest record.
  */
-function sessionRowStatements(projectId: string, sessionId: string, generation: number, tokenId: string,
-  plans: ReadonlyMap<string, TranscriptPlan>, latestUserPrompt: number | null, lastRecordAt: number | null, now: number): Bound[] {
-  return [
-    ...jsonPages(transcriptPlanRows(plans)).flatMap(page => transcriptPlanWrites(projectId, sessionId, tokenId, now, JSON.stringify(page))),
+function sessionRowStatements(projectId: string, sessionId: string, doc: BatchDocument,
+  plans: ReadonlyMap<string, TranscriptPlan>, latestUserPrompt: number | null, lastRecordAt: number | null, now: number) {
+  const common = [
+    ...jsonPages(transcriptPlanRows(plans)).flatMap(page => transcriptPlanWrites(projectId, sessionId, doc.token_id, now, JSON.stringify(page))),
     ensureSessionLifecycle(projectId, sessionId),
-    ...(latestUserPrompt !== null ? [settlePublishedTurn(projectId, sessionId)] : []),
-    presentedDatesAfterPublication(projectId, sessionId, generation, lastRecordAt),
   ];
+  const turn = latestUserPrompt === null ? [] : [settlePublishedTurn(projectId, sessionId)];
+  const dates = presentedDatesAfterPublication(projectId, sessionId, doc.generation, lastRecordAt);
+  const omit = { turn: turn.length > 0 && doc.end_unchanged === 1, dates: doc.dates_unchanged === 1 };
+  return {
+    full: [...common, ...turn, dates],
+    guarded: omit.turn || omit.dates ? {
+      guard: sessionGuard(projectId, sessionId, omit),
+      rows: [...common, ...(omit.turn ? [] : turn), ...(omit.dates ? [] : [dates])],
+    } : undefined,
+  };
 }
 
 interface TurnAdded { tools: number; replies: number; children: number; plans: number }
@@ -633,7 +643,7 @@ export class DocumentBatch {
   }
 
   /** The directory, prompt, turn, path and Myco-call statements of a commit. */
-  statements(layout: DocumentLayout | null, registered: readonly ChunkVersion[], allSettled: readonly Record<string, unknown>[], chunkState: 'building' | 'live', now: number): Bound[] {
+  private statements(layout: DocumentLayout | null, registered: readonly ChunkVersion[], allSettled: readonly Record<string, unknown>[], chunkState: 'building' | 'live', now: number) {
     const key = this.key;
     const [p, s, g] = key;
     const settled = allSettled.map(({ statistics: _statistics, ...turn }) => turn);
@@ -658,20 +668,23 @@ export class DocumentBatch {
     const sessionStatistics = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
     statements.push(...turnStatisticsStatements(key, [...statistics, ...sessionStatistics], statistics.map(change => change.id)));
     statements.push(...turnMycoActivityStatements(key, this.mycoActivity));
-    if (chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)) statements.push(...sessionRowStatements(p, s, g, this.doc.token_id, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now));
+    const session = chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)
+      ? sessionRowStatements(p, s, this.doc, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now)
+      : { full: [], guarded: undefined };
+    const after: Bound[] = [];
     if (this.paths.size > 0) {
-      statements.push(...sessionEditPaths(p, s, g, [...this.paths].filter(([, held]) => held.edits > 0).map(([path]) => path)));
-      for (const page of jsonPages([...this.paths].filter(([, held]) => held.n <= 0).map(([path, held]) => ({ path, ...held })))) statements.push(...shrinkPathWrites(key, JSON.stringify(page)));
-      for (const page of jsonPages([...this.paths].filter(([, held]) => held.n > 0).map(([path, held]) => ({ path, ...held })))) statements.push(growPathsWrite(key, JSON.stringify(page)));
+      after.push(...sessionEditPaths(p, s, g, [...this.paths].filter(([, held]) => held.edits > 0).map(([path]) => path)));
+      for (const page of jsonPages([...this.paths].filter(([, held]) => held.n <= 0).map(([path, held]) => ({ path, ...held })))) after.push(...shrinkPathWrites(key, JSON.stringify(page)));
+      for (const page of jsonPages([...this.paths].filter(([, held]) => held.n > 0).map(([path, held]) => ({ path, ...held })))) after.push(growPathsWrite(key, JSON.stringify(page)));
     }
     if (this.mycoCalls.size > 0) {
       for (const page of jsonPages([...this.mycoCalls.values()].map(record => ({ id: record.id, tool: record.myco_tool, op: record.myco_op ?? null, ok: record.success, at: record.created_at, harness: record.harness })))) {
-        statements.push(saveMycoCallsWrite(key, JSON.stringify(page)));
+        after.push(saveMycoCallsWrite(key, JSON.stringify(page)));
       }
     }
-    statements.push(...this.writer.metadataStatements(layout));
-    statements.push(...this.sealStatements());
-    return statements;
+    after.push(...this.writer.metadataStatements(layout));
+    after.push(...this.sealStatements());
+    return { before: statements, session, after };
   }
 
   /**
@@ -738,11 +751,15 @@ export class DocumentBatch {
         this.calls += 4;
       }
       const own = await statements(versions);
-      const transaction = [...own.before, ...this.statements(layout, versions, settled, chunkState, now), ...own.after,
-        ...toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts),
+      const { before, session, after } = this.statements(layout, versions, settled, chunkState, now);
+      const tail = [...after, ...own.after, ...toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts),
         ...(layout !== null && chunkState === 'live' ? [publishedDocument(this.projectId, this.sessionId, this.doc.generation)] : [])];
-      if (this.admitted && reserveReached(this.db, transaction.length, 0)) throw new DocumentPassFull();
-      await commit(this.db, ...transaction);
+      const full: { guard?: Bound; rows: Bound[] } = { rows: session.full };
+      await commitSessionWrite(full, session.guarded, candidate => {
+        const transaction = [...(candidate.guard ? [candidate.guard] : []), ...own.before, ...before, ...candidate.rows, ...tail];
+        if (this.admitted && reserveReached(this.db, transaction.length, 0)) throw new DocumentPassFull();
+        return commit(this.db, ...transaction);
+      });
     } catch (error) {
       if (holders.length > 0) await releaseHolders(this.db, holders, now);
       throw error;

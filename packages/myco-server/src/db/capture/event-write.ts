@@ -1,5 +1,5 @@
 /** The statements beside a captured event's raw insert: its byte charge, its session receipt, and the reads that decide the answer. */
-import { assertion, read, refusalCode, write, type Bound } from '../index.js';
+import { assertion, read, refusalCode, refused, write, type Bound } from '../index.js';
 import { LIVE_CAPTURE_FIELDS, liveEvidenceAdvances, liveEvidenceMax } from './live.js';
 
 /** The raw row this request wrote, named by its nonce: a duplicate or a conflict another request wrote never matches. */
@@ -33,16 +33,35 @@ const deploymentContact = write<Contact>({ name: 'capture.deploymentContact', sq
     FROM (SELECT ?5 AS last_live_received_at, NULL AS last_trust_start_at) AS excluded
     WHERE ${existing} AND (${advances})` });
 
-export const captureShapeChanged = refusalCode('capture_shape_changed');
+export const noPresentedDates = 's.occurred_started_at IS NULL AND s.occurred_ended_at IS NULL';
+export const noSessionEnd = 's.ended_at IS NULL AND s.ended_by IS NULL AND f.end_at IS NULL';
+export const liveSources = 'f.live_sources=1';
+
+const captureShapeChanged = refusalCode('capture_shape_changed');
 const existingSession = assertion<[project: string, session: string, dates: number, needsLive: number, turn: number, transcript: string | null]>({
   name: 'capture.existingSession', refusal: captureShapeChanged,
   when: `EXISTS (SELECT 1 FROM sessions s LEFT JOIN session_lifecycle_facts f
       ON f.project_id=s.project_id AND f.session_id=s.session_id
     WHERE s.project_id=?1 AND s.session_id=?2
-      AND (?3=0 OR (s.occurred_started_at IS NULL AND s.occurred_ended_at IS NULL AND (?4=0 OR f.live_sources=1)))
-      AND (?5=0 OR (s.ended_at IS NULL AND s.ended_by IS NULL AND f.end_at IS NULL)))
+      AND (?3=0 OR (${noPresentedDates} AND (?4=0 OR ${liveSources})))
+      AND (?5=0 OR (${noSessionEnd})))
     AND (?6 IS NULL OR EXISTS (SELECT 1 FROM transcripts WHERE project_id=?1 AND transcript_id=?6 AND imported_at IS NULL))`,
 });
+
+interface SessionOmissions { dates: boolean; turn: boolean }
+
+export function sessionGuard(project: string, session: string, omit: SessionOmissions & { establishesLive?: boolean; transcript?: string | null }) {
+  return existingSession.bind(project, session, Number(omit.dates), Number(!omit.establishesLive), Number(omit.turn), omit.transcript ?? null);
+}
+
+/** Only a refused session guard proves that the short batch wrote nothing and the full batch can run. */
+export async function commitSessionWrite<T, R>(full: T, guarded: T | undefined, run: (batch: T) => Promise<R>) {
+  if (guarded !== undefined) {
+    try { return { batch: guarded, results: await run(guarded) }; }
+    catch (error) { if (!refused(error, captureShapeChanged)) throw error; }
+  }
+  return { batch: full, results: await run(full) };
+}
 
 const stored = read<[project: string, event: string, machine: string], { envelope_hash: string; ingest_nonce: string }>({ name: 'capture.storedEvent', sql:
   `SELECT ev.envelope_hash, ev.ingest_nonce FROM events ev JOIN sessions s ON s.project_id = ev.project_id AND s.session_id = ev.session_id
@@ -67,7 +86,7 @@ export function existingSessionWrite(w: Writer, receipt: ReceiptFacts, omit: {
   if (!receipt.live || receipt.start) return null;
   const contact: Contact = [w.project, w.session, w.event, w.nonce, receipt.now];
   return {
-    guard: existingSession.bind(w.project, w.session, Number(omit.dates), Number(!omit.establishesLive), Number(omit.turn), omit.transcript),
+    guard: sessionGuard(w.project, w.session, omit),
     receipt: receipt.charged ? memberContact.bind(...contact, receipt.activityAt) : deploymentContact.bind(...contact),
   };
 }
