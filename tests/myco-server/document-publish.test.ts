@@ -40,7 +40,7 @@ import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { captureDocumentSession, captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 
-const withDocumentStores = documentFileStores(20);
+const withDocumentStores = documentFileStores(24);
 afterAll(() => withDocumentStores.close());
 import { queueFixtureEvents, envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
 import { MIN, tx, item, user, reply, call, output, limits, one, counters, ran, seedRecords, queueLocatorRepair } from './helpers/document-publication.js';
@@ -90,6 +90,39 @@ test('a transcript publishes after a failed pass, its closed turn takes a late r
     expect(await one(db, `SELECT COUNT(*) n FROM registered_content_proofs p WHERE p.source_kind='document'
       AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.project_id=p.project_id AND c.source_id=p.source_id)`), name).toEqual({ n: 0 });
     expect((await readPage({ db, blobs }, 'project', 'session', turn, 0))!.length, name).toBe(3);
+  });
+});
+
+test.each(['as it arrived', 'only once it was quiet', 'as the rest arrived'])('a reply before a half-written record closes after ten quiet minutes, read %s, and the rest is read once', async (read) => {
+  await withDocumentStores(async (db, name) => {
+    const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN, idle = at + TRANSCRIPT_IDLE_MS;
+    const whole = user('turn-1', 'question') + reply('answer') + user('turn-2', 'next'), half = whole.lastIndexOf('\n', whole.length - 2) + 21;
+    const env = await captureDocumentTranscript(db, blobs, 'session', tx, whole.slice(0, half), at, 0, 'codex');
+    if (read !== 'only once it was quiet') {
+      await publishDocuments(env, idle - 1, limits());
+      expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
+      // A pass for another reason before then leaves it open, also after the turn's end: its transcript is still being written.
+      const { tokenId } = (await one(db, 'SELECT token_id AS tokenId FROM transcripts')) as { tokenId: string };
+      expect((await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId, bodyBytes: 1, now: idle - 1 },
+        envelope({ eventId: uuid(700), sessionId: 'session', kind: 'turn', createdAt: idle - 1, payload: { phase: 'end' } }), env)), name).toMatchObject({ persisted: true });
+      await db.prepare('UPDATE session_documents SET due_at=0').run();
+      await publishDocuments(env, idle - 1, limits());
+      expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
+    }
+    const arrive = (at: number) => captureDocumentTranscript(db, blobs, 'session', tx, whole.slice(half) + reply('second'), at, half, 'codex');
+    // What arrives while the quiet pass reads what it held open is left to the next pass, and its own answer stays open.
+    const during = read === 'as the rest arrived', get = blobs.get;
+    if (during) blobs.get = async (...args: Parameters<typeof get>) => { blobs.get = get; await arrive(idle); return get.apply(blobs, args); };
+    await publishDocuments(env, idle, limits());
+    expect(blobs.get, name).toBe(get);
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 1, due_at: during ? 0 : null });
+    expect(await one(db, 'SELECT published_offset,segment_lines,state FROM transcript_publication'), name).toEqual({ published_offset: half - 20, segment_lines: 4, state: 'awaiting' });
+
+    if (!during) await arrive(idle + MIN);
+    for (const later of [idle + MIN, idle + MIN + TRANSCRIPT_IDLE_MS]) await publishDocuments(env, later, limits());
+    expect((await readFixtureRecords(env, 'project', 'session')).map(({ k, text }) => [k, text]), name)
+      .toEqual([['prompt', 'question'], ['reply', 'answer'], ['prompt', 'next'], ['reply', 'second']]);
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 2, replies: 2, due_at: null });
   });
 });
 

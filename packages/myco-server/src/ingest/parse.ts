@@ -95,7 +95,7 @@ export interface ParsePersistence {
         metadata: Record<string, unknown> | undefined;
         to: number;
         lines: number;
-        segmentLines: number;
+        segmentLines: number | null;
         openPromptId: string | null;
         now: number;
         fidelity: string;
@@ -334,9 +334,13 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const needsHeader = parser.headerContext !== undefined && (target.parserContext == null || failureOnlyContext);
     const recoveringHeader = needsHeader && target.parsedOffset > 0;
     const readOffset = recoveringHeader ? 0 : target.parsedOffset;
+    // A pass that only closes what the one before it held open reads no bytes: any past the cursor arrived since.
+    const closing = terminalOnly && !recoveringHeader;
     // The selection read the segments past the cursor with the transcript; a pass reading from elsewhere reads its own.
     let segments: ParseSegment[];
-    if (target.segments !== undefined && readOffset === target.parsedOffset)
+    if (closing)
+        segments = [];
+    else if (target.segments !== undefined && readOffset === target.parsedOffset)
         segments = target.segments;
     else {
         segments = await parseSegments(env.db, target.projectId, target.transcriptId, readOffset, TRANSCRIPT_PARSE_SEGMENTS_PER_READ);
@@ -525,7 +529,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
       event.sourceEnd??=lines.find(line=>line.offset>event.offset)?.offset??windowEnd;
     }
     const toPrompt=derivation.parsed.reduce((held,event)=>event.kind==='prompt'&&event.opensTurn!==false?turnOf(event):held,target.openPromptId);
-    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning,setAside:derivation.setAside});
+    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:closing?target.segmentLines??null:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning,setAside:derivation.setAside});
     if (used !== null) {
       if (windowEnd === truncatedAt) {
         await stop(env.db, target, 'parse', now, undefined, {
