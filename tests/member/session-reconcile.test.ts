@@ -10,7 +10,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rootKeyFor } from '@myco/member/auto-join.js';
-import { holdsTranscriptTail } from '@myco/member/backlog.js';
 import { withAsk, type ContextAsk } from '@myco/member/context-cache.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { restoreHeldReceiptsForHook } from '@myco/member/held.js';
@@ -35,8 +34,6 @@ const source = (state: SessionState): SourceSessionState => state as SourceSessi
 const state = (fields: Partial<SessionState> = {}): SessionState => ({ ...emptySessionState(0), ...fields });
 const reconciled = (target: SessionState, from: SessionState) => reconcileSessionState(target, source(from));
 const pointer = (file: string, offset = 0): TranscriptPointer => ({ path: file, transcriptId: `tx-${file}`, inode: 1, nextOffset: offset, parsedSize: offset });
-const holdsTail = (merged: SessionState, now: number): boolean =>
-  holdsTranscriptTail(new MemberSpool({ serverUrl: SERVER_URL, projectId: PROJECT_ID }, { mycoHome: path.join(scratch(), 'myco') }), merged, now, SERVER_URL, false);
 
 describe('session reconciler rules', () => {
   const LIFECYCLES: Record<string, Pick<SessionState, 'hookAt' | 'endedAt'>> = {
@@ -56,7 +53,6 @@ describe('session reconciler rules', () => {
     const hooks = [target.hookAt, from.hookAt].filter((at): at is number => at !== undefined);
     expect(merged.hookAt).toBe(hooks.length === 0 ? undefined : Math.max(...hooks));
     expect(merged.endedAt).toBe(open(target) || open(from) ? undefined : target.endedAt ?? from.endedAt);
-    if (open(target) || open(from)) expect(holdsTail(merged, merged.hookAt! + 1)).toBe(true);
     expect(reconciled(merged, from).state).toEqual(merged);
   });
 
@@ -79,16 +75,16 @@ describe('session reconciler rules', () => {
   it.each([['target', 'source'], ['source', 'target']] as const)('applies each scalar rule with the %s side present', (present) => {
     const fields: Partial<SessionState> = {
       promptId: 'p', agent: 'codex', promptBackfill: { transcriptPath: '/t', at: 1 }, startSettled: true, sessionStartRecorded: true, startedAt: 5, planTagCount: 2,
-      compactionOrdinal: 3, lastAckAt: 4, lastAccountedAt: 4, lastDeliveryAt: 4, highWater: 7, markWater: 2, markGeneration: 'g',
+      compactionOrdinal: 3, lastAckAt: 4, lastAccountedAt: 4, lastDeliveryAt: 4, highWater: 7,
       eventRetry: { at: 1, backoffMs: 1 }, transcriptRetry: { at: 1, backoffMs: 1 }, agentUnknown: true,
     };
     const merged = present === 'target' ? reconciled(state(fields), state()).state : reconciled(state(), state(fields)).state;
     const carried = { promptId: 'p', agent: 'codex', promptBackfill: { transcriptPath: '/t', at: 1 }, startSettled: true, sessionStartRecorded: true, startedAt: 5, planTagCount: 2, compactionOrdinal: 3, lastAckAt: 4, lastAccountedAt: 4, lastDeliveryAt: 4 };
     expect(merged).toMatchObject(carried);
-    const targetOwned = { highWater: merged.highWater, markWater: merged.markWater, markGeneration: merged.markGeneration, eventRetry: merged.eventRetry, transcriptRetry: merged.transcriptRetry, agentUnknown: merged.agentUnknown };
+    const targetOwned = { highWater: merged.highWater, eventRetry: merged.eventRetry, transcriptRetry: merged.transcriptRetry, agentUnknown: merged.agentUnknown };
     expect(targetOwned).toEqual(present === 'target'
-      ? { highWater: 7, markWater: 2, markGeneration: 'g', eventRetry: { at: 1, backoffMs: 1 }, transcriptRetry: { at: 1, backoffMs: 1 }, agentUnknown: true }
-      : { highWater: 0, markWater: undefined, markGeneration: undefined, eventRetry: undefined, transcriptRetry: undefined, agentUnknown: undefined });
+      ? { highWater: 7, eventRetry: { at: 1, backoffMs: 1 }, transcriptRetry: { at: 1, backoffMs: 1 }, agentUnknown: true }
+      : { highWater: 0, eventRetry: undefined, transcriptRetry: undefined, agentUnknown: undefined });
   });
 
   it('takes earlier, later and either-side values, and unions with the target winning', () => {
@@ -171,7 +167,6 @@ describe('session reconciler paths', () => {
     expect(persisted(r.live.dir)).toEqual(want);
     restoreHeldReceiptsForHook(r.repo.root, sessionId, r.live, { mycoHome: r.mycoHome, now: 2 });
     expect(persisted(r.live.dir)).toEqual(want);
-    expect(holdsTail(readSessionState(r.live.dir, sessionId), 201)).toBe(true);
   });
 
   it('moves held capture as the reconciled state', () => {

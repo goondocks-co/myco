@@ -31,7 +31,7 @@ import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, observedGitChanges, ty
 import type { BlobSource, BlobStager, MemberEnvelope, OutboundEvent } from './envelope.js';
 import { rejoinHint } from './delivery-notice.js';
 import {
-  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retryWaiting, sessionStatePath, turnsFileOf, updateSessionState,
+  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retryWaiting, sessionStatePath, updateSessionState,
   writeSessionStateUnlocked, type SessionState, type SessionStateRead,
 } from './session-state.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
@@ -79,62 +79,6 @@ export interface SpoolRecord extends MemberEnvelope {
   _legacyMigration?: 1;
 }
 
-/**
- * A turn-end mark: the session's turn ended at `at`, the member's clock, when the transcript in `slot` held `atSize`
- * bytes. It is never a record the Deployment is sent: the pass that reads it acts on it (the next turn's context is
- * fetched; a Deployment that does not take `turn` events is told by the transcript segment that reaches `atSize`),
- * and the transcript's own bytes are shipped from its pointer as always.
- *
- * Marks live in the session's own marks file (`.<session>.turns`), never in its journal (#1561 D8). A build that
- * predates marks deletes a journal once its event pass reaches the end; it never lists or opens the marks file, so a
- * rollback cannot take an unconsumed mark with it. `markWater` in session state counts the marks file's consumed lines.
- */
-export interface TurnEndMark {
-  t: typeof TURN_END_MARK;
-  _journal: number;
-  slot: 'primary' | { subagent: string };
-  transcriptId: string;
-  atSize: number;
-  at: number;
-}
-
-export const TURN_END_MARK = 'te';
-
-/** A turn-end mark not yet consumed, with where it stands: the generation of its marks file and its line there. */
-export interface PendingTurnEnd {
-  generation: string;
-  line: number;
-  mark: TurnEndMark;
-}
-
-/** What names one turn's end: the transcript, its slot, and the size it had reached. */
-export const turnEndIdentity = (mark: Pick<TurnEndMark, 'slot' | 'transcriptId' | 'atSize'>): string =>
-  `${mark.slot === 'primary' ? 'primary' : `subagent:${mark.slot.subagent}`}\u0000${mark.transcriptId}\u0000${mark.atSize}`;
-
-/** Whether a parsed marks-file line is a turn-end mark: a line this build cannot read is skipped, never acted on. */
-export const isTurnEndMark = (line: unknown): line is TurnEndMark =>
-  line !== null && typeof line === 'object' && (line as { t?: unknown }).t === TURN_END_MARK;
-
-/**
- * Whether a turn-end mark has nothing left to wait for: the transcript it names reached `atSize` on the Deployment,
- * or never will. That is the case when the slot's pointer now names another transcript (the file was replaced and
- * re-minted), the Deployment refused the transcript for good, the file is gone, or it holds fewer bytes than the mark
- * names (cut short or rotated under its name).
- */
-export function turnEndSatisfied(mark: TurnEndMark, state: SessionState): boolean {
-  const pointer = mark.slot === 'primary'
-    ? [state.transcript, ...Object.values(state.continuations ?? {})].find((candidate) => candidate?.transcriptId === mark.transcriptId)
-    : state.siblings[mark.slot.subagent];
-  if (pointer === undefined || pointer.transcriptId !== mark.transcriptId) return true;
-  if (pointer.refused !== undefined) return true;
-  if (pointer.nextOffset >= mark.atSize) return true;
-  try {
-    return fs.statSync(pointer.path).size < mark.atSize;
-  } catch {
-    return true;
-  }
-}
-
 /** The staged bytes a journal line names, when it names any. */
 export const blobSourceOf = (line: SpoolRecord | null): BlobSource | undefined => line?._blobSource;
 
@@ -170,37 +114,8 @@ function parseSpoolLines(raw: string): Array<SpoolRecord | null> {
   return records;
 }
 
-/** The parsed lines of a marks file; a cut-off line reads as null. A file that is not there holds none. */
-function readTurnLines(file: string): Array<unknown> {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(file, 'utf-8');
-  } catch {
-    return [];
-  }
-  return raw.split('\n').filter((line) => line.trim() !== '').map((line) => {
-    try { return JSON.parse(line) as unknown; } catch { return null; }
-  });
-}
-
-/** The first line of every marks file: the generation that names this file among every one the session has had. */
-interface TurnsHeader {
-  t: 'gen';
-  _journal: number;
-  generation: string;
-}
-
-/** A new marks file's header: a fresh generation, so a consumer holding line numbers of a file already deleted can never consume this one's marks. */
-const newTurnsHeader = (): TurnsHeader => ({ t: 'gen', _journal: JOURNAL_VERSION, generation: crypto.randomBytes(8).toString('hex') });
-
-/** The generation a marks file's lines name, or null where its first line is not a header (no file, or one cut off). */
-function generationOf(lines: readonly unknown[]): string | null {
-  const head = lines[0] as Partial<TurnsHeader> | null | undefined;
-  return head !== null && typeof head === 'object' && head.t === 'gen' && typeof head.generation === 'string' ? head.generation : null;
-}
-
 /**
- * Whether a journal or marks file ends part-way through a line: the last write into it was cut off (a crash, a full disk).
+ * Whether a journal ends part-way through a line: the last write into it was cut off (a crash, a full disk).
  * The next append starts a fresh line, so the cut line is lost alone and never fuses with the record after it.
  */
 function endsMidLine(file: string): boolean {
@@ -361,11 +276,6 @@ export class MemberSpool {
     return path.join(this.dir, `${sessionId}.jsonl`);
   }
 
-  /** The session's turn-end marks file (`TurnEndMark`). */
-  turnsFile(sessionId: string): string {
-    return turnsFileOf(this.dir, sessionId);
-  }
-
   private leasePath(sessionId: string): string {
     return path.join(this.dir, `.${sessionId}${DRAIN_LEASE_SUFFIX}`);
   }
@@ -479,8 +389,8 @@ export class MemberSpool {
       _gitObservation: event.gitObservation,
       timestamp: stamp,
     }));
-    this.appendLines(sessionId, this.spoolFile(sessionId), typeof events === 'function' ? (state) => lines(events(state)) : lines(events),
-      record, now, undefined, deduplicate ? (existing, moving) => {
+    this.appendLines(sessionId, typeof events === 'function' ? (state) => lines(events(state)) : lines(events),
+      record, now, deduplicate ? (existing, moving) => {
       const ids = new Set(existing.flatMap((line) => typeof line === 'object' && line !== null && 'eventId' in line ? [line.eventId] : []));
       return moving.filter((line) => {
         const id = (line as SpoolRecord).eventId;
@@ -489,41 +399,6 @@ export class MemberSpool {
         return true;
       });
     } : undefined);
-  }
-
-  /**
-   * Append a turn-end mark (`TurnEndMark`) to the session's marks file, with its receipts, under the same lock and
-   * write rules as an event: the transcript in `slot` held `atSize` bytes when the session's turn ended, at `now`.
-   */
-  appendTurnEnd(sessionId: string, mark: { slot: TurnEndMark['slot']; transcriptId: string; atSize: number }, record?: (state: SessionState) => void, now: number = Date.now()): void {
-    const line: TurnEndMark & { timestamp: string } = { t: TURN_END_MARK, _journal: JOURNAL_VERSION, ...mark, at: now, timestamp: new Date(now).toISOString() };
-    this.appendLines(sessionId, this.turnsFile(sessionId), [line], record, now, newTurnsHeader);
-  }
-
-  /**
-   * Append turn-end marks moved from another spool (capture held for a repository with no connection, `pending.ts`),
-   * in their order and each with the time its turn ended, under the same lock and header rules as `appendTurnEnd`. A
-   * mark whose slot, transcript and size the marks file already holds is skipped, so a move that runs again appends
-   * none twice. How many were appended.
-   */
-  appendMovedTurnEnds(sessionId: string, marks: readonly TurnEndMark[], now: number = Date.now()): number {
-    const lines = marks.map((mark): TurnEndMark & { timestamp: string } => ({
-      t: TURN_END_MARK, _journal: JOURNAL_VERSION, slot: mark.slot, transcriptId: mark.transcriptId, atSize: mark.atSize, at: mark.at,
-      timestamp: new Date(mark.at).toISOString(),
-    }));
-    let appended = 0;
-    this.appendLines(sessionId, this.turnsFile(sessionId), lines, undefined, now, newTurnsHeader, (existing, moving) => {
-      const held = new Set(existing.filter(isTurnEndMark).map(turnEndIdentity));
-      const fresh = moving.filter((line) => {
-        const identity = turnEndIdentity(line as TurnEndMark);
-        if (held.has(identity)) return false;
-        held.add(identity);
-        return true;
-      });
-      appended = fresh.length;
-      return fresh;
-    });
-    return appended;
   }
 
   /** Permit body staging for the full session mutation while its lock is held. */
@@ -536,15 +411,16 @@ export class MemberSpool {
   }
 
   /**
-   * One hook's lines into `file` (the journal or the marks file) and its receipts, under one hold of the session's
+   * One hook's lines into the session's journal and its receipts, under one hold of the session's
    * lock and in ONE write: a hook that is killed, or meets a full disk, part-way leaves at most a cut final line,
    * which `endsMidLine` closes before the next append so it never costs the line after it.
    */
   private appendLines(
-    sessionId: string, file: string, derive: readonly object[] | ((state: SessionState) => readonly object[]), record: ((state: SessionState) => void) | undefined, now: number, header?: () => object,
+    sessionId: string, derive: readonly object[] | ((state: SessionState) => readonly object[]), record: ((state: SessionState) => void) | undefined, now: number,
     fresh?: (existing: readonly unknown[], lines: readonly object[]) => readonly object[],
   ): void {
     if (typeof derive !== 'function' && derive.length === 0 && !record) return;
+    const file = this.spoolFile(sessionId);
     const lock = bufferLockPath(this.dir, sessionId);
     ensurePrivateFile(lock);
     this.withStagingTransaction(sessionId, () => {
@@ -553,21 +429,12 @@ export class MemberSpool {
       const lines = typeof derive === 'function' ? derive(state) : derive;
       // A receipt with nothing to append leaves no spool file behind: an empty file would read as a session with records to drain.
       if (lines.length > 0) ensurePrivateFile(file);
-      const existing = lines.length === 0 || (header === undefined && fresh === undefined) || fs.statSync(file).size === 0 ? null
-        : header === undefined ? parseSpoolLines(fs.readFileSync(file, 'utf8')) : readTurnLines(file);
       // What the file already holds is read under the lock this append holds, so no other append slips between.
-      const appending = fresh === undefined || lines.length === 0 ? lines : fresh(existing ?? [], lines);
+      const appending = fresh === undefined || lines.length === 0 ? lines : fresh(parseSpoolLines(fs.readFileSync(file, 'utf8')), lines);
       if (appending.length > 0) {
         const mask = memberMask(this.mycoHome);
-        const toText = (out: readonly unknown[]): string => out.map((line) => mask(JSON.stringify(line)) + '\n').join('');
-        if (header !== undefined && existing !== null && generationOf(existing) === null) {
-          // The file's first write was cut off before its header was whole: begin a fresh generation, keeping every
-          // mark after it that reads whole, so no later mark is hidden behind a header nothing can read.
-          writePrivateFileAtomic(file, toText([header(), ...existing.filter(isTurnEndMark), ...appending]));
-        } else {
-          const body = toText([...(header !== undefined && existing === null ? [header()] : []), ...appending]);
-          fs.appendFileSync(file, (endsMidLine(file) ? '\n' : '') + body, { mode: MEMBER_FILE_MODE });
-        }
+        const body = appending.map((line) => mask(JSON.stringify(line)) + '\n').join('');
+        fs.appendFileSync(file, (endsMidLine(file) ? '\n' : '') + body, { mode: MEMBER_FILE_MODE });
       }
       if (state.startedAt === undefined) state.startedAt = now;
       record?.(state);
@@ -575,61 +442,6 @@ export class MemberSpool {
       // Write-ahead, with the pointer that names the bytes: a hook killed
       // before its transcript pass still leaves the session in the backlog.
       if (state.transcript !== undefined || Object.keys(state.siblings).length > 0) this.markTranscriptBacklog(sessionId);
-    });
-  }
-
-  /**
-   * The turn-end marks no pass has consumed yet, oldest first, each with its marks file's generation and its line in
-   * that file: what `consumeTurnEnds` takes back. A line this build cannot read (cut off, or not a mark) is skipped.
-   * A count kept for another generation of the file counts nothing in this one.
-   */
-  pendingTurnEnds(sessionId: string): PendingTurnEnd[] {
-    const lock = bufferLockPath(this.dir, sessionId);
-    ensurePrivateFile(lock);
-    return withFileLockSync(lock, () => {
-      const lines = readTurnLines(this.turnsFile(sessionId));
-      const generation = generationOf(lines);
-      if (generation === null) return [];
-      const state = readSessionStateUnlocked(this.dir, sessionId);
-      const from = state.markGeneration === generation ? Math.max(1, state.markWater ?? 0) : 1;
-      const pending: PendingTurnEnd[] = [];
-      for (let i = from; i < lines.length; i++) {
-        const line = lines[i];
-        if (isTurnEndMark(line)) pending.push({ generation, line: i, mark: line });
-      }
-      return pending;
-    });
-  }
-
-  /**
-   * Consume every turn-end mark at or before `through.line` of the marks file `through.generation` names: the pass
-   * that read them has acted on them. A generation that is not the file's names a file already gone, whose marks
-   * were consumed, and consumes nothing.
-   *
-   * Once every line is consumed the count is written back to zero first and the file deleted after, all under the
-   * lock an append takes: a mark appended meanwhile is never deleted unread, and a consume cut off between the two
-   * leaves its marks to be read again, never a count that skips the next file's.
-   */
-  consumeTurnEnds(sessionId: string, through: { generation: string; line: number }, now: number = Date.now()): void {
-    const lock = bufferLockPath(this.dir, sessionId);
-    ensurePrivateFile(lock);
-    withFileLockSync(lock, () => {
-      const file = this.turnsFile(sessionId);
-      const lines = readTurnLines(file);
-      if (generationOf(lines) !== through.generation) return;
-      const state = readSessionStateUnlocked(this.dir, sessionId);
-      const from = state.markGeneration === through.generation ? (state.markWater ?? 0) : 0;
-      const markWater = Math.max(from, through.line + 1);
-      if (markWater >= lines.length) {
-        state.markWater = 0;
-        delete state.markGeneration;
-        writeSessionStateUnlocked(this, sessionId, state, now);
-        try { fs.unlinkSync(file); } catch { /* already gone */ }
-        return;
-      }
-      state.markWater = markWater;
-      state.markGeneration = through.generation;
-      writeSessionStateUnlocked(this, sessionId, state, now);
     });
   }
 

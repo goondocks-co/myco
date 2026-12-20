@@ -1,7 +1,7 @@
 /**
  * A session's held capture adopted into its Project spool, through the real pending writer, restore and move:
  * - what protects capture moves: prompt backfill, the lifecycle, both primary transcripts;
- * - a session either side shows open stays open, so its transcript tail is held, in both orientations;
+ * - a session either side shows open stays open, in both orientations;
  * - held context asks and render markers are dropped and counted, and nothing settled in the target comes back.
  */
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rootKeyFor } from '@myco/member/auto-join.js';
-import { holdsTranscriptTail } from '@myco/member/backlog.js';
 import { deadlineBudget } from '@myco/member/budget.js';
 import { readProjectContext, withAsk } from '@myco/member/context-cache.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
@@ -45,7 +44,6 @@ function hold(r: ReturnType<typeof rig>, sessionId: string, record: (state: Sess
 }
 
 const pointer = (file: string): TranscriptPointer => ({ path: file, transcriptId: `tx-${path.basename(file)}`, inode: 1, nextOffset: 0, parsedSize: 0 });
-const holdsTail = (r: ReturnType<typeof rig>, state: SessionState, now: number): boolean => holdsTranscriptTail(r.live, state, now, SERVER_URL, false);
 
 describe('held capture adoption', () => {
   it('moves prompt backfill and the open lifecycle into an empty target, and drops held asks with a count', () => {
@@ -68,7 +66,6 @@ describe('held capture adoption', () => {
     expect(after.hookAt).toBe(at);
     expect(after.endedAt).toBeUndefined();
     expect(after.contextAsks).toBeUndefined();
-    expect(holdsTail(r, after, at + 1)).toBe(true);
   });
 
   it.each([
@@ -76,7 +73,7 @@ describe('held capture adoption', () => {
     ['held resumed, target ended', { hookAt: 200 }, { hookAt: 100, endedAt: 100 }],
     ['held open, target ended later', { hookAt: 100 }, { hookAt: 200, endedAt: 200 }],
     ['held ended later, target open', { hookAt: 200, endedAt: 200 }, { hookAt: 100 }],
-  ] as const)('keeps the session open when %s, holding its tail', (_case, held, target) => {
+  ] as const)('keeps the session open when %s', (_case, held, target) => {
     const r = rig();
     const sessionId = 'lifecycle';
     updateSessionState(r.live.dir, sessionId, (state) => Object.assign(state, target));
@@ -86,7 +83,6 @@ describe('held capture adoption', () => {
     finally { rolledBack.mockRestore(); }
     const after = readSessionState(r.live.dir, sessionId);
     expect({ hookAt: after.hookAt, endedAt: after.endedAt }).toEqual({ hookAt: 200, endedAt: undefined });
-    expect(holdsTail(r, after, 201)).toBe(true);
   });
 
   it('ends the session only when every side that saw a hook ended, keeping the target\'s end', () => {
@@ -96,7 +92,6 @@ describe('held capture adoption', () => {
     flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: 1 });
     const after = readSessionState(r.live.dir, 'ended');
     expect({ hookAt: after.hookAt, endedAt: after.endedAt }).toEqual({ hookAt: 150, endedAt: 150 });
-    expect(holdsTail(r, after, 151)).toBe(false);
   });
 
   it.each([['held', 'target'], ['target', 'held']])('keeps both primary transcripts when the %s one is at another path', (heldName, targetName) => {

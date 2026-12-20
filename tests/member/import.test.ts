@@ -609,7 +609,7 @@ describe('the stores Myco writes for a harness that keeps none', () => {
     }
   });
 
-  it('counts a store pruned under a pass as removed, never as imported', async () => {
+  it('counts a store pruned or cut back under a pass as removed or changed, never as imported', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-pruned');
     // THREE files, not one. With a single file "ended cleanly" and "counted a
     // file it never sent" look identical; with three, one surviving import
@@ -641,6 +641,31 @@ describe('the stores Myco writes for a harness that keeps none', () => {
       // Deployment, not three.
       const rows = r.env.env.sqlite.query(`SELECT COUNT(*) AS n FROM transcript_segments`).get() as { n: number };
       expect(rows.n).toBe(1);
+
+      // The imported file grows, then is cut back, to what is held or below it, once the plan has named the byte after it.
+      const [file] = r.files, held = fs.statSync(file!).size, counted: unknown[] = [];
+      const cuttingTo = async (at: string, size: number, path = file!) => {
+        let cut = false;
+        const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, fetch: async (input: string | URL | Request, init?: RequestInit) => {
+          const answer = await r.env.fetch(input, init);
+          if (!cut && `${String(input instanceof Request ? input.url : input)} ${String(init?.body)}`.includes(at)) { cut = true; fs.truncateSync(path, size); }
+          return answer;
+        } });
+        expect(report.projects[0]?.endedBy).toBeUndefined();
+        counted.push([report.projects[0]?.agents[0]?.imported, report.projects[0]?.agents[0]?.skipped]);
+      };
+      for (const size of [held, held - 1]) {
+        fs.writeFileSync(file!, transcript(1).replace('/PLACEHOLDER', cwd) + transcript(9));
+        age(file!);
+        await cuttingTo('/import/plan', size);
+      }
+      // A new file is cut to nothing while its session is announced, and a long one once its first part is sent.
+      for (const [file, size, at] of [[r.files[1]!, 1, '"session.start"'], [r.files[2]!, 1700, '/blobs/']] as const) {
+        fs.writeFileSync(file, transcript(2).replace('/PLACEHOLDER', cwd).repeat(size));
+        age(file);
+        await cuttingTo(at, 0, file);
+      }
+      expect(counted).toEqual([[0, { replaced: 1 }], [0, { replaced: 1 }], [0, { replaced: 1 }], [0, { cut: 1 }]]);
 
       // What did land is coherent: the parse reaches the end of what is held
       // rather than waiting on bytes nothing will send.

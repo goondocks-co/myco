@@ -24,7 +24,7 @@ import { deploymentFeaturesPath } from '@myco/member/registry.js';
 import { prefetchContext, watchingFeatures } from '@myco/member/prefetch.js';
 import { promptContextLogPrefix } from '@myco/member/context-diagnostics.js';
 import { helperLogPath, routeStderrToHelperLog } from '@myco/member/helper.js';
-import { drainBacklog, holdsTranscriptTail } from '@myco/member/backlog.js';
+import { drainBacklog } from '@myco/member/backlog.js';
 import { ENV_JOIN_CODE } from '@myco/member/constants.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { readSessionState } from '@myco/member/session-state.js';
@@ -427,7 +427,7 @@ describe('a session start', () => {
 });
 
 describe('the features a Deployment advertises', () => {
-  it('emits turn events while an answer names them, none once an answer stops naming them, and keeps shipping transcripts', async () => {
+  it('forgets its features once an answer stops naming them, and keeps sending turns and transcripts', async () => {
     let advertising = true;
     const fetch: FetchLike = async (input, init) => {
       const res = await rig.fetch(new Request(input, init));
@@ -452,8 +452,7 @@ describe('the features a Deployment advertises', () => {
     const segmentsBefore = rig.rows('transcript_segments');
     fs.appendFileSync(tx, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'more' } })}\n`);
     await runHook('stop', { session_id: 'sess-f', last_assistant_message: 'done', transcript_path: tx }, { helpers: 'run', fetch });
-    // The prompt above spooled one turn start (it ran before its own helper's answer); the Stop after emits none.
-    expect(turns()).toBe(3);
+    expect(turns()).toBe(4);
     expect(rig.rows('transcript_segments')).toBeGreaterThan(segmentsBefore);
   });
 });
@@ -648,29 +647,6 @@ describe('Deployment feature scope', () => {
     }
     const report = await drainBacklog(spool(), new ServerClient({ serverUrl, projectId: 'proj_1', token: rig.token }, rig.fetch), deadlineBudget(Date.now() + 10_000), { machineId: 'machine_1' });
     expect(report.sessions.filter((session) => session.transcripts !== undefined)).toHaveLength(2);
-  });
-  for (const hook of ['user-prompt-submit', 'stop'] as const) {
-    it(`${hook} emits turn events using another project's newest advertisement`, async () => {
-      advertise('proj_old', [], 1);
-      advertise('proj_new', ['turn'], 2);
-      const sessionId = `sess-scope-${hook}`;
-      const tx = transcript(sessionId);
-      await runHook(hook, { session_id: sessionId, prompt: 'one', last_assistant_message: 'done', transcript_path: tx, cwd: process.cwd() }, { fetch: async () => Response.json({ persisted: true, context: '' }) });
-      const events = spool().readRecords(sessionId);
-      expect(events.some((event) => event?.kind === 'turn')).toBe(true);
-      advertise('proj_new', [], 3);
-      const withdrawn = `${sessionId}-withdrawn`;
-      await runHook(hook, { session_id: withdrawn, prompt: 'two', last_assistant_message: 'done', transcript_path: tx, cwd: process.cwd() }, { fetch: async () => Response.json({ persisted: true, context: '' }) });
-      expect(spool().readRecords(withdrawn).some((event) => event?.kind === 'turn')).toBe(false);
-    });
-  }
-  it('releases transcript tails using another project and holds them after withdrawal', () => {
-    advertise('proj_new', ['turn'], 2);
-    const state = readSessionState(spool().dir, 'sess-tail');
-    state.hookAt = 100;
-    expect(holdsTranscriptTail(spool(), state, 101, serverUrl)).toBe(false);
-    advertise('proj_new', [], 3);
-    expect(holdsTranscriptTail(spool(), state, 101, serverUrl)).toBe(true);
   });
 });
 

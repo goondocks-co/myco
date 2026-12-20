@@ -498,6 +498,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
       // not a refusal either, so the pass carries on to the next candidate.
       // Myco writes and prunes some of these stores, so this is ordinary.
       if (shipped === 'absent') { held.vanished += 1; continue; }
+      if (shipped === 'replaced' || shipped === 'cut') { held.skipped[shipped] = (held.skipped[shipped] ?? 0) + 1; continue; }
       // A refusal that ends one session ends the pass: the same policy the
       // drain applies, and for the same reason — a Deployment that refuses one
       // write refuses the next for the same cause.
@@ -520,7 +521,9 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
 /**
  * One session: its facts, its bytes from the byte the Deployment named, and the
  * end that closes it. `facts: false` ships the bytes alone, for a caller that
- * sends the session's facts from a record of its own.
+ * sends the session's facts from a record of its own. `replaced`, with none of
+ * its bytes sent, when the file no longer reaches past the byte the Deployment
+ * named; `cut` when it lost its end after part of it was sent.
  */
 export async function shipSession(
   candidate: Candidate, fromOffset: number, client: ServerClient, spool: MemberSpool, machineId: string, now: () => number,
@@ -537,6 +540,9 @@ export async function shipSession(
 
   const pointer = transcriptPointerFor(filePath, machineId, undefined, candidate.agent);
   if (pointer === null) return 'absent';
+  const size = fs.statSync(filePath, { throwIfNoEntry: false })?.size;
+  if (size === undefined) return 'absent';
+  if (size <= fromOffset) return 'replaced';
 
   // The session's facts once, not once per run. They are the same two events
   // every time — a deterministic id would collapse them server-side, but they
@@ -566,6 +572,8 @@ export async function shipSession(
 
   const result = await shipTranscriptSegments(ctx, spool, client, budget, { now, machineId, headHash: candidate.headHash ?? undefined });
   for (const refusal of importRefusals(spool.readRefused().entries, seen, sessionId, result.endedBy)) opts.onRefusal?.(refusal.serverCode ?? refusal.code, refusal.reason);
+  const sent = readSessionState(spool.dir, sessionId).transcript;
+  if (result.endedBy === 'done' && sent?.path === filePath && sent.nextOffset < size) return result.shipped === 0 ? 'replaced' : 'cut';
   return result.endedBy;
 }
 

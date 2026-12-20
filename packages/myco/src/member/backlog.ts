@@ -30,11 +30,10 @@ import { canStartRequest, unboundedBudget, type HookBudget } from './budget.js';
 import { clearNonRotatingRefusal, refreshDue, refreshMembership, rotatedCredential } from './refresh.js';
 import { type RegistryEntry } from './registry.js';
 import { recoverArchivedQuarantine } from './retention.js';
-import { pointerBehind, pointersOf, readSessionState, retryWaiting, turnsFileOf, updateSessionState, type SessionState } from './session-state.js';
-import { HOLD_ENDS, MemberSpool, turnEndIdentity, turnEndSatisfied, type DrainEnd, type DrainOptions, type DrainResult, type PendingTurnEnd } from './spool.js';
-import { featureAdvertised } from './context-cache.js';
+import { pointerBehind, pointersOf, readSessionState, retryWaiting, updateSessionState, type SessionState } from './session-state.js';
+import { HOLD_ENDS, MemberSpool, type DrainEnd, type DrainOptions, type DrainResult } from './spool.js';
 import { writePrivateFileAtomic } from './store.js';
-import { shipSessionTranscripts, TAIL_IDLE_MS, type ShipResult } from './transcript.js';
+import { shipSessionTranscripts, type ShipResult } from './transcript.js';
 import { flushHeldCapture } from './held.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
@@ -77,18 +76,6 @@ const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent'
 
 export { TAIL_IDLE_MS } from './transcript.js';
 
-/**
- * Whether bytes past the last turn-end mark wait. A Deployment that takes `turn` events learns turn ends from hooks,
- * so every byte ships as it is written, a first turn's as much as any other. One that learns turn ends from the
- * transcript alone holds bytes past the last end mark, so no byte is sent before the mark that must ride with it;
- * once hooks go quiet or the session ends, every byte ships.
- */
-export function holdsTranscriptTail(spool: MemberSpool, state: SessionState, now: number, serverUrl: string, takesTurns = featureAdvertised({ serverUrl, projectId: spool.projectId }, spool.mycoHome, 'turn')): boolean {
-  if (takesTurns) return false;
-  if (state.endedAt !== undefined || state.hookAt === undefined) return false;
-  return now - state.hookAt < TAIL_IDLE_MS;
-}
-
 /** Whether an event pass offered the session to the Deployment and got the session's own answer, rather than stopping on something every session would meet. */
 export const sessionTried = (events: DrainResult): boolean => events.skipped === undefined && EVENTS_CONTINUE.includes(events.endedBy);
 
@@ -106,13 +93,13 @@ function walkOrder(spool: MemberSpool, ids: readonly string[], newestFirst: bool
   return newest === null ? turned : [newest, ...turned.filter((id) => id !== newest)];
 }
 
-/** The session whose journal or turn-end marks were appended to last: the one the latest hook wrote. */
+/** The session whose journal was appended to last: the one the latest hook wrote. */
 function newestSession(spool: MemberSpool, ids: readonly string[]): string | null {
   const mtime = (file: string): number => { try { return fs.statSync(file).mtimeMs; } catch { return -1; } };
   let newest: string | null = null;
   let at = -1;
   for (const id of ids) {
-    const written = Math.max(mtime(path.join(spool.dir, `${id}.jsonl`)), mtime(turnsFileOf(spool.dir, id)));
+    const written = mtime(path.join(spool.dir, `${id}.jsonl`));
     if (written > at) { at = written; newest = id; }
   }
   return newest;
@@ -178,23 +165,21 @@ function labelSession(spool: MemberSpool, sessionId: string, state: SessionState
 }
 
 /**
- * What one hook appended to a session: the records it spooled, the turn-end mark it left (`turnEndIdentity`), and,
- * for a turn's or a session's end, how far the session's own transcript had reached when the hook read it.
+ * What one hook appended to a session: the records it spooled, and, for a turn's or a session's end, how far the
+ * session's own transcript had reached when the hook read it.
  */
 export interface HookAppended {
   eventIds: readonly string[];
-  turnEnd?: string;
   transcriptTo?: { transcriptId: string; atSize: number };
 }
 
 /**
  * Whether what one hook appended has reached the Deployment: none of its records is still waiting in the session's
- * journal, and its turn-end mark has been consumed. What a hook that must deliver before it exits waits for: nothing
+ * journal. What a hook that must deliver before it exits waits for: nothing
  * else the session holds (a subagent's transcript still growing, a transcript waiting out a refusal) is its to wait on.
  */
 export function hookDelivered(spool: MemberSpool, sessionId: string, appended: HookAppended, now: number = Date.now()): boolean {
   if (appended.transcriptTo !== undefined && !transcriptReached(spool, sessionId, appended.transcriptTo, now)) return false;
-  if (appended.turnEnd !== undefined && spool.pendingTurnEnds(sessionId).some((p) => turnEndIdentity(p.mark) === appended.turnEnd)) return false;
   if (appended.eventIds.length === 0) return true;
   const waiting = new Set(spool.readRecords(sessionId).slice(readSessionState(spool.dir, sessionId).highWater).flatMap((r) => (r === null ? [] : [r.eventId])));
   return !appended.eventIds.some((id) => waiting.has(id));
@@ -213,22 +198,6 @@ function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcri
   try { return fs.statSync(pointer.path).size < to.atSize; } catch { return true; }
 }
 
-/**
- * Consume the turn-end marks this pass read (`pending`) that have nothing left to wait for (`turnEndSatisfied`), oldest
- * first, up to the first that still waits: a mark is read in order, and one left behind keeps the ones after it. A
- * mark appended after the pass read them stays for the next pass, which ships to it.
- */
-export function consumeSatisfiedTurnEnds(spool: MemberSpool, sessionId: string, pending: readonly PendingTurnEnd[]): void {
-  if (pending.length === 0) return;
-  const state = readSessionState(spool.dir, sessionId);
-  let through: (typeof pending)[number] | undefined;
-  for (const entry of pending) {
-    if (!turnEndSatisfied(entry.mark, state)) break;
-    through = entry;
-  }
-  if (through !== undefined) spool.consumeTurnEnds(sessionId, through);
-}
-
 /** Deliver the backlog inside `budget`, session by session, until it is delivered, the budget is spent, or an answer says the next session would fare no better. A session's own failure never ends the walk. */
 export async function drainBacklog(spool: MemberSpool, client: ServerClient, budget: HookBudget, opts: BacklogOptions): Promise<BacklogReport> {
   spool.assertClientDestination(client);
@@ -241,7 +210,6 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
   const pendingLosses = markBehindTranscripts(spool, now());
   const spooled = new Set(spool.sessionIds());
   const ids = walkOrder(spool, [...new Set([...spooled, ...spool.transcriptBacklogIds()])].filter((id) => id !== opts.exclude), opts.newestFirst === true);
-  let takesTurns: boolean | undefined;
   let skipped = false;
   for (const sessionId of ids) {
     if (!canStartRequest(budget, now())) { report.endedBy = 'budget'; break; }
@@ -262,14 +230,11 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
         // A held event holds its own lane only, through its wait as well: the session's transcripts still ship below,
         // once its start is delivered.
       }
-      // The session's turn-end marks, read once: what this pass ships to, and all it may consume.
-      const marks = spool.pendingTurnEnds(sessionId);
-      if (!spool.hasTranscriptBacklog(sessionId)) { consumeSatisfiedTurnEnds(spool, sessionId, marks); continue; }
+      if (!spool.hasTranscriptBacklog(sessionId)) continue;
       const state = readSessionState(spool.dir, sessionId);
       // No bytes remain to deliver; pending loss accounting keeps the backlog mark.
       if (!pointersOf(state).some(pointerBehind)) {
         if (!pendingLosses.has(sessionId)) spool.clearTranscriptBacklog(sessionId);
-        consumeSatisfiedTurnEnds(spool, sessionId, marks);
         continue;
       }
       if (opts.rescan !== true && retryWaiting(state.transcriptRetry, now())) { session.transcripts = 'deferred'; continue; }
@@ -280,12 +245,7 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
         continue;
       }
       const ctx = { agent, sessionId, stage: spool.stagerFor(sessionId), now };
-      // A turn end the Deployment is told of by the transcript lane rides the segment that ends where it does.
-      const turnEnds = marks.filter((p) => p.mark.slot === 'primary').map((p) => ({ transcriptId: p.mark.transcriptId, atSize: p.mark.atSize, at: p.mark.at }));
-      takesTurns ??= featureAdvertised({ serverUrl: client.serverUrl, projectId: spool.projectId }, spool.mycoHome, 'turn');
-      const holdTail = holdsTranscriptTail(spool, state, now(), client.serverUrl, takesTurns);
-      const shipped = await spool.withSessionLease(sessionId, () => shipSessionTranscripts(ctx, spool, client, budget, { now, machineId: opts.machineId, turnEnds, holdTail }));
-      consumeSatisfiedTurnEnds(spool, sessionId, marks);
+      const shipped = await spool.withSessionLease(sessionId, () => shipSessionTranscripts(ctx, spool, client, budget, { now, machineId: opts.machineId }));
       session.transcripts = shipped ?? 'lease';
       if (shipped === null) skipped = true;
       if (shipped !== null && !TRANSCRIPTS_CONTINUE.includes(shipped.endedBy)) { report.endedBy = shipped.endedBy; break; }

@@ -207,7 +207,8 @@ describe('member token rotation', () => {
 
     const out = await prompt(spy.fetch, 'after rotation');
 
-    expect(eventCalls(spy)).toBe(2);
+    // The refused send, the prompt with the rotated token, and the turn it starts.
+    expect(eventCalls(spy)).toBe(3);
     expect(rig.rows("events WHERE kind='prompt'")).toBe(1);
     expect(new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome }).depth(session)).toBe(0);
     expect(out.stderr).not.toContain('myco login');

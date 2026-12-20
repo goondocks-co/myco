@@ -903,7 +903,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       // A transcript still being written decides nothing and sends nothing
       // until it settles, unless the Deployment already holds a transcript
       // of it: a later run brings it from that transcript.
-      if (candidate === 'active' && source === undefined && !held.withTranscript.has(group.sessionId)) return { endedBy: STILL_WRITING };
+      if (candidate === 'active' && (source === undefined || source === 'transcript') && !held.withTranscript.has(group.sessionId)) return { endedBy: STILL_WRITING };
       if (source === undefined) {
         // A transcript still being written is the session's source too: the hook
         // capturing it, or a later transcript import, brings it.
@@ -917,6 +917,9 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         return { endedBy: 'failed', detail: `the selected transcript content has not arrived; run ${opts.transcriptCommand ?? 'myco cutover --import-transcripts'} to resume the optional import` };
       }
       if (source === 'deleted') { r.sessions.deleted += 1; return { endedBy: 'deleted' }; }
+      const cut: StepEnd = { endedBy: 'failed', detail: 'its transcript was cut or emptied before it was all sent' };
+      // An emptied transcript offers nothing to plan from, and is not one the Deployment holds.
+      if (source === 'transcript' && located !== null && candidate === null && !held.withTranscript.has(group.sessionId)) return cut;
 
       const at = (instant: number | null) => () => instant ?? s.startedAt ?? s.endedAt ?? 0;
       const ctx = (instant: number | null): EnvelopeContext => ({
@@ -942,6 +945,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       if (plan !== null && plan.decision === 'take' && candidate !== null && candidate !== 'active') {
         const shipped = await shipSession(candidate, plan.fromOffset, client, spool, deps.machineId, now, { facts: false, repositoryNames, onRefusal: (code, reason) => refusedRecord(r, code, reason) });
         if (shipped === 'done') { shippedThisRun.add(group.sessionId); transcript = 'shipped'; }
+        else if (shipped === 'replaced' || shipped === 'cut') return cut;
         else if (shipped !== 'absent') return { endedBy: shipped };
       }
       if (transcript === 'held' && shippedThisRun.has(group.sessionId)) transcript = 'shipped';

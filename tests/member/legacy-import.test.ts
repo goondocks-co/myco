@@ -249,6 +249,30 @@ describe('importing a 1.4 vault', () => {
     expect(f.rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM session_prompts WHERE session_id = ? AND preview = 'active prompt from vault'`).get(SESSION_ACTIVE)).toEqual({ n: 0 });
   });
 
+  it('leaves a session whose transcript is cut as it is taken unfinished, until a run brings the transcript', async () => {
+    const file = path.join(f.home, '.claude', 'projects', `-${rootSlug(f.root)}`, `${SESSION_ON_DISK}.jsonl`);
+    const whole = fs.readFileSync(file), old = fs.statSync(file).mtime;
+    const run = async (fetch?: MemberRig['fetch']) => {
+      const { sessions: { transcriptsShipped, transcriptsHeld }, failures, stillWriting } = (await f.run({ fetch })).projects[0];
+      const held = f.rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM transcripts WHERE session_id = ?`).get(SESSION_ON_DISK) as { n: number };
+      return { transcriptsShipped, transcriptsHeld, failed: failures.filter((failure: string) => failure.includes(SESSION_ON_DISK)), waits: stillWriting.includes(SESSION_ON_DISK), held: held.n };
+    };
+    const cut = await run(async (input, init) => {
+      const answer = await f.rig.fetch(input, init);
+      if (String(init?.body).includes('"candidates":[{') && String(init?.body).includes(SESSION_ON_DISK)) fs.truncateSync(file, 0);
+      return answer;
+    });
+    const why = `session ${SESSION_ON_DISK}: its transcript was cut or emptied before it was all sent`;
+    expect(cut).toMatchObject({ failed: [why], held: 0 });
+    // Still empty, then written again a moment ago, it stays unfinished; nothing of it comes from the vault instead.
+    fs.utimesSync(file, old, old);
+    expect(await run()).toEqual({ transcriptsShipped: 0, transcriptsHeld: 0, failed: [why], waits: false, held: 0 });
+    fs.writeFileSync(file, whole);
+    expect(await run()).toEqual({ transcriptsShipped: 0, transcriptsHeld: 0, failed: [], waits: true, held: 0 });
+    fs.utimesSync(file, old, old);
+    expect(await run()).toEqual({ transcriptsShipped: 1, transcriptsHeld: 0, failed: [], waits: false, held: 1 });
+  });
+
   it('stops once one step has waited out its limit, and reports the rest as not attempted', async () => {
     let slept = 0;
     let refusedEvents = 0;

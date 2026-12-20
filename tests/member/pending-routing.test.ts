@@ -9,7 +9,7 @@ import {
   noticeOnce, queueImport, readAutoJoinState, recordSessionSeen, requestJoin, unreportedSessions, writeAutoJoinState,
 } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, appendPendingTurnEnd, assignLegacyPending, expirePending, flushPending, listHeldEnds, listPending, pendingDir, pendingSpool, PENDING_TTL_MS } from '@myco/member/pending.js';
+import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listPending, pendingDir, pendingSpool, PENDING_TTL_MS } from '@myco/member/pending.js';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -89,7 +89,6 @@ describe('pending capture destination', () => {
     const source = pendingSpool(repo, { mycoHome, now: 1 })!;
     const blobSource = source.stagerFor('legacy')(Buffer.from('legacy bytes'), 'text/plain');
     appendPending(repo, 'legacy', [{ ...event('legacy'), blobSource }], (state) => { state.promptId = 'legacy-prompt'; }, { mycoHome, now: 2 });
-    appendPendingTurnEnd(repo, 'legacy', { slot: 'primary', transcriptId: 'legacy-transcript', atSize: 9 }, undefined, { mycoHome, now: 3 });
     const original = fs.readFileSync(path.join(source.dir, 'legacy.jsonl'));
     const route = { serverUrl: FIRST, projectId: 'project' };
     const assignmentAt = PENDING_TTL_MS + 4;
@@ -107,7 +106,6 @@ describe('pending capture destination', () => {
     expect(fs.readFileSync(blobSource.path, 'utf8')).toBe('legacy bytes');
     expect(fs.readFileSync(into.readRecords('legacy')[0]!._blobSource!.path, 'utf8')).toBe('legacy bytes');
     expect(readSessionState(into.dir, 'legacy').promptId).toBe('legacy-prompt');
-    expect(into.pendingTurnEnds('legacy').map((pending) => pending.mark.atSize)).toEqual([9]);
     expect(listPending({ mycoHome, now: PENDING_TTL_MS + 100 }).map((entry) => entry.assignedTo)).toEqual([route]);
   });
 });

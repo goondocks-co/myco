@@ -2,16 +2,15 @@ import { captureTranscriptPrompts, transcriptPromptBackfill } from '../member/tr
 import fs from 'node:fs';
 import { getMachineId } from '../machine-id.js';
 import { GIT_AT_TURN_END_FEATURE } from '@goondocks/myco-shared/member-protocol';
-import { captureEndGit, runMemberHook, type HookMainOptions, type HookRun } from '../member/capture.js';
+import { captureEndGit, runMemberHook, type HookMainOptions, type HookOutcome, type HookRun, type OptionalHookCapture } from '../member/capture.js';
 import { responseEvent, type OutboundEvent } from '../member/envelope.js';
 import { planBackstop, planFilesWritten, planRootFor, planWritesInLines } from '../member/plan-files.js';
 import { readSessionState, type SessionState, type TranscriptPointer } from '../member/session-state.js';
 import {
   deriveTranscriptCapture, pointerReplaced, siblingTranscripts, transcriptPointerFor, unreadTranscriptLines, type DerivedCapture,
 } from '../member/transcript.js';
-import { readDeploymentFeatures } from '../member/context-cache.js';
+import { featureAdvertised } from '../member/context-cache.js';
 import { turnEvent } from '../member/envelope.js';
-import type { TurnEndMark } from '../member/spool.js';
 import { transcriptWritesTurnRows } from './turn-rows.js';
 
 export type StopPhase = 'response' | 'transcript';
@@ -34,8 +33,8 @@ export interface TranscriptPhase {
   lastAssistantText?: string;
   /** The receipts for `events`; applied with the append, never before it. */
   record: (state: SessionState) => void;
-  /** Where the session's own transcript stood when this hook read it: what a turn-end mark names. */
-  stoodAt?: Pick<TurnEndMark, 'slot' | 'transcriptId' | 'atSize'>;
+  /** Where the session's own transcript stood when this hook read it. */
+  stoodAt?: HookOutcome['transcriptAt'];
 }
 
 /** A transcript the member reads plan writes out of: the session's own, or a subagent's beside it. */
@@ -140,7 +139,7 @@ export function transcriptPhase(run: HookRun): TranscriptPhase {
       derived.record(next);
       backstop.record(next);
     },
-    stoodAt: pointer ? { slot: 'primary', transcriptId: pointer.transcriptId, atSize: transcriptSize(transcriptPath) } : undefined,
+    stoodAt: pointer ? { transcriptId: pointer.transcriptId, atSize: transcriptSize(transcriptPath) } : undefined,
   };
 }
 
@@ -148,25 +147,17 @@ function transcriptSize(file: string): number {
   try { return fs.statSync(file).size; } catch { return 0; }
 }
 
-/**
- * How the Deployment learns a turn ended (#1561): a Deployment that advertises `turn` is sent a `turn` event, stamped
- * now; any other is told by the transcript segment that reaches the transcript's size now, which the helper ships
- * stamped with the mark's time.
- */
-function turnEnded(run: HookRun, transcript: TranscriptPhase | undefined, captureGit: boolean): { events: OutboundEvent[]; turnEnd?: TranscriptPhase['stoodAt'] } {
-  const features = readDeploymentFeatures(run.credential, run.mycoHome);
-  if (features.includes('turn')) {
-    const promptId = readSessionState(run.spool.dir, run.sessionId).promptId;
-    const at = run.now();
-    let git: ReturnType<typeof captureEndGit> = {};
-    if (captureGit && features.includes(GIT_AT_TURN_END_FEATURE)) {
-      try { git = captureEndGit(run); }
-      catch (error) { process.stderr.write(`[myco] stop Git observation skipped: ${(error as Error).message}\n`); }
-    }
-    const { gitObservation, ...facts } = git;
-    return { events: [{ ...turnEvent({ ...run.ctx, now: () => at }, { phase: 'end', promptId, ...facts }), gitObservation }] };
+/** The turn's end, stamped now. */
+function turnEnded(run: HookRun, captureGit: boolean): OptionalHookCapture {
+  const promptId = readSessionState(run.spool.dir, run.sessionId).promptId;
+  const at = run.now();
+  let git: ReturnType<typeof captureEndGit> = {};
+  if (captureGit && featureAdvertised(run.credential, run.mycoHome, GIT_AT_TURN_END_FEATURE)) {
+    try { git = captureEndGit(run); }
+    catch (error) { process.stderr.write(`[myco] stop Git observation skipped: ${(error as Error).message}\n`); }
   }
-  return { events: [], turnEnd: transcript?.stoodAt };
+  const { gitObservation, ...facts } = git;
+  return { events: [{ ...turnEvent({ ...run.ctx, now: () => at }, { phase: 'end', promptId, ...facts }), gitObservation }] };
 }
 
 export async function main(opts: HookMainOptions = {}) {
@@ -188,8 +179,7 @@ export async function main(opts: HookMainOptions = {}) {
     return {
       events,
       record: transcript?.record,
-      turnEnd: transcript?.stoodAt,
-      optional: () => turnEnded(run, transcript, phases.has('response')),
+      optional: () => turnEnded(run, phases.has('response')),
       transcriptAt: transcript?.stoodAt,
       ends: 'turn-end',
     };

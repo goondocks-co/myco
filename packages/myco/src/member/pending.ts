@@ -17,10 +17,10 @@ import { filesystemWitnesses, filesystemWitnessesCurrent, type FilesystemWitness
 import { canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { resolveMycoHome } from '../paths/home.js';
 import type { OutboundEvent } from './envelope.js';
-import { BLOBS_DIRNAME, MemberSpool, REFUSED_LOG_FILE, SPOOL_DIRNAME, toWire, type SessionEvents, type TurnEndMark } from './spool.js';
+import { BLOBS_DIRNAME, MemberSpool, REFUSED_LOG_FILE, SPOOL_DIRNAME, toWire, type SessionEvents } from './spool.js';
 import { deploymentKeyFor, deploymentUrl, readRegistryEntry, readRegistryEntryResult } from './registry.js';
 import { memberRoutingIdentity, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
-import { pointersOf, readSessionStateResult, replaceSessionState, sessionStatePath, turnsFileOf, type SessionState } from './session-state.js';
+import { pointersOf, readSessionStateResult, replaceSessionState, sessionStatePath, type SessionState } from './session-state.js';
 import { readSourceStateForMove, reconcileSessionState, type SourceSessionState } from './session-reconcile.js';
 import { isProjectId } from './constants.js';
 import { CaptureLossLedger, recordSessionLoss } from './capture-loss.js';
@@ -145,7 +145,7 @@ function readLegacyAssignment(file: string): LegacyAssignment | null {
 function hasPendingCaptureAt(dir: string, mycoHome: string): boolean {
   assertMemberPathContained(dir, mycoHome);
   if (!pathIsAbsent(path.join(dir, META_FILE))) return true;
-  try { return fs.readdirSync(dir).some((name) => name.endsWith('.jsonl') || name.endsWith('.state.json') || name.endsWith('.turns')); }
+  try { return fs.readdirSync(dir).some((name) => name.endsWith('.jsonl') || name.endsWith('.state.json')); }
   catch { return !pathIsAbsent(dir); }
 }
 
@@ -423,30 +423,6 @@ export function appendPending(
       return 'full';
     }
     spool.appendAndRecord(sessionId, events, record, opts.now);
-    return 'pending';
-  });
-}
-
-/**
- * Append a turn-end mark for a repository that had no connection when the hook began, as `appendPending` does events:
- * under the repository's lock, into the pending spool, or into the project's spool after the held capture, once the join
- * has connected it. Held marks sit in the pending spool's marks file for the session (`.<session>.turns`).
- */
-export function appendPendingTurnEnd(
-  repo: { root: string; rootKey: string; serverUrl?: string }, sessionId: string, mark: { slot: TurnEndMark['slot']; transcriptId: string; atSize: number },
-  record: ((state: SessionState) => void) | undefined, opts: { mycoHome: string; now: number },
-): 'pending' | 'project' | 'full' {
-  const write = (spool: MemberSpool) => spool.appendTurnEnd(sessionId, mark, record, opts.now);
-  if (appendJoined(repo, opts, write)) return 'project';
-  return withPendingLock(repo.rootKey, opts.mycoHome, () => {
-    if (appendJoined(repo, opts, write)) return 'project';
-    const dir = ensurePendingMeta(repo, opts);
-    const spool = new MemberSpool(null, { mycoHome: opts.mycoHome, dir });
-    if (recordsIn(spool) >= PENDING_MAX_RECORDS) {
-      recordHeldEnd(repo, 'full', opts.mycoHome, opts.now);
-      return 'full';
-    }
-    spool.appendTurnEnd(sessionId, mark, record, opts.now);
     return 'pending';
   });
 }
@@ -806,7 +782,7 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
       blocked = true;
       break;
     }
-    // The journal moves in its order, then the turn-end marks no pass has consumed, each with the time its turn ended.
+    // The journal moves in its order.
     const run: OutboundEvent[] = [];
     const journal = journalSessions.has(sessionId) ? held.readRecordsOrNull(sessionId) : { readable: true as const, records: [] };
     if (!journal.readable) {
@@ -854,7 +830,6 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
       continue;
     }
     moved += run.length;
-    into.appendMovedTurnEnds(sessionId, held.pendingTurnEnds(sessionId).map((pending) => pending.mark), opts.now);
     // The session's state moves with its journal, under the session's lock in the project's spool: its transcript
     // pointers, so the transcript ships; and its prompt map and prompt id, so nothing is minted twice.
     let contextSkipped = 0;
@@ -867,7 +842,7 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
     if (contextSkipped > 0) {
       process.stderr.write(`[myco] member: session ${sessionId} started before this project joined; Myco’s context reaches it on its next prompt\n`);
     }
-    for (const file of [path.join(dir, `${sessionId}.jsonl`), sessionStatePath(dir, sessionId), turnsFileOf(dir, sessionId)]) {
+    for (const file of [path.join(dir, `${sessionId}.jsonl`), sessionStatePath(dir, sessionId)]) {
       fs.rmSync(file, { force: true });
     }
   }

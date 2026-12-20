@@ -372,9 +372,8 @@ export interface ShipResult {
   /**
    * `rejected`: refused for good, and recorded on the pointer. `refused`: refused for now; the same bytes are sent
    * again later. `ordered`: nothing sent, the session's start is still waiting in its journal, and a transcript never
-   * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left belong to a turn that has not
-   * ended, against a Deployment told of turn ends by the transcript (`holdTail`), or are the last line of a file its
-   * agent rewrites; they ship once it ends.
+   * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left are a last line still being
+   * written, or the last line of a file its agent rewrites; they ship once it ends.
    */
   endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held';
 }
@@ -390,7 +389,7 @@ const readSlice = (file: string, offset: number, length: number): Buffer => {
   }
 };
 
-/** Quiet hooks release unmarked records. A quiet file releases even an unfinished last record. */
+/** A file quiet this long releases even an unfinished last record. */
 export const TAIL_IDLE_MS = 15 * 60_000;
 const LF = 0x0a;
 
@@ -435,33 +434,15 @@ const lineCount = (bytes: Buffer): number => {
   return lines;
 };
 
-/** Round a mid-write mark forward to its record end. Only an overlong line can cross a slice boundary. */
-function transcriptSlice(read: (offset: number, length: number) => Buffer, offset: number, size: number, releaseTail: boolean, mark?: TurnEndAt): Buffer {
+/** A slice ends at a record's end. Only an overlong line can cross a slice boundary. */
+function transcriptSlice(read: (offset: number, length: number) => Buffer, offset: number, size: number, releaseTail: boolean): Buffer {
   const limit = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
-  const target = mark === undefined ? limit : Math.min(limit, mark.atSize - offset);
-  let bytes = read(offset, target);
+  const bytes = read(offset, limit);
   if (bytes.at(-1) === LF) return bytes;
-  if (target < limit && bytes.length === target) {
-    const more = read(offset + target, limit - target);
-    const next = more.indexOf(LF);
-    if (next >= 0) return Buffer.concat([bytes, more.subarray(0, next + 1)]);
-    bytes = Buffer.concat([bytes, more]);
-  }
   const end = bytes.lastIndexOf(LF) + 1;
   if (offset + bytes.length === size && (releaseTail || completeTail(bytes.subarray(end)))) return bytes;
   if (end === 0 && bytes.length === TRANSCRIPT_SLICE_BYTES && offset + bytes.length < size) return bytes;
   return bytes.subarray(0, end);
-}
-
-/**
- * A turn's end the Deployment learns of from the transcript lane: the turn ended at `at` (the member's clock) when the
- * transcript `transcriptId` held `atSize` bytes. A segment ends at the record containing `atSize`, carries the turn-end header and is stamped
- * `at`, so the Deployment closes each turn when it ended, not when the segment shipped.
- */
-export interface TurnEndAt {
-  transcriptId: string;
-  atSize: number;
-  at: number;
 }
 
 /** Which of a session's transcripts a pass ships: the session's own, or the subagent transcript at a path. */
@@ -489,14 +470,6 @@ export async function shipTranscriptSegments(
   ctx: EnvelopeContext, spool: MemberSpool, client: ServerClient, budget: HookBudget,
   opts: {
     now?: () => number; until?: number; headHash?: string; slot?: TranscriptSlot; machineId?: string;
-    /** Turn ends the Deployment has not been told of; each rides the segment that ends where it does. */
-    turnEnds?: readonly TurnEndAt[];
-    /**
-     * Send no record past the last marked record: the Deployment is told of turn ends by the
-     * transcript alone, and bytes shipped past a turn's end before its mark is written would carry no header, so the
-     * turn would never be told it ended. Without such a mark, nothing is sent.
-     */
-    holdTail?: boolean;
   } = {},
 ): Promise<ShipResult> {
   spool.assertClientDestination(client);
@@ -584,11 +557,7 @@ export async function shipTranscriptSegments(
     if (spent()) return { shipped, endedBy: 'budget' };
 
     const offset = proof?.from ?? pointer.nextOffset;
-    // A segment includes at most the record containing the first outstanding mark.
-    const transcriptId = pointer.transcriptId;
-    const ahead = (opts.turnEnds ?? []).filter((mark) => mark.transcriptId === transcriptId && mark.atSize > offset).sort((a, b) => a.atSize - b.atSize);
     const releaseTail = state.endedAt !== undefined || now() - mtimeMs >= TAIL_IDLE_MS;
-    if (opts.holdTail && !releaseTail && !ahead.length) return { shipped, endedBy: 'held' };
     let slice: Buffer;
     try {
       if (rewritten) {
@@ -608,8 +577,8 @@ export async function shipTranscriptSegments(
         }
         const end = proof !== undefined ? proof.to : settledLength(pointer, version!, now() - version!.mtimeMs >= TAIL_IDLE_MS);
         if (end <= offset) return { shipped, endedBy: 'held' };
-        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, ahead[0]);
-      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail, ahead[0]);
+        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true);
+      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail);
     }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
@@ -619,11 +588,9 @@ export async function shipTranscriptSegments(
     const bytes = maskedBytes(slice, TEXT_MEDIA_TYPE, memberMask(spool.mycoHome), 'transcript');
     const source = { path: pointer.path, sha256: blobKeyOf(bytes), mediaType: TEXT_MEDIA_TYPE, size: bytes.byteLength };
 
-    // The turn end this segment ends at, if any: the segment is stamped with the turn's own end.
-    const turnEnd = ahead.find((mark) => mark.atSize <= offset + bytes.byteLength);
     // The last line of a rewritten file ships after its turn's end. The Deployment dates a segment's lines one millisecond
     // apart from the segment's own date, so the file's lines are dated to end when it was written, each after the one before.
-    const at = turnEnd?.at ?? (version && Math.max((pointer.datedTo ?? 0) + 1, Math.min(now(), Math.trunc(version.mtimeMs)) - lineCount(version.bytes.subarray(offset))));
+    const at = version && Math.max((pointer.datedTo ?? 0) + 1, Math.min(now(), Math.trunc(version.mtimeMs)) - lineCount(version.bytes.subarray(offset)));
     const segmentCtx = at === undefined ? ctx : { ...ctx, now: () => at };
     const event = transcriptSegmentEvent(segmentCtx, {
       transcriptId: pointer.transcriptId, baseOffset: offset, blobSource: source, originPath: pointer.path,
@@ -659,7 +626,7 @@ export async function shipTranscriptSegments(
     }
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
-    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), { turnEnd: turnEnd !== undefined });
+    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()));
     switch (outcome.class) {
       case 'acked': {
         spool.clearLatch();
@@ -741,7 +708,7 @@ export async function shipTranscriptSegments(
  */
 export async function shipSessionTranscripts(
   ctx: EnvelopeContext, spool: MemberSpool, client: ServerClient, budget: HookBudget,
-  opts: { now?: () => number; until?: number; machineId: string; turnEnds?: readonly TurnEndAt[]; holdTail?: boolean },
+  opts: { now?: () => number; until?: number; machineId: string },
 ): Promise<ShipResult> {
   spool.assertClientDestination(client);
   const now = opts.now ?? Date.now;
@@ -757,9 +724,7 @@ export async function shipSessionTranscripts(
   const state = readSessionState(spool.dir, ctx.sessionId);
   const slots: TranscriptSlot[] = [...Object.keys(state.continuations ?? {}).sort().map((p): TranscriptSlot => ({ role: 'continuation', path: p })), PRIMARY_SLOT, ...Object.keys(state.siblings).sort().map((p): TranscriptSlot => ({ role: 'subagent', path: p }))];
   for (const slot of slots) {
-    // Turn-end marks name the session's own transcript: only it waits on a turn's end.
-    const primary = slot.role !== 'subagent';
-    const result = await shipTranscriptSegments(ctx, spool, client, budget, { ...opts, slot, turnEnds: primary ? opts.turnEnds : undefined, holdTail: slot.role === 'primary' && opts.holdTail === true });
+    const result = await shipTranscriptSegments(ctx, spool, client, budget, { ...opts, slot });
     shipped += result.shipped;
     lossPending ||= result.lossPending === true;
     if (result.endedBy === 'refused') { refusedForNow = true; continue; }
@@ -770,7 +735,7 @@ export async function shipSessionTranscripts(
     }
   }
   if (held && !refusedForNow) {
-    // What the turn under way wrote waits for its end: the session stays in the backlog for the pass after it.
+    // The last line waits for its end: the session stays in the backlog for the pass after it.
     spool.markTranscriptBacklog(ctx.sessionId);
     return { shipped, endedBy: 'held' };
   }

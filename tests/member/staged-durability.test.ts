@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
-import { appendPending, appendPendingTurnEnd, expirePending, flushPending, PENDING_TTL_MS, pendingSpool } from '@myco/member/pending.js';
+import { appendPending, expirePending, flushPending, PENDING_TTL_MS, pendingSpool } from '@myco/member/pending.js';
 import { registryEntryPath, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -246,7 +246,7 @@ describe('staged capture durability', () => {
     expect(readSessionState(target.dir, 'missing').prompts.receipt).toBe('id');
   });
 
-  it('new capture and turn marks enter the live spool while a held blob read fails', () => {
+  it('new capture enters the live spool while a held blob read fails', () => {
     const mycoHome = tempMycoHome();
     const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'd'.repeat(32), serverUrl: 'https://s' };
     fs.mkdirSync(repo.root);
@@ -263,13 +263,10 @@ describe('staged capture durability', () => {
       if (registryUnavailable && String(args[0]) === registryEntryPath(repo.root, mycoHome)) throw Object.assign(new Error('injected registry failure'), { code: 'EACCES' });
       return Reflect.apply(read, fs, args);
     }) as typeof fs.readFileSync);
-    const mark = { slot: 'primary' as const, transcriptId: 'tx_1234', atSize: 10 };
     const target = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     try {
       expect(appendPending(repo, 'ordered', [fresh], undefined, opts)).toBe('project');
-      expect(appendPendingTurnEnd(repo, 'ordered', mark, undefined, opts)).toBe('project');
       expect(target.readRecords('ordered')).toHaveLength(1);
-      expect(target.pendingTurnEnds('ordered')).toHaveLength(1);
       expect(expirePending(repo.rootKey, { mycoHome, now: opts.now + 2 * PENDING_TTL_MS })).toBe(false);
       registryUnavailable = true;
       expect(expirePending(repo.rootKey, { mycoHome, now: opts.now + 2 * PENDING_TTL_MS })).toBe(false);
@@ -277,6 +274,5 @@ describe('staged capture durability', () => {
     } finally { fault.mockRestore(); }
     expect(flushPending(repo.rootKey, target, opts)).toBe(1);
     expect(target.readRecords('ordered').map((line) => line?.eventId)).toEqual([old.envelope.eventId, fresh.envelope.eventId]);
-    expect(target.pendingTurnEnds('ordered')).toHaveLength(1);
   });
 });

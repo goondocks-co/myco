@@ -105,7 +105,7 @@ describe('a transcript the Deployment reports replaced', () => {
   });
 });
 
-describe('a rewritten transcript sent in several segments', () => {
+describe('a rewritten transcript held in several segments', () => {
   const lines = ['one', 'two', 'six', 'ten'].map((text) => `${JSON.stringify({ role: 'assistant', message: { content: text } })}\n`);
   const size = lines[0]!.length;
   const setup = () => {
@@ -116,18 +116,17 @@ describe('a rewritten transcript sent in several segments', () => {
     const pointer = transcriptPointerFor(file, MACHINE, undefined, 'grok-build')!;
     updateSessionState(spool.dir, SESSION, (s) => { s.transcript = pointer; s.agent = 'grok-build'; });
     const ctx: EnvelopeContext = { agent: 'grok-build', sessionId: SESSION, stage: spool.stagerFor(SESSION), version: 'test' };
-    const turnEnds = lines.map((_, i) => ({ transcriptId: pointer.transcriptId, atSize: size * (i + 1), at: i + 1 }));
-    return { spool, write, pointer, ctx, opts: { machineId: MACHINE, turnEnds, now: () => Date.now() + TAIL_IDLE_MS } };
+    return { spool, write, pointer, ctx, opts: { machineId: MACHINE, now: () => Date.now() + TAIL_IDLE_MS } };
   };
   const at = (posted: MemberEnvelope[], id: string) => posted.filter((e) => e.payload.transcriptId === id).map((e) => e.payload.baseOffset);
 
   it('takes no answer for a version that replaced the one sent', async () => {
     const { spool, write, pointer, ctx, opts } = setup();
-    const { client, posted } = disagreeingClient([() => { write(lines.join('').replace('one', 'alt')); return { class: 'acked', body: {} }; }]);
+    const { client, posted } = disagreeingClient([() => { write(lines.join('').replace('one', 'alt') + lines[0]); return { class: 'acked', body: {} }; }]);
     expect((await shipTranscriptSegments(ctx, spool, client, unboundedBudget(), opts)).endedBy).toBe('done');
     expect(at(posted, pointer.transcriptId)).toEqual([0]);
     const next = readSessionState(spool.dir, SESSION).transcript!;
-    expect([next.transcriptId === pointer.transcriptId, next.nextOffset, at(posted, next.transcriptId)]).toEqual([false, size * 4, [0]]);
+    expect([next.transcriptId === pointer.transcriptId, next.nextOffset, at(posted, next.transcriptId)]).toEqual([false, size * 5, [0]]);
   });
 
   it('keeps what it proved when its time runs out, and carries on from there', async () => {
@@ -142,7 +141,7 @@ describe('a rewritten transcript sent in several segments', () => {
       expect(readSessionState(spool.dir, SESSION).transcript).toMatchObject({ transcriptId: pointer.transcriptId, nextOffset: size * proven });
     }
     expect((await pass()).endedBy).toBe('done');
-    expect(at(posted, pointer.transcriptId)).toEqual([0, size, size * 2, size * 3]);
+    expect(at(posted, pointer.transcriptId)).toEqual([0, size, size * 2]);
   });
 
   it.each(['a hook', 'an import'])('starts a transcript of its own in %s when the Deployment holds more than the file, whatever part matches', async (sender) => {

@@ -15,7 +15,7 @@ import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { deploymentScopedHeaders, LINEAGE_REPLAYED_CODE, MEMBER_CODES, MEMBER_PROTOCOL, memberHeaders, PARKED_CODE, PROTOCOL_HEADER, RESLICE_CODES, type MemberCode } from './constants.js';
 import type { RequestBudget } from './budget.js';
 import type { MemberEnvelope } from './envelope.js';
-import { MEMBER_SENT_AT_HEADER, TURN_END_HEADER, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
+import { MEMBER_SENT_AT_HEADER, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import type { MemberTokenSource } from './token-pairing.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 
@@ -274,14 +274,8 @@ export class ServerClient {
     });
   }
 
-  /**
-   * Post one event. `turnEnd` marks it as the session's own turn-end hook shipping that session's transcript
-   * (`TURN_END_HEADER`), which the Deployment reads as the end of the session's open turn; a Deployment that predates the
-   * header ignores it.
-   */
-  async postEvent(envelope: MemberEnvelope, budget: RequestBudget, opts: { turnEnd?: boolean } = {}): Promise<Outcome> {
-    const headers: Record<string, string> = { 'content-type': JSON_CONTENT_TYPE, ...(opts.turnEnd === true ? { [TURN_END_HEADER]: '1' } : {}) };
-    const raw = await this.request('POST', EVENTS_PATH, { body: JSON.stringify(envelope), headers, budget });
+  async postEvent(envelope: MemberEnvelope, budget: RequestBudget): Promise<Outcome> {
+    const raw = await this.request('POST', EVENTS_PATH, { body: JSON.stringify(envelope), headers: { 'content-type': JSON_CONTENT_TYPE }, budget });
     return classifyEventAnswer(raw);
   }
 

@@ -183,9 +183,7 @@ export async function main(opts: HookMainOptions = {}) {
     // An agent that is shown this hook's answer is handed a delivery notice here too: its session may have been open since before the credential ended.
     const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool, sessionId, run.now, 'prompt') : undefined;
     const optional = (): OptionalHookCapture => ({
-      events: featureAdvertised(run.credential, run.mycoHome, 'turn')
-        ? [turnEvent(ctx, { phase: 'start', promptId: turnPromptId })]
-        : [],
+      events: [turnEvent(ctx, { phase: 'start', promptId: turnPromptId })],
     });
 
     // A key that names a turn is claimed under the session's lock: whether this submission opens its turn depends on

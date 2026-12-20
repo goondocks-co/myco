@@ -3,7 +3,6 @@ import { CAPTURE_SAMPLE, captureLeaks, GITHUB_PAT } from '../helpers/secret-corp
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { blobKeyOf, BOUNDS } from '@myco/member/envelope.js';
 import { TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
-import { TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
 /**
  * The spool: write-ahead append, the wire carries only the seven envelope
  * fields, the drain's high-water on acked and on a refusal final for the record, deletion of a fully
@@ -361,7 +360,7 @@ describe('member spool', () => {
     }
   });
 
-  it('keeps a prompt whole across a slice cut and a mid-write turn end, including an unterminated last record', async () => {
+  it('keeps a prompt whole across a slice cut and an append mid-write, including an unterminated last record', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const sessionId = 'sess-lines', transcriptId = 'tx_' + 'c'.repeat(32);
@@ -378,16 +377,13 @@ describe('member spool', () => {
     });
     const wire = recordingFetch(rig.fetch);
     const client = clientFor(rig, wire.fetch);
-    const ship = () => shipTranscriptSegments(ctx, spool, client, unboundedBudget(), {
-      turnEnds: [{ transcriptId, atSize: TRANSCRIPT_SLICE_BYTES, at: Date.now() }], holdTail: true,
-    });
+    const ship = () => shipTranscriptSegments(ctx, spool, client, unboundedBudget());
     expect(await ship()).toEqual({ shipped: 1, endedBy: 'held' });
     fs.appendFileSync(file, last.slice(cut));
     expect(await ship()).toEqual({ shipped: 1, endedBy: 'done' });
     const blobs = wire.requests.filter(request => request.path.startsWith('/blobs/')).map(request => request.body!);
     expect(blobs[0] === prefix).toBe(true);
     expect(captureLeaks(blobs[1])).toEqual([]);
-    expect(wire.requests.at(-1)!.headers[TURN_END_HEADER]).toBe('1');
     expect(readSessionState(spool.dir, sessionId).transcript?.nextOffset).toBe(Buffer.byteLength(prefix + last));
     let offset = 0;
     const lines = blobs.map(body => { const line = { offset, value: JSON.parse(body) }; offset += Buffer.byteLength(body); return line; });
@@ -404,9 +400,7 @@ describe('member spool', () => {
     updateSessionState(spool.dir, sessionId, state => {
       state.transcript = { path: file, transcriptId, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
     });
-    const ship = () => shipTranscriptSegments(ctxFor(spool, sessionId), spool, clientFor(rig, wire.fetch), unboundedBudget(), {
-      turnEnds: [{ transcriptId, atSize: text.length, at: Date.now() }],
-    });
+    const ship = () => shipTranscriptSegments(ctxFor(spool, sessionId), spool, clientFor(rig, wire.fetch), unboundedBudget());
     expect(await ship()).toEqual({ shipped: 1, endedBy: 'held' });
     updateSessionState(spool.dir, sessionId, state => { state.endedAt = Date.now(); });
     expect(await ship()).toEqual({ shipped: 1, endedBy: 'done' });
@@ -414,7 +408,6 @@ describe('member spool', () => {
     expect(captureLeaks(sent)).toEqual([]);
     expect(Buffer.byteLength(sent)).toBe(Buffer.byteLength(text));
     expect(sent).toEndWith('","tail":"\\t' + '*'.repeat(GITHUB_PAT.length));
-    expect(wire.requests.at(-1)!.headers[TURN_END_HEADER]).toBe('1');
   });
 
   it('the transcript-segment path ends its passes through the same policy: route_missing latches and names itself', async () => {

@@ -321,25 +321,20 @@ describe('spool retention', () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
-  it('keeps the high-water and unconsumed turn-end marks while an old journal receives new events', () => {
+  it('keeps the high-water while an old journal receives new events', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-q');
-    const mark = (atSize: number) => ({ slot: 'primary' as const, transcriptId: 'tx_' + 'q'.repeat(32), atSize });
     for (const text of ['one', 'two', 'three']) spool.append('sess-q', promptEvent(ctx, { promptId: mintId(), text }));
-    spool.appendTurnEnd('sess-q', mark(10));
-    spool.appendTurnEnd('sess-q', mark(20));
-    // The event lane is part-way through the journal, the first mark consumed, and the transcript still behind.
+    // The event lane is part-way through the journal, and the transcript still behind.
     updateSessionState(spool.dir, 'sess-q', (state) => { state.highWater = 2; });
-    spool.consumeTurnEnds('sess-q', spool.pendingTurnEnds('sess-q')[0]);
     spool.markTranscriptBacklog('sess-q');
     const t0 = Date.now();
     applySpoolRetention(spool, t0 + OLD_HOLD_WINDOW + DAY);
-    expect(readSessionState(spool.dir, 'sess-q')).toMatchObject({ highWater: 2, markWater: 2 });
+    expect(readSessionState(spool.dir, 'sess-q')).toMatchObject({ highWater: 2 });
 
-    // The same journal retains its earlier records and the remaining mark.
+    // The same journal retains its earlier records.
     spool.append('sess-q', promptEvent(ctx, { promptId: mintId(), text: 'after' }));
     expect(spool.depth('sess-q')).toBe(2);
-    expect(spool.pendingTurnEnds('sess-q').map((m) => m.mark.atSize)).toEqual([20]);
   });
 
   it('keeps an active session through partial delivery and releases a fully acknowledged journal', async () => {

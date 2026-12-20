@@ -12,7 +12,7 @@ import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
  * that session's own delivery and inside its budget — once, with no turn
  * doubled.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,6 +52,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   process.env.MYCO_HOME = savedHome;
+  setSystemTime();
 });
 
 const transcript = (sessionId: string, text: string): string => {
@@ -249,7 +250,7 @@ describe('a member that could not deliver', () => {
     expect(rig.rows('sessions')).toBe(0);
     expect(readRegistryEntry(root, mycoHome)!.refreshTerminal).toBe(true);
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    expect(spool.depth('sess-refused')).toBe(2);
+    expect(spool.depth('sess-refused')).toBe(3);
     expect(spool.transcriptBacklogIds()).toEqual(['sess-refused']);
 
     // A re-login replaces the credential and every piece of the old token's rotation state.
@@ -303,7 +304,7 @@ describe('a member that could not deliver', () => {
 
       // Still offline, 32 days on: a turn end of another session runs retention and must not quarantine what nothing could deliver.
       await runHook('stop', { session_id: 'sess-late', hook_event_name: 'Stop', transcript_path: transcript('sess-late', 'late'), last_assistant_message: 'x' }, { helpers: 'run', fetch: offline });
-      expect(spool.sessionIds()).toEqual(['sess-early']);
+      expect(spool.sessionIds().sort()).toEqual(['sess-early', 'sess-late']);
       expect(readSessionState(spool.dir, 'sess-early').transcript?.path).toBe(tx);
 
       if (recovery === 'turn end') {
@@ -332,7 +333,7 @@ describe('a member that could not deliver', () => {
       const req = new Request(input, init);
       const body = await req.clone().text();
       const res = await rig.fetch(req);
-      if (new URL(req.url).pathname === '/events' && body.includes('"transcript.segment"')) t += 60 * 60 * 1000;
+      if (new URL(req.url).pathname === '/events' && body.includes('"transcript.segment"')) setSystemTime(t += 60 * 60 * 1000);
       return res;
     };
     const spy = recordingFetch(spent);
