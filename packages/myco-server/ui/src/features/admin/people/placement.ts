@@ -13,8 +13,9 @@ export function usePlacement() {
   return useQuery({ queryKey: ['placement'], queryFn: ({ signal }) => fetchJson<PlacementAnswer>('/api/placement', signal), enabled: admin, ...live('still') });
 }
 
-/** Whether every person has been placed, so who is in a project can be shown and added to. */
-export const usePlaced = (): boolean => usePlacement().data?.phase === 'complete';
+/** Whether nobody waits to be placed, so who is in a project can be shown and added to: everyone has been, or there was never anyone to place. */
+export const isPlaced = (answer: PlacementAnswer | undefined): boolean => answer?.phase === 'complete' || answer?.phase === 'fresh';
+export const usePlaced = (): boolean => isPlaced(usePlacement().data);
 
 /** One person's projects, or one project's people; nothing is asked while `of` is null. */
 export function useMemberships(of: { memberId: string } | { projectId: string } | null) {
@@ -36,9 +37,9 @@ export function addedWords(row: MembershipRow, nameOf: (id: string) => string | 
 export const projectWords = (row: Pick<MembershipRow, 'projectName' | 'projectArchivedAt'>): string =>
   `${row.projectName ?? 'A project'}${row.projectArchivedAt === null ? '' : ' (archived)'}`;
 
-/** A person's projects in one sentence, after `lead`; `none` where they are in none. */
-export const projectsSentence = (rows: readonly MembershipRow[], lead: string, none: string): string =>
-  rows.length === 0 ? none : `${lead} ${listed(rows.map(projectWords))}.`;
+/** A person's projects in one sentence, after `lead` and before `then`; `none` where they are in none. */
+export const projectsSentence = (rows: readonly MembershipRow[], lead: string, none: string, then = ''): string =>
+  rows.length === 0 ? none : `${lead} ${listed(rows.map(projectWords))}.${then === '' ? '' : ` ${then}`}`;
 
 /** "in 3 projects", "in no project". */
 export const projectsCount = (projects: number): string => projects === 0 ? 'in no project' : `in ${count(projects, 'project')}`;

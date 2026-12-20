@@ -9,7 +9,7 @@ import { ReleaseTracking } from './ReleaseTracking';
 import { Repository } from './Repository';
 import { useReleaseProvenance } from '../../../hooks/use-release-provenance';
 import { useCapabilities, useRepository } from '../../../hooks/use-settings';
-import { usePlacement } from '../people/placement';
+import { isPlaced, usePlacement } from '../people/placement';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
 
 /**
@@ -29,7 +29,7 @@ export function ProjectSettingsPage({ projectId, projectName }: { projectId: str
       scope="project"
       title="Project settings"
       actions={<Button size="sm" disabled={projectName === null} onClick={() => setRenaming(true)}>Rename project</Button>}
-      lede={`How Myco works in ${projectName ?? 'this project'}: what it does there, the repository it reads, ${placement.data?.phase === 'complete' ? 'who is in it, ' : ''}who outside this server may read it, and whether its work has shipped.`}
+      lede={`How Myco works in ${projectName ?? 'this project'}: what it does there, the repository it reads, ${isPlaced(placement.data) ? 'who is in it, ' : ''}who outside this server may read it, and whether its work has shipped.`}
     >
       <RenameProjectDialog
         project={renaming && projectName !== null ? { projectId, name: projectName } : null}

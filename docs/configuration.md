@@ -14,7 +14,7 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 ### People and machines
 
-**Who can sign in?** lists each person with their role, how they sign in and how many machines write for them; **Manage** holds connecting their GitHub account, adding a machine for them, changing their role and removing them, and **Invite a teammate** adds someone. **Open invitations** lists links nobody has used yet. **Machines** lists every machine (a member sees their own): what each captures, whether it is also a runner, and what it is doing, with **Manage** opening the machine's page and former machines folded below; **Add a machine** makes a sign-in link. **Myco’s run sign-ins** lists the sign-ins Myco's runs used. Transferring ownership and claiming raw data with no recorded uploader are under **Advanced › Owner actions**.
+**Who can sign in?** lists each person with their role, how they sign in and how many machines write for them; **Manage** holds connecting their GitHub account, adding a machine for them, the projects they are in, changing their role and removing them, and **Invite a teammate** adds someone. A member sees only the projects an administrator added them to or that they created. **Open invitations** lists links nobody has used yet. **Machines** lists every machine (a member sees their own): what each captures, whether it is also a runner, and what it is doing, with **Manage** opening the machine's page and former machines folded below; **Add a machine** makes a sign-in link. **Myco’s run sign-ins** lists the sign-ins Myco's runs used. Transferring ownership and claiming raw data with no recorded uploader are under **Advanced › Owner actions**.
 
 ### Repositories
 

@@ -19,6 +19,7 @@ import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { captureDocumentSession, captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import worker from '@myco-server-worker/index.js';
 import { asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
+import { enterProjects } from './helpers/projects.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
@@ -41,6 +42,7 @@ test('a locator issued before a tool moves refuses stale location and a fresh lo
     await captureDocumentSession(db, 'project', 'session', { blobs });
     await publishDocuments(env, Date.now(), limits());
     await db.prepare(`UPDATE members SET github_id=? WHERE id='member'`).bind(LINKED_SUB).run();
+    await enterProjects(db, 'member', 'project');
     const bindings = { MYCO_DB: db, BUCKET: blobs, ...OWNER_ENV, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() };
     const input = 'i'.repeat(240_000);
     const tool = documentRecord('tool.use', { toolCallId: uuid(801), promptId: uuid(20), toolName: 'shell', input, success: true }, 1,

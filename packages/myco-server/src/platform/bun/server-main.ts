@@ -189,10 +189,11 @@ export function migrateOnly(databasePath: string, native?: NativeSqlite, recover
   }
 }
 
-/** Brings the volume's schema current, then places its people where an update still has to. */
-export async function migrateAndPlace(databasePath: string, native?: NativeSqlite): Promise<void> {
-  migrateOnly(databasePath, native);
+/** Brings the volume's schema current, then places its people where an update still has to. Answers the steps applied. */
+export async function migrateAndPlace(databasePath: string, native?: NativeSqlite): Promise<number> {
+  const applied = migrateOnly(databasePath, native);
   await placePeople(databasePath, native);
+  return applied;
 }
 
 /** Explicit bootstrap creates the database before applying the normal volume migration. */
@@ -424,7 +425,7 @@ export async function main(): Promise<StartedDeployment | undefined> {
     return undefined;
   }
   if (process.argv.includes('--migrate-only')) {
-    migrateOnly(requireEnv('MYCO_DATABASE'));
+    await migrateAndPlace(requireEnv('MYCO_DATABASE'));
     return undefined;
   }
 

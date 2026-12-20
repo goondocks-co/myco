@@ -13,7 +13,7 @@ import type { MembershipRow, PlacementAnswer, PlacementSource, UnresolvedRow } f
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
 import { usePersonName } from './PeoplePage';
 import { ProjectRows } from './PersonProjects';
-import { SOURCE_WORDS, usePlacement } from './placement';
+import { isPlaced, SOURCE_WORDS, usePlacement } from './placement';
 
 type OnAdd = (target: AddTarget) => void;
 
@@ -21,13 +21,13 @@ export function PlacementReview() {
   const placement = usePlacement();
   const [adding, setAdding] = useState<AddTarget | null>(null);
   return (
-    <AdminPage name="placement-review" scope="server" title="Who is in which project" lede="Check where Myco placed each person, and add anyone it missed.">
+    <AdminPage name="placement-review" scope="server" title="Who is in which project" lede="A member sees only the projects they are in, and an admin sees them all. Check who is in each, and add anyone who is missing.">
       <Breadcrumbs items={[{ label: 'Settings', to: SETTINGS_PATH }, { label: 'People and machines', to: PEOPLE_SETTINGS_PATH }]} />
       <ReadState data={placement.data} pending={placement.isPending} error={placement.error} onRetry={() => void placement.refetch()} label="who is in which project">
-        {(answer) => answer.phase !== 'complete'
+        {(answer) => !isPlaced(answer)
           ? <Card><EmptyState title="Myco hasn’t placed people in projects on this server yet." className="py-0" /></Card>
           : <>
-            <Outcome answer={answer} />
+            {answer.phase === 'complete' && <Outcome answer={answer} />}
             <InNoProject onAdd={setAdding} />
             <Placed onAdd={setAdding} />
             {answer.unresolved > 0 && <Unmatched answer={answer} onAdd={setAdding} />}
@@ -62,7 +62,7 @@ function InNoProject({ onAdd }: { onAdd: OnAdd }) {
   const members = useManagedMembers();
   const nameOf = usePersonName();
   return (
-    <AdminSection id="no-project" title="People in no project" description="Myco found no recorded work to place them by, or they haven’t been added since.">
+    <AdminSection id="no-project" title="People in no project" description="A member here sees no project until you add them to one.">
       <ReadState data={members.data} pending={members.isPending} error={members.error} onRetry={() => void members.refetch()} label="the people">
         {(answer) => {
           const alone = peopleOf(answer.members).filter((member) => member.revokedAt === null && member.projects === 0);

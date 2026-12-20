@@ -17,6 +17,7 @@ import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.
 import { runTelemetryWork } from '@myco-server-worker/core/telemetry-work.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
+import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { drainTelemetryRequeue } from '@myco-server-worker/db/telemetry/requeue.js';
 import { unmasked } from './helpers/d1.js';
 import { changingAtStatement, sweepChange } from './helpers/store-faults.js';
@@ -235,16 +236,27 @@ it('leaves a trace due rather than publishing when its Project or creator change
     expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
     while ((await runTelemetryWork(f.e.db, NOW)).more) {}
     const own = { actorId: 'mem_machine_1', memberId: 'mem_machine_1', projectId: 'proj_1', now: NOW };
-    for (const [trace, change] of [[51, { ...own, via: 'add', revision: 0 }], [52, { ...own, via: 'remove', revision: 1, startRevision: 1 }]] as const) {
-      const held = trace - 51;
+    for (const [trace, reported, change] of [[51, 0, { ...own, via: 'remove', revision: 2, startRevision: 1 }], [52, 2, { ...own, via: 'add', revision: 3 }],
+      [53, 0, { ...own, via: 'remove', revision: 4, startRevision: 4 }]] as const) {
       await f.send(telemetryBatch([telemetrySpan(1, { trace, conversation: 'race-member', operation: 'invoke_agent' })]));
       const changedMembership = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => { await changeMembership(f.e.db, change); });
       expect(await reconcileTelemetry(changedMembership.store, NOW)).toBe(0);
       expect(changedMembership.landed()).toBe(true);
-      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held);
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toEqual([]);
       while ((await runTelemetryWork(f.e.db, NOW)).more) {}
-      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held + 1);
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(reported);
     }
+    await changeMembership(f.e.db, { ...own, via: 'add', revision: 5 });
+    // What an administrator's key delivered before anybody was a member is taken back once everybody is placed.
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    const delivered = () => f.e.sqlite.query("SELECT count(*) FROM telemetry_resolutions WHERE session_id='race-member'").values();
+    await changeMembership(f.e.db, { ...own, via: 'remove', revision: 6, startRevision: 6 });
+    f.e.sqlite.exec("DELETE FROM telemetry_requeue; UPDATE project_membership_upgrade SET phase='pending'");
+    expect(delivered()).not.toEqual([[0]]);
+    await placeUnderOwnClaim(f.e.db, NOW);
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect(delivered()).toEqual([[0]]);
+    await changeMembership(f.e.db, { ...own, via: 'add', revision: 7 });
 
     // Overlapping wakes: a slow wake ending an old requeue cannot drop a newer request from unarchive.
     await f.start('overlap', 'proj_1');

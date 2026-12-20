@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import { Database } from 'bun:sqlite';
 import type { SchemaStep } from '@myco-server-worker/db/schema-step.js';
-import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
+import { NEXT_MEMBERSHIP_SWITCH } from '@myco-server-worker/db/schema-vNEXT-membership-switch.js';
+import { migrateAndPlace } from '@myco-server-worker/platform/bun/server-main.js';
 import { applySteps, declaredSchemaObjects, upgradeSplit, type SchemaObject } from './schema-upgrade.ts';
 
 /**
  * Carries a Deployment's rows from a store at the latest schema into a store at the last release's schema, naming no
- * table. What that schema cannot hold stays behind as a Deployment on the release never held it: tables and columns the
+ * table but the two whose sign-ins and codes no release before the membership switch gave a purpose. What that schema cannot hold stays behind as a Deployment on the release never held it: tables and columns the
  * upgrade adds, rows the upgrade inserts itself, and (on a table the upgrade changes) rows the release's schema refuses,
  * with what references them, named in the boot log. Three things refuse the carry rather than let an upgrade pass
  * untested: a table the upgrade changes (its definition, indexes, triggers or rows) that the seed leaves empty, unless the
@@ -133,6 +134,9 @@ export function carryToPreviousSchema(input: { source: string; previous: string;
         seeded.set(table.name, outcome.offered);
         for (const [constraint, count] of outcome.refused) leftBehind.push(`${table.name}: ${count} refused by ${constraint}`);
       }
+      if (input.upgrade.some((step) => step.version === NEXT_MEMBERSHIP_SWITCH)) {
+        for (const table of ['member_credentials', 'enrollment_authorities']) db.run(`UPDATE ${table} SET purpose = NULL`);
+      }
       for (const object of runtime.filter((item) => item.type !== 'table')) db.run(object.sql);
       for (const trigger of triggers) db.run(trigger.sql);
     })();
@@ -240,16 +244,17 @@ function carryTable(db: Database, table: { name: string; withoutRowid: boolean; 
 
 /**
  * Builds a native store at the last release's schema beside `databaseFile`, carries its rows in, and upgrades it with
- * the self-hosted migrator (every later step in its own transaction, then budget completion) before putting it in place.
+ * the self-hosted migrator (every later step in its own transaction, then budget completion, then the placing of its
+ * people) before putting it in place.
  */
-export function upgradeNativeStore(databaseFile: string): void {
+export async function upgradeNativeStore(databaseFile: string): Promise<void> {
   const { previous, upgrade } = upgradeSplit();
   const previousFile = `${databaseFile}.previous`;
   const db = new Database(previousFile);
   try { applySteps(db, previous); }
   finally { db.close(); }
   carryToPreviousSchema({ source: databaseFile, previous: previousFile, upgrade });
-  migrateOnly(previousFile);
+  await migrateAndPlace(previousFile);
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${databaseFile}${suffix}`, { force: true });
   fs.renameSync(previousFile, databaseFile);
 }

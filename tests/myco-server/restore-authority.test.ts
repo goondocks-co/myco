@@ -90,6 +90,8 @@ it('an owner restores authority and a non-owner admin restores ordinary data', a
     expect(authority.status).toBe(200);
     expect(f.sqlite.query("SELECT role,github_id,setup_completed_at FROM members WHERE id='mem_restored_admin'").get()).toEqual({ role: 'admin', github_id: '9004', setup_completed_at: 7 });
     expect(f.sqlite.query('SELECT member_id,setup_completed_at FROM deployment_ownership').get()).toEqual({ member_id: OWNER, setup_completed_at: 8 });
+    const unplaced = await post(f, '/api/backups/restore-upload', { artifact: artifact(f, [{ t: 'member_credentials', r: {} }]) }, '583231');
+    expect([unplaced.status, await unplaced.json()]).toEqual([409, { error: 'membership_export_unplaced', message: expect.stringContaining('take a new export there') }]);
     const ordinary = await post(f, '/api/backups/restore-upload', { artifact: artifact(f, [{ t: 'projects', r: { project_id: 'proj_restore_allowed', name: 'Allowed', created_at: 1 } }]) });
     expect(ordinary.status).toBe(200);
     expect(f.sqlite.query("SELECT name FROM projects WHERE project_id='proj_restore_allowed'").get()).toEqual({ name: 'Allowed' });

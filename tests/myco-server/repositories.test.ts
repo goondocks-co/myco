@@ -357,6 +357,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     await disconnect();
     const saved = await createBackup(r.db, r.bucket, { producer: 'repositories-test', now: Date.now() });
     const target = sqliteEnv();
+    seedMemberRoleAccount(target.sqlite);
     await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: (await backupArtifact(r.db, r.bucket, saved.id))!.text, allowForeignLineage: true });
     expect(target.sqlite.query('SELECT project_id, disconnected_by FROM project_repository_disconnects').all()).toEqual([{ project_id: 'proj_source', disconnected_by: PRINCIPAL.id }]);
     expect(target.sqlite.query("SELECT remote, bound_by FROM project_remotes WHERE project_id = 'proj_source'").all()).toEqual([{ remote: 'github.com/example/source', bound_by: PRINCIPAL.id }]);

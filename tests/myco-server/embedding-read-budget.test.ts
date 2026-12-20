@@ -60,8 +60,8 @@ test('caught-up D1 embedding wake reads stay constant as the corpus grows, with 
     await d1.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','agent','built-in',1,1)").run();
     await d1.prepare("INSERT INTO members(id,label,created_at) VALUES('member','member',1)").run();
     await d1.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','member',1)").run();
-    await d1.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES('token','member','machine','hash',1,?,'token',1)`).bind(NOW + 86_400_000).run();
+    await d1.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES('person','token','member','machine','hash',1,?,'token',1)`).bind(NOW + 86_400_000).run();
     const measured = measuredStore(d1);
     const fixture = sqliteEnv();
     const env: ServerEnv = { ...fixture.serverEnv, db: measured.db, origin: 'http://local.invalid',

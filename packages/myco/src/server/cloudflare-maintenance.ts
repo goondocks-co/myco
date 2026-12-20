@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  MAINTENANCE_STATE_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
+  MAINTENANCE_STATE_SQL, PLACEMENT_OPERATION, UNPLACED_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
 } from '@goondocks/myco-server/hosted';
 import {
   CloudflareAuthenticationError, cloudflareDatabaseHasTables, D1_STATEMENT_TIMEOUT_MS,
@@ -24,6 +24,7 @@ const maintenanceRow = z.object({
   claim: z.string().nullable(),
   deploymentId: z.string().min(1).nullish(),
 });
+const unplacedRow = z.tuple([z.object({ unplaced: z.number() })]);
 const claimBlocker = z.object({
   leases: z.number().int().nonnegative(),
   reservation: z.string().nullable(),
@@ -68,6 +69,12 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
   return { ...state, claim: { owner: claim.owner, operation: claim.operation, since: new Date(claim.claimed_at).toISOString() } };
 }
 
+/** Whether a database at this build's schema holds people an update has still to place in projects. */
+export async function peopleUnplaced(options: MaintenanceDatabase): Promise<boolean> {
+  const [row] = unplacedRow.parse(await queryCloudflareDatabase({ ...options, sql: UNPLACED_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
+  return row.unplaced === 1;
+}
+
 export function claimStampDisagrees(receipt: CloudflareUpdateReceipt, schema: number): boolean {
   return schema < receipt.start || schema > receipt.target
     || (!closedCloudflareUpdate(receipt) && !receipt.migrationSent && schema !== receipt.start)
@@ -108,12 +115,18 @@ export function refuseCloudflareClaim(state: MaintenanceState, action: string, r
   throw new CloudflareMaintenanceRefused(`Cloudflare ${action} refused. ${cloudflareMaintenanceLine(state, record)}`);
 }
 
+/**
+ * The state a create, update or rollback begins from. A claim taken to place people before any Worker served is no
+ * other operation's: the create or update that finds it goes on under it.
+ */
 export async function observeCloudflareMaintenance(
   options: MaintenanceDatabase, action: 'create' | 'update' | 'rollback',
 ): Promise<MaintenanceState> {
   try {
-    return action !== 'rollback' && !await cloudflareDatabaseHasTables(options)
-      ? { schema: 0, deploymentId: null, claim: null } : await readCloudflareMaintenance(options);
+    if (action === 'rollback') return await readCloudflareMaintenance(options);
+    if (!await cloudflareDatabaseHasTables(options)) return { schema: 0, deploymentId: null, claim: null };
+    const state = await readCloudflareMaintenance(options);
+    return state.claim?.operation === PLACEMENT_OPERATION ? { ...state, claim: null } : state;
   } catch (cause) {
     if (cause instanceof CloudflareAuthenticationError) throw cause;
     if (action === 'update' && isD1Overload(cause)) {

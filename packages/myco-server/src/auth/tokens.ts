@@ -220,7 +220,7 @@ export async function activateSuccessor(db: RelationalStore, auth: Pick<MemberAu
 /** Whether a credential past its own expiry authenticates: `live` refuses it, `lapsed` admits it — for credential routes declaring `admitsLapsed`: refresh checks lineage inactivity, and self-revocation ends the lineage. A revoked credential, or one whose member is revoked, never authenticates under either. */
 export type ExpiryAdmission = 'live' | 'lapsed';
 
-/** One read: the database schema version, joined to the credential row for the digest and to its member, kept only while that member is live. The version must equal this build's, and no maintenance claim may be held, before any token decision is made; a missing version row is a mismatch. A row without its lineage columns, or whose member is revoked, never authenticates; an expired row authenticates only under `lapsed`. */
+/** One read: the database schema version, joined to the credential row for the digest and to its member, kept only while that member is live. The version must equal this build's, and no maintenance claim may be held, before any token decision is made; a missing version row is a mismatch. A row without its lineage columns or what it was issued for, or whose member is revoked, never authenticates; an expired row authenticates only under `lapsed`. */
 export async function authenticateServerMemberToken(
   db: RelationalStore, digest: string, nowMs: number, expiry: ExpiryAdmission = 'live', kind: 'member' | 'run' = 'member',
 ): Promise<MemberAuth | null> {
@@ -231,7 +231,7 @@ export async function authenticateServerMemberToken(
   refuseWhenFenced(fenceOf(row.schema_version, row.maintenance_claimed === 1));
   if (row.id === null || row.member_id === null || row.expires_at === null) return null;
   if ((row.member_id === HARNESS_MEMBER_ID) !== (kind === 'run')) return null;
-  if (row.lineage_root === null || row.lineage_started_at === null) return null;
+  if (row.lineage_root === null || row.lineage_started_at === null || row.purpose === null) return null;
   if (row.revoked_at !== null) return null;
   if (row.member_live === null) return null;
   if (expiry === 'live' && row.expires_at <= nowMs) return null;

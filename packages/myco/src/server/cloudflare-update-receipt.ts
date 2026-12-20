@@ -7,7 +7,7 @@ const CLOSED_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export type UpdateStage =
   | 'prepared' | 'uploaded' | 'claim-sent' | 'claim-held' | 'fenced'
-  | 'probe-releasing' | 'fallback-releasing' | 'unfenced' | 'bookmarked' | 'migrating'
+  | 'probe-releasing' | 'fallback-releasing' | 'bookmarked' | 'migrating'
   | 'schema-ready' | 'placed' | 'activating' | 'serving' | 'released'
   | 'rollback-serving' | 'completed' | 'abandoned';
 
@@ -24,7 +24,6 @@ export interface CloudflareUpdateReceipt {
   predecessorFenced?: true;
   candidate?: string;
   stage: UpdateStage;
-  unfenced?: true;
   preClaimProbe?: true;
   probeIssue?: string;
   point?: CloudflareSchemaUpdate;

@@ -1,6 +1,6 @@
 /** Who is in which project on every page that shows it, against a server that keeps what it is told. */
 import { afterEach, expect, it } from 'bun:test';
-import { PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
+import { PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -36,11 +36,11 @@ function deployment(phase = 'complete') {
     '/api/memberships': (url) => rows((row) => !url.searchParams.has('member') || row.memberId === url.searchParams.get('member')),
     [`/api/projects/${ATLAS}/members`]: () => rows((row) => row.projectId === ATLAS),
     [`/api/projects/${RETIRED}/members`]: () => rows((row) => row.projectId === RETIRED),
-    '/api/attention': () => ({ items: answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : [], unavailable: [] }),
+    '/api/attention': () => ({ items: phase === 'fresh' ? [{ kind: 'people_in_no_project', tone: 'warn', people: 1 }] : answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : [], unavailable: [] }),
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'https://s'), add = /^\/api\/projects\/([^/]+)\/members\/([^/]+)$/.exec(url.pathname);
-    if (init?.method === 'PUT' || url.pathname === '/api/placement/dismiss') {
+    if (init?.method === 'PUT' || url.pathname === '/api/placement/dismiss' || url.pathname.endsWith('/role')) {
       answered.sent.push(`${url.pathname} ${String(init?.body)}`);
       if (answered.refusal !== null) return answered.refusal;
       if (add) held.push({ memberId: add[2]!, projectId: add[1]!, via: 'add', addedBy: ADA, addedAt: NOW });
@@ -90,6 +90,25 @@ it('shows nothing of who is in which project until everyone has been placed', as
   expect(await screen.findByText('Myco hasn’t placed people in projects on this server yet.')).toBeTruthy();
 });
 
+it('shows who is in which project on a server that never had anyone to place', async () => {
+  deployment('fresh');
+  mount('/settings/people');
+  expect(await screen.findByRole('link', { name: /Review who is in which project/ })).toBeTruthy();
+  expect((await screen.findByRole('list', { name: 'Members' })).textContent).toContain('in no project');
+  cleanup();
+  mount(`/p/${ATLAS}/settings`);
+  expect(await screen.findByRole('button', { name: 'Add a person' })).toBeTruthy();
+  expect(screen.getByText(/People outside it can’t see it, except admins\./)).toBeTruthy();
+  cleanup();
+  mount('/settings/people/projects');
+  expect((await screen.findByRole('group', { name: 'People in no project' })).textContent).toMatch(/Ada.*Sam/);
+  expect(screen.queryByText(/^Myco placed/)).toBeNull();
+  cleanup();
+  mount('/');
+  expect((await screen.findAllByText('1 person is in no project')).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('link', { name: /^Add to a project/ })[0]!.getAttribute('href')).toBe('/settings/people/projects');
+});
+
 it('adds a person from their menu, keeping a refusal in the dialog, and counts their projects', async () => {
   const server = deployment();
   mount('/settings/people');
@@ -117,13 +136,17 @@ it('adds a person from their menu, keeping a refusal in the dialog, and counts t
   expect(new Set(server.sent)).toEqual(new Set([`/api/projects/${LEDGER}/members/${LIN} {}`]));
 });
 
-it('says what a role change means for a person’s projects', async () => {
-  deployment();
+it('says what a role change means for a person’s projects, and that one waits while people are placed', async () => {
+  const server = deployment();
   mount('/settings/people');
   expect((await manage('Lin', 'Make admin')).textContent).toContain('Making someone an admin opens every project to them.');
   press(screen.getByRole('dialog'), 'Cancel');
   const demoting = await manage('Sam', 'Make member');
-  await waitFor(() => expect(demoting.textContent).toContain('They are in no project.'));
+  await waitFor(() => expect(demoting.textContent).toContain('They are in no project, so they will see none until you add them to one.'));
+  server.refusal = refused(409, 'placement_unfinished');
+  fireEvent.click(within(demoting).getByRole('checkbox'));
+  press(demoting, 'Make member');
+  expect((await within(demoting).findByRole('alert')).textContent).toBe(PLACEMENT_UNFINISHED);
   press(demoting, 'Cancel');
   fireEvent.click(screen.getByRole('button', { name: 'Re-admit' }));
   const returning = await screen.findByRole('dialog', { name: 'Re-admit Olga?' });

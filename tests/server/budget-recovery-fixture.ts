@@ -10,8 +10,8 @@ export function seedRecoveryBudget(db: Database, priced: boolean, now: number): 
   db.run("INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Agent','built-in',1,0)");
   for (const [id, origin, cost] of [['automatic','clock',0.1],['manual','budget-member',0.2]] as const) {
     const attempt=`budget-${id}`;
-    db.run(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES(?,'budget-member',?,?,?, ?,?)`,[attempt,attempt,now,now+60_000,attempt,now]);
+    db.run(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES('person',?,'budget-member',?,?,?, ?,?)`,[attempt,attempt,now,now+60_000,attempt,now]);
     db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,dispatched_by,cost_usd,dispatch_spec${priced?',origin':''})
       VALUES('budget-project',?,'myco-agent','title-summary','completed',?,?,?,?,?${priced?',?':''})`,
     [id,now,now+1,attempt,cost,JSON.stringify({actor:origin}),...(priced?[id]:[])]);

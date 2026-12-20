@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
-import type { ParityScenario } from '../harness.ts';
+import { MEMBER_ID, type ParityScenario } from '../harness.ts';
+import { enterProjects } from '../clients/identity.ts';
 import { createProject, event, owner, untilPublished } from '../clients/requests.ts';
 import { seedTelemetry } from '../upgrade-seed/telemetry.ts';
 import { telemetryBatch, telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
@@ -24,6 +25,7 @@ export const otlpReceiver: ParityScenario = {
       (page) => page.rows.some((row) => row.promptId === promptId),
     );
     const head = before.rows.find((row) => row.promptId === promptId)!;
+    await enterProjects(target, MEMBER_ID, target.projectId);
     const { key, id, post } = await seedTelemetry(target, { lead, child, at: head.createdAt });
     expect((await post({}, 'traces', 'wrong-key')).status).toBe(401);
     expect((await post({ resourceSpans: false })).status).toBe(400);

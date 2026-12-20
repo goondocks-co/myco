@@ -1,7 +1,8 @@
 import { launchParentSession } from '@myco/member/session-lineage.js';
 import { expect } from 'bun:test';
 import type { SessionFamily } from '@goondocks/myco-shared/session-family';
-import type { ParityScenario, ParityTarget } from '../harness.ts';
+import { MEMBER_ID, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { enterProjects } from '../clients/identity.ts';
 import { createProject, event, mcp, mcpRefusal, owner, untilPublished, type RouteTarget } from '../clients/requests.ts';
 import { asMember, linkedMember } from '../clients/runs.ts';
 import { telemetryTrace } from '../../myco-server/helpers/telemetry.ts';
@@ -76,6 +77,7 @@ export const sessionFamilyParity: ParityScenario = {
 
     // The report store, empty and then full with a report naming another lead: the family is unchanged.
     const before = await Promise.all(['mid', 'leaf'].map((name) => route(target, ownerHeaders, id(name))));
+    await enterProjects(target, MEMBER_ID, target.projectId);
     const issued = await owner<{ id: string; key: string }>(target, '/api/telemetry/keys', { method: 'POST', body: JSON.stringify({ label: 'parity family sender' }) });
     expect(issued.status).toBe(201);
     const reported = await fetch(`${target.url}/v1/traces`, { method: 'POST', headers: { authorization: `Bearer ${issued.body.key}`, 'content-type': 'application/json' },

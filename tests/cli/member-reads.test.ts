@@ -1,4 +1,5 @@
 import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
+import { enterProjects } from '../myco-server/helpers/projects.js';
 /**
  * The retained read verbs in a joined project with no 1.4 vault: `search`,
  * `vectors`, `session` and `stats` answer from the Deployment the membership
@@ -247,6 +248,7 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect(stats.stdout).toContain(`Daily quota: unavailable: ${DAILY_QUOTA_UNAVAILABLE} ${at}`);
 
     rig.env.sqlite.run("UPDATE members SET role='member'");
+    await enterProjects(rig.env.db, 'mem_machine_1', PROJECT);
     const member = await read('stats', [], rig.fetch);
     expect({ ok: member.ok, stderr: member.stderr }).toEqual({ ok: true, stderr: '' });
     expect(member.stdout).not.toMatch(/Stored|Blobs:|Database:|Size limit:|Daily quota:/);

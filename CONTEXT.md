@@ -73,15 +73,15 @@ An individually attributable credential issued when a member joins a Deployment.
 _Avoid_: Using runtime or machine identity as the member's human identity
 
 **Membership Authority (2.0)**:
-Live members share capture and project intelligence across the Deployment; admins additionally manage settings (including provider credentials), enrollment, external-agent grants and ordinary administration, and the owner alone transfers ownership, grants or revokes admin roles, and administers another admin's membership. Own-runtime enrollment, machine and credential controls, and raw capture follow their resource-specific ownership rules; server infrastructure lifecycle remains an operator concern.
+Live members share capture and intelligence in the Projects they are in; admins see every Project and additionally manage settings (including provider credentials), enrollment, external-agent grants and ordinary administration, and the owner alone transfers ownership, grants or revokes admin roles, and administers another admin's membership. Own-runtime enrollment, machine and credential controls, and raw capture follow their resource-specific ownership rules; server infrastructure lifecycle remains an operator concern.
 _Avoid_: Treating a joined member as an administrator or deriving authority from runtime location
 
-**Flat Membership (2.0)**:
-Deployment-wide access to shared Project intelligence, governed by Membership Authority. It does not grant equal administrative permissions.
-_Avoid_: Project-by-project sharing or assuming every member controls settings and enrollment
+**Project Membership (2.0)**:
+A person's place in one Project, held by a live member who created it or was added to it by an admin. It opens that Project's shared intelligence to them, and nothing of any other Project. An admin sees every Project without one.
+_Avoid_: Deployment-wide sharing, or telling a member that a Project they are not in exists
 
 **Member Access**:
-The product access granted to a live member by Membership Authority. A member's checkout contributes to the Deployment's shared Projects.
+The product access granted to a live member by Membership Authority. A member's checkout contributes to a Project they are in.
 _Avoid_: Treating a member's checkout as a private copy or bypassing an operation's role policy
 
 **Member Runtime**:

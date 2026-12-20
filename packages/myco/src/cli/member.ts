@@ -25,7 +25,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, PROJECT_BY_REMOTE_PATH, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor } from '../member/auto-join.js';
+import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
@@ -1166,6 +1166,13 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   // The named folder when it holds a connection of its own (a linked worktree can); otherwise the repository it is inside.
   const root = absent || readRegistryEntryResult(target, mycoHome).status !== 'missing' ? target : resolveMemberProjectRoot(target);
   const reportOptions = { mycoHome, now: (deps.now ?? Date.now)(), fetch: deps.fetch };
+  const awaiting = purge || readRegistryEntryResult(root, mycoHome).status !== 'missing' ? undefined
+    : foldersAwaitingProject(mycoHome).find(folder => rootKeysFor(root, mycoHome).includes(folder.key));
+  if (awaiting !== undefined) {
+    markLeft(awaiting.key, mycoHome, reportOptions.now, { repository: { root: awaiting.root, serverUrl: awaiting.serverUrl } });
+    out(`left ${awaiting.root}: it stays disconnected until you run \`myco member join\` in it`);
+    return true;
+  }
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
   };

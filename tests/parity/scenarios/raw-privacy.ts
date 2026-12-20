@@ -20,6 +20,10 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   const { projectId: PROJECT } = await created.json() as { projectId: string };
   const people = actors ?? rawFixtureActors(target, async (sub, login) => `${SESSION_COOKIE}=${await signSession(secret, { aud: target.deploymentId, sub, login, iat: now, exp: now + 3_600_000 })}`);
   const [uploader, other, admin] = await people.enroll() as [Viewer, Viewer, Viewer];
+  for (const { id } of [uploader, other]) {
+    const added = await requestFetch(new Request(`${target.url}/api/projects/${PROJECT}/members/${id}`, { method: 'PUT', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: '{}' }));
+    expect(added.status).toBe(200);
+  }
   const readers = [
     { name: 'uploader', headers: uploader.headers, admitted: true },
     { name: 'other member', headers: other.headers, admitted: false },

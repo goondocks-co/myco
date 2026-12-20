@@ -29,15 +29,20 @@ export function standingSql(member: string, project: string): string {
     AND (standing.role='admin' OR EXISTS (SELECT 1 FROM project_memberships held WHERE held.member_id=standing.id AND held.project_id=${project})))`;
 }
 
-/** The caller and Project expressions belong to the enclosing statement. A credential bound to a Project reaches it only while its person has standing there. */
+/** The memberships of one live person with their Projects: `held` and `p`. */
+const membershipsSql = (member: string): string => `members person CROSS JOIN project_memberships held
+      ON person.id=${member} AND person.revoked_at IS NULL AND ${personMemberSql('person.id')} AND held.member_id=person.id
+    CROSS JOIN projects p ON p.project_id=held.project_id`;
+
+/** The caller and Project expressions belong to the enclosing statement. A person reaches a Project while they have standing there, and through a credential only while it is live and not bound elsewhere. */
 export function visibleProjectSql(project: string, member: string, credential: string, grant: string, run: string, runId: string): string {
   return `CASE
     WHEN ${grant} IS NOT NULL THEN EXISTS (SELECT 1 FROM external_grants g WHERE g.id=${grant} AND g.project_id=${project})
     WHEN ${run} IS NOT NULL THEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=${project} AND r.id=${runId}
       AND r.dispatched_by=${run} AND r.status='${runStatus.key.running}')
-    ELSE EXISTS (SELECT 1 FROM members m WHERE m.id=${member} AND m.revoked_at IS NULL)
+    ELSE ${standingSql(member, project)}
       AND (${credential} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c WHERE c.id=${credential} AND c.member_id=${member}
-        AND c.binding_ended_at IS NULL AND (c.bound_project_id IS NULL OR (c.bound_project_id=${project} AND ${standingSql(member, project)})))) END`;
+        AND c.revoked_at IS NULL AND c.binding_ended_at IS NULL AND (c.bound_project_id IS NULL OR c.bound_project_id=${project}))) END`;
 }
 
 export interface ProjectSelection {
@@ -94,13 +99,16 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
  * V: the Projects a paged list reads, one row per Project, in a single statement text for every caller, chosen by
  * the named slots this builder owns and `admittedProjectsBinds` fills: `{vEvery}` (1 or 0) admits every Project, active
  * ones only unless `archived` (a list's own choice, inlined); `{vNamed}` (a JSON array) admits the Projects named,
- * archived or not; `{vMember}` and `{vBound}` admit the Project a person's credential is bound to, under the list's own
- * choice, while that person has standing in it. A person's own Projects are every Project while Projects are open to every
- * person on the server; that arm is the one the membership rule replaces, here and in the binds alone.
+ * archived or not; `{vMember}` alone admits the Projects that person is a member of, and with `{vBound}` the one their
+ * credential is bound to while they have standing in it, both under the list's own choice. These two arms, filled for a
+ * member's lists, read standing in the statement, so a person removed since the decision is admitted to nothing more.
+ * `{vEvery}` and `{vNamed}` hold what the decision admitted: an administrator demoted, or a person removed from a
+ * Project they named, keeps that for the rest of the one request, and the next is refused.
  */
 export function admittedProjectsSql(archived: boolean): string {
   const listed = archived ? '' : ' AND p.archived_at IS NULL';
   return `SELECT p.project_id FROM projects p WHERE {vEvery}=1${listed}
+    UNION ALL SELECT p.project_id FROM ${membershipsSql('{vMember}')} WHERE {vBound} IS NULL${listed}
     UNION ALL SELECT p.project_id FROM projects p WHERE p.project_id={vBound}${listed} AND ${standingSql('{vMember}', 'p.project_id')}
     UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each({vNamed})) n CROSS JOIN projects p ON p.project_id=n.value`;
 }
@@ -110,18 +118,14 @@ export function admittedProjectsBinds(admitted: AdmittedProjects | ProjectKey): 
   const none = { vEvery: 0, vNamed: '[]', vMember: null, vBound: null } as const;
   if ('projectId' in admitted) return { ...none, vNamed: JSON.stringify([admitted.projectId]) };
   if (admitted.kind === 'named') return { ...none, vNamed: JSON.stringify(admitted.projectIds) };
-  const bound = admitted.kind === 'mine' ? admitted.restriction ?? null : null;
-  return bound !== null && admitted.kind === 'mine' ? { ...none, vMember: admitted.memberId, vBound: bound } : { ...none, vEvery: 1 };
+  return admitted.kind === 'mine' ? { ...none, vMember: admitted.memberId, vBound: admitted.restriction ?? null } : { ...none, vEvery: 1 };
 }
 
 /**
- * The active Projects a telemetry key's creator may receive spans in, keyed by the creator's member id expression.
- * This relation is not V: a telemetry key conveys no administrative role, so it is never unrestricted for an
- * administrator creator. While Projects are open to every person on the server, every live person creator receives
- * in every active Project; the membership rule narrows this single body to the creator's active memberships.
+ * The active Projects a telemetry key's creator may receive spans in, or the one of them `project` names, keyed by the
+ * creator's member id expression. This relation is not V: a telemetry key conveys no administrative role, so an
+ * administrator receives where they are a member, as everybody does.
  */
-export function telemetryCreatorProjectsSql(creatorId: string, projectFilter = ''): string {
-  return `SELECT p.project_id FROM members creator
-    CROSS JOIN projects p
-    WHERE creator.id=${creatorId} AND creator.revoked_at IS NULL AND ${personMemberSql('creator.id')} AND p.archived_at IS NULL${projectFilter}`;
+export function telemetryCreatorProjectsSql(creatorId: string, project?: string): string {
+  return `SELECT p.project_id FROM ${membershipsSql(creatorId)} WHERE p.archived_at IS NULL${project === undefined ? '' : ` AND held.project_id=${project}`}`;
 }

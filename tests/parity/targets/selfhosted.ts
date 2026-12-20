@@ -37,7 +37,7 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
   const db = sqliteRelationalStore(sqlite);
   await completeBudgetMigration(db,Date.now());
   await commit(db, memberAccountBind(MEMBER_ID, GITHUB_SUB));
-  const { token } = await issueMemberToken(db, { memberId: MEMBER_ID, machineId: MACHINE_ID }, Date.now());
+  let { token } = await issueMemberToken(db, { memberId: MEMBER_ID, machineId: MACHINE_ID }, Date.now());
   const deploymentId = String((sqlite.query("SELECT value FROM schema_meta WHERE key = 'deployment_id'").get() as { value?: string } | null)?.value);
   if (!deploymentId || deploymentId === 'undefined') throw new Error('native parity target has no Deployment identity');
   sqlite.close();
@@ -82,7 +82,11 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
           primeEmbedding: (projectId) => primeObservedEmbedding(seeding.env, projectId), checkRelease: () => checkObservedRelease(seeding.env) });
         await seeding.env.settle();
       } finally { await seeding.stop(); }
-      upgradeNativeStore(databasePath);
+      await upgradeNativeStore(databasePath);
+      // The upgrade ended the member's sign-in, so they sign in again on the same machine.
+      const upgraded = new Database(databasePath);
+      ({ token } = await issueMemberToken(sqliteRelationalStore(upgraded), { memberId: MEMBER_ID, machineId: MACHINE_ID }, Date.now()));
+      upgraded.close();
     } catch (error) { provider.stop(); throw error; }
   }
   const started = options.stopRace === true ? await (async () => {

@@ -9,7 +9,7 @@ import { pathIsAbsent, writePrivateFileAtomic } from './store.js';
  */
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import {
-  rootKeysFor, listLeftRepositories, joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus,
+  rootKeysFor, listLeftRepositories, joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus, awaitingProjectDue,
 } from './auto-join.js';
 import { kickHelper } from './helper.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
@@ -51,7 +51,7 @@ export function projectGoneNotice(root: string, sessionId: string, home: string,
     if (!pathIsAbsent(told) && !spool.stateSessionIds().includes(sessionId) && !spool.sessionIds().includes(sessionId)) return LEFT_ALONE;
     if (!noticeOnce(`${route.projectId}/${held.at}/${sessionId}`, home, now, route.serverUrl, 'project-gone')) return LEFT_ALONE;
     writePrivateFileAtomic(told, String(held.at));
-    return `This Project is no longer available to you on ${route.serverUrl}. Myco stopped capturing this folder. What it had not sent stays on this machine; run \`myco doctor\` to review it.`;
+    return `You are not in this folder's Project on ${route.serverUrl}, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. \`myco doctor\` shows what is held.`;
   }, home);
 }
 
@@ -76,6 +76,11 @@ export function connectedToolsNotice(opts: { root: string; hookName: string; age
 
 /** A repository left with `myco member leave`: its hooks capture, hold and say nothing. */
 export const LEFT_ALONE = 'left';
+
+/** Wake the join bucket from a folder whose Project no longer answers, so it asks whether the person is in it again. */
+export function wakeAwaitingProject(opts: { mycoHome: string; now: number; spawn?: DetachedSpawn }): void {
+  if (awaitingProjectDue(opts.mycoHome, opts.now)) kickHelper({ projectId: JOIN_BUCKET, mycoHome: opts.mycoHome, spawn: opts.spawn, now: () => opts.now });
+}
 
 /** Wake actionable history through the detached join bucket, after a hook's capture or an explicit resume. */
 export function wakePendingImports(opts: { mycoHome: string; now: number; spawn?: DetachedSpawn }): void {

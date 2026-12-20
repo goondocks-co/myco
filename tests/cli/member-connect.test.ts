@@ -15,7 +15,6 @@ import { run as login } from '@myco/cli/login.js';
 import { runJoin } from '@myco/cli/member.js';
 import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
 import { deploymentScopedHeaders, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
-import { membersOnly } from '../myco-server/helpers/projects.js';
 import { unjoinedRig } from '../member/helpers/server.js';
 
 describe('myco member join inside a repository', () => {
@@ -146,7 +145,7 @@ describe('myco member join inside a repository', () => {
     expect([projects(rig), readRegistryEntry(clone, home)]).toEqual([before, null]);
     // The same address held by a project its person is not in: one sentence, however the folder was to be connected.
     rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('git.example/team/theirs','proj_1',1)");
-    rig.env.env.MYCO_DB = membersOnly(rig.env.env.MYCO_DB).store;
+    rig.env.sqlite.run("UPDATE members SET role='member'");
     const theirs = addressed('theirs', 'theirs');
     for (const args of [['--new'], ['--project', made]]) {
       err.length = 0;

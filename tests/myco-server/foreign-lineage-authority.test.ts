@@ -31,21 +31,21 @@ function seedTenant(env: Env): void {
   env.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES (?, 'fork', 1)`, [PROJECT]);
   env.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role, github_id) VALUES ('mem_a', 'A owner', 1, 'admin', ?)`, [OWNER_GITHUB]);
   env.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at) VALUES (?, 'harness', 1)`, [HARNESS_MEMBER_ID]);
-  env.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-    VALUES ('cred_pre', 'mem_a', 'hash_pre', 'machine_a', 1, ?, 'cred_pre', 1)`, [FUTURE]);
+  env.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+    VALUES ('person','cred_pre', 'mem_a', 'hash_pre', 'machine_a', 1, ?, 'cred_pre', 1)`, [FUTURE]);
 }
 
 /** What A adds after the fork: a GitHub-linked admin, a person A itself removed, and every carried bearer kind, live, plus a released harness credential still in its window. */
 function issueAfterFork(env: Env): void {
   env.sqlite.run(`INSERT INTO members (id, label, created_at, role, github_id) VALUES ('mem_new', 'A new admin', 2, 'admin', ?)`, [NEW_ADMIN_GITHUB]);
   env.sqlite.run(`INSERT INTO members (id, label, created_at, role, revoked_at, revoked_by) VALUES ('mem_gone', 'A removed', 2, 'member', 3, 'mem_a')`);
-  env.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-    VALUES ('cred_post', 'mem_a', 'hash_post', 'machine_a2', 2, ?, 'cred_post', 2)`, [FUTURE]);
-  env.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-    VALUES ('cred_new', 'mem_new', 'hash_new', 'machine_new', 2, ?, 'cred_new', 2)`, [FUTURE]);
+  env.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+    VALUES ('person','cred_post', 'mem_a', 'hash_post', 'machine_a2', 2, ?, 'cred_post', 2)`, [FUTURE]);
+  env.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+    VALUES ('person','cred_new', 'mem_new', 'hash_new', 'machine_new', 2, ?, 'cred_new', 2)`, [FUTURE]);
   env.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at, revoked_at, revoked_by)
     VALUES ('cred_harness', ?, 'hash_harness', 2, ?, 'cred_harness', 2, 3, ?)`, [HARNESS_MEMBER_ID, FUTURE, HARNESS_MEMBER_ID]);
-  env.sqlite.run(`INSERT INTO enrollment_authorities (id, key_hash, created_at, expires_at, member_id) VALUES ('enr_post', 'enr_hash', 2, ?, 'mem_new')`, [FUTURE]);
+  env.sqlite.run(`INSERT INTO enrollment_authorities (purpose,id, key_hash, created_at, expires_at, member_id) VALUES ('device','enr_post', 'enr_hash', 2, ?, 'mem_new')`, [FUTURE]);
   env.sqlite.run(`INSERT INTO identity_link_authorities (id, key_hash, member_id, created_at, expires_at) VALUES ('link_post', 'link_hash', 'mem_new', 2, ?)`, [FUTURE]);
   env.sqlite.run(`INSERT INTO external_grants (id, project_id, key_hash, created_by, created_at, expires_at) VALUES ('grant_post', ?, 'grant_hash', 'mem_new', 2, ?)`, [PROJECT, FUTURE]);
   env.sqlite.run(`INSERT INTO runners (id, name, created_at, created_by_member) VALUES ('rn_post', 'mini', 2, 'mem_new')`);
@@ -114,8 +114,8 @@ describe('foreign-lineage restore of people and access', () => {
       seedTenant(a);
       f = await fork(a);
       expect(await deploymentId(f.db)).not.toBe(await deploymentId(a.db));
-      f.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at)
-        VALUES ('cred_f', 'mem_a', 'hash_f', 5, ?, 'cred_f', 5)`, [FUTURE]);
+      f.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at)
+        VALUES ('person','cred_f', 'mem_a', 'hash_f', 5, ?, 'cred_f', 5)`, [FUTURE]);
 
       issueAfterFork(a);
       a.sqlite.run(`UPDATE deployment_ownership SET member_id = 'mem_new', revision = 7, bootstrap_mode = 'selection' WHERE id = 1`);

@@ -23,6 +23,7 @@ export interface AuthRow {
   runtime_label: string | null;
   runtime_kind: string | null;
   rotates: number | null;
+  purpose: string | null;
   /** The credential's member, present only while that member is live. */
   member_live: string | null;
 }
@@ -33,7 +34,7 @@ const authentication = read<[digest: string], AuthRow>({ name: 'credentialAuth.a
   `SELECT s.value AS schema_version, EXISTS (SELECT 1 FROM schema_meta WHERE key = 'maintenance_claim') AS maintenance_claimed,
                      t.id, t.member_id, t.machine_id, t.expires_at, t.revoked_at,
                      t.lineage_root, t.lineage_started_at, t.predecessor_id, t.first_used_at,
-                     t.runtime_label, t.runtime_kind, t.rotates, m.id AS member_live,
+                     t.runtime_label, t.runtime_kind, t.rotates, t.purpose, m.id AS member_live,
                      c.settings_revision AS machine_settings_revision, c.settings_report_order AS machine_settings_order,
                      c.settings_contract_supported AS machine_settings_supported,
                      CASE WHEN json_valid(c.settings_cached_values) THEN json_extract(c.settings_cached_values,'$."$updates".order') END AS machine_update_order,

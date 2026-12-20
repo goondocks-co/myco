@@ -1,6 +1,6 @@
 /**
  * Every paged list, count and summary reads the Projects its reader is admitted to and nothing else: it costs D1 the same
- * however much history an archived Project holds, and over named Projects the same however much another Project holds. A
+ * however much history an archived Project holds, and for a member the same however much a Project they are not in holds. A
  * page is measured whole, narrowed to a rare value and narrowed to none. A page across every Project still bounds each
  * Project's own seek, so history older than it adds nothing either; a summary does read the days it covers.
  */
@@ -23,13 +23,14 @@ import { readRunHours } from '@myco-server-worker/read/run-hours.js';
 import { readWork } from '@myco-server-worker/read/work.js';
 import { listMachines } from '@myco-server-worker/read/machines.js';
 import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
+import { enterProjects } from './helpers/projects.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const T = 1_800_000_000_000;
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const L = 5;
 const EVERY: AdmittedProjects = { kind: 'unrestricted' };
-const NAMED: AdmittedProjects = { kind: 'named', projectIds: ['a'] };
+const MEMBER: AdmittedProjects = { kind: 'mine', memberId: 'mem_reader' };
 
 /** Rows [from, to) of each list in `project`, `step` ms apart from `at`, carrying the rare values the narrowed pages ask for. */
 async function history(db: RelationalStore, project: string, prefix: string, from: number, to: number, at: number, step: number) {
@@ -50,8 +51,10 @@ async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO runners(id,name,created_at) VALUES('rn_0','r',1)").run();
   await db.prepare("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_0','rn_0','h',1,1,?1,'rc_0')").bind(T + DAY).run();
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','m',1)").run();
+  await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_reader','r',1)").run();
+  await enterProjects(db, 'mem_reader', 'a');
   await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_machine_1',1)").run();
-  await db.prepare("INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('mt_0','mem_machine_1','m','h',1,1,'mt_0',1)").run();
+  await db.prepare("INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('person','mt_0','mem_machine_1','m','h',1,1,'mt_0',1)").run();
   await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,completed_at) VALUES('h','hidden_map','a','canopy-map','failed',?1)").bind(T).run();
   // Each visible Project holds more than a page, every row carrying the rare values, newest at T.
   for (const p of ['a', 'b', 'o']) await history(db, p, 'own', 0, 12, T - 12 * 60_000, 60_000);
@@ -88,7 +91,7 @@ function pages(admitted: AdmittedProjects, label: string) {
     ['finished runs of no cause held', db => finished(db, { errorCodes: ['none'] }), true],
   ];
   // A branch or an agent narrows inside each Project's range, and a runner's runs keep archived Projects: named only.
-  if (admitted.kind === 'named') reads.push(['sessions of a rare branch', db => sessions(db, { branch: 'rare' }), false],
+  if (admitted.kind === 'mine') reads.push(['sessions of a rare branch', db => sessions(db, { branch: 'rare' }), false],
     ['sessions of no agent held', db => sessions(db, { agent: 'none' }), true], ['a runner\'s runs', db => runnerAttempts(db, admitted, 'rn_0', L + 1), false]);
   return reads.map(([name, read, empty]) => ({ name: `${label}: ${name}`, run: async (db: RelationalStore) => expect((await read(db)).length === 0).toBe(empty) }));
 }
@@ -121,25 +124,25 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
     // The runner's newest runs are the archived Project's, so a reader of one Project seeks the newest of theirs.
-    ['fleet with its last runs', async db => expect((await readWorkerFleet(db, admitted, T, false, true))[0]!.runnerDetails!.lastFailed!.projectId).toBe(admitted.kind === 'named' ? 'a' : 'h')],
-    ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'named' ? 'a' : 'h'])],
+    ['fleet with its last runs', async db => expect((await readWorkerFleet(db, admitted, T, false, true))[0]!.runnerDetails!.lastFailed!.projectId).toBe(admitted.kind === 'mine' ? 'a' : 'h')],
+    ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'mine' ? 'a' : 'h'])],
     ['marks', db => todayMarks(db, admitted)],
   ];
   // Every Project's agents include the archived one's access keys, so its list grows with them.
-  if (admitted.kind === 'named') reads.push(['agents', db => listAgents(db, admitted)]);
+  if (admitted.kind === 'mine') reads.push(['agents', db => listAgents(db, admitted)]);
   return reads.map(([name, run]) => ({ name: `${label}: ${name}`, run }));
 }
 
 it('every count and summary costs D1 the same as a Project outside its reader\'s admission fills with history', async () => {
   expectTwoScale(await d1TwoScale({
     sizes: [200, 2_000], setup, grow: growOutside,
-    cases: [...summaries(EVERY, 'every Project'), ...summaries(NAMED, 'one named Project')],
+    cases: [...summaries(EVERY, 'every Project'), ...summaries(MEMBER, 'a member of one Project')],
   }));
 }, 240_000);
 
 it('every list\'s page costs D1 the same as Projects outside its reader\'s admission fill with history', async () => {
   expectTwoScale(await d1TwoScale({
     sizes: [200, 2_000], setup, grow,
-    cases: [...pages(EVERY, 'every Project'), ...pages(NAMED, 'one named Project')],
+    cases: [...pages(EVERY, 'every Project'), ...pages(MEMBER, 'a member of one Project')],
   }));
 }, 240_000);

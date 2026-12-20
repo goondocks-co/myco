@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { KEY_DAY_MS } from '@goondocks/myco-shared/key-lifetime';
 import type { IssuedTelemetryKey } from '@goondocks/myco-shared/telemetry-key-contract';
 import { TOKEN_KINDS_STEP } from '@myco-server-worker/db/schema-steps-token-kinds.js';
@@ -487,6 +488,7 @@ describe('OpenTelemetry receiver', () => {
     const issued = await (await secondAdmin('/api/telemetry/keys', { label: 'second admin sender' })).json() as IssuedTelemetryKey;
     // Another administrator's rotation leaves the key its creator's, and so its reports.
     const rotated = await (await f.owner(`/api/telemetry/keys/${issued.id}/rotate`, {})).json() as IssuedTelemetryKey;
+    await enterProjects(f.e.db, MEMBER_PRINCIPAL.id, 'proj_1');
     const undelivered = async () => (await f.keys()).filter(k => k.createdBy === MEMBER_PRINCIPAL.id).map(k => [k.id, k.undelivered]).sort();
     expect(await undelivered()).toEqual([[issued.id, null], [rotated.id, null]].sort());
     await f.start('rev-target', 'proj_1');
@@ -520,6 +522,7 @@ describe('OpenTelemetry receiver', () => {
     const db = sqliteD1(sqlite);
     sqlite.query('UPDATE telemetry_totals SET work_due=?').run(day8 + TELEMETRY_DAY_MS);
     await applySchemaSteps(db);
+    await enterProjects(db, 'mem_machine_1', 'proj_1', 'proj_2');
     expect(await telemetryWorkDue(db, day8)).toBe(true);
     const fresh = async (trace: number) => {
       const { spans } = parseTraces(telemetryBatch([telemetrySpan(1, { trace, at: day8 })]), String, day8);

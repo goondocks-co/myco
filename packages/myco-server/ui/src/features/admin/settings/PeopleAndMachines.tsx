@@ -13,7 +13,7 @@ import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
 import { Invitations, PeopleList, PeopleNames, personName, RunCredentials } from '../people/PeoplePage';
-import { usePlacement } from '../people/placement';
+import { isPlaced, usePlacement } from '../people/placement';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
@@ -49,7 +49,7 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
         />
       )}
       {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}
-      {placement.data?.phase === 'complete' && <ActionLink to={PLACEMENT_PATH}>Review who is in which project →</ActionLink>}
+      {isPlaced(placement.data) && <ActionLink to={PLACEMENT_PATH}>Review who is in which project →</ActionLink>}
     </AdminSection>
   );
 }
@@ -58,7 +58,7 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
 function WhoIsHere() {
   const members = useMembers();
   return (
-    <AdminSection id={SIGN_IN_ANCHOR} title="Who is on this server?" description="The people whose sessions and machines share this memory.">
+    <AdminSection id={SIGN_IN_ANCHOR} title="Who is on this server?" description="The people who use this server. Each member sees only the projects they are in.">
       {members.isError && <ErrorState error={members.error} onRetry={() => void members.refetch()} />}
       {members.isPending ? <RowCard><LoadingState label="Reading the members" count={2} /></RowCard> : members.isSuccess && (
         <PeopleNames people={peopleOf(members.data.members)} footer={<AddRow words="An admin invites a teammate and changes who can do what." />} />

@@ -100,6 +100,7 @@ function refusedRestore(failure: RestoreFailure): Response {
     case 'owner_pending': return Response.json({ error: failure.code }, { status: 409 });
     case DocumentRecordKindUnknownError.code:
     case 'foreign_lineage': case 'newer_schema': case 'objects_missing': case 'artifact_integrity': case 'backup_unavailable':
+    case 'membership_server_unplaced': case 'membership_export_unplaced':
       return Response.json({ error: failure.code, message: failure.message }, { status: 409 });
     case 'restore_refused': case 'artifact_unreadable': return badRequest(failure.message);
     default: return Response.json({ error: failure.code }, { status: 409 });

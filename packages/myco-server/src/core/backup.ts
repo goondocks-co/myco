@@ -31,7 +31,7 @@ import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from '.
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { judgeImportedAgents } from './imported-agents.js';
-import { endUnpurposed, originalMembers, restoredEvidence, saysWhoIsWhere } from './restored-placement.js';
+import { endUnpurposed, originalMembers, requirePlaced, restoredEvidence, saysWhoIsWhere, takenUnplaced } from './restored-placement.js';
 import { restoreGuard } from '../db/identity/placement-guard.js';
 import { ownAgents } from '../db/runs/state.js';
 import type { RestoredEvidence } from '../db/identity/membership-evidence.js';
@@ -521,8 +521,6 @@ export interface RestoreOptions {
   authorization: RestoreAuthorization;
   now?: number;
   documents?: RestoreDocuments;
-  /** Place the people of an artifact that does not say who is in which Project, and land its sign-ins and codes ended. */
-  places?: boolean;
 }
 
 /** The stages of a restore after its admission, in the order a job walks them. */
@@ -575,7 +573,7 @@ type Row = Record<string, unknown>;
 
 /** Everything a pass decides over the artifact and the destination before it writes. */
 interface PreparedRestore {
-  /** What a placement reads of this artifact; undefined where its people are not to be placed. */
+  /** What a placement reads of this artifact; undefined where the artifact says who is in which Project. */
   placement: RestoredEvidence | undefined;
   memberships: Awaited<ReturnType<typeof membershipRestore>>;
   db: RelationalStore;
@@ -627,12 +625,13 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   for (const rows of byTable.values()) rows.forEach((row, index) => ordinal.set(row, index));
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
   const foreign = header.deploymentId !== live;
-  const places = opts.places === true && !saysWhoIsWhere(header.schemaVersion);
-  const members = places ? originalMembers(byTable) : undefined;
+  const sourceUnplaced = takenUnplaced(byTable, header.schemaVersion);
+  const members = saysWhoIsWhere(header.schemaVersion) ? undefined : originalMembers(byTable);
   if (foreign) revokeForeignAuthority(byTable, restoredAt);
-  if (places) endUnpurposed(byTable, restoredAt);
+  const ended = members && endUnpurposed(byTable, restoredAt);
 
   db = await authorizeRestore(db, opts.authorization, byTable.keys());
+  await requirePlaced(db, sourceUnplaced);
   const memberships = await OWNED_ROW_RESTORERS.membership.admit(db, byTable, header, foreign).catch(error => {
     throw restoreRefusal('project_membership_history', error);
   });
@@ -700,7 +699,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
   const hash = await sha256Hex(opts.text);
-  const placement = members && restoredEvidence(byTable, members, { schemaVersion: header.schemaVersion, artifactHash: hash, foreign });
+  const placement = members && restoredEvidence(byTable, members, { schemaVersion: header.schemaVersion, artifactHash: hash, foreign, ended: ended! });
   return { db, placement, memberships, header, hash, foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
@@ -733,6 +732,8 @@ function restoreRowsTotal(prepared: PreparedRestore): number {
 export interface RestorePace {
   exhausted(): boolean;
   job(): { id: string; revision: number };
+  /** When the job was accepted, which dates what its placement writes. */
+  readonly acceptedAt: number;
   /** Commits where the restore stands; false when another pass moved the job, and this one stops. */
   checkpoint(progress: { cursor: RestoreCursor; outcome: RestoreOutcome; walked: number }): Promise<boolean>;
 }
@@ -785,7 +786,7 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
   const place = async (pages: number) => {
     if (placement === undefined || request.pace === undefined) return true;
     const { pace } = request;
-    return (await upgradeProjectMemberships(db, restoreGuard(() => pace.job(), prepared.restoredAt), { restore: placement, pages })).phase === 'complete';
+    return (await upgradeProjectMemberships(db, restoreGuard(() => pace.job(), pace.acceptedAt), { restore: placement, pages })).phase === 'complete';
   };
 
   const transcripts = byTable.get('transcripts') ?? [];

@@ -5,7 +5,7 @@ import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js
 import { MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
 import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
-import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { PROJECT_HEADER, PROTOCOL_HEADER } from '@myco-server-worker/constants.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { changingAtStatement } from './helpers/store-faults.js';
@@ -72,12 +72,11 @@ describe('a sandbox code', () => {
 });
 
 describe('what a successor is issued', () => {
-  it('is what its predecessor holds, an ended binding and a credential of no purpose included', async () => {
+  it('is what its predecessor holds, an ended binding included', async () => {
     const r = await rig(), issued = await r.code(), sandbox = (await r.spend(issued.key, true)).body;
-    const person = await issueMemberToken(r.db, { memberId: SPONSOR, machineId: 'machine_p' }, NOW), old = await issueMemberToken(r.db, { memberId: SPONSOR, machineId: 'machine_o' }, NOW);
-    r.sqlite.run('UPDATE member_credentials SET purpose=NULL WHERE id=?', [old.tokenId]);
+    const person = await issueMemberToken(r.db, { memberId: SPONSOR, machineId: 'machine_p' }, NOW);
     const successors: Answer[] = [];
-    for (const { token, tokenId } of [sandbox, person, old]) {
+    for (const { token, tokenId } of [sandbox, person]) {
       r.due(tokenId);
       const { body } = await r.post('/tokens/refresh', {}, token);
       expect(body.refreshed).toBe(true);
@@ -88,6 +87,20 @@ describe('what a successor is issued', () => {
     await r.leave(IN);
     const { tokenId } = await issueMemberToken(r.db, { memberId: SPONSOR, machineId: 'machine_box' }, NOW, { predecessorId: successors[0]!.tokenId, lineageRoot: sandbox.tokenId, lineageStartedAt: NOW });
     expect(r.held(tokenId)).toEqual({ purpose: 'sandbox', project: IN, source: issued.id, ended: 1 });
+  });
+});
+
+describe('a sign-in and a code of no purpose', () => {
+  it('are answered as ended before any Project is looked up, with no protocol header, and spend nothing', async () => {
+    const r = await rig(), { token, tokenId } = await issueMemberToken(r.db, { memberId: SPONSOR, machineId: 'machine_o' }, NOW), issued = await r.code();
+    r.sqlite.run('UPDATE member_credentials SET purpose=NULL WHERE id=?', [tokenId]);
+    r.sqlite.run('UPDATE enrollment_authorities SET purpose=NULL WHERE id=?', [issued.id]);
+    for (const [path, project] of [['/events', IN], ['/events', 'proj_absent'], ['/tokens/refresh', IN]] as const) {
+      const answer = await worker.fetch(memberPost(token, {}, path, { [PROJECT_HEADER]: project }), r.env);
+      expect([path, project, answer.status, answer.headers.get(PROTOCOL_HEADER)]).toEqual([path, project, 401, null]);
+    }
+    for (const forProject of [undefined, true] as const) expect((await r.spend(issued.key, forProject)).body.joined).toBe(false);
+    expect(r.sqlite.query('SELECT COUNT(*) AS n FROM member_credentials').get()).toEqual({ n: 1 });
   });
 });
 

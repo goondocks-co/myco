@@ -24,6 +24,8 @@ The 2.0 Windows path is not yet verified. On Windows ARM64, Myco joins a Myco an
 
 Ask an administrator to open **Settings › People and machines**, choose **Invite a teammate**, and send you the one-time login command it shows. Run that command on this machine. An invitation expires and works once; ask for a fresh one if it is refused.
 
+Ask them to add you to the projects you work on, too. You see only the projects you are in. You can still connect a repository no project holds yet: that makes a new project with you in it.
+
 After you join, ask an administrator to choose **Connect GitHub** for your entry on **Settings › People and machines** and send you the connection link. Open it in a browser and connect your GitHub account for dashboard access. Then open the dashboard at your Myco's address.
 
 ### If you already sign in to the dashboard
@@ -62,11 +64,11 @@ Choose an existing project or create one when asked. To choose directly, use `my
 
 Use `myco member leave --root <dir>` to end a repository's connection even if its folder is missing. Sessions already delivered stay in the Project.
 
-If the Deployment says a connected Project is no longer available, Myco disconnects its folders and keeps you signed in. Each session capturing there gets this notice once. If none receives it, the next session does.
+If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when a server starts to show people only the Projects they are in, and when an administrator is made a member. Each session capturing there gets this notice once. If none receives it, the next session does.
 
-> This Project is no longer available to you on &lt;server&gt;. Myco stopped capturing this folder. What it had not sent stays on this machine; run `myco doctor` to review it.
+> You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. `myco doctor` shows what is held.
 
-`myco doctor` and `myco member status` show how much capture is held. To resume after access returns, run `myco member join` in the folder. This can import sessions from the time you were disconnected. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
+`myco doctor` and `myco member status` show how much capture is held. After an administrator adds you, the folder connects again within a few minutes of work on the machine, and Myco sends what it held. Sessions from the time you were disconnected are not captured; `myco member join` in the folder can import them. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
 
 ## 4. See the session on Today
 

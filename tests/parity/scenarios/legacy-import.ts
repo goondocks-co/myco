@@ -97,7 +97,7 @@ export const legacyImportParity: ParityScenario = {
       const confirmation = async (eventGroups = [[eventId]]) => (await post(LEGACY_HISTORY_PATH, { eventGroups })).json();
       expect(await confirmation()).toEqual({ persisted: true, confirmed: true, eventIds: [eventId] });
       expect(await confirmation([[eventId], [crypto.randomUUID()]])).toEqual({ persisted: true, confirmed: false });
-      const otherMachine = await joinMember(target);
+      const otherMachine = await joinMember(target, { within: [target.projectId] });
       try {
         const otherPost = (body: unknown) => fetch(`${target.url}${LEGACY_HISTORY_PATH}`, { method: 'POST', headers: memberHeadersFor(otherMachine.token, target.projectId, { 'content-type': 'application/json' }), body: JSON.stringify(body) });
         expect(await (await otherPost({ eventGroups: [[eventId]] })).json()).toEqual({ persisted: true, confirmed: false });
@@ -145,7 +145,7 @@ export const legacySporeResolution: ParityScenario = {
         persisted: false, code: 'import_disabled', reason: expect.stringContaining('Allow spore import'),
       });
       expect((await putSetting(target, 'import.spores_enabled', true)).status).toBe(200);
-      const member = await joinMember(target);
+      const member = await joinMember(target, { within: [target.projectId] });
       try {
         const headers = memberHeadersFor(member.token, target.projectId, { 'content-type': 'application/json' });
         const refused = await fetch(target.url + '/spores/save', { method: 'POST', headers, body: JSON.stringify({ channel: 'import', ...vault }) });

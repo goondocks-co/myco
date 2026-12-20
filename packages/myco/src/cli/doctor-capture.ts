@@ -38,7 +38,7 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
       rows.push({ name: 'Retired Project', status: 'info', fixable: false,
-        detail: `${route.serverUrl} / ${route.projectId}: ${sessions} session(s), ${keptBytes(spool.dir)} bytes kept. Reconnect with myco member join or discard with ${purge}.` });
+        detail: `${route.serverUrl} / ${route.projectId}: ${sessions} session(s), ${keptBytes(spool.dir)} bytes kept. You are not in this Project: once an administrator adds you, what is kept is sent by itself. To discard it instead, run ${purge}.` });
     } catch (error) {
       rows.push({ name: 'Retired Project', status: 'warn', fixable: false, detail: String(error) });
     }

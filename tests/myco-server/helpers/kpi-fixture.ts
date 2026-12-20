@@ -36,8 +36,8 @@ function rig(): Rig {
     db: sqliteRelationalStore(sqlite),
     sqlite,
     credential: (id, opts = {}) => {
-      sqlite.query(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
-                    VALUES (?, 'mem_1', ?, ?, ?, ?, ?, ?, 0)`)
+      sqlite.query(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
+                    VALUES ('person',?, 'mem_1', ?, ?, ?, ?, ?, ?, 0)`)
         .run(id, `hash_${id}`, `machine_${id}`, NOW, NOW + DAY, opts.lineage ?? id, opts.startedAt ?? NOW);
     },
     session: (id, opts = {}) => {

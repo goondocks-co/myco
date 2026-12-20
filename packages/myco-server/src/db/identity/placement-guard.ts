@@ -10,7 +10,7 @@ const CLAIM_LOST = refusalCode(membershipUpgradeRefusal.key.membership_claim_los
 
 /** What a placement runs under. Every batch it sends commits only while `held` holds. */
 export interface PlacementGuard {
-  /** Names the one operation that may go on with a placement it began. */
+  /** Names the operation whose placement this is. */
   readonly holder: readonly (string | number)[];
   /** When that operation began, which dates everything the placement writes. */
   readonly at: number;
@@ -34,7 +34,7 @@ export function claimGuard(claim: MaintenanceClaim, options: { releases?: boolea
     ...(options.releases ? { release: releaseClaim.bind(...named) } : {}) };
 }
 
-export const membershipClaimLost = (error: unknown): boolean => refused(error, CLAIM_LOST);
+export const claimLost = (error: unknown): boolean => refused(error, CLAIM_LOST);
 
 /** A restore's own row, at the revision its pass last left it. */
 export function restoreGuard(job: () => { id: string; revision: number }, at: number): PlacementGuard {
@@ -54,20 +54,22 @@ export const PLACEMENT_UNFINISHED = refusalCode('placement_unfinished');
 /** For a commit that would take away what the placement under way may be about to give. */
 export const nobodyBeingPlaced = assertion<[]>({ name: 'placement.settled', refusal: PLACEMENT_UNFINISHED, when: `NOT ${PLACING}` });
 
-const unplaced = read<[], { unplaced: number }>({ name: 'placement.unplaced',
-  sql: `SELECT EXISTS (SELECT 1 FROM project_membership_upgrade WHERE id=1
-    AND (phase='${phase.pending}' OR (phase='${phase.running}' AND restore_digest IS NULL))) AS unplaced` });
+/** One row, `unplaced`: 1 while an update still has to place this store's people. */
+export const UNPLACED_SQL = `SELECT EXISTS (SELECT 1 FROM project_membership_upgrade WHERE id=1
+    AND (phase='${phase.pending}' OR (phase='${phase.running}' AND restore_digest IS NULL))) AS unplaced`;
+const unplaced = read<[], { unplaced: number }>({ name: 'placement.unplaced', sql: UNPLACED_SQL });
 /** Whether an update still has to place this store's people. A restore places its own while the server serves. */
 export const needsPlacement = async (db: RelationalStore): Promise<boolean> => (await first(db, unplaced.bind()))?.unplaced === 1;
 
 const takeClaim = write<[claim: string]>({ name: 'placement.takeClaim',
   sql: `INSERT INTO schema_meta(key,value) VALUES ('${MAINTENANCE_CLAIM_KEY}',?1) ON CONFLICT(key) DO NOTHING` });
 const heldClaim = read<[], { value: string }>({ name: 'placement.heldClaim', sql: `SELECT value FROM schema_meta WHERE key='${MAINTENANCE_CLAIM_KEY}'` });
-const OWN_OPERATION = 'placement';
+/** What a claim taken for a placement alone calls itself. */
+export const PLACEMENT_OPERATION = 'placement';
 /** Takes the claim for a placement alone, or finds the one an earlier run left. Null where another operation holds it. */
 export async function ownPlacementClaim(db: RelationalStore, now: number): Promise<MaintenanceClaim | null> {
-  const claim: MaintenanceClaim = { owner: crypto.randomUUID(), operation: OWN_OPERATION, claimed_at: now };
+  const claim: MaintenanceClaim = { owner: crypto.randomUUID(), operation: PLACEMENT_OPERATION, claimed_at: now };
   const [, held] = await commit(db, takeClaim.bind(JSON.stringify(claim)), heldClaim.bind());
   const found = maintenanceClaimOf(held.results[0]!.value);
-  return found?.operation === OWN_OPERATION ? found : null;
+  return found?.operation === PLACEMENT_OPERATION ? found : null;
 }

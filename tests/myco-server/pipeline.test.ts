@@ -10,7 +10,7 @@ import { MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROJECT_HEADER, PROTOCOL_HE
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { createIngestThrottle } from './helpers/throttle.js';
 import { seedCredential } from './helpers/d1.js';
-import { seedProjects } from './helpers/projects.js';
+import { enterProjects, seedProjects } from './helpers/projects.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { PROTOCOL, blobPost, envelope, sqliteEnv, noOutboundFetch } from './helpers/fixtures.js';
 
@@ -41,6 +41,7 @@ async function envFor(token: string, opts: EnvOpts = {}) {
     expiresAt: opts.expiresAt ?? Date.now() + 1_000_000, revokedAt: opts.revokedAt ?? null,
   });
   fixture.sqlite.run("UPDATE members SET role='member' WHERE id='mem_1'");
+  await enterProjects(fixture.db, 'mem_1', PROJECT);
   if (opts.schemaVersion === null) fixture.sqlite.run("DELETE FROM schema_meta WHERE key='version'");
   else if (opts.schemaVersion !== undefined) fixture.sqlite.query("UPDATE schema_meta SET value=? WHERE key='version'").run(opts.schemaVersion);
   const failure = () => { throw new Error('D1_ERROR: boom'); };
@@ -263,7 +264,7 @@ describe('pipeline (via the deployed entry)', () => {
     }
   });
 
-  it('admits an authenticated member into an unseen Project and persists its uploaded blob', async () => {
+  it('persists a member’s upload as the first work of their Project', async () => {
     const token = mintMemberToken();
     const env = await envFor(token);
     const text = 'pipeline fixture upload';

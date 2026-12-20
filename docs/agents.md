@@ -191,7 +191,7 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_COMPRESSION=none
 ```
 
-Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. A launcher's report lands only in an active Project, and a key whose creator has been removed delivers nothing. Spans are kept for 30 days when they name a session. Logs and metrics are accepted and counted, not kept.
+Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. A launcher's report lands only in an active Project that the key's creator is in, administrators included, and a key whose creator has been removed delivers nothing. Spans are kept for 30 days when they name a session. Logs and metrics are accepted and counted, not kept.
 
 To check a sender, launch one agent with it and open that agent's session: its **Family** tab lists the report under "Reports from launchers". The key's row in Settings says when it was last used, and when its reports reach no session because the person who made it has no access. A `401` answer means the header is missing or invalid, or the key has rotated, expired or been removed. A `400` answer says what to change in the request.
 
@@ -209,6 +209,6 @@ For connected projects on a machine with two Deployments, Claude Code uses priva
 
 ## Who sees what
 
-Processed project knowledge is available to members across the Deployment. Raw capture is private to its uploader. Your machine's name appears beside your own work; other members see the member's name. Administrators can see machine names on **Settings › People and machines**.
+You see the projects you are in: their sessions, spores, plans, code map and Myco's work there, in the dashboard and through your agents' tools. A project you are not in looks the same as one that does not exist. You are in a project when you create it or when an administrator adds you under **Project settings › People**. Administrators see every project. A sandbox or CI job sees the one project its code was made for. Raw capture is private to its uploader, whatever project it is in. Your machine's name appears beside your own work; other members see the member's name. Administrators can see machine names on **Settings › People and machines**.
 
 Myco's own work requires a separately registered runner with a signed-in coding agent. Joining or provisioning a capture agent does not start a runner. See [Run your own Myco](self-hosting.md).

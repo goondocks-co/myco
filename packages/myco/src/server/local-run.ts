@@ -13,9 +13,8 @@
  */
 import nodeFs from 'node:fs';
 const { mkdirSync } = nodeFs;
-import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import {
-  DEFAULT_PORT, migrateAndPlace, migrateOnly, nativeNeedsUpdate, volumeMetaValue, stampedSchemaVersion, startDeployment, type DeploymentOptions, type StartedDeployment,
+  DEFAULT_PORT, migrateAndPlace, nativeNeedsUpdate, volumeMetaValue, startDeployment, type DeploymentOptions, type StartedDeployment,
   type NativeSqlite, type StaticAssets,
 } from '@goondocks/myco-server/native';
 import { carriesNativeDeps, getLibsqlitePath, getVec0Path } from '../runtime/native-deps.js';
@@ -115,7 +114,7 @@ export const placedStartup = (paths: LocalDeploymentPaths, native: NativeSqlite 
  * Bring this machine's Deployment up.
  *
  * The volume is brought current first, under the lease that owns volume
- * mutation: a start whose volume is behind this binary migrates it while
+ * mutation: a start whose volume is behind this binary migrates it and places its people while
  * nothing else holds the volume, and is refused while an operator backup or
  * another operation does. A start against a volume the binary is ahead of is
  * refused by the server rather than migrated on the request path, and a binary
@@ -128,11 +127,7 @@ export const placedStartup = (paths: LocalDeploymentPaths, native: NativeSqlite 
 export async function runLocalDeployment(paths = resolveLocalPaths()): Promise<LocalStart> {
   const native = carriedNative();
   return new LocalVolume(paths).serve<LocalStart>({
-    pending: () => stampedSchemaVersion(paths.databasePath, native) < SERVER_SCHEMA_VERSION,
-    startup: () => {
-      mkdirSync(paths.blobDir, { recursive: true, mode: 0o700 });
-      migrateOnly(paths.databasePath, native);
-    },
+    ...placedStartup(paths, native),
     identity: () => identityOf(paths, native),
     start: async () => {
       const record = readLocalRecord(paths);

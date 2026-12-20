@@ -2,6 +2,7 @@
  * `POST /members/join` — the one exchange that turns an enrollment authority into
  * a member credential, driven through the deployed entry.
  */
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { ENROLLMENT_TTL_MS, issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
@@ -54,6 +55,7 @@ describe('member join', () => {
     });
 
     // The credential works: it is a full member credential, not a provisional one.
+    await enterProjects(r.e.db, body.memberId as string, 'proj_1');
     const posted = await worker.fetch(new Request('https://s/events', {
       method: 'POST',
       headers: { authorization: `Bearer ${body.token as string}`, 'cf-connecting-ip': '1.2.3.4', [PROJECT_HEADER]: 'proj_1', [PROTOCOL_HEADER]: String(SERVER_PROTOCOL) },

@@ -58,7 +58,7 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
   const admitUpgrade = (from: number) => admitCloudflareUpgrade(database, from, options.report);
   await admitUpgrade(before);
   let receipt = options.receipt;
-  const guardedOwner = receipt?.unfenced ? undefined : receipt?.owner;
+  const guardedOwner = receipt?.owner;
   const restoreCommand = (bookmark: string) => cloudflareRestoreCommand(options, record, bookmark);
   const checkpoint = async (next: CloudflareUpdateReceipt) => {
     receipt = next;

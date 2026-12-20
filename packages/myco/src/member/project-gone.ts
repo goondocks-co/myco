@@ -37,7 +37,7 @@ export function retireProject(route: MemberRoutingIdentity, opts: RetirementOpti
     if (!registry) return true;
     if (!registry.readable) throw new Error('Cannot finish Project retirement while the registry is unreadable');
     for (const entry of entries) {
-      markLeft(rootKeyFor(entry.root, home), home, held?.at ?? at, { locked: true, explicitJoinOnly: true,
+      markLeft(rootKeyFor(entry.root, home), home, held?.at ?? at, { locked: true, explicitJoinOnly: true, projectGone: true,
         repository: { root: entry.displayRoot ?? entry.root, ...memberRoutingIdentity(route) } });
     }
     for (const entry of entries) {

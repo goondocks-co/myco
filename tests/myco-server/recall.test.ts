@@ -126,8 +126,8 @@ it('records the first plan nudge and cortex once with projection triggers on bot
       .bind(SCOPE.projectId, SCOPE.projectId, NOW).run();
     for (const db of [native.db, d1]) {
       await db.prepare("INSERT INTO members(id,created_at) VALUES('mem_context',?)").bind(NOW).run();
-      await db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-        VALUES('credential','mem_context','machine_1','context-digest',?,?,'credential',?)`).bind(NOW, NOW + 60_000, NOW).run();
+      await db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+        VALUES('person','credential','mem_context','machine_1','context-digest',?,?,'credential',?)`).bind(NOW, NOW + 60_000, NOW).run();
       await db.prepare('INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES(?,?,?,?,?,?)')
         .bind(SCOPE.projectId, SESSION, 'machine_1', 'credential', NOW, NOW).run();
       for (const kind of ['plan-nudge', 'cortex']) {

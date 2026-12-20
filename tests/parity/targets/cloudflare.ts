@@ -8,6 +8,7 @@ import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { devSession } from './dev-session.ts';
 import { localD1File, migrationFilesOf, upgradeSplit } from '../schema-upgrade.ts';
 import { carryToPreviousSchema } from '../schema-carry.ts';
+import { placePeople } from '@myco-server-worker/platform/bun/database.js';
 import { seedDeployment } from '../upgrade-seed/index.ts';
 import { parityWranglerConfig } from '@myco/server/deploy-config.js';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -183,14 +184,18 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
     await wrangler(['d1','execute','myco-server','--local','-c',configName,'--persist-to',persistDir,'--file',schemaFile]);
     const databaseFile = localD1File(persistDir);
 
-    const mint = Bun.spawn(['bun', path.join(SERVER_DIR, 'scripts', 'mint-local.ts'), MEMBER_ID, MACHINE_ID, '--rotating', '--print-token'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
-    SPAWNED.add(mint);
-    const [mintCode, mintSql, mintEnv] = await Promise.all([mint.exited, new Response(mint.stdout).text(), new Response(mint.stderr).text()]);
-    SPAWNED.delete(mint);
-    if (mintCode !== 0) throw new Error(`mint-local exited ${mintCode}: ${mintEnv}`);
-    const token = /MYCO_MEMBER_TOKEN=(\S+)/.exec(mintEnv)?.[1];
-    if (token === undefined) throw new Error('mint-local printed no token');
-    await d1(mintSql.split('\n').filter((l) => !l.startsWith('--')).join(' '));
+    const signIn = async (): Promise<string> => {
+      const mint = Bun.spawn(['bun', path.join(SERVER_DIR, 'scripts', 'mint-local.ts'), MEMBER_ID, MACHINE_ID, '--rotating', '--print-token'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+      SPAWNED.add(mint);
+      const [mintCode, mintSql, mintEnv] = await Promise.all([mint.exited, new Response(mint.stdout).text(), new Response(mint.stderr).text()]);
+      SPAWNED.delete(mint);
+      if (mintCode !== 0) throw new Error(`mint-local exited ${mintCode}: ${mintEnv}`);
+      const token = /MYCO_MEMBER_TOKEN=(\S+)/.exec(mintEnv)?.[1];
+      if (token === undefined) throw new Error('mint-local printed no token');
+      await d1(mintSql.split('\n').filter((l) => !l.startsWith('--')).join(' '));
+      return token;
+    };
+    let token = await signIn();
     await d1(`UPDATE members SET github_id='${GITHUB_SUB}' WHERE id='${MEMBER_ID}'`);
     // The Project every scenario works in exists from boot, as capture would have created it, so no scenario depends on
     // another having captured into it first.
@@ -246,6 +251,9 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
       fs.rmSync(path.join(persistDir, 'v3', 'd1'), { recursive: true, force: true });
       fs.cpSync(path.join(previousPersist, 'v3', 'd1'), path.join(persistDir, 'v3', 'd1'), { recursive: true });
       await wrangler(['d1', 'migrations', 'apply', 'myco-server', '--local', '-c', configName, '--persist-to', persistDir]);
+      // The upgrade places the people before a Worker serves, and ends the member's sign-in, so they sign in again.
+      await placePeople(localD1File(persistDir));
+      token = await signIn();
       reply = await runtime.command({ op: 'start', tag, config: configPath, persist: persistDir, vars });
       started = true;
       url = await listening();

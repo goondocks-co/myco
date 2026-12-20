@@ -45,6 +45,7 @@ import { resolveManagedBinaryPath } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { tempMycoHome,TEST_MACHINE_ID,type MemberRig } from '../member/helpers/server.js';
+import { enterProjects } from '../myco-server/helpers/projects.js';
 
 import { DAEMON_LABEL,machine,NOW_S,OTHER_DAEMON_LABEL,plist,PROJECT,readJson,SERVER,sha,WORKER_LABEL,writeJson,type Machine,type RunOpts } from './cutover-machine.js';
 
@@ -712,6 +713,7 @@ describe('myco cutover', () => {
   it('completes member cutover with spores left in the vault, then imports them when an admin allows it', async () => {
     await settingsWriter(m.rig.env.db).setLeaf('import.spores_enabled', false, 'mem_machine_1', Date.now());
     m.rig.env.sqlite.run("UPDATE members SET role = 'member' WHERE id = 'mem_machine_1'");
+    await enterProjects(m.rig.env.db, 'mem_machine_1', PROJECT);
     const vault = new Database(m.vault);
     try {
       vault.run("UPDATE spores SET status = 'obsolete' WHERE id = 'gotcha-1'");

@@ -8,7 +8,7 @@ import { credentials, joinMember, stopMember } from '../clients/identity.ts';
 export const captureVolume: ParityScenario = {
   name: 'capture volume: traffic is counted and revocation admits nothing',
   async run(target) {
-    const joined = await joinMember(target);
+    const joined = await joinMember(target, { within: [target.projectId] });
     try {
       const member = asMember(target, joined.token);
       const credential = async () => {

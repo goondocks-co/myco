@@ -20,8 +20,8 @@ async function fixture() {
   seedMemberRoleAccount(f.sqlite);
   f.sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('calls_agent', 'calls', 'built-in', 1, ?)`, [NOW]);
   f.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES ('calls_machine', 'mem_machine_1', ?, ?)`, [NOW, OWN_MACHINE_NAME]);
-  f.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, lineage_root, lineage_started_at)
-    VALUES ('calls_worker', 'mem_machine_1', 'calls-hash', 'calls_machine', ?, ?, ?, 'calls_worker', ?)`, [OWN_MACHINE_NAME, NOW, NOW + 86_400_000, NOW]);
+  f.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, lineage_root, lineage_started_at)
+    VALUES ('person','calls_worker', 'mem_machine_1', 'calls-hash', 'calls_machine', ?, ?, ?, 'calls_worker', ?)`, [OWN_MACHINE_NAME, NOW, NOW + 86_400_000, NOW]);
   for (const projectId of ['proj_1', 'proj_2']) {
     f.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, instruction, started_at, completed_at, leased_by)
       VALUES (?, 'calls_run', 'calls_agent', 'canopy-map', 'completed', 'Exact private launch prompt', ?, ?, 'calls_worker')`, [projectId, NOW - 2_000, NOW - 1_000]);

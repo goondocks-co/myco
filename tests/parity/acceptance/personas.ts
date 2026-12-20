@@ -10,13 +10,6 @@ import { actionsOf, type Case } from './cases.ts';
 import { sandboxOf } from './sandboxes.ts';
 import { posted, rootKey, signIn, type Deployment, type Task, type Work } from './worlds.ts';
 
-/**
- * Whether a member sees only the Projects they are in. While this is false a member sees every active Project, and the
- * walk asserts that a member's answers move with the owner's. The commit that gives members their own Projects turns it
- * true: members then join the confined personas, whose answers and stored rows may not move at all.
- */
-const MEMBERS_SEE_ONLY_THEIR_OWN = false;
-
 export type PersonaName = 'owner' | 'administrator' | 'member' | 'removed member' | 'bound credential' | 'access key' | 'run' | 'runner' | 'telemetry sender' | 'anyone';
 
 /** The machine, credential, reported repository and raw uploads a persona calls its own. Only its uploader reads a raw upload back. */
@@ -37,7 +30,7 @@ export interface Persona {
 export interface SignedIn { token: string; tokenId: string; machineId: string }
 
 /** The personas whose answers and writes a Project they are not in may never move. Reads and writes both take this one list. */
-const CONFINED: ReadonlySet<PersonaName> = new Set<PersonaName>(['bound credential', 'access key', 'run', ...(MEMBERS_SEE_ONLY_THEIR_OWN ? ['member', 'removed member'] as const : [])]);
+const CONFINED: ReadonlySet<PersonaName> = new Set<PersonaName>(['member', 'removed member', 'bound credential', 'access key', 'run']);
 export const confined = ({ name }: Pick<Persona, 'name'>): boolean => CONFINED.has(name);
 
 const NEEDS: Partial<Record<Action, 'admin' | 'owner'>> = { admin: 'admin', 'admin.read': 'admin', place: 'admin', erase: 'admin', owner: 'owner' };

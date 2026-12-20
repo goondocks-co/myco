@@ -11,6 +11,15 @@ interface RequeueRow {
   cursor_trace: string;
   revoked_at: number | null;
 }
+/** Queues every live key once for its whole history, where `condition` holds. */
+export const requeueEveryLiveKey = (condition: string) => [
+  write<[]>({ name: 'telemetryRequeue.everyKeyMarked', sql: `UPDATE telemetry_totals SET source_revision=source_revision+1,work_due=0 WHERE id=1 AND ${condition}
+    AND EXISTS (SELECT 1 FROM telemetry_keys INDEXED BY idx_telemetry_live_key WHERE revoked_at IS NULL)` }),
+  write<[]>({ name: 'telemetryRequeue.everyKey', sql: `INSERT INTO telemetry_requeue(key_id,project_id,revision,cursor_session,cursor_trace)
+    SELECT id,'',(SELECT source_revision FROM telemetry_totals WHERE id=1),'','' FROM telemetry_keys INDEXED BY idx_telemetry_live_key
+    WHERE revoked_at IS NULL AND ${condition}
+    ON CONFLICT(key_id,project_id) DO UPDATE SET revision=excluded.revision,cursor_session='',cursor_trace=''` }),
+] as const;
 interface ProjectPageRow {
   session_id: string;
   trace_id: string;

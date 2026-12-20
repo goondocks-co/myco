@@ -33,8 +33,8 @@ export const setupProgress: ParityScenario = {
 
     await target.sql(`INSERT INTO machine_claims(machine_id,member_id,claimed_at)
       VALUES ('established_setup_machine',${lit(MEMBER_ID)},${now - 1000})`);
-    await target.sql(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES ('mt_setup_established',${lit(MEMBER_ID)},'established_setup_machine','fixture-established-hash',${now},${now + 86_400_000},'mt_setup_established',${now})`);
+    await target.sql(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES ('person','mt_setup_established',${lit(MEMBER_ID)},'established_setup_machine','fixture-established-hash',${now},${now + 86_400_000},'mt_setup_established',${now})`);
     await target.sql(`INSERT INTO sessions(project_id,session_id,machine_id,agent,created_by_token_id,first_received_at,last_received_at,last_live_received_at)
       VALUES ('proj_setup_parity','established_live','established_setup_machine','claude-code','mt_setup_established',${now},${now},${now})`);
     expect(done(await read(), 'capture')).toBe(true);

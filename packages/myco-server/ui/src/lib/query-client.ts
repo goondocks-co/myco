@@ -17,7 +17,8 @@ export const viewerOf = ({ sub, owner, member, viewerScope }: Viewer): string =>
  * hands the whole view back to the gate — and `/auth/me`'s own 401 asks nothing
  * again, or a signed-out visitor's browser would ask forever. A 403 that says the viewer is no administrator asks it
  * too, on a read or a change: their role may have changed. So does a heartbeat read with another
- * scope than `/auth/me` last gave: the viewer joined or left a Project. Once it answers for another viewer, whatever was read for the one before is gone.
+ * scope than `/auth/me` last gave, and one refused right after one that was answered: the viewer joined or left a
+ * Project. Once it answers for another viewer, whatever was read for the one before is gone.
  */
 /**
  * A 4xx is the server's answer to the request as made — a missing session, a
@@ -37,6 +38,8 @@ export function shouldRetry(count: number, error: unknown): boolean {
 export function createQueryClient(overrides: { retryDelay?: number } = {}): QueryClient {
   let viewer: string | null = null;
   let scope: string | null | undefined;
+  /** The heartbeats whose last answer was no refusal, by their query. */
+  const beating = new Set<string>();
   const askAgain = (error: unknown) => {
     if (error instanceof SignedOutError || (error instanceof ApiError && error.code === 'not_admin')) void client.invalidateQueries({ queryKey: ME_KEY });
   };
@@ -45,6 +48,7 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
     queryCache: new QueryCache({
       onSuccess: (data, query) => {
         if (query.queryKey[0] === WORK_NOW_KEY) {
+          beating.add(query.queryHash);
           const read = (data as { viewerScope?: string }).viewerScope;
           if (viewer !== null && read !== undefined && read !== scope) void client.invalidateQueries({ queryKey: ME_KEY });
         }
@@ -55,7 +59,9 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
         if (before !== null && before !== viewer) client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== ME_KEY[0] });
       },
       onError: (error, query) => {
-        if (query.queryKey[0] !== ME_KEY[0]) askAgain(error);
+        const left = error instanceof ApiError && error.status >= 400 && error.status < 500 && beating.delete(query.queryHash);
+        if (left) void client.invalidateQueries({ queryKey: ME_KEY });
+        else if (query.queryKey[0] !== ME_KEY[0]) askAgain(error);
       },
     }),
     defaultOptions: {

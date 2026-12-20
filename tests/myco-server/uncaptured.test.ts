@@ -5,6 +5,7 @@
  * A repository joins the project its remote names, or one created for it while the Deployment lets machines create
  * projects; racing resolves create one project; and a member reads and connects only their own machines' repositories.
  */
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -39,7 +40,9 @@ async function rig() {
     return { status: res.status, body: await res.json() as Record<string, any> };
   };
   const projectsNamed = (name: string) => fixture.sqlite.query(`SELECT project_id FROM projects WHERE name = ?`).all(name) as Array<{ project_id: string }>;
-  return { fixture, admin, member, machine, dashboard, projectsNamed };
+  /** A Project the administrator's repository started, which the member is in. */
+  const holder = async () => enterProjects(fixture.db, MEMBER_PRINCIPAL.id, (await machine(admin, '/members/projects/resolve', { rootKey: 'c'.repeat(16), label: 'holder', remote: 'https://github.com/acme/holder' })).projectId);
+  return { fixture, admin, member, machine, dashboard, projectsNamed, holder };
 }
 
 /** Refuse every connection write after its snapshot, as an edit that continually loses its compare-and-set. */
@@ -240,7 +243,7 @@ describe('the dashboard', () => {
 
   it('connects a repository to a named project and binds its remote there, and refuses a remote another project holds', async () => {
     const r = await seeded();
-    await r.machine(r.admin, '/members/projects/resolve', { rootKey: 'c'.repeat(16), label: 'holder', remote: 'https://github.com/acme/holder' });
+    await r.holder();
     r.fixture.sqlite.run(`UPDATE uncaptured_roots SET remote = 'ssh.github.com/Acme/Holder' WHERE root_key = ?`, [KEY_B]);
     const bound = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB, { projectId: 'proj_1' });
     expect({ status: bound.status, error: bound.body.error }).toEqual({ status: 409, error: 'remote_bound' });
@@ -258,14 +261,14 @@ describe('the dashboard', () => {
     expect((await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, undefined)).status).toBe(404);
     expect((await r.dashboard('POST', `/api/uncaptured/machine_1/${KEY_A}/connect`, undefined)).status).toBe(200);
     // A remote a live project holds joins it, which starts no project: leaving the choice to Myco connects it.
-    await r.machine(r.admin, '/members/projects/resolve', { rootKey: 'c'.repeat(16), label: 'holder', remote: 'https://github.com/acme/holder' });
+    await r.holder();
     r.fixture.sqlite.run(`UPDATE uncaptured_roots SET remote = 'github.com/acme/holder' WHERE root_key = ?`, [KEY_B]);
     expect((await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB)).status).toBe(200);
   });
 
   it('refuses to connect a repository whose remote an archived project holds, however it is asked, and keeps it waiting', async () => {
     const r = await seeded();
-    await r.machine(r.admin, '/members/projects/resolve', { rootKey: 'c'.repeat(16), label: 'holder', remote: 'https://github.com/acme/holder' });
+    await r.holder();
     const holder = (r.fixture.sqlite.query(`SELECT project_id FROM project_remotes WHERE remote = 'github.com/acme/holder'`).get() as { project_id: string }).project_id;
     r.fixture.sqlite.run(`UPDATE projects SET archived_at = 1 WHERE project_id = ?`, [holder]);
     r.fixture.sqlite.run(`UPDATE uncaptured_roots SET remote = 'github.com/acme/holder', reason = 'archived' WHERE root_key = ?`, [KEY_B]);

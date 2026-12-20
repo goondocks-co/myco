@@ -12,6 +12,7 @@ import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv, memberPost, count } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { enterProjects } from './helpers/projects.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { tempStager } from '../member/helpers/server.js';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -178,6 +179,7 @@ it.each(['fails', 'follows the expiry of its credential by the store\'s clock al
   const e = rig(), now = Date.now();
   const log = spyOn(console, 'log').mockImplementation(() => {});
   try {
+    await enterProjects(e.db, 'mem_a', 'proj_1');
     const { token } = await issueMemberToken(e.db, { memberId: 'mem_a', machineId: 'm_a' }, now);
     const failed = failingStatement(e.db, 'machineSettings.presented', { times: cause === 'fails' ? 1 : 0 });
     if (cause !== 'fails') e.sqlite.run(`CREATE TRIGGER expire AFTER INSERT ON events BEGIN UPDATE member_credentials SET expires_at=${now + 1}; END`);

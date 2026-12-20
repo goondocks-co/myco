@@ -19,12 +19,13 @@ import {
   assertWranglerReady, deploymentRecordPath, ensureCommandDir, readDeploymentRecord, writeDeploymentRecord,
   ensureDatabase, ensureBucket, ensureVectorIndexResource, ensureVectorIndexFilters, ensureSecretsStore,
   cloudflareObjectStore, assertCloudflareWorkerAbsent, putStoreSecret, putWorkerSecretValue, putWorkerSecrets, deployWorker,
-  cloudflareSchemaUpdateSchema, type CloudflareFetch, type DeploymentRecord, type OperatorObjectOptions,
+  cloudflareSchemaUpdateSchema, operatorLogin, type CloudflareFetch, type DeploymentRecord, type OperatorObjectOptions,
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
 import { cloudflareVersionMessage, recordCloudflareVersion } from './cloudflare-version-evidence.js';
 import { STORAGE_KEY_COMMAND } from './cloudflare-r2.js';
+import { placeUnservedPeople } from './cloudflare-placement.js';
 import { removeRestoreStorageKey, reportStagedRestoreKey, restoreStorageKey, type StorageKeyPrompt } from './storage-read-key.js';
 
 const journalSchema = z.object({
@@ -219,6 +220,8 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     databaseName: name, databasePath, sourceFingerprint: fingerprint, record,
     persist: (next) => confirmed({ schemaUpdates: next.schemaUpdates! }),
   });
+  await placeUnservedPeople({ login: operatorLogin(bare), fetch: options.fetch, report: options.report }, { record, serving: async () => false, next: 'run the same restore command',
+    database: { ...bare, configDir: staged.dir, configFile: staged.configFile, databaseName: name } });
   await copyRecoveryObjects(artifact, cloudflareObjectStore({ ...bare, ...objectTarget }, { storageKey }), objectKeys,
     options.report, { retry: options.objectRetry });
   if (held().url === undefined) {

@@ -27,8 +27,9 @@ import { resolveMycoHome } from '../paths/home.js';
 import {
   clearJoinRequest, clearPendingImport, dropJoinRequest, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
-  autoJoinLeavesFor, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type Repository,
+  autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
+import { connectProject } from '../member/project-gone.js';
 import { drainEntryBacklog } from '../member/backlog.js';
 import type { HelperPass } from '../member/helper.js';
 import { defaultMembership } from '../member/default-deployment.js';
@@ -41,7 +42,7 @@ import { flushHeldCapture } from '../member/held.js';
 import { deploymentUrl, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
-import type { MemberCliDeps } from './member.js';
+import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
 import { reconcileProjectMcp } from './member-repair.js';
 import { joinSentences } from '@myco/utils/sentences.js';
 import { wakePendingImports } from '@myco/member/auto-join-hook.js';
@@ -445,6 +446,48 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
   }
 }
 
+/**
+ * Ask each Deployment which Projects this person is in, and connect again each folder whose own Project is among them,
+ * delivering what it held. Sessions from the time it was disconnected are not imported.
+ */
+async function reconnectAwaiting(run: AttemptRun, err: (line: string) => void): Promise<void> {
+  const { mycoHome } = run;
+  markAwaitingAsked(mycoHome, run.now());
+  const awaiting = foldersAwaitingProject(mycoHome);
+  for (const serverUrl of new Set(awaiting.map(folder => folder.serverUrl))) {
+    await isolateRepository(serverUrl, err, async () => {
+      if (readDeploymentMembership(serverUrl, mycoHome) === null) return;
+      const opened = await openDeploymentRequests('registry', { fetch: run.fetch, mycoHome, requestTimeoutMs: REQUEST_TIMEOUT_MS }, serverUrl);
+      const listed = opened.ok ? await opened.value.post(MEMBER_PROJECTS_LIST_PATH, {}) : opened;
+      if (!listed.ok) return;
+      const mine = new Set((Array.isArray(listed.value.projects) ? listed.value.projects as { projectId?: unknown }[] : []).map(project => project.projectId));
+      for (const folder of awaiting) {
+        if (folder.serverUrl === serverUrl && mine.has(folder.projectId) && fs.existsSync(folder.root)) await isolateRepository(folder.root, err, () => reconnectFolder(folder, run, err));
+      }
+    });
+  }
+}
+
+async function reconnectFolder(folder: FolderAwaitingProject, run: AttemptRun, err: (line: string) => void): Promise<void> {
+  const { mycoHome, now } = run;
+  const lock = takeRepositoryLock(rootKeyFor(folder.root, mycoHome), mycoHome);
+  if (lock === null) return;
+  try {
+    const entry = withRegistryLock(() => {
+      const awaits = foldersAwaitingProject(mycoHome).some(mark => mark.key === folder.key && mark.projectId === folder.projectId && mark.serverUrl === folder.serverUrl);
+      const membership = readDeploymentMembership(folder.serverUrl, mycoHome);
+      if (!awaits || membership === null || readRegistryEntryResult(folder.root, mycoHome).status !== 'missing') return null;
+      const written: RegistryEntry = { ...membership, version: REGISTRY_VERSION, projectId: folder.projectId, serverUrl: folder.serverUrl, root: folder.root,
+        machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now() };
+      connectProject(written, { mycoHome, locked: true });
+      return written;
+    }, mycoHome);
+    if (entry === null) return;
+    await deliverAutoJoin(entry, run);
+    err(`${folder.root}: connected again to ${folder.projectId}`);
+  } finally { lock.release(); }
+}
+
 /** One attempt at `root`, holding its lock: busy where another attempt holds it. */
 async function attempt(root: string, membership: DeploymentMembership, run: AttemptRun): Promise<AutoJoinResult> {
   const lock = takeRepositoryLock(rootKeyFor(root, run.mycoHome), run.mycoHome);
@@ -476,9 +519,10 @@ async function sweep(membership: DeploymentMembership, run: AttemptRun, err: (li
  * or the successor, after it:
  * 1. each repository a hook asked about, oldest first, using the request's Deployment membership; busy or unavailable
  *    bindings keep their request, and left or no-longer-due repositories are dropped;
- * 2. the past sessions of each repository joined, a step at a time;
- * 3. uncaptured reports, a bounded few;
- * 4. the sweep, once per machine.
+ * 2. the folders disconnected because their Project no longer answered this person, when one is due a new question;
+ * 3. the past sessions of each repository joined, a step at a time;
+ * 4. uncaptured reports, a bounded few;
+ * 5. the sweep, once per machine.
  */
 export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () => number } = {}): HelperPass {
   const now = deps.now ?? Date.now;
@@ -502,6 +546,10 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
         err(`auto-join ${request.root}: ${result.result}${'projectId' in result ? ` ${result.projectId}` : ''}`);
         if (result.result !== 'busy' && result.result !== 'binding-unavailable' && !('toolsPending' in result && result.toolsPending)) clearJoinRequest(request, mycoHome);
       });
+    }
+    if (awaitingProjectDue(mycoHome, now())) {
+      if (now() >= deadline) return { more: true };
+      await reconnectAwaiting(run, err);
     }
     for (const { pending, entry } of pendingImportWork(mycoHome)) {
       if (now() >= deadline) return { more: true };

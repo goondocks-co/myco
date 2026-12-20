@@ -31,7 +31,7 @@ describe('runner heads and deleted runs', () => {
     r.e.sqlite.run(`INSERT INTO runners (id, name, created_at) VALUES ('rn_a', 'a', ?), ('rn_b', 'b', ?)`, [NOW, NOW]);
     for (const runner of ['rn_a', 'rn_b']) r.e.sqlite.run(`INSERT INTO runner_credentials (id, runner_id, token_hash, epoch, issued_at, expires_at, lineage_root) VALUES (?, ?, ?, 1, 1, ?, ?)`, [`rc_${runner}`, runner, `hash_${runner}`, NOW + 1_000_000, `rc_${runner}`]);
     const finish = (run: string, runner: string, status: 'completed' | 'failed', at: number) => {
-      r.e.sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at) VALUES (?, ?, ?, 1, ?, ?, 1)`, [`at_${run}`, HARNESS_MEMBER_ID, `hash_${run}`, NOW + 1_000_000, `at_${run}`]);
+      r.e.sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at) VALUES ('run',?, ?, ?, 1, ?, ?, 1)`, [`at_${run}`, HARNESS_MEMBER_ID, `hash_${run}`, NOW + 1_000_000, `at_${run}`]);
       r.e.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_runner_id, leased_runner_credential_id, dispatched_by) VALUES (?, 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?, ?)`, [run, at, at, runner, `rc_${runner}`, `at_${run}`]);
       r.e.sqlite.run(`INSERT INTO agent_run_attempts (project_id, run_id, attempt_id, leased_by, claimed_at, owner_kind, runner_id) VALUES ('proj_1', ?, ?, ?, ?, 'runner', ?)`, [run, `at_${run}`, `rc_${runner}`, at, runner]);
       r.e.sqlite.run(`UPDATE agent_runs SET status = ?, completed_at = ? WHERE id = ?`, [status, at + 1, run]);

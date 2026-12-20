@@ -21,7 +21,7 @@ import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
 import { ensureServerLayout } from './layout.js';
 import { LocalVolume } from './local-volume.js';
-import { bootstrapDatabase, migrateOnly, volumeMetaValue, type NativeSqlite } from '@goondocks/myco-server/native';
+import { bootstrapDatabase, migrateAndPlace, volumeMetaValue, type NativeSqlite } from '@goondocks/myco-server/native';
 import { RECOVERY_CREDENTIAL_NAMES, fromBase64, WRAPPING_KEY_BYTES, MIN_SESSION_SECRET_LENGTH } from '@goondocks/myco-server/contract';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 
@@ -312,6 +312,6 @@ export function createLocalDeployment(
 }
 
 /** A serving process must release its volume before an operator applies migrations. */
-export function updateLocalDeployment(native: NativeSqlite, paths = resolveLocalPaths()): number {
-  return new LocalVolume(paths).exclusive(() => migrateOnly(paths.databasePath, native));
+export function updateLocalDeployment(native: NativeSqlite, paths = resolveLocalPaths()): Promise<number> {
+  return new LocalVolume(paths).exclusive(() => migrateAndPlace(paths.databasePath, native));
 }

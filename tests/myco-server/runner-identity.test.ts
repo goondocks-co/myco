@@ -43,6 +43,7 @@ import { runnerWriteStore, RunnerWriteRefused } from '@myco-server-worker/auth/w
 import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { enterProjects } from './helpers/projects.js';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { capture, GOTCHAS } from './helpers/learning-stages.ts';
@@ -1059,6 +1060,7 @@ describe('shared runner fleet projection', () => {
   it('retains every registered display state and names a lease even without any contact', async () => {
     const r = rig();
     try {
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
       const never = await r.register('never-contacted');
       const idle = await r.register('idle');
       await r.asRunner(idle.token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES });
@@ -1331,6 +1333,7 @@ describe('runner agent sign-in choice', () => {
   it('queues an exhausted stored-first run once, records its own-sign-in retry, and returns to the key after a recheck', async () => {
     const r = rig();
     try {
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
       const { runnerId, token } = await r.register('mini', { 'claude-code': 'stored-first' });
       const read = (path: string) => r.json(r.asSession(path, {}, OWNER_SUB, 'GET'));
       const end = (run: Json, status: string, error?: string) => r.end(token, run, { status, error }), exhausted = NO_CREDIT.error;
@@ -1405,6 +1408,7 @@ describe('runner agent sign-in choice', () => {
     /** The stored key's failed run and the fallback's own failure, with the codes run detail shows each reader. */
     const failedTwice = async () => {
       const r = rig(), ids: string[] = [];
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
       await r.storeKey();
       const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
       await r.queueTitling();
@@ -1695,6 +1699,7 @@ describe('runner agent sign-in choice', () => {
   it('keeps sign-in choices and unavailable keys private across member fleet, previews, runs and approvals', async () => {
     const r = rig();
     try {
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
       const { runnerId, token } = await r.register();
       r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ 'claude-code': 'stored' }), runnerId]);
       await r.queueTitling();

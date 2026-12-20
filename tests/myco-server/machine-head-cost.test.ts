@@ -20,7 +20,7 @@ async function retirementCost(runs: number, headTriggers: boolean) {
   await d1.prepare(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_a','rn_a','h',1,1,${NOW + 1_000_000},'rc_a')`).run();
   const rows = `WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM s WHERE x<${runs})`;
   await d1.prepare(`INSERT OR IGNORE INTO members(id,created_at,role) VALUES('${HARNESS_MEMBER_ID}',1,'member')`).run();
-  await d1.prepare(`${rows} INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) SELECT 'at_'||x,'${HARNESS_MEMBER_ID}','hash_'||x,1,${NOW + 1_000_000},'at_'||x,1 FROM s`).run();
+  await d1.prepare(`${rows} INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) SELECT 'run','at_'||x,'${HARNESS_MEMBER_ID}','hash_'||x,1,${NOW + 1_000_000},'at_'||x,1 FROM s`).run();
   await d1.prepare(`${rows} INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,leased_runner_id,leased_runner_credential_id,dispatched_by) SELECT 'run_'||x,'proj_1','myco-agent','title-summary','running',x,x,'rn_a','rc_a','at_'||x FROM s`).run();
   await d1.prepare(`${rows} INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id) SELECT 'proj_1','run_'||x,'at_'||x,'rc_a',x,'runner','rn_a' FROM s`).run();
   await d1.prepare(`UPDATE agent_runs SET status='completed',completed_at=CAST(substr(id,5) AS INTEGER)+1`).run();

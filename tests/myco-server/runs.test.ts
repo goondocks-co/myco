@@ -187,8 +187,8 @@ describe('claimRun', () => {
     const { db, sqlite } = store();
     for (const [id, member] of [['cred_1', 'mem_1'], ['cred_2', 'mem_1']]) {
       sqlite.query(`INSERT OR IGNORE INTO members (id, label, created_at) VALUES (?, ?, ?)`).run(member, member, NOW);
-      sqlite.query(`INSERT INTO member_credentials (id, member_id, machine_id, runtime_kind, runtime_label, token_hash, issued_at, expires_at, lineage_root, lineage_started_at)
-        VALUES (?, ?, 'harness', 'container', 'harness', ?, ?, ?, ?, ?)`).run(id, member, `hash_${id}`, NOW, NOW + 3_600_000, id, NOW);
+      sqlite.query(`INSERT INTO member_credentials (purpose, id, member_id, machine_id, runtime_kind, runtime_label, token_hash, issued_at, expires_at, lineage_root, lineage_started_at)
+        VALUES ('person', ?, ?, 'harness', 'container', 'harness', ?, ?, ?, ?, ?)`).run(id, member, `hash_${id}`, NOW, NOW + 3_600_000, id, NOW);
     }
     const context = JSON.stringify({ session_id: 'sess_1', mode: 'claim' });
     expect(await recordDispatch(db, SCOPE, { id: 'r1', agentId: AGENT, task: 'digest', provider: 'anthropic', model: null, runContext: context, dispatchedBy: 'cred_1', startedAt: NOW })).toBe(true);
@@ -315,8 +315,8 @@ describe('run attribution', () => {
     const { db, sqlite } = store();
     sqlite.query(`INSERT INTO members (id, label, created_at) VALUES ('mem_1', 'harness', ?)`).run(NOW);
     sqlite.query(`INSERT INTO member_credentials
-      (id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
-      VALUES ('cred_1', 'mem_1', 'h', 'machine_1', 'harness', 'container', ?, ?, 'cred_1', ?)`).run(NOW, NOW + 1000, NOW);
+      (purpose,id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
+      VALUES ('person','cred_1', 'mem_1', 'h', 'machine_1', 'harness', 'container', ?, ?, 'cred_1', ?)`).run(NOW, NOW + 1000, NOW);
 
     await claimRun(db, SCOPE, { ...run('r1', 'digest'), dispatchedBy: 'cred_1' }, guardFor('digest', 3600), NOW);
 

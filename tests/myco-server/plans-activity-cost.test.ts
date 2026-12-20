@@ -33,8 +33,8 @@ async function setup(db: RelationalStore): Promise<void> {
   await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','Agent','built-in',1,1)").run();
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('member','member',1)").run();
   await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','member',1)").run();
-  await db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-    VALUES('credential','member','machine','hash',1,99999999999999,'credential',1)`).run();
+  await db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+    VALUES('person','credential','member','machine','hash',1,99999999999999,'credential',1)`).run();
   // The session a member writes plans into, and a session with three plans newer than any history.
   await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content)
     VALUES('proj_w','writer','machine','credential',?1,?1,0),('proj_a','target','machine','credential',?1,?1,1)`).bind(NOW).run();

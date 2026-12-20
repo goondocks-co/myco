@@ -24,7 +24,7 @@ import { resolveMycoHome } from '../paths/home.js';
 import { parseCredentialFlag, redeemsJoinCode, registryCredential, resolveCredential, resolveMemberProjectRoot, type CredentialRecord, type CredentialSource } from './credential.js';
 import { withAsk, type ContextAskRequest } from './context-cache.js';
 import { deliveryNotice, withNotice } from './delivery-notice.js';
-import { projectGoneNotice, hookTakesNotice, autoJoinHold, connectedToolsNotice, wakePendingImports, LEFT_ALONE, type AutoJoinHold } from './auto-join-hook.js';
+import { projectGoneNotice, hookTakesNotice, autoJoinHold, connectedToolsNotice, wakeAwaitingProject, wakePendingImports, LEFT_ALONE, type AutoJoinHold } from './auto-join-hook.js';
 import { appendPending, appendPendingTurnEnd } from './pending.js';
 import { restoreHeldReceiptsForHook } from './held.js';
 import { ensureJoinedFromCode } from './join-code.js';
@@ -248,6 +248,7 @@ export async function runMemberHook(
     const notifyRetirement = (root: string): boolean => {
       const notice = projectGoneNotice(root, sessionId, mycoHome, now(), hookTakesNotice(hookName, input.agent));
       if (notice !== null && notice !== LEFT_ALONE) response = withNotice(notice, response);
+      if (notice !== null) afterCapture.push(() => wakeAwaitingProject({ mycoHome, now: now(), spawn: opts.helperSpawn }));
       return notice !== null;
     };
     let credential = resolveCredential(source, {
@@ -277,7 +278,7 @@ export async function runMemberHook(
     const stopped = (record: CredentialRecord) => resumeRetirement(record, mycoHome, record.source === 'env' ? environmentTokenId(record) : undefined);
     if (!hold && stopped(credential)) {
       if (credential.root) notifyRetirement(credential.root);
-      return;
+      joinSteps(); return;
     }
     const resolved = credential;
     await withCaptureMask(mycoHome, maskFor(resolved.token), env, async () => {

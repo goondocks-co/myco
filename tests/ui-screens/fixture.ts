@@ -27,6 +27,7 @@ import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
 import { Database } from 'bun:sqlite';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { placePeople } from '../myco-server/helpers/placement.js';
+import { enterProjects } from '../myco-server/helpers/projects.js';
 import { revisionHeaders } from '../parity/settings-revision.ts';
 import { commit as commitWrites } from '@myco-server-worker/db/index.js';
 import { memberAccountBind } from '@myco-server-worker/db/identity/member-standing.js';
@@ -286,6 +287,9 @@ async function seedPlacement(sqlite: Database, db: ReturnType<typeof sqliteRelat
   await placePeople(db, now);
   sqlite.exec('DELETE FROM project_remotes; DELETE FROM sessions;');
   for (const { key, projectId } of PROJECTS) if (!PLACED_PROJECTS.includes(key)) await createProject(db, projectId, projectId, now);
+  // Ada adds Lin to every project the placement did not, so both read the same work.
+  const held = sqlite.query('SELECT project_id FROM project_memberships WHERE member_id = ?').values(READER.id).flat();
+  await enterProjects(db, READER.id, ...PROJECTS.map(({ projectId }) => projectId).filter((id) => !held.includes(id)));
 }
 
 /** A seeded session's id, by its place in SESSIONS. */

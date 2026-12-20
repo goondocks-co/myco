@@ -10,9 +10,8 @@ import { CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportStart } 
 import { recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { readDeploymentRecord, writeDeploymentRecord, type CloudflareFetch } from '@myco/server/cloudflare.js';
-import { placeHostedPeople } from '@myco/server/cloudflare-placement.js';
 import { newRunnerBearer } from '@myco/runner/runner-registry.js';
-import { cloudflareDeploymentStatus, rollbackCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
+import { cloudflareDeploymentStatus, createCloudflareDeployment, rollbackCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import type { CommandResult } from '@myco/server/runner.js';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
@@ -20,6 +19,7 @@ import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
 import { heldBefore, issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { sqliteD1 } from '../myco-server/helpers/d1.js';
+import { d1Api } from './helpers/d1-api.js';
 import { fakeWranglerRunner } from './helpers/wrangler.js';
 
 const START = TARGET - 2;
@@ -41,7 +41,7 @@ function rig() {
   const log: string[] = [];
   const lines: string[] = [];
   const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
-    oldWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
+    oldWorker: false, noWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
     afterProbes: [] as Response[] };
   let probes = 0;
   const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
@@ -109,7 +109,7 @@ function rig() {
       } catch (error) { return failed(String(error)); }
     }
     if (product === 'deployments') {
-      if (action === 'list') return okay(`Version ID: ${active}`);
+      if (action === 'list') return faults.noWorker && active === OLD ? failed('script_not_found [code: 10007]') : okay(`Version ID: ${active}`);
       if (active === CANDIDATE && during.serving !== undefined) {
         const observe = during.serving;
         during.serving = undefined;
@@ -120,12 +120,13 @@ function rig() {
     if (product === 'versions' && action === 'view') return json({ id: args[4], ...(!faults.undeclared && args[4] === OLD
       ? { annotations: { 'workers/message': `Myco Worker ${JSON.stringify({ schema: START, release: 'fixture', writeFence: true })}` } } : {}) });
     if (product === 'versions' && action === 'upload') { log.push('upload'); return okay(`Worker Version ID: ${CANDIDATE}`); }
-    if (product === 'versions' && action === 'deploy') {
+    if (product === 'secrets-store') return action === 'secret' && args[4] === 'list' ? failed('List request returned no secrets.') : okay();
+    if (product === 'deploy' || (product === 'versions' && action === 'deploy')) {
       log.push('activate');
-      active = args[4]!.split('@')[0]!;
+      active = product === 'deploy' ? CANDIDATE : args[4]!.split('@')[0]!;
       during.activate?.();
       if (faults.activationReply) { faults.activationReply = false; return failed('activation reply lost'); }
-      return okay();
+      return okay(`Current Version ID: ${active}`);
     }
     if (product === 'rollback') { active = action!; log.push('rollback'); return okay(); }
     if (product === 'triggers') {
@@ -142,8 +143,9 @@ function rig() {
     if (product === 'secret') return json([]);
     return failed(`unexpected fixture call ${product} ${action}`);
   } });
+  const placing = d1Api(() => db);
   const options = {
-    accountId: ACCOUNT, mycoHome: home, runner, report: (line: string) => lines.push(line),
+    placement: placing.operator, accountId: ACCOUNT, mycoHome: home, runner, report: (line: string) => lines.push(line),
     claimRetry: { now: () => clock, sleep: async (ms: number) => { clock += ms; during.wait?.(); } },
     fetchImpl: Object.assign(async () => {
       probes++;
@@ -152,7 +154,7 @@ function rig() {
         : Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }));
     }, { preconnect: () => {} }),
   };
-  return { home, options, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
+  return { home, options, placing, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
     atPoint: () => Database.deserialize(snapshot!), get db() { return db; },
     restore(image = snapshot!) { db.close(); db = Database.deserialize(image); },
     close() { db.close(); } };
@@ -346,14 +348,14 @@ it('keeps the claim if a migration reaches D1 before the rollback release', asyn
   } finally { f.close(); }
 });
 
-it('releases the claim before recording a bookmark when the old Worker serves sign-in normally', async () => {
+it('refuses an update whose serving Worker cannot hold writes, with the claim released and the schema untouched', async () => {
   const f = rig();
   try {
     Object.assign(f.faults, { oldWorker: true, undeclared: true });
-    f.during.point = () => expect(f.claim()).toBeUndefined();
-    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
-    expect(f.log).toEqual(['upload', 'claim taken', `release at ${START} with ${OLD}`, 'bookmark requested', 'migration sent', 'activate', 'triggers']);
-    expect(f.lines.join('\n')).toContain('This update runs without a hold');
+    for (let run = 1; run <= 2; run++) {
+      await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('Update the server with Myco 2.0.0-alpha.42 first');
+      expect([f.schema(), f.claim(), f.log.filter(line => line !== 'upload')]).toEqual([START, undefined, Array(run).fill(['claim taken', `release at ${START} with ${OLD}`]).flat()]);
+    }
   } finally { f.close(); }
 });
 
@@ -371,27 +373,9 @@ it('reports a concurrent schema advance after a Worker-only activation without a
   } finally { f.close(); }
 });
 
-/** An update that also places people, over the D1 query API as the operator reaches it: a batch is one transaction unless `keepsFirst`. */
-function placing(f: ReturnType<typeof rig>) {
-  const faults = { keepsFirst: false, failAt: Infinity, loseAt: Infinity };
-  let batches = 0;
-  const fetch: CloudflareFetch = async (_url, init) => {
-    const body = JSON.parse(String(init.body)) as { batch?: { sql: string; params: (string | number | null)[] }[]; sql: string; params?: (string | number | null)[] };
-    const queries = body.batch ?? [{ sql: body.sql, params: body.params ?? [] }], at = ++batches;
-    if (at === faults.failAt) return Response.json({ success: false, errors: [{ code: 1, message: 'the machine stopped' }] }, { status: 400 });
-    const all = () => queries.map(({ sql, params }) => ({ success: true, results: f.db.query(sql).all(...params), meta: { changes: 0 } }));
-    try {
-      const result = faults.keepsFirst ? all() : f.db.transaction(all)();
-      if (at === faults.loseAt) return Response.json({ success: false, errors: [{ code: 7500, message: 'upstream timed out' }] }, { status: 503 });
-      return Response.json({ success: true, result });
-    } catch (error) { return Response.json({ success: false, errors: [{ code: 7500, message: String(error) }] }, { status: 400 }); }
-  };
-  const place = placeHostedPeople({ fetch, report: f.options.report, sleep: async () => {}, login: { headers: async () => new Headers(), current: async () => new Headers(), refused: () => {} } });
-  const options = { ...f.options, place };
-  return { faults, options, get batches() { return batches; },
-    record: () => f.db.query('SELECT phase,people,ended_credentials AS ended FROM project_membership_upgrade').get(),
-    stage: () => readDeploymentRecord(f.home)?.updateReceipts?.at(-1)?.stage };
-}
+const placing = (f: ReturnType<typeof rig>) => ({ ...f.placing, options: f.options, get batches() { return f.placing.sent(); },
+  record: () => f.db.query('SELECT phase,people,ended_credentials AS ended FROM project_membership_upgrade').get(),
+  stage: () => readDeploymentRecord(f.home)?.updateReceipts?.at(-1)?.stage });
 async function unplaced(f: ReturnType<typeof rig>) {
   f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
   f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_person','fixture',0)");
@@ -420,6 +404,47 @@ it('places everybody before the new Worker serves, whatever the update stopped a
     await expect(updateCloudflareDeployment(p.options)).resolves.toMatchObject({ versionId: CANDIDATE });
     expect([p.batches, p.stage(), p.record(), f.claim()]).toEqual([sent, 'completed', placed, undefined]);
     expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'migration sent', 'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
+  } finally { f.close(); }
+}, 60_000);
+
+it.each([['update', updateCloudflareDeployment], ['create', createCloudflareDeployment]] as const)('places everybody before %s starts a Worker over a database none serves', async (_verb, start) => {
+  const f = rig();
+  try {
+    f.faults.noWorker = true;
+    await unplaced(f);
+    const p = placing(f), started = () => f.log.includes('activate');
+    p.faults.failAt = 12;
+    await expect(start(p.options)).rejects.toThrow('the machine stopped');
+    expect([p.record(), started()]).toEqual([expect.objectContaining({ phase: 'running' }), false]);
+    f.during.activate = () => expect(p.record()).toEqual({ phase: 'complete', people: 1, ended: 1 });
+    await start(p.options);
+    expect([f.db.query('SELECT member_id,project_id FROM project_memberships').values(), started(), f.claim()]).toEqual([[['mem_person', 'proj_1']], true, undefined]);
+  } finally { f.close(); }
+}, 60_000);
+
+it('starts no Worker over a database at this schema whose people are not placed, and places them by the ordinary update', async () => {
+  const f = rig();
+  try {
+    await updateCloudflareDeployment(f.options);
+    await unplaced(f);
+    const p = placing(f), begun = f.log.length, other = JSON.stringify({ owner: 'other', operation: 'update', claimed_at: 1 });
+    await expect(rollbackCloudflareDeployment({ ...f.options, versionId: CANDIDATE })).rejects.toThrow('not placed in projects yet, so no Worker was started');
+    expect([f.log.slice(begun), f.claim()]).toEqual([[], undefined]);
+    // Another operation takes the claim while people are being placed.
+    const held = f.placing.operator.fetch;
+    let sent = 0, own = '';
+    const options = { ...f.options, placement: { ...f.placing.operator, fetch: (async (url, init) => {
+      if (++sent === 12) {
+        own = f.claim()!;
+        f.db.run('UPDATE schema_meta SET value=? WHERE key=?', [other, MAINTENANCE_CLAIM_KEY]);
+      }
+      return held(url, init);
+    }) as CloudflareFetch } };
+    await expect(updateCloudflareDeployment(options)).rejects.toThrow('D1 no longer holds this update\'s claim');
+    expect([p.record(), f.log.slice(begun).includes('activate')]).toEqual([expect.objectContaining({ phase: 'running' }), false]);
+    f.db.run('UPDATE schema_meta SET value=? WHERE key=?', [own, MAINTENANCE_CLAIM_KEY]);
+    await updateCloudflareDeployment(f.options);
+    expect([p.stage(), p.record(), f.claim()]).toEqual(['completed', { phase: 'complete', people: 1, ended: 1 }, undefined]);
   } finally { f.close(); }
 }, 60_000);
 

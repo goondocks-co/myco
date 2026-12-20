@@ -9,7 +9,7 @@ const telemetry = (db: Database) => ({ keys: db.query('SELECT * FROM telemetry_k
 
 export function seedRecoveryAuthority(db: Database): void {
   seedCredential(db, { id: 'carried-live', expiresAt: 9999999999999 });
-  db.run("INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at) VALUES('carried-enrollment','enrollment-hash',1,9999999999999)");
+  db.run("INSERT INTO enrollment_authorities(purpose,id,key_hash,created_at,expires_at) VALUES('invite','carried-enrollment','enrollment-hash',1,9999999999999)");
   db.run("INSERT INTO identity_link_authorities(id,key_hash,member_id,created_at,expires_at) VALUES('carried-link','link-hash','mem_machine_1',1,9999999999999)");
   db.run("INSERT INTO external_grants(id,key_hash,project_id,label,created_by,created_at,expires_at) VALUES('carried-grant','grant-hash','proj_1','fixture','mem_machine_1',1,9999999999999)");
   db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('carried-agent','Recovery fixture','built-in',1,1)");

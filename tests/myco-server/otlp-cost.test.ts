@@ -4,6 +4,7 @@ import { receiveTelemetry } from '@myco-server-worker/core/telemetry-receiver.js
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { enterProjects } from './helpers/projects.js';
 import { parseTraces as parseAtReceipt } from '@myco-server-worker/core/otlp.js';
 import {
   storeTelemetrySpans,
@@ -36,6 +37,7 @@ it('ingest, reported invocations and an unchanged wake remain bounded as settled
       await db
         .prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_otel','Telemetry',1)")
         .run();
+      await enterProjects(db, 'member', 'proj_otel');
       await db
         .prepare(
           `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
@@ -171,6 +173,7 @@ it('revocation writes one authority row, invocation pages skip withdrawn history
       await db
         .prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_rev','Revocation',1)")
         .run();
+      await enterProjects(db, 'member', 'proj_rev');
       await db
         .prepare(
           "INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_rev','worker','machine','credential',1,1)",

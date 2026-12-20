@@ -7,13 +7,13 @@ import { PROJECT_SETTINGS_ANCHORS } from '../../../routes/nav';
 import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
 import { useMemberNames } from '../members';
 import { AddToProjectDialog } from '../people/AddToProjectDialog';
-import { addedWords, useMemberships, usePlacement } from '../people/placement';
+import { addedWords, isPlaced, useMemberships, usePlacement } from '../people/placement';
 
-/** The people in one project: how and when each was added, and adding another. Nothing is shown until every person has been placed. */
+/** The people in one project: how and when each was added, and adding another. Nothing is shown while people wait to be placed. */
 export function People({ projectId }: { projectId: string }) {
   const placement = usePlacement();
   if (placement.isError) return <ErrorState error={placement.error} onRetry={() => void placement.refetch()} />;
-  return placement.data?.phase === 'complete' ? <InProject projectId={projectId} /> : null;
+  return isPlaced(placement.data) ? <InProject projectId={projectId} /> : null;
 }
 
 function InProject({ projectId }: { projectId: string }) {
@@ -24,7 +24,7 @@ function InProject({ projectId }: { projectId: string }) {
   const archived = project !== undefined && isArchived(project);
   const [adding, setAdding] = useState(false);
   return (
-    <AdminSection id={PROJECT_SETTINGS_ANCHORS.people} title="People" description="Who is in this project, and how each came to be in it.">
+    <AdminSection id={PROJECT_SETTINGS_ANCHORS.people} title="People" description="Who is in this project, and how each came to be in it. People outside it can’t see it, except admins.">
       <RowCard label="People">
         <ReadState data={members.isPending ? undefined : people.data} pending={people.isPending || members.isPending} error={people.error} onRetry={() => void people.refetch()} label="the people in this project">
           {({ rows }) => rows.length === 0 ? <p className="px-s4 py-s4 t-small text-muted">Nobody is in this project yet.</p> : rows.map((row) => (

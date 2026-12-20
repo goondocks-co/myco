@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { type ParityScenario, type ParityTarget } from '../harness.ts';
 import { createProject, putCapability } from '../clients/requests.ts';
+import { enterProjects } from '../clients/identity.ts';
 import { cancelRun, linkedMember, runList } from '../clients/runs.ts';
 
 /** The GitHub account the scenario links to the member-role member it joins. */
@@ -53,6 +54,7 @@ export const memberDispatch: ParityScenario = {
 
       // A task a capability gates is refused, to a member and an admin alike, where the Project has it off.
       const gated = await createProject(target, 'Gated');
+      await enterProjects(target, joined.memberId, gated);
       expect((await putCapability(target, 'vault_evolution', false, gated)).status).toBe(200);
       for (const headers of [member, admin]) {
         const res = await fetch(`${target.url}/api/harness/dispatch`, { method: 'POST', headers, body: JSON.stringify({ task: 'extract-curate', projectId: gated }) });

@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { cancelRun, RUN_CANCELLED } from '@myco-server-worker/db/runs/lifecycle.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -84,6 +85,7 @@ describe('POST /api/projects/{projectId}/runs/{runId}/cancel', () => {
         cancelReason: 'Only the member who requested this run or an administrator can cancel it.' });
       expect(await detail(runId, '583231')).toMatchObject({ canCancel: true, cancelReason: null });
     }
+    await enterProjects(r.db, ADMIN, 'proj_1');
     r.sqlite.run("UPDATE members SET role = 'member' WHERE id = ?", [ADMIN]);
     expect(await detail('sibling', '583231')).toMatchObject({ canCancel: false });
   });

@@ -96,8 +96,8 @@ export function rawFixtureActors(target: ParityTarget, sessionCookie: (sub: stri
         const tokenId = `mt_raw_${label}`;
         await target.sql(`INSERT INTO members (id, label, created_at, role, github_id) VALUES (${lit(id)}, ${lit(label)}, ${now}, ${lit(role)}, ${lit(sub)})`);
         await target.sql(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (${lit(machine)}, ${lit(id)}, ${now})`);
-        await target.sql(`INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, bytes_written, lineage_root, lineage_started_at)
-          VALUES (${lit(tokenId)}, ${lit(id)}, ${lit(machine)}, ${lit(await sha256Hex(MYCO_TOKENS.member.digestInput(token)))}, ${now}, ${now + 3_600_000}, 0, ${lit(tokenId)}, ${now})`);
+        await target.sql(`INSERT INTO member_credentials (purpose,id, member_id, machine_id, token_hash, issued_at, expires_at, bytes_written, lineage_root, lineage_started_at)
+          VALUES ('person',${lit(tokenId)}, ${lit(id)}, ${lit(machine)}, ${lit(await sha256Hex(MYCO_TOKENS.member.digestInput(token)))}, ${now}, ${now + 3_600_000}, 0, ${lit(tokenId)}, ${now})`);
         viewers.push({ id, sub, machine, token, tokenId, headers: { cookie: await sessionCookie(sub, label), 'cf-connecting-ip': '1.2.3.4' } });
       }
       return viewers;

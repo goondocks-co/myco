@@ -102,8 +102,8 @@ describe('the machines a member reads', () => {
     sqlite.exec('BEGIN');
     for (let i = 0; i < 5_000; i++) {
       sqlite.run(`INSERT INTO member_credentials
-        (id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
-        VALUES (?, 'mem_machine_2', ?, 'm_member', 'persistent', ?, ?, ?, ?, 1)`,
+        (purpose,id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
+        VALUES ('person',?, 'mem_machine_2', ?, 'm_member', 'persistent', ?, ?, ?, ?, 1)`,
       [`history_${i}`, `hash_${i}`, now - i, now + HOUR, `history_${i}`, now - i]);
     }
     sqlite.exec('COMMIT');
@@ -127,8 +127,8 @@ describe('the machines a member reads', () => {
     sqlite.exec('BEGIN');
     for (let i = 0; i < 500; i++) {
       sqlite.run(`INSERT INTO member_credentials
-        (id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
-        VALUES (?, 'mem_machine_2', ?, 'm_member', 'persistent', ?, ?, ?, ?, 0)`,
+        (purpose,id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at, bytes_written)
+        VALUES ('person',?, 'mem_machine_2', ?, 'm_member', 'persistent', ?, ?, ?, ?, 0)`,
       [`activity_${i}`, `activity_hash_${i}`, now - i, now + HOUR, `activity_${i}`, now - i]);
       if (i < 75) sqlite.run(`INSERT INTO events
         (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
@@ -184,9 +184,9 @@ describe('the machines a member reads', () => {
     sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('m_rotation', 'mem_machine_2', ?)`, [now - HOUR]);
     const held = 100 * 1_048_576;
     sqlite.run(`INSERT INTO member_credentials
-      (id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, revoked_at, revoked_by, lineage_root, lineage_started_at, bytes_written)
-      VALUES ('z_predecessor', 'mem_machine_2', 'hash_predecessor', 'm_rotation', 'persistent', ?, ?, ?, 'mem_machine_2', 'z_predecessor', ?, ?),
-             ('a_successor', 'mem_machine_2', 'hash_successor', 'm_rotation', 'persistent', ?, ?, NULL, NULL, 'z_predecessor', ?, ?)`,
+      (purpose,id, member_id, token_hash, machine_id, runtime_kind, issued_at, expires_at, revoked_at, revoked_by, lineage_root, lineage_started_at, bytes_written)
+      VALUES ('person','z_predecessor', 'mem_machine_2', 'hash_predecessor', 'm_rotation', 'persistent', ?, ?, ?, 'mem_machine_2', 'z_predecessor', ?, ?),
+             ('person','a_successor', 'mem_machine_2', 'hash_successor', 'm_rotation', 'persistent', ?, ?, NULL, NULL, 'z_predecessor', ?, ?)`,
     [now - HOUR, now - HOUR / 2, now - HOUR / 4, now - HOUR, held,
       now - HOUR / 2, now - 1, now - HOUR, held]);
     const machine = (await machines(env, ADMIN)).find((row) => row.machineId === 'm_rotation') as Machine & { bytesWritten: number; standing: string };

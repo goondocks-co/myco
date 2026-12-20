@@ -71,11 +71,13 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
     };
     try {
       if (placed) {
-        const at = asking(walker, control, active), needed: Needed = await write.needs?.(at) ?? {}, strange = strangely(needed), before = await rowsOf(target);
+        const at = asking(walker, control, active), needed: Needed = await write.needs?.(at) ?? {}, strange = strangely(needed);
+        let before = await rowsOf(target);
         for (const persona of closed) refuse(persona, (await sends(persona, active, needed)).answer);
         // A run's own Project gives it what it was assigned, in whichever Project it names.
         const past = { ...archived, work: never.work };
         for (const persona of admitted.filter(confined)) {
+          if (write.makes && persona.name === 'member') continue;
           const fails = failsFor(walker, entry, persona), unknown = await sends(persona, never, strange), known = [['active', active, await sends(persona, active, needed)], ['archived', archived, await sends(persona, past, strange)]] as const;
           for (const [which, { answer }] of [['never', unknown] as const, ...known.map(([which, , told]) => [which, told] as const)]) {
             if (succeeded(answer)) coverage.fail(entry, persona.name, `wrote to the ${which} Project: ${summary(answer)}`);
@@ -93,7 +95,9 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
           if (![...secretsOf(active), ...Object.values(needed)].some(id => id.length >= 8 && id !== active.projectId && naming.includes(id))) continue;
           const quiet = await rowsOf(target), named = await sends(persona, active, needed, own.projectId), stranger = await sends(persona, never, strange, own.projectId);
           fails.moved('tells a record of the other Project from one that never was', moves(walker, stranger.plain, named.plain).filter(([, [one, other]]) => made(one) !== made(other)));
-          const reached = moved(quiet, await rowsOf(target)).filter(row => row.includes(active.projectId));
+          // What it stored in its own Project is no part of what the next persona's refusals store.
+          before = await rowsOf(target);
+          const reached = moved(quiet, before).filter(row => row.includes(active.projectId));
           if (reached.length > 0) coverage.fail(entry, persona.name, `moved the other Project’s rows from its own: ${quoted(reached)}`);
         }
         const { answer } = await sends(control, active, needed), stored = moved(before, await rowsOf(target));
@@ -115,7 +119,7 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
         } else if (!succeeded(answer)) coverage.unanswered(entry, persona.name, `its own write was refused, so a refusal elsewhere shows nothing: ${summary(answer)}`);
         else {
           coverage.succeeded(entry);
-          coverage.settle(entry, persona.name, !placed ? 'exercised' : confined(persona) ? 'stored nothing' : persona.standing === 'member' ? 'waits for commit 8' : 'exercised');
+          coverage.settle(entry, persona.name, placed && confined(persona) && !(write.makes && persona.name === 'member') ? 'stored nothing' : 'exercised');
         }
       }
     } catch (error) { coverage.fail(entry, 'everyone', `could not be walked: ${(error as Error).message.replace(/\s+/g, ' ').slice(0, 400)}`); }

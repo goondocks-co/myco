@@ -36,9 +36,9 @@ export const rawClaimsParity: ParityScenario = {
     // The parity member's own machine, signed in through the device flow: the owner's runtime here.
     const ownerMachine = await deviceMachine(target, target.ownerHeaders());
     const owner = { id: MEMBER_ID, machine: ownerMachine.machineId, tokenId: ownerMachine.tokenId, token: ownerMachine.token, headers: target.ownerHeaders() };
-    const other = viewer(await person(target, '719003', { login: 'other' }));
     // The claim lists its Projects by id.
     const PROJECTS = [await createProject(target, 'Claim archive 1'), await createProject(target, 'Claim archive 2')].sort() as [string, string];
+    const other = viewer(await person(target, '719003', { login: 'other', within: PROJECTS }));
     const names = new Map<string, string>(((await (await request('/api/projects', target.ownerHeaders())).json()) as { projects: Array<{ projectId: string; name: string }> }).projects.map(row => [row.projectId, row.name]));
     const ownership = await (await request('/api/ownership', target.ownerHeaders())).json() as DeploymentOwnershipPreview;
     expect(ownership.ownerMemberId).toBeNull();

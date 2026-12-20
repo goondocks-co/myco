@@ -37,14 +37,14 @@ beforeAll(async () => {
   await measured.db.prepare("INSERT INTO members(id,created_at,github_id) VALUES('owner',1,?)").bind(LINKED_SUB).run();
   await measured.db
     .prepare(
-      "INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('token','owner','machine','hash',1,9999999999999,'token',1),('token-next','owner','machine','hash-next',2,9999999999999,'token',1)",
+      "INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('person','token','owner','machine','hash',1,9999999999999,'token',1),('person','token-next','owner','machine','hash-next',2,9999999999999,'token',1)",
     )
     .run();
   await measured.db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','owner',1)").run();
   await measured.db.prepare("INSERT INTO members(id,created_at) VALUES('other',1)").run();
   await measured.db
     .prepare(
-      "INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('foreign','other','other-machine','foreign',1,9999999999999,'foreign',1)",
+      "INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('person','foreign','other','other-machine','foreign',1,9999999999999,'foreign',1)",
     )
     .run();
   await measured.db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','agent','built-in',1,1)").run();
@@ -103,8 +103,8 @@ test('machine activity merges complete credential pages with tied times and a co
   const credentials = 60;
   await measured.db
     .prepare(
-      `${seq} INSERT OR IGNORE INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-    SELECT printf('rot-%03d',x),'owner','rotations',printf('rot-hash-%03d',x),x,9999999999999,printf('rot-%03d',x),x FROM n`,
+      `${seq} INSERT OR IGNORE INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+    SELECT 'person',printf('rot-%03d',x),'owner','rotations',printf('rot-hash-%03d',x),x,9999999999999,printf('rot-%03d',x),x FROM n`,
     )
     .bind(credentials)
     .run();

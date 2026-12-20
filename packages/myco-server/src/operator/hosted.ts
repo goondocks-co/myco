@@ -1,4 +1,5 @@
 /** Text and answers for the hosted database, whose operator path binds no values. */
+export { PLACEMENT_OPERATION, UNPLACED_SQL } from '../db/identity/placement-guard.js';
 export { budgetCompletionMessage, budgetMigration } from '../db/meta/budget-activation.js';
 export { HOSTED_STAMP_SQL, HOSTED_TABLES_SQL } from '../db/meta/deployment.js';
 export {

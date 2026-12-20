@@ -36,7 +36,7 @@ export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreO
   const env = { db, blobs };
   const documents = restoreDocuments(env);
   const accepted = await acceptUploadedRestore(env, opts.text, { allowForeignLineage: opts.allowForeignLineage === true, memberId, now, documents });
-  for (let pass = 0; pass < 1_000 && (await restoreJobProgress(env, accepted.id))?.state === 'running'; pass++) await advanceRestore(env, now, opts.rowsPerPass, documents, opts.places);
+  for (let pass = 0; pass < 1_000 && (await restoreJobProgress(env, accepted.id))?.state === 'running'; pass++) await advanceRestore(env, now, opts.rowsPerPass, documents);
   const job = await restoreJobProgress(env, accepted.id);
   if (job?.state !== 'complete') throw new RestoreJobFailed(job?.failure?.code ?? 'restore_not_finished', job?.failure?.message ?? '');
   return job.outcome;

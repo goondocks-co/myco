@@ -2,6 +2,7 @@ import { DELEGATION_LABEL_STEP } from './schema-steps-delegation-label.js';
 import { PROJECT_CHANGE_MARKS_STEP } from './schema-steps-project-change-marks.js';
 import { ADMITTED_RETIREMENT_STEPS, RETIRE_TELEMETRY_INDEXES_STEP } from './schema-steps-admitted-retirements.js';
 import { MEMBERSHIP_MARKS_STEP } from './schema-steps-membership-marks.js';
+import { MEMBERSHIP_SWITCH_STEP } from './schema-steps-membership-switch.js';
 import { TELEMETRY_SCOPE_STEPS } from './schema-steps-telemetry-scope.js';
 import { TELEMETRY_INTAKE_STEP } from './schema-steps-telemetry-intake.js';
 import { RETIRE_TELEMETRY_REPORTS_STEP } from './schema-steps-retire-telemetry-reports.js';
@@ -2520,6 +2521,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(TELEMETRY_INTAKE_STEP),
   stamp(RETIRE_TELEMETRY_INDEXES_STEP),
   stamp(MEMBERSHIP_MARKS_STEP),
+  stamp(MEMBERSHIP_SWITCH_STEP),
 ];
 
 /** Every statement of every step, in application order. */
