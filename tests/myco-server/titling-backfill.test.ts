@@ -27,7 +27,7 @@ import worker from '@myco-server-worker/index.js';
 import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner.js';
 import { overwriteTitle, writeTitle } from '@myco-server-worker/db/session-titles.js';
 import { takeTitleCandidates as listTitleCandidates, untitledReason, type TitleWindow } from '@myco-server-worker/db/sessions/title-work.js';
-import { count, withHarness, publishFixture } from './helpers/fixtures.js';
+import { insertFixtureEvents, count, withHarness, publishFixture } from './helpers/fixtures.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 
 const NOW = 4_000_000_000_000;
@@ -757,7 +757,7 @@ describe('sessions that never end', () => {
         const id = `old${i}`, at = NOW - 60_000 - i;
         r.session(id, { imported: false, endedAt: at, title: 'Standing', transcript: false });
         r.sqlite.run('UPDATE sessions SET titled_at=? WHERE session_id=?', [at - HOUR, id]);
-        r.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+        insertFixtureEvents(r.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
           VALUES('proj_1',?,?,'tok_1','prompt','cli',json_object('promptId',?,'text','Continued work','origin','agent_dispatch'),'h',?,?)`, [id,id,id,at,at]);
       }
       await publishFixture({ sqlite: r.sqlite, serverEnv: r.env }, NOW);

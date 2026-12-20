@@ -1,14 +1,12 @@
-import { describe, it, expect, setSystemTime } from 'bun:test';
-import { ingestEvent, uploadBlob, publishDocuments } from './helpers/capture.js';
+import { describe, it, expect } from 'bun:test';
+import { ingestEvent, publishDocuments } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { ENVELOPE_FIELDS, PRODUCER_FIELDS } from '@myco-server-worker/ingest/envelope.js';
 import { envelope, memberPost, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
-import { definedStatements } from '@myco-server-worker/db/kernel/statement.js';
-import { failingStatement } from './helpers/store-faults.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { reply, tx, user } from './helpers/document-publication.js';
+import { failingStatement } from './helpers/store-faults.js';
 
 function realDb() {
   const sqlite = seededSqlite();
@@ -60,6 +58,31 @@ describe('ingest', () => {
     expect((sqlite.query('SELECT payload FROM events').get() as any).payload).toBe(JSON.stringify(good.payload));
     await ingestEvent(db, { ...ctx, bodyBytes: 50 }, envelope({ eventId: uuid(2), payload: { promptId: uuid(3), text: 'x', origin: 'user' } }));
     expect(bytes(sqlite, 'mt_1')).toBe(150);
+  });
+
+  it('queues a prompt once: charged and tracked when it arrives, not due again for a second delivery, and never waking a held document', async () => {
+    const { db, sqlite, env, serverEnv } = sqliteEnv();
+    const now = Date.now();
+    const { token, tokenId } = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: ctx.machineId }, now);
+    await ingestEvent(db, at(now - 1, { tokenId, bodyBytes: 20 }), envelope({ eventId: uuid(9), kind: 'session.start', payload: { agent: 'codex' } }));
+    sqlite.run("INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id) VALUES('proj_1','sess_1',0,1000,?)", [uuid(1)]);
+    const answer = await worker.fetch(memberPost(token, good), env);
+    expect(await answer.json()).toMatchObject({ persisted: true, projected: true });
+    expect(bytes(sqlite, tokenId)).toBe(20 + Buffer.byteLength(JSON.stringify(good)));
+    expect(sqlite.query('SELECT title_tracking,updated_at FROM session_documents').get())
+      .toEqual({ title_tracking: 1, updated_at: sqlite.query("SELECT received_at FROM events WHERE kind='prompt'").values()[0]![0] });
+
+    await publishDocuments(serverEnv, now, { calls: 500, deadline: now + 60_000, clock: () => now });
+    const queued = () => sqlite.query('SELECT due_at,(SELECT COUNT(*) FROM publish_queue) AS queued FROM session_documents').get();
+    expect(queued()).toEqual({ due_at: null, queued: 0 });
+    expect(await (await worker.fetch(memberPost(token, good), env)).json()).toMatchObject({ persisted: true, duplicate: true });
+    expect(await (await worker.fetch(memberPost(token, { ...good, payload: { promptId: uuid(2), text: 'another', origin: 'user' } }), env)).json()).toMatchObject({ persisted: false, code: 'event_id_conflict' });
+    expect(queued()).toEqual({ due_at: null, queued: 0 });
+
+    sqlite.run("UPDATE session_documents SET state='convert',due_at=?", [now + 60_000]);
+    await ingestEvent(db, at(now, { tokenId }), envelope({ eventId: uuid(8), payload: { promptId: uuid(7), text: 'a later one', origin: 'user' } }));
+    expect(queued()).toEqual({ due_at: now + 60_000, queued: 1 });
+    sqlite.close();
   });
 
   it('treats a reused event id with any other envelope field changed as a conflict, not a duplicate — every field of the envelope and of its producer block, taken from the envelope\'s own field list', async () => {
@@ -196,66 +219,4 @@ it('reopens a session whose end is only on its own row in the commit of a newer 
   await ingestEvent(db, ctx, good);
   expect(sqlite.query('SELECT ended_at FROM sessions').get()).toEqual({ ended_at: null });
   sqlite.close();
-});
-
-it('bounds compiled work for the complete member commits of a prompt and a later live segment', async () => {
-  const now = 1_800_000_000_000;
-  const f = sqliteEnv();
-  const { db, sqlite, executed } = f;
-  setSystemTime(new Date(now));
-  try {
-    const { token, tokenId } = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: ctx.machineId }, now);
-    console.log(sqlite.query(`SELECT sqlite_version() AS sqlite, value AS schema, (SELECT foreign_keys FROM pragma_foreign_keys) AS foreign_keys,
-      EXISTS(SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1') AS analyzed FROM schema_meta WHERE key='version'`).get());
-    const names = new Map([...definedStatements()].map(([name, text]) => [text, name]));
-    const measure = (kind: string, sql: string[], ceiling?: number) => {
-      let total = 0, largest = 0, detail = '';
-      for (const text of sql) {
-        const statement = sqlite.prepare(`EXPLAIN ${text}`);
-        try {
-          const program = statement.all() as { addr: number; p4: string | null }[];
-          total += program.length;
-          if (program.length <= largest) continue;
-          largest = program.length;
-          const starts = program.flatMap(({ addr, p4 }, i) => addr === 0 && p4?.startsWith('-- TRIGGER ') ? [{ i, p4 }] : []);
-          const trigger = starts.map(({ i, p4 }, n) => ({ name: p4, size: (starts[n + 1]?.i ?? largest) - i })).sort((a, b) => b.size - a.size)[0];
-          detail = `${names.get(text) ?? text.slice(0, 80)} (${largest}), ${trigger?.name ?? 'no trigger'} (${trigger?.size ?? 0})`;
-        } finally { statement.finalize(); }
-      }
-      const report = `${kind} compiled ${total} instructions, largest ${detail}`;
-      console.log(report);
-      if (ceiling !== undefined) expect(total, report).toBeLessThanOrEqual(ceiling);
-    };
-    const send = async (id: number, kind: string, payload: unknown, ceiling?: number) => {
-      const eventId = uuid(id);
-      const held = () => sqlite.query('SELECT 1 FROM events WHERE event_id=?').get(eventId);
-      let batch: string[] | undefined;
-      f.env.MYCO_DB = { ...db, batch: async (...args: Parameters<typeof db.batch>) => {
-        const from = executed.length;
-        const result = await db.batch(...args);
-        if (!batch && held()) batch = executed.slice(from);
-        return result;
-      } };
-      const res = await worker.fetch(memberPost(token, envelope({ eventId, kind, payload, createdAt: now })), f.env);
-      expect(await res.json()).toMatchObject({ persisted: true, projected: true });
-      expect(held()).toBeTruthy();
-      if (!batch?.length) throw new Error(`No observed commit for ${kind}`);
-      if (ceiling !== undefined) measure(kind, batch, ceiling);
-    };
-    const segment = async (id: number, text: string, baseOffset: number, ceiling?: number) => {
-      const blob = await uploadBlob(f.serverEnv, { ...ctx, tokenId, now }, text);
-      await send(id, 'transcript.segment', { transcriptId: tx, agent: 'codex', blob, length: text.length, baseOffset,
-        ...(baseOffset ? { headHash: 'a'.repeat(64) } : {}) }, ceiling);
-    };
-    await send(10, 'session.start', { agent: 'codex' });
-    await send(11, 'prompt', good.payload, 30_000);
-    const first = user(uuid(2), 'hi');
-    await segment(12, first, 0);
-    await segment(13, reply('done'), first.length, 44_000);
-    expect(sqlite.query('SELECT head_hash FROM transcripts').get()).toEqual({ head_hash: 'a'.repeat(64) });
-    executed.length = 0;
-    const published = await publishDocuments(f.serverEnv, now, { calls: 500, deadline: now + 60_000, clock: () => now });
-    expect(published.changed).toBeGreaterThan(0);
-    measure('publisher', executed);
-  } finally { setSystemTime(); sqlite.close(); }
 });

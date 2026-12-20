@@ -37,7 +37,7 @@ import { runToolCalls } from '@myco-server-worker/read/runs.js';
 import { MAP_ACTION, MAP_TASK, MAP_UNCHANGED_ACTION } from '@goondocks/myco-shared/canopy';
 import { ROUTES } from '@myco-server-worker/routes.js';
 import { searchWords } from './helpers/search-fixture.js';
-import { publishFixture, memberHeaders, sqliteEnv } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
 const NOW = Date.now();
@@ -112,7 +112,7 @@ async function setup() {
     e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, importance, tags, created_at, updated_at)
                   VALUES ('proj_1', ?, 'myco-agent', 'gotcha', 'active', ?, 5, '[]', ?, ?)`, [id, content, NOW, NOW]);
   const prompt = (id: string, over: { origin?: string; session?: string; createdAt?: number; text?: string } = {}) =>
-    e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,? AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`,
+    insertFixtureEvents(e.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,? AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`,
       [over.session ?? 'sess_1', id, `e_${id}`, over.text ?? `body of ${id}`, over.origin ?? 'user', `h_${id}`, over.createdAt ?? NOW, over.createdAt ?? NOW, NOW]);
 
   return { ...e, harness, member, dispatch, call, list, initialize, spore, prompt, [Symbol.dispose]: () => e.sqlite.close() };

@@ -8,6 +8,7 @@ import { sectionWrites } from '../db/search/sections.js';
 import { uuidv5 } from '../hash.js';
 import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { resolveToolDeliveries } from '../db/capture/tool-delivery-links.js';
+import { establishesLiveSource } from '../db/documents/lifecycle.js';
 import { DOCUMENT_EVENT_KINDS } from '../db/document-tables.js';
 
 import type { RunResult, ServerEnv } from '../core/adapters.js';
@@ -29,10 +30,10 @@ import {
 } from '@goondocks/myco-shared/prompt-identity';
 import { endsTurn, turnStartFrom } from './turns.js';
 import { endTurn, startTurnFromEvent } from '../db/sessions/turns.js';
-import { commit, first, namedBatch, refused as storeRefused, type Bound } from '../db/index.js';
+import { commit, first, namedBatch, type Bound } from '../db/index.js';
 import { captureChecks, eventAdmitted, rawEventInsert, type CaptureFacts } from '../db/capture/admission.js';
 import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered } from '../db/capture/deliveries.js';
-import { captureShapeChanged, chargeStoredBytes, existingSessionWrite, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
+import { commitSessionWrite, chargeStoredBytes, existingSessionWrite, queueDocumentEvent, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
 
 import { EVENT_INLINE_PAYLOAD_BYTES, retainedEventPayload } from './event-payload.js';
 import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js';
@@ -152,15 +153,7 @@ export async function ingestEvent(
   if (!planned.ok) return refused(ctx, planned);
   try {
     const { write } = planned;
-    let batch = write.guarded ?? write;
-    let results: RunResult[];
-    try {
-      results = await commit(env.db, ...batch.statements);
-    } catch (error) {
-      if (!write.guarded || !storeRefused(error, captureShapeChanged)) throw error;
-      batch = write;
-      results = await commit(env.db, ...batch.statements);
-    }
+    const { batch, results } = await commitSessionWrite(write, write.guarded, candidate => commit(env.db, ...candidate.statements));
     return batch.interpret(results);
   } finally {
     await planned.write.settleBody?.();
@@ -315,6 +308,7 @@ export async function planEventWrite(
   }, eventBody === undefined ? null : { key: eventBody.key, size: eventBody.size, generation: eventBody.generation, reservation: eventBody.upload?.reservation ?? null });
 
   const counted = chargeStoredBytes(charged, ctx.bodyBytes, ctx.tokenId);
+  const queue = queueDocumentEvent(ctx.projectId, e.eventId, e.kind, e.producer.adapter, write.nonce);
 
   // A receipt records when a MEMBER last made contact. The Deployment reading
   // its own stored bytes is not contact: a parse advancing the stamp would date
@@ -357,12 +351,12 @@ export async function planEventWrite(
   const { lifecycle, continuation } = plan;
   const existing = existingSessionWrite(writer, receipt, {
     dates: lifecycle !== undefined, turn: lifecycle?.turn !== undefined,
-    establishesLive: e.kind === SESSION_END_KIND || e.kind === TRANSCRIPT_SEGMENT_KIND,
+    establishesLive: establishesLiveSource(e.kind),
     transcript: continuation?.transcriptId ?? null,
   });
   const batch = (narrow: typeof existing) => namedBatch({
     guard: narrow ? [narrow.guard] : [],
-    raw, counted, receipt: narrow?.receipt ?? sessionReceipt(writer, receipt), priors,
+    raw, counted, queue, receipt: narrow?.receipt ?? sessionReceipt(writer, receipt), priors,
     projections: narrow && continuation ? continuation.projections : plan.projections,
     bodyProof,
     lifecycle: narrow || !lifecycle ? [] : [lifecycle.dates, ...(lifecycle.turn ? [lifecycle.turn] : [])],

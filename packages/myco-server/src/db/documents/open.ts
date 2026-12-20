@@ -1,11 +1,13 @@
 import { DocumentFailure } from '../../core/document-errors.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
+import { unchangedDates, unchangedEnd } from './lifecycle.js';
 import { publicationPolicy } from './publication-policy.js';
 import { dependencyTranslationPending } from './dependencies.js';
 import { documentTurnEdgesSql, type DocumentTurnEdges } from './turn-edges.js';
 
 export interface DocumentRow extends DocumentTurnEdges {
+  dates_unchanged: number; end_unchanged: number;
   launch_parent_session_id: string | null;
   publication_input_revision: number; publication_after: string | null; publication_scan_due: number | null; publication_wake: string | null;
   generation: number; next_chunk: number; published_revision: number; first_prompt: string | null; open_turn_key: string | null;
@@ -31,8 +33,10 @@ const TRANSCRIPT_PRIORITY = "CASE t.role WHEN 'subagent' THEN 1 ELSE 0 END";
 const policy = publicationPolicy('t.prompt_identity_scheme', 't.agent');
 const control = read<[string, string], DocumentRow>({ name: 'publication.control', sql: `SELECT d.generation,d.next_chunk,d.published_revision,d.first_prompt,d.open_turn_key,d.prompts,s.created_by_token_id token_id,
   ${documentTurnEdgesSql('d')},
+  ${unchangedDates('0')} IS TRUE AS dates_unchanged, ${unchangedEnd('s')} AS end_unchanged,
   d.publication_input_revision,d.publication_after,d.publication_scan_due,d.publication_wake,s.ended_at,s.working_since,s.last_turn_end_at,s.launch_parent_session_id
   FROM session_documents d JOIN sessions s ON s.project_id=d.project_id AND s.session_id=d.session_id
+  LEFT JOIN session_lifecycle_facts f ON f.project_id=s.project_id AND f.session_id=s.session_id
   WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.generation IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM session_tombstones WHERE project_id=?1 AND session_id=?2)` });
 const transcripts = read<[string, string, number, number, number, string], TranscriptRow>({ name: 'publication.transcriptPage', sql: `SELECT t.transcript_id,t.agent,t.role,t.origin_path,t.size,t.machine_id,t.token_id,t.prompt_identity_scheme,t.imported_at,t.last_received_at,

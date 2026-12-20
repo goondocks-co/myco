@@ -10,7 +10,7 @@ import {
 import { credentialActivity } from '@myco-server-worker/read/credentials.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { encodeCursor, type Page } from '@myco-server-worker/read/scope.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { insertFixtureEvents, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, PRINCIPAL, asOwner } from './helpers/owner.js';
 
 /** Every row of a list read one row per page, following its cursors. */
@@ -35,7 +35,7 @@ it('pages sessions, plans and credential activity across Projects one row at a t
       VALUES (?, 'shared', 'm1', 'tok_1', 50, 50)`, [project]);
     e.sqlite.run(`INSERT INTO plans (project_id, plan_key, session_id, event_id, machine_id, content, content_hash, status, created_at, updated_at, token_id, received_at)
       VALUES (?, 'shared-plan', 'shared', 'ep', 'm1', '- [ ] a', 'h', 'active', 50, 50, 'tok_1', 50)`, [project]);
-    e.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
+    insertFixtureEvents(e.sqlite, `INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
       VALUES (?, 'shared-event', 'shared', ?, 'prompt', 'cli', '{}', 'h', 50, 50)`, [project, token]);
   }
   const sessions = await walk(cursor => listSessionsAcross(e.db, { kind: 'unrestricted' }, { limit: 1, fidelity: 'any', ...(cursor === undefined ? {} : { cursor }) }));

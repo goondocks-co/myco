@@ -3,6 +3,7 @@ import { PROJECT_CHANGE_MARKS_STEP } from './schema-steps-project-change-marks.j
 import { ADMITTED_RETIREMENT_STEPS, RETIRE_TELEMETRY_INDEXES_STEP } from './schema-steps-admitted-retirements.js';
 import { MEMBERSHIP_MARKS_STEP } from './schema-steps-membership-marks.js';
 import { MEMBERSHIP_SWITCH_STEP } from './schema-steps-membership-switch.js';
+import { EVENT_QUEUE_STEP } from './schema-steps-event-queue.js';
 import { WAITING_FOLDERS_STEP } from './schema-steps-waiting-folders.js';
 import { TELEMETRY_SCOPE_STEPS } from './schema-steps-telemetry-scope.js';
 import { TELEMETRY_INTAKE_STEP } from './schema-steps-telemetry-intake.js';
@@ -2524,6 +2525,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(MEMBERSHIP_MARKS_STEP),
   stamp(MEMBERSHIP_SWITCH_STEP),
   stamp(WAITING_FOLDERS_STEP),
+  stamp(EVENT_QUEUE_STEP),
 ];
 
 /** Every statement of every step, in application order. */

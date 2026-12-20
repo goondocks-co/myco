@@ -3,10 +3,11 @@ import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
 import { indexFixture } from './vector-index.js';
 import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
-import type { Database } from 'bun:sqlite';
+import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import type { OutboundFetch, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { DOCUMENT_EVENT_KINDS } from '@myco-server-worker/db/document-tables.js';
+import { TRANSCRIPT_PARSE_ADAPTER, PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { memoryBlobStore, type MemoryBlobStore } from './memory-blob-store.js';
 export { memoryBlobStore, type MemoryBlobStore };
 import { sqliteD1, seededSqlite } from './d1.js';
@@ -112,6 +113,18 @@ export function sqliteEnv(opts: { onSql?: (sql: string, sqlite: Database) => voi
     get serverEnv() { return { ...serverEnvFromBindings(e, deferred), blobs: e.BUCKET as MemoryBlobStore, releaseRetention: 'journal-due' as const }; },
     db, sqlite, bucket, sourceKeys: source.keys, tokenKeys: token.keys, executed, deferred,
   };
+}
+
+export const queueFixtureEvents = (where: string) => `INSERT OR IGNORE INTO publish_queue(project_id,session_id,rank,created_at,event_id)
+  SELECT project_id,session_id,CASE kind WHEN 'prompt' THEN 0 ELSE 1 END,created_at,event_id FROM events
+  WHERE kind IN (${DOCUMENT_EVENT_KINDS.map(kind => `'${kind}'`).join(',')}) AND producer_adapter<>'${TRANSCRIPT_PARSE_ADAPTER}' AND (${where})`;
+
+/** Direct event fixtures that feed the publisher enqueue only the rows they add. */
+export function insertFixtureEvents(sqlite: Database, sql: string, values: SQLQueryBindings[] = []): void {
+  sqlite.transaction(() => {
+    const rows = sqlite.query<{ rowid: number }, SQLQueryBindings[]>(`${sql} RETURNING rowid`).all(...values);
+    sqlite.run(queueFixtureEvents('rowid IN (SELECT value FROM json_each(?))'), [JSON.stringify(rows.map(row => row.rowid))]);
+  })();
 }
 
 /**

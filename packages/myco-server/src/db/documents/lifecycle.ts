@@ -22,7 +22,10 @@ import { openingTurnSql } from './turn-origin.js';
  */
 export const LIFECYCLE_PROJECTION = 'session_lifecycle';
 export const LIFECYCLE_PHASE = 'sessionLifecycle';
-const LIFECYCLE_KINDS = "kind IN ('session.start','session.end','prompt','transcript.segment')";
+const liveKinds = { start: 'session.start', end: 'session.end', segment: 'transcript.segment' } as const;
+const liveSourceKinds: readonly string[] = Object.values(liveKinds);
+export const establishesLiveSource = (kind: string) => liveSourceKinds.includes(kind);
+const LIFECYCLE_KINDS = `kind IN ('${liveKinds.start}','${liveKinds.end}','prompt','${liveKinds.segment}')`;
 
 /** A lifecycle event's instant, read from its payload, or from its archived column once the payload is archived. */
 const endInstant = (alias: string) => `CASE WHEN ${alias}.payload_format='archived' THEN ${alias}.archived_ended_at
@@ -62,8 +65,8 @@ export function sessionLifecycleSchema(): string[] {
       project_id TEXT NOT NULL CHECK (${PROJECT_ID_GRAMMAR}),session_id TEXT NOT NULL,identity TEXT NOT NULL,first_at INTEGER NOT NULL,
       PRIMARY KEY(project_id,session_id,identity)) WITHOUT ROWID`,
     'CREATE INDEX IF NOT EXISTS idx_session_user_prompt_firsts_latest ON session_user_prompt_firsts(project_id,session_id,first_at DESC)',
-    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_start AFTER INSERT ON events WHEN NEW.kind='session.start' BEGIN ${row('NEW')} ${liveSource('NEW')} END`,
-    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_end AFTER INSERT ON events WHEN NEW.kind='session.end' AND NOT ${importTitleOnly('NEW')} BEGIN ${row('NEW')}
+    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_start AFTER INSERT ON events WHEN NEW.kind='${liveKinds.start}' BEGIN ${row('NEW')} ${liveSource('NEW')} END`,
+    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_end AFTER INSERT ON events WHEN NEW.kind='${liveKinds.end}' AND NOT ${importTitleOnly('NEW')} BEGIN ${row('NEW')}
       ${update('NEW', `end_event_id=NEW.event_id,end_at=${endInstant('NEW')},end_actor=NEW.actor`, endBeats(endInstant('NEW'), 'NEW.event_id'))}
       ${update('NEW', `import_end_event_id=NEW.event_id,import_end_created_at=NEW.created_at,import_end_at=${endInstant('NEW')}`, `NEW.channel='import' AND ${importEndBeats('NEW.created_at', 'NEW.event_id')}`)}
       ${liveSource('NEW')} END`,
@@ -72,8 +75,8 @@ export function sessionLifecycleSchema(): string[] {
         ON CONFLICT(project_id,session_id,identity) DO UPDATE SET first_at=MIN(first_at,excluded.first_at) WHERE excluded.first_at<first_at;
       ${update('NEW', `latest_user_prompt_at=(SELECT first_at FROM session_user_prompt_firsts p WHERE p.project_id=NEW.project_id AND p.session_id=NEW.session_id ORDER BY p.first_at DESC LIMIT 1),
         member_prompt_at=CASE WHEN NEW.producer_adapter<>'${TRANSCRIPT_PARSE_ADAPTER}' THEN MAX(COALESCE(member_prompt_at,0),NEW.created_at) ELSE member_prompt_at END`, '1')} END`,
-    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_segment AFTER INSERT ON events WHEN NEW.kind='transcript.segment' BEGIN ${row('NEW')} ${liveSource('NEW')} END`,
-    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_other AFTER INSERT ON events WHEN (NEW.kind='prompt' AND ${promptOrigin('NEW')} IS NOT 'user') OR (NEW.kind='session.end' AND ${importTitleOnly('NEW')}) BEGIN ${row('NEW')} END`,
+    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_segment AFTER INSERT ON events WHEN NEW.kind='${liveKinds.segment}' BEGIN ${row('NEW')} ${liveSource('NEW')} END`,
+    `CREATE TRIGGER IF NOT EXISTS session_lifecycle_other AFTER INSERT ON events WHEN (NEW.kind='prompt' AND ${promptOrigin('NEW')} IS NOT 'user') OR (NEW.kind='${liveKinds.end}' AND ${importTitleOnly('NEW')}) BEGIN ${row('NEW')} END`,
     `INSERT INTO projection_catchup(projection,phase,done) SELECT '${LIFECYCLE_PROJECTION}','${LIFECYCLE_PHASE}',NOT EXISTS(SELECT 1 FROM events WHERE ${LIFECYCLE_KINDS}) ON CONFLICT DO NOTHING`,
   ];
 }
@@ -91,8 +94,15 @@ const SETTLED_END_AT = `CASE WHEN f.end_at IS NOT NULL THEN CASE WHEN f.end_at>=
 const SETTLED_END_BY = `CASE WHEN f.end_at IS NOT NULL THEN CASE WHEN f.end_at>=${TURN} THEN f.end_actor END WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_by END`;
 /** Whether an end at this instant applies while a session is still building: newer than the standing end and not older than a known turn. */
 const buildingEndApplies = (instant: string) => `((sessions.ended_at IS NULL OR ${instant}>sessions.ended_at) AND ${instant}>=${TURN})`;
+/** Only a winning start can give an import ownership of the dates. A prompt alone supplies no start. */
+const importCandidate = (session: string) => `(${session}.facts_event_id IS NOT NULL AND f.live_sources=0)`;
+export const unchangedDates = (establishesLive: string) =>
+  `(s.occurred_started_at IS NULL AND s.occurred_ended_at IS NULL AND (${establishesLive} OR NOT ${importCandidate('s')}))`;
+export const unchangedEnd = (session: string) =>
+  `(${session}.ended_at IS NULL AND ${session}.ended_by IS NULL AND f.end_at IS NULL)`;
+
 /** Import alone accounts for the lifecycle: the winning start is its own, no live start, end, segment or transcript reached the session, and no member's human turn stands after the import's end. */
-const IMPORT_OWNS = `(EXISTS(SELECT 1 FROM events fe WHERE fe.project_id=sessions.project_id AND fe.event_id=sessions.facts_event_id AND fe.channel='import') AND f.live_sources=0
+const IMPORT_OWNS = `(${importCandidate('sessions')} AND EXISTS(SELECT 1 FROM events fe WHERE fe.project_id=sessions.project_id AND fe.event_id=sessions.facts_event_id AND fe.channel='import')
   AND COALESCE(f.member_prompt_at,0)<=COALESCE(f.import_end_at,0)
   AND NOT EXISTS(SELECT 1 FROM transcripts t WHERE t.project_id=sessions.project_id AND t.session_id=sessions.session_id AND t.imported_at IS NULL))`;
 
@@ -118,7 +128,7 @@ const recheckEndedTranscript = write<[project: string, session: string, eventPro
 const REOPENED_END_AT = `CASE WHEN ${READY} THEN ${SETTLED_END_AT} WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_at END`;
 const REOPENED_END_BY = `CASE WHEN ${READY} THEN ${SETTLED_END_BY} WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_by END`;
 const settleTurnSql = (extraSql: string) => `UPDATE sessions SET ended_at=${REOPENED_END_AT},ended_by=${REOPENED_END_BY}
-  FROM ${FACTS}${extraSql} AND (sessions.ended_at IS NOT (${REOPENED_END_AT}) OR sessions.ended_by IS NOT (${REOPENED_END_BY}))`;
+  FROM ${FACTS}${extraSql} AND NOT ${unchangedEnd('sessions')} AND (sessions.ended_at IS NOT (${REOPENED_END_AT}) OR sessions.ended_by IS NOT (${REOPENED_END_BY}))`;
 const settleTurnStatement = write<[string, string, string, string, string]>({ name: 'lifecycle.settleTurn', sql: settleTurnSql(` AND ${RAW_ROW_GATE}`) });
 const settlePublished = write<[string, string]>({ name: 'lifecycle.settlePublishedTurn', sql: settleTurnSql('') });
 const ensureRow = write<[string, string]>({ name: 'lifecycle.ensureRow', sql: `INSERT INTO session_lifecycle_facts(project_id,session_id,built)
@@ -173,7 +183,7 @@ const LIFECYCLE_RECONCILE = [
       ROW_NUMBER() OVER (PARTITION BY e.project_id,e.session_id ORDER BY e.created_at,e.event_id) n FROM ${PAGE} e WHERE e.kind='session.end' AND e.channel='import' AND NOT ${importTitleOnly('e')}`)}
     UPDATE session_lifecycle_facts SET import_end_event_id=w.event_id,import_end_created_at=w.created_at,import_end_at=w.at FROM w WHERE ${inWinners} AND ${importEndBeats('w.created_at', 'w.event_id', FACT_ROW)}` }),
   write<[string]>({ name: 'lifecycle.pageLiveSources', sql: `UPDATE session_lifecycle_facts SET live_sources=1 WHERE live_sources=0 AND (project_id,session_id) IN
-    (SELECT DISTINCT e.project_id,e.session_id FROM ${PAGE} e WHERE e.kind IN ('session.start','session.end','transcript.segment') AND e.channel<>'import')` }),
+    (SELECT DISTINCT e.project_id,e.session_id FROM ${PAGE} e WHERE e.kind IN (${liveSourceKinds.map(kind => `'${kind}'`).join(',')}) AND e.channel<>'import')` }),
   write<[string]>({ name: 'lifecycle.pageBuilt', sql: `UPDATE session_lifecycle_facts SET built=1 WHERE built=0 AND (project_id,session_id) IN ${COMPLETED}` }),
   write<[string]>({ name: 'lifecycle.pageSettle', sql: `UPDATE sessions SET ended_at=${SETTLED_END_AT},ended_by=${SETTLED_END_BY},
     ${presentedColumns(MIN_DERIVED, MAX_DERIVED)}

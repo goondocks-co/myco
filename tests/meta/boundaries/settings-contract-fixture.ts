@@ -49,7 +49,7 @@ import { askAsMachine } from '../../myco-server/helpers/capture.js';
 import { issueMemberToken } from '../../myco-server/helpers/member-token.js';
 import { seededSqlite } from '../../myco-server/helpers/d1.js';
 import { indexFixture } from '../../myco-server/helpers/vector-index.js';
-import { publishFixture, memberPost, sqliteEnv } from '../../myco-server/helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, memberPost, sqliteEnv } from '../../myco-server/helpers/fixtures.js';
 import { asOwner, asOwnerPost, asOwnerPut, MEMBER_PRINCIPAL, OWNER_ENV, seedMemberRoleAccount } from '../../myco-server/helpers/owner.js';
 import type { Database } from 'bun:sqlite';
 
@@ -111,7 +111,7 @@ function seedWorld(r: Rig): void {
   }
   const at = NOW - 3_600_000;
   q(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, ended_at) VALUES ('proj_1', 's_clock', 'machine_1', 'tok_1', ?, ?, 'claude-code', ?)`, at, at, at);
-  q(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s_clock' AS session_id,'p_clock' AS prompt_id,'e_clock' AS event_id,'scheduled extraction input' AS text,'user' AS origin,'h_clock' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at,0 AS processed)`, at, at, at);
+  insertFixtureEvents(r.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s_clock' AS session_id,'p_clock' AS prompt_id,'e_clock' AS event_id,'scheduled extraction input' AS text,'user' AS origin,'h_clock' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at,0 AS processed)`, [at, at, at]);
   seedMemberRoleAccount(r.sqlite);
 }
 
@@ -179,7 +179,7 @@ async function dispatched(r: Rig): Promise<number> {
 async function titlesQuietSession(r: Rig): Promise<number> {
   const quietSince = NOW - 3_600_000;
   r.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent) VALUES ('proj_1', 's_quiet', 'machine_1', 'tok_1', ?, ?, 'claude-code')`, [quietSince, quietSince]);
-  r.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s_quiet' AS session_id,'p_quiet' AS prompt_id,'e_quiet' AS event_id,'a session gone quiet' AS text,'user' AS origin,'h_quiet' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at,1 AS processed)`, [quietSince, quietSince, quietSince]);
+  insertFixtureEvents(r.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s_quiet' AS session_id,'p_quiet' AS prompt_id,'e_quiet' AS event_id,'a session gone quiet' AS text,'user' AS origin,'h_quiet' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at,1 AS processed)`, [quietSince, quietSince, quietSince]);
   await publishFixture({ sqlite: r.sqlite, serverEnv: r.env });
   try {
     await backfillTitles(r.env, NOW, 'idle');

@@ -47,7 +47,7 @@ test.each(['session', 'agent'] as const)('a %s reread during a held directory cu
   });
 });
 
-test('input arriving during a publication read keeps its valid prefix and leaves the new input due', async () => {
+test.each(['ended_at', 'occurred_started_at', 'occurred_ended_at'])('a publication racing a change of %s alone settles it and leaves arriving input due', async column => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN;
     const id = 'tx_abcdef0123456789abcdef0123456789';
@@ -59,10 +59,12 @@ test('input arriving during a publication read keeps its valid prefix and leaves
       if (append) {
         append = false;
         await captureDocumentTranscript(db, blobs, 'session', id, user('second', 'second prompt') + reply('second reply'), at + MIN, first.length, 'codex');
+        await db.prepare(`UPDATE sessions SET ${column}=1 WHERE session_id='session'`).run();
       }
       return get(...args);
     };
     await publishDocuments(env, at + 20 * MIN, limits());
+    expect(await one(db, 'SELECT ended_at,occurred_started_at,occurred_ended_at FROM sessions'), target).toEqual({ ended_at: null, occurred_started_at: null, occurred_ended_at: null });
     expect(await one(db, 'SELECT due_at FROM session_documents'), target).toEqual({ due_at: 0 });
     expect(Number((await one(db, 'SELECT published_offset FROM transcript_publication'))!.published_offset), target).toBeGreaterThanOrEqual(first.length);
     const held = (await db.prepare('SELECT prompt_id,preview FROM session_prompts').all()).results;

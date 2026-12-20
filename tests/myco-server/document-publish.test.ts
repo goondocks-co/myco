@@ -42,7 +42,7 @@ import { captureDocumentSession, captureDocumentTranscript, documentFileStores }
 
 const withDocumentStores = documentFileStores(20);
 afterAll(() => withDocumentStores.close());
-import { envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
+import { queueFixtureEvents, envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
 import { MIN, tx, item, user, reply, call, output, limits, one, counters, ran, seedRecords, queueLocatorRepair } from './helpers/document-publication.js';
 
 test('a transcript publishes after a failed pass, its closed turn takes a late result in place, and the old version retires', async () => {
@@ -554,6 +554,7 @@ test('portable backups restore published document bodies and frontiers into dest
     await db.prepare(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
       SELECT 'project','portable-output','portable',token_id,'tool.use','cli',json_set(?,'$.outputBlob',(SELECT blob_key FROM session_chunks WHERE kind='page' LIMIT 1)),'hash',1,1 FROM events LIMIT 1`)
       .bind(JSON.stringify({toolCallId:uuid(99200),toolName:'Read',input:{}})).run();
+    await db.prepare(queueFixtureEvents("project_id='project' AND event_id='portable-output'")).run();
     const reference=(await db.prepare(`UPDATE event_refs SET output_blob=(SELECT blob_key FROM session_chunks WHERE kind='body' LIMIT 1)
       WHERE event_id='portable-output' RETURNING event_id,output_blob`).first<Record<string,unknown>>())!;
     const metadataId='tx_00000000000000000000000000000999';
