@@ -180,6 +180,10 @@ describe('where a repository stands', () => {
     const deep = repository(path.join(base, 'a', 'b', 'c', 'd'), 'deep', null);
     expect([named(deep), named(repository(path.join(base, 'a'), 'near', null)), named(repository(base, 'top', null))]).toEqual([['d', 'c', 'b'], ['a'], []]);
     expect([named(deep, [path.join(base, 'a', 'b')]), named(deep, ['~/a/b/c/d'])]).toEqual([['d', 'c'], []]);
+    // A captured folder that cannot be read still bounds them by its spelling; around a repository that cannot be, none is named.
+    const loop = path.join(base, 'a', 'b', 'loop');
+    fs.symlinkSync(loop, loop);
+    expect([named(deep, [loop]), named(path.join(loop, 'x', 'y'))]).toEqual([['d', 'c'], []]);
     fs.symlinkSync(path.join(base, 'a', 'b'), path.join(base, 'linked'));
     expect(enclosingFolders(path.join(base, 'linked', 'c', 'd', 'deep'), [], mycoHome, { home: base })).toEqual(enclosingFolders(deep, [], mycoHome, { home: base }));
     expect(enclosingFolders(deep, [], mycoHome, { home: base })[0]!.key).toBe(rootKeyFor(path.dirname(deep), mycoHome));
@@ -502,7 +506,7 @@ describe('myco member auto-join', () => {
     expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ root, records: 1 }]);
   });
 
-  it('connects an idle clone and delivers held capture once its origin joins, while honoring a dismissal', async () => {
+  it('connects an idle clone and delivers held capture once its origin joins, while honoring a dismissal and a folder never asked about outside every captured one', async () => {
     const source = repository(path.join(base, 'Repos'), 'source repo', 'https://github.com/acme/source.git');
     execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'initial', '--allow-empty'], { cwd: source });
     const clone = path.join(base, 'copy');
@@ -517,6 +521,12 @@ describe('myco member auto-join', () => {
     expect(appendPending(route, 'sess-clone', [event], undefined, { mycoHome, now: at })).toBe('pending');
     const dismissed = path.join(base, 'dismissed');
     execFileSync('git', ['clone', '-q', source, dismissed]);
+    const apart = path.join(base, 'scratch', 'apart'), captured = path.join(base, 'Repos', 'scratch', 'captured');
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.quiet_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify([apart, captured].map(path.dirname)), `mem_${TEST_MACHINE_ID}`]);
+    for (const root of [apart, captured]) {
+      execFileSync('git', ['clone', '-q', source, root]);
+      await join(['--root', root]);
+    }
     await join(['--root', dismissed]);
     const decision = await asOwnerPost(rig.env.db, `/api/uncaptured/${TEST_MACHINE_ID}/${rootKeyFor(dismissed, mycoHome)}/dismiss`, {});
     expect((await worker.fetch(decision, { ...rig.env.env, ...OWNER_ENV })).status).toBe(200);
@@ -529,7 +539,7 @@ describe('myco member auto-join', () => {
     await joinPass(mycoHome, { fetch: offlineWithdrawal })(Date.now() + 60_000, { force: false });
     expect(rig.env.sqlite.query('SELECT project_id, origin_path, branch FROM sessions WHERE session_id = ?').get('sess-clone'))
       .toEqual({ project_id: (joined as { projectId: string }).projectId, origin_path: clone, branch: 'clone-branch' });
-    expect(readRegistryEntry(dismissed, mycoHome)).toBeNull();
+    expect([dismissed, apart, captured].map(root => readRegistryEntry(root, mycoHome)?.projectId ?? null)).toEqual([null, null, (joined as { projectId: string }).projectId]);
     expect(uncaptured().map(row => row.label)).toEqual(['copy']);
     await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
     expect(uncaptured()).toEqual([]);
@@ -664,9 +674,11 @@ describe('myco member auto-join', () => {
 
   it('reads the folders the Deployment holds now before deciding, not the ones this machine last cached', async () => {
     const root = repository(path.join(base, 'elsewhere'), 'gadget', 'https://github.com/acme/gadget.git');
-    // The folder is added on the dashboard; this machine's cache still holds the old set.
+    // The folder is added on the dashboard, with one that cannot be read; this machine's cache still holds the old set.
+    const loop = path.join(base, 'loop');
+    fs.symlinkSync(loop, loop);
     rig.env.sqlite.run(`INSERT OR REPLACE INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.auto_join_roots', ?, 1, ?)`,
-      [TEST_MACHINE_ID, JSON.stringify([path.join(base, 'Repos'), path.join(base, 'elsewhere')]), `mem_${TEST_MACHINE_ID}`]);
+      [TEST_MACHINE_ID, JSON.stringify([path.join(base, 'Repos'), path.join(base, 'elsewhere'), loop]), `mem_${TEST_MACHINE_ID}`]);
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
   });
 

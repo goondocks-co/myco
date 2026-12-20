@@ -199,8 +199,8 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const leaves = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
   const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, repo.rootKey) ? leaves.connectRoots[repo.rootKey]! : null;
   const candidate = connectTo === null ? localOrigin ?? connectedOrigin(repo.root, mycoHome) : null;
-  const placement = placeRepository(repo, leaves, { connectedOrigin: candidate !== null });
   const asked = askedAbout(repo, leaves, mycoHome);
+  const placement = placeRepository(repo, leaves, { origin: candidate === null ? undefined : { asked } });
   const origin = placement === 'connected' ? candidate : null;
   // Ordinary leave markers accept a new dashboard connection; logout markers require an explicit local join.
   const left = leftForConnection(repo.rootKey, mycoHome, connectTo);
@@ -280,7 +280,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       const source = readRegistryEntryResult(origin.root, mycoHome);
       if (source.status !== 'present' || source.entry.projectId !== projectId || source.entry.serverUrl !== serverUrl) return { status: 'unavailable' as const };
       const current = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
-      if (current.connectionRootKey !== null || placeRepository(repo, current, { connectedOrigin: true }) !== 'connected') {
+      if (current.connectionRootKey !== null || placeRepository(repo, current, { origin: { asked: askedAbout(repo, current, mycoHome) } }) !== 'connected') {
         return { status: 'unavailable' as const };
       }
     }

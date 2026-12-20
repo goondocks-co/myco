@@ -304,7 +304,7 @@ describe('Health', () => {
   it('says one count in the list and beside Health, counting the repositories not captured yet', async () => {
     server(routes({
       '/api/uncaptured': () => Response.json({ items: [{ machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: 'mem_ada', label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, group: null, within: null }], groups: [], cursor: null }),
+        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null }], groups: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });

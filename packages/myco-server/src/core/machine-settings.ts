@@ -343,12 +343,21 @@ export function dismissMachineRoot(
     : refused);
 }
 
-/** Never ask about any repository of a machine in one folder, known by its key and listed by its name. */
+/**
+ * Never ask about any repository of a machine in one folder, known by its key. It is listed by its name and the name of
+ * the folder around it, `within`, and where another is listed so already, by the repository in it the choice was made by.
+ */
 export function quietMachineFolder(
-  db: RelationalStore, { machineId, folder, actor, now }: { machineId: string; folder: EnclosingFolder; actor: string; now: number }, alongside: Alongside = {},
+  db: RelationalStore, { machineId, folder, within, label, actor, now }: { machineId: string; folder: EnclosingFolder; within: string | null; label: string; actor: string; now: number },
+  alongside: Alongside = {},
 ): Promise<RootsWrite> {
-  const limit = MACHINE_SETTING_SPECS[QUIET_FOLDERS_LEAF].maxItems;
-  return editMachineRoots(db, machineId, actor, now, [{ leaf: QUIET_FOLDERS_LEAF, edit: current => ({ ...current, [folder.key]: folder.name }) }], alongside,
+  const { maxItems: limit, maxChars } = MACHINE_SETTING_SPECS[QUIET_FOLDERS_LEAF];
+  const placed = within === null ? folder.name : `${folder.name} in ${within}`;
+  const listed = (current: object): string => {
+    const taken = Object.entries(current).some(([key, name]) => key !== folder.key && name === placed);
+    return [taken ? `${placed} (with ${label})` : placed, placed].find(name => name.length <= maxChars) ?? folder.name;
+  };
+  return editMachineRoots(db, machineId, actor, now, [{ leaf: QUIET_FOLDERS_LEAF, edit: current => ({ ...current, [folder.key]: listed(current) }) }], alongside,
     (_edit, { refused, current }) => Object.keys(current ?? {}).length >= limit
       ? `this machine already holds ${limit} folders Myco never asks about; remove some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{key}/restore and {"folder":true} for one`
       : refused);

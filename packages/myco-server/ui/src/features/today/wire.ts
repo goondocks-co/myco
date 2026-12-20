@@ -169,8 +169,8 @@ export interface UncapturedRootItem {
   held: HeldState;
   firstSeenAt: number;
   lastSeenAt: number;
-  /** The key of the folder it is asked about by, in `groups`; null for one asked about alone. */
-  group: string | null;
+  /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
+  groups: string[];
   /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
   within: string | null;
 }
@@ -181,6 +181,8 @@ export interface UncapturedGroup {
   machineName: string | null;
   /** The folder, by the key its machine gave it and its name, never a path. */
   folder: { key: string; name: string };
+  /** The name of the folder around it, where another in `groups` has the same name; null otherwise. */
+  within: string | null;
   /** One repository in it, which a dismissal of the folder names. */
   rootKey: string;
   /** How many wait in it, and in how many work is no longer kept, over every page. */
@@ -193,6 +195,8 @@ export interface UncapturedAnswer {
   items: UncapturedRootItem[];
   /** The folders that hold three or more of every repository that waits, the same on every page. */
   groups: UncapturedGroup[];
+  /** How many repositories wait, each counted once, and in how many work is no longer kept, over every page. */
+  waiting: { repositories: number; losing: number };
   /** Passed back as `cursor` for the next page; null on the last. */
   cursor: string | null;
 }

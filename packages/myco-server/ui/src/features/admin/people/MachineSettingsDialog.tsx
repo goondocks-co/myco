@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
+import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, HELD_CAPTURE_TTL_DAYS, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { Button, Dialog, DialogContent, DialogFooter, IconButton, Input } from '../../../design';
 import { ApiError, fetchJson, postJson, putJson } from '../../../lib/api';
 import type { EffectiveSetting } from '@goondocks/myco-shared/settings-contract';
@@ -64,7 +64,7 @@ const FIELDS: readonly FolderField[] = [
   {
     leaf: 'capture.quiet_roots',
     title: 'Folders Myco never asks about',
-    note: 'A repository in one of these folders is never listed in Needs you or named to your agents. What they do there is still kept for a while, so connecting it later loses nothing. In a folder it captures, a repository that can join a project by itself still does.',
+    note: `A repository in one of these folders is never listed in Needs you or named to your agents. What they do there is held for ${HELD_CAPTURE_TTL_DAYS} days and then discarded, so connecting one later keeps only those days. In a folder it captures, a repository that can join a project by itself still does.`,
     none: 'None here. Every repository it doesn’t capture is listed in Needs you, unless you chose its folder there.',
     addLabel: 'Folder never to ask about',
     placeholder: '~/scratch',
@@ -149,7 +149,7 @@ const CHOICES = [
     leaf: QUIET_FOLDERS_LEAF, folder: true,
     title: 'Folders you chose in Needs you',
     none: 'None: you haven’t chosen a folder there.',
-    note: 'Myco never asks about a repository in one of these. Ask again to see those there the next time an agent works in one.',
+    note: 'Myco never asks about a repository in one of these, as for the folders above. Ask again to see those there the next time an agent works in one.',
   },
   {
     leaf: DISMISSED_ROOTS_LEAF, folder: false,

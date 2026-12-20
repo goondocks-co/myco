@@ -119,12 +119,14 @@ const ATTENTION: AttentionAnswer = {
 /** A repository a member's machine is not capturing yet. */
 const repository = (over: Partial<UncapturedRootItem> = {}): UncapturedRootItem => ({
   machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: ADMIN.member.id, label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR, group: null, within: null,
+  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR, groups: [], within: null,
   ...over,
 });
+/** What `GET /api/uncaptured` answers while only these wait, none in a folder asked about as one. */
+const waitingOn = (items: UncapturedRootItem[] = []) => ({ items, groups: [] as UncapturedGroup[], waiting: { repositories: items.length, losing: items.filter((item) => item.held !== 'held').length } });
 /** Three of them in one folder of Ada's, and the folder they are asked about by. */
-const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, rootKey: 'e1', repositories: 3, losing: 0 };
-const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, rootKey: `e${index + 1}`, group: CLAUDE.folder.key, within: label === 's1' ? 'claude' : null }));
+const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, within: null, rootKey: 'e1', repositories: 3, losing: 0 };
+const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, rootKey: `e${index + 1}`, groups: [CLAUDE.folder.key], within: label === 's1' ? 'claude' : null }));
 
 /** Capture as Ada reads it: her own machine by its name, and Lin's, whose name is served to Lin alone, as Lin's. */
 const CAPTURE: CaptureRow[] = [
@@ -169,7 +171,7 @@ const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'attention' |
   '/api/spores': () => Response.json(over.spores ?? { spores: SPORES, total: SPORES.length, maxPage: 200 }),
   '/api/work': () => Response.json(over.work ?? WORK),
   '/api/attention': () => Response.json(over.attention ?? ATTENTION),
-  '/api/uncaptured': () => Response.json(over.uncaptured ?? { items: [] }),
+  '/api/uncaptured': () => Response.json({ ...waitingOn((over.uncaptured as { items?: UncapturedRootItem[] } | undefined)?.items), ...over.uncaptured as object }),
   '/api/status': () => Response.json(over.status ?? { capture: CAPTURE, unavailable: [], projects: [], workers: { available: true, workersBusy: 0, runsQueued: 0, recentWithinMs: 0, fleet: [] } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
   '/api/recovery/exports': () => Response.json({ supported: false, reason: 'no producer here', schedule: { unreadable: 'not read' } }),
@@ -735,7 +737,7 @@ describe('Today', () => {
     let waiting = [repository(), repository({ machineId: 'mt_buildbox_mach', machineName: null, rootKey: 'ffeeddccbbaa9988', label: 'notes', remote: null, reason: 'no_remote', held: 'full', misses: 1, lastSeenAt: NOW - 20 * MINUTE })];
     server({
       ...day(),
-      '/api/uncaptured': () => Response.json({ items: waiting }),
+      '/api/uncaptured': () => Response.json(waitingOn(waiting)),
       '/api/uncaptured/mt_studio_machine/a1b2c3d4e5f60718/connect': (url, init) => {
         posts.push({ path: url.pathname, body: JSON.parse(String(init?.body)) });
         waiting = waiting.slice(1);
@@ -854,7 +856,7 @@ describe('Today', () => {
     let waiting = [repository()];
     server({
       ...day(),
-      '/api/uncaptured': () => Response.json({ items: waiting }),
+      '/api/uncaptured': () => Response.json(waitingOn(waiting)),
       '/api/uncaptured/mt_studio_machine/a1b2c3d4e5f60718/dismiss': (_url, init) => {
         const body = JSON.parse(String(init?.body)) as { folder?: string };
         bodies.push(body);
@@ -880,20 +882,21 @@ describe('Today', () => {
   it('asks about a folder of repositories once, shows them when asked, and ends it with one choice', async () => {
     screenWidth(1280);
     const bodies: unknown[] = [];
-    let answer = { items: IN_CLAUDE, groups: [CLAUDE] }, refuse = true;
+    let answer = { ...waitingOn(IN_CLAUDE), groups: [CLAUDE] }, refuse = true;
     server({
       ...day(),
       '/api/uncaptured': () => Response.json(answer),
       '/api/uncaptured/mt_studio_machine/e1/dismiss': (_url, init) => {
         bodies.push(JSON.parse(String(init?.body)));
         if (refuse) { refuse = false; return Response.json({ error: 'bad_request', reason: 'words the dashboard never matches' }, { status: 400 }); }
-        answer = { items: [], groups: [] };
+        answer = waitingOn();
         return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'e1', folder: 'claude' });
       },
     });
     mount('/');
     const row = await present('[data-repository-folder]');
     expect(row.textContent).toContain('3 repositories in claude');
+    expect(row.textContent).toContain('held for 7 days and then discarded, whether or not Myco asks. To undo “Never ask”, choose Change folders on the machine’s page.');
     expect(row.querySelector('[data-repository]')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
     expect([...row.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent)).toEqual(['s1 in claude isn’t being captured yet', 's2 isn’t being captured yet', 's3 isn’t being captured yet']);
@@ -906,7 +909,7 @@ describe('Today', () => {
 
   it('counts a folder\'s repositories with the rest in one line, and reviews the folder beside each one alone', async () => {
     screenWidth(1280);
-    server(day({ uncaptured: { items: [...IN_CLAUDE, repository()], groups: [{ ...CLAUDE, repositories: 120, losing: 2 }] } }));
+    server(day({ uncaptured: { items: [...IN_CLAUDE, repository()], groups: [{ ...CLAUDE, within: 'work', repositories: 120, losing: 2 }], waiting: { repositories: 121, losing: 2 } } }));
     mount('/');
     const group = await present('[data-repositories]');
     expect(group.textContent).toContain('121 repositories aren’t being captured yetWork in 2 of them isn’t being kept.');
@@ -915,6 +918,7 @@ describe('Today', () => {
     expect(review.querySelectorAll('[data-repository]')).toHaveLength(1);
     fireEvent.click(within(review).getByRole('button', { name: 'Show them' }));
     expect(review.querySelectorAll('[data-repository]')).toHaveLength(4);
+    expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('120 repositories in claude in work');
     expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('These are the 3 most recent. The machine’s page lists every one.');
   });
 

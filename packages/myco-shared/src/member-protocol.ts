@@ -186,7 +186,7 @@ export const MACHINE_SETTING_SPECS = {
   'capture.connect_roots': { type: 'root-map', maxItems: 256, default: {} as Record<string, string>, serverWritten: true },
   /**
    * Folders whose repositories this machine never asks about: one that does not join on its own is neither listed in
-   * "Needs you" nor named to an agent, inside a captured folder too. One that can join still does.
+   * "Needs you" nor named to an agent, inside a captured folder too. There, one that can join still does.
    */
   'capture.quiet_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'capture', default: [] as string[] },
   /**
@@ -194,7 +194,7 @@ export const MACHINE_SETTING_SPECS = {
    * again: the Deployment no longer lists them, whatever the machine reports.
    */
   'capture.dismissed_roots': { type: 'root-labels', maxItems: 1024, maxChars: REPOSITORY_LABEL_MAX, default: {} as Record<string, string>, serverWritten: true },
-  /** Folders chosen in "Needs you" as never to be asked about, by the key the machine gave each, with its name: they count as `capture.quiet_roots` do. */
+  /** Folders chosen in "Needs you" as never to be asked about, by the key the machine gave each, with its name and that of the folder around it: they count as `capture.quiet_roots` do. */
   'capture.quiet_folders': { type: 'root-labels', maxItems: 256, maxChars: REPOSITORY_LABEL_MAX, default: {} as Record<string, string>, serverWritten: true },
 } as const;
 export type MachineSettingLeaf = keyof typeof MACHINE_SETTING_SPECS;

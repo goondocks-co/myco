@@ -2,12 +2,12 @@ import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
-import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositories, losingWork, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type Waiting } from './Repositories';
+import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositories, RepositoryGroup, RepositoryItem, repositoriesTitle, type AllWaiting, type ConnectTarget } from './Repositories';
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
 import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
-import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedRootItem } from './wire';
+import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedAnswer, type UncapturedGroup, type UncapturedRootItem } from './wire';
 import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { warn: 'Needs attention', bad: 'Failing' } as const;
@@ -90,6 +90,7 @@ function TurnOff({ label, projectId, capability, done }: { label: string; projec
 export interface RepositoriesRead {
   items: UncapturedRootItem[] | undefined;
   groups: UncapturedGroup[] | undefined;
+  waiting: UncapturedAnswer['waiting'] | undefined;
   pending: boolean;
   error: unknown;
 }
@@ -147,12 +148,12 @@ function rowsOf({ admin, answer, repositories, server, now, projectName }: Needs
     const words = serverItemWords(item);
     return { key: serverItemKey(item), tone: item.tone, title: words.title, render: () => <NeedsYouItem key={serverItemKey(item)} tone={item.tone} words={words} /> };
   });
-  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [] }, now, admin)];
+  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, now, admin)];
 }
 
 /** One repository, or one folder that holds them all, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
-function waitingRows(waiting: Waiting, now: number, admin: boolean): Row[] {
-  const tone = losingWork(waiting) ? 'bad' : 'warn';
+function waitingRows(waiting: AllWaiting, now: number, admin: boolean): Row[] {
+  const tone = waiting.waiting.losing > 0 ? 'bad' : 'warn';
   const [group, ...groups] = waiting.groups, [alone, ...others] = loneRepositories(waiting);
   if (group === undefined && alone === undefined) return [];
   if (group === undefined && others.length === 0) {

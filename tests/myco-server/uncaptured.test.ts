@@ -382,12 +382,14 @@ const folder = (name: string) => ({ key: Buffer.from(name.padEnd(16, '.')).toStr
 
 describe('sorting waiting repositories into folders', () => {
   const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, held: 'held', folders: folders.map(folder) });
-  const sorted = (roots: WaitingRoot[]) => waitingGroups(roots).map((group) => [group.folder.name, group.roots.length]);
+  const sorted = (roots: WaitingRoot[]) => waitingGroups(roots).map(({ folder: { name }, within, roots }) => [within === null ? name : `${name} in ${within}`, roots.length]);
   const many = (count: number, from: number, ...folders: string[]) => Array.from({ length: count }, (_, i) => repo(from + i, ...folders));
   it.each([
-    ['a tie goes to the nearest folder', many(3, 0, 'near', 'far', 'farther'), [['near', 3]]],
-    ['the fullest folder wins over one nearer', [...many(3, 0, 'near', 'far'), repo(9, 'far')], [['far', 4]]],
-    ['a nested folder whose repositories lie too deep to name the outer one stands beside it', [...many(4, 0, 'outer'), ...many(3, 10, 'inner', 'between', 'below')], [['outer', 4], ['inner', 3]]],
+    ['folders that hold the same are asked about by the nearest', many(3, 0, 'near', 'far', 'farther'), [['near in far', 3]]],
+    ['one or two more beside it never widen the question', [...many(20, 0, 'claude', 'work', 'code'), repo(30, 'client', 'work', 'code'), repo(31, 'code')], [['claude in work', 20]]],
+    ['three more beside it do, at once for every folder inside', [...many(14, 0, 'a', 'work'), ...many(14, 20, 'b', 'work'), ...many(14, 40, 'c', 'work')], [['work', 42]]],
+    ['what a nested folder leaves is asked about by the outer one, which counts all it holds', [...many(5, 0, 'in', 'mid', 'out'), ...many(2, 10, 'mid', 'out'), ...many(2, 20, 'out')], [['in in mid', 5], ['out', 9]]],
+    ['a nested folder whose repositories lie too deep to name the outer one stands beside it', [...many(4, 0, 'outer'), ...many(3, 10, 'inner', 'between', 'below')], [['outer', 4], ['inner in between', 3]]],
     ['exactly three are a group and two are not', [...many(3, 0, 'three'), ...many(2, 10, 'two')], [['three', 3]]],
     ['repositories that share nothing are no group', [repo(0, 'a'), repo(1, 'b'), repo(2), repo(3)], []],
   ] as const)('%s, in any order', (_name, roots, groups) => {
@@ -428,7 +430,8 @@ async function folderRig(target: 'self-hosted' | 'D1') {
     /** What waits, as the machine's own person reads it: each folder with its count, and each repository alone. */
     waiting: async () => {
       const { body } = await browser('/api/uncaptured');
-      return { groups: body.groups.map((g: any) => [g.folder.name, g.repositories, g.losing]), alone: body.items.filter((i: any) => i.group === null).map((i: any) => i.within === null ? i.label : `${i.label} in ${i.within}`).sort() };
+      const named = (name: string, within: string | null) => within === null ? name : `${name} in ${within}`;
+      return { groups: body.groups.map((g: any) => [named(g.folder.name, g.within), g.repositories, g.losing]), alone: body.items.filter((i: any) => i.groups.length === 0).map((i: any) => named(i.label, i.within)).sort() };
     },
     choose: (n: number, body: object, sub?: string) => browser(`/api/uncaptured/machine_2/${keyOf(n)}/dismiss`, body, sub),
   };
@@ -449,7 +452,7 @@ for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waitin
       expect(await r.choose(0, { folderKey: scratch.key })).toEqual({ status: 200, body: { dismissed: true, machineId: 'machine_2', rootKey: keyOf(0), folder: 'claude' } });
       expect(await r.waiting()).toEqual({ groups: [], alone: ['s1'] });
       const leaf = async (name: string) => (await r.browser('/api/machines/machine_2/settings')).body.leaves.find((row: any) => row.leaf === name).value;
-      expect([await leaf('capture.quiet_folders'), await leaf('capture.dismissed_roots')]).toEqual([{ [scratch.key]: 'claude' }, {}]);
+      expect([await leaf('capture.quiet_folders'), await leaf('capture.dismissed_roots')]).toEqual([{ [scratch.key]: 'claude in work' }, {}]);
 
       // A machine that has not heard of the choice yet reports one made since; a remote the Deployment can place still joins.
       expect(await r.report(41, around)).toEqual({ persisted: false });
@@ -474,6 +477,28 @@ for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waitin
       // A report that names no folder, as the previous release sends it, waits alone.
       for (const n of [5, 6, 7]) await r.machine('/members/uncaptured', { rootKey: keyOf(n), label: `s${n}`, reason: 'outside_folders' });
       expect(await r.waiting()).toEqual({ groups: [], alone: ['s2', 's3', 's5', 's6', 's7'] });
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('tells folders of one name apart by the folder around each, and by a repository in it where that is the same too', async () => {
+    const r = await folderRig(target), same = (n: number) => ({ key: keyOf(900 + n), name: 'worktrees' });
+    try {
+      for (const [at, around] of ['alpha', 'beta', 'beta'].entries()) for (let n = 0; n < 3; n += 1) await r.report(at * 10 + n, [same(at), { key: keyOf(950 + at), name: around }]);
+      expect((await r.waiting()).groups).toEqual([['worktrees in alpha', 3, 0], ['worktrees in beta', 3, 0], ['worktrees in beta', 3, 0]]);
+      for (const at of [0, 1, 2]) expect((await r.choose(at * 10, { folderKey: same(at).key })).status).toBe(200);
+      const { value } = (await r.browser('/api/machines/machine_2/settings')).body.leaves.find((row: any) => row.leaf === 'capture.quiet_folders');
+      expect(value).toEqual({ [same(0).key]: 'worktrees in alpha', [same(1).key]: 'worktrees in beta', [same(2).key]: 'worktrees in beta (with s20)' });
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('gives a folder the number its choice clears, and counts each repository once in all', async () => {
+    const r = await folderRig(target), inner = folder('in'), mid = folder('mid'), out = folder('out');
+    try {
+      for (let n = 0; n < 9; n += 1) await r.report(n, n < 5 ? [inner, mid, out] : n < 7 ? [mid, out] : [out], n === 0 ? { held: 'full' } : {});
+      await r.report(20, []);
+      expect([await r.waiting(), (await r.browser('/api/uncaptured')).body.waiting]).toEqual([{ groups: [['in', 5, 1], ['out', 9, 1]], alone: ['s20'] }, { repositories: 10, losing: 1 }]);
+      await r.choose(8, { folderKey: out.key });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s20'] });
     } finally { await r.close(); }
   }, 60_000);
 

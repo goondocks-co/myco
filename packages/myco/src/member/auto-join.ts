@@ -413,17 +413,19 @@ function underAny(root: string, entries: readonly string[], home: string): boole
 }
 
 /**
- * Where a repository stands for joining: told to connect, or a clone of a connected repository on this machine; under a
- * folder the machine captures; or outside them. A dismissed repository does not follow its origin.
+ * Where a repository stands for joining: told to connect, or a clone of a connected repository on this machine, its
+ * `origin`; under a folder the machine captures; or outside them. A dismissed repository does not follow its origin, nor
+ * does one its person is not asked about, unless it lies under a captured folder.
  */
 export function placeRepository(
   repo: Pick<Repository, 'root' | 'rootKey'>,
   leaves: Pick<AutoJoinLeaves, 'autoJoinRoots' | 'connectRoots'> & Partial<Pick<AutoJoinLeaves, 'dismissedRoots'>>,
-  opts: { home?: string; connectedOrigin?: boolean } = {},
+  opts: { home?: string; origin?: { asked: boolean } } = {},
 ): Placement {
   if (Object.hasOwn(leaves.connectRoots, repo.rootKey)) return 'connected';
-  if (opts.connectedOrigin && !Object.hasOwn(leaves.dismissedRoots ?? {}, repo.rootKey)) return 'connected';
-  return underAny(repo.root, leaves.autoJoinRoots, opts.home ?? os.homedir()) ? 'eligible' : 'outside_folders';
+  const captured = underAny(repo.root, leaves.autoJoinRoots, opts.home ?? os.homedir());
+  if (opts.origin && (captured || opts.origin.asked) && !Object.hasOwn(leaves.dismissedRoots ?? {}, repo.rootKey)) return 'connected';
+  return captured ? 'eligible' : 'outside_folders';
 }
 
 /** Every folder around `root`, nearest first, in the spelling the disk holds. */
@@ -448,18 +450,24 @@ export function askedAbout(
 
 /**
  * The folders around a repository that "Needs you" may group it by, nearest first: none that is, or holds, the home
- * folder or a folder the machine captures. A folder whose name no report may carry is left out.
+ * folder or a folder the machine captures, one that cannot be read being known by its spelling. A folder whose name no
+ * report may carry is left out. They only name a question, so where they cannot be read there are none.
  */
 export function enclosingFolders(root: string, autoJoinRoots: readonly string[], mycoHome: string, opts: { home?: string } = {}): EnclosingFolder[] {
   const home = opts.home ?? os.homedir();
-  const bounds = [home, ...autoJoinRoots.flatMap((entry) => folderOf(entry, home) ?? [])].map((folder) => canonicalRootIdentity(folder));
+  const bounds = [home, ...autoJoinRoots.flatMap((entry) => folderOf(entry, home) ?? [])].flatMap((folder) => {
+    const spelled = real(folder);
+    try { return [spelled, canonicalRootIdentity(folder)]; } catch { return [spelled]; }
+  });
   const named: EnclosingFolder[] = [];
-  for (const folder of foldersAround(root)) {
-    const identity = canonicalRootIdentity(folder);
-    if (named.length === ENCLOSING_FOLDERS_MAX || bounds.some((bound) => within(bound, identity))) break;
-    const name = path.basename(folder);
-    if (repositoryLabelRefusal(name, REPOSITORY_LABEL_MAX) === null) named.push({ key: saltedRootKey(identity, mycoHome), name });
-  }
+  try {
+    for (const folder of foldersAround(root)) {
+      const identity = canonicalRootIdentity(folder);
+      if (named.length === ENCLOSING_FOLDERS_MAX || bounds.some((bound) => within(bound, identity) || within(bound, folder))) break;
+      const name = path.basename(folder);
+      if (repositoryLabelRefusal(name, REPOSITORY_LABEL_MAX) === null) named.push({ key: saltedRootKey(identity, mycoHome), name });
+    }
+  } catch { return []; }
   return named;
 }
 
@@ -611,7 +619,7 @@ export function joinStanding(root: string, rootKey: string, serverUrl: string, m
   const left = leftForConnection(rootKey, mycoHome, connectTo);
   const asked = askedAbout({ root, rootKey }, leaves, mycoHome);
   if (left !== 'ready') return { standing: left, leaves, state, asked };
-  const moved = settingsMoved(state, { placement: placeRepository({ root, rootKey }, leaves, { connectedOrigin: state?.quietOrigin }), connectTo, asked });
+  const moved = settingsMoved(state, { placement: placeRepository({ root, rootKey }, leaves, { origin: state?.quietOrigin && { asked } }), connectTo, asked });
   return { standing: moved || autoJoinDue(state, now) ? 'due' : 'waiting', leaves, state, asked };
 }
 

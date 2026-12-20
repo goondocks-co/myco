@@ -34,8 +34,8 @@ export interface UncapturedRootItem {
   held: HeldState;
   firstSeenAt: number;
   lastSeenAt: number;
-  /** The key of the folder it is asked about by, in `groups`; null for one asked about alone. */
-  group: string | null;
+  /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
+  groups: string[];
   /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
   within: string | null;
 }
@@ -46,9 +46,11 @@ export interface UncapturedGroup {
   machineName: string | null;
   /** The folder, by the key its machine gave it and its name, never a path. */
   folder: { key: string; name: string };
+  /** The name of the folder around it, where another in `groups` has the same name; null otherwise. */
+  within: string | null;
   /** One repository in it, which a dismissal of the folder names. */
   rootKey: string;
-  /** How many wait in it, and in how many work is no longer kept, over every page. */
+  /** How many wait in it, which are those a dismissal of it clears, and in how many work is no longer kept, over every page. */
   repositories: number;
   losing: number;
 }
@@ -58,6 +60,8 @@ export interface UncapturedAnswer {
   items: UncapturedRootItem[];
   /** The folders that hold three or more of every repository that waits, the same on every page. */
   groups: UncapturedGroup[];
+  /** How many repositories wait, each counted once, and in how many work is no longer kept, over every page. */
+  waiting: { repositories: number; losing: number };
   /** Passed back as `cursor` for the next page; null on the last. */
   cursor: string | null;
 }
@@ -68,16 +72,18 @@ export interface UncapturedAnswer {
  */
 export const handleListUncaptured = ownResource('uncaptured', ({ searchParams }) => ({ cursor: searchParams.get('cursor') ?? undefined }), result => {
   if (result.refused !== undefined) return badRequest(result.refused);
-  const groupOf = new Map(result.groups.flatMap(group => group.roots.map(root => [`${root.machineId}/${root.rootKey}`, group.folder.key] as const)));
+  const losing = (roots: readonly { held: string }[]): number => roots.filter(root => root.held !== 'held').length;
+  const held = result.groups.map(group => ({ ...group, holds: new Set(group.roots.map(root => root.rootKey)) }));
   const items = result.rows.map((row): UncapturedRootItem => ({
     machineId: row.machineId, machineName: result.names.get(row.machineId) ?? null, member: row.member, rootKey: row.rootKey, label: row.label,
     remote: row.remote, reason: isUncapturedReason(row.reason) ? row.reason : 'refused', misses: row.misses, held: isHeldState(row.held) ? row.held : 'held', firstSeenAt: row.firstSeenAt, lastSeenAt: row.lastSeenAt,
-    group: groupOf.get(`${row.machineId}/${row.rootKey}`) ?? null, within: result.shared.has(row.label) ? row.folders[0]?.name ?? null : null,
+    groups: held.filter(group => group.machineId === row.machineId && group.holds.has(row.rootKey)).map(group => group.folder.key),
+    within: result.shared.repositories.has(row.label) ? row.folders[0]?.name ?? null : null,
   }));
-  const groups = result.groups.map(({ machineId, folder, roots }): UncapturedGroup => ({
-    machineId, machineName: result.names.get(machineId) ?? null, folder, rootKey: roots[0]!.rootKey, repositories: roots.length, losing: roots.filter(root => root.held !== 'held').length,
+  const groups = result.groups.map(({ machineId, folder, within, rootKey, roots }): UncapturedGroup => ({
+    machineId, machineName: result.names.get(machineId) ?? null, folder, within: result.shared.folders.has(folder.name) ? within : null, rootKey, repositories: roots.length, losing: losing(roots),
   }));
-  return ok({ items, groups, cursor: result.cursor } satisfies UncapturedAnswer);
+  return ok({ items, groups, waiting: { repositories: result.waiting.length, losing: losing(result.waiting) }, cursor: result.cursor } satisfies UncapturedAnswer);
 });
 
 /** What the connect takes: the project to join, or none for the one the remote names, or one created for it. */

@@ -17,7 +17,7 @@ import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
 import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
-import { sharedNames, waitingGroups } from './waiting-folders.js';
+import { folderAround, sharedNames, waitingGroups } from './waiting-folders.js';
 import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
@@ -170,7 +170,7 @@ async function quiet({ db, memberId, now, placed }: PlacementActor, folderKey: s
   const { machineId, rootKey, reported, documents } = placed;
   const folder = reported?.folders.find(({ key }) => key === folderKey);
   if (!reported || !folder) return { refused: 'absent' as const };
-  const written = await quietMachineFolder(db, { machineId, folder, actor: memberId, now },
+  const written = await quietMachineFolder(db, { machineId, folder, within: folderAround(reported.folders, folder.key), label: reported.label, actor: memberId, now },
     { documents, guards: [stillReported(machineId, rootKey, memberId, reported.remote)], writes: [clearUncapturedUnder(machineId, folder.key)] });
   if (!written.applied) return { refused: written.reason, detail: written.detail };
   emit({ kind: 'repository_dismissed', machineId, actor: memberId });
@@ -216,7 +216,7 @@ export const repositoryReports = {
 
 /**
  * One page of the repositories the machines in scope could not capture, with the viewer's own machines named, and the
- * folders that hold many of them. Folders are counted over every one that waits, so each page says the same of them; a
+ * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them; a
  * first page that holds them all needs no second read.
  */
 export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor }: { cursor?: string }) {
@@ -225,5 +225,5 @@ export async function uncapturedRepositories({ db, memberId, now, admitted }: Me
   const waiting = cursor === undefined && page.cursor === null ? page.rows : await waitingRoots(db, { memberId, admitted, now });
   const groups = waitingGroups(waiting);
   const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups].map(row => row.machineId))]);
-  return { ...page, groups, shared: sharedNames(waiting), names };
+  return { ...page, waiting, groups, shared: { repositories: sharedNames(waiting.map(root => root.label)), folders: sharedNames(groups.map(group => group.folder.name)) }, names };
 }
