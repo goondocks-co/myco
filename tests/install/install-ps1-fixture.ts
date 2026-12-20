@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
     encoding: 'utf8', timeout: 60_000,
   });
   if (run.error) throw run.error;
+  console.error(`[install-ps1] PowerShell finished (exit ${run.status})`);
   expect(fs.existsSync(executed)).toBe(false);
   const sentUserAgents = fs.existsSync(userAgents) ? fs.readFileSync(userAgents, 'utf8').trim().split(/\r?\n/) : [];
   return { status: run.status, mycoHome, out: `${run.stdout}${run.stderr}`, home, exe, before, linkBefore, sentUserAgents };

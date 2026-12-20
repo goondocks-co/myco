@@ -79,14 +79,20 @@ export function stopRegisteredTestProcesses(root: string | undefined = process.e
 export function stopTestProcessGroup(pid: number, signal: NodeJS.Signals, root: string | undefined = process.env.MYCO_TEST_RUN_ROOT): void {
   if (process.platform === 'win32') return stopRegisteredTestProcesses(root);
   try { process.kill(-pid, signal); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return;
+    // Darwin also returns EPERM for a group containing only unreaped zombies.
+    if (code === 'EPERM' && process.platform === 'darwin' && !processSample(pid, 'live-group')) return;
+    throw error;
+  }
 }
 
-function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'command', override?: string) {
+function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'command' | 'live-group', override?: string) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('Test process PID must be positive');
   const native = process.platform === 'darwin' && !override;
   const command = override ?? (native ? testExecHelper('process-info', 'test-process-info.c', ['-lproc']) : 'ps');
-  const format = { rss: 'rss=', state: 'stat=', pgid: 'pgid=', command: 'command=' }[field];
+  const format = { rss: 'rss=', state: 'stat=', pgid: 'pgid=', command: 'command=', 'live-group': '' }[field];
   const args = native ? [String(pid), ...(field === 'rss' ? [] : [field])] : ['-o', format, '-p', String(pid)];
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error) throw result.error;

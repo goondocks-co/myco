@@ -279,69 +279,48 @@ describe('run-bun-tests guards', () => {
     }
   }), RUN_BOUND_MS * 2);
 
-  test.skipIf(process.platform === 'win32')('a failed phase remains a failed report when a later phase is interrupted', () => withReportDir(async (base) => {
-    const bin = fakeBun(base);
-    const reports = path.join(base, 'reports');
-    const ready = path.join(base, 'dom.ready');
-    let runner: ChildProcess | undefined;
-    const pending = runRunner(null, {
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-      MYCO_RUNNER_REPORT_DIR: reports,
-      FAKE_BUN_MODE: 'fail-then-delay',
-      FAKE_BUN_READY_FILE: ready,
-      FAKE_BUN_DELAY_MS: '10000',
-    }, [STDIN_FIXTURE, STREAM_FAULT_FIXTURE], (child) => { runner = child; });
-    try {
-      await waitFor(() => fs.existsSync(ready), 30_000, 'DOM phase after failed node phase');
-      runner!.kill('SIGTERM');
-      const result = await pending;
-      expect(result.status).toBe(143);
-      const dir = fs.readdirSync(reports).find((name) => name.startsWith('run-'))!;
-      expect(JSON.parse(fs.readFileSync(path.join(reports, dir, '.runner-outcome.json'), 'utf8')).status).toBe('failed');
-    } finally {
-      if (runner && alive(runner.pid!)) runner.kill('SIGKILL');
-    }
-  }), RUN_BOUND_MS + 10_000);
-
-  test.skipIf(process.platform === 'win32')('a failed phase survives SIGKILL during the next phase and later interrupted-run pruning', () => withReportDir(async (base) => {
-    const bin = fakeBun(base);
-    const reports = path.join(base, 'reports');
-    const ready = path.join(base, 'dom.ready');
-    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, MYCO_RUNNER_REPORT_DIR: reports };
-    let runner: ChildProcess | undefined;
-    const pending = runRunner(null, {
-      ...env,
-      FAKE_BUN_MODE: 'fail-then-delay',
-      FAKE_BUN_READY_FILE: ready,
-      FAKE_BUN_DELAY_MS: '10000',
-    }, [STDIN_FIXTURE, STREAM_FAULT_FIXTURE], (child) => { runner = child; });
-    let failedDir: string | undefined;
-    try {
-      await waitFor(() => fs.existsSync(ready), 30_000, 'DOM phase after failed node phase');
-      failedDir = fs.readdirSync(reports).filter((name) => name.startsWith('run-')).map((name) => path.join(reports, name))[0];
-      expect(JSON.parse(fs.readFileSync(path.join(failedDir!, '.runner-outcome.json'), 'utf8')).status).toBe('failed');
-      runner!.kill('SIGKILL');
-      expect((await pending).status).not.toBe(0);
-    } finally {
-      if (runner && alive(runner.pid!)) runner.kill('SIGKILL');
-      if (fs.existsSync(ready)) {
-        const childPid = Number(fs.readFileSync(ready, 'utf8'));
-        if (alive(childPid)) process.kill(childPid, 'SIGKILL');
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    test.skipIf(process.platform === 'win32')(`a failed report survives ${signal} during the next phase`, () => withReportDir(async (base) => {
+      const reports = path.join(base, 'reports');
+      const ready = path.join(base, 'dom.ready');
+      const env = { PATH: `${fakeBun(base)}${path.delimiter}${process.env.PATH}`, MYCO_RUNNER_REPORT_DIR: reports };
+      let runner: ChildProcess | undefined;
+      const pending = runRunner(null, {
+        ...env, FAKE_BUN_MODE: 'fail-then-delay', FAKE_BUN_READY_FILE: ready, FAKE_BUN_DELAY_MS: '10000',
+      }, [STDIN_FIXTURE, STREAM_FAULT_FIXTURE], (child) => { runner = child; });
+      let outcome: string;
+      try {
+        await waitFor(() => fs.existsSync(ready), 30_000, 'DOM phase after failed node phase');
+        outcome = reportFile(reports, '.runner-outcome.json');
+        expect(JSON.parse(fs.readFileSync(outcome, 'utf8')).status).toBe('failed');
+        runner!.kill(signal);
+        if (signal === 'SIGTERM') {
+          expect((await pending).status).toBe(143);
+          expect(JSON.parse(fs.readFileSync(outcome, 'utf8')).status).toBe('failed');
+          return;
+        }
+        expect((await pending).status).not.toBe(0);
+      } finally {
+        if (runner && alive(runner.pid!)) runner.kill('SIGKILL');
+        if (signal === 'SIGKILL' && fs.existsSync(ready)) {
+          const childPid = Number(fs.readFileSync(ready, 'utf8'));
+          if (alive(childPid)) process.kill(childPid, 'SIGKILL');
+        }
       }
-    }
-    for (let index = 0; index < 3; index += 1) {
-      const laterReady = path.join(base, `later-${index}.ready`);
-      let laterRunner: ChildProcess | undefined;
-      const later = runRunner(STDIN_FIXTURE, {
-        ...env, FAKE_BUN_READY_FILE: laterReady, FAKE_BUN_DELAY_MS: '10000',
-      }, [], (child) => { laterRunner = child; });
-      await waitFor(() => fs.existsSync(laterReady), 30_000, 'later interrupted phase');
-      laterRunner!.kill('SIGTERM');
-      expect((await later).status).toBe(143);
-    }
-    expect(fs.existsSync(failedDir!)).toBe(true);
-    expect(JSON.parse(fs.readFileSync(path.join(failedDir!, '.runner-outcome.json'), 'utf8')).status).toBe('failed');
-  }), RUN_BOUND_MS + 10_000);
+      for (let index = 0; index < 3; index += 1) {
+        const laterReady = path.join(base, `later-${index}.ready`);
+        let laterRunner: ChildProcess | undefined;
+        const later = runRunner(STDIN_FIXTURE, {
+          ...env, FAKE_BUN_READY_FILE: laterReady, FAKE_BUN_DELAY_MS: '10000',
+        }, [], (child) => { laterRunner = child; });
+        await waitFor(() => fs.existsSync(laterReady), 30_000, 'later interrupted phase');
+        laterRunner!.kill('SIGTERM');
+        expect((await later).status).toBe(143);
+      }
+      expect(fs.existsSync(outcome)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(outcome, 'utf8')).status).toBe('failed');
+    }), RUN_BOUND_MS + 10_000);
+  }
 
   test.skipIf(process.platform === 'win32')('failed report publication faults surface and passing phases fail when terminal publication fails', () => withReportDir(async (base) => {
     const bin = fakeBun(base);
@@ -506,14 +485,30 @@ describe('run-bun-tests guards', () => {
 
   test('samples, kills and fails a group that outlives its budget, leaving none of its processes', () => withReportDir(async (reports) => {
     const pidsFile = path.join(reports, 'fixture-children.pids');
+    fs.writeFileSync(path.join(reports, 'node'), 'ready');
+    const preload = path.join(reports, 'cleanup.mjs');
+    fs.writeFileSync(preload, `
+      const kill = process.kill;
+      let group;
+      process.kill = (pid, signal) => {
+        if (pid < 0 && signal === 'SIGTERM') group = pid;
+        if (pid === group) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+        return kill(pid, signal);
+      };
+    `);
     const { status, output, elapsedMs } = await runRunner(HANG_FIXTURE, {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(preload).href}`.trim(),
       ...REPORTS_EVERY_TEST,
       MYCO_RUNNER_HANG_FIXTURE: '1',
+      MYCO_RUNNER_CONFIG_READY_DIR: reports,
       MYCO_RUNNER_HANG_PIDS_FILE: pidsFile,
       MYCO_RUNNER_GROUP_BUDGET_MS: String(BUDGET_MS),
       MYCO_RUNNER_QUIET_MS: '500', MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '250',
       MYCO_RUNNER_REPORT_DIR: reports,
-    }, ['-t', 'blocks|token=s3cr3tvalue123']);
+    }, ['tests/fixtures/runner/dom_config_isolation_test.tsx', '-t', 'blocks|DOM preload|token=s3cr3tvalue123']);
+    expect(output).toContain('FAIL: node env cleanup SIGTERM');
+    if (process.platform === 'darwin') expect(output).not.toContain('FAIL: node env cleanup SIGKILL');
+    expect(output).toMatch(/FINISHED jsdom .*\(exit 0\)/);
 
     expect(status).toBe(124);
     expect(elapsedMs).toBeLessThan(RUN_BOUND_MS);
