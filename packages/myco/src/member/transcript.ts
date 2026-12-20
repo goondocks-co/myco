@@ -14,6 +14,7 @@ import { assertMemberTranscriptDestination } from './transcript-routing.js';
  * An agent the Deployment parses has none of that derived
  * here: the parse is the one writer of its turns.
  */
+import { heldDigestPrefix, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ import {
 } from './envelope.js';
 import { clearRefusalRetry, deferAfterRefusal, readSessionState, updateSessionState, type SessionState, type TranscriptPointer } from './session-state.js';
 import type { MemberSpool } from './spool.js';
-import type { HeldSegment, ServerClient } from './transport.js';
+import type { ServerClient } from './transport.js';
 
 let registry: SymbiontRegistry | undefined;
 const adapters = (): SymbiontRegistry => (registry ??= new SymbiontRegistry());
@@ -420,9 +421,9 @@ const settledLength = (pointer: TranscriptPointer, version: TranscriptVersion, i
  */
 function provenLength(pointer: TranscriptPointer, version: TranscriptVersion, held: readonly HeldSegment[], outgoing: (bytes: Uint8Array) => Uint8Array, spent: () => boolean): number | undefined {
   let at = pointer.nextOffset;
-  for (const { baseOffset, length, blob } of held) {
+  for (const { baseOffset, length, digestPrefix } of held) {
     if (at > pointer.nextOffset && spent()) break;
-    if (baseOffset !== at || at + length > version.bytes.length || blobKeyOf(outgoing(version.bytes.subarray(at, at + length))) !== blob) return undefined;
+    if (baseOffset !== at || at + length > version.bytes.length || heldDigestPrefix(blobKeyOf(outgoing(version.bytes.subarray(at, at + length)))) !== digestPrefix) return undefined;
     at += length;
   }
   return at > pointer.nextOffset ? at : undefined;

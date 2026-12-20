@@ -131,7 +131,7 @@ describe('a rewritten transcript sent in several segments', () => {
 
   it('keeps what it proved when its time runs out, and carries on from there', async () => {
     const { spool, pointer, ctx, opts } = setup();
-    const held = lines.slice(0, 3).map((line, i) => ({ baseOffset: size * i, length: size, blob: blobKeyOf(Buffer.from(line)) }));
+    const held = lines.slice(0, 3).map((line, i) => ({ baseOffset: size * i, length: size, digestPrefix: blobKeyOf(Buffer.from(line)).slice(0, 32) }));
     let clock = opts.now();
     const overlap = (from: number) => (): Outcome => { clock += 60_000; return { class: 'reslice', code: 'offset_overlap', heldSize: size * 3, held: held.slice(from) }; };
     const { client, posted } = disagreeingClient([overlap(0), overlap(1)]);

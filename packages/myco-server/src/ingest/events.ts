@@ -1,4 +1,4 @@
-import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
+import { planTextRefusal, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { ContentTextInvalid, prepareDerivedContent } from '../core/registered-content.js';
 import { blobRegistered, classifyBlob, contentRegistration } from '../db/storage/content-lifecycle.js';
@@ -41,7 +41,7 @@ import { eventBodyHeldRead, eventBodyStatements, type EventBody } from '../db/ev
 
 /** The held size and segment count of a transcript, answered on every outcome of a `transcript.segment`. On an overlap also the segments held from the offset sent, a page at a time, which a member compares with its own file, and where the last one starts, which a member that predates them sends again. */
 interface TranscriptExtra {
-  transcript?: { size: number; segmentCount: number; lastOffset?: number; held?: { baseOffset: number; length: number; blob: string }[] };
+  transcript?: { size: number; segmentCount: number; lastOffset?: number; held?: HeldSegment[] };
 }
 
 /** Stored (projected, or a duplicate), stored but not projected (a conflict with its stable `code`), or refused with its stable `code`: a refusal or a conflict without a `code` cannot be built. */

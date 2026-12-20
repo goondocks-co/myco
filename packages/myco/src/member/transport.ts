@@ -15,7 +15,7 @@ import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { deploymentScopedHeaders, LINEAGE_REPLAYED_CODE, MEMBER_CODES, MEMBER_PROTOCOL, memberHeaders, PARKED_CODE, PROTOCOL_HEADER, RESLICE_CODES, type MemberCode } from './constants.js';
 import type { RequestBudget } from './budget.js';
 import type { MemberEnvelope } from './envelope.js';
-import { MEMBER_SENT_AT_HEADER, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { MEMBER_SENT_AT_HEADER, TURN_END_HEADER, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import type { MemberTokenSource } from './token-pairing.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 
@@ -57,9 +57,6 @@ export type RawAnswer =
  * handshake and the server's own work, which fetch does not tell apart), or reading a body that had started.
  */
 export type TimeoutPhase = 'headers' | 'body';
-
-/** A transcript segment the Deployment holds: where it starts, its length, and the key its bytes were sent under. */
-export interface HeldSegment { baseOffset: number; length: number; blob: string }
 
 export type Outcome =
   | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
@@ -387,8 +384,8 @@ function classifyCommon(raw: RawAnswer): Outcome | null {
 }
 
 const isHeldSegment = (value: unknown): value is HeldSegment => {
-  const { baseOffset, length, blob } = (value ?? {}) as Record<string, unknown>;
-  return Number.isSafeInteger(baseOffset) && Number.isSafeInteger(length) && (length as number) > 0 && typeof blob === 'string';
+  const { baseOffset, length, digestPrefix } = (value ?? {}) as Record<string, unknown>;
+  return Number.isSafeInteger(baseOffset) && Number.isSafeInteger(length) && (length as number) > 0 && typeof digestPrefix === 'string';
 };
 
 /** A 200 on a persisted/stored route: acked, reslice, parked, or refused by code. */

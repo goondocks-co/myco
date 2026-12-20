@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/member-protocol';
+import { heldDigestPrefix, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
 import { first, type Bound } from '../db/index.js';
@@ -366,7 +366,7 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
         size: transcript?.size ?? 0, segmentCount: transcript?.segment_count ?? 0,
         ...(transcript !== undefined && !duplicate(rows) && refused(rows).classifier === 'offset_overlap' && {
           ...(transcript.last_offset !== null && { lastOffset: transcript.last_offset }),
-          held: (rows[1] as unknown as HeldSegmentRow[]).map((row) => ({ baseOffset: row.base_offset, length: row.length, blob: row.blob_key })),
+          held: (rows[1] as unknown as HeldSegmentRow[]).map((row) => ({ baseOffset: row.base_offset, length: row.length, digestPrefix: heldDigestPrefix(row.blob_key) })),
         }),
       } };
     },

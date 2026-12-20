@@ -64,7 +64,7 @@ export interface HeldSegmentRow { base_offset: number; length: number; blob_key:
 const segmentsHeld = read<[project: string, transcript: string, offset: number, limit: number], HeldSegmentRow>({ name: 'capture.segmentsHeld', sql:
   `SELECT base_offset, length, blob_key FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3
    UNION ALL
-   SELECT base_offset, length, source_blob_key AS blob_key FROM raw_archive_refs
+   SELECT base_offset, length, source_blob_key AS blob_key FROM raw_archive_refs INDEXED BY idx_raw_archive_transcript_page
     WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3 AND source_kind = 'transcript' AND disposition = 'archived'
    ORDER BY base_offset LIMIT ?4` });
 const blobSize = read<[project: string, blob: string], { size: number }>({ name: 'capture.segmentBlobSize', sql:

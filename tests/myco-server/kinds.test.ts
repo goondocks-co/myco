@@ -371,7 +371,12 @@ describe('kind catalogue', () => {
     expect(await json(await worker.fetch(seg(0, 0, ka, a.byteLength), e.env))).toEqual({ persisted: true, projected: true, transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(1, a.byteLength + 5, kb, b.byteLength), e.env))).toEqual({ persisted: false, code: 'offset_gap', reason: 'transcript offset gap', transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(2, 0, ka, a.byteLength), e.env))).toEqual({ persisted: true, duplicate: true, transcript: { size: a.byteLength, segmentCount: 1 } });
-    expect(await json(await worker.fetch(seg(3, 0, kb, b.byteLength), e.env))).toEqual({ persisted: false, code: 'offset_overlap', reason: 'transcript offset overlap', transcript: { size: a.byteLength, segmentCount: 1, lastOffset: 0, held: [{ baseOffset: 0, length: a.byteLength, blob: ka }] } });
+    const overlap = await json(await worker.fetch(seg(3, 0, kb, b.byteLength), e.env));
+    // What the answer says of a held segment names no bytes to read.
+    for (const blob of (overlap.transcript as { held: object[] }).held.flatMap((held): unknown[] => Object.values(held)).filter((value) => typeof value === 'string')) {
+      expect(await json(await worker.fetch(memberPost(t.token, envelope({ eventId: uuid(97), sessionId: 'sess_2', payload: { promptId: uuid(98), blob, origin: 'user' } })), e.env))).toMatchObject({ persisted: false, code: 'invalid_field' });
+    }
+    expect(overlap).toEqual({ persisted: false, code: 'offset_overlap', reason: 'transcript offset overlap', transcript: { size: a.byteLength, segmentCount: 1, lastOffset: 0, held: [{ baseOffset: 0, length: a.byteLength, digestPrefix: ka.slice(0, 32) }] } });
     expect(await json(await worker.fetch(seg(4, a.byteLength, kb, b.byteLength + 1), e.env))).toEqual({ persisted: false, code: 'blob_length_mismatch', reason: 'blob size does not match length', transcript: { size: a.byteLength, segmentCount: 1 } });
     expect(await json(await worker.fetch(seg(5, a.byteLength, kb, b.byteLength), e.env))).toEqual({ persisted: true, projected: true, transcript: { size: a.byteLength + b.byteLength, segmentCount: 2 } });
     expect(count(e.sqlite, 'events')).toBe(2);
