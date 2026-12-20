@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import {
   ConfirmDialog, dayLabel, errorWords, FilterBar, HealthDot, IconButton, Input, SearchableSelect, searchableSelectRank, Select, SEARCHABLE_AFTER,
-  ShowMore, Switch, useFilterParams,
+  ShowMore, Switch, TabLinks, useFilterParams,
 } from '../../packages/myco-server/ui/src/design';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
 
@@ -28,13 +28,28 @@ describe('Switch', () => {
   });
 });
 
+it('a tab strip drops its fade once a late font makes every tab fit', () => {
+  const observed = new Map<Element, () => void>(), original = globalThis.ResizeObserver;
+  let content = 720;
+  globalThis.ResizeObserver = class { constructor(private measure: () => void) {} observe(box: Element) { observed.set(box, this.measure); } unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  Object.defineProperties(HTMLElement.prototype, { clientWidth: { configurable: true, get: () => 700 }, scrollWidth: { configurable: true, get: () => content } });
+  try {
+    const { container } = render(<MemoryRouter><TabLinks label="Sections" items={[{ to: '/a', label: 'A', active: true }]} /></MemoryRouter>);
+    expect(container.querySelector('[data-more-tabs]')).not.toBeNull();
+    content = 690;
+    // The browser reports the boxes whose size changed: the tabs inside the strip, never the strip itself.
+    act(() => observed.forEach((measure, box) => { if (box !== screen.getByRole('navigation')) measure(); }));
+    expect(container.querySelector('[data-more-tabs]')).toBeNull();
+  } finally {
+    globalThis.ResizeObserver = original;
+    for (const name of ['clientWidth', 'scrollWidth'] as const) Reflect.deleteProperty(HTMLElement.prototype, name);
+  }
+});
+
 describe('Select', () => {
-  it('includes the visible choice in its accessible name', () => {
+  it('includes the visible choice in its accessible name, in a filter bar without a text search too', () => {
     render(<Select label="Type" value="failure" onValueChange={() => undefined} options={[{ value: 'failure', label: 'Failure' }]} />);
     expect(screen.getByRole('combobox', { name: 'Type: Failure' }).textContent).toBe('Failure');
-  });
-
-  it('supports structured filters without a text search', () => {
     render(<FilterBar filters={[{ key: 'type', label: 'Type', options: [{ value: 'all', label: 'Every type' }] }]} />);
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Type: Every type' })).toBeTruthy();
@@ -43,8 +58,7 @@ describe('Select', () => {
   it('becomes searchable past eight options', () => {
     expect(PROJECTS.length).toBeGreaterThan(SEARCHABLE_AFTER);
     render(<Select label="Project" value="myco" onValueChange={() => undefined} options={PROJECTS} />);
-    const trigger = screen.getByRole('button', { name: 'Project: myco' });
-    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Project: myco' }));
     expect(screen.getByRole('combobox', { name: 'Search project' })).toBeTruthy();
     expect(screen.getAllByRole('option').length).toBe(PROJECTS.length);
   });
@@ -57,7 +71,7 @@ describe('SearchableSelect', () => {
     expect(searchableSelectRank({ value: 'myco', label: 'myco' }, 'zzz')).toBeNull();
   });
 
-  it('filters as you type, moves with the arrows, and picks with Enter', async () => {
+  it('filters as you type, moves with the arrows, picks with Enter, and closes on Escape without picking', async () => {
     const picked: string[] = [];
     render(<SearchableSelect label="Project" value="myco" onValueChange={(v) => picked.push(v)} options={PROJECTS} />);
     fireEvent.click(screen.getByRole('button', { name: 'Project: myco' }));
@@ -66,24 +80,17 @@ describe('SearchableSelect', () => {
     await waitFor(() => expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['sandbox', 'scratch', 'atlas web', 'docs', 'field notes', 'recipes']));
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(picked).toEqual(['scratch']);
     expect(screen.queryByRole('listbox')).toBeNull();
-  });
-
-  it('closes on Escape without picking', () => {
-    const picked: string[] = [];
-    render(<SearchableSelect label="Project" value="myco" onValueChange={(v) => picked.push(v)} options={PROJECTS} />);
     fireEvent.click(screen.getByRole('button', { name: 'Project: myco' }));
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
     expect(screen.queryByRole('listbox')).toBeNull();
-    expect(picked).toEqual([]);
+    expect(picked).toEqual(['scratch']);
   });
 });
 
 describe('FilterBar with useFilterParams', () => {
   function Page() {
     const filters = useFilterParams(['agent']);
-    const location = useLocation();
     return (
       <>
         <FilterBar
@@ -96,7 +103,7 @@ describe('FilterBar with useFilterParams', () => {
           onClear={filters.clear}
           count="34 sessions"
         />
-        <output data-testid="search">{location.search}</output>
+        <output data-testid="search">{useLocation().search}</output>
       </>
     );
   }
@@ -170,6 +177,9 @@ describe('cn', () => {
     const { cn } = await import('../../packages/myco-server/ui/src/lib/cn');
     expect(cn('h-control px-s4 t-control rounded-control', 'w-control px-0 h-[44px] t-body rounded-card')).toBe('w-control px-0 h-[44px] t-body rounded-card');
     expect(cn('gap-s4 p-s6', 'gap-s3 p-s5')).toBe('gap-s3 p-s5');
+    // A type-scale class replaces an earlier size, line height or family.
+    expect(cn('text-sm leading-tight font-mono', 't-body')).toBe('t-body');
+    expect(cn('font-sans text-xs text-muted', 't-small')).toBe('text-muted t-small');
     // Different properties stay side by side.
     expect(cn('px-s4 py-s2 t-small text-muted')).toBe('px-s4 py-s2 t-small text-muted');
   });
@@ -186,13 +196,5 @@ describe('cn', () => {
     const classes = screen.getByRole('button', { name: 'Search' }).className.split(' ');
     expect(classes).toContain('px-0');
     expect(classes).not.toContain('px-s4');
-  });
-});
-
-describe('cn and the type scale', () => {
-  it('lets a type-scale class replace an earlier size, line height or family', async () => {
-    const { cn } = await import('../../packages/myco-server/ui/src/lib/cn');
-    expect(cn('text-sm leading-tight font-mono', 't-body')).toBe('t-body');
-    expect(cn('font-sans text-xs text-muted', 't-small')).toBe('text-muted t-small');
   });
 });
