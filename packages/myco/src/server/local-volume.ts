@@ -16,7 +16,7 @@ const VOLUME_BUSY = `The local Deployment volume is in use. If the server is run
  */
 export interface VolumeStartup<T extends { stop(): Promise<void> }> {
   /** Read-only: does this volume need a startup mutation before it can serve? */
-  pending(): boolean;
+  pending(): boolean | Promise<boolean>;
   /** The startup mutation, which runs under the exclusive lease. Migrations are the only one today. */
   startup(): void | Promise<void>;
   identity(): VolumeIdentity;
@@ -130,7 +130,7 @@ export class LocalVolume {
     try {
       for (let attempt = 1; ; attempt += 1) {
         volume = this.lease('shared');
-        if (!startup.pending()) break;
+        if (!await startup.pending()) break;
         const before = startup.identity();
         volume.release();
         volume = null;
@@ -151,7 +151,7 @@ export class LocalVolume {
         if (!same(startup.identity(), mutated)) {
           throw new Error('local Deployment volume changed while this start returned to its serving lease; start again');
         }
-        if (!startup.pending()) break;
+        if (!await startup.pending()) break;
         volume.release();
         volume = null;
         if (attempt >= 3) throw new Error('local Deployment volume is still behind this binary after its own startup migration; start again');

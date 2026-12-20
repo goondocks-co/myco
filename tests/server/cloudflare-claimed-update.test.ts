@@ -9,7 +9,8 @@ import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '@myco-server-w
 import { CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportStart } from '@myco-server-worker/db/recovery/export-start.js';
 import { recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
+import { readDeploymentRecord, writeDeploymentRecord, type CloudflareFetch } from '@myco/server/cloudflare.js';
+import { placeHostedPeople } from '@myco/server/cloudflare-placement.js';
 import { newRunnerBearer } from '@myco/runner/runner-registry.js';
 import { cloudflareDeploymentStatus, rollbackCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import type { CommandResult } from '@myco/server/runner.js';
@@ -17,7 +18,8 @@ import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { heldBefore, issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { sqliteD1 } from '../myco-server/helpers/d1.js';
 import { fakeWranglerRunner } from './helpers/wrangler.js';
 
 const START = TARGET - 2;
@@ -368,3 +370,67 @@ it('reports a concurrent schema advance after a Worker-only activation without a
     expect(readDeploymentRecord(f.home)?.versionId).toBe(OLD);
   } finally { f.close(); }
 });
+
+/** An update that also places people, over the D1 query API as the operator reaches it: a batch is one transaction unless `keepsFirst`. */
+function placing(f: ReturnType<typeof rig>) {
+  const faults = { keepsFirst: false, failAt: Infinity, loseAt: Infinity };
+  let batches = 0;
+  const fetch: CloudflareFetch = async (_url, init) => {
+    const body = JSON.parse(String(init.body)) as { batch?: { sql: string; params: (string | number | null)[] }[]; sql: string; params?: (string | number | null)[] };
+    const queries = body.batch ?? [{ sql: body.sql, params: body.params ?? [] }], at = ++batches;
+    if (at === faults.failAt) return Response.json({ success: false, errors: [{ code: 1, message: 'the machine stopped' }] }, { status: 400 });
+    const all = () => queries.map(({ sql, params }) => ({ success: true, results: f.db.query(sql).all(...params), meta: { changes: 0 } }));
+    try {
+      const result = faults.keepsFirst ? all() : f.db.transaction(all)();
+      if (at === faults.loseAt) return Response.json({ success: false, errors: [{ code: 7500, message: 'upstream timed out' }] }, { status: 503 });
+      return Response.json({ success: true, result });
+    } catch (error) { return Response.json({ success: false, errors: [{ code: 7500, message: String(error) }] }, { status: 400 }); }
+  };
+  const place = placeHostedPeople({ fetch, report: f.options.report, sleep: async () => {}, login: { headers: async () => new Headers(), current: async () => new Headers(), refused: () => {} } });
+  const options = { ...f.options, place };
+  return { faults, options, get batches() { return batches; },
+    record: () => f.db.query('SELECT phase,people,ended_credentials AS ended FROM project_membership_upgrade').get(),
+    stage: () => readDeploymentRecord(f.home)?.updateReceipts?.at(-1)?.stage };
+}
+async function unplaced(f: ReturnType<typeof rig>) {
+  f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+  f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_person','fixture',0)");
+  await heldBefore(sqliteD1(f.db), 'mt_before', 'mem_person');
+  f.db.run("INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','work','mt_before',1,1)");
+  f.db.run("UPDATE project_membership_upgrade SET phase='pending'");
+}
+
+it('places everybody before the new Worker serves, whatever the update stopped at', async () => {
+  const f = rig();
+  try {
+    await unplaced(f);
+    const p = placing(f), unbegun = { phase: 'pending', people: 0, ended: 0 }, placed = { phase: 'complete', people: 1, ended: 1 };
+    p.faults.failAt = 1;
+    await expect(updateCloudflareDeployment(p.options)).rejects.toThrow('the machine stopped');
+    expect([f.schema(), p.stage(), p.record(), f.log.includes('activate')]).toEqual([TARGET, 'schema-ready', unbegun, false]);
+    p.faults.failAt = p.batches + 12;
+    await expect(updateCloudflareDeployment(p.options)).rejects.toThrow('the machine stopped');
+    expect([p.stage(), p.record(), f.claim() !== undefined]).toEqual(['schema-ready', expect.objectContaining({ phase: 'running' }), true]);
+    // The next page commits and its answer is lost: the request is sent again, refused as landed, and the pass goes on.
+    p.faults.loseAt = p.batches + 7;
+    f.during.activate = () => expect(p.record()).toEqual(placed);
+    f.faults.activationReply = true;
+    await expect(updateCloudflareDeployment(p.options)).rejects.toThrow('activation reply lost');
+    const sent = p.batches;
+    await expect(updateCloudflareDeployment(p.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect([p.batches, p.stage(), p.record(), f.claim()]).toEqual([sent, 'completed', placed, undefined]);
+    expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'migration sent', 'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
+  } finally { f.close(); }
+}, 60_000);
+
+it('refuses the update where D1 keeps the first write of a batch it refused, and places nobody', async () => {
+  const f = rig();
+  try {
+    await unplaced(f);
+    const p = placing(f);
+    p.faults.keepsFirst = true;
+    await expect(updateCloudflareDeployment(p.options)).rejects.toThrow('D1 kept part of a batch of writes that it refused');
+    expect([p.stage(), p.record(), f.log.includes('activate')]).toEqual(['schema-ready', { phase: 'pending', people: 0, ended: 0 }, false]);
+    expect(f.db.query("SELECT 1 FROM schema_meta WHERE key='write_batch_proof'").get()).toBeNull();
+  } finally { f.close(); }
+}, 60_000);
