@@ -12,7 +12,7 @@
  * does, each group led by a child of the harness is recorded while the harness is alive to be named as its parent, with
  * the moment it started, and killed once the harness is stopped. A process is never known by its name.
  */
-import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { execFile, spawn, type ChildProcess, type SpawnOptions } from '@goondocks/myco-shared/child-process';
 import { fileURLToPath } from 'node:url';
 import { beginRunProcess } from './run-directory.js';
 

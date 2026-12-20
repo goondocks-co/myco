@@ -1,6 +1,6 @@
 import { withRepositoryMirror, type RepositoryMirror } from './repository-cache.js';
 import { parseRepositoryFailure } from '@goondocks/myco-shared/run-text';
-import { spawn } from 'node:child_process';
+import { spawn } from '@goondocks/myco-shared/child-process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdtemp, mkdir, open, rm, writeFile } from 'node:fs/promises';

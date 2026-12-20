@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
 import { isDevelopmentVersion } from '../../scripts/release-policy.mjs';
 

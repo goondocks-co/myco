@@ -19,7 +19,7 @@ import { accountingEvents } from '../accounting.js';
  */
 import type { WorkerUsage } from '@goondocks/myco-shared/worker-usage';
 import { codexLaunchIdentity, codexSessionIdentity } from './codex-session.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '@goondocks/myco-shared/child-process';
 import nodeFs from 'node:fs';
 const { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } = nodeFs;
 import { homedir, tmpdir } from 'node:os';

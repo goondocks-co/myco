@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import { fileURLToPath } from 'node:url';
 import { promptFileReferences } from '@goondocks/myco-shared/prompt-file-references';
 import { PROMPT_KEY_TEXT_MAX_CHARS as PROMPT_ASK_MAX_CHARS } from '@goondocks/myco-shared/prompt-identity';
@@ -26,7 +26,7 @@ export async function promptSelectionText(input: PromptFileInput, reader?: SelfE
   const readEnv = Object.fromEntries(['HOME', 'USERPROFILE', 'MYCO_TEMPORARY_FOLDERS', 'TMPDIR', 'MYCO_PROJECT_ROOT', 'MYCO_VAULT_DIR'].flatMap(key => env[key] === undefined ? [] : [[key, env[key]]]));
   try {
     const result = spawnSync(command.path, command.args, {
-      cwd: input.cwd, windowsHide: true,
+      cwd: input.cwd,
       input: JSON.stringify({ text, mycoHome: input.mycoHome, cwd: input.cwd, projectRoot: input.projectRoot, roots: input.roots, env: readEnv, references, deadline: Date.now() + wait }),
       timeout: wait, killSignal: 'SIGKILL', maxBuffer: PROMPT_FILE_CONTEXT_CHARS * UTF8_BYTES_PER_CHAR,
     });

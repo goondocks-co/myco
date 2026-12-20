@@ -17,7 +17,7 @@
 import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from '@goondocks/myco-shared/child-process';
 import { fileURLToPath } from 'node:url';
 
 let cachedGitBinary: { key: string; binary: string } | undefined;

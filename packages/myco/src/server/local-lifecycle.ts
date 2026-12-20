@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isProcessAlive } from '@goondocks/myco-shared';
 import { homedir } from 'node:os';

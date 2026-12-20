@@ -26,7 +26,7 @@
  * SHA-256 of `os.hostname() + os.homedir()`.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '@goondocks/myco-shared/child-process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';

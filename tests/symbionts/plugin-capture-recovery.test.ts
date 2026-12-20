@@ -207,7 +207,7 @@ describe('plugin capture recovery', () => {
     fs.writeFileSync(script, [
       'import nodeFs from "node:fs";',
       'const { accessSync, appendFileSync, closeSync, constants: fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } = nodeFs;',
-      'import { spawnSync } from "node:child_process";',
+      'import { spawnSync as startSync } from "node:child_process";',
       'import { homedir } from "node:os";',
       'import { dirname, join, resolve } from "node:path";',
       `Date.now = () => ${NOW};`,
@@ -416,7 +416,7 @@ if [ "$1" = member ]; then printf '%s\\n' '${ROUTING_KEY}'; else printf '%s\\n' 
 `, { mode: 0o700 });
   const script = path.join(r.home, 'host.ts');
   const source = fs.readFileSync(path.resolve(import.meta.dir, '../../packages/myco/src/symbionts/templates/cline/plugin.ts'), 'utf8').replaceAll('{{mycoCredentialSource}}', 'registry');
-  fs.writeFileSync(script, source.replace('import { spawnSync } from "node:child_process";', 'import { spawnSync as nativeSpawnSync } from "node:child_process";\nconst spawnSync = (bin, ...args) => bin === "ps" ? { status: 0, stdout: "Mon Nov 2 12:00:00 2026", stderr: "" } : nativeSpawnSync(bin, ...args);') + `
+  fs.writeFileSync(script, source.replace('import { spawnSync as startSync } from "node:child_process";', 'import { spawnSync as nativeSpawnSync } from "node:child_process";\nconst startSync = (bin, ...args) => bin === "ps" ? { status: 0, stdout: "Mon Nov 2 12:00:00 2026", stderr: "" } : nativeSpawnSync(bin, ...args);') + `
 const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: process.env.HOME } };
 await MycoClinePlugin.hooks.beforeModel({ messages: [{ id: 'first', role: 'user', content: 'first' }] }, ctx);
 await MycoClinePlugin.hooks.afterModel({ content: 'first reply' }, ctx);

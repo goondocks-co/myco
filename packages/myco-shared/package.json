@@ -6,6 +6,10 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./child-process": {
+      "import": "./dist/child-process.js",
+      "types": "./dist/child-process.d.ts"
+    },
     "./shell-command": {
       "import": "./dist/shell-command.js",
       "types": "./dist/shell-command.d.ts"

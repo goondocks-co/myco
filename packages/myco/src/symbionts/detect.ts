@@ -1,7 +1,7 @@
 import { SymbiontManifestSchema, type SymbiontManifest } from './manifest-schema.js';
 import { BUNDLED_MANIFESTS } from './manifests.generated.js';
 import { findCorePackageRoot } from '../utils/find-package-root.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '@goondocks/myco-shared/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';

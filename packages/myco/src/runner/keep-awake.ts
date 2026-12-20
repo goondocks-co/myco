@@ -17,7 +17,7 @@
  * and that worker is covered by the settle before a claim (`wake.ts`) and by
  * stopping a run whose lease lapsed while it slept, not by this.
  */
-import { spawn as spawnChild, type ChildProcess } from 'node:child_process';
+import { spawn as spawnChild, type ChildProcess } from '@goondocks/myco-shared/child-process';
 
 /** Hold the machine awake; the answer releases it. */
 export type KeepAwake = () => () => void;

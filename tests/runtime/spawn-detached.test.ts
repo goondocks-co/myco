@@ -10,12 +10,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { jobHoldsChildren, spawnDetached, windowsArgument } from '@myco/runtime/spawn-detached.js';
 
+/** Windows: what a console program started by the detached child sees, its own console window and who shares the console. */
+const CONSOLE = `const { dlopen, ptr } = require('bun:ffi'), held = new Uint32Array(64);
+  const k = dlopen('kernel32.dll', { GetConsoleWindow: { returns: 'u64' }, GetConsoleProcessList: { args: ['ptr', 'u32'], returns: 'u32' } }).symbols;
+  console.log(JSON.stringify({ window: k.GetConsoleWindow() !== 0n, shared: [...held.slice(0, k.GetConsoleProcessList(ptr(held), 64))] }));`;
+
 describe('a detached start', () => {
-  it('runs the command with its arguments in the directory it is given, and answers at once', async () => {
+  it('runs the command with its arguments in the directory it is given, answers at once, and opens no console window for what the command starts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-detached-'));
     const out = path.join(dir, 'out.json');
     const script = path.join(dir, 'child.ts');
-    fs.writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));\n`);
+    fs.writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(),
+      console: process.platform === 'win32' ? JSON.parse(require('node:child_process').spawnSync(process.execPath, ['-e', ${JSON.stringify(CONSOLE)}], { encoding: 'utf8' }).stdout) : null }));\n`);
     const args = [script, 'plain', 'with space', 'with "quote"', 'trailing\\', ''];
     const started = Date.now();
     const answer = spawnDetached(process.execPath, args, { cwd: dir });
@@ -23,9 +29,10 @@ describe('a detached start', () => {
     // Answered before the child could have finished anything: the caller never waits on it.
     expect(Date.now() - started).toBeLessThan(2_000);
     for (let i = 0; i < 200 && !fs.existsSync(out); i++) await new Promise((r) => setTimeout(r, 50));
-    const seen = JSON.parse(fs.readFileSync(out, 'utf-8')) as { argv: string[]; cwd: string };
+    const seen = JSON.parse(fs.readFileSync(out, 'utf-8')) as { argv: string[]; cwd: string; console: unknown };
     expect(seen.argv).toEqual(args.slice(1));
     expect(fs.realpathSync(seen.cwd)).toBe(fs.realpathSync(dir));
+    expect(seen.console).toEqual(process.platform === 'win32' ? { window: false, shared: expect.arrayContaining([answer.pid]) } : null);
     // The child runs in `dir` until it exits, and a directory a live process stands in cannot be removed on Windows.
     const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
     for (let i = 0; i < 200 && answer.pid !== undefined && alive(answer.pid); i++) await new Promise((r) => setTimeout(r, 50));

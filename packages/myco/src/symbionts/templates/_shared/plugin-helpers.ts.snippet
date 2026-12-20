@@ -20,7 +20,7 @@
 //   `openSync`, `closeSync`, `writeSync`, `unlinkSync`, `fstatSync`, `readSync`,
 //   `renameSync`, `rmdirSync`, `readdirSync`,
 //   `constants as fsConstants`, `join`, `dirname`, `resolve`, `homedir`,
-//   `spawnSync`
+//   `spawnSync as startSync`
 // and nothing else from the outer file.
 //
 // Export discipline: opencode's legacy-plugin loader throws on any module
@@ -35,6 +35,9 @@
 
 /** Version of the transcript line format. A parser meeting an unknown value fails the segment. */
 const MYCO_TRANSCRIPT_FORMAT = 1;
+
+/** How a plugin starts a program: its host may have no console, and Windows would then open a window for each one. */
+const spawnSync = ((program: string, args: string[], options: object) => startSync(program, args, { windowsHide: true, ...options })) as typeof startSync;
 
 /** Ceiling on a hook subprocess, so a stalled binary never blocks the harness. */
 const MYCO_HOOK_TIMEOUT_MS = 5000;
