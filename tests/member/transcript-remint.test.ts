@@ -10,12 +10,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { unboundedBudget } from '@myco/member/budget.js';
+import { deadlineBudget, unboundedBudget } from '@myco/member/budget.js';
 import { TRANSCRIPT_HEAD_HASH_BYTES } from '@myco/member/constants.js';
-import type { EnvelopeContext, MemberEnvelope } from '@myco/member/envelope.js';
+import { blobKeyOf, type EnvelopeContext, type MemberEnvelope } from '@myco/member/envelope.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
-import { shipTranscriptSegments, transcriptPointerFor } from '@myco/member/transcript.js';
+import { shipTranscriptSegments, TAIL_IDLE_MS, transcriptPointerFor } from '@myco/member/transcript.js';
 import type { Outcome, ServerClient } from '@myco/member/transport.js';
 import { tempMycoHome } from './helpers/server.js';
 
@@ -28,14 +28,16 @@ const SESSION = 'sess-remint';
 const MACHINE = 'machine_1';
 
 /** A Deployment that holds a different head for the member's id, then accepts what follows. */
-function disagreeingClient(answers: Outcome[]): { client: ServerClient; posted: MemberEnvelope[] } {
+function disagreeingClient(answers: Array<Outcome | (() => Outcome)>): { client: ServerClient; posted: MemberEnvelope[] } {
   const posted: MemberEnvelope[] = [];
   const client = {
     serverUrl: 'https://s', projectId: 'proj_1',
     postBlob: async (): Promise<Outcome> => ({ class: 'acked', body: {} }),
+    outgoing: () => (bytes: Uint8Array) => bytes,
     postEvent: async (envelope: MemberEnvelope): Promise<Outcome> => {
       posted.push(envelope);
-      return answers.shift() ?? { class: 'acked', body: {}, transcript: { size: envelope.payload.baseOffset as number + (envelope.payload.length as number), segmentCount: posted.length } };
+      const answer = answers.shift();
+      return (typeof answer === 'function' ? answer() : answer) ?? { class: 'acked', body: {}, transcript: { size: envelope.payload.baseOffset as number + (envelope.payload.length as number), segmentCount: posted.length } };
     },
   } as unknown as ServerClient;
   return { client, posted };
@@ -99,5 +101,53 @@ describe('a transcript the Deployment reports replaced', () => {
     expect(readSessionState(spool.dir, SESSION).transcript?.transcriptId).toBe(pointer.transcriptId);
     // A first disagreement it could not answer with a fresh identity is not final: the bytes are sent again later.
     expect(readSessionState(spool.dir, SESSION).transcript?.refused).toBeUndefined();
+  });
+});
+
+describe('a rewritten transcript sent in several segments', () => {
+  const lines = ['one', 'two', 'six', 'ten'].map((text) => `${JSON.stringify({ role: 'assistant', message: { content: text } })}\n`);
+  const size = lines[0]!.length;
+  const setup = () => {
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-remint-')), `${SESSION}.jsonl`);
+    const write = (text: string) => { fs.writeFileSync(`${file}.next`, text); fs.renameSync(`${file}.next`, file); };
+    write(lines.join(''));
+    const pointer = transcriptPointerFor(file, MACHINE, undefined, 'grok-build')!;
+    updateSessionState(spool.dir, SESSION, (s) => { s.transcript = pointer; s.agent = 'grok-build'; });
+    const ctx: EnvelopeContext = { agent: 'grok-build', sessionId: SESSION, stage: spool.stagerFor(SESSION), version: 'test' };
+    const turnEnds = lines.map((_, i) => ({ transcriptId: pointer.transcriptId, atSize: size * (i + 1), at: i + 1 }));
+    return { spool, write, pointer, ctx, opts: { machineId: MACHINE, turnEnds, now: () => Date.now() + TAIL_IDLE_MS } };
+  };
+  const at = (posted: MemberEnvelope[], id: string) => posted.filter((e) => e.payload.transcriptId === id).map((e) => e.payload.baseOffset);
+
+  it('takes no answer for a version that replaced the one sent', async () => {
+    const { spool, write, pointer, ctx, opts } = setup();
+    const { client, posted } = disagreeingClient([() => { write(lines.join('').replace('one', 'alt')); return { class: 'acked', body: {} }; }]);
+    expect((await shipTranscriptSegments(ctx, spool, client, unboundedBudget(), opts)).endedBy).toBe('done');
+    expect(at(posted, pointer.transcriptId)).toEqual([0]);
+    const next = readSessionState(spool.dir, SESSION).transcript!;
+    expect([next.transcriptId === pointer.transcriptId, next.nextOffset, at(posted, next.transcriptId)]).toEqual([false, size * 4, [0]]);
+  });
+
+  it('keeps what it proved when its time runs out, and carries on from there', async () => {
+    const { spool, pointer, ctx, opts } = setup();
+    const held = lines.slice(0, 3).map((line, i) => ({ baseOffset: size * i, length: size, digestPrefix: blobKeyOf(Buffer.from(line)).slice(0, 32) }));
+    let clock = opts.now();
+    const overlap = (from: number) => (): Outcome => { clock += 60_000; return { class: 'reslice', code: 'offset_overlap', heldSize: size * 3, held: held.slice(from) }; };
+    const { client, posted } = disagreeingClient([overlap(0), overlap(1)]);
+    const pass = () => shipTranscriptSegments(ctx, spool, client, deadlineBudget(clock + 30_000), { ...opts, now: () => clock });
+    for (const proven of [1, 2]) {
+      expect((await pass()).endedBy).toBe('budget');
+      expect(readSessionState(spool.dir, SESSION).transcript).toMatchObject({ transcriptId: pointer.transcriptId, nextOffset: size * proven });
+    }
+    expect((await pass()).endedBy).toBe('done');
+    expect(at(posted, pointer.transcriptId)).toEqual([0, size, size * 2, size * 3]);
+  });
+
+  it('sends the last segment again to a Deployment that names none of those it holds', async () => {
+    const { spool, pointer, ctx, opts } = setup();
+    const { client, posted } = disagreeingClient([{ class: 'reslice', code: 'offset_overlap', heldSize: size * 3, lastOffset: size * 2 }]);
+    expect((await shipTranscriptSegments(ctx, spool, client, unboundedBudget(), opts)).endedBy).toBe('done');
+    expect(at(posted, pointer.transcriptId)).toEqual([0, size * 2, size * 3]);
   });
 });

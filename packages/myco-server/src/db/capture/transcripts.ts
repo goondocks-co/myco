@@ -57,8 +57,16 @@ const transcriptRow = read<[project: string, transcript: string], { size: number
   name: 'capture.transcriptHeld', sql: `SELECT size, segment_count, machine_id, head_hash,
     (SELECT MAX(base_offset) FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2) AS last_offset
   FROM transcripts WHERE project_id = ?1 AND transcript_id = ?2` });
-const segmentRow = read<[project: string, transcript: string, offset: number], { blob_key: string; length: number }>({ name: 'capture.segmentHeld', sql:
-  'SELECT blob_key, length FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset = ?3' });
+/** The most segments one answer names. A member that proved them all asks again from the end of the last. */
+export const HELD_SEGMENTS_PAGE = 500;
+export interface HeldSegmentRow { base_offset: number; length: number; blob_key: string }
+/** The segments held from an offset on, archived ones under the key they were sent with. A segment just stored is the only one past its own offset. */
+const segmentsHeld = read<[project: string, transcript: string, offset: number, limit: number], HeldSegmentRow>({ name: 'capture.segmentsHeld', sql:
+  `SELECT base_offset, length, blob_key FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3
+   UNION ALL
+   SELECT base_offset, length, source_blob_key AS blob_key FROM raw_archive_refs INDEXED BY idx_raw_archive_transcript_page
+    WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3 AND source_kind = 'transcript' AND disposition = 'archived'
+   ORDER BY base_offset LIMIT ?4` });
 const blobSize = read<[project: string, blob: string], { size: number }>({ name: 'capture.segmentBlobSize', sql:
   'SELECT size FROM blobs WHERE project_id = ?1 AND key = ?2' });
 
@@ -84,6 +92,6 @@ export function segmentProjections(st: Stored, g: SegmentEvent): Bound<{ applied
   ];
 }
 
-/** The reads a segment's answer is decided from: the transcript held, the segment held at this offset, and the blob's size. */
+/** The reads a segment's answer is decided from: the transcript held, the segments held from this offset on, and the blob's size. */
 export const segmentReads = (project: string, g: Pick<SegmentEvent, 'transcriptId' | 'baseOffset' | 'blob'>) =>
-  [transcriptRow.bind(project, g.transcriptId), segmentRow.bind(project, g.transcriptId, g.baseOffset), blobSize.bind(project, g.blob)] as const;
+  [transcriptRow.bind(project, g.transcriptId), segmentsHeld.bind(project, g.transcriptId, g.baseOffset, HELD_SEGMENTS_PAGE), blobSize.bind(project, g.blob)] as const;

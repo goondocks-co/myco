@@ -37,12 +37,12 @@ import { inlineHelperPass } from './helper-pass.js';
 import { refreshableRoot } from './refresh.js';
 import { environmentTokenId, readRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from './registry.js';
 import { getMachineId } from '../machine-id.js';
-import type { SessionState } from './session-state.js';
+import { readSessionState, type SessionState } from './session-state.js';
 import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } from './spool.js';
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
-import { rewritesTranscript, SETTLED_VERSIONS_KEPT, transcriptPointerFor, versionDigest } from './transcript.js';
+import { pointerAfterReading, readRewritten, rewritesTranscript, SETTLED_VERSIONS_KEPT, transcriptPointerFor, type RewrittenReading } from './transcript.js';
 
 export interface HookMainOptions {
   /** The declared credential source; read from `--credential` on argv when absent. */
@@ -303,13 +303,35 @@ export async function runMemberHook(
       });
       // What an ending hook saw, read before anything else runs: a later version of the file belongs to what came after.
       const ends = input.childId === undefined ? hookName === 'stop' || hookName === 'session-end' : hookName === 'subagent-stop';
-      const settledVersion = ends && input.transcriptPath !== undefined && rewritesTranscript(input.agent) ? versionDigest(input.transcriptPath) : undefined;
+      const pointerAt = (state: SessionState, file: string) => input.childId === undefined ? state.transcript : state.siblings[file];
+      const read = (): RewrittenReading | undefined => input.transcriptPath === undefined || !rewritesTranscript(input.agent) ? undefined
+        : readRewritten(input.transcriptPath, getMachineId(), pointerAt(readSessionState(spool.dir, sessionId), input.transcriptPath), input.agent, ends);
+      let reading = ends ? read() : undefined;
+      const settledVersion = reading?.digest;
       const outcome = await handle(run);
       response = outcome.response ?? {};
       if (hold !== null && hold.notice !== null) response = withNotice(hold.notice, response);
       let claimed: HookClaim | undefined;
       let transcriptWork = false;
       const transcriptPath = !outcome.ignored && transcriptWritesTurnRows(input.agent) ? input.transcriptPath : undefined;
+      if (transcriptPath) reading ??= read();
+      let undecided = false;
+      // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
+      // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
+      const point = (state: SessionState): void => {
+        if (!transcriptPath) return;
+        const stored = pointerAt(state, transcriptPath);
+        if (input.childId === undefined && stored !== undefined && (reading === undefined || stored.path !== transcriptPath)) return;
+        const decided = reading === undefined ? transcriptPointerFor(transcriptPath, getMachineId(), stored, input.agent) : pointerAfterReading(reading, stored);
+        undecided = decided === undefined;
+        const next = decided ?? stored;
+        if (next === undefined) return;
+        if (settledVersion !== undefined) {
+          next.settledVersions = [...(next.settledVersions ?? []).filter((held) => held !== settledVersion), settledVersion].slice(-SETTLED_VERSIONS_KEPT);
+        }
+        if (input.childId === undefined) state.transcript = next;
+        else state.siblings[transcriptPath] = next;
+      };
       const ask = (): ContextAskRequest | undefined => claimed?.ask ?? outcome.ask;
       const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond ? (state: SessionState) => {
         state.agent ??= input.agent;
@@ -317,19 +339,7 @@ export async function runMemberHook(
         // A session id that hooks again after its end has resumed: its transcript waits on turn ends once more.
         if (hookName !== 'session-end') delete state.endedAt;
         outcome.record?.(state);
-        // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
-        // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
-        if (transcriptPath && input.childId !== undefined) {
-          const sibling = transcriptPointerFor(transcriptPath, getMachineId(), state.siblings[transcriptPath], input.agent);
-          if (sibling) state.siblings[transcriptPath] = sibling;
-        } else if (transcriptPath && (state.transcript === undefined || (state.transcript.path === transcriptPath && rewritesTranscript(input.agent)))) {
-          const pointer = transcriptPointerFor(transcriptPath, getMachineId(), state.transcript, input.agent);
-          if (pointer) state.transcript = pointer;
-        }
-        const ended = input.childId === undefined ? state.transcript : state.siblings[transcriptPath ?? ''];
-        if (settledVersion !== undefined && ended !== undefined && ended.path === transcriptPath) {
-          ended.settledVersions = [...(ended.settledVersions ?? []).filter((held) => held !== settledVersion), settledVersion].slice(-SETTLED_VERSIONS_KEPT);
-        }
+        point(state);
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();
         if (asked) state.contextAsks = withAsk(state.contextAsks, asked);
@@ -355,6 +365,11 @@ export async function runMemberHook(
       let turnEnd = outcome.turnEnd;
       try {
         append(captured, record);
+        // A delivery moved the pointer while this hook read the file: read it again for where the pointer stands now.
+        for (let again = 0; undecided && again < REWRITTEN_READS_AGAIN; again += 1) {
+          reading = read();
+          append([], point);
+        }
         appendedEvents = [...outcome.events, ...(claimed?.events ?? [])];
         if (outcome.optional !== undefined) {
           try {
@@ -449,6 +464,9 @@ export async function runMemberHook(
     writeHookResponse(symbiont, hookName, response);
   }
 }
+
+/** How often a hook reads a rewritten file again because a delivery moved its pointer; the next hook decides after that. */
+const REWRITTEN_READS_AGAIN = 3;
 
 /** How often a hook waiting on another holder of the helper lock looks again. */
 const INLINE_WAIT_MS = 100;

@@ -78,7 +78,7 @@ describe('ServerClient classification', () => {
     expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: first.size + 5, blobSource: second }).envelope, budget))
       .toEqual({ class: 'reslice', code: 'offset_gap', heldSize: first.size });
     expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: 0, blobSource: second }).envelope, budget))
-      .toEqual({ class: 'reslice', code: 'offset_overlap', heldSize: first.size, lastOffset: 0 });
+      .toEqual({ class: 'reslice', code: 'offset_overlap', heldSize: first.size, lastOffset: 0, held: [{ baseOffset: 0, length: first.size, digestPrefix: first.sha256.slice(0, 32) }] });
   });
 
   it('parked on an older server\'s quota, for events and blobs; acked by this build\'s server past the retired ceiling (#1416)', async () => {

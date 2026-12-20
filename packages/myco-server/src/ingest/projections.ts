@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/member-protocol';
+import { heldDigestPrefix, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
 import { first, type Bound } from '../db/index.js';
@@ -7,7 +7,7 @@ import type { CommitPoint } from '../db/capture/sessions.js';
 import { attachmentProjection } from '../db/capture/attachments.js';
 import { planPrior, planProjections } from '../db/capture/plans.js';
 import { importedTitle as importedTitleStatement, nameProjectFromStart, sessionCommit as sessionCommitStatement, sessionStartFacts, type Stored } from '../db/capture/sessions.js';
-import { segmentProjections, segmentReads } from '../db/capture/transcripts.js';
+import { segmentProjections, segmentReads, type HeldSegmentRow } from '../db/capture/transcripts.js';
 
 import type { RelationalStore } from '../core/adapters.js';
 
@@ -339,8 +339,8 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
   };
   const duplicate = (rows: ReadRows): boolean => {
     if (owned(rows) === null) return false;
-    const segment = rows[1]?.[0] as { blob_key: string; length: number } | undefined;
-    return segment !== undefined && segment.blob_key === blob && segment.length === length;
+    const segment = rows[1]?.[0] as Partial<HeldSegmentRow> | undefined;
+    return segment !== undefined && segment.base_offset === baseOffset && segment.blob_key === blob && segment.length === length;
   };
   return {
     identities: [transcriptId],
@@ -364,7 +364,10 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
       if (transcript && transcript.machine_id !== ctx.machineId) return {};
       return { transcript: {
         size: transcript?.size ?? 0, segmentCount: transcript?.segment_count ?? 0,
-        ...(transcript?.last_offset != null && !duplicate(rows) && refused(rows).classifier === 'offset_overlap' && { lastOffset: transcript.last_offset }),
+        ...(transcript !== undefined && !duplicate(rows) && refused(rows).classifier === 'offset_overlap' && {
+          ...(transcript.last_offset !== null && { lastOffset: transcript.last_offset }),
+          held: (rows[1] as unknown as HeldSegmentRow[]).map((row) => ({ baseOffset: row.base_offset, length: row.length, digestPrefix: heldDigestPrefix(row.blob_key) })),
+        }),
       } };
     },
   };

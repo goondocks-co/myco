@@ -52,6 +52,13 @@ export const MEMBER_SENT_AT_HEADER = 'x-myco-sent-at';
  * that session's open turn. No other pass that ships a transcript sends it, and a Deployment that predates it ignores it.
  */
 export const TURN_END_HEADER = 'x-myco-turn-end';
+
+/**
+ * A transcript segment the Deployment holds, as an overlap's answer names it. The whole key of a blob is enough to cite
+ * and read it, so the answer carries a prefix: no blob reference takes one, and it still tells the bytes apart.
+ */
+export interface HeldSegment { baseOffset: number; length: number; digestPrefix: string }
+export const heldDigestPrefix = (blobKey: string): string => blobKey.slice(0, 32);
 export const PROJECT_HEADER = 'x-myco-project';
 
 function credentialHeaders(token: string, protocol: number): Record<string, string> {
