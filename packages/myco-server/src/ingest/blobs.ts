@@ -72,7 +72,8 @@ function refuse({ projectId, tokenId }: Uploader, reason: string, classifier: Cl
  *
  * Each of those commits stands on its own: the store it goes through refuses it once the credential, the member or the
  * Project no longer holds, so bytes the object store took are never an entitlement to register them. Null answers an
- * upload whose reservation expired, or another consumer took first: a retry stores under a fresh generation.
+ * upload whose reservation expired, or another consumer took first, also when another upload registered the content
+ * meanwhile: a retry stores under a fresh generation.
  */
 export async function storeUpload(env: UploadEnv, uploader: Uploader, upload: Upload): Promise<BlobResult | null> {
   const { db } = env;
@@ -121,7 +122,8 @@ export async function storeUpload(env: UploadEnv, uploader: Uploader, upload: Up
     const row = await publishMemberUpload(db, { utf8, physical, reservation, projectId, key, size: storedSize, mediaType, tokenId, at: clock() });
     settled = true;
     if (row?.generation === reservation) return { stored: true, duplicate: false, key, size: storedSize, mediaType };
-    return row === null ? expired() : duplicate(row);
+    // Another upload holds the content. Once this one's authority has ended nothing recorded it as this member's, so it is sent again.
+    return row !== null && await memberAdmitted(db, projectId, 'blob', key, memberId) ? duplicate(row) : expired();
   } finally {
     if (!settled) await env.settle({ reservation, ...(physical === undefined ? {} : { physical }), authorityConsumed: consumed, stored }, clock());
   }
