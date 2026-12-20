@@ -4,7 +4,7 @@ import { deploymentOperations, type DeploymentActor } from '../core/deployment-o
 import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
-import { serverAdministration, type ServerAdministrator } from '../core/server-administration.js';
+import { serverAdministration, type MaintenanceAdministrator } from '../core/server-administration.js';
 import { secretOperations, settingReset, settingsOperations } from '../core/settings-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
@@ -59,7 +59,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, maintenanceAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -618,12 +618,12 @@ export function deploymentOperation<const N extends DeploymentOperation>(
 export interface ServerQuery extends Pick<SessionInput, 'params' | 'searchParams' | 'form' | 'ifMatch'> { fields: Readonly<Record<string, unknown>> }
 
 /** An administrator's operations on the server itself. The decision is verified as theirs before anything no Project bounds is reached. */
-const administers = <D extends MemberDeclaration, O extends Operations>(declaration: D, operations: { readonly [N in keyof O]: (actor: ServerAdministrator, input: AskOf<O, N>) => Promise<ResultOf<O, N>> }) =>
+const administers = <D extends MemberDeclaration, O extends Operations>(declaration: D, operations: { readonly [N in keyof O]: (actor: MaintenanceAdministrator, input: AskOf<O, N>) => Promise<ResultOf<O, N>> }) =>
   <const N extends keyof O>(name: N, decode: (query: ServerQuery) => AskOf<O, N> | Response, present: (result: ResultOf<O, N>) => Response = ok, answerSchema?: ObjectSchema) =>
     memberOperation<D>(declaration, async (db, decision, _memberId, { env, now, params, searchParams, form, body, ifMatch }) => {
-      const memberId = unrestrictedAdmission(decision);
+      const administrator = maintenanceAdmission(decision);
       const input = decode({ params, searchParams: unselected(searchParams), form, fields: body, ifMatch });
-      return input instanceof Response ? input : present(await operations[name]({ env: { ...env, db }, memberId, now }, input));
+      return input instanceof Response ? input : present(await operations[name]({ env: { ...env, db }, ...administrator, now }, input));
     }, answerSchema);
 
 export const administerServer = administers<typeof dashboardPolicies.settings, typeof serverAdministration>(dashboardPolicies.settings, serverAdministration);

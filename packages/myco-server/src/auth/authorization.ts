@@ -6,6 +6,8 @@ import { attemptStore, runTransitionStore, runWriteStore } from '../core/run-wri
 import { runAccount, type RunAccount } from '../core/run-account.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
 import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
+import { maintenanceRecords } from '../db/maintenance/outcomes.js';
+import type { MaintenanceRecords } from '../core/store-maintenance.js';
 import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { placementOf } from './placement.js';
 import type { Placement } from '../core/repository-placement.js';
@@ -318,7 +320,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
   declaration: AuthorizationDeclaration; bind?: WriteBinding; account?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
-  settle?: UploadSettlement; telemetryKey?: string; runnerExpiresAt?: number;
+  settle?: UploadSettlement; maintenance?: MaintenanceRecords; telemetryKey?: string; runnerExpiresAt?: number;
 }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
@@ -387,6 +389,14 @@ export function unrestrictedAdmission(decision: Authorized) {
   const { scope, subject } = decision;
   return admittedMember(decision, scope.kind === 'server' && !subject.tokenId && (subject.role === 'admin' || subject.role === 'owner'),
     'an administrator admission over the whole server').memberId;
+}
+
+/** The same administrator, with what a maintenance check writes once they have claimed it: its own record, even once their authority has ended. */
+export function maintenanceAdmission(decision: Authorized) {
+  const memberId = unrestrictedAdmission(decision);
+  const maintenance = admissions.get(decision)?.maintenance;
+  if (!maintenance) throw new Error('Expected an administrator admission over a serving store');
+  return { memberId, maintenance };
 }
 
 /** Who a Project is created for, and the revision their memberships stood at. */
@@ -606,7 +616,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || principal.kind === 'runner-registration' || decision.scope.kind === 'self')) bind = () => db;
   const { targetMember: target } = snapshot;
   const telemetryKey = principal.kind === 'telemetry' ? principal.keyId : declaration.source.kind === 'path' && declaration.source.parameter === 'keyId' ? selectors.params.keyId : undefined;
-  admissions.set(decision, { declaration, bind, account, placement, telemetryKey, runnerExpiresAt: snapshot.worker?.expiresAt, settle: db && uploadSettlement(db),
+  admissions.set(decision, { declaration, bind, account, placement, telemetryKey, runnerExpiresAt: snapshot.worker?.expiresAt, settle: db && uploadSettlement(db), maintenance: db && maintenanceRecords(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null, membershipRevision: Number(target.membership_revision) }) });
   return decision;

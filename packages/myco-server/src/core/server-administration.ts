@@ -7,7 +7,7 @@ import { deploymentDiagnostics } from './diagnostics.js';
 import { writerFor } from './settings-writer.js';
 import { setStorageCleanupPaused, storageCleanupRetainedInline, storageCleanupStatus } from './storage-cleanup.js';
 import { readStorage } from './storage-report.js';
-import { maintenanceStatus, runMaintenance, type MaintenanceCheck } from './store-maintenance.js';
+import { maintenanceStatus, runMaintenance, type MaintenanceCheck, type MaintenanceRecords } from './store-maintenance.js';
 import { TITLING_TASK } from './task-catalogue.js';
 import { runTick } from './tick.js';
 import { titlingBackfillProgress } from './titling.js';
@@ -18,6 +18,9 @@ export interface ServerAdministrator {
   memberId: string;
   now: number;
 }
+
+/** The same, holding what a check they start writes with once its claim has landed. */
+export interface MaintenanceAdministrator extends ServerAdministrator { maintenance: MaintenanceRecords }
 
 /** What an administrator asks of the server itself. Each hands off to the one owner the clock's jobs and other pages use. */
 export const serverAdministration = {
@@ -42,7 +45,7 @@ export const serverAdministration = {
 
   storage: ({ env, now }: ServerAdministrator) => readStorage(env, now),
   maintenance: ({ env, now }: ServerAdministrator) => maintenanceStatus(env, now),
-  runMaintenance: ({ env, now }: ServerAdministrator, check: MaintenanceCheck) => runMaintenance(env, check, 'owner', now),
+  runMaintenance: ({ env, now, maintenance }: MaintenanceAdministrator, check: MaintenanceCheck) => runMaintenance(env, check, 'owner', now, { records: maintenance }),
   titlingBackfill: ({ env, now }: ServerAdministrator) => titlingBackfillProgress(env, now),
 
   /** Sets the backfill's switch in the owner's task overrides, and answers its progress as it then stands. */
