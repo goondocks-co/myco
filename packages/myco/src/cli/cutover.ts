@@ -11,7 +11,10 @@ import { ServerClient } from '@myco/member/transport.js';
  * (`LEGACY_REGISTRATIONS`), or the MCP entry a 2.0 agent would get, judged
  * against the Deployment's own URL. It also refuses a `myco daemon` unit it
  * cannot attribute to a home, a boot-scope 1.4 unit, and a vault whose every
- * session was captured under another machine id.
+ * session was captured under another machine id. It then asks each server about
+ * the projects whose history goes there, and stops on every answer but "held"
+ * and "missing". An administrator's run creates the missing ones, under their
+ * 1.4 ids, before anything on this machine changes.
  *
  * Then, in order, each step safe to run again:
  *
@@ -77,14 +80,17 @@ import { legacyProjectNames, legacyRealpath, legacyVaultStamp } from '@myco/memb
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
-import { cutoverAbsentFolder, cutoverForeignBinding, cutoverMissingProject } from '@goondocks/myco-shared/setup-guidance';
+import { cutoverAbsentFolder, cutoverForeignBinding, cutoverWillCreate } from '@goondocks/myco-shared/setup-guidance';
 import { folderTranscriptDiscovery } from '../symbionts/settings-folders.js';
+import { checkCutoverDestinations, createMissingProjects, type MissingProject } from './cutover-destinations.js';
 
 export const CUTOVER_HELP = `Usage: myco cutover [options]
 
 Move this machine from Myco 1.4 to its projects' routed Deployments
 (\`myco login\` first). It first reads everything and stops, changing nothing,
-if another installation holds anything it would take. Then it backs up each
+if another installation holds anything it would take, or a server does not
+answer. It creates the projects a server does not hold yet, which takes an
+administrator of that server. Then it backs up each
 agent settings file it changes, connects every folder a 1.4 project names,
 points the agents 2.0 captures at 2.0, removes 1.4 from every other agent,
 hands the agents' settings to 2.0, stops the 1.4 service, copies each 1.4
@@ -305,6 +311,8 @@ export interface CutoverPlan {
   agents: string[];
   handover: { step: number; title: string; actions: { would: string; outcomes: string[] }[] }[];
   copies: { vault: string; copy: string; reused: boolean }[];
+  /** The Projects a preview said it would create. A run that finds another one missing stops for a new preview. */
+  creations?: MissingProject[];
 }
 export interface CutoverResult { ok: boolean }
 
@@ -389,6 +397,7 @@ export async function runCutover(plan: CutoverPlan, deps: CutoverDeps = {}): Pro
     });
     if (fresh.blockers.length > 0 || identity(fresh) !== identity(plan)) { err(`myco cutover: the vaults, routes or handover actions changed after the preview; run ${retryCutover(plan)} again`); return { ok: false }; }
     fresh.selection = plan.selection;
+    fresh.creations = plan.creations;
     return { ok: await preparedCutovers.get(fresh)!.execute() };
   } catch (error) { err(`myco cutover: ${error instanceof Error ? error.message : String(error)}`); return { ok: false }; }
   finally { release?.(); }
@@ -691,12 +700,21 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
         return membership === undefined ? 'sign-in-required' as const : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, deps.fetch));
       };
       // History goes to the project of the same id, which an import never creates.
-      for (const { projectId, vault, destination } of cutover.projects) {
-        if (destination.kind !== 'destination' || completedLegacyVault(state.migrations?.[vault]?.projects[projectId]?.vault)) continue;
-        if (await destinationEnd(projectId, destination.serverUrl) === 'project_deleted') problem(cutoverMissingProject(projectId, destination.serverUrl));
+      const { missing, problems } = await checkCutoverDestinations(mycoHome, cutover.projects, deps);
+      for (const line of problems) problem(line);
+      for (const { projectId, serverUrl: at } of missing) {
+        if (cutover.creations?.some(named => named.projectId === projectId && named.serverUrl === at) === false) problem(`${projectId}: ${at} does not hold this project any more, and the preview did not name it; run ${retryCutover(cutover)} again to review the plan`);
       }
       if (!ok) { err('   Nothing was changed.'); return false; }
       deps.onPlan?.(plan.flatMap((s) => s.actions.flatMap((a) => a.outcomes)));
+      if (dry) for (const project of missing) out(`   ${cutoverWillCreate(project)}`);
+      else {
+        const stopped = await createMissingProjects(mycoHome, missing, { ...deps, onCreated: ({ projectId, name, serverUrl: at, remote }) => {
+          out(`   created the project ${name} (${projectId}) on ${at}${remote === null ? '' : `, with the repository address ${remote}`}`);
+          deps.onCheckpoint?.(`created:${projectId}`);
+        } });
+        if (stopped !== null) { problem(stopped); err(`   Run ${cutover.options.requireSourceMatch ? retryCutover(cutover) : 'myco cutover'} again once this is settled.`); return false; }
+      }
       let stoppedSources = vaults;
       const consentedSource = JSON.stringify(cutoverSourcePlan(cutover));
       let acknowledgedSource = consentedSource;

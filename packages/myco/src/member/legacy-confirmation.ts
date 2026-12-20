@@ -12,7 +12,8 @@ import { classifyEventAnswer, ServerClient, type FetchLike, type Outcome } from 
 const CONFIRMATION_BUDGET_MS = 5000;
 const DEPLOYMENT_IDENTITY_PATH = '/members/status';
 export interface LegacyConfirmationDeps { fetch?: FetchLike; now?: () => number; homeDir?: string; homes?: readonly string[] }
-type Confirmation = NonNullable<LegacyMigrationState['confirmation']>;
+export type LegacyConfirmation = NonNullable<LegacyMigrationState['confirmation']>;
+type Confirmation = LegacyConfirmation;
 const CONFIRMATION_PRIORITY: readonly Confirmation[] = ['not-found', 'no-destination', 'project-missing', 'busy', 'pending', 'unavailable', 'update-required', 'sign-in-required', 'ambiguous'];
 const preferredConfirmation = (left: Confirmation, right: Confirmation): Confirmation =>
   CONFIRMATION_PRIORITY.indexOf(left) >= CONFIRMATION_PRIORITY.indexOf(right) ? left : right;

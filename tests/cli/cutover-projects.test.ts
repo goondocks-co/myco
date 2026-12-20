@@ -10,7 +10,7 @@ import { legacyProjectImportComplete,runLegacyImport } from '@myco/member/legacy
 import { LegacyLedger } from '@myco/member/legacy-ledger.js';
 import { legacyMigrationState,readCutoverState } from '@myco/member/legacy-migration.js';
 import { legacyStrayHistoryLines,observeLegacyStrayHistory } from '@myco/member/legacy-strays.js';
-import { deploymentKeyFor,logoutBindings,membershipTokenDigest,readDeploymentMembership,registryEntryPath,removeDeploymentForLogout,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
+import { deploymentKeyFor,deploymentPath,logoutBindings,membershipTokenDigest,readDeploymentMembership,registryEntryPath,removeDeploymentForLogout,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
 import { routedSpoolDir } from '@myco/member/routing.js';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
 import { resolvePackageRoot } from '@myco/symbionts/detect.js';
@@ -225,6 +225,7 @@ describe('cutover project destinations and receipts', () => {
     const unitDir = path.join(m.home, 'empty-unit-dir');
     fs.mkdirSync(unitDir);
     try {
+      for (const url of [SERVER, PERSONAL]) fs.rmSync(deploymentPath(url, m.mycoHome));
       writeDeploymentMembership({ serverUrl: oldUrl, token: m.rig.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
       writeRegistryEntry({ version: 2, root: homelab, projectId: HOMELAB, serverUrl: currentUrl, token: personal.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
       const ledger = new LegacyLedger(m.mycoHome, oldUrl, HOMELAB);
@@ -303,7 +304,7 @@ describe('cutover project destinations and receipts', () => {
     const stop = new AbortController();
     const interrupted: MemberRig['fetch'] = async (input, init) => {
       const req = new Request(input, init);
-      if (new URL(req.url).origin === PERSONAL && new URL(req.url).pathname !== '/import/legacy-history') stop.abort();
+      if (new URL(req.url).origin === PERSONAL && new URL(req.url).pathname === '/events') stop.abort();
       return fetchBoth(req);
     };
     expect((await m.run([], { fetch: interrupted, signal: stop.signal, agents: [] })).ok).toBe(false);
@@ -411,7 +412,7 @@ describe('cutover project destinations and receipts', () => {
 
   it('executes the exact revalidated preparation without a third agent discovery', async () => {
     let discoveries = 0;
-    const deps = { agents: () => { discoveries += 1; return discoveries > 2 ? ['codex'] : []; }, unitDirs: [], stdout: () => {} };
+    const deps = { fetch: fetchBoth, agents: () => { discoveries += 1; return discoveries > 2 ? ['codex'] : []; }, unitDirs: [], stdout: () => {} };
     const plan = planCutover(m.mycoHome, { homeDir: m.home, dryRun: true }, deps);
     expect((await executeCutoverPlan(plan, deps)).ok).toBe(true);
     expect(discoveries).toBe(2);
@@ -500,7 +501,7 @@ describe('cutover project destinations and receipts', () => {
   });
 
   it('labels a present unbound repository destination as default-derived', async () => {
-    const result = await m.run(['--dry-run'], { agents: [] });
+    const result = await m.run(['--dry-run'], { fetch: fetchBoth, agents: [] });
     expect(result.ok).toBe(true);
     expect(result.out.join('\n')).toContain(`${PROJECT} from ${m.vault}: to ${SERVER} (default Deployment; no repository route)`);
   });

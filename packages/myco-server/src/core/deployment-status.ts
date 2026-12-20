@@ -140,7 +140,8 @@ async function storageFacts(env: ServerEnv): Promise<StorageFact[]> {
 
 /**
  * `POST /members/status`: the Deployment's health as a member credential reads it, over a body that is the empty
- * object: the target, the schema check and the transcript retention window. An administrator's is also answered the
+ * object: the target, the schema check, the transcript retention window and whether the credential administers the
+ * server, which a credential bound to one Project never does. An administrator's is also answered the
  * storage measurements store maintenance last recorded and the bytes the presented credential has stored, as
  * information: capture is never refused for volume. No Project is read or created, and nothing names another member,
  * machine or worker.
@@ -149,6 +150,7 @@ export async function readCredentialStatus(env: ServerEnv, { tokenId, deployment
   const stored = admin ? await storedBytes(env.db, tokenId) : null;
   return {
     deploymentId,
+    administrator: admin,
     target: deploymentTarget(env),
     schema: schemaCheck(await schemaVersion(env.db)),
     ...(admin ? { stored: stored === null ? { state: 'unavailable', reason: 'no saved access key matches this token' } satisfies ByteFact : bytes(stored) } : {}),

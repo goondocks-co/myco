@@ -48,7 +48,7 @@ const rig = async () => {
     /** Everything a placement may write. */
     placed: () => ['projects', 'project_remotes', 'project_memberships', 'project_membership_history', 'machine_settings', 'uncaptured_roots'].map(table => rows(`SELECT * FROM ${table}`))
       .concat([rows('SELECT id, membership_revision FROM members')]),
-    bind: () => e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='enr_1' WHERE id=?", [tokens[MEMBER].tokenId]),
+    bind: (person: Person = MEMBER) => e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='enr_1' WHERE id=?", [tokens[person].tokenId]),
     join: (memberId: Person, projectId: string, revision = 0) => commit(e.db, ...membershipChange({ via: 'add', actorId: ADMIN, memberId, projectId, revision, now })),
     full: () => e.sqlite.run('UPDATE active_project_count SET active=?', [MAX_PROJECTS]),
     closed: () => e.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',0,'test')"),
@@ -132,6 +132,65 @@ describe('a Project created', () => {
       }
       expect([full.count(), full.rows('SELECT * FROM project_memberships')]).toEqual([projects, []]);
     }
+  });
+});
+
+describe('a Project moved here from Myco 1.4', () => {
+  const move = (r: Rig, person: typeof ADMIN | typeof MEMBER, legacyProjectId: unknown, db?: RelationalStore) => r.send(person, '/members/projects', { name: 'engine', remote: REMOTE, legacyProjectId }, db as never);
+  /** One Project held, one archived, and two deleted: one left a membership behind, the other a session. */
+  const used = async () => {
+    const r = await rig();
+    await seedProjects(r.db, 'proj_archived', 'proj_gone', 'proj_lost');
+    await r.join(ADMIN, 'proj_gone');
+    await worker.fetch(post(r.token, 'proj_lost', 1), r.env);
+    r.sqlite.run("UPDATE projects SET archived_at=1 WHERE project_id='proj_archived'");
+    r.sqlite.run('PRAGMA foreign_keys=OFF');
+    r.sqlite.run("DELETE FROM projects WHERE project_id IN ('proj_gone','proj_lost')");
+    r.sqlite.run('PRAGMA foreign_keys=ON');
+    return r;
+  };
+
+  it('keeps its id for an administrator, and an id this server ever used creates nothing and adds nobody', async () => {
+    const r = await used(), before = r.placed();
+    for (const id of ['proj_2', 'proj_archived', 'proj_gone', 'proj_lost']) {
+      expect({ id, answer: await json(await move(r, ADMIN, id)) }).toEqual({ id, answer: { persisted: false, code: 'used', reason: expect.stringContaining('already used') } });
+      expect({ id, placed: r.placed() }).toEqual({ id, placed: before });
+    }
+    for (const id of [null, '', 'not an id', 7]) expect(await json(await move(r, ADMIN, id))).toMatchObject({ persisted: false, code: 'invalid_field' });
+    expect(r.placed()).toEqual(before);
+    expect(await json(await move(r, ADMIN, 'proj_from_1_4'))).toEqual({ persisted: true, projectId: 'proj_from_1_4', name: 'engine', created: true });
+    expect(r.rows("SELECT remote, bound_by FROM project_remotes WHERE project_id='proj_from_1_4'")).toEqual([{ remote: ADDRESS, bound_by: ADMIN }]);
+    expect(r.rows("SELECT member_id, via FROM project_memberships WHERE project_id='proj_from_1_4'")).toEqual([{ member_id: ADMIN, via: 'create' }]);
+    // Its address now held, the next id is not created in that Project's place, and the answer names the holder.
+    expect(await json(await move(r, ADMIN, 'proj_also_1_4'))).toMatchObject({ projectId: 'proj_from_1_4', created: false });
+    expect(r.rows("SELECT 1 FROM projects WHERE project_id='proj_also_1_4'")).toEqual([]);
+  });
+
+  for (const [who, person, bound] of [['a member', MEMBER, false], ['a member’s sandbox', MEMBER, true], ['an administrator’s sandbox', ADMIN, true]] as const)
+    it(`is refused to ${who} in one answer, whatever the id, and nothing is written`, async () => {
+      const r = await used();
+      await r.join(MEMBER, 'proj_1');
+      if (bound) r.bind(person);
+      const before = r.placed(), answers = [];
+      for (const id of ['proj_1', 'proj_2', 'proj_archived', 'proj_gone', 'proj_never', 'not an id', null]) {
+        const res = await move(r, person, id);
+        answers.push({ status: res.status, headers: [...res.headers].filter(([name]) => name !== 'date'), body: await json(res) });
+      }
+      expect(answers).toEqual(Array(7).fill(answers[0]));
+      expect(answers[0]!.body).toMatchObject({ persisted: false, code: 'not_admin' });
+      expect(r.placed()).toEqual(before);
+    });
+
+  it('asked for twice at once is one Project with one member, and the other request is told the id is used', async () => {
+    const r = await rig();
+    r.sqlite.run("UPDATE members SET role='admin'");
+    const ask = (person: typeof ADMIN | typeof MEMBER) => (run: number) => async (db: RelationalStore) =>
+      json(await r.send(person, '/members/projects', { name: 'engine', legacyProjectId: `proj_twice_${run}` }, db as never));
+    await sweep(r.env.MYCO_DB, { left: ask(ADMIN), right: ask(MEMBER), after: async (run, answers, at) => {
+      const won = answers.findIndex(answer => answer.persisted === true);
+      expect({ at, won: answers[won], lost: answers[1 - won] }).toEqual({ at, won: expect.objectContaining({ projectId: `proj_twice_${run}`, created: true }), lost: expect.objectContaining({ persisted: false, code: 'used' }) });
+      expect({ at, members: r.rows('SELECT member_id AS id FROM project_membership_history WHERE project_id=?', `proj_twice_${run}`) }).toEqual({ at, members: [{ id: [ADMIN, MEMBER][won] }] });
+    } });
   });
 });
 

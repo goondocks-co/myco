@@ -507,6 +507,8 @@ export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';
 export const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
 /** Where a member looks up an existing Project by the normalized repository remote. */
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
+/** The field of a create call that carries a Myco 1.4 Project's own id, which only an administrator's sign-in may send. */
+export const LEGACY_PROJECT_ID_FIELD = 'legacyProjectId';
 /** Where a machine reports a repository it will not join on its own: `{ rootKey, label, remote?, reason }`. */
 export const REPORT_UNCAPTURED_PATH = '/members/uncaptured';
 /**

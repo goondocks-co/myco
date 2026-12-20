@@ -37,8 +37,6 @@ import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { seededSqlite } from '../myco-server/helpers/d1.js';
-import { seedProjects } from '../myco-server/helpers/projects.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { SESSION_SECRET } from '../myco-server/helpers/owner.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
 import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -289,7 +287,7 @@ describe('legacy journey (e)', () => {
       if (new globalThis.URL(request.url).pathname === '/import/legacy-history') {
         const project = request.headers.get('x-myco-project')!;
         if (!(await request.json() as { projectState?: true }).projectState) counts.set(project, (counts.get(project) ?? 0) + 1);
-        return Response.json({ persisted: true, confirmed: false });
+        return Response.json({ persisted: true, confirmed: false, projectState: 'active' });
       }
       return fixture.deps.fetch!(input, init);
     });
@@ -639,32 +637,50 @@ describe('legacy journey (e)', () => {
     expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
   });
 
-  it('creates a native Deployment with G, keeps the 1.4 data while it holds none of its Projects, and completes cutover with spores left in the vault once it does', async () => {
+  it('creates a native Deployment and completes cutover on it, creating the 1.4 Projects there and leaving the spores in the vault', async () => {
     const fixture = await rig();
     const address = 'http://127.0.0.1:8787';
     const owner = ownerDeployment(root, home, 'local', address);
     closers.unshift(owner.close);
     const deps = { ...fixture.deps, ...owner.deps, stdout: (line: string) => lines.push(line), stderr: (line: string) => errors.push(line), sleep: async () => {} };
     const bytes = fs.readFileSync(fixture.legacy.vault);
-    const settings = fs.readFileSync(path.join(fixture.legacy.home, '.claude', 'settings.json'), 'utf8');
-    expect(await run(['--create', 'local', '--serve', 'service', '--default', '--cutover', ...fixture.legacy.projects.flatMap(p => ['--route', `${p.id}=${address}`]), '--no-agents', '--no-runner', '--yes'], deps)).toBe(2);
-    expect([...lines, ...errors].join('\n')).toContain('holds no project you can reach with this id');
-    expect(fs.readFileSync(path.join(fixture.legacy.home, '.claude', 'settings.json'), 'utf8')).toBe(settings);
-    expect(legacyMigrationState(home).state).not.toBe('moved');
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-    const held = new Database(peekLocalPaths(home).databasePath);
-    try { await seedProjects(sqliteRelationalStore(held), ...fixture.legacy.projects.map(p => p.id)); } finally { held.close(); }
-    lines = []; errors = [];
-    expect(await run(['--cutover', '--no-agents', '--no-runner', '--yes'], deps)).toBe(0);
-    expect(lines.join('\n')).toContain('Allow spore import');
+    expect({ code: await run(['--create', 'local', '--serve', 'service', '--default', '--cutover', ...fixture.legacy.projects.flatMap(p => ['--route', `${p.id}=${address}`]), '--no-agents', '--no-runner', '--yes'], deps), errors }).toEqual({ code: 0, errors: [] });
+    const said = lines.join('\n');
+    for (const p of fixture.legacy.projects) expect(said.indexOf(`would create the project ${path.basename(p.root)} (${p.id}) on ${address}`)).toBeWithin(0, said.indexOf('Move now?'));
+    const held = new Database(peekLocalPaths(home).databasePath, { readonly: true });
+    try {
+      const ids = fixture.legacy.projects.map(p => ({ id: p.id }));
+      expect(held.query('SELECT project_id AS id FROM projects ORDER BY project_id').all()).toEqual(ids);
+      expect(held.query('SELECT DISTINCT project_id AS id FROM events ORDER BY project_id').all()).toEqual(ids);
+    } finally { held.close(); }
+    expect(said).toContain('Allow spore import');
     expect(legacyMigrationState(home).state).toBe('moved');
     expect(readCutoverState(home).migrations?.[fixture.legacy.vault]?.projects[fixture.legacy.projects[0]!.id]?.vault?.state).toBe('complete');
-    expect(errors).toEqual([]);
     expect(readRegistryEntry(fixture.legacy.projects[0]!.root, home)?.serverUrl).toBe(address);
     expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
     lines = [];
     expect(await run(['--status'], deps)).toBe(0);
     expect(lines.join('\n')).not.toMatch(/deferred|myco setup --cutover/);
+  });
+
+  it('asks again before it creates a Project an earlier approval did not name, and not again after that', async () => {
+    const fixture = await rig(), [first] = fixture.legacy.projects;
+    const stopped = { ...fixture.deps, runCutover: async () => ({ ok: false }) };
+    expect(await run(flags, stopped)).toBe(2);
+    const server = new Database(path.join(root, 'journey-e', 'deployment-0.sqlite'));
+    try { server.run('PRAGMA foreign_keys=OFF'); server.run('DELETE FROM projects WHERE project_id=?', [first!.id]); } finally { server.close(); }
+    const again = flags.filter(flag => flag !== '--yes');
+    expect(await run(again, stopped)).toBe(2);
+    expect(errors.join('\n')).toContain('--yes or an interactive terminal');
+    expect(await run(again, { ...fixture.deps, fetch: fakeFetch(async (input, init) => {
+      if (new globalThis.URL(new Request(input, init).url).pathname === '/import/legacy-history') throw new Error('offline');
+      return fixture.deps.fetch!(input, init);
+    }) })).toBe(2);
+    expect(errors.at(-1)).toContain(`${LEGACY_URLS[0]} could not be reached`);
+    expect(errors.at(-1)).toContain('Nothing was changed');
+    expect(readCutoverState(home).migrations).toBeUndefined();
+    expect(await run(flags, stopped)).toBe(2);
+    expect({ code: await run(again, fixture.deps), moved: legacyMigrationState(home).state }).toEqual({ code: 0, moved: 'moved' });
   });
 
   for (const noAgents of [true, false]) it(`${noAgents ? 'respects declined' : 'conducts retained'} agent provisioning during legacy handover`, async () => {

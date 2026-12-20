@@ -16,6 +16,7 @@ import {
   HELD_STATES,
   type HeldState,
   isProjectId,
+  LEGACY_PROJECT_ID_FIELD,
   MAX_REMOTE_CHARS,
   normalizeRemote, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
 } from '@goondocks/myco-shared/member-protocol';
@@ -30,6 +31,7 @@ export const CREATION_REFUSED = {
   invalid_field: `name is required, at most ${PROJECT_NAME_MAX} characters`,
   auto_create_off: 'this server creates projects only on the dashboard; an admin connects this repository',
   refused: PROJECT_LIMIT_REACHED,
+  used: 'this server has already used this project id, so nothing was created and nobody was added to a project',
 };
 
 /** `POST /members/projects/list`: every project that accepts capture, newest activity first, with its session count. */
@@ -45,17 +47,24 @@ export const handleMemberProjectByRemote = remoteLookupOperation(
  * `POST /members/projects` with `{ name, remote? }`: create a project for the member to connect a folder to, holding the
  * folder's remote. A remote a project already holds creates nothing: `created: false` names that project, where the
  * member may reach it. A Deployment at its ceiling creates nothing and says so.
+ *
+ * An administrator moving a Myco 1.4 project here also sends `legacyProjectId`, the id its history names, and the new
+ * project takes it. An id this server has ever used creates nothing (`used`). Anyone else's request that carries the
+ * field is refused before anything is read, so it tells them nothing about an id.
  */
-export const handleCreateMemberProject = joinProjectOperation(({ fields: { name, remote } }) => {
+export const handleCreateMemberProject = joinProjectOperation(({ fields: { name, remote, ...fields } }) => {
   const misnamed = remoteRefusal(remote);
   if (misnamed !== null) return invalid(misnamed);
-  return { name: typeof name === 'string' ? name : '', remote: typeof remote === 'string' ? normalizeRemote(remote) : null };
+  const created = { name: typeof name === 'string' ? name : '', remote: typeof remote === 'string' ? normalizeRemote(remote) : null };
+  if (!Object.hasOwn(fields, LEGACY_PROJECT_ID_FIELD)) return created;
+  const legacyProjectId = fields[LEGACY_PROJECT_ID_FIELD];
+  return typeof legacyProjectId === 'string' && isProjectId(legacyProjectId) ? { ...created, legacyProjectId } : invalid(`${LEGACY_PROJECT_ID_FIELD} must be a project id`);
 }, result => {
   if (!('refused' in result)) return ok({ persisted: true, ...result });
   switch (result.refused) {
     case 'held': return heldElsewhere();
     case 'archived': return ok({ persisted: false, code: result.refused, reason: missedReason(result.refused, 'holder') });
-    case 'invalid_field': case 'auto_create_off': case 'refused': return ok({ persisted: false, code: result.refused, reason: CREATION_REFUSED[result.refused] });
+    case 'invalid_field': case 'auto_create_off': case 'refused': case 'used': return ok({ persisted: false, code: result.refused, reason: CREATION_REFUSED[result.refused] });
   }
 });
 

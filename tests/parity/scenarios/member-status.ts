@@ -10,7 +10,8 @@ interface Outcome { finishedAt: number | null; measurements: Measurement[] }
 
 /**
  * Deployment health read over a member credential on both targets: the target,
- * the schema check, the bytes the presented credential stored (information,
+ * the schema check, that the person administers the server, the bytes the
+ * presented credential stored (information,
  * never a limit), the transcript retention window, the bytes
  * recorded blobs hold, and the database measurements the target's store
  * maintenance recorded, with what the target cannot report named unavailable;
@@ -40,12 +41,13 @@ export const memberStatus: ParityScenario = {
     const res = await read('{}');
     expect(res.status).toBe(200);
     const health = (await res.json()) as {
-      deploymentId: string; persisted: boolean; target: string | null; schema: unknown;
+      deploymentId: string; persisted: boolean; administrator: boolean; target: string | null; schema: unknown;
       stored: unknown; retention: unknown;
       storage: Array<Measurement & { measuredAt: number | null }>;
     };
-    expect(Object.keys(health).sort()).toEqual(['deploymentId', 'persisted', 'retention', 'schema', 'storage', 'stored', 'target']);
+    expect(Object.keys(health).sort()).toEqual(['administrator', 'deploymentId', 'persisted', 'retention', 'schema', 'storage', 'stored', 'target']);
     expect(health.persisted).toBe(true);
+    expect(health.administrator).toBe(true);
     expect(health.deploymentId).toBe(target.deploymentId);
     expect(health.target).toBe(target.name === 'cloudflare' ? 'cloudflare' : 'bun');
     expect(health.schema).toEqual({ expected: SERVER_SCHEMA_VERSION, found: SERVER_SCHEMA_VERSION, matches: true });

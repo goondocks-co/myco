@@ -49,6 +49,6 @@ export const handleCreateProject = createProjectOperation(({ form, fields: { nam
     case 'invalid_field': return badRequest(CREATION_REFUSED.invalid_field);
     case 'auto_create_off': return Response.json({ error: result.refused, reason: 'only an admin creates projects on this server' }, { status: 403 });
     case 'refused': return Response.json({ error: 'project_limit', reason: CREATION_REFUSED.refused }, { status: 409 });
-    case 'held': case 'archived': throw new Error('A creation without an address was refused for one');
+    case 'held': case 'archived': case 'used': throw new Error('A creation was refused for an address or an id it did not name');
   }
 });

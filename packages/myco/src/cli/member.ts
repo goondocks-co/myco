@@ -23,7 +23,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  * attempts found no membership at all; `mcp-headers` prints the member
  * headers a remote MCP entry asks for.
  */
-import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, PROJECT_BY_REMOTE_PATH, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
 import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
@@ -73,6 +73,7 @@ import { folderWords, harnessSettingsFolders, registrationDirectories, removeReg
 import { canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import { keepCurrent, reportHarnesses, HARNESS_REPORT_WINDOW_MS, type KeepCurrentResult } from '@myco/cli/member-keep-current.js';
 import { getPluginVersion } from '../version.js';
+import { createDeploymentProject, PROJECT_REQUEST_TIMEOUT_MS, projectHoldingRemote } from './deployment-projects.js';
 import { openDeployment, openDeploymentRequests, postRoute, ROUTE_MISSING, type DeploymentOutcome } from './deployment-reader.js';
 import { detectMachineInstalledSymbionts, loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { MemberPendingLogoutError, MemberProvisionConflictError, SymbiontInstaller } from '../symbionts/installer.js';
@@ -324,11 +325,8 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   return entry;
 }
 
-/** The member routes the connect flow reads the Deployment's projects from and creates one through. */
+/** The member route the connect flow lists the Deployment's projects through. */
 export const MEMBER_PROJECTS_LIST_PATH = '/members/projects/list';
-export const MEMBER_PROJECTS_PATH = '/members/projects';
-/** How long the connect flow waits for the Deployment to answer one request. */
-const CONNECT_REQUEST_TIMEOUT_MS = 30_000;
 
 /** A project on the member's Deployment, as `POST /members/projects/list` answers it. */
 interface DeploymentProject { projectId: string; name: string; sessionCount: number }
@@ -367,30 +365,25 @@ async function connectFolder(
   }
   const membership = memberships[0];
   const serverUrl = membership.serverUrl;
-  const opened = await openDeploymentRequests('registry', { ...deps, cwd: root, mycoHome, requestTimeoutMs: CONNECT_REQUEST_TIMEOUT_MS }, serverUrl);
+  const opened = await openDeploymentRequests('registry', { ...deps, cwd: root, mycoHome, requestTimeoutMs: PROJECT_REQUEST_TIMEOUT_MS }, serverUrl);
   if (!opened.ok) return fail(opened.error.message);
   const client = opened.value;
 
   let project: Pick<DeploymentProject, 'projectId' | 'name'> | undefined;
   const create = async (name: string): Promise<DeploymentProject | null> => {
-    const made = await client.post(MEMBER_PROJECTS_PATH, { name, ...(remote === null ? {} : { remote: `https://${remote}` }) });
+    const made = await createDeploymentProject(client, { name, remote });
     if (!made.ok) { fail(made.error.code === 'no_project' ? made.error.message : `${deploymentUrl(serverUrl)} did not create the project (${made.error.code}): ${made.error.message}`); return null; }
     const { projectId, name: named, created } = made.value;
-    if (created === false) { fail(`this repository already belongs to project ${named} (${projectId}) on ${deploymentUrl(serverUrl)}, so no new one was created; connect to it with \`myco member join\``); return null; }
-    return { projectId: String(projectId), name: String(named), sessionCount: 0 };
+    if (!created) { fail(`this repository already belongs to project ${named} (${projectId}) on ${deploymentUrl(serverUrl)}, so no new one was created; connect to it with \`myco member join\``); return null; }
+    return { projectId, name: named, sessionCount: 0 };
   };
   const remote = repositoryRemote(root);
   let chosenHere = false;
   if (remote !== null && parsed.create === undefined && parsed.project === undefined) {
-    const matched = await client.post(PROJECT_BY_REMOTE_PATH, { remote });
+    const matched = await projectHoldingRemote(client, remote);
     if (!matched.ok) {
       if (matched.error.code !== ROUTE_MISSING) return fail(`${deploymentUrl(serverUrl)} could not match the repository remote (${matched.error.code}): ${matched.error.message}`);
-    } else if (matched.value.project !== null) {
-      const match = matched.value.project;
-      if (typeof match !== 'object' || !('projectId' in match) || typeof match.projectId !== 'string'
-        || !('name' in match) || typeof match.name !== 'string') return fail('the Deployment returned an unreadable project match');
-      project = { projectId: match.projectId, name: match.name };
-    }
+    } else if (matched.value !== null) project = matched.value;
   }
   const defaultProjectName = repositoryName(root, { remote: remote ?? undefined });
   if (parsed.create !== undefined) {

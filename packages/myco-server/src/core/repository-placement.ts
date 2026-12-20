@@ -104,7 +104,7 @@ async function resolve({ placed, connectLater, bound, ...creator }: PlacementAct
       if (await isPlacing(db)) throw new Error('The address is held while people are being placed');
       return { refused: joined.refused };
     }
-    return miss(joined.refused === 'invalid_field' ? 'refused' : joined.refused, 'holder');
+    return miss(joined.refused === 'archived' || joined.refused === 'auto_create_off' ? joined.refused : 'refused', 'holder');
   }
   // A repository with no remote keeps the Project it is given, so its next resolve joins the same one: both land, or neither.
   const created = await createProjectWith(creator, { name: label, remote }, (change, projectId) =>
