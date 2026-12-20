@@ -47,7 +47,8 @@ Use myco cutover --dry-run for the manual migration path.
   --runner <host>               Register an always-on runner (no membership needed)
   --runner-name <name>          Name for a new runner
   --runner-service install|skip Start at login, or keep service setup declined
-  --yes                         Approve a printed first plan; changed plans ask again
+  --yes                         Approve a printed first plan, with any projects it
+                                creates; changed plans ask again
   --change                      Ask for choices again; observed progress is kept
   --status [--json] [--check-remote]
                                 Read only; remote checks never renew credentials

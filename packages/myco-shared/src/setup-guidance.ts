@@ -14,7 +14,7 @@ export const cutoverMissingProject = (projectId: string, serverUrl: string): str
   `${projectId}: ${serverUrl} holds no project you can reach for this 1.4 history, and only an administrator of that server can create it. An administrator must run the move. Or send the history to another Myco with --route ${projectId}=<address>, or leave the 1.4 data where it is with --skip ${projectId}.`;
 /** One line of a cutover preview: a project the server does not hold yet, and where its folder's address stays. */
 export const cutoverWillCreate = ({ projectId, name, serverUrl, remote, heldBy }: { projectId: string; name: string; serverUrl: string; remote: string | null; heldBy: { projectId: string; name: string } | null }): string =>
-  `would create the project ${name} (${projectId}) on ${serverUrl}, ${remote !== null ? `with the repository address ${remote}`
+  `would create the project ${name} (${projectId}) on ${serverUrl}, ${remote !== null ? `with the repository address ${remote}, unless another project on that server already has it`
     : heldBy === null ? 'with no repository address'
       : `without its repository's address, which the project ${heldBy.name} (${heldBy.projectId}) already has. Work captured there stays there; the 1.4 history goes to its own project, and nothing is merged`}`;
 const UNANSWERED_DESTINATION: Readonly<Record<string, (serverUrl: string) => string>> = {
@@ -27,8 +27,8 @@ const UNANSWERED_DESTINATION: Readonly<Record<string, (serverUrl: string) => str
 /** Why a server did not say whether it holds a project, with what it answered where that says more. */
 export const cutoverUnansweredDestination = (serverUrl: string, cause: string, answered?: string): string =>
   answered === undefined ? (UNANSWERED_DESTINATION[cause] ?? UNANSWERED_DESTINATION.unavailable!)(serverUrl) : `${serverUrl} answered with an error (${answered}).`;
-export const cutoverCreationRefused = (projectId: string, serverUrl: string, why: string): string =>
-  `${projectId}: the project was not created on ${serverUrl}: ${why.replace(/[.]?$/, '.')}`;
+export const cutoverCreationRefused = (projectId: string, serverUrl: string, why: string, lost: boolean): string =>
+  `${projectId}: ${lost ? `${serverUrl} did not confirm that it created the project` : `the project was not created on ${serverUrl}`}: ${why.replace(/[.]?$/, '.')}`;
 /** What a move that stopped while creating projects left on its servers. A creation whose answer was lost may have landed. */
 export const cutoverCreatedProjects = (created: readonly string[], lost: boolean): string => [
   ...(lost ? ['It may have been created all the same; the next run finds it.'] : []),

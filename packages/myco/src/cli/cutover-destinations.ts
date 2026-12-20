@@ -1,10 +1,11 @@
 /** Where 1.4 history goes is settled before a cutover changes anything: each server is asked for its Projects, and those it lacks are created there. */
+import { PROJECT_CREATION_REFUSALS } from '@goondocks/myco-shared/member-protocol';
 import { cutoverCreatedProjects, cutoverCreationRefused, cutoverMissingProject, cutoverUnansweredDestination } from '@goondocks/myco-shared/setup-guidance';
 import { legacyDestinationEnd, type LegacyConfirmation } from '@myco/member/legacy-confirmation.js';
 import { completedLegacyVault, readCutoverState } from '@myco/member/legacy-migration.js';
 import { repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
 import { legacyProjectNames } from '@myco/member/legacy-sources.js';
-import { deploymentUrl, listDeploymentMemberships } from '@myco/member/registry.js';
+import { readDeploymentMembership } from '@myco/member/registry.js';
 import { ServerClient, type FetchLike } from '@myco/member/transport.js';
 import { repositoryName, repositoryRemote } from '@myco/utils/git.js';
 import { createDeploymentProject, PROJECT_REQUEST_TIMEOUT_MS, projectHoldingRemote, type HeldProject } from './deployment-projects.js';
@@ -33,9 +34,19 @@ const CAUSES: Readonly<Record<string, LegacyConfirmation>> = {
 const unanswered = (serverUrl: string, { code, message }: DeploymentError): string =>
   cutoverUnansweredDestination(serverUrl, CAUSES[code] ?? 'unavailable', CAUSES[code] === undefined ? `${code}: ${message}` : undefined);
 
+/** Whether a server holds a Project, asked with the sign-in on disk at that moment. */
+export async function heldDestinationEnd(home: string, projectId: string, serverUrl: string, fetch?: FetchLike): ReturnType<typeof legacyDestinationEnd> {
+  const membership = readDeploymentMembership(serverUrl, home);
+  return membership === null ? 'sign-in-required' : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, fetch));
+}
+
+/** Answers that say nothing was created: a refusal the server names, or a request it did not take. */
+const NOT_CREATED: readonly string[] = [...PROJECT_CREATION_REFUSALS, 'unauthorized', 'credential_unavailable', ROUTE_MISSING];
+
 /**
  * Asks each server about the Projects whose history is still to move there. A Project is held and active, or missing
- * and to be created by an administrator; any other answer is a problem the cutover stops on. It changes nothing.
+ * and to be created by an administrator; any other answer is a problem the cutover stops on. It changes nothing on a
+ * server and moves nothing here. Asking may renew this machine's own sign-in, which replaces the one on disk.
  */
 export async function checkCutoverDestinations(home: string, projects: readonly Moving[], deps: Deps): Promise<{ missing: MissingProject[]; problems: string[] }> {
   const { migrations } = readCutoverState(home);
@@ -51,9 +62,8 @@ export async function checkCutoverDestinations(home: string, projects: readonly 
     if (!opened.ok) { problems.push(unanswered(serverUrl, opened.error)); continue; }
     const standing = await opened.value.post(STATUS_READ_PATH, {});
     if (!standing.ok) { problems.push(unanswered(serverUrl, standing.error)); continue; }
-    const membership = listDeploymentMemberships(home).find(held => deploymentUrl(held.serverUrl) === serverUrl);
     for (const [projectId, sources] of moving) {
-      const state = membership === undefined ? 'sign-in-required' : await legacyDestinationEnd(new ServerClient({ ...membership, projectId }, deps.fetch));
+      const state = await heldDestinationEnd(home, projectId, serverUrl, deps.fetch);
       if (state === 'active') continue;
       if (state !== 'project_deleted') { problems.push(`${projectId}: ${cutoverUnansweredDestination(serverUrl, state)}`); continue; }
       if (typeof standing.value.administrator !== 'boolean') { problems.push(`${projectId}: ${cutoverUnansweredDestination(serverUrl, 'update-required')}`); continue; }
@@ -85,8 +95,8 @@ export async function createMissingProjects(home: string, missing: readonly Miss
     if (!answer.ok || !answer.value.created || answer.value.projectId !== projectId) {
       const why = !answer.ok && CAUSES[answer.error.code] === undefined ? answer.error.message
         : answer.ok ? cutoverUnansweredDestination(serverUrl, 'update-required') : unanswered(serverUrl, answer.error);
-      const lost = !answer.ok && ['pending', 'unavailable'].includes(CAUSES[answer.error.code] ?? '');
-      return `${cutoverCreationRefused(projectId, serverUrl, why)} ${cutoverCreatedProjects(created, lost)}`;
+      const lost = answer.ok || !NOT_CREATED.includes(answer.error.code);
+      return `${cutoverCreationRefused(projectId, serverUrl, why, lost)} ${cutoverCreatedProjects(created, lost)}`;
     }
     created.push(`${name} (${projectId}) on ${serverUrl}`);
     deps.onCreated({ ...project, remote: address });

@@ -1,6 +1,5 @@
 import { LEGACY_CUTOVER_SCOPE, machineSettingsLocation } from '@goondocks/myco-shared/setup-guidance';
 import { legacyConfirmationHint, legacyMovedNotice } from './legacy-capture.js';
-import { ServerClient } from '@myco/member/transport.js';
 /**
  * `myco cutover` — move retained 1.4 projects to their routed Deployments.
  *
@@ -58,7 +57,7 @@ import { legacyVaultFiles } from '../member/home-role.js';
 import { backupVault, copyProblem, readVaultContent, type TableCounts } from '../member/legacy-backup.js';
 import { identifyLegacyExecutable } from './cutover-executable.js';
 import { CutoverBackup, cutoverBackupDir, earlierCopyHolds, MANIFEST_FILE, RESTORE_FILE } from '../member/cutover-backup.js';
-import { deploymentKeyFor, deploymentUrl, listDeploymentMemberships, listRegistryEntries, readRegistryEntryResult, readRegistryEntry, registryEntryPath, writeRegistryEntry, REGISTRY_VERSION, type DeploymentMembership } from '../member/registry.js';
+import { deploymentKeyFor, deploymentUrl, listRegistryEntries, readDeploymentMembership, readRegistryEntryResult, readRegistryEntry, registryEntryPath, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION } from '../member/registry.js';
 import { ensureMemberDir, ensurePrivateFile, memberRoot } from '../member/store.js';
 import type { FetchLike } from '../member/transport.js';
 
@@ -74,15 +73,16 @@ import { pinMachineHome, previewGlobalProvision, provisionGlobally, type Provisi
 import { legacyPolicySummary, legacyReportLines, reportLines, STOPPED_WORDS, transcriptImportComplete } from './import.js';
 import { resolveManagedBinaryPath } from '../symbionts/installer.js';
 import { completedLegacyVault, readCutoverState, writeCutoverState as writeState } from '@myco/member/legacy-migration.js';
-import { observeLegacyMigration, legacyDestinationEnd } from '@myco/member/legacy-confirmation.js';
+import { observeLegacyMigration } from '@myco/member/legacy-confirmation.js';
 export { observeLegacyMigration, legacyConfirmationObserver } from '@myco/member/legacy-confirmation.js';
 import { legacyProjectNames, legacyRealpath, legacyVaultStamp } from '@myco/member/legacy-sources.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
+import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
 import { cutoverAbsentFolder, cutoverForeignBinding, cutoverWillCreate } from '@goondocks/myco-shared/setup-guidance';
 import { folderTranscriptDiscovery } from '../symbionts/settings-folders.js';
-import { checkCutoverDestinations, createMissingProjects, type MissingProject } from './cutover-destinations.js';
+import { checkCutoverDestinations, createMissingProjects, heldDestinationEnd, type MissingProject } from './cutover-destinations.js';
 
 export const CUTOVER_HELP = `Usage: myco cutover [options]
 
@@ -174,7 +174,7 @@ export function parseArgs(args: readonly string[]): Parsed {
     }
   }
   if (parsed.dismissEarlierCopies && (parsed.importTranscripts || parsed.dryRun || parsed.routes.size > 0 || parsed.skips.size > 0 || parsed.serverUrl !== undefined || parsed.mappings.length > 0)) return { ...parsed, error: '--dismiss-earlier-copies accepts only --legacy-home alongside it' };
-  if (parsed.mappings.length > 0 && !parsed.importTranscripts) return { ...parsed, error: '--map requires --import-transcripts; no transcripts were imported. Run myco cutover --import-transcripts --map <dir>=<root>.' };
+  if (parsed.mappings.length > 0 && !parsed.importTranscripts) return { ...parsed, error: '--map requires --import-transcripts; no transcripts were imported. Add --import-transcripts to the same command.' };
   return parsed;
 }
 
@@ -303,7 +303,6 @@ export interface CutoverPlan {
   options: CutoverOptions;
   vaults: { home: string; vault: string; digest: string; counts: TableCounts; stamp: ReturnType<typeof legacyVaultStamp> }[];
   projects: { projectId: string; root: string | null; vault: string; counts: ReturnType<typeof legacyProjectRoots>[number]['counts']; destination: LegacyDestination; fallback?: 'server' | 'default' }[];
-  memberships: DeploymentMembership[];
   strayHistory: string[];
   blockers: string[];
   plannedAt: number;
@@ -336,7 +335,26 @@ export function cutoverReconciliation(home: string) {
   return state.pendingSource ?? state.handover?.reconciliation;
 }
 
-const retryCutover = (plan: CutoverPlan) => plan.options.requireSourceMatch ? 'myco setup --cutover' : 'myco cutover --dry-run';
+/** The command with the options it was given, quoted for this machine's shell, so that a pasted line makes the same move. */
+function cutoverCommand(options: CutoverOptions): string {
+  const given = [
+    ...(options.legacyHomes ?? []).flatMap(home => ['--legacy-home', home]),
+    ...[...(options.routes ?? [])].flatMap(([id, url]) => ['--route', `${id}=${url}`]),
+    ...[...(options.skips ?? [])].flatMap(id => ['--skip', id]),
+    ...(options.serverUrl === undefined ? [] : ['--server', options.serverUrl]),
+    ...(options.importTranscripts ? ['--import-transcripts'] : []),
+    ...(options.mappings ?? []).flatMap(({ from, to }) => ['--map', `${from}=${to}`]),
+    ...(options.dryRun ? ['--dry-run'] : []),
+  ];
+  try { return commandLine(['myco', 'cutover', ...given], process.platform === 'win32' ? 'cmd' : 'posix'); }
+  // A value the shell cannot take in one pasted line is the person's to type again.
+  catch { return 'the same myco cutover command, with the same options,'; }
+}
+/** What to run again after a stop. Setup keeps its routes and skips in its own answers. */
+const retryCutover = (plan: CutoverPlan) => plan.options.requireSourceMatch ? 'myco setup --cutover' : cutoverCommand(plan.options);
+const nothingChanged = (plan: CutoverPlan) => `   Nothing was changed. Once this is settled, run ${retryCutover(plan)} again, adding any option named above.`;
+/** The optional transcript import, for the projects and destinations this move was given. */
+const transcriptCommand = (plan: CutoverPlan) => cutoverCommand({ ...plan.options, importTranscripts: true });
 
 /** Resolve every project's destination before any handover or upload. */
 export function planCutover(home: string, options: CutoverOptions = {}, deps: CutoverDeps = {}, plannedAt = (deps.now ?? Date.now)()): CutoverPlan {
@@ -348,7 +366,7 @@ export function planCutover(home: string, options: CutoverOptions = {}, deps: Cu
     const vault = legacyRealpath(file);
     return { home: h, vault, ...readVaultContent(vault), stamp: legacyVaultStamp(vault) };
   }));
-  const { projects, memberships, fallback, blockers: placementBlockers, issues } = planLegacyProjects(home, vaults, options, state);
+  const { projects, fallback, blockers: placementBlockers, issues } = planLegacyProjects(home, vaults, options, state);
   blockers.push(...placementBlockers);
   const destinations = new Set(projects.flatMap((p) => p.destination.kind === 'destination' ? [p.destination.serverUrl] : []));
   if (projects.length === 0 && typeof fallback === 'string') blockers.push(fallback);
@@ -358,7 +376,7 @@ export function planCutover(home: string, options: CutoverOptions = {}, deps: Cu
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     if (machineId === null) blockers.push('this home has no machine identity; run myco login before cutover');
   }
-  const plan: CutoverPlan = { home, options, vaults, projects, strayHistory: legacyStrayHistoryLines(home, projects.filter(project => !issues.some(issue => issue.projectId === project.projectId)), state), memberships: [...destinations].flatMap((url) => memberships.find((m) => deploymentUrl(m.serverUrl) === url) ?? []), blockers, plannedAt, machineId, agents: [], handover: [], copies: [] };
+  const plan: CutoverPlan = { home, options, vaults, projects, strayHistory: legacyStrayHistoryLines(home, projects.filter(project => !issues.some(issue => issue.projectId === project.projectId)), state), blockers, plannedAt, machineId, agents: [], handover: [], copies: [] };
   if (blockers.length === 0) {
     const prepared = prepareCutover(plan, deps);
     plan.blockers.push(...prepared.blockers);
@@ -375,7 +393,7 @@ export async function runCutover(plan: CutoverPlan, deps: CutoverDeps = {}): Pro
   const err = deps.stderr ?? ((line: string) => process.stderr.write(`${line}\n`));
   if (plan.blockers.length > 0) {
     for (const blocker of plan.blockers) err(`myco cutover: ${blocker}`);
-    err('   Nothing was changed.');
+    err(nothingChanged(plan));
     return { ok: false };
   }
   let release: (() => void) | undefined;
@@ -385,7 +403,7 @@ export async function runCutover(plan: CutoverPlan, deps: CutoverDeps = {}): Pro
       const lockFile = path.join(memberRoot(plan.home), 'cutover.lock');
       ensurePrivateFile(lockFile);
       const lease = LifecycleLock.acquire(lockFile);
-      if (!lease.acquired) { err('myco cutover: another cutover is running; wait for it to finish, then run again'); return { ok: false }; }
+      if (!lease.acquired) { err(`myco cutover: another cutover is running; wait for it to finish, then run ${retryCutover(plan)} again`); return { ok: false }; }
       release = () => lease.lock.release();
     }
     const fresh = planCutover(plan.home, plan.options, deps, plan.plannedAt);
@@ -488,8 +506,8 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
     blockers.push(`every session in the 1.4 vaults was captured under another machine id (${elsewhere.map(([m, n]) => `${m}: ${n}`).join(', ')}), not this machine's (${machineId}), so none would be imported. Run the cutover on the machine that captured them.`);
   }
   const units = attributeLegacyUnits(deps.unitDirs ?? unitDirectories(env, homeDir, platform).concat(platform === 'win32' && !env.MYCO_LAUNCH_AGENTS_DIR?.trim() ? legacyHomes.map(home => ({ dir: path.join(home, 'service'), scope: 'user' as const })) : []), legacyHomes, platform);
-  for (const unit of units.unattributable) blockers.push(`${unit.file} runs \`myco daemon\` but names no home (no MYCO_HOME, no working directory), so it cannot be told apart from another installation's. Remove it if it is 1.4's, then run again.`);
-  for (const unit of units.boot) blockers.push(`${unit.file} starts ${unit.home}'s 1.4 daemon at boot; remove it as an administrator (\`sudo launchctl bootout system/${unit.label}\` and delete the file), then run again.`);
+  for (const unit of units.unattributable) blockers.push(`${unit.file} runs \`myco daemon\` but names no home (no MYCO_HOME, no working directory), so it cannot be told apart from another installation's. Remove it if it is 1.4's, then run the same command again.`);
+  for (const unit of units.boot) blockers.push(`${unit.file} starts ${unit.home}'s 1.4 daemon at boot; remove it as an administrator (\`sudo launchctl bootout system/${unit.label}\` and delete the file), then run the same command again.`);
 
   const agents = (deps.agents ?? (() => detectMachineInstalledSymbionts().map((m) => m.name)))();
   const previews = roots.length === 0 ? [] : agents.map((agent) => ({ agent, preview: previewGlobalProvision(agent, null, mycoHome, serverUrl, { packageRoot: deps.packageRoot, legacyHomes }) }));
@@ -511,7 +529,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
     return current;
   };
   const scan = scanRegistrations();
-  for (const { file, reason } of scan.unreadable) blockers.push(`${file} holds a Myco entry but could not be read (${reason}); fix or move it, then run again.`);
+  for (const { file, reason } of scan.unreadable) blockers.push(`${file} holds a Myco entry but could not be read (${reason}); fix or move it, then run the same command again.`);
   const displayName = (agent: string) => loadManifests().find((m) => m.name === agent)?.displayName ?? agent;
   const reportedStale = new Set<string>();
   for (const finding of scan.findings.filter((f) => f.verdict === 'stale')) {
@@ -569,7 +587,12 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
       run: async () => {
         const entryFile = registryEntryPath(b.root, mycoHome);
         if (fs.existsSync(entryFile)) backup.take(entryFile); else backup.created(entryFile);
-        writeRegistryEntry({ ...cutover.memberships.find((m) => deploymentUrl(m.serverUrl) === deploymentUrl(b.serverUrl))!, version: REGISTRY_VERSION, projectId: b.projectId, root: b.root, joinedAt: now(), updatedAt: now() }, { mycoHome });
+        // The sign-in as it stands now, under the lock a renewal holds: one read earlier may have been replaced since.
+        withRegistryLock(() => {
+          const membership = readDeploymentMembership(b.serverUrl, mycoHome);
+          if (membership === null) throw new Error(`${b.projectId}: this machine is no longer signed in to ${b.serverUrl}; run myco login ${b.serverUrl}`);
+          writeRegistryEntry({ ...membership, version: REGISTRY_VERSION, projectId: b.projectId, root: b.root, joinedAt: now(), updatedAt: now() }, { mycoHome, locked: true });
+        }, mycoHome);
         return { lines: [`${b.projectId}: connected ${b.root}`], made: readRegistryEntry(b.root, mycoHome)?.projectId === b.projectId ? [`connect ${b.root}`] : [] };
       },
     }])) },
@@ -691,29 +714,26 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
       for (const line of preview) out(line);
       if (blockers.length > 0) {
         for (const blocker of blockers) problem(blocker);
-        err('   Nothing was changed.');
+        err(nothingChanged(cutover));
         return false;
       }
       const state = readCutoverState(mycoHome);
-      const destinationEnd = async (projectId: string, serverUrl: string) => {
-        const membership = listDeploymentMemberships(mycoHome).find(member => deploymentUrl(member.serverUrl) === serverUrl);
-        return membership === undefined ? 'sign-in-required' as const : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, deps.fetch));
-      };
+      const destinationEnd = (projectId: string, serverUrl: string) => heldDestinationEnd(mycoHome, projectId, serverUrl, deps.fetch);
       // History goes to the project of the same id, which an import never creates.
       const { missing, problems } = await checkCutoverDestinations(mycoHome, cutover.projects, deps);
       for (const line of problems) problem(line);
       for (const { projectId, serverUrl: at } of missing) {
         if (cutover.creations?.some(named => named.projectId === projectId && named.serverUrl === at) === false) problem(`${projectId}: ${at} does not hold this project any more, and the preview did not name it; run ${retryCutover(cutover)} again to review the plan`);
       }
-      if (!ok) { err('   Nothing was changed.'); return false; }
+      if (!ok) { err(nothingChanged(cutover)); return false; }
       deps.onPlan?.(plan.flatMap((s) => s.actions.flatMap((a) => a.outcomes)));
       if (dry) for (const project of missing) out(`   ${cutoverWillCreate(project)}`);
       else {
         const stopped = await createMissingProjects(mycoHome, missing, { ...deps, onCreated: ({ projectId, name, serverUrl: at, remote }) => {
-          out(`   created the project ${name} (${projectId}) on ${at}${remote === null ? '' : `, with the repository address ${remote}`}`);
+          out(`   created the project ${name} (${projectId}) on ${at}, ${remote === null ? 'with no repository address' : `with the repository address ${remote}`}`);
           deps.onCheckpoint?.(`created:${projectId}`);
         } });
-        if (stopped !== null) { problem(stopped); err(`   Run ${cutover.options.requireSourceMatch ? retryCutover(cutover) : 'myco cutover'} again once this is settled.`); return false; }
+        if (stopped !== null) { problem(stopped); err(`   Run ${retryCutover(cutover)} again once this is settled.`); return false; }
       }
       let stoppedSources = vaults;
       const consentedSource = JSON.stringify(cutoverSourcePlan(cutover));
@@ -777,7 +797,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             deps.onCheckpoint?.(`action:${n}:${index}`);
           } catch (error) {
             problem(error instanceof Error ? error.message : String(error));
-            err(n < 6 ? '   The 1.4 service is left running, and nothing was imported; run the cutover again once this is settled.' : '   Nothing was imported; run the cutover again once this is settled.');
+            err(`   ${n < 6 ? 'The 1.4 service is left running, and nothing was imported' : 'Nothing was imported'}; run ${retryCutover(cutover)} again once this is settled.`);
             if (backup.all.length > 0) err(`   Recovery instructions: ${path.join(backup.dir, RESTORE_FILE)}`);
             return false;
           }
@@ -791,7 +811,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
           const left = scanRegistrations().findings.filter((f) => f.verdict === 'legacy');
           if (left.length > 0) {
             for (const f of left) problem(`${f.file} still holds a 1.4 registration (\`${f.subject}\`)`);
-            err('   The 1.4 service is left running, and nothing was imported; run the cutover again once this is settled.');
+            err(`   The 1.4 service is left running, and nothing was imported; run ${retryCutover(cutover)} again once this is settled.`);
             return false;
           }
         }
@@ -847,13 +867,13 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
           problem((error as Error).message);
         }
       }
-      if (copies.size !== vaults.length) { problem('not every vault has a verified copy; nothing was imported'); return false; }
+      if (copies.size !== vaults.length) { problem(`not every vault has a verified copy; nothing was imported. Run ${retryCutover(cutover)} again once this is settled`); return false; }
 
       // 8. The imports.
       step(8, 'Bring each project\'s 1.4 history to its Deployment');
       out(cutover.options.importTranscripts
         ? '   Optional import requested: earlier agent transcripts from the configured harness homes for each routed project, including --map directories, will be imported.'
-        : '   Importing earlier agent transcripts is optional; use myco cutover --import-transcripts.');
+        : `   Importing earlier agent transcripts is optional; use ${transcriptCommand(cutover)}.`);
       const importedProjects = new Map<string, LegacyImportReport['projects']>();
       const imported = await withImportInterrupt(deps.signal, async (signal) => {
         const importDeps = { fetch: deps.fetch, now: deps.now, mycoHome, machineId, sleep: deps.sleep, signal, pace: deps.pace ?? IMPORT_PACE_PER_MINUTE };
@@ -873,7 +893,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             out(`   ${legacyMovedNotice(projectNames.get(project.projectId)!, endedBy === 'project_archived' ? 'archived' : 'deleted')}`);
           };
           if (!resumedVault) {
-            const legacy: LegacyImportReport = await runLegacyImport({ sources: [copies.get(project.vault)!], project: project.projectId, serverUrl: dest.serverUrl, dryRun: dry, includeTranscripts: cutover.options.importTranscripts === true }, { ...importDeps, progress: (l) => out(`   ${l}`) });
+            const legacy: LegacyImportReport = await runLegacyImport({ sources: [copies.get(project.vault)!], project: project.projectId, serverUrl: dest.serverUrl, dryRun: dry, includeTranscripts: cutover.options.importTranscripts === true, transcriptCommand: transcriptCommand(cutover) }, { ...importDeps, progress: (l) => out(`   ${l}`) });
             for (const line of legacyReportLines(legacy, dry, { policySummary: false })) out(`   ${line}`);
             importedProjects.set(dest.serverUrl, [...(importedProjects.get(dest.serverUrl) ?? []), ...legacy.projects]);
             const complete = legacy.refused === undefined && legacy.projects.length > 0 && legacy.projects.every(legacyProjectImportComplete);
@@ -886,14 +906,14 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             }
             if (legacy.refused !== undefined) { problem(legacy.refused); out(`   ${stoppedByLine(legacy.refused)}`); }
             if (signal.aborted) return false;
-            if (!complete && !dry) problem(`${project.projectId}: the Deployment refused or failed part of the 1.4 history (above); resolve the named refusals or failures before running the cutover again`);
+            if (!complete && !dry) problem(`${project.projectId}: the Deployment refused or failed part of the 1.4 history (above); resolve the named refusals or failures, then run ${retryCutover(cutover)} again`);
             deleted = legacy.deleted;
           } else {
             deleted = readLegacyVault(copies.get(project.vault)!).filter(source => source.projectId === project.projectId).flatMap(source => legacyDeletedSessionIds(source, machineId));
             out(`   vault history for ${project.projectId} is confirmed`);
           }
           if (!cutover.options.importTranscripts) {
-            if (receipt?.transcripts?.state === 'partial') problem(`${project.projectId}: an earlier transcript import did not finish; run myco cutover --import-transcripts to resume it`);
+            if (receipt?.transcripts?.state === 'partial') problem(`${project.projectId}: an earlier transcript import did not finish; run ${transcriptCommand(cutover)} to resume it`);
             continue;
           }
           if (resumedVault) {
@@ -931,7 +951,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
           for (const line of reportLines(transcripts, false)) out(`   ${line}`);
           if (!transcriptsComplete) {
             const why = transcripts.projects.filter((p) => p.endedBy !== undefined).map((p) => `${p.projectId}: ${p.stoppedBy ?? transcripts.stoppedBy ?? STOPPED_WORDS[p.endedBy!] ?? p.endedBy}`);
-            problem(`the transcript import stopped before it finished (${why.join('; ') || transcripts.stoppedBy || transcripts.refused || 'no reason given'}); run myco cutover --import-transcripts again to finish it`);
+            problem(`the transcript import stopped before it finished (${why.join('; ') || transcripts.stoppedBy || transcripts.refused || 'no reason given'}); run ${transcriptCommand(cutover)} again to finish it`);
           }
         }
         return !signal.aborted;
@@ -940,9 +960,11 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
       // 9. This machine's settings: the Deployment's are cached for the hooks, and 1.4's plan folders are named, never
       // carried: they are set on the dashboard, where each machine's settings are kept.
       step(9, 'Name the plan folders 1.4 watched, which this machine sets on the dashboard');
-      for (const destination of cutover.memberships) {
-        await seedMachineSettings({ serverUrl: destination.serverUrl, token: destination.token }, { mycoHome, fetch: deps.fetch });
-        deps.onCheckpoint?.(`settings:${destination.serverUrl}`);
+      for (const destination of new Set(cutover.projects.flatMap(p => p.destination.kind === 'destination' ? [p.destination.serverUrl] : []))) {
+        const membership = readDeploymentMembership(destination, mycoHome);
+        if (membership === null) out(`   this machine is no longer signed in to ${destination}, so its settings there were not read`);
+        else await seedMachineSettings({ serverUrl: membership.serverUrl, token: membership.token }, { mycoHome, fetch: deps.fetch });
+        deps.onCheckpoint?.(`settings:${destination}`);
       }
       const legacyPlanDirs = [...new Set(legacyHomes.flatMap(legacyPlanDirsOf))];
       if (legacyPlanDirs.length === 0) out('   1.4 watched no extra plan folders on this machine');
@@ -954,7 +976,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
         const policySummary = legacyPolicySummary(projects);
         if (policySummary !== null) out(`${destination}: ${policySummary}`);
       }
-      out(ok ? 'Cutover complete.' : 'Cutover finished with the problems above; run it again once they are settled.');
+      out(ok ? 'Cutover complete.' : `Cutover finished with the problems above; run ${retryCutover(cutover)} again once they are settled.`);
       return ok;
     },
   };

@@ -509,6 +509,8 @@ export const REPOSITORY_HELD = 'That repository is already connected to a Projec
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** The field of a create call that carries a Myco 1.4 Project's own id, which only an administrator's sign-in may send. */
 export const LEGACY_PROJECT_ID_FIELD = 'legacyProjectId';
+/** Every reason a server names when it creates no Project. Any other answer leaves open whether it did. */
+export const PROJECT_CREATION_REFUSALS = ['invalid_field', 'auto_create_off', 'refused', 'used', 'archived', 'no_project', 'not_admin'] as const;
 /** Where a machine reports a repository it will not join on its own: `{ rootKey, label, remote?, reason }`. */
 export const REPORT_UNCAPTURED_PATH = '/members/uncaptured';
 /**

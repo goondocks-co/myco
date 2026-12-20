@@ -516,6 +516,8 @@ export const legacyProjectImportComplete = (project: LegacyProjectReport): boole
 export interface LegacyImportOptions {
   /** Raw harness transcripts may supply vault session content unless explicitly declined. */
   includeTranscripts?: boolean;
+  /** The command that resumes the optional transcript import, with the options this move was given. */
+  transcriptCommand?: string;
   /** 1.4 homes, grove directories or vault files. */
   sources: readonly string[];
   serverUrl?: string;
@@ -912,7 +914,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         ledger.append({ k: 'source', session: group.sessionId, from: source });
       }
       if (opts.includeTranscripts === false && source === 'transcript' && !held.withTranscript.has(group.sessionId)) {
-        return { endedBy: 'failed', detail: 'the selected transcript content has not arrived; run myco cutover --import-transcripts to resume the optional import' };
+        return { endedBy: 'failed', detail: `the selected transcript content has not arrived; run ${opts.transcriptCommand ?? 'myco cutover --import-transcripts'} to resume the optional import` };
       }
       if (source === 'deleted') { r.sessions.deleted += 1; return { endedBy: 'deleted' }; }
 

@@ -18,7 +18,7 @@ import {
   isProjectId,
   LEGACY_PROJECT_ID_FIELD,
   MAX_REMOTE_CHARS,
-  normalizeRemote, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
+  normalizeRemote, type PROJECT_CREATION_REFUSALS, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
 } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { RepositoryState } from '../core/repository-placement.js';
@@ -32,7 +32,7 @@ export const CREATION_REFUSED = {
   auto_create_off: 'this server creates projects only on the dashboard; an admin connects this repository',
   refused: PROJECT_LIMIT_REACHED,
   used: 'this server has already used this project id, so nothing was created and nobody was added to a project',
-};
+} satisfies Partial<Record<typeof PROJECT_CREATION_REFUSALS[number], string>>;
 
 /** `POST /members/projects/list`: every project that accepts capture, newest activity first, with its session count. */
 export const handleMemberProjectList = credentialSummary('projects', emptyBody, projects =>

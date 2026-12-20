@@ -670,6 +670,7 @@ describe('legacy journey (e)', () => {
     const server = new Database(path.join(root, 'journey-e', 'deployment-0.sqlite'));
     try { server.run('PRAGMA foreign_keys=OFF'); server.run('DELETE FROM projects WHERE project_id=?', [first!.id]); } finally { server.close(); }
     const again = flags.filter(flag => flag !== '--yes');
+    const settings = path.join(fixture.legacy.home, '.claude', 'settings.json'), before = [fs.readFileSync(settings), fs.readFileSync(fixture.legacy.vault)];
     expect(await run(again, stopped)).toBe(2);
     expect(errors.join('\n')).toContain('--yes or an interactive terminal');
     expect(await run(again, { ...fixture.deps, fetch: fakeFetch(async (input, init) => {
@@ -679,8 +680,28 @@ describe('legacy journey (e)', () => {
     expect(errors.at(-1)).toContain(`${LEGACY_URLS[0]} could not be reached`);
     expect(errors.at(-1)).toContain('Nothing was changed');
     expect(readCutoverState(home).migrations).toBeUndefined();
+    expect(legacyMigrationState(home).state).not.toBe('moved');
+    expect([fs.readFileSync(settings), fs.readFileSync(fixture.legacy.vault)]).toEqual(before);
     expect(await run(flags, stopped)).toBe(2);
     expect({ code: await run(again, fixture.deps), moved: legacyMigrationState(home).state }).toEqual({ code: 0, moved: 'moved' });
+  });
+
+  it('finishes in one run when the sign-in is due for renewal, and keeps the newest', async () => {
+    const fixture = await rig(), [first] = fixture.legacy.projects;
+    const server = new Database(path.join(root, 'journey-e', 'deployment-0.sqlite'));
+    try { server.run('UPDATE member_credentials SET expires_at=?', [Date.now() + 86_400_000]); } finally { server.close(); }
+    const held = readDeploymentMembership(LEGACY_URLS[0], home)!;
+    writeDeploymentMembership({ ...held, expiresAt: Date.now() + 86_400_000, refreshAfter: 1 }, { mycoHome: home });
+    let newest: string | undefined;
+    expect({ code: await run(flags, { ...fixture.deps, fetch: fakeFetch(async (input, init) => {
+      const request = new Request(input, init), answer = await fixture.deps.fetch!(request), { origin, pathname } = new globalThis.URL(request.url);
+      if (origin === LEGACY_URLS[0] && pathname === '/tokens/refresh') newest = (await answer.clone().json() as { token?: string }).token ?? newest;
+      return answer;
+    }) }), errors }).toEqual({ code: 0, errors: [] });
+    expect(newest).toBeString(); expect(newest).not.toBe(held.token);
+    expect(readDeploymentMembership(LEGACY_URLS[0], home)?.token).toBe(newest!);
+    expect(readRegistryEntry(first!.root, home)).toMatchObject({ projectId: first!.id, token: newest });
+    expect(legacyMigrationState(home).state).toBe('moved');
   });
 
   for (const noAgents of [true, false]) it(`${noAgents ? 'respects declined' : 'conducts retained'} agent provisioning during legacy handover`, async () => {
