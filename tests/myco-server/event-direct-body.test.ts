@@ -32,8 +32,8 @@ const unregistered = (e: ReturnType<typeof sqliteEnv>) => {
 };
 const proofsOf = (e: ReturnType<typeof sqliteEnv>, eventId: string) => scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs WHERE event_id=?', eventId).n;
 /** A plan naming an uploaded body the server masks, different at each step. */
-async function maskedPlan(e: ReturnType<typeof sqliteEnv>, token: string, at: number) {
-  const content = `${CAPTURE_TEXT}\nstep ${at}`, blob = await sha256Hex(content);
+async function maskedPlan(e: ReturnType<typeof sqliteEnv>, token: string, at: number, step = at) {
+  const content = `${CAPTURE_TEXT}\nstep ${step}`, blob = await sha256Hex(content);
   expect((await worker.fetch(blobPost(token, blob, utf8(content)), e.env)).status).toBe(200);
   return { eventId: uuid(800 + at), kind: 'plan', payload: { planKey: uuid(900 + at), blob } };
 }
@@ -164,13 +164,14 @@ describe('direct object-store intake of an event payload', () => {
     ['its object authority is lost', 'DELETE FROM blob_reservations', 'SELECT 1'],
     ['its credential expires', 'UPDATE member_credentials SET expires_at=1', `UPDATE member_credentials SET expires_at=${Date.now() + 1_000_000}`],
     ['its Project is archived', 'UPDATE projects SET archived_at=1', 'UPDATE projects SET archived_at=NULL'],
-  ] as const) for (const masked of [false, true]) it(`answers retryable and keeps no body when ${name} before ${masked ? 'a masked plan' : 'an event'} commits, wherever that lands, and a retry stores it`, async () => {
+    ['its masked copy is replaced', `UPDATE blobs SET generation='${uuid(999)}' WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')`, "UPDATE blobs SET generation=(SELECT generation FROM registered_content_proofs p WHERE p.key=blobs.key ORDER BY p.rowid LIMIT 1) WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')"],
+  ] as const) for (const body of ['an event', 'a masked plan', 'a masked plan already stored'] as const) it(`answers retryable and keeps no body when ${name} before ${body} commits, wherever that lands, and a retry stores it`, async () => {
     const e = sqliteEnv();
     try {
       const t = await member(e);
       const db = e.env.MYCO_DB;
       for (let at = 1, landed = true; landed; at++) {
-        const event = masked ? await maskedPlan(e, t.token, at) : { sessionId: `authority-${at}`, eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
+        const event = body !== 'an event' ? await maskedPlan(e, t.token, at, body === 'a masked plan' ? at : 0) : { sessionId: `authority-${at}`, eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
         let reserved = false;
         const changing = changingAt(db, at, () => {
           reserved = count(e, 'blob_reservations') > 0 && held(e, event.eventId) === 0;
@@ -180,9 +181,8 @@ describe('direct object-store intake of an event payload', () => {
         const answer = await post(e, t.token, event);
         [e.env.MYCO_DB, landed] = [db, changing.landed()];
         e.sqlite.run(undo);
-        if (held(e, event.eventId) > 0) continue;
-        expect({ at, retryable: !reserved || answer.status === 503, proofs: proofsOf(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) })
-          .toEqual({ at, retryable: true, proofs: 0, reservations: 0, public: [] });
+        if (held(e, event.eventId) > 0) { expect({ at, foreign: scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs p WHERE event_id=? AND NOT EXISTS(SELECT 1 FROM blobs b WHERE b.key=p.key AND b.generation IS p.generation)', event.eventId).n }).toEqual({ at, foreign: 0 }); continue; }
+        expect({ at, retryable: !reserved || answer.status === 503, proofs: proofsOf(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) }).toEqual({ at, retryable: true, proofs: 0, reservations: 0, public: [] });
         expect({ at, retry: await json(await post(e, t.token, event)), proofs: proofsOf(e, event.eventId) }).toEqual({ at, retry: { persisted: true, projected: true }, proofs: 1 });
       }
     } finally { e.sqlite.close(); }

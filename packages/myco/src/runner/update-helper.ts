@@ -224,9 +224,9 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
       if (stopped(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
       if (runnerUpdateHealthReady(observed, now())) {
-        // The first helper an agent's hook starts from this build sets the agents up again, so nothing is owed here.
+        // The first helper an agent's hook starts from this build sets that home's agents up again.
         console.log(isMemberHome(tx.home)
-          ? 'Agents refreshed: not yet. Agents this home set up refresh by themselves the next time one runs.'
+          ? 'Agents refreshed: not yet. Agents this home set up refresh by themselves the next time one runs this version.'
           : 'Agents refreshed: no (this home is not a member machine).');
         finishRunnerUpdate(tx, 'updated', undefined, now());
         finished = true;

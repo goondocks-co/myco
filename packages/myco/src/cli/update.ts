@@ -267,7 +267,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     if (isCheck) console.log('Agents refreshed: no (check only).');
     else if (state.transaction || Object.keys(state.requests ?? {}).length > 0) {
       console.log(memberHome()
-        ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs after it. Next: myco runner status'
+        ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
       if (!parsed.has('--skip-binary')) await reportDeploymentUpdate(home, 'After the binary update, run');
     } else await refresh();

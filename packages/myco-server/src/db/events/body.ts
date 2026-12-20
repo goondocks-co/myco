@@ -30,12 +30,13 @@ const register = write<[...Stored, key: string, size: number, token: string, now
   `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
     SELECT ?1,?4,?5,'application/json',?6,?7,?8 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?8)
     ON CONFLICT(project_id,key) DO NOTHING` });
-const proof = write<[...Stored, key: string, envelopeHash: string, session: string, size: number, now: number, kind: string, source: string]>({ name: 'events.proveBody', sql:
+/** The proof names only the generation this request verified: a registration replaced since then proves nothing. */
+const proof = write<[...Stored, key: string, envelopeHash: string, session: string, size: number, now: number, kind: string, source: string, generation: string | null]>({ name: 'events.proveBody', sql:
   `INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
-    SELECT ?1,?4,b.generation,?9,?10,?2,?5,?6,?4,?7,?8,1 FROM blobs b WHERE b.project_id=?1 AND b.key=?4 AND b.size=?7 AND ${STORED}
+    SELECT ?1,?4,b.generation,?9,?10,?2,?5,?6,?4,?7,?8,1 FROM blobs b WHERE b.project_id=?1 AND b.key=?4 AND b.generation IS ?11 AND b.size=?7 AND ${STORED}
     ON CONFLICT DO NOTHING` });
-const provenStored = assertion<[...Stored, key: string, size: number, kind: string, source: string]>({ name: 'events.bodyProvenWhenStored', refusal: eventBodyUnregistered,
-  when: `NOT ${STORED} OR EXISTS(SELECT 1 FROM registered_content_proofs WHERE project_id=?1 AND source_kind=?6 AND source_id=?7 AND key=?4 AND digest=?4 AND size=?5 AND durable=1)` });
+const provenStored = assertion<[...Stored, key: string, size: number, kind: string, source: string, generation: string | null]>({ name: 'events.bodyProvenWhenStored', refusal: eventBodyUnregistered,
+  when: `NOT ${STORED} OR EXISTS(SELECT 1 FROM registered_content_proofs WHERE project_id=?1 AND source_kind=?6 AND source_id=?7 AND key=?4 AND generation IS ?8 AND digest=?4 AND size=?5 AND durable=1)` });
 const consumeAuthority = write<[...Stored, reservation: string]>({ name: 'events.consumeBodyAuthority', sql:
   `DELETE FROM blob_reservations WHERE reservation_id=?4 AND ${STORED}` });
 const clearIntent = write<[...Stored, physical: string]>({ name: 'events.clearBodyIntent', sql:
@@ -54,8 +55,8 @@ export function eventBodyStatements(body: EventBody, now: number): Bound[] {
     clearIntent.bind(...held, upload.physical),
   ];
   return [...uploaded,
-    proof.bind(...held, key, body.envelopeHash, body.sessionId, size, now, source.kind, source.id),
-    provenStored.bind(...held, key, size, source.kind, source.id),
+    proof.bind(...held, key, body.envelopeHash, body.sessionId, size, now, source.kind, source.id, body.generation),
+    provenStored.bind(...held, key, size, source.kind, source.id, body.generation),
     ...settled];
 }
 
