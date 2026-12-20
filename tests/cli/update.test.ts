@@ -225,7 +225,7 @@ it('skip-binary on a runner host still blocks agent refresh while an update is p
   });
   expect(refreshed).toBe(false);
   expect(output.join('\n')).toContain('binary update skipped (--skip-binary requested)');
-  expect(output.join('\n')).toContain('Agents refreshed: no (runner update pending).');
+  expect(output.join('\n')).toContain('Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves');
 });
 
 it('names retained update directories in the cleanup outcome', async () => {

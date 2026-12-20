@@ -60,7 +60,7 @@ for (const mode of ['member', 'runner', 'both']) it(`compiled myco update --chec
     expect(hash(installed)).toBe(before);
     const handoff = invoke(installed, 'finish-handoff');
     if (mode === 'both') {
-      expect(handoff).toContain('interactive refresh pending');
+      expect(handoff).toContain('Agents this home set up refresh by themselves');
       expectNoAgents(invoke(installed, 'update'));
     }
   } else expectNoAgents(updated);
