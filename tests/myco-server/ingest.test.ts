@@ -189,6 +189,15 @@ it('propagates an unknown capture outcome even when the event landed', async () 
   sqlite.close();
 });
 
+it('reopens a session whose end is only on its own row in the commit of a newer prompt', async () => {
+  const { db, sqlite } = realDb();
+  await ingestEvent(db, ctx, envelope({ eventId: uuid(9), kind: 'session.start', payload: { agent: 'codex' }, createdAt: 1 }));
+  sqlite.run('UPDATE sessions SET ended_at = 2');
+  await ingestEvent(db, ctx, good);
+  expect(sqlite.query('SELECT ended_at FROM sessions').get()).toEqual({ ended_at: null });
+  sqlite.close();
+});
+
 it('bounds compiled work for the complete member commits of a prompt and a later live segment', async () => {
   const now = 1_800_000_000_000;
   const f = sqliteEnv();
