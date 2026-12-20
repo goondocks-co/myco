@@ -71,7 +71,7 @@ const purposes = enrollmentPurpose.key;
  * What a code is issued for, stored with it and never inferred later. A person's code grants the role a new member
  * starts with; a sandbox code names the one Project it signs in to and the person who sponsors it, and grants no role.
  */
-export type EnrollmentGrant =
+type EnrollmentGrant =
   | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null }
   | { purpose: typeof purposes.sandbox; projectId: string; sponsorId: string };
 /** The role column of a code that grants none. */

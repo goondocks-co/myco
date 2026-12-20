@@ -39,6 +39,7 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/myco-server/legacy-history-budget.test.ts',
   'tests/myco-server/lineage-restore.test.ts',
   'tests/myco-server/machine-head-cost.test.ts',
+  'tests/myco-server/membership-marks-upgrade.test.ts',
   'tests/myco-server/plan-curation-cost.test.ts',
   'tests/myco-server/polled-reads-cost.test.ts',
   'tests/myco-server/spore-curation-cost.test.ts',

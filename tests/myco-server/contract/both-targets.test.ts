@@ -238,6 +238,7 @@ describe('one server product, two deployment targets', () => {
 
   it('answers an event for a Project neither target has as no Project, identically on both, and creates none', async () => {
     const out = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope(), '/events', { [PROJECT_HEADER]: 'proj_unseen' })));
+    for (const t of TARGETS) expect((await t.env.db.prepare("SELECT 1 FROM projects WHERE project_id='proj_unseen'").all()).results).toEqual([]);
     agreeing(out, { status: 200, body: { persisted: false, code: 'no_project', reason: expect.any(String) } });
   });
 

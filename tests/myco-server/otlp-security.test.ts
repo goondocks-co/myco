@@ -16,8 +16,7 @@ import {
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { runTelemetryWork } from '@myco-server-worker/core/telemetry-work.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
-import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
-import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
+import { changeMembership, placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { drainTelemetryRequeue } from '@myco-server-worker/db/telemetry/requeue.js';
 import { unmasked } from './helpers/d1.js';
 import { changingAtStatement, sweepChange } from './helpers/store-faults.js';
