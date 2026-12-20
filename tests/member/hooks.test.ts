@@ -1,5 +1,4 @@
-import { readFixtureRecords } from '../myco-server/helpers/fixtures.js';
-import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
+import { readFixtureRecords, publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
 /**
  * The retained hooks of every tier-1 harness, driven with stdin fixtures
  * through the in-process worker.
@@ -30,11 +29,10 @@ import { deriveId, mintId, planKeyForPromptTag, promptEvent, type EnvelopeContex
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { MEMBER_SESSION_STATE_RETENTION_MS, TRANSCRIPT_HEAD_HASH_BYTES } from '@myco/member/constants.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
+import { readSessionState, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
 import { resolveMemberProjectRoot } from '@myco/member/credential.js';
 import { resolveWorktreeRoot } from '@myco/project-root.js';
-import { readSessionState } from '@myco/member/session-state.js';
-import {  } from '@myco-server-worker/ingest/parse.js';
+import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { registerTestMember, recordingFetch, runHook } from './helpers/hooks.js';
 import { FEATURES_HEADER, MAX_ID_CHARS, MEMBER_FEATURES, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -91,9 +89,9 @@ const run = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>, 
   runHook(name, { session_id: session, hook_event_name: raw.hook_event_name ?? undefined, ...raw }, { helpers: 'run', fetch: fetchSpy.fetch, argv, symbiont });
 
 /** The Deployment's parse over every transcript the hooks shipped, run to completion as the tick would. */
-async function parseAll(): Promise<void> {
+async function parseAll(elapsed = 0): Promise<void> {
   for (let pass = 0; pass < 20; pass += 1) {
-    if ((await publishFixtureDocuments(rig.env.serverEnv, Date.now())).changed === 0) return;
+    if ((await publishFixtureDocuments(rig.env.serverEnv, Date.now() + elapsed)).changed === 0) return;
   }
 }
 /** Kinds on the member's side of the wire, in arrival order; a turn's start and end are asserted on their own. */
@@ -749,6 +747,7 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect(memberKinds().filter(k => k === 'session.start')).toHaveLength(1);
   expect(rig.rows("events WHERE kind='turn'")).toBe(1);
   expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Read more', 'Try again']);
+  await parseAll(TRANSCRIPT_IDLE_MS);
   expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Checked', 'Failed']);
   const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
   const prompt = (text: string) => rows.find(row => row.k === 'prompt' && row.text === text)!;
@@ -778,7 +777,7 @@ describe('member hooks through the worker: an agent that replaces its transcript
     runHook(name, { session_id: session, transcript_path: tx, ...raw }, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'grok-build', ...opts });
   const tool = (raw: Record<string, unknown> = {}) => hook('post-tool-use', { tool_name: 'read_file', tool_use_id: crypto.randomUUID(), tool_response: 'contents', ...raw });
   const held = (role = 'primary') => (rig.env.sqlite.query('SELECT size FROM transcripts WHERE role=? ORDER BY first_received_at, size').all(role) as Array<{ size: number }>).map((row) => row.size);
-  const told = async () => { await parseAll(); return [await texts('prompt'), await texts('reply')]; };
+  const told = async (elapsed = 0) => { await parseAll(elapsed); return [await texts('prompt'), await texts('reply')]; };
   const forget = () => fs.rmSync(sessionStatePath(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session));
   const P = [user('old'), reply('one')];
 
@@ -798,7 +797,8 @@ describe('member hooks through the worker: an agent that replaces its transcript
     rewrite(tx, user('First'), reply('Looking', 'call-1', 'call-2'), reply('Answer'), user('Second'), reply('Done'));
     await hook('stop');
     expect([held(), held('subagent')]).toEqual([[fs.statSync(tx).size], [fs.statSync(child).size]]);
-    expect(await told()).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer', 'Reading\n\nThe heading']]);
+    expect(await told()).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer']]);
+    expect(await told(TRANSCRIPT_IDLE_MS)).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer', 'Reading\n\nThe heading']]);
   });
 
   it.each(['stop', 'session-end'] as const)('sends nothing a late %s did not see', async (ending) => {
