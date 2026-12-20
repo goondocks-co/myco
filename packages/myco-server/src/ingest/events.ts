@@ -1,6 +1,6 @@
 import { planTextRefusal, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
-import { ContentTextInvalid, prepareDerivedContent } from '../core/registered-content.js';
+import { ContentTextInvalid } from '../core/registered-content.js';
 import { blobRegistered, classifyBlob, contentRegistration } from '../db/storage/content-lifecycle.js';
 import { provePlans, proveAttachments } from '../db/documents/session-rows.js';
 import { planSections } from '../core/search-sections.js';
@@ -36,7 +36,7 @@ import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered }
 import { commitSessionWrite, chargeStoredBytes, existingSessionWrite, queueDocumentEvent, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
 
 import { EVENT_INLINE_PAYLOAD_BYTES, retainedEventPayload } from './event-payload.js';
-import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js';
+import { prepareBody, prepareEventPayload, settleUnstoredEventBody } from '../core/event-body.js';
 import { uploadSettlement } from '../db/storage/object-lifecycle.js';
 import { eventBodyHeldRead, eventBodyStatements, type EventBody } from '../db/events/body.js';
 
@@ -191,11 +191,17 @@ function captureFacts(spec: KindSpec, write: WriteContext, e: CaptureEnvelope, p
   };
 }
 
-export async function planEventWrite(
-  env: CaptureEnv,
-  ctx: IngestContext,
-  body: unknown,
-): Promise<PlannedWrite> {
+export async function planEventWrite(env: CaptureEnv, ctx: IngestContext, body: unknown): Promise<PlannedWrite> {
+  const bodies: EventBody[] = [];
+  try { return await planPreparedWrite(env, ctx, body, bodies, Date.now()); }
+  catch (error) {
+    for (const unstored of bodies) await settleUnstoredEventBody(env.settle ?? uploadSettlement(env.db), unstored, ctx.now);
+    throw error;
+  }
+}
+
+/** Plans one write; each body it puts in the store joins `bodies`, which the caller settles when planning fails. */
+async function planPreparedWrite(env: CaptureEnv, ctx: IngestContext, body: unknown, bodies: EventBody[], started: number): Promise<PlannedWrite> {
   const { db } = env;
   const requestClock = ctx.sentAt ?? ctx.now;
   const clockSource = ctx.sentAt === undefined ? 'server' : 'member';
@@ -249,8 +255,10 @@ export async function planEventWrite(
   const attachment = spec.projection === 'attachments';
   if (attachment) textKeys.push(p.blob as string);
   const bodyProof: Bound[] = [];
+  const bodySource = { projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, tokenId: ctx.tokenId, envelopeHash: digest, nonce: write.nonce };
   let prepared = true;
   let eventBody: EventBody | undefined;
+  let maskedCopy: EventBody | undefined;
   if (textKeys.length > 0 || overCeiling) {
     const permitted = await first(db, eventAdmitted(spec, facts));
     prepared = permitted !== null;
@@ -283,23 +291,20 @@ export async function planEventWrite(
         const shared = mask(text);
         if (shared === text) continue;
         // The raw event retains the upload's digest and authority. Only the projected record names the derived bytes.
-        const body = await prepareDerivedContent(env, {
-          projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, envelopeHash: digest,
-          tokenId: ctx.tokenId, memberTokenId: ctx.tokenId, sourceKind: 'document', resourceId: e.kind + ':' + e.eventId,
-        }, shared, ctx.now);
-        plan = planKind(spec, { ctx: write, e, p: { ...p, blob: body.key }, contentHash: body.key, envelopeHash: digest });
+        maskedCopy = await prepareBody(env, { ...bodySource, source: { kind: 'document', id: e.kind + ':' + e.eventId }, payload: utf8(shared) }, ctx.now);
+        bodies.push(maskedCopy);
+        plan = planKind(spec, { ctx: write, e, p: { ...p, blob: maskedCopy.key }, contentHash: maskedCopy.key, envelopeHash: digest });
         const proof = attachment ? proveAttachments : provePlans;
-        bodyProof.push(blobRegistered.bind(ctx.projectId, body.key, body.generation, body.size),
-          proof.bind(ctx.projectId, JSON.stringify([{ key: attachment ? p.attachmentId : p.planKey, id: e.eventId, blob: body.key }])));
+        bodyProof.push(proof.bind(ctx.projectId, JSON.stringify([{ key: attachment ? p.attachmentId : p.planKey, id: e.eventId, blob: maskedCopy.key }])));
       }
       // A refused or duplicate event never reaches here: only an event about to be stored puts bytes in the store.
-      if (overCeiling) eventBody = await prepareEventBody(env, {
-        projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, tokenId: ctx.tokenId, envelopeHash: digest, nonce: write.nonce,
-        payload: e.payloadBytes as Uint8Array<ArrayBuffer>,
-      }, ctx.now) ?? undefined;
+      if (overCeiling) eventBody = await prepareEventPayload(env, { ...bodySource, payload: e.payloadBytes as Uint8Array<ArrayBuffer> }, ctx.now) ?? undefined;
+      if (eventBody !== undefined) bodies.push(eventBody);
     }
   }
 
+  // Authority is judged at the time the commit runs: the request's clock moved on by what preparing took.
+  const liveAt = ctx.now + Math.max(0, Date.now() - started);
   const raw = rawEventInsert(spec, facts, {
     prepared, kind: e.kind, channel: e.channel, payload: eventBody === undefined ? e.payloadJson : retainedEventPayload(e.payload),
     payloadFormat: eventBody === undefined ? 'inline' : 'blob', envelopeHash: digest, createdAt: e.createdAt, receivedAt: ctx.now,
@@ -346,7 +351,7 @@ export async function planEventWrite(
     ...turnEnd,
     ...turnStart,
     ...await deliveryStatements(write, e, p),
-    ...(eventBody === undefined ? [] : eventBodyStatements(eventBody, ctx.now)),
+    ...(eventBody === undefined ? [] : eventBodyStatements(eventBody, ctx.now, liveAt)),
   ];
   const { lifecycle, continuation } = plan;
   const existing = existingSessionWrite(writer, receipt, {
@@ -357,6 +362,7 @@ export async function planEventWrite(
   const batch = (narrow: typeof existing) => namedBatch({
     guard: narrow ? [narrow.guard] : [],
     raw, counted, queue, receipt: narrow?.receipt ?? sessionReceipt(writer, receipt), priors,
+    maskedCopy: maskedCopy === undefined ? [] : eventBodyStatements(maskedCopy, ctx.now, liveAt),
     projections: narrow && continuation ? continuation.projections : plan.projections,
     bodyProof,
     lifecycle: narrow || !lifecycle ? [] : [lifecycle.dates, ...(lifecycle.turn ? [lifecycle.turn] : [])],
@@ -410,7 +416,10 @@ export async function planEventWrite(
     write: {
       ...prepare(full),
       guarded: existing ? prepare(batch(existing)) : undefined,
-      ...(eventBody === undefined ? {} : { settleBody: async () => { if (!landed) await settleUnstoredEventBody(env.settle ?? uploadSettlement(db), eventBody!, ctx.now); } }),
+      settleBody: async () => {
+        if (landed) return;
+        for (const unstored of bodies) await settleUnstoredEventBody(env.settle ?? uploadSettlement(db), unstored, ctx.now);
+      },
     },
   };
 }

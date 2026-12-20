@@ -6,7 +6,9 @@ import { EVENT_INLINE_PAYLOAD_BYTES } from '@myco-server-worker/ingest/event-pay
 import { bodyCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { envelope, journaled, memberPost, registeredObject, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { blobPost, envelope, journaled, memberPost, registeredObject, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { CAPTURE_TEXT } from '../helpers/secret-corpus.js';
+import { sha256Hex, utf8 } from '@myco-server-worker/hash.js';
 import { changingAt, changingAtStatement, counting, dying, failingAt } from './helpers/store-faults.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 
@@ -28,6 +30,13 @@ const unregistered = (e: ReturnType<typeof sqliteEnv>) => {
   const registered = new Set((e.sqlite.query('SELECT project_id, key FROM blobs').all() as { project_id: string; key: string }[]).map(row => registeredObject(e.sqlite, row.project_id, row.key)));
   return [...e.bucket.objects.keys()].filter(key => !registered.has(key)).sort();
 };
+const proofsOf = (e: ReturnType<typeof sqliteEnv>, eventId: string) => scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs WHERE event_id=?', eventId).n;
+/** A plan naming an uploaded body the server masks, different at each step. */
+async function maskedPlan(e: ReturnType<typeof sqliteEnv>, token: string, at: number, step = at) {
+  const content = `${CAPTURE_TEXT}\nstep ${step}`, blob = await sha256Hex(content);
+  expect((await worker.fetch(blobPost(token, blob, utf8(content)), e.env)).status).toBe(200);
+  return { eventId: uuid(800 + at), kind: 'plan', payload: { planKey: uuid(900 + at), blob } };
+}
 /** The calls one oversized event's intake makes, counted on its own Deployment. */
 async function intakeCalls(): Promise<number> {
   const e = sqliteEnv();
@@ -151,30 +160,31 @@ describe('direct object-store intake of an event payload', () => {
     } finally { e.sqlite.close(); }
   });
 
-  for (const [name, change, undo] of [
+  for (const [name, change, undo, binding = true] of [
     ['its object authority is lost', 'DELETE FROM blob_reservations', 'SELECT 1'],
+    ['its object authority expires', 'UPDATE blob_reservations SET expires_at=1', 'SELECT 1'],
     ['its credential expires', 'UPDATE member_credentials SET expires_at=1', `UPDATE member_credentials SET expires_at=${Date.now() + 1_000_000}`],
     ['its Project is archived', 'UPDATE projects SET archived_at=1', 'UPDATE projects SET archived_at=NULL'],
-  ] as const) it(`answers retryable, stores nothing and publishes no body when ${name} before the commit, wherever that lands, and a retry stores it`, async () => {
-    const total = await intakeCalls();
+    ['its masked copy is replaced', `UPDATE blobs SET generation='${uuid(999)}' WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')`, "UPDATE blobs SET generation=(SELECT generation FROM registered_content_proofs p WHERE p.key=blobs.key ORDER BY p.rowid LIMIT 1) WHERE key IN (SELECT key FROM registered_content_proofs WHERE source_kind='document')", false],
+  ] as const) for (const body of ['an event', 'a masked plan', 'a masked plan already stored'] as const) it(`answers retryable and keeps no body when ${name} before ${body} commits, wherever that lands, and a retry stores it`, async () => {
     const e = sqliteEnv();
     try {
       const t = await member(e);
       const db = e.env.MYCO_DB;
-      for (let at = 1; at <= total; at++) {
-        const event = { sessionId: `authority-${at}`, eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
+      for (let at = 1, landed = true; landed; at++) {
+        const event = body !== 'an event' ? await maskedPlan(e, t.token, at, body === 'a masked plan' ? at : 0) : { sessionId: `authority-${at}`, eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
         let reserved = false;
-        e.env.MYCO_DB = changingAt(db, at, () => {
+        const changing = changingAt(db, at, () => {
           reserved = count(e, 'blob_reservations') > 0 && held(e, event.eventId) === 0;
           e.sqlite.run(change);
-        }).store;
+        });
+        e.env.MYCO_DB = changing.store;
         const answer = await post(e, t.token, event);
-        e.env.MYCO_DB = db;
+        [e.env.MYCO_DB, landed] = [db, changing.landed()];
         e.sqlite.run(undo);
-        if (!reserved) continue;
-        expect({ at, status: answer.status, events: held(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) })
-          .toEqual({ at, status: 503, events: 0, reservations: 0, public: [] });
-        expect({ at, retry: await json(await post(e, t.token, event)) }).toEqual({ at, retry: { persisted: true, projected: true } });
+        if (held(e, event.eventId) > 0) { expect({ at, foreign: scalar<{ n: number }>(e, 'SELECT COUNT(*) AS n FROM registered_content_proofs p WHERE event_id=? AND NOT EXISTS(SELECT 1 FROM blobs b WHERE b.key=p.key AND b.generation IS p.generation)', event.eventId).n, unauthorized: binding && reserved }).toEqual({ at, foreign: 0, unauthorized: false }); continue; }
+        expect({ at, retryable: !reserved || answer.status === 503, proofs: proofsOf(e, event.eventId), reservations: count(e, 'blob_reservations'), public: unregistered(e).filter(key => !journaled(e.sqlite).includes(key)) }).toEqual({ at, retryable: true, proofs: 0, reservations: 0, public: [] });
+        expect({ at, retry: await json(await post(e, t.token, event)), proofs: proofsOf(e, event.eventId) }).toEqual({ at, retry: { persisted: true, projected: true }, proofs: 1 });
       }
     } finally { e.sqlite.close(); }
   });

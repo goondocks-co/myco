@@ -5,13 +5,11 @@ import { TRANSCRIPT_PARSE_ADAPTER } from '../../constants.js';
 /** An internal source still belongs to the live Project and untombstoned session. */
 export const sourceLiveGuard = (source: DerivedContentSource) => {
   // A server source may re-derive the transcript parser's own earlier event for its session; the replay gate decides whether it lands.
-  const rederived = source.memberTokenId === undefined ? ` AND NOT (producer_adapter='${TRANSCRIPT_PARSE_ADAPTER}' AND session_id=?)` : '';
   return {
     sql: `EXISTS (SELECT 1 FROM projects WHERE project_id=?)
     AND NOT EXISTS (SELECT 1 FROM session_tombstones WHERE project_id=? AND session_id=?)
-    AND NOT EXISTS (SELECT 1 FROM events WHERE project_id=? AND event_id=? AND envelope_hash<>?${rederived})`,
-    params: [source.projectId, source.projectId, source.sessionId, source.projectId, source.eventId, source.envelopeHash,
-      ...(source.memberTokenId === undefined ? [source.sessionId] : [])],
+    AND NOT EXISTS (SELECT 1 FROM events WHERE project_id=? AND event_id=? AND envelope_hash<>? AND NOT (producer_adapter='${TRANSCRIPT_PARSE_ADAPTER}' AND session_id=?))`,
+    params: [source.projectId, source.projectId, source.sessionId, source.projectId, source.eventId, source.envelopeHash, source.sessionId],
   };
 };
 

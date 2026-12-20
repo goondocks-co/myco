@@ -17,8 +17,6 @@ export interface DerivedContentSource {
   envelopeHash: string;
   sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document';
   resourceId?: string;
-  /** Set where a member's own request derives the body. That request's store carries the authority to publish it. */
-  memberTokenId?: string;
 }
 
 export interface VerifiedContent {
