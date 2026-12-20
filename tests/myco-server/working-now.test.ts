@@ -239,6 +239,22 @@ describe('a session working now', () => {
     }
   });
 
+  const copilotEnd = { type: 'assistant.turn_end', data: { turnId: 'one' } };
+  for (const [label, intervening] of [
+    ['a child end', { ...copilotEnd, agentId: 'child' }],
+    ['another turn', { ...copilotEnd, data: { turnId: 'other' } }],
+    ['metadata', { type: 'session.usage_info', data: {} }],
+    ['a rejected origin', { ...copilotEnd, data: { turnId: 'one', originatingMessageId: 'elsewhere' } }],
+  ] as const) it(`Copilot retains the owning turn across ${label}`, async () => {
+    const r = await rig('copilot');
+    const send = (...rows: unknown[]) => r.segment('sess_1', r.now, 'cli', rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const start = { type: 'assistant.turn_start', data: { turnId: 'one' } };
+    await send(start, ...('agentId' in intervening ? [{ ...start, agentId: intervening.agentId }] : []), copilot('answer'), intervening);
+    expect(await r.replies()).toEqual([]);
+    await send(copilotEnd);
+    expect(await r.replies()).toEqual(['answer']);
+  });
+
   it('only publishes a replaceable Antigravity snapshot on a member end', async () => {
     const prompt = '{"step_index":0,"type":"USER_INPUT","content":"ask"}\n';
     const part = (step_index: number, content: string) => JSON.stringify({ step_index, type: 'PLANNER_RESPONSE', content }) + '\n';
@@ -251,8 +267,8 @@ describe('a session working now', () => {
         r.e.sqlite.run("UPDATE transcript_publication SET record_scheme='legacy-session-v1'");
       }
       if (mode === 'replacement') await send('{"type":"GENERIC"}\n', 'previous');
+      await r.event({ kind: 'turn', createdAt: r.now - 1_000, payload: { phase: 'end' } });
       await send((mode === 'legacy' || mode === 'no prompt' ? '' : prompt) + part(1, 'A'));
-      await r.event({ kind: 'turn', createdAt: r.now + 30_000, payload: { phase: 'end' } });
       expect(await r.replies(), mode).toEqual(mode === 'stable' ? ['A'] : []);
       await send(part(2, 'B'));
       expect(await r.replies(r.now + 11 * 60_000), mode).toEqual(['B']);

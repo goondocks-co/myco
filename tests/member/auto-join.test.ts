@@ -764,6 +764,7 @@ describe('held capture reaches the project however the repository is connected',
     cacheDeploymentFeatures(SERVER_URL, [GIT_AT_TURN_END_FEATURE], mycoHome);
     execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'held', '--allow-empty'], { cwd: root });
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(root, 'pending.txt'), 'pending');
     const file = tx(root, 'sess-t', [
       { type: 'user', cwd: root, promptId: 'p1', uuid: 'u1', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'held prompt' } },
       { type: 'assistant', uuid: 'a1', timestamp: '2026-01-01T00:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: 'held reply' }], stop_reason: 'end_turn' } },
@@ -773,10 +774,12 @@ describe('held capture reaches the project however the repository is connected',
       await runHook(hook, raw(name), { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     }
     expect(kindsOf('sess-t')).toEqual([]);
+    execFileSync('git', ['add', 'pending.txt'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'after'], { cwd: root });
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
     expect(kindsOf('sess-t')).toEqual(expect.arrayContaining(['session.start', 'session.end', 'transcript.segment']));
-    expect(rig.env.sqlite.query("SELECT capture_point, head_sha FROM knowledge_git_provenance WHERE session_id='sess-t' AND capture_point IN ('turn_end','session_end') ORDER BY capture_point").all())
-      .toEqual([{ capture_point: 'session_end', head_sha: head }, { capture_point: 'turn_end', head_sha: head }]);
+    expect(rig.env.sqlite.query("SELECT capture_point, head_sha, is_dirty FROM knowledge_git_provenance WHERE session_id='sess-t' AND capture_point IN ('turn_end','session_end') ORDER BY capture_point").all())
+      .toEqual([{ capture_point: 'session_end', head_sha: head, is_dirty: 1 }, { capture_point: 'turn_end', head_sha: head, is_dirty: 1 }]);
     await publishFixtureDocuments(rig.env.serverEnv, Date.now());
     expect(rig.env.sqlite.query(`SELECT preview AS text FROM session_prompts WHERE session_id = 'sess-t'`).all()).toEqual([{ text: 'held prompt' }]);
   });

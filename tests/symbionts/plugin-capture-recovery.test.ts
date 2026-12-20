@@ -662,6 +662,30 @@ it('a prompt without a submission key cannot reuse a different failed prompt ans
   ]);
 });
 
+it('a repeated Cline end retries a failed marker and stops after it commits', async () => {
+  const r = rig('cline');
+  let fail = true;
+  const subject = snippetModule(r.env, [], [], undefined, ROUTING_KEY, () => NOW, {
+    ...fs,
+    appendFileSync(file, data, ...options) {
+      if (fail && String(data).includes('"type":"turn_ended"')) {
+        fail = false;
+        throw Object.assign(new Error('temporary full disk'), { code: 'ENOSPC' });
+      }
+      fs.appendFileSync(file, data, ...options);
+    },
+  }, () => 0, 'cline');
+  const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: '/repo' } };
+  const { hooks } = subject.MycoClinePlugin;
+  await hooks.beforeModel({ messages: [{ id: 'm', role: 'user', content: 'question' }] }, ctx);
+  await hooks.afterModel({ content: 'answer' }, ctx);
+  await hooks.afterRun({}, ctx);
+  await hooks.afterRun({}, ctx);
+  await hooks.afterRun({}, ctx);
+  const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(rows.filter(row => row.type === 'turn_ended').map(row => row.submissionId)).toEqual(['message:m']);
+});
+
 it('a surviving producer retains new callbacks after a partial inbox write', async () => {
   const r = rig('cline');
   fs.mkdirSync(path.dirname(r.claim), { recursive: true });

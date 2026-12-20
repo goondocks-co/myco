@@ -1386,12 +1386,16 @@ const replyKey = (directory: string, agent: string, sessionId: string) => JSON.s
 function captureTurnEnd(directory: string, agent: string, sessionId: string): void {
   const key = replyKey(directory, agent, sessionId);
   const reply = openReplies.get(key);
-  openReplies.delete(key);
-  if (!reply || reply.failed) return;
+  if (!reply) return;
+  if (reply.failed) {
+    openReplies.delete(key);
+    return;
+  }
   try {
-    captureTranscriptLine(directory, agent, sessionId, {
+    const status = captureTranscriptLine(directory, agent, sessionId, {
       type: "turn_ended", sessionId, submissionId: reply.submissionId, promptId: reply.promptId, at: new Date().toISOString(),
     });
+    if (status === "committed") openReplies.delete(key);
   } catch (error) {
     noteOnce(`end-${key}`, `${agent} session ${sessionId}: cannot capture turn end (${(error as Error).message})`);
   }

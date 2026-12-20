@@ -139,9 +139,9 @@ export function endGitHead(cwd: string, budget: HookBudget, clock: () => number)
 }
 
 /** Read a lock-free worktree status for the HEAD captured by the hook. The porcelain headers also distinguish clean from absent output. */
-export async function observedGitChanges(
+function statusObservation(
   request: GitObservation, headSha: string, budget: HookBudget, inlineCapMs: number | null, now: number,
-): Promise<boolean | undefined> {
+) {
   if (!Number.isSafeInteger(request.observedAt) || now < request.observedAt) return undefined;
   const deadline = Math.min(request.observedAt + END_STATUS_WINDOW_MS, budget.deadline - budget.connectTimeoutMs, inlineCapMs === null ? Infinity : now + inlineCapMs);
   if (deadline <= now || gitRedirected()) return undefined;
@@ -155,19 +155,37 @@ export async function observedGitChanges(
     return head.headSha === headSha && head.branch === branch;
   };
   if (!matches()) return undefined;
+  const finish = (output: string, truncated: boolean): boolean | undefined => {
+    if (Date.now() >= deadline || !matches()) return undefined;
+    const lines = output.split('\n');
+    if (truncated) lines.pop();
+    if (!lines.includes(`# branch.oid ${headSha}`) || !lines.includes(`# branch.head ${branch === 'HEAD' ? '(detached)' : branch}`)) return undefined;
+    if (lines.some((line) => /^[12u?] /.test(line))) return true;
+    return truncated ? undefined : false;
+  };
+  return { queryBudget, finish };
+}
+
+/** A pending repository has no drain until the join completes. Its hook holds the move lock through this observation. */
+export function pendingGitChanges(request: GitObservation, headSha: string, budget: HookBudget, now: number): boolean | undefined {
+  const status = statusObservation(request, headSha, budget, GIT_ENRICHMENT_CAP_MS, now);
+  if (!status) return undefined;
+  return status.finish(askWithin(status.queryBudget)(STATUS_ARGS, request.cwd), false);
+}
+
+export async function observedGitChanges(
+  request: GitObservation, headSha: string, budget: HookBudget, inlineCapMs: number | null, now: number,
+): Promise<boolean | undefined> {
+  const status = statusObservation(request, headSha, budget, inlineCapMs, now);
+  if (!status) return undefined;
   let prefix = Buffer.alloc(0);
   let truncated = false;
-  const status = await gitExitStatusAsync(STATUS_ARGS, cwd, queryBudget, (bytes) => {
+  const exit = await gitExitStatusAsync(STATUS_ARGS, request.cwd, status.queryBudget, (bytes) => {
     const room = STATUS_PREFIX_BYTES - prefix.length;
     if (bytes.length > room) truncated = true;
     if (room > 0) prefix = Buffer.concat([prefix, bytes.subarray(0, room)]);
   });
-  if (status !== 0 || Date.now() >= deadline || !matches()) return undefined;
-  const lines = prefix.toString('utf8').split('\n');
-  lines.pop();
-  if (!lines.includes(`# branch.oid ${headSha}`) || !lines.includes(`# branch.head ${branch === 'HEAD' ? '(detached)' : branch}`)) return undefined;
-  if (lines.some((line) => /^[12u?] /.test(line))) return true;
-  return truncated ? undefined : false;
+  return exit === 0 ? status.finish(prefix.toString('utf8'), truncated) : undefined;
 }
 
 /** Every fact at once. */

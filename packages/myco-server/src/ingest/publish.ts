@@ -369,7 +369,8 @@ class SessionPublication {
       originPath: t.origin_path ?? undefined,
       ...(t.role === 'subagent' || t.role === 'primary' ? { role: t.role } : {}),
       turnEnded: publication.solePrimary && publication.replyUnfinished === 1
-        && this.doc.working_since === null && Number(this.doc.last_turn_end_at) > Number(context?.mycoParserReplyLatestAt),
+        && this.doc.working_since === null && this.doc.last_turn_end_at !== null
+        && (context?.mycoParserReplyLatestAt === null || this.doc.last_turn_end_at > Number(context?.mycoParserReplyLatestAt)),
       launchParentSessionId: this.doc.launch_parent_session_id ?? undefined,
     };
   }
@@ -456,7 +457,8 @@ class SessionPublication {
         const state: ParserState = window.state;
         delete state.findings;
         const unfinished = Object.keys(state.pending ?? {}).length > 0 || state.reply !== undefined ? 1 : 0;
-        const replyLatestAt = state.reply?.parts.reduce((latest, part) => Math.max(latest, part.createdAt), 0) ?? null;
+        // A segment's delivery time orders undated text but cannot date a replaceable snapshot against its end.
+        const replyLatestAt = state.reply?.undatedSnapshot ? null : state.reply?.parts.reduce((latest, part) => Math.max(latest, part.createdAt), 0) ?? null;
         this.batch.writer.states.set(t.transcript_id, {
           mycoParserViewCheckpoint: 1, mycoParserMeta: window.metadata ?? null, mycoParserReadSize: window.to,
           mycoParserUnfinished: unfinished, mycoParserReplyUnfinished: state.reply === undefined ? 0 : 1,

@@ -1,5 +1,5 @@
 import { DocumentFailure } from '../../core/document-errors.js';
-import { unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
+import { datedAt, unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
   type DerivedEvent, type TranscriptParser, type ParserState, type ReplyPart } from './index.js';
 import { LEGACY_RECORD_ID_SCHEME, isReplySource, RecordSourceInvalid } from '@goondocks/myco-shared/record-identity';
 import { MAX_BLOB_BYTES } from '../../constants.js';
@@ -89,8 +89,12 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
             await flushReply();
             openPromptId = event.payload.promptId;
           }
-          if (event.kind === 'response') await appendReply(event);
-          else events.push(event);
+          if (event.kind === 'response') {
+            await appendReply(event);
+            if (parser.replyAggregation === 'last' && state.reply && datedAt(line.value[parser.lineTimeField ?? 'timestamp'], input.now) === null) {
+              state.reply.undatedSnapshot = true;
+            }
+          } else events.push(event);
         }
         if (state.reply !== undefined && endsTurn) {
           if (messageId === undefined) await flushReply();

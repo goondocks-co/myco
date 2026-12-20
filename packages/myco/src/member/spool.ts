@@ -27,7 +27,7 @@ import {
   MEMBER_FILE_MODE, MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, REFUSAL_RETRY_MAX_MS, REFUSAL_SUBJECT, refusalPermanent,
   REFUSED_LOG_MAX_BYTES, UNCLASSIFIED_REFUSAL_HOLD_HOURS, UNCLASSIFIED_REFUSAL_HOLD_MS, type MemberCode,
 } from './constants.js';
-import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGitChanges } from './git-facts.js';
+import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGitChanges, pendingGitChanges } from './git-facts.js';
 import { BOUNDS, type BlobSource, type BlobStager, type MemberEnvelope, type OutboundEvent } from './envelope.js';
 import { rejoinHint } from './delivery-notice.js';
 import {
@@ -321,6 +321,11 @@ export class MemberSpool {
     const { sessionId, eventId, createdAt } = end;
     const { headSha, branch, gitObservation } = endGitHead(cwd, budget, now);
     if (!headSha) return;
+    let dirty: boolean | undefined;
+    if (!this.routing && gitObservation) {
+      try { dirty = pendingGitChanges(gitObservation, headSha, budget, now()); }
+      catch (error) { stderr(`Git status unavailable: ${(error as Error).message}`); }
+    }
     const lease = this.acquireDrainLease(sessionId);
     if (!lease.acquired) return;
     try {
@@ -337,7 +342,8 @@ export class MemberSpool {
           || held.kind !== end.kind || held._gitObservation !== 'pending') return;
         held.payload.headSha = headSha;
         if (advertised && branch) held.payload.branch = boundedCapture(this.mycoHome, branch, BOUNDS.branch);
-        held._gitObservation = gitObservation;
+        if (dirty !== undefined) held.payload.dirty = dirty;
+        held._gitObservation = this.routing ? gitObservation : undefined;
         lines[index] = memberMask(this.mycoHome)(JSON.stringify(held));
         writePrivateFileAtomic(file, lines.join('\n') + '\n');
       });
