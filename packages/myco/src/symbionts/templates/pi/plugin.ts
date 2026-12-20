@@ -1283,6 +1283,7 @@ function runMycoHook(
   const prompt = verb === "user-prompt-submit";
   if (recall && !pendingToolRecalls.has(sessionId)) return null;
   if (recall || prompt || verb === "stop" || verb === "session-end") pendingToolRecalls.delete(sessionId);
+  if (verb === "session-end") openReplies.delete(replyKey(directory, agent, sessionId));
   const key = routingKey === undefined ? routingKeyFor(directory) : routingKey;
   // The instance that does not speak for this session runs nothing: a second
   // participant would spawn a second hook per turn, mint an id nothing uses

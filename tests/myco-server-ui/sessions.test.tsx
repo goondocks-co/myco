@@ -1314,7 +1314,7 @@ describe('the session reading page', () => {
     expect(within(about).getByText('Wall time')).toBeTruthy();
   });
 
-  it('shows delivered spores when publication advances after the session was first read', async () => {
+  it('clears the pending reply notice and shows delivered spores when publication advances', async () => {
     let published = false, beats = 0;
     const interval = globalThis.setInterval;
     globalThis.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) =>
@@ -1325,7 +1325,7 @@ describe('the session reading page', () => {
           [`/api/projects/x/sessions/s1/turns/${P1}?collection=${collection}`, () => page([])])),
         '/api/work/now': () => Response.json({ running: [], waiting: [], needsYou: [], runningTotal: 0, runningHasMore: false, unavailable: [],
           projects: { read: 1, total: 1, hasMore: false, cursor: null }, marks: { runs: 'r', sessions: ++beats > 1 && published ? 's2' : 's1', knowledge: 'k', recovery: 'b', fleet: 'f', attention: 'a' } }),
-        '/api/projects/x/sessions/s1': () => detail({ publishedRevision: published ? 2 : 1 }),
+        '/api/projects/x/sessions/s1': () => detail({ publishedRevision: published ? 2 : 1, replyUnfinished: !published }),
         '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([turn()]),
         [`/api/projects/x/sessions/s1/turns/${P1}`]: () => Response.json({
           prompt: { promptId: P1, origin: 'user', text: 'Inspect the orchard', blobKey: null, createdAt: NOW },
@@ -1336,9 +1336,11 @@ describe('the session reading page', () => {
       }));
       mount('/p/x/sessions/s1');
       await screen.findByText('Inspect the orchard');
+      expect(screen.getByText('The latest reply appears here once it is complete.')).toBeTruthy();
       expect(screen.queryByText(/Myco added 1 spore to this prompt/)).toBeNull();
       published = true;
       expect(await screen.findByText(/Myco added 1 spore to this prompt/)).toBeTruthy();
+      expect(screen.queryByText('The latest reply appears here once it is complete.')).toBeNull();
     } finally { globalThis.setInterval = interval; }
   });
 
@@ -2209,7 +2211,7 @@ describe('the session reading page', () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ fidelity: 'no_tool_results' }, 'Read; this format may leave out some tool results'],
       [{ fidelity: 'no_tool_results', parseError: 'parse', parseFailedAt: NOW }, 'Could not be read in full'],
-      [{ replyUnfinished: true }, 'A reply is still being written'],
+      [{ replyUnfinished: true }, 'The latest reply appears here once it is complete.'],
       [{ fidelity: 'no_tool_results', parsedOffset: 1_000_000, parseWarning: { branch: 'foreign_session_record', offset: 12 } }, 'Still being read'],
     ];
     for (const [over, words] of cases) {

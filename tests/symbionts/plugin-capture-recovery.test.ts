@@ -723,6 +723,7 @@ it('Cline keeps one session across run ids and a replacement plugin host', async
       await subject.MycoClinePlugin.hooks.onEvent({ type: 'run-started', snapshot });
       await subject.MycoClinePlugin.hooks.beforeModel({ snapshot, request: { messages: [{ id: `message-${i}`, role: 'user', content: [{ type: 'text', text: `prompt ${i}` }] }] } });
       await subject.MycoClinePlugin.hooks.afterModel({ snapshot, assistantMessage: { id: `reply-${i}`, content: [{ type: 'text', text: `reply ${i}` }] } });
+      if (conversationId === 'conv_second') subject.runMycoHook('/repo', 'cline', 'resumed', 'session-end', { conversationId: 'resumed' });
       await subject.MycoClinePlugin.hooks.afterRun({ snapshot });
     }
     const root = path.dirname(r.transcript);
@@ -731,6 +732,7 @@ it('Cline keeps one session across run ids and a replacement plugin host', async
     expect(new Set(rows.filter(row => row.type === 'session').map(row => row.sessionId))).toEqual(new Set(['resumed']));
     expect(rows.filter(row => row.type === 'prompt').map(row => row.text)).toEqual(['prompt 0', 'prompt 1', 'prompt 2']);
     expect(rows.filter(row => row.type === 'response').map(row => row.text)).toEqual(['reply 0', 'reply 1', 'reply 2']);
+    expect(rows.filter(row => row.type === 'turn_ended').map(row => row.submissionId)).toEqual(['message:message-0', 'message:message-2']);
     expect(rows.every(row => row.sessionId === 'resumed')).toBe(true);
   } finally { fs.rmSync(r.home, { recursive: true, force: true }); }
 });

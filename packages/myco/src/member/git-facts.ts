@@ -84,6 +84,7 @@ export const INLINE_GIT_STATUS_CAP_MS = 15;
 const STATUS_ARGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=normal', '--ignore-submodules=none', '--no-renames'];
 
 export interface GitObservation {
+  observedAt: number;
   cwd: string;
   branch: string | undefined;
   device: number;
@@ -125,23 +126,24 @@ export function keptRepositoryName(cwd: string, options: GitQueryBudget & { remo
 }
 
 /** Read HEAD at the boundary. Only unusual repository discovery needs a Git process here. */
-export function endGitHead(cwd: string, budget: HookBudget, at: number, clock: () => number) {
-  const now = clock();
-  const deadline = Math.min(at + END_STATUS_WINDOW_MS, budget.deadline);
-  if (now < at || now >= deadline) return {};
+export function endGitHead(cwd: string, budget: HookBudget, clock: () => number) {
+  const observedAt = clock();
+  const deadline = Math.min(observedAt + END_STATUS_WINDOW_MS, budget.deadline);
+  if (observedAt >= deadline) return {};
   const stat = directoryAt(cwd);
   if (stat === undefined) return {};
-  const { headSha, branch } = gitHead(cwd, { askGit: askWithin(enrichmentBudget(budget, now, END_HEAD_CAP_MS)) });
+  const { headSha, branch } = gitHead(cwd, { askGit: askWithin(enrichmentBudget(budget, observedAt, END_HEAD_CAP_MS)) });
   if (headSha === undefined || clock() >= deadline) return {};
-  const gitObservation: GitObservation | undefined = gitRedirected() ? undefined : { cwd: path.resolve(cwd), branch, device: stat.dev, inode: stat.ino };
+  const gitObservation: GitObservation | undefined = gitRedirected() ? undefined : { observedAt, cwd: path.resolve(cwd), branch, device: stat.dev, inode: stat.ino };
   return { headSha, branch: branch === 'HEAD' ? '' : branch, gitObservation };
 }
 
 /** Read a lock-free worktree status for the HEAD captured by the hook. The porcelain headers also distinguish clean from absent output. */
 export async function observedGitChanges(
-  request: GitObservation, headSha: string, at: number, budget: HookBudget, inlineCapMs: number | null, now: number,
+  request: GitObservation, headSha: string, budget: HookBudget, inlineCapMs: number | null, now: number,
 ): Promise<boolean | undefined> {
-  const deadline = Math.min(at + END_STATUS_WINDOW_MS, budget.deadline - budget.connectTimeoutMs, inlineCapMs === null ? Infinity : now + inlineCapMs);
+  if (!Number.isSafeInteger(request.observedAt) || now < request.observedAt) return undefined;
+  const deadline = Math.min(request.observedAt + END_STATUS_WINDOW_MS, budget.deadline - budget.connectTimeoutMs, inlineCapMs === null ? Infinity : now + inlineCapMs);
   if (deadline <= now || gitRedirected()) return undefined;
   const queryBudget = { deadline };
   const { cwd, branch, device, inode } = request;

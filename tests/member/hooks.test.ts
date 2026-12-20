@@ -100,6 +100,17 @@ const memberKinds = () => (rig.env.sqlite.query(`SELECT kind FROM events WHERE p
 const captured = () => (rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE kind <> 'turn'`).get() as { n: number }).n;
 const texts = async (kind:'prompt'|'reply') => (await readFixtureRecords(rig.env.serverEnv,'proj_1')).filter(row=>row.k===kind).map(row=>String(row.text)).sort();
 
+it('keeps hook entry time and observes Git after three seconds of capture', async () => {
+  cacheDeploymentFeatures('https://member-test.invalid', [...MEMBER_FEATURES], mycoHome);
+  const entered = Date.now() - 3_000;
+  let first = true;
+  const now = () => { if (!first) return Date.now(); first = false; return entered; };
+  const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  await runHook('stop', { session_id: session, cwd: process.cwd(), hook_event_name: 'Stop' }, { helpers: 'run', fetch: fetchSpy.fetch, now });
+  const ends = fetchSpy.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'turn');
+  expect(ends).toEqual([expect.objectContaining({ createdAt: entered, payload: { phase: 'end', headSha, branch: expect.any(String), dirty: false } })]);
+});
+
 it('places a worker by its last observed turn after its worktree is removed', async () => {
   const repo = process.cwd();
   const worktree = path.join(mycoHome, 'worker');

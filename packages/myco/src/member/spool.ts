@@ -314,14 +314,16 @@ export class MemberSpool {
   }
 
   /** A drain consumes the pending marker before sending, including on an unacknowledged attempt. */
-  async observeEnd(end: MemberEnvelope, cwd: string, budget: HookBudget, now: () => number): Promise<void> {
-    if (!this.routing || (end.kind !== 'session.end' && !(end.kind === 'turn' && end.payload.phase === 'end'))) return;
-    const advertised = featureAdvertised(this.routing, this.mycoHome, GIT_AT_TURN_END_FEATURE);
+  observeEnd(end: MemberEnvelope, cwd: string, budget: HookBudget, now: () => number, serverUrl: string): void {
+    if (end.kind !== 'session.end' && !(end.kind === 'turn' && end.payload.phase === 'end')) return;
+    const advertised = featureAdvertised(this.routing ?? { serverUrl, projectId: '' }, this.mycoHome, GIT_AT_TURN_END_FEATURE);
     if (!advertised && end.kind !== 'session.end') return;
     const { sessionId, eventId, createdAt } = end;
-    const { headSha, branch, gitObservation } = endGitHead(cwd, budget, createdAt, now);
+    const { headSha, branch, gitObservation } = endGitHead(cwd, budget, now);
     if (!headSha) return;
-    await this.withSessionLease(sessionId, async () => {
+    const lease = this.acquireDrainLease(sessionId);
+    if (!lease.acquired) return;
+    try {
       const file = this.spoolFile(sessionId);
       withFileLockSync(bufferLockPath(this.dir, sessionId), () => {
         if (pathIsAbsent(file)) return;
@@ -339,7 +341,7 @@ export class MemberSpool {
         lines[index] = memberMask(this.mycoHome)(JSON.stringify(held));
         writePrivateFileAtomic(file, lines.join('\n') + '\n');
       });
-    });
+    } finally { lease.lock.release(); }
   }
 
   /** Freeze pending observations before their first send. Only the newest boundary can describe the worktree now. */
@@ -348,14 +350,13 @@ export class MemberSpool {
     const newest = pending.at(-1);
     if (newest === undefined) return;
     const { record } = newest;
-    const at = typeof record.payload.endedAt === 'number' ? record.payload.endedAt : record.createdAt;
     const head = record.payload.headSha;
     let dirty: boolean | undefined;
     try {
       if (typeof head === 'string' && record._gitObservation !== 'pending') {
         const sessionEnd = typeof record.payload.endedAt === 'number';
         const inlineCap = opts.inlineGit === true ? (sessionEnd ? GIT_ENRICHMENT_CAP_MS : INLINE_GIT_STATUS_CAP_MS) : null;
-        dirty = await observedGitChanges(record._gitObservation!, head, at, budget, inlineCap, (opts.now ?? Date.now)());
+        dirty = await observedGitChanges(record._gitObservation!, head, budget, inlineCap, (opts.now ?? Date.now)());
       }
     } catch (error) {
       stderr(`Git status unavailable: ${(error as Error).message}`);
@@ -525,10 +526,14 @@ export class MemberSpool {
     }
   }
 
+  private acquireDrainLease(sessionId: string) {
+    ensurePrivateFile(this.leasePath(sessionId));
+    return LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+  }
+
   /** Run `fn` holding the session's drain lease; null, without running it, when another process holds the lease. */
   async withSessionLease<T>(sessionId: string, fn: () => Promise<T>): Promise<T | null> {
-    ensurePrivateFile(this.leasePath(sessionId));
-    const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+    const lease = this.acquireDrainLease(sessionId);
     if (!lease.acquired) return null;
     try {
       return await fn();
@@ -767,8 +772,7 @@ export class MemberSpool {
     if (!this.shouldDial(now(), opts.force)) return { ...result, skipped: 'latched', remaining: this.depth(sessionId) };
     const wait = readSessionState(this.dir, sessionId).eventRetry;
     if (opts.honourRetry === true && wait?.localPayload !== true && retryWaiting(wait, now())) return { ...result, skipped: 'deferred', remaining: this.depth(sessionId) };
-    ensurePrivateFile(this.leasePath(sessionId));
-    const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+    const lease = this.acquireDrainLease(sessionId);
     if (!lease.acquired) return { ...result, skipped: 'lease', remaining: this.depth(sessionId) };
 
     try {

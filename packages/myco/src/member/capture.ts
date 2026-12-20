@@ -340,31 +340,33 @@ export async function runMemberHook(
       // project's spool once the join has connected it. It is delivered once the repository is connected, by the helper
       // its next hook kicks; until then nothing is dialled and no helper is started.
       let capturedInProject = false;
-      const append = (events: SessionEvents, receipt?: (state: SessionState) => void): void => {
+      const append = (events: SessionEvents, receipt?: (state: SessionState) => void, afterAppend?: (destination: MemberSpool) => void): void => {
         if (pending !== null) {
-          const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now() });
+          const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now(), afterAppend });
           if (destination === 'project') capturedInProject = true;
           if (destination === 'full') pendingFull(pending.repo.root);
+        } else {
+          spool.appendAndRecord(sessionId, events, receipt, now());
+          afterAppend?.(spool);
         }
-        else spool.appendAndRecord(sessionId, events, receipt, now());
       };
       let appendedEvents = outcome.events;
       try {
-        append(captured, record);
+        append(captured, record, destination => {
+          appendedEvents = [...outcome.events, ...(claimed?.events ?? [])];
+          const end = appendedEvents.find(event => event.gitObservation === 'pending');
+          if (!end) return;
+          const named = input.raw.cwd;
+          try {
+            destination.observeEnd(end.envelope, typeof named === 'string' && named.length > 0 ? named : cwd, budget, now, serverUrl);
+          } catch (error) {
+            process.stderr.write(`[myco] ${hookName} Git observation skipped: ${(error as Error).message}\n`);
+          }
+        });
         // A delivery moved the pointer while this hook read the file: read it again for where the pointer stands now.
         for (let again = 0; undecided && again < REWRITTEN_READS_AGAIN; again += 1) {
           reading = read();
           append([], point);
-        }
-        appendedEvents = [...outcome.events, ...(claimed?.events ?? [])];
-        const end = appendedEvents.find(event => event.gitObservation === 'pending');
-        if (end && !pending) {
-          const named = input.raw.cwd;
-          try {
-            await spool.observeEnd(end.envelope, typeof named === 'string' && named.length > 0 ? named : cwd, budget, now);
-          } catch (error) {
-            process.stderr.write(`[myco] ${hookName} Git observation skipped: ${(error as Error).message}\n`);
-          }
         }
         if (outcome.optional !== undefined) {
           try {

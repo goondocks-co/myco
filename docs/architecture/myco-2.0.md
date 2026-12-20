@@ -1270,7 +1270,7 @@ Every row carries a disposition and an owning surface, and the surface half is t
 
 ### Transcript continuation and deployment recovery
 
-A transcript closes a reply on its own completion mark. Without one, the next prompt, a settled session end or ten quiet minutes closes it. This includes older OpenCode and Cline plugins that omit the mark. A member turn end clears working and can publish a replaceable Antigravity snapshot for a known prompt in one transcript. Title and summary requests wait for unfinished replies. A later upload cannot join an answer already published before an upgrade or after a timeout.
+A transcript closes a reply on its own completion mark. Without one, the next prompt, a settled session end or ten quiet minutes closes it. This includes older OpenCode and Cline plugins that omit the mark. A member turn end clears working and can publish a replaceable Antigravity snapshot for a known prompt in one transcript. Title and summary requests wait for unfinished replies. A later upload cannot join an answer already published before an upgrade or after a timeout. A Codex checkpoint saved by an older parser after the next task started without a prompt can still combine the two replies. The checkpoint records the new task but cannot identify which task produced the held text.
 
 The document publisher stores each transcript's continuation with its page chunks and its progress in `transcript_publication`. Pending calls, reply parts and canonical key owners are committed with the document directory. A later result updates the same canonical tool record. Source reads include hot segments and archived raw ranges. The raw source remains uploader-only and is archived after 90 days.
 
