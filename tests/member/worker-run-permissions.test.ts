@@ -691,7 +691,7 @@ describe('listing the run\'s tools', () => {
     setTimeout(() => { stopping.abort(); }, 50);
     const peer = peerInMode('build');
     const started = Date.now();
-    const events = await collect(turnOver(peer.channel, 'cursor', { ...run, prompt: 'do it', credentialEnv: {} }, () => '', waiting, { signal: stopping.signal }));
+    const events = await collect(turnOver(peer.channel, 'opencode', { ...run, prompt: 'do it', credentialEnv: {} }, () => '', waiting, { signal: stopping.signal }));
     // Stopped by the run, well before the listing's own timeout would end it.
     expect({ events, stoppedByRun: Date.now() - started < RUN_TOOLS_TIMEOUT_MS / 2 }).toEqual({
       events: [{ kind: 'ended', stop: 'error', detail: 'the run\'s tools could not be listed: the listing was stopped', code: 'tools_unlisted' }],
