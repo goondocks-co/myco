@@ -13,7 +13,7 @@ import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { waitingGroups } from '@myco-server-worker/core/waiting-folders.js';
+import { tellingFolder, waitingGroups } from '@myco-server-worker/core/waiting-folders.js';
 import type { WaitingRoot } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -401,6 +401,11 @@ describe('sorting waiting repositories into folders', () => {
     }
   });
 
+  it('tells repositories of one name apart by the nearest folder no other has', () => {
+    const all = [['scratch', 'work', 'alpha'], ['scratch', 'work', 'beta'], ['scratch', 'desk'], ['other', 'work']].map(([label, ...folders], n) => ({ ...repo(n, ...folders), label: label! }));
+    expect(all.map(tellingFolder(all))).toEqual(['alpha', 'beta', 'desk', null]);
+  });
+
   it('never puts two machines\' repositories in one folder', () => {
     expect(waitingGroups([...many(2, 0, 'same'), { ...repo(5, 'same'), machineId: 'n' }])).toEqual([]);
   });
@@ -514,7 +519,7 @@ for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waitin
       const full = Object.fromEntries(Array.from({ length: most }, (_, n) => [keyOf(n), `old-${n}`]));
       await r.db.prepare("INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES ('machine_2','capture.quiet_folders',?,1,'test')").bind(JSON.stringify(full)).run();
       const refused = await r.choose(0, { folderKey: big.key });
-      expect([refused.status, refused.body.reason]).toEqual([400, expect.stringMatching(new RegExp(`already holds ${most} folders .*/restore`))]);
+      expect([refused.status, refused.body.reason]).toEqual([400, expect.stringMatching(new RegExp(`already holds ${most} folders .*/restore.* the same request`))]);
       expect((await r.waiting()).groups).toEqual([['big', 130, 0]]);
     } finally { await r.close(); }
   }, 60_000);

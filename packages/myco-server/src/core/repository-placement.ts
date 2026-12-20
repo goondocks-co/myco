@@ -17,7 +17,7 @@ import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
 import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
-import { folderAround, sharedNames, waitingGroups } from './waiting-folders.js';
+import { folderAround, sharedNames, tellingFolder, waitingGroups } from './waiting-folders.js';
 import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
@@ -225,5 +225,5 @@ export async function uncapturedRepositories({ db, memberId, now, admitted }: Me
   const waiting = cursor === undefined && page.cursor === null ? page.rows : await waitingRoots(db, { memberId, admitted, now });
   const groups = waitingGroups(waiting);
   const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups].map(row => row.machineId))]);
-  return { ...page, waiting, groups, shared: { repositories: sharedNames(waiting.map(root => root.label)), folders: sharedNames(groups.map(group => group.folder.name)) }, names };
+  return { ...page, waiting, groups, within: tellingFolder(waiting), sharedFolders: sharedNames(groups.map(group => group.folder.name)), names };
 }

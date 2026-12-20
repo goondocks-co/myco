@@ -17,6 +17,7 @@ import { readSessionState, updateSessionState } from '@myco/member/session-state
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { shipTranscriptSegments, TAIL_IDLE_MS, transcriptPointerFor } from '@myco/member/transcript.js';
 import type { Outcome, ServerClient } from '@myco/member/transport.js';
+import { shipSession } from '@myco/member/import.js';
 import { tempMycoHome } from './helpers/server.js';
 
 let mycoHome: string;
@@ -142,6 +143,18 @@ describe('a rewritten transcript sent in several segments', () => {
     }
     expect((await pass()).endedBy).toBe('done');
     expect(at(posted, pointer.transcriptId)).toEqual([0, size, size * 2, size * 3]);
+  });
+
+  it.each(['a hook', 'an import'])('starts a transcript of its own in %s when the Deployment holds more than the file, whatever part matches', async (sender) => {
+    const { spool, pointer, ctx, opts } = setup();
+    const held = lines.map((line, i) => ({ baseOffset: size * i, length: size, digestPrefix: blobKeyOf(Buffer.from(line)).slice(0, 32) }));
+    const { client, posted } = disagreeingClient([{ class: 'reslice', code: 'offset_overlap', heldSize: size * 5, held }]);
+    const candidate = { sessionId: SESSION, transcriptId: pointer.transcriptId, agent: 'grok-build', filePath: pointer.path, sizeBytes: size * 4, modifiedAt: 1, headHash: null, root: mycoHome };
+    expect(sender === 'a hook' ? (await shipTranscriptSegments(ctx, spool, client, unboundedBudget(), opts)).endedBy
+      : await shipSession(candidate, 0, client, spool, MACHINE, opts.now, { facts: false })).toBe('done');
+    const next = readSessionState(spool.dir, SESSION).transcript!;
+    expect([at(posted, pointer.transcriptId), at(posted, next.transcriptId)[0], next.nextOffset]).toEqual([[0], 0, size * 4]);
+    expect(next.transcriptId).not.toBe(pointer.transcriptId);
   });
 
   it('sends the last segment again to a Deployment that names none of those it holds', async () => {

@@ -36,7 +36,7 @@ export interface UncapturedRootItem {
   lastSeenAt: number;
   /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
   groups: string[];
-  /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
+  /** The name of the folder that tells it from the other waiting repositories of its name; null where none has it. */
   within: string | null;
 }
 
@@ -78,10 +78,10 @@ export const handleListUncaptured = ownResource('uncaptured', ({ searchParams })
     machineId: row.machineId, machineName: result.names.get(row.machineId) ?? null, member: row.member, rootKey: row.rootKey, label: row.label,
     remote: row.remote, reason: isUncapturedReason(row.reason) ? row.reason : 'refused', misses: row.misses, held: isHeldState(row.held) ? row.held : 'held', firstSeenAt: row.firstSeenAt, lastSeenAt: row.lastSeenAt,
     groups: held.filter(group => group.machineId === row.machineId && group.holds.has(row.rootKey)).map(group => group.folder.key),
-    within: result.shared.repositories.has(row.label) ? row.folders[0]?.name ?? null : null,
+    within: result.within(row),
   }));
   const groups = result.groups.map(({ machineId, folder, within, rootKey, roots }): UncapturedGroup => ({
-    machineId, machineName: result.names.get(machineId) ?? null, folder, within: result.shared.folders.has(folder.name) ? within : null, rootKey, repositories: roots.length, losing: losing(roots),
+    machineId, machineName: result.names.get(machineId) ?? null, folder, within: result.sharedFolders.has(folder.name) ? within : null, rootKey, repositories: roots.length, losing: losing(roots),
   }));
   return ok({ items, groups, waiting: { repositories: result.waiting.length, losing: losing(result.waiting) }, cursor: result.cursor } satisfies UncapturedAnswer);
 });
@@ -159,8 +159,8 @@ export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields:
   const example = `POST /api/uncaptured/${machineId}/${rootKey}/dismiss with {"folder":"~/scratch"}, or with {} to dismiss this repository alone`;
   if (result.refused === 'absent') return notFound();
   if (result.refused === 'folder') return badRequest(`Nothing was dismissed: the folder was refused (${result.detail}). Next call: ${example}.`);
-  if (result.refused === 'conflict') return Response.json({ error: 'conflict', reason: `This machine's settings changed while saving; nothing was dismissed. Next call: repeat ${example}.` }, { status: 409 });
-  return badRequest(`Nothing was dismissed: ${result.detail ?? 'the setting could not be saved'}. Next call: ${example}.`);
+  if (result.refused === 'conflict') return Response.json({ error: 'conflict', reason: `This machine's settings changed while saving; nothing was dismissed. Next call: the same request again.` }, { status: 409 });
+  return badRequest(`Nothing was dismissed: ${result.detail ?? 'the setting could not be saved'}. Next call: the same request once that is put right, or with {} to dismiss this repository alone.`);
 });
 
 /**

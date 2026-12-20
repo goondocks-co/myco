@@ -564,7 +564,7 @@ export async function shipSession(
   if (refusals.length > 0) return 'refused';
   if (drained.endedBy !== 'drained') return drained.endedBy;
 
-  const result = await shipTranscriptSegments(ctx, spool, client, budget, { now, headHash: candidate.headHash ?? undefined });
+  const result = await shipTranscriptSegments(ctx, spool, client, budget, { now, machineId, headHash: candidate.headHash ?? undefined });
   for (const refusal of importRefusals(spool.readRefused().entries, seen, sessionId, result.endedBy)) opts.onRefusal?.(refusal.serverCode ?? refusal.code, refusal.reason);
   return result.endedBy;
 }

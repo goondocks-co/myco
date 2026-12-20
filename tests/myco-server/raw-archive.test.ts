@@ -6,8 +6,9 @@ import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
+import { ingestEvent } from './helpers/capture.js';
 import { registerBlob } from './helpers/d1.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 
 const NOW=Date.now();
 const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
@@ -28,15 +29,15 @@ async function heldSegment(parsedOffset: number, publication: 'active' | 'failed
   f.bucket.seed(physical,{size:Buffer.byteLength(text),bytes:new TextEncoder().encode(text)});
   f.sqlite.query(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,
     first_received_at,last_received_at,token_id,parsed_offset,prompt_identity_scheme)
-    VALUES('proj_1','tx-held','s-held','m','claude-code',?,1,1,'token',?,'claude-v1')`)
+    VALUES('proj_1','tx_55555555555555555555555555555555','s-held','m','claude-code',?,1,1,'token',?,'claude-v1')`)
     .run(Buffer.byteLength(text),parsedOffset);
-  publishTranscript(f.sqlite,'tx-held',parsedOffset,publication);
+  publishTranscript(f.sqlite,'tx_55555555555555555555555555555555',parsedOffset,publication);
   f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
     created_at,received_at,payload_bytes,raw_revision)
     VALUES('proj_1','e-held','s-held','token','transcript.segment','cli','{}',?,1,?,2,1)`)
     .run(digest('held envelope'),NOW);
   f.sqlite.query(`INSERT INTO transcript_segments(project_id,transcript_id,base_offset,length,blob_key,event_id,
-    created_at,received_at,token_id) VALUES('proj_1','tx-held',0,? ,?,'e-held',1,1,'token')`)
+    created_at,received_at,token_id) VALUES('proj_1','tx_55555555555555555555555555555555',0,? ,?,'e-held',1,1,'token')`)
     .run(Buffer.byteLength(text),blobKey);
   f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
   return f;
@@ -208,35 +209,27 @@ it('streams a source beyond the ordinary page target without blocking a later du
 });
 
 it('archives a historical segment with its exact bytes and offset', async () => {
-  const f=sqliteEnv();
+  const text='retained source bytes',key=digest(text),f=await heldSegment(Buffer.byteLength(text));
   try {
-    const text='transcript bytes';
-    const key=digest(text);
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','sess_segment','m','token',1,1)`).run();
-    const physical=registerBlob(f.sqlite,{projectId:'proj_1',key,size:Buffer.byteLength(text),receivedAt:1});
-    f.bucket.seed(physical,{size:Buffer.byteLength(text),bytes:new TextEncoder().encode(text)});
-    f.sqlite.query(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,
-      first_received_at,last_received_at,token_id,parsed_offset,prompt_identity_scheme)
-      VALUES('proj_1','tx_segment','sess_segment','m','claude-code',?,1,1,'token',?,'claude-v1')`)
-      .run(Buffer.byteLength(text),Buffer.byteLength(text));
-    publishTranscript(f.sqlite,'tx_segment',Buffer.byteLength(text));
-    f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
-      created_at,received_at,payload_bytes,raw_revision)
-      VALUES('proj_1','evt_segment','sess_segment','token','transcript.segment','cli','{}',?,1,1,2,1)`)
-      .run(digest('segment envelope'));
-    f.sqlite.query(`INSERT INTO transcript_segments(project_id,transcript_id,base_offset,length,blob_key,event_id,
-      created_at,received_at,token_id) VALUES('proj_1','tx_segment',0,? ,?,'evt_segment',1,1,'token')`)
-      .run(Buffer.byteLength(text),key);
-    f.sqlite.run("DELETE FROM raw_archive_refs WHERE transcript_id='tx_segment'");
-    for(let pass=0;pass<10;pass+=1) await archiveRawSources(f.serverEnv,NOW,30);
-    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_segment'`).get()).toBeNull();
+    f.sqlite.run("DELETE FROM raw_archive_refs");
+    f.sqlite.run('UPDATE raw_archive_state SET phase=0');
+    for(let pass=0;pass<10;pass+=1) await archiveRawSources(f.serverEnv,NOW+100*86_400_000,30);
+    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).toBeNull();
     expect(f.sqlite.query(`SELECT disposition,archive_key FROM raw_archive_refs
-      WHERE source_kind='transcript' AND transcript_id='tx_segment'`).get())
+      WHERE source_kind='transcript' AND transcript_id='tx_55555555555555555555555555555555'`).get())
       .toEqual({disposition:'archived',archive_key:key});
-    expect((await pageSegments(f.db,{projectId:'proj_1'},'tx_segment')).rows)
+    expect((await pageSegments(f.db,{projectId:'proj_1'},'tx_55555555555555555555555555555555')).rows)
       .toEqual([{baseOffset:0,length:Buffer.byteLength(text),blobKey:key,createdAt:1,availability:'archived'}]);
-    const held=await f.serverEnv.blobs.get(physical);
+    const held=await f.serverEnv.blobs.get(registerBlob(f.sqlite,{projectId:'proj_1',key,size:text.length,receivedAt:1}));
     expect(held===null?null:await new Response(held.body).text()).toBe(text);
+    // Sent again after it was archived, the segment is the one held; other bytes there are told what is.
+    const resend=async (event:number,body:string)=>{
+      registerBlob(f.sqlite,{projectId:'proj_1',key:digest(body),size:Buffer.byteLength(body),receivedAt:1});
+      return ingestEvent(f.db,{projectId:'proj_1',machineId:'m',tokenId:'token',bodyBytes:1,now:NOW},envelope({eventId:uuid(event),sessionId:'s-held',kind:'transcript.segment',
+        payload:{transcriptId:'tx_55555555555555555555555555555555',baseOffset:0,length:Buffer.byteLength(body),blob:digest(body),agent:'claude-code'}}),f.serverEnv);
+    };
+    expect(await resend(1,text)).toMatchObject({persisted:true,duplicate:true});
+    expect(await resend(2,'other source bytes')).toMatchObject({persisted:false,transcript:{held:[{baseOffset:0,length:text.length,digestPrefix:key.slice(0,32)}]}});
   } finally {f.sqlite.close();}
 });
 
@@ -244,11 +237,11 @@ it('passes by a segment whose record lost its source key, and still archives a d
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {
     for(let pass=0;pass<3;pass+=1) await archiveRawSources(f.serverEnv,NOW+100*86_400_000,30).catch(()=>undefined);
-    f.sqlite.query(`UPDATE raw_archive_refs SET disposition='hot',source_blob_key=NULL WHERE transcript_id='tx-held'`).run();
+    f.sqlite.query(`UPDATE raw_archive_refs SET disposition='hot',source_blob_key=NULL WHERE transcript_id='tx_55555555555555555555555555555555'`).run();
     f.sqlite.query(`UPDATE events SET received_at=1,kind='prompt',payload='{"text":"due"}',payload_bytes=14,payload_format='inline' WHERE event_id='e-held'`).run();
     for(let pass=0;pass<6;pass+=1) await archiveRawSources(f.serverEnv,NOW,30);
     expect(f.sqlite.query(`SELECT payload_format FROM events WHERE event_id='e-held'`).get()).toEqual({payload_format:'archived'});
-    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'`).get()).toEqual({disposition:'hot'});
+    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).toEqual({disposition:'hot'});
   } finally {f.sqlite.close();}
 });
 
@@ -260,7 +253,7 @@ it('stops on a store fault, whatever its message reads like, and archives the se
     await expect(archiveRawSources(f.serverEnv,NOW,30)).rejects.toThrow();
     f.bucket.put=put;
     expect(await archiveRawSources(f.serverEnv,NOW,30)).toEqual({changed:1,more:true});
-    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'`).get()).toEqual({disposition:'archived'});
+    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).toEqual({disposition:'archived'});
   } finally {f.sqlite.close();}
 });
 
@@ -276,10 +269,10 @@ it('reaches a parsed transcript after same-age held transcript pages', async () 
     let archived=false;
     for(let pass=0;pass<8&&!archived;pass+=1) {
       await archiveRawSources(f.serverEnv,NOW,30);
-      archived=f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()===null;
+      archived=f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`).get()===null;
     }
     expect(archived).toBe(true);
-    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'`).get())
+    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'`).get())
       .toEqual({disposition:'archived'});
   } finally {f.sqlite.close();}
 });
@@ -314,7 +307,7 @@ it('holds unpublished or failed segments while eligible event bodies can archive
     try {
       if(publication==='active') f.sqlite.run("UPDATE events SET received_at=1 WHERE event_id='e-held'");
       expect(await archiveRawSources(f.serverEnv,NOW,30)).toEqual(publication==='active'?{changed:1,more:true}:{changed:0,more:false});
-      expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()).not.toBeNull();
+      expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).not.toBeNull();
       expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE source_kind='transcript'`).get())
         .toEqual({disposition:'hot'});
     } finally {f.sqlite.close();}
@@ -331,7 +324,7 @@ it('holds a parsed transcript source throughout an active recovery hold', async 
     };
     await expect(archiveRawSources(f.serverEnv,NOW,30)).rejects.toThrow();
     expect(await archiveRawSources(f.serverEnv,NOW,30)).toEqual({changed:0,more:false});
-    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()).not.toBeNull();
+    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).not.toBeNull();
     expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE source_kind='transcript'`).get())
       .toEqual({disposition:'hot'});
   } finally {f.sqlite.close();}
@@ -348,7 +341,7 @@ it('keeps a parsed segment hot when its prepared receipt loses proof before clea
       return db.batch(statements);
     }}};
     await expect(archiveRawSources(disturbed,NOW,30)).rejects.toThrow();
-    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()).not.toBeNull();
+    expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`).get()).not.toBeNull();
     expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE source_kind='transcript'`).get())
       .toEqual({disposition:'hot'});
   } finally {f.sqlite.close();}
@@ -411,7 +404,7 @@ it('reasserts the learning hold when the document leaves live after segment sele
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {
     f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
-    publishTranscript(f.sqlite,'tx-held',Buffer.byteLength('retained source bytes'));
+    publishTranscript(f.sqlite,'tx_55555555555555555555555555555555',Buffer.byteLength('retained source bytes'));
     f.sqlite.run("UPDATE session_documents SET last_record_at=1 WHERE session_id='s-held'");
     let changed=false;
     const db=f.db;
@@ -424,20 +417,20 @@ it('reasserts the learning hold when the document leaves live after segment sele
     }}};
     await expect(archiveRawSources(env,NOW,30)).rejects.toThrow();
     expect(changed).toBe(true);
-    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'").get()).toEqual({disposition:'hot'});
-    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments WHERE transcript_id='tx-held'").get()).toEqual({n:1});
+    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'").get()).toEqual({disposition:'hot'});
+    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'").get()).toEqual({n:1});
   } finally {f.sqlite.close();}
 });
 
 it('passes by a published segment while its session is being deleted', async () => {
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {
-    publishTranscript(f.sqlite,'tx-held',Buffer.byteLength('retained source bytes'));
+    publishTranscript(f.sqlite,'tx_55555555555555555555555555555555',Buffer.byteLength('retained source bytes'));
     f.sqlite.run("UPDATE session_documents SET last_record_at=1 WHERE session_id='s-held'");
     f.sqlite.run("INSERT INTO session_tombstones(project_id,session_id,reason,created_at,created_by) VALUES('proj_1','s-held','asked',1,'owner')");
     for(let pass=0;pass<3;pass+=1) expect((await archiveRawSources(f.serverEnv,NOW,30)).changed).toBe(0);
-    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'").get()).toEqual({disposition:'hot'});
-    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments WHERE transcript_id='tx-held'").get()).toEqual({n:1});
+    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'").get()).toEqual({disposition:'hot'});
+    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'").get()).toEqual({n:1});
   } finally {f.sqlite.close();}
 });
 
@@ -450,7 +443,7 @@ it('advances and wraps past learning-held transcript pages before revisiting rel
       f.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'m','token',1,1)",[session]);
       f.sqlite.run(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,first_received_at,last_received_at,token_id,parsed_offset,prompt_identity_scheme)
         SELECT project_id,?,?,machine_id,agent,size,first_received_at,last_received_at,token_id,parsed_offset,prompt_identity_scheme
-        FROM transcripts WHERE transcript_id='tx-held'`,[transcript,session]);
+        FROM transcripts WHERE transcript_id='tx_55555555555555555555555555555555'`,[transcript,session]);
       publishTranscript(f.sqlite,transcript,Buffer.byteLength('retained source bytes'));
       f.sqlite.run("UPDATE session_documents SET state='convert' WHERE session_id=?",[session]);
       f.sqlite.run(`INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at)
@@ -458,16 +451,16 @@ it('advances and wraps past learning-held transcript pages before revisiting rel
       f.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision)
         SELECT project_id,?,?,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision FROM events WHERE event_id='e-held'`,[event,session]);
       f.sqlite.run(`INSERT INTO transcript_segments(project_id,transcript_id,base_offset,length,blob_key,event_id,created_at,received_at,token_id)
-        SELECT project_id,?,base_offset,length,blob_key,?,created_at,received_at,token_id FROM transcript_segments WHERE transcript_id='tx-held'`,[transcript,event]);
+        SELECT project_id,?,base_offset,length,blob_key,?,created_at,received_at,token_id FROM transcript_segments WHERE transcript_id='tx_55555555555555555555555555555555'`,[transcript,event]);
     }
-    publishTranscript(f.sqlite,'tx-held',Buffer.byteLength('retained source bytes'));
+    publishTranscript(f.sqlite,'tx_55555555555555555555555555555555',Buffer.byteLength('retained source bytes'));
     f.sqlite.run("UPDATE session_documents SET last_record_at=1 WHERE session_id='s-held'");
     for(let pass=0;pass<8;pass++) await archiveRawSources(f.serverEnv,NOW,30);
-    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'").get()).toEqual({disposition:'archived'});
+    expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx_55555555555555555555555555555555'").get()).toEqual({disposition:'archived'});
     expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments").get()).toEqual({n:21});
     f.sqlite.run("UPDATE session_documents SET state='live',last_record_at=1 WHERE session_id LIKE 's-copy-%'");
     for(let pass=0;pass<30;pass++) await archiveRawSources(f.serverEnv,NOW,30);
     expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments").get()).toEqual({n:0});
-    expect((await pageSegments(f.db,{projectId:'proj_1'},'tx-held')).rows.length).toBe(1);
+    expect((await pageSegments(f.db,{projectId:'proj_1'},'tx_55555555555555555555555555555555')).rows.length).toBe(1);
   } finally {f.sqlite.close();}
 });

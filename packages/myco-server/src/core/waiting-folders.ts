@@ -41,8 +41,8 @@ function askedBy(roots: readonly WaitingRoot[]): string | null {
       inside.set(key, shared);
     });
   }
-  const many = [...held].filter(([, holds]) => holds >= WAITING_GROUP_MIN);
-  const stands = many.filter(([key, holds]) => many.every(([inner]) => !inside.get(key)!.has(inner) || holds - inside.get(key)!.get(inner)! >= WAITING_GROUP_MIN));
+  const stands = [...held].filter(([key, holds]) => holds >= WAITING_GROUP_MIN
+    && [...inside.get(key)!].every(([inner, shared]) => held.get(inner)! < WAITING_GROUP_MIN || holds - shared >= WAITING_GROUP_MIN));
   const nested = new Set(stands.flatMap(([key]) => [...inside.get(key)!.keys()]));
   return stands.filter(([key]) => !nested.has(key)).sort((a, b) => b[1] - a[1] || ordered(a[0], b[0]))[0]?.[0] ?? null;
 }
@@ -51,7 +51,8 @@ function askedBy(roots: readonly WaitingRoot[]): string | null {
 export function waitingGroups(waiting: readonly WaitingRoot[]): WaitingGroup[] {
   const machines = new Map<string, WaitingRoot[]>();
   for (const root of [...waiting].sort((a, b) => ordered(a.machineId, b.machineId) || ordered(a.rootKey, b.rootKey))) {
-    machines.set(root.machineId, [...machines.get(root.machineId) ?? [], root]);
+    const roots = machines.get(root.machineId);
+    if (roots) roots.push(root); else machines.set(root.machineId, [root]);
   }
   const groups: WaitingGroup[] = [];
   for (const [machineId, all] of machines) {
@@ -64,6 +65,17 @@ export function waitingGroups(waiting: readonly WaitingRoot[]): WaitingGroup[] {
     }
   }
   return groups;
+}
+
+/**
+ * The folder that tells a waiting repository from the others of its name: the nearest whose name none of them has in the
+ * same place, or its nearest where none does. Null for a name only one has.
+ */
+export function tellingFolder(waiting: readonly WaitingRoot[]): (root: Pick<WaitingRoot, 'label' | 'folders'>) => string | null {
+  const shared = sharedNames(waiting.map(root => root.label)), seen = new Map<string, number>();
+  const place = (label: string, name: string, at: number): string => JSON.stringify([label, name, at]);
+  for (const root of waiting) root.folders.forEach(({ name }, at) => { const key = place(root.label, name, at); seen.set(key, (seen.get(key) ?? 0) + 1); });
+  return ({ label, folders }) => !shared.has(label) ? null : (folders.find(({ name }, at) => seen.get(place(label, name, at)) === 1) ?? folders[0])?.name ?? null;
 }
 
 /** The names that occur twice or more. */
