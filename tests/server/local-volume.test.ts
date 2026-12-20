@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +8,13 @@ import {
   createLocalDeployment, DEFAULT_LOCAL_RECORD, ensureLocalSecrets, readLocalRecord, removeLocalDeployment,
   resolveLocalPaths, updateLocalDeployment, writeLocalRecord, writeLocalSecrets,
 } from '@myco/server/local.js';
+import { placedStartup } from '@myco/server/local-run.js';
+import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
+import { assertPeoplePlaced } from '@myco-server-worker/platform/bun/database.js';
+import { bootstrapDatabase } from '@myco-server-worker/platform/bun/server-main.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { heldBefore } from '../myco-server/helpers/member-token.js';
+import { dying } from '../myco-server/helpers/store-faults.js';
 
 type Started = { stop(): Promise<void> };
 
@@ -191,4 +199,29 @@ it('refuses to create a database beside stored objects it would not know, and sa
     expect(fs.existsSync(paths.databasePath)).toBe(false);
     expect(fs.existsSync(paths.recordFile)).toBe(false);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('starts on a volume at this schema only once its people are placed, and goes on with a placement that was stopped', async () => {
+  const { home, paths } = volumeHome();
+  fs.rmSync(paths.databasePath);
+  bootstrapDatabase(paths.databasePath);
+  const volume = new Database(paths.databasePath), db = sqliteRelationalStore(volume);
+  try {
+    volume.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+    volume.run("INSERT INTO members(id,label,created_at) VALUES('mem_person','fixture',0)");
+    await heldBefore(db, 'mt_before', 'mem_person');
+    volume.run("INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','work','mt_before',1,1)");
+    volume.run("UPDATE project_membership_upgrade SET phase='pending'");
+    await expect(assertPeoplePlaced(volume)).rejects.toThrow('apply migrations before serving');
+    for (let at = 1; at <= 6; at++) await expect(placeUnderOwnClaim(dying(db, at, 'after').store, at)).rejects.toThrow('the process ended');
+    expect(volume.query('SELECT phase,started_at FROM project_membership_upgrade').get()).toEqual({ phase: 'running', started_at: 2 });
+    await expect(assertPeoplePlaced(volume)).rejects.toThrow('apply migrations before serving');
+    const start = { ...serving(paths), ...placedStartup(paths, undefined) };
+    for (let time = 0; time < 2; time++) {
+      await (await new LocalVolume(paths).serve(start)).stop();
+      await assertPeoplePlaced(volume);
+      expect(volume.query('SELECT phase,started_at,people FROM project_membership_upgrade').get()).toEqual({ phase: 'complete', started_at: 2, people: 1 });
+      expect(volume.query("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()).toBeNull();
+    }
+  } finally { volume.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });

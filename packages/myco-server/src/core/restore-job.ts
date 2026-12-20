@@ -142,11 +142,11 @@ export class RestoreBackupGoneError extends Error {
  * Who asks for a restore and how. `documents` is the document side of a restore, which only a request supplies: the
  * tick never reads session documents.
  */
-export interface RestoreRequest { allowForeignLineage: boolean; memberId: string; now: number; documents?: RestoreDocuments }
+export interface RestoreRequest { allowForeignLineage: boolean; memberId: string; now: number; documents?: RestoreDocuments; places?: boolean }
 
 const restoreOptions = (env: Pick<ServerEnv, 'blobs'>, text: string, request: RestoreRequest): RestoreOptions => ({
   text, blobs: env.blobs, allowForeignLineage: request.allowForeignLineage,
-  authorization: { kind: 'member', memberId: request.memberId }, now: request.now, documents: request.documents,
+  authorization: { kind: 'member', memberId: request.memberId }, now: request.now, documents: request.documents, places: request.places,
 });
 
 async function recordJob(env: Pick<ServerEnv, 'db'>, id: string, source: { backupId: string } | { upload: { key: string; size: number } },
@@ -244,9 +244,10 @@ function paceFor(env: Pick<ServerEnv, 'db'>, job: RestoreJobRow, now: number): R
  * refusal ends the job failed with what it restored so far. A pass that moved the restore and ran out leaves the job
  * where its last unit did. A pass that began with room for a unit and moved nothing, on an error or on a spent
  * invocation, is named on the job, which keeps its place; `RESTORE_RETRY_LIMIT` such passes in a row end it failed,
- * named. Only a pass that moves the restore resets the count.
+ * named. Only a pass that moves the restore resets the count. `places` has the people of an artifact that does not say
+ * who is in which Project placed before the job ends.
  */
-export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Partial<Pick<ServerEnv, 'platform'>>, now: number, rows = RESTORE_PASS_ROWS, documents?: RestoreDocuments): Promise<RestoreAdvance> {
+export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Partial<Pick<ServerEnv, 'platform'>>, now: number, rows = RESTORE_PASS_ROWS, documents?: RestoreDocuments, places = false): Promise<RestoreAdvance> {
   const job = await runningRestoreJob(env.db);
   if (job === null) return { job: null, walked: 0, more: false };
   // A job waiting for documents stays waiting until a request brings the document side; the tick reads nothing for it.
@@ -289,7 +290,7 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
     if (await sha256Hex(text) !== job.artifact_sha256) {
       return end({ code: 'artifact_integrity', message: 'the export this import reads changed after the import was accepted; the rows it imported stay' });
     }
-    const pass = await restorePass(env.db, restoreOptions(env, text, { allowForeignLineage: job.adopt_lineage === 1, memberId: job.requested_by, now, documents }), {
+    const pass = await restorePass(env.db, restoreOptions(env, text, { allowForeignLineage: job.adopt_lineage === 1, memberId: job.requested_by, now, documents, places }), {
       from: JSON.parse(job.cursor) as RestoreCursor, rows, outcome: JSON.parse(job.outcome) as RestoreOutcome, admitted: true, pace,
     });
     if (pass.moved) return { job: null, walked: pass.walked, more: true };

@@ -15,6 +15,7 @@ import { attemptCaller, decideRunControl, isLiveRun } from '../api/run-admission
 import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
+import { isPlacing } from '../db/identity/placement-guard.js';
 import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
 import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
@@ -551,6 +552,12 @@ export function admittedStore(decision: Authorized, clock: () => number, onRefus
   return bind(clock, onRefused);
 }
 
+const BEING_PLACED = 'Myco is placing people in projects; ask again once that is done';
+/** A machine told that a Project is not there forgets its connection, so while its person may yet be placed there it is told to ask again. */
+const stillPlacing = async (db: RelationalStore | undefined, principal: Principal, { code }: Denial): Promise<boolean> =>
+  (code === 'no_project' || code === 'repository_held' || code === 'lookup_miss') && principal.kind === 'member' && principal.tokenId !== undefined
+    && db !== undefined && isPlacing(db);
+
 export async function authorizeOperation(db: RelationalStore | undefined, declaration: AuthorizationDeclaration | undefined,
   principal: Principal, admittedInput: AdmittedInput, now: number): Promise<Decision> {
   if (!validOperation(declaration) || !declaration.subjects.includes(principal.kind)) return deny('unserved');
@@ -562,7 +569,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   const snapshot = protocol ? protocolSnapshot() : await readAuthorization(db!, query);
   const placement = placementOf(snapshot, selectors);
   const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot, placement);
-  if (decision.kind !== 'authorized') return decision;
+  if (decision.kind !== 'authorized') return await stillPlacing(db, principal, decision) ? deny('placing', BEING_PLACED) : decision;
   let bind: WriteBinding | undefined, account: WriteBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;

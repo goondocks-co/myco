@@ -7,7 +7,9 @@
 import { Database } from 'bun:sqlite';
 import type { RelationalStore } from '../../core/adapters.js';
 import { SERVER_SCHEMA_VERSION } from '../../constants.js';
+import { needsPlacement } from '../../db/identity/placement-guard.js';
 import { readSchemaVersion } from '../../db/migrate.js';
+import { placeUnderOwnClaim } from '../../db/identity/project-memberships.js';
 import { sqliteRelationalStore } from './sqlite.js';
 import { configureSqliteLibrary } from './sqlite-library.js';
 import type { NativeSqlite } from './native.js';
@@ -85,5 +87,21 @@ export async function assertSchemaCurrent(sqlite: Database): Promise<void> {
   }
   if (found !== SERVER_SCHEMA_VERSION) {
     throw new Error(`the database is at schema version ${found}, and this build serves ${SERVER_SCHEMA_VERSION}; apply migrations before serving`);
+  }
+}
+
+/** Places the people of a volume nothing serves, where an update still has to. The caller holds the volume's lease. */
+export async function placePeople(databasePath: string, native?: NativeSqlite): Promise<void> {
+  const sqlite = openExistingDatabase(databasePath, native);
+  try {
+    sqlite.exec('PRAGMA foreign_keys = ON');
+    await placeUnderOwnClaim(sqliteRelationalStore(sqlite), Date.now());
+  } finally { sqlite.close(); }
+}
+
+/** Refuses a volume whose people an update has still to place: serving it would turn them away from their own projects. */
+export async function assertPeoplePlaced(sqlite: Database): Promise<void> {
+  if (await needsPlacement(sqliteRelationalStore(sqlite))) {
+    throw new Error(`the database is at schema version ${SERVER_SCHEMA_VERSION}, and its people are not yet placed in projects; apply migrations before serving`);
   }
 }

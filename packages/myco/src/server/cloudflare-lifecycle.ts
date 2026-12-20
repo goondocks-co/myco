@@ -499,7 +499,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     };
     let abandoned: CloudflareUpdateReceipt | undefined;
     if (receipt !== undefined && checked.claim === null && checked.schema === receipt.start && !receipt.unfenced
-      && ['claim-held', 'fenced', 'bookmarked', 'migrating', 'schema-ready', 'activating', 'serving', 'released', 'rollback-serving'].includes(receipt.stage)) {
+      && ['claim-held', 'fenced', 'bookmarked', 'migrating', 'schema-ready', 'placed', 'activating', 'serving', 'released', 'rollback-serving'].includes(receipt.stage)) {
       requireCloudflareUpdateDatabase(checked, record, receipt);
       abandoned = receipt;
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));

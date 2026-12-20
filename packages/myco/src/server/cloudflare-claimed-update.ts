@@ -19,6 +19,8 @@ import { CloudflareWorkerUpdate, type WorkerRetry } from './cloudflare-worker-up
 import type { OverloadRetry } from './cloudflare-migration-pacing.js';
 
 type SchemaOptions = Parameters<typeof applyCloudflareSchema>[0];
+/** What placing a Deployment's people is handed: the database as the update reaches it, and the update's own records. */
+export type CloudflarePlacement = (update: { database: MaintenanceDatabase; record: DeploymentRecord; receipt: CloudflareUpdateReceipt }) => Promise<void>;
 interface ClaimedUpdateOptions extends MaintenanceDatabase {
   fetchImpl?: typeof fetch;
   claimRetry?: WorkerRetry;
@@ -32,6 +34,8 @@ interface ClaimedUpdateOptions extends MaintenanceDatabase {
   reportCandidate: (versionId: string) => void;
   reportActivation: (phase: 'attempted; outcome unknown' | 'applied') => void;
   reportPublication: () => void;
+  /** Places the Deployment's people once its schema is ready and before the new Worker serves them. */
+  place?: CloudflarePlacement;
 }
 
 export function cloudflareClaimRestore(options: CloudflareOptions, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): string | undefined {
@@ -70,7 +74,7 @@ export function requireCloudflareUpdateState(record: DeploymentRecord, receipt: 
   const beforeClaim = ['prepared', 'uploaded', 'claim-sent'].includes(receipt.stage);
   const mayLackClaim = beforeClaim || receipt.unfenced || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
   const beforeMigration = !receipt.migrationSent;
-  const afterMigration = ['schema-ready', 'activating', 'serving', 'released'].includes(receipt.stage);
+  const afterMigration = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
   const expectedStamp = afterMigration ? receipt.target : beforeMigration ? receipt.start : null;
   if ((!mayLackClaim && state.claim === null)
     || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded' || receipt.unfenced) && state.claim !== null)
@@ -157,9 +161,14 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     receipt = record.updateReceipts!.find(entry => entry.owner === receipt.owner)!;
   }
 
+  if (receipt.stage === 'schema-ready') {
+    await options.place?.({ database: bound, record, receipt });
+    checkpoint({ stage: 'placed' });
+  }
+
   const worker = new CloudflareWorkerUpdate({ ...options.workerConfig, report: options.report, workerRetry: options.workerRetry });
   let confirmed: MaintenanceState | undefined;
-  if (receipt.stage === 'schema-ready' || receipt.stage === 'activating') {
+  if (receipt.stage === 'placed' || receipt.stage === 'activating') {
     const traffic = await cloudflareTraffic({ ...options, workerName: record.workerName });
     if (traffic.versionId !== candidate && traffic.versionId !== receipt.predecessor) {
       throw new CloudflareMaintenanceRefused(`Cloudflare reports ${traffic.description}. This update expects ${candidate} or ${receipt.predecessor} at 100%. ${MANUAL_CLAIM_RECOVERY}`);

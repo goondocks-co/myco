@@ -71,7 +71,7 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
 export function claimStampDisagrees(receipt: CloudflareUpdateReceipt, schema: number): boolean {
   return schema < receipt.start || schema > receipt.target
     || (!closedCloudflareUpdate(receipt) && !receipt.migrationSent && schema !== receipt.start)
-    || (['schema-ready', 'activating', 'serving'].includes(receipt.stage) && schema !== receipt.target);
+    || (['schema-ready', 'placed', 'activating', 'serving'].includes(receipt.stage) && schema !== receipt.target);
 }
 
 export function cloudflareMaintenanceLine(state: MaintenanceState, record?: DeploymentRecord, evidence?: {

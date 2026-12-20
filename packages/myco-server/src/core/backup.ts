@@ -1,4 +1,4 @@
-import { membershipRestore, MEMBERSHIP_RESTORE_CONFLICT, COUNTER_MISMATCH } from '../db/identity/project-memberships.js';
+import { membershipRestore, upgradeProjectMemberships, MEMBERSHIP_RESTORE_CONFLICT, COUNTER_MISMATCH } from '../db/identity/project-memberships.js';
 import { MembershipRestoreAhead, MembershipRestoreConflict } from '../db/identity/membership-restore.js';
 import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
@@ -31,6 +31,10 @@ import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from '.
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { judgeImportedAgents } from './imported-agents.js';
+import { endUnpurposed, originalMembers, restoredEvidence, saysWhoIsWhere } from './restored-placement.js';
+import { restoreGuard } from '../db/identity/placement-guard.js';
+import { ownAgents } from '../db/runs/state.js';
+import type { RestoredEvidence } from '../db/identity/membership-evidence.js';
 import { endPendingExchanges } from './pending-exchanges.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
@@ -517,10 +521,12 @@ export interface RestoreOptions {
   authorization: RestoreAuthorization;
   now?: number;
   documents?: RestoreDocuments;
+  /** Place the people of an artifact that does not say who is in which Project, and land its sign-ins and codes ended. */
+  places?: boolean;
 }
 
 /** The stages of a restore after its admission, in the order a job walks them. */
-export type RestorePhase = 'start' | 'tables' | 'documents' | 'bundles' | 'done';
+export type RestorePhase = 'start' | 'tables' | 'documents' | 'bundles' | 'placement' | 'done';
 
 /**
  * How far a restore has counted the artifact rows a table holds by key: `before` its rows are written, then `after`.
@@ -569,6 +575,8 @@ type Row = Record<string, unknown>;
 
 /** Everything a pass decides over the artifact and the destination before it writes. */
 interface PreparedRestore {
+  /** What a placement reads of this artifact; undefined where its people are not to be placed. */
+  placement: RestoredEvidence | undefined;
   memberships: Awaited<ReturnType<typeof membershipRestore>>;
   db: RelationalStore;
   header: BackupHeader;
@@ -619,7 +627,10 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   for (const rows of byTable.values()) rows.forEach((row, index) => ordinal.set(row, index));
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
   const foreign = header.deploymentId !== live;
+  const places = opts.places === true && !saysWhoIsWhere(header.schemaVersion);
+  const members = places ? originalMembers(byTable) : undefined;
   if (foreign) revokeForeignAuthority(byTable, restoredAt);
+  if (places) endUnpurposed(byTable, restoredAt);
 
   db = await authorizeRestore(db, opts.authorization, byTable.keys());
   const memberships = await OWNED_ROW_RESTORERS.membership.admit(db, byTable, header, foreign).catch(error => {
@@ -688,7 +699,9 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   const sourceRevision = provenance.reduce((max, row) => Math.max(max,
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
-  return { db, memberships, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
+  const hash = await sha256Hex(opts.text);
+  const placement = members && restoredEvidence(byTable, members, { schemaVersion: header.schemaVersion, artifactHash: hash, foreign });
+  return { db, placement, memberships, header, hash, foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
 
@@ -768,6 +781,12 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
   };
   const needsDocuments = (phase: RestorePhase) => prepared.documentContent && prepared.documents === undefined && (phase === 'start' || phase === 'documents');
   if (needsDocuments(cursor.phase)) return result(true);
+  const { placement } = prepared;
+  const place = async (pages: number) => {
+    if (placement === undefined || request.pace === undefined) return true;
+    const { pace } = request;
+    return (await upgradeProjectMemberships(db, restoreGuard(() => pace.job(), prepared.restoredAt), { restore: placement, pages })).phase === 'complete';
+  };
 
   const transcripts = byTable.get('transcripts') ?? [];
   let offset: number;
@@ -787,6 +806,8 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
       if (!await unitDone()) return result();
     }
     if (!ready()) return result();
+    // Begun before any row lands, so nobody restored is told that a Project is not there before they are placed.
+    await place(0);
     // Everything decided over the destination as it stood before the restore writes is decided here, and committed
     // with the cursor before the first table is written.
     const planned = prepared.planned ?? (prepared.documents === undefined ? undefined : await prepared.documents.plan(byTable));
@@ -917,7 +938,9 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
       // what the restore left, before the restore is done.
       await initializeCurationHistory(db);
       await resetProjectionCatchup(db);
-      cursor = { ...cursor, phase: 'done', after: null, tally: null, schemes: [], documents: [] };
+      await commit(tableStore, ownAgents.bind(JSON.stringify([...new Set((byTable.get('agent_runs') ?? []).map(run => run.agent_id))])));
+      cursor = { ...cursor, phase: placement === undefined ? 'done' : 'placement', after: null, tally: null, schemes: [], documents: [] };
+      if (placement === undefined || !await unitDone()) return result();
       break;
     }
     const row = context.bundles.get(key)!;
@@ -927,6 +950,12 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     budget -= 1;
     cursor = { ...cursor, after: key };
     if (!await unitDone()) return result();
+  }
+
+  while (cursor.phase === 'placement' && ready()) {
+    if (await place(1)) cursor = { ...cursor, phase: 'done' };
+    else if (!await unitDone()) return result();
+    budget -= 1;
   }
   return result();
 }

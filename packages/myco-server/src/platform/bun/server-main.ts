@@ -39,7 +39,8 @@ import type { StaticAssets } from './static.js';
 import type { NativeSqlite } from './native.js';
 import type { BunServerEnv } from './env.js';
 import type { TrustedProxyConfig } from './source.js';
-import { openExistingDatabase, withNativeStore } from './database.js';
+import { openExistingDatabase, placePeople, withNativeStore } from './database.js';
+import { needsPlacement } from '../../db/identity/placement-guard.js';
 
 class StartupError extends Error {}
 
@@ -188,6 +189,12 @@ export function migrateOnly(databasePath: string, native?: NativeSqlite, recover
   }
 }
 
+/** Brings the volume's schema current, then places its people where an update still has to. */
+export async function migrateAndPlace(databasePath: string, native?: NativeSqlite): Promise<void> {
+  migrateOnly(databasePath, native);
+  await placePeople(databasePath, native);
+}
+
 /** Explicit bootstrap creates the database before applying the normal volume migration. */
 export function bootstrapDatabase(databasePath: string, native?: NativeSqlite): number {
   if (!databasePath) throw new StartupError('bootstrap requires a database path on its mounted volume');
@@ -235,6 +242,12 @@ export function inspectNativeDeployment(databasePath: string, native?: NativeSql
 /** The schema step this volume is stamped at: 0 for a volume with no ledger yet. */
 export function stampedSchemaVersion(databasePath: string, native?: NativeSqlite): number {
   return Number(volumeMetaValue(databasePath, 'version', native) ?? 0);
+}
+
+/** Whether a start must change this volume before it serves it: its schema is behind this build, or its people are not yet placed. */
+export async function nativeNeedsUpdate(databasePath: string, native?: NativeSqlite): Promise<boolean> {
+  return stampedSchemaVersion(databasePath, native) < SERVER_SCHEMA_VERSION
+    || withNativeStore(databasePath, { mode: 'read', native }, needsPlacement);
 }
 
 /** What a process that died before it served says on its way out: a read command names the read, a start names the start. */

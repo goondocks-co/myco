@@ -6,10 +6,11 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
 import { assertion, commit, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { demotionEndings } from './binding-endings.js';
+import { nobodyBeingPlaced, PLACEMENT_UNFINISHED } from './placement-guard.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
 
 export class OwnershipRefusal extends Error {
-  constructor(readonly code: 'not_owner' | 'owner_pending' | 'invalid_owner' | 'invalid_member' | 'active_owner' | 'last_admin' | 'revision_conflict' | 'not_admin' | 'owner_already_recorded' | 'backfill_pending') { super(code); }
+  constructor(readonly code: 'not_owner' | 'owner_pending' | 'invalid_owner' | 'invalid_member' | 'active_owner' | 'last_admin' | 'revision_conflict' | 'not_admin' | 'owner_already_recorded' | 'backfill_pending' | typeof PLACEMENT_UNFINISHED) { super(code); }
 }
 
 /** The named operation's state no longer holds at its commit; nothing in the batch applied. */
@@ -17,6 +18,7 @@ const OWNERSHIP_STATE_CHANGED = refusalCode('ownership_state_changed');
 /** A state that moved, and an actor or target the request's own decision no longer describes, are one conflict: read again and retry. */
 async function revisionBound<T>(write: () => Promise<T>): Promise<T> {
   const outcome = await memberWriteOutcome(write).catch((error: unknown): never => {
+    if (refused(error, PLACEMENT_UNFINISHED)) throw new OwnershipRefusal(PLACEMENT_UNFINISHED);
     throw refused(error, OWNERSHIP_STATE_CHANGED) ? new OwnershipRefusal('revision_conflict') : error;
   });
   if (!outcome.admitted) throw new OwnershipRefusal('revision_conflict');
@@ -108,6 +110,7 @@ const roleChangeAudit = write<[previous: string, actor: string, now: number, mem
  * Role changes and their immutable receipts share one batch, with authorization and recovery checked at the write.
  * A member a restore from another Deployment held (`FOREIGN_LINEAGE_REVOKER`) is re-admitted by the role the owner
  * assigns it, the same role included; the receipt records that admission. Every other revoked member stays revoked.
+ * While people are being placed nobody is made a plain member: what that ends is judged by memberships still being written.
  */
 export async function changeMemberRole(db: RelationalStore, actor: string, memberId: string, role: MemberRole, revision: string, now: number): Promise<MemberRoleOutcome> {
   await requireOwner(db, actor);
@@ -118,6 +121,7 @@ export async function changeMemberRole(db: RelationalStore, actor: string, membe
   if (before.role === role && !held) return { memberId, role, roleRevision: revision };
   if (memberId === actor && role === 'member') throw new OwnershipRefusal('active_owner');
   const { change } = await revisionBound(() => commitNamed(db, {
+    settled: role === 'member' ? [nobodyBeingPlaced.bind()] : [],
     admitted: roleChangeAdmitted.bind(memberId, held ? 1 : 0, FOREIGN_LINEAGE_REVOKER, revision, before.role, actor, role),
     change: roleChange.bind(role, memberId),
     ended: role === 'member' ? demotionEndings(memberId, actor, now) : [],

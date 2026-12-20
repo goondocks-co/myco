@@ -11,6 +11,7 @@ import {
   TELEMETRY_FUTURE_MS,
   TELEMETRY_MATCH_WAIT_MS,
   TELEMETRY_RETENTION_MS,
+  TELEMETRY_REQUEUE_PAGE,
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { runTelemetryWork } from '@myco-server-worker/core/telemetry-work.js';
@@ -265,6 +266,16 @@ it('leaves a trace due rather than publishing when its Project or creator change
     expect(overlap.landed()).toBe(true);
     while ((await runTelemetryWork(f.e.db, NOW)).more) {}
     expect((await invocationsForSession(f.e.db, 'proj_1', 'overlap')).rows).toHaveLength(10);
+
+    // A requeue costs what the key reported: sessions of the Project the key never named add no page to it.
+    expect((await f.owner('/api/projects/proj_1/archive', {})).status).toBe(200);
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    f.e.sqlite.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500) INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
+      SELECT project_id,'other'||i,machine_id,created_by_token_id,1,1 FROM n, (SELECT * FROM sessions WHERE session_id='overlap')`);
+    expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
+    const named = f.e.sqlite.query('SELECT COUNT(*) AS n FROM telemetry_dependency_ids').get() as { n: number };
+    for (let page = 0; page < Math.ceil(named.n / TELEMETRY_REQUEUE_PAGE); page++) await drainTelemetryRequeue(f.e.db);
+    expect(f.e.sqlite.query('SELECT * FROM telemetry_requeue').all()).toEqual([]);
   } finally {
     f.e.sqlite.close();
   }

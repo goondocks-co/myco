@@ -1,12 +1,22 @@
 /**
- * The operator reaches D1 under its own login. Read batches use one API request;
- * writes remain individual statements carrying their own admission guards.
+ * The operator reaches D1 under its own login. A batch is one API request. `d1OperatorStore` takes batches of reads
+ * alone, and its writes are single statements carrying their own admission guards; `d1OperatorWriteStore` sends a batch
+ * of writes as one, for an operation that proves such a batch lands whole before it relies on it.
  */
 import type { PreparedStatement, RelationalStore, RunResult } from '@goondocks/myco-server/contract';
-import { queryD1Answer, queryD1ReadBatch, type D1QueryContext, type D1ReadQuery } from './cloudflare-d1-export.js';
+import { queryD1Answer, queryD1ReadBatch, queryD1WriteBatch, readsOnly, type D1QueryContext, type D1ReadQuery } from './cloudflare-d1-export.js';
 
 /** The operator's store over the Deployment's D1, reached with `context`'s login. */
-export function d1OperatorStore(context: D1QueryContext): RelationalStore {
+export const d1OperatorStore = (context: D1QueryContext): RelationalStore => operatorStore(context, queryD1ReadBatch);
+
+/**
+ * The same store, whose batches may also write. A batch whose answer was lost is sent again, so each one that writes
+ * must carry an assertion that refuses it once it has landed.
+ */
+export const d1OperatorWriteStore = (context: D1QueryContext): RelationalStore =>
+  operatorStore(context, (to, batch) => (readsOnly(batch) ? queryD1ReadBatch : queryD1WriteBatch)(to, batch));
+
+function operatorStore(context: D1QueryContext, send: typeof queryD1ReadBatch): RelationalStore {
   const queries = new WeakMap<PreparedStatement, D1ReadQuery>();
   const statement = (sql: string, params: readonly unknown[]): PreparedStatement => {
     const prepared: PreparedStatement = {
@@ -30,7 +40,7 @@ export function d1OperatorStore(context: D1QueryContext): RelationalStore {
         if (query === undefined) throw new Error('the operator store requires statements prepared by this store');
         return query;
       });
-      return (await queryD1ReadBatch(context, batch)).map(answer => ({ results: answer.results, meta: { changes: answer.changes } }));
+      return (await send(context, batch)).map(answer => ({ results: answer.results, meta: { changes: answer.changes } }));
     },
   };
 }

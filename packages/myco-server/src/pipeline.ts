@@ -655,6 +655,7 @@ export function createServer(deps: ServerDeps) {
         { projectId, params, capture: captureRoute(route), body: body && route.authorization.resource !== 'protocol' ? parseJsonObject(body) ?? {} : {} }, now);
       if (decision.kind === 'refused') {
         switch (decision.code) {
+          case 'placing': return unavailableFor(route);
           case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
           case 'spore_import': return refuse(auth, shapeOf(route), SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
           case 'project_archived': return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
@@ -735,6 +736,7 @@ export function createServer(deps: ServerDeps) {
         { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { params, body: fields }, now);
       if (authorization.kind === 'refused') {
         const { code, message } = authorization;
+        if (code === 'placing') return unavailableFor(route);
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
         if (code === 'no_project' || code === 'repository_held') return refuse(auth, shapeOf(route), message, 'no_project');
         if (code === 'not_found' && route.authorization.resolver === 'member') return Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] });

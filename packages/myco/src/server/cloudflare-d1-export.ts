@@ -814,21 +814,35 @@ export async function queryD1Answer(context: D1QueryContext, sql: string, params
 
 export interface D1ReadQuery { sql: string; params: readonly unknown[] }
 
-/** A read set is sent as one D1 request; writes are refused before any statement executes. */
-export async function queryD1ReadBatch(context: D1QueryContext, batch: readonly D1ReadQuery[]): Promise<D1Answer[]> {
-  const queries = batch.map(({ sql, params }) => ({ sql, params: [...params] }));
-  for (const query of queries) {
+/** Each query's one statement; null where a query holds none or several. */
+function singleStatements(batch: readonly D1ReadQuery[]): (string | null)[] {
+  return batch.map(({ sql }) => {
     const scan = newStatementScan();
     const statements: string[] = [];
-    feedStatements(scan, query.sql + '\n', 'all', statement => statements.push(statement));
+    feedStatements(scan, sql + '\n', 'all', statement => statements.push(statement));
     endStatements(scan, 'all', statement => statements.push(statement));
-    if (statements.length !== 1 || !isSelectStatement(statements[0]!)) throw new Error('the operator store accepts only single SELECT statements in a read batch; writes require individually guarded statements');
-  }
-  if (queries.length === 0) return [];
-  return queryD1Answers(context, { batch: queries }, queries.length);
+    return statements.length === 1 ? statements[0]! : null;
+  });
+}
+export const readsOnly = (batch: readonly D1ReadQuery[]): boolean =>
+  singleStatements(batch).every(statement => statement !== null && isSelectStatement(statement));
+
+const sendBatch = async (context: D1QueryContext, batch: readonly D1ReadQuery[], sent: 'read' | 'write'): Promise<D1Answer[]> =>
+  batch.length === 0 ? [] : queryD1Answers(context, { batch: batch.map(({ sql, params }) => ({ sql, params: [...params] })) }, batch.length, sent);
+
+/** A read set is sent as one D1 request; writes are refused before any statement executes. */
+export async function queryD1ReadBatch(context: D1QueryContext, batch: readonly D1ReadQuery[]): Promise<D1Answer[]> {
+  if (!readsOnly(batch)) throw new Error('the operator store accepts only single SELECT statements in a read batch; writes require individually guarded statements');
+  return sendBatch(context, batch, 'read');
 }
 
-async function queryD1Answers(context: D1QueryContext, request: { sql: string; params?: readonly unknown[] } | { batch: readonly D1ReadQuery[] }, count: number): Promise<D1Answer[]> {
+/** Statements sent as one D1 request that may write. One whose answer was lost is sent again whole. */
+export async function queryD1WriteBatch(context: D1QueryContext, batch: readonly D1ReadQuery[]): Promise<D1Answer[]> {
+  if (singleStatements(batch).includes(null)) throw new Error('the operator store takes one statement in each part of a batch');
+  return sendBatch(context, batch, 'write');
+}
+
+async function queryD1Answers(context: D1QueryContext, request: { sql: string; params?: readonly unknown[] } | { batch: readonly D1ReadQuery[] }, count: number, sent: 'read' | 'write' = 'read'): Promise<D1Answer[]> {
   const fetchApi = context.fetch ?? globalThis.fetch;
   const sleep = context.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const endpoint = `${API_ORIGIN}/client/v4/accounts/${encodeURIComponent(context.accountId)}/d1/database/${encodeURIComponent(context.databaseId)}/query`;
@@ -859,13 +873,13 @@ async function queryD1Answers(context: D1QueryContext, request: { sql: string; p
       // D1 answers 7403 in passing and also for a login that expired after it was asked for, so the next read asks for the login again.
       if (codes.includes('7403') && !refreshed) { refreshed = true; context.login.refused(used); }
       const transient = !refusedLogin && (transientStatus(response.status) || codes.some((code) => transientApiCode(code)));
-      failure = new ObjectReadError(`D1 did not answer the read (HTTP ${response.status}${codes.map((c) => ` [code: ${c}]`).join('')}${said === '' ? '' : `: ${redacted(said)}`})`,
+      failure = new ObjectReadError(`D1 did not answer the ${sent} (HTTP ${response.status}${codes.map((c) => ` [code: ${c}]`).join('')}${said === '' ? '' : `: ${redacted(said)}`})`,
         { transient, apiCodes: codes });
     } catch (error) {
-      failure = new ObjectReadError(`the read did not reach D1 (${redacted((error as Error).message)})`, { transient: true, cause: error });
+      failure = new ObjectReadError(`the ${sent} did not reach D1 (${redacted((error as Error).message)})`, { transient: true, cause: error });
     }
     if (!failure.transient || attempt >= D1_QUERY_ATTEMPTS) throw failure;
-    context.report?.(`${failure.message}; reading it again (attempt ${attempt + 1} of ${D1_QUERY_ATTEMPTS})`);
+    context.report?.(`${failure.message}; ${sent === 'read' ? 'reading' : 'sending'} it again (attempt ${attempt + 1} of ${D1_QUERY_ATTEMPTS})`);
     await sleep(D1_QUERY_BACKOFF_MS[Math.min(attempt - 1, D1_QUERY_BACKOFF_MS.length - 1)] ?? 0);
   }
 }

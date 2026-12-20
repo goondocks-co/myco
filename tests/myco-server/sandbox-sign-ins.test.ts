@@ -118,6 +118,9 @@ describe('the end of a person’s standing in a Project', () => {
     expect(await r.capture(outside, OTHER)).toBe(true);
     const unspent = await r.code(OTHER);
     r.connect();
+    // A server whose people are still to be placed, with no placement begun, answers as any other.
+    r.sqlite.run("UPDATE project_membership_upgrade SET phase='pending'");
+    expect(await r.capture(inside, 'proj_absent')).toBe(false);
     await changeMemberRole(r.db, OWNER, SPONSOR, 'member', '1', NOW);
     expect(r.connected()).toEqual({ aaaaaaaaaaaaaaaa: IN });
     expect([r.held(inside.tokenId), r.held(outside.tokenId)]).toMatchObject([{ ended: 0 }, { ended: 1 }]);

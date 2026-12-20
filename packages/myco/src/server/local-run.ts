@@ -15,12 +15,12 @@ import nodeFs from 'node:fs';
 const { mkdirSync } = nodeFs;
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import {
-  DEFAULT_PORT, migrateOnly, volumeMetaValue, stampedSchemaVersion, startDeployment, type DeploymentOptions, type StartedDeployment,
+  DEFAULT_PORT, migrateAndPlace, migrateOnly, nativeNeedsUpdate, volumeMetaValue, stampedSchemaVersion, startDeployment, type DeploymentOptions, type StartedDeployment,
   type NativeSqlite, type StaticAssets,
 } from '@goondocks/myco-server/native';
 import { carriesNativeDeps, getLibsqlitePath, getVec0Path } from '../runtime/native-deps.js';
 import { BUNDLED_SERVER_UI } from '../server-ui-assets.generated.js';
-import { LocalVolume, volumeIdentity, type VolumeIdentity } from './local-volume.js';
+import { LocalVolume, volumeIdentity, type VolumeIdentity, type VolumeStartup } from './local-volume.js';
 import { LocalArtifacts } from './local-artifacts.js';
 import {
   assertRecordServable,
@@ -101,6 +101,15 @@ export interface LocalStart extends StartedDeployment {
 function identityOf(paths: LocalDeploymentPaths, native: NativeSqlite | undefined): VolumeIdentity {
   return volumeIdentity(paths.databasePath, (key) => volumeMetaValue(paths.databasePath, key, native));
 }
+
+/** What a start asks of a volume and does to it before serving, where an update also places the people it holds. */
+export const placedStartup = (paths: LocalDeploymentPaths, native: NativeSqlite | undefined): Pick<VolumeStartup<LocalStart>, 'pending' | 'startup'> => ({
+  pending: () => nativeNeedsUpdate(paths.databasePath, native),
+  startup: async () => {
+    mkdirSync(paths.blobDir, { recursive: true, mode: 0o700 });
+    await migrateAndPlace(paths.databasePath, native);
+  },
+});
 
 /**
  * Bring this machine's Deployment up.

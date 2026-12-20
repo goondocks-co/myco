@@ -164,7 +164,7 @@ export function sessionRefusal(refusal: Denial, memberId?: string): Response {
     case 'repository_held': return Response.json({ error: 'no_project', reason: refusal.message }, { status: 409 });
     case 'not_claimant': case 'no_selector': case 'write_target': case 'no_project': case 'lookup_miss':
     case 'not_found': case 'spore_import': case 'bootstrap': case 'no_run':
-    case 'run_scope': case 'project_archived': case 'runner_removed':
+    case 'run_scope': case 'project_archived': case 'runner_removed': case 'placing':
       return notFound();
   }
 }
