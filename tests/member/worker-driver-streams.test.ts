@@ -1416,11 +1416,7 @@ const PERMISSION_OPTIONS = [
 ];
 
 /** Distinct option ids for permission requests that carry only a call update. */
-const UPDATE_OPTIONS = [
-  { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
-  { optionId: 'allow-always', name: 'Allow always', kind: 'allow_always' },
-  { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
-];
+const UPDATE_OPTIONS = PERMISSION_OPTIONS.map(({ kind, name }) => ({ kind, name, optionId: kind.replace('_', '-') }));
 
 interface Turn {
   /** The id the client gave its prompt call. */
