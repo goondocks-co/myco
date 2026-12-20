@@ -43,7 +43,7 @@ async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,remote,reason,held,first_seen_at,last_seen_at)
     SELECT 'machine-'||(i%50),printf('%016x',i),'mem_2','repo '||i,'github.com/other/repo-'||i,'no_remote','held',?3,?3 FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,reason,held,first_seen_at,last_seen_at,folders)
-    SELECT 'machine_1',printf('%032x',i),'mem_1','repo','outside_folders','held',?3,?3-i,'[{"key":"aaaaaaaaaaaaaaaa","name":"work"}]' FROM n`, NOW);
+    SELECT 'machine_1',printf('%032x',i),'mem_1','repo','archived','held',?3,?3-i,'[{"key":"aaaaaaaaaaaaaaaa","name":"work"}]' FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO project_remotes(remote,project_id,first_seen_at) SELECT 'github.com/acme/repo-'||i,'proj_'||(i%2),1 FROM n`);
 }
 
@@ -53,10 +53,13 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
     setup,
     grow,
     cases: [
-      // A page tells of every waiting repository's folder, so it reads each once, and nothing more for each.
-      { name: 'the first page of a member\'s waiting repositories', extra: 4_500, run: async (db, { scale }) => {
+      // A page tells of every waiting repository's folder, so it reads each once, with the connection chosen for it and that Project.
+      { name: 'the first page of a member\'s waiting repositories', extra: 3 * 4_500, run: async (db, { scale, store }) => {
+        await store.prepare(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
+          SELECT 'machine_1','capture.connect_roots',json_group_object(root_key,'proj_1'),1,'mem_1' FROM uncaptured_roots WHERE member_id='mem_1'`).run();
         const { rows, waiting } = await listUncaptured(db, { memberId: 'mem_1', admitted: { kind: 'unrestricted' }, now: NOW });
-        expect([rows.length, waiting.length]).toEqual([UNCAPTURED_PAGE_LIMIT, scale === 1 ? 5_000 : 500]);
+        expect([rows.length, waiting.length, rows[0]!.reason]).toEqual([UNCAPTURED_PAGE_LIMIT, scale === 1 ? 5_000 : 500, 'refused']);
+        await store.prepare("DELETE FROM machine_settings WHERE machine_id='machine_1'").run();
       } },
       { name: 'report, hold and forget a repository', run: async (db, { scale }) => {
         const key = keyOf(scale);

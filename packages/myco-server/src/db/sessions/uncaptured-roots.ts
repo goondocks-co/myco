@@ -52,14 +52,19 @@ const toRoot = (row: UncapturedRow): UncapturedRoot => ({
   lastSeenAt: Number(row.last_seen_at),
 });
 
-/** Whether a Project the repository would join is archived and one the reader may see. */
-const seenArchived = (project: string) => `EXISTS (SELECT 1 FROM projects p WHERE p.project_id=${project} AND p.archived_at IS NOT NULL AND p.project_id IN (SELECT project_id FROM v))`;
-/** "Archived" tells of a Project, so it is said only where the reader may see that Project; otherwise the server only refused it. */
-const REASON = `CASE WHEN u.reason='archived' AND NOT (
-    ${seenArchived(`(SELECT r.project_id FROM project_remotes r WHERE r.remote=${projectRemoteNameSql('u.remote')})`)}
-    OR ${seenArchived(`(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
-      WHERE s.machine_id=u.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' AND j.key=u.root_key AND j.type='text')`)})
-  THEN 'refused' ELSE u.reason END`;
+/** An archived Project the reader may see. */
+const SEEN_ARCHIVED = 'p.archived_at IS NOT NULL AND p.project_id IN (SELECT project_id FROM v)';
+/**
+ * "Archived" tells of a Project, so it is said only where the reader may see that Project; otherwise the server only
+ * refused it. The connections a member chose are opened once for the whole list. They are asked for as what is so, and
+ * last: under a NOT, each repository they do not name would read them all.
+ */
+const REASON = `CASE WHEN u.reason<>'archived' THEN u.reason
+  WHEN EXISTS (SELECT 1 FROM project_remotes r JOIN projects p ON p.project_id=r.project_id WHERE r.remote=${projectRemoteNameSql('u.remote')} AND ${SEEN_ARCHIVED})
+    OR (u.machine_id, u.root_key) IN (SELECT s.machine_id, j.key FROM machine_claims c CROSS JOIN machine_settings s ON s.machine_id=c.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}'
+      CROSS JOIN json_each(CASE WHEN json_valid(s.value) THEN s.value END) j CROSS JOIN projects p ON p.project_id=j.value
+      WHERE c.member_id={member} AND j.type='text' AND ${SEEN_ARCHIVED})
+  THEN u.reason ELSE 'refused' END`;
 /** The most repositories one page answers: the most recently missed, which are the ones still being worked in. */
 export const UNCAPTURED_PAGE_LIMIT = 100;
 
