@@ -100,8 +100,10 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
  * the named slots this builder owns and `admittedProjectsBinds` fills: `{vEvery}` (1 or 0) admits every Project, active
  * ones only unless `archived` (a list's own choice, inlined); `{vNamed}` (a JSON array) admits the Projects named,
  * archived or not; `{vMember}` alone admits the Projects that person is a member of, and with `{vBound}` the one their
- * credential is bound to while they have standing in it, both under the list's own choice. Both arms read standing as
- * it is when the list is read, so a person removed or demoted since the decision is admitted to nothing more.
+ * credential is bound to while they have standing in it, both under the list's own choice. These two arms, filled for a
+ * member's lists, read standing in the statement, so a person removed since the decision is admitted to nothing more.
+ * `{vEvery}` and `{vNamed}` hold what the decision admitted: an administrator demoted, or a person removed from a
+ * Project they named, keeps that for the rest of the one request, and the next is refused.
  */
 export function admittedProjectsSql(archived: boolean): string {
   const listed = archived ? '' : ' AND p.archived_at IS NULL';

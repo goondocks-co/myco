@@ -89,7 +89,9 @@ Afterwards:
 2. Run `myco login <address>` once on every computer that uses the server. What it captured since the update is then sent.
 3. Issue invitations and sandbox links again. Those made before the update no longer work.
 
-Runners, access keys, telemetry keys and the dashboard's own sign-in carry on as they were.
+Runners, access keys and the dashboard's own sign-in carry on as they were.
+
+Telemetry keys keep working, but a key's reports now land only in projects that the person who made the key is in. This holds for admins too, who otherwise see every project. If a launcher's reports stop showing in a project, add the person who made its key to that project.
 
 ## Moving from Myco 1.4
 

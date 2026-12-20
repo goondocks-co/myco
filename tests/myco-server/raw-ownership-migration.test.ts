@@ -1,3 +1,4 @@
+import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -44,6 +45,7 @@ describe('raw ownership schema step 71', () => {
         counts: { transcripts: 1, transcript_segments: 2 } };
       // Artifact row order is independent of the restore capability's table order.
       const text = [header, { t: 'transcripts', r: transcript }, ...segments.map((r) => ({ t: 'transcript_segments', r }))].map((row) => JSON.stringify(row)).join('\n');
+      await placeUnderOwnClaim(db, 0);
       await restoreArtifact(db, { authorization: { kind: 'recovery' }, text });
       expect(sqlite.query("SELECT owner_member_id FROM raw_resources WHERE kind = 'transcript' AND resource_id = 'restored'").get())
         .toEqual({ owner_member_id: null });

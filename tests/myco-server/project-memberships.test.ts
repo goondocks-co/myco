@@ -65,7 +65,7 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   await change(create);
   const add = { via: 'add', actorId, memberId, projectId, revision: 0, now } as const;
   await change(add);
-  const earlier = await snapshot(db);
+  const earlier = (await snapshot(db)).replace(/"revoked_at":null(?=.*"purpose":null)/g, '"revoked_at":1');
   const remove = { ...add, via: 'remove', revision: 1, startRevision: 1 } as const;
   expect(await change({ ...remove, revision: 0 }).catch(error => refusalDetail(error, refusalCode('stale_revision')))).toBe('1');
   await change(remove);
@@ -383,8 +383,14 @@ it('places the people of a recovered copy before it becomes a server, and import
       expect(placed.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").values()).toEqual([]);
     });
     await migrate(db);
-    const refusal = await restoreThroughJob(db, { text, allowForeignLineage: true, now }).catch((error: Error) => error.message);
-    expect(refusal).toContain('Run myco server update; a self-hosted server also does it when it starts. Then import the same export again.');
+    using settled = schemaSqlite();
+    for (const [to, held, sent, says] of [[db, source, text, 'Run myco server update; a self-hosted server also does it when it starts. Then import the same export again.'],
+      [db, source, await snapshot(sqliteD1(settled)), 'This server has not placed its own people'], [sqliteD1(settled), settled, await snapshot(db), 'take a new export there, then import that one']] as const) {
+      const people = () => held.query("SELECT id FROM members WHERE id<>'mem_restore_owner' ORDER BY id").values(), before = people();
+      const refusal = await restoreThroughJob(to, { text: sent, allowForeignLineage: true, now }).catch((error: Error) => error.message);
+      expect(refusal).toContain(says);
+      expect([people(), held.query('SELECT 1 FROM restore_jobs').values()]).toEqual([before, []]);
+    }
   } finally { source.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
 

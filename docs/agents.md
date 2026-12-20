@@ -191,7 +191,7 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_COMPRESSION=none
 ```
 
-Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. A launcher's report lands only in an active Project, and a key whose creator has been removed delivers nothing. Spans are kept for 30 days when they name a session. Logs and metrics are accepted and counted, not kept.
+Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. A launcher's report lands only in an active Project that the key's creator is in, administrators included, and a key whose creator has been removed delivers nothing. Spans are kept for 30 days when they name a session. Logs and metrics are accepted and counted, not kept.
 
 To check a sender, launch one agent with it and open that agent's session: its **Family** tab lists the report under "Reports from launchers". The key's row in Settings says when it was last used, and when its reports reach no session because the person who made it has no access. A `401` answer means the header is missing or invalid, or the key has rotated, expired or been removed. A `400` answer says what to change in the request.
 

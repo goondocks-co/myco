@@ -206,7 +206,7 @@ export async function membershipRestore(...args: Parameters<typeof admitMembersh
 const phase = membershipUpgradePhase.key;
 const source = membershipUpgradeSource.key;
 const sources = membershipUpgradeSource.values;
-const { membership_claim_lost: lost, membership_page_changed: moved, membership_server_unplaced: serverUnplaced } = membershipUpgradeRefusal.key;
+const { membership_claim_lost: lost, membership_page_changed: moved, membership_server_unplaced: serverUnplaced, membership_export_unplaced: exportUnplaced } = membershipUpgradeRefusal.key;
 const PAGE_CHANGED = refusalCode(moved);
 /** The first schema whose backup says who is in which Project. A restore places the people of an older one from their work. */
 export const PLACED_SCHEMA = NEXT_MEMBERSHIP_SWITCH;
@@ -215,6 +215,7 @@ const REFUSED = {
   [lost]: 'Something else holds this server’s writes, so nobody could be placed in projects. Finish the server update or rollback that holds them, then start again. If none is running, release its hold as “Release a hosted maintenance claim by hand” in docs/self-hosting.md says.',
   [moved]: 'What placing people in projects had read changed before it was written. Every page before it is kept; start it again to go on.',
   [serverUnplaced]: 'This server has not placed its own people in projects yet, so nothing was imported. Run myco server update; a self-hosted server also does it when it starts. Then import the same export again.',
+  [exportUnplaced]: 'This export was taken from a server that had not placed its people in projects yet, so nothing was imported. Run myco server update on that server, take a new export there, then import that one.',
 } as const;
 
 export class MembershipUpgradeRefused extends Error {

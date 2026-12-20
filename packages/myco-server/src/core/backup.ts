@@ -31,7 +31,7 @@ import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from '.
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { judgeImportedAgents } from './imported-agents.js';
-import { endUnpurposed, originalMembers, restoredEvidence, saysWhoIsWhere } from './restored-placement.js';
+import { endUnpurposed, originalMembers, requirePlaced, restoredEvidence, saysWhoIsWhere, takenUnplaced } from './restored-placement.js';
 import { restoreGuard } from '../db/identity/placement-guard.js';
 import { ownAgents } from '../db/runs/state.js';
 import type { RestoredEvidence } from '../db/identity/membership-evidence.js';
@@ -625,11 +625,13 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   for (const rows of byTable.values()) rows.forEach((row, index) => ordinal.set(row, index));
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
   const foreign = header.deploymentId !== live;
+  const sourceUnplaced = takenUnplaced(byTable, header.schemaVersion);
   const members = saysWhoIsWhere(header.schemaVersion) ? undefined : originalMembers(byTable);
   if (foreign) revokeForeignAuthority(byTable, restoredAt);
   const ended = members && endUnpurposed(byTable, restoredAt);
 
   db = await authorizeRestore(db, opts.authorization, byTable.keys());
+  await requirePlaced(db, sourceUnplaced);
   const memberships = await OWNED_ROW_RESTORERS.membership.admit(db, byTable, header, foreign).catch(error => {
     throw restoreRefusal('project_membership_history', error);
   });

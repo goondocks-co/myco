@@ -110,6 +110,7 @@ export const restoreProgress = (row: RestoreJobRow): RestoreJobProgress => ({
   awaitingDocuments: row.state === 'running' && row.failure === AWAITING_DOCUMENTS,
 });
 
+const UNPLACED: readonly string[] = [membershipUpgradeRefusal.key.membership_server_unplaced, membershipUpgradeRefusal.key.membership_export_unplaced];
 /** A refusal the restore met: named, final for this job, and answered to the owner in the words its message carries. */
 export function restoreFailure(error: unknown): RestoreFailure | null {
   if (error instanceof BackupLineageError) return { code: 'foreign_lineage', message: error.message };
@@ -120,7 +121,7 @@ export function restoreFailure(error: unknown): RestoreFailure | null {
   if (error instanceof RestoreAuthorizationError) return { code: error.code, message: error.message };
   if (error instanceof RecordSchemeError) return { code: error.code, message: error.message };
   if (error instanceof DocumentRecordKindUnknownError) return UNKNOWN_RECORD_RESTORE_REFUSAL;
-  if (error instanceof MembershipUpgradeRefused && error.code === membershipUpgradeRefusal.key.membership_server_unplaced) return { code: error.code, message: error.message };
+  if (error instanceof MembershipUpgradeRefused && UNPLACED.includes(error.code)) return { code: error.code, message: error.message };
   if (error instanceof BackupApplyError) return { code: 'restore_refused', message: error.message };
   if (error instanceof SyntaxError) return { code: 'artifact_unreadable', message: 'the file is not an export this server can read' };
   return null;

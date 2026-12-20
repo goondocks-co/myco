@@ -64,7 +64,7 @@ Choose an existing project or create one when asked. To choose directly, use `my
 
 Use `myco member leave --root <dir>` to end a repository's connection even if its folder is missing. Sessions already delivered stay in the Project.
 
-If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when an administrator takes you out, and when a server starts to show people only the Projects they are in. Each session capturing there gets this notice once. If none receives it, the next session does.
+If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when a server starts to show people only the Projects they are in, and when an administrator is made a member. Each session capturing there gets this notice once. If none receives it, the next session does.
 
 > You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. `myco doctor` shows what is held.
 
