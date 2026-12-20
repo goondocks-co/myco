@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { MACHINE_ID, MEMBER_ID, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
 import { accountSession, browser, credentials, linkAccount, memberView, members, person, selectOwner, type Person } from '../clients/identity.ts';
+import { settledRestore } from '../clients/restore.ts';
 
 interface OwnershipPreview {
   ownerMemberId: string | null;
@@ -126,7 +127,7 @@ export const ownerLifecycle: ParityScenario = {
     expect(records.filter((record) => record.t === 'deployment_ownership_audit').map((record) => record.r.revision)).toEqual([1, 2]);
     expect(records.filter((record) => record.t === 'member_role_audit' && record.r.member_id === member.id).map((record) => record.r.revision)).toEqual([1, 2]);
     const beforeRestore = await standing(target, ids);
-    expect((await browser(target, `/api/backups/${backupId}/restore`, winner.session, {})).status).toBe(200);
+    expect((await settledRestore((path, asked) => browser(target, path, winner.session, asked), `/api/backups/${backupId}/restore`, {})).status).toBe(200);
     expect(await standing(target, ids)).toEqual(beforeRestore);
 
     const returned = await browser(target, '/members/ownership/transfer', winnerCredential, { member_id: MEMBER_ID, expected_revision: moved.revision });

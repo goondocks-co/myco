@@ -11,9 +11,10 @@ import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { matchRoute, ROUTES, type Route } from '@myco-server-worker/routes.js';
 import { lit, MACHINE_ID, MEMBER_ID, SESSION_SECRET, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { credentials, selectOwner } from '../clients/identity.ts';
+import { browser, credentials, selectOwner } from '../clients/identity.ts';
 import { linkedMember, dispatch, takeRun, repository, runDetail } from '../clients/runs.ts';
 import { allowWorkerClaims, owner, putCapability, putSetting } from '../clients/requests.ts';
+import { settledRestore } from '../clients/restore.ts';
 import { transplantSecret } from '../historical-storage/sealed-secret.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 
@@ -376,7 +377,8 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
         : { allowed: false, reason: 'Only the owner can restore a backup that includes members or access authority.' });
     }
     expect(await status(actors[2], 'POST', `/api/backups/${backupId}/restore`)).toBe(403);
-    expect(await status(actor, 'POST', `/api/backups/${backupId}/restore`)).toBe(actor.role === 'owner' ? 200 : 403);
+    const restored = await settledRestore((path, asked) => browser(target, path, actor.headers, asked), `/api/backups/${backupId}/restore`, {});
+    expect(restored.status).toBe(actor.role === 'owner' ? 200 : 403);
   }
 
   const ownerCredential = async () => (await credentials(target)).find(row => row.id === ownerTokenId)!;

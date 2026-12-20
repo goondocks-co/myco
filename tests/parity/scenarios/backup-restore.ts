@@ -4,6 +4,7 @@ import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cook
 import { SESSION_SECRET, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
 import { selectOwner, credentials, person } from '../clients/identity.ts';
 import { owner, event, mcp } from '../clients/requests.ts';
+import { settledRestore } from '../clients/restore.ts';
 import { bootSelfhosted } from '../targets/selfhosted.ts';
 
 // State-changing owner routes hold a same-origin line; a scenario names its own origin the way a browser would.
@@ -11,16 +12,7 @@ const ownerJson = (target: ParityTarget) => ({ ...target.ownerHeaders(), 'conten
 
 const ownerPost = <T>(target: ParityTarget, path: string, body: unknown) => owner<T>(target, path, { method: 'POST', body: JSON.stringify(body), headers: ownerJson(target) });
 
-/** Continues an accepted restore until its outcome is final, including a wake finishing before the next request. */
-async function ownerRestore<T>(target: ParityTarget, path: string, body: unknown): Promise<{ status: number; body: T }> {
-  const answer = await ownerPost<T & { error?: string; job?: { id: string; state: string; outcome: T } }>(target, path, body);
-  if (answer.status === 202) return ownerRestore<T>(target, `/api/backups/restores/${answer.body.job!.id}/continue`, {});
-  if (answer.status === 409 && answer.body.error === 'restore_ended') {
-    expect(answer.body.job?.state).toBe('complete');
-    return { status: 200, body: { ...answer.body.job!.outcome, applied: true } };
-  }
-  return answer;
-}
+const ownerRestore = <T>(target: ParityTarget, path: string, body: unknown) => settledRestore<T>((at, asked) => ownerPost(target, at, asked), path, body);
 
 /**
  * The backup story on one target, then across targets: create, list verified,
