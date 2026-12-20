@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
-import { expectPersisted, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { expectPersisted, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { joinMember } from '../clients/identity.ts';
 import { createProject, event, owner } from '../clients/requests.ts';
 
 /**
@@ -9,15 +10,15 @@ import { createProject, event, owner } from '../clients/requests.ts';
 export const plansAtScale: ParityScenario = {
   name: 'plans at scale: a full page past the parameter ceiling, tags on every row, and every plan by pages',
   async run(target: ParityTarget) {
-    const targetHeaders = target.memberHeaders;
     const stamp = Date.now();
     const session = `parity-plans-scale-${stamp}`;
-    const count = 230;
     const projectId = await createProject(target, 'Plan pagination');
-    target = { ...target, projectId, memberHeaders: (extra = {}) => targetHeaders({ 'x-myco-project': projectId, ...extra }) };
+    // These writes nearly use up one member's requests for a minute, so they are a member's own and not the one the next scenarios send as.
+    const { token } = await joinMember(target, { within: [projectId] });
+    target = { ...target, projectId, memberHeaders: (extra = {}) => memberHeadersFor(token, projectId, extra) };
     await expectPersisted(await fetch(`${target.url}/events`, { method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' }, body: JSON.stringify({ eventId: crypto.randomUUID(), sessionId: session, kind: 'session.start', createdAt: stamp, channel: 'cli', producer: { adapter: 'parity', version: '1' }, payload: { agent: 'claude-code', startedAt: stamp } }) }), 'session.start');
     const saved: Array<{ id: string; updated: number }> = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 230; i++) {
       const id = crypto.randomUUID(), updated = stamp + Math.floor(i / 5);
       await event(target, session, 'plan', { planKey: id, title: `Plan ${i}`, content: '- [x] one', tags: [`t${i % 3}`] }, updated);
       saved.push({ id, updated });
