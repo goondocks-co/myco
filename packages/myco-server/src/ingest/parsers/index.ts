@@ -56,6 +56,8 @@ export interface ParserInput {
   /** Canonical tool ids whose owning prompt this window proves. */
   toolPrompts?: ToolPromptLinks;
   lines: readonly ParsedLine[];
+  /** The current window stops before the uploaded transcript ends. */
+  moreBytes?: boolean;
   /**
    * Reports a conversation record the parser read and did not place in full, with why. Every place a parser sets a
    * conversation part of a record aside goes through it, so the read accounts for what it did not show; the read counts
@@ -128,7 +130,7 @@ export interface ParserState {
   pluginPrompts?: Record<string, string>;
   pending?: Record<string, PendingCall>;
   findings?: {kind:'key_reuse';recordId:string;offset:number}[];
-  reply?: { parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
+  reply?: { endingMessageId?: string; parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
   planPosition?: number;
   legacyReplies?: { until: number; remaining?: string; promptId?: string };
   /** The Codex turn the cursor stands in under `codex-turn-v1`, and whether its opener has been named. */
@@ -261,7 +263,9 @@ export interface TranscriptParser {
   /** A format whose prose snapshots replace earlier narration within the same turn. */
   replyAggregation?: 'last';
   /** A vendor record that explicitly closes the assistant turn. */
-  endsTurn?(value: Record<string, unknown>): boolean;
+  endsTurn?(value: Record<string, unknown>, sessionId: string): boolean;
+  /** Adjacent records with this identity share a single assistant stop. */
+  messageId?(value: Record<string, unknown>): string | undefined;
   /** Metadata from the beginning of the recording, retained across parse windows. */
   headerContext?(lines: readonly ParsedLine[]): Record<string, unknown>;
   /**

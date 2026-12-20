@@ -1,5 +1,4 @@
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
-import { publishFixtureDocuments } from './helpers/fixtures.js';
 /**
  * A session working now (#1531): a turn opens when its prompt asks the Deployment for context and closes when the
  * turn's end reaches it, so a long turn that sends nothing until it stops still reads as working.
@@ -17,12 +16,11 @@ import { handlePromptContext } from '@myco-server-worker/api/recall.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { turnStartedAt } from '@myco-server-worker/ingest/turns.js';
-import {  } from '@myco-server-worker/ingest/parse.js';
 import {
   sessions_WORKING_CAP_MS as WORKING_CAP_MS,
 } from '@myco-server-worker/read/catalog/sessions.js';
 import { MAX_CLOCK_SKEW_MS } from '@myco-server-worker/constants.js';
-import { blobPost, envelope, memberHeaders, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { blobPost, envelope, publishFixtureDocuments, readFixtureRecords, memberHeaders, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { FEATURES_HEADER, featuresNamed, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
@@ -45,7 +43,7 @@ const promptIdAt = (at: number): string => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7abc-8def-${Math.floor(Math.random() * 2 ** 48).toString(16).padStart(12, '0')}`;
 };
 
-async function rig() {
+async function rig(agent = 'claude-code') {
   const e = sqliteEnv();
   const now = Date.now();
   const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
@@ -72,21 +70,26 @@ async function rig() {
     return (await res.json()) as Record<string, any>;
   };
   // A session the member registered, and a prompt of it a response can answer.
-  await event({ kind: 'session.start', sessionId: 'sess_1', createdAt: now - 120_000, payload: { agent: 'claude-code', startedAt: now - 120_000 } });
+  await event({ kind: 'session.start', sessionId: 'sess_1', createdAt: now - 120_000, payload: { agent, startedAt: now - 120_000 } });
   await event({ sessionId: 'sess_1', createdAt: now - 110_000, payload: { promptId: uuid(2), text: 'hi', origin: 'user' } });
   /** A transcript segment of `sessionId`: sent by its own turn-end hook when `turnEnd`, and by any other pass when not. */
   const offsets = new Map<string, number>();
-  const segment = async (sessionId: string, createdAt: number, turnEnd: boolean, channel = 'cli', text?: string) => {
+  const segment = async (sessionId: string, createdAt: number, turnEnd: boolean, channel = 'cli', text?: string, child?: string) => {
     const bytes = utf8(text ?? `{"at":${createdAt},"session":"${sessionId}"}\n`);
-    const baseOffset = offsets.get(sessionId) ?? 0;
-    offsets.set(sessionId, baseOffset + bytes.byteLength);
+    const transcriptId = `tx_${(await sha256HexOf(utf8(child ?? sessionId))).slice(0, 32)}`;
+    const baseOffset = offsets.get(transcriptId) ?? 0;
+    offsets.set(transcriptId, baseOffset + bytes.byteLength);
     const key = await sha256HexOf(bytes);
     await worker.fetch(blobPost(token, key, bytes), e.env, e.deferred);
-    return event({ kind: 'transcript.segment', sessionId, createdAt, channel, payload: { transcriptId: `tx_${(await sha256HexOf(utf8(sessionId))).slice(0, 32)}`, agent: 'claude-code', baseOffset, length: bytes.byteLength, blob: key } },
+    return event({ kind: 'transcript.segment', sessionId, createdAt, channel, payload: { transcriptId, agent, role: child ? 'subagent' : 'primary', baseOffset, length: bytes.byteLength, blob: key } },
       token, turnEnd ? { [TURN_END_HEADER]: '1' } : {});
   };
   const workingRow = (sessionId: string) => e.sqlite.query(`SELECT working_since, last_turn_end_at FROM sessions WHERE project_id = 'proj_1' AND session_id = ?`).get(sessionId);
-  return { e, now, token, other: other.token, event, prompt, workingSince, get, segment, workingRow };
+  async function replies() {
+    await publishFixtureDocuments(e.serverEnv);
+    return (await readFixtureRecords(e.serverEnv, 'proj_1', 'sess_1')).filter(row => row.k === 'reply').map(row => row.text).sort();
+  }
+  return { e, now, replies, token, other: other.token, event, prompt, workingSince, get, segment, workingRow };
 }
 
 describe('a session working now', () => {
@@ -135,6 +138,10 @@ describe('a session working now', () => {
     await r.event({ kind: 'session.end', sessionId: 'sess_1', createdAt: r.now - 60_000, payload: { endedAt: r.now - 60_000 } });
     const resumed = r.now - 30_000;
     await r.prompt('sess_1', promptIdAt(resumed));
+    const since = Date.now() - 15 * 60_000;
+    const ids = async (state: string, window = '') => ((await r.get(`/api/sessions?state=${state}${window}`)).rows as Array<{ sessionId: string }>).map((row) => row.sessionId);
+    expect({ open: await ids('open', `&window=activity&since=${since}`), ended: await ids('ended', `&window=activity&since=${since}`), endedAll: await ids('ended') })
+      .toEqual({ open: ['sess_1'], ended: [], endedAll: [] });
     expect(r.workingSince('sess_1')).toBe(resumed);
     // Open again, it is shown with no end: the earlier end is not the resumed conversation's.
     expect((await r.get('/api/projects/proj_1/sessions/sess_1')).session).toMatchObject({ working: true, workingSince: resumed, endedAt: null });
@@ -143,6 +150,7 @@ describe('a session working now', () => {
     expect(live.rows.map((row: { sessionId: string; working: boolean }) => [row.sessionId, row.working])).toEqual([['sess_1', true]]);
     // Its turn's end closes it, and the session reads ended again as recorded.
     await r.event({ kind: 'response', sessionId: 'sess_1', createdAt: resumed + 5_000, payload: { responseId: uuid(40), promptId: uuid(2), text: 'done' } });
+    expect({ open: await ids('open', `&window=activity&since=${since}`), ended: await ids('ended') }).toEqual({ open: [], ended: ['sess_1'] });
     expect(r.workingSince('sess_1')).toBeNull();
     expect((await r.get(`/api/sessions?window=activity&since=${Date.now() - 15 * 60_000}&state=open`)).rows).toEqual([]);
     expect((await r.get('/api/projects/proj_1/sessions/sess_1')).session.endedAt).toBe(r.now - 60_000);
@@ -204,6 +212,26 @@ describe('a session working now', () => {
     expect(r.workingSince('sess_1')).toBeNull();
   });
 
+  const assistant = (text: string, stop_reason?: string, id = text) =>
+    JSON.stringify({ type: 'assistant', uuid: text, message: { id, stop_reason, content: [{ type: 'text', text }] } }) + '\n';
+  for (const agent of ['claude-code', 'grok-build']) it(`${agent} children finish independently across a parent turn end`, async () => {
+    const r = await rig(agent);
+    const send = (child: string, text: string, reason?: string) => r.segment('sess_1', r.now, false, 'cli',
+      agent === 'claude-code' ? assistant(text, reason) : JSON.stringify({ role: 'assistant', message: { content: text } }) + '\n'
+        + (reason ? JSON.stringify({ type: 'turn_ended', status: reason }) + '\n' : ''), child);
+    await send('first', 'A');
+    await send('second', 'C');
+    expect(await r.replies()).toEqual([]);
+    await r.segment('sess_1', r.now + 30_000, true);
+    expect(await r.replies()).toEqual([]);
+    await send('first', 'B', 'end_turn');
+    expect(await r.replies()).toEqual(['A\n\nB']);
+    await send('first', 'continued', 'stop_sequence');
+    expect(await r.replies()).toEqual(['A\n\nB', 'continued']);
+    await send('second', 'D', 'max_tokens');
+    expect(await r.replies()).toEqual(['A\n\nB', 'C\n\nD', 'continued']);
+  });
+
   it('leaves a turn open while the parse reads its transcript: a reply the turn is still writing, shipped by another pass, ends nothing', async () => {
     const r = await rig();
     const at = r.now - 60_000;
@@ -223,6 +251,9 @@ describe('a session working now', () => {
     const checkpoint = chunks.flatMap(chunk=>[...chunk.states]).find(([id])=>id===transcript.transcript_id)![1];
     expect((checkpoint.mycoParserState as {reply:{parts:{text:string}[]}}).reply.parts[0]!.text).toBe('Running the loop now.');
     expect(r.workingSince('sess_1')).toBe(at);
+    await r.segment('sess_1', at + 20_000, false, 'cli',
+      assistant('one', 'refusal', 'same') + assistant('two', 'refusal', 'same') + assistant('next', 'end_turn'));
+    expect(await r.replies()).toEqual(['Running the loop now.\n\none\n\ntwo', 'next']);
   });
 
   it('opens nothing for a stamp arriving after its own turn\'s end, and closes a turn by an end at its exact start', async () => {
@@ -242,18 +273,6 @@ describe('a session working now', () => {
     expect(r.workingSince('sess_1')).toBe(next);
     await r.event({ kind: 'response', sessionId: 'sess_1', createdAt: next, payload: { responseId: uuid(51), promptId: uuid(2), text: 'done' } });
     expect(r.workingSince('sess_1')).toBeNull();
-  });
-
-  it('lists a session working after its recorded end as open alone, and as ended again once its turn ends', async () => {
-    const r = await rig();
-    await r.event({ kind: 'session.end', sessionId: 'sess_1', createdAt: r.now - 60_000, payload: { endedAt: r.now - 60_000 } });
-    await r.prompt('sess_1', promptIdAt(r.now - 30_000));
-    const since = Date.now() - 15 * 60_000;
-    const ids = async (state: string, window = '') => ((await r.get(`/api/sessions?state=${state}${window}`)).rows as Array<{ sessionId: string }>).map((row) => row.sessionId);
-    expect({ open: await ids('open', `&window=activity&since=${since}`), ended: await ids('ended', `&window=activity&since=${since}`), endedAll: await ids('ended') })
-      .toEqual({ open: ['sess_1'], ended: [], endedAll: [] });
-    await r.event({ kind: 'response', sessionId: 'sess_1', createdAt: r.now - 20_000, payload: { responseId: uuid(52), promptId: uuid(2), text: 'done' } });
-    expect({ open: await ids('open', `&window=activity&since=${since}`), ended: await ids('ended') }).toEqual({ open: [], ended: ['sess_1'] });
   });
 
   it('reads a turn older than the recorded end as no turn, on the row and the live list, whatever the column holds', async () => {

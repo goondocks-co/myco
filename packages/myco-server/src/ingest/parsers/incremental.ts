@@ -68,6 +68,8 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
         state.reply.bytes += textBytes(kept.text);
       };
       for (const line of input.lines) {
+        const ending = state.reply?.endingMessageId;
+        if (ending !== undefined && parser.messageId?.(line.value) !== ending) await flushReply();
         const derived = await parser.parse({ ...input, now:input.view?line.receivedAt??input.now:input.now, terminal: undefined, state, transcriptMeta, lines: [line], openPromptId, claims });
         for (const event of derived) {
           if (event.kind === 'prompt' && event.opensTurn === false) {
@@ -86,7 +88,11 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
           if (event.kind === 'response') await appendReply(event);
           else events.push(event);
         }
-        if (parser.endsTurn?.(line.value) === true) await flushReply();
+        if (state.reply !== undefined && parser.endsTurn?.(line.value, input.sessionId)) {
+          const id = parser.messageId?.(line.value);
+          if (id === undefined) await flushReply();
+          else state.reply.endingMessageId = id;
+        }
         const pending = Object.entries(state.pending ?? {});
         let pendingBytes=input.view?pending.reduce((bytes,[,call])=>bytes+utf8(JSON.stringify(call)).length,0):0;
         let pendingCount=pending.length;
@@ -98,6 +104,9 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
           if(input.view)pendingBytes-=utf8(JSON.stringify(call)).length;
         }
       }
+      // A parse window can end between records of one message. Carry its stop to the
+      // next window until the message changes or the uploaded bytes run out.
+      if (state.reply?.endingMessageId !== undefined && !input.moreBytes) await flushReply();
       if (input.terminal !== undefined || input.state === undefined) {
         await flushReply();
         if (input.terminal !== 'turn_end') {
