@@ -9,6 +9,7 @@
  * exit, dispose that group and the worker's pipe handles.
  */
 import { spawnOwnedGroup } from '../process-group.js';
+import { withoutOmitted } from '../harnesses.js';
 
 export interface Started {
   /** Every complete line the harness wrote to stdout, in order. */
@@ -30,9 +31,7 @@ export const heldStderr = (held: string, chunk: string): string => (held.length 
 
 /** The environment a harness process gets: the worker's own without `omitInherited`, with `env` over it. */
 export function launchEnvironment(env: Record<string, string>, omitInherited: readonly string[] = []): NodeJS.ProcessEnv {
-  const inherited = { ...process.env };
-  for (const key of omitInherited) delete inherited[key];
-  return { ...inherited, ...env };
+  return { ...withoutOmitted(process.env, omitInherited), ...env };
 }
 
 export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[] }): Started {

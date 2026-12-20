@@ -252,6 +252,10 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "kind": "home",
       "env": "CODEX_HOME"
     },
+    "runHomeFiles": [
+      "auth.json",
+      "config.toml"
+    ],
     "sourceGit": "none",
     "modelSetting": "config",
     "models": {
@@ -521,6 +525,10 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "isolation": {
       "kind": "additive"
     },
+    "runHomeFiles": [
+      "cli-config.json",
+      "acp-config.json"
+    ],
     "sourceGit": "none",
     "modelSetting": "none",
     "steps": [
@@ -777,6 +785,158 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "credential": {
       "kind": "file",
       "path": "~/.gemini/antigravity-cli/settings.json",
+      "requires": []
+    }
+  },
+  {
+    "id": "grok-build",
+    "name": "Grok Build",
+    "signInHint": {
+      "default": "Run grok login on this runner."
+    },
+    "binary": "grok",
+    "omitInherited": [
+      "GROK_*",
+      "XAI_*",
+      "CURSOR_*",
+      "AGENT_HOST_*",
+      "INFERENCE_PROXY_JWT",
+      "VM_DAEMON_AUTH_TOKEN",
+      "GROVE_AUTH_TOKEN",
+      "ANTHROPIC_*",
+      "OPENAI_*",
+      "GOOGLE_*",
+      "AWS_*"
+    ],
+    "launch": {
+      "kind": "subcommand",
+      "args": [
+        "agent",
+        "--no-leader",
+        "stdio"
+      ]
+    },
+    "isolation": {
+      "kind": "home",
+      "env": "GROK_HOME"
+    },
+    "runHomeFiles": [
+      "auth.json",
+      "config.toml"
+    ],
+    "sourceGit": "none",
+    "modelSetting": "config",
+    "steps": [
+      {
+        "toolPrefix": "mcp__myco__",
+        "kind": "myco",
+        "target": [
+          "rawInput.tool_input.op"
+        ]
+      },
+      {
+        "category": "read",
+        "kind": "read",
+        "target": [
+          "locations.0.path",
+          "rawInput.path",
+          "rawInput.file_path",
+          "rawInput.target_file"
+        ]
+      },
+      {
+        "category": "search",
+        "kind": "search",
+        "target": [
+          "locations.0.path",
+          "rawInput.path"
+        ]
+      },
+      {
+        "category": "edit",
+        "kind": "edit",
+        "target": [
+          "locations.0.path",
+          "rawInput.path",
+          "rawInput.file_path"
+        ]
+      },
+      {
+        "category": "delete",
+        "kind": "edit",
+        "target": [
+          "locations.0.path",
+          "rawInput.path"
+        ]
+      },
+      {
+        "category": "move",
+        "kind": "edit",
+        "target": [
+          "locations.0.path",
+          "rawInput.path"
+        ]
+      },
+      {
+        "category": "execute",
+        "kind": "command",
+        "target": [
+          "rawInput.command"
+        ]
+      },
+      {
+        "category": "fetch",
+        "kind": "fetch",
+        "target": [
+          "rawInput.url",
+          "rawInput.query"
+        ]
+      },
+      {
+        "category": "think",
+        "kind": "tool",
+        "target": [],
+        "words": "Thought it through"
+      },
+      {
+        "category": "switch_mode",
+        "kind": "tool",
+        "target": [],
+        "words": "Switched its mode"
+      }
+    ],
+    "stepTool": "category",
+    "notSteps": [
+      "session/update:plan",
+      "session/update:available_commands_update",
+      "session/update:current_mode_update",
+      "session/update:session_info_update",
+      "session/update:user_message_chunk"
+    ],
+    "mycoCalls": {
+      "names": [
+        "myco__{tool}"
+      ]
+    },
+    "accounting": {
+      "reported": "acp-prompt-meta",
+      "modelSources": [
+        "session.models",
+        "session.configOptions",
+        "session.currentModelId",
+        "prompt.modelUsage"
+      ],
+      "launchFallback": "none",
+      "zeroDollars": "unavailable",
+      "provider": {
+        "kind": "fixed",
+        "id": "xai"
+      },
+      "tokenScope": "unverified"
+    },
+    "credential": {
+      "kind": "file",
+      "path": "~/.grok/auth.json",
       "requires": []
     }
   }

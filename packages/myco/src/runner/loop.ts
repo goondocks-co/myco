@@ -41,7 +41,7 @@ import { WORKER_STEPS_FEATURE } from '@goondocks/myco-shared/worker-steps';
 import nodeFs from 'node:fs';
 const { mkdirSync, realpathSync } = nodeFs;
 import { join, dirname } from 'node:path';
-import { detectHarnessesAsync, HARNESS_DETECTION_MAX_MS, harnessDetection, offerOf, stopVersionProbes, WITHHELD_REASON, type DetectionMode } from './detect.js';
+import { detectHarnessesAsync, HARNESS_DETECTION_MAX_MS, harnessDetection, offerOf, stopVersionProbes, unofferedReason, WITHHELD_REASON, type DetectionMode } from './detect.js';
 import { keepDiagnostic } from './diagnostic-log.js';
 import { driverFor } from './drivers/registry.js';
 import { STOP_GRACE_MS } from './process-group.js';
@@ -555,7 +555,7 @@ async function drive(
     return { status: 'failed', error: workerStartError(code, name), identity: { status: 'unknown', reason: 'harness_not_started' } };
   };
   const named = harnessById(run.harness);
-  if (named !== null && !offerable(named)) return failedBeforeStart('harness_not_offered', `this worker does not drive ${run.harness}: ${WITHHELD_REASON}`, run.harness);
+  if (named !== null && !offerable(named)) return failedBeforeStart('harness_not_offered', `this worker does not drive ${run.harness}: ${unofferedReason(named)}`, run.harness);
   const driver = driverFor(run.harness);
   if (driver === null) return failedBeforeStart('no_driver', `no driver serves the harness ${run.harness}`, run.harness);
   if (named === null || run.profile === undefined || !profileSupported(run.profile, named.profile)) {

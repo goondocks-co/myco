@@ -10,10 +10,12 @@
  */
 import type { Driver } from '../events.js';
 import { HARNESSES, offerable } from '../harnesses.js';
-import { acpDriver, type RunHomeWriter } from './acp.js';
+import { acpDriver } from './acp.js';
 import { claudeCodeDriver } from './claude-code.js';
 import { codexDriver } from './codex.js';
 import { writeCursorRunHome } from './cursor.js';
+import { prepareGrokRunHome } from './grok-build.js';
+import type { RunHomeWriter } from './run-home.js';
 import { withWorkerActivity } from './worker-activity.js';
 
 /** The drivers written against a harness's own stream rather than the agent protocol. */
@@ -25,6 +27,7 @@ const NATIVE: Readonly<Record<string, Driver>> = {
 /** What a protocol harness that reads a configuration directory of the run's own finds in it, by harness. */
 export const RUN_HOMES: Readonly<Record<string, RunHomeWriter>> = {
   cursor: (home) => { writeCursorRunHome(home); },
+  'grok-build': prepareGrokRunHome,
 };
 
 /**

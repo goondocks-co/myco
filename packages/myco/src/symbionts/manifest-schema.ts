@@ -760,6 +760,7 @@ const RunnerWorkerSchema = z.object({
   retryFirstLoginMissing: z.boolean().optional(),
   /** What to look for on PATH. */
   binary: z.string().min(1),
+  /** Machine variables a run and a login probe never inherit: a name, or every name a prefix ending in `*` opens. */
   omitInherited: Strings.optional(),
   /** What `--version` prints where the binary of this name is another agent's program: the machine then has no such harness. */
   notVersion: z.string().min(1).optional(),
@@ -778,6 +779,8 @@ const RunnerWorkerSchema = z.object({
     z.object({ kind: z.literal('home'), env: z.string().min(1) }).strict(),
     z.object({ kind: z.literal('additive') }).strict(),
   ]),
+  /** The files of a run's own configuration directory that can hold a credential, deleted first when the run ends. */
+  runHomeFiles: Strings.optional(),
   sourceGit: z.enum(['shim', 'none']),
   /** How the tier's model reaches the harness: a flag, its run configuration, or not at all. */
   modelSetting: z.enum(['flag', 'config', 'none']),
@@ -807,7 +810,8 @@ const RunnerWorkerSchema = z.object({
     input: z.object({ server: z.string().min(1), tool: z.string().min(1) }).strict().optional(),
   }).strict().optional(),
   accounting: z.object({
-    reported: z.enum(['claude-stream', 'codex-session', 'acp-session']),
+    /** Where its usage is read: a protocol agent's under its answer's `usage` (`acp-session`) or `_meta` (`acp-prompt-meta`). */
+    reported: z.enum(['claude-stream', 'codex-session', 'acp-session', 'acp-prompt-meta']),
     modelSources: Strings,
     launchFallback: z.enum(['none', 'resolved-config']),
     primarySources: Strings.optional(),
@@ -837,6 +841,8 @@ const RunnerWorkerSchema = z.object({
 const RunnerManifestSchema = z.object({
   /** Where a worker ranks this harness among those it can run: lower first. */
   order: z.number().int().min(1),
+  /** False for a harness that has a driver and that nothing offers: no runner detects it or takes work for it, and no page lists it. */
+  offered: z.boolean().default(true),
   /**
    * How the harness comes to ask before a call, or what bounds a run on one that never asks (`Asking` in
    * myco-shared's `execution-profile.ts`): the Deployment offers only a harness whose runs can be bounded.
@@ -850,7 +856,7 @@ const RunnerManifestSchema = z.object({
   ]),
   credential: z.object({
     /** The provider the harness authenticates against: a harness is not a provider. */
-    provider: z.enum(['anthropic', 'openai', 'google', 'cursor']),
+    provider: z.enum(['anthropic', 'openai', 'google', 'cursor', 'xai']),
     /**
      * The Deployment secret slot its runs read: a shared provider slot (`provider-slots.ts`), `own` for a slot of its
      * own named after the harness (labelled `ownSlotLabel`), or null where the Deployment holds none for it.

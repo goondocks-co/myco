@@ -33,7 +33,7 @@
 
 import path from 'node:path';
 import { expandHome } from '../paths/home.js';
-import { PROFILE_HARNESSES, HARNESS_ASKING, canOfferHarness, type Asking, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
+import { DRIVABLE_HARNESSES, canOfferHarness, type Asking, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import { HARNESS_FACTS } from './harnesses.generated.js';
 import type { StepKind } from '@goondocks/myco-shared/worker-steps';
 
@@ -77,7 +77,7 @@ export type { Asking } from '@goondocks/myco-shared/execution-profile';
 export type SourceGit = 'shim' | 'none';
 
 export interface HarnessAccounting {
-  reported: 'claude-stream' | 'codex-session' | 'acp-session';
+  reported: 'claude-stream' | 'codex-session' | 'acp-session' | 'acp-prompt-meta';
   modelSources: readonly string[];
   launchFallback: 'none' | 'resolved-config';
   primarySources?: readonly string[];
@@ -127,17 +127,21 @@ export interface MycoCallNames {
 export interface Harness {
   id: string;
   name: string;
+  /** False where the manifest says nothing offers it: it has a driver, and no detection, offer or run reaches it. */
+  offered: boolean;
   signInHint: { default: string; darwin?: string };
   /** Retry a first login failure before any tool call after a passing readiness check. */
   retryFirstLoginMissing?: boolean;
   binary: string;
   /** A pattern of what `--version` prints where the binary of this name is another agent's program. */
   notVersion?: string;
-  /** Machine variables excluded from both login probes and launches. */
+  /** Machine variables excluded from both login probes and launches: a name, or a prefix ending in `*`. */
   omitInherited?: readonly string[];
   launch: LaunchShape;
   credential: CredentialProbe;
   isolation: Isolation;
+  /** The files of a run's own configuration directory that can hold a credential. */
+  runHomeFiles?: readonly string[];
   asking: Asking;
   sourceGit: SourceGit;
   accounting: HarnessAccounting;
@@ -154,26 +158,35 @@ export interface Harness {
 }
 
 /** What a harness's manifest declares of how a worker runs it (`runner.worker`): all but what the shared tables hold. */
-export type HarnessFacts = Omit<Harness, 'profile' | 'asking'> & { modelSetting: ProfileCapability['model'] };
+export type HarnessFacts = Omit<Harness, 'profile' | 'asking' | 'offered'> & { modelSetting: ProfileCapability['model'] };
 
 /**
- * Every harness a worker can drive, in the order it ranks them, from the manifests: how a worker runs it
- * (`harnesses.generated.ts`), how it is held to a run's grant (`HARNESS_ASKING`), and its efforts from its tier profile.
+ * Every harness that has a driver, from the manifests: how a worker runs it (`harnesses.generated.ts`), and whether it
+ * is offered, how it is held to a run's grant and its efforts (`DRIVABLE_HARNESSES`).
  */
-export const HARNESSES: readonly Harness[] = HARNESS_FACTS.map(({ modelSetting, ...facts }) => ({
-  ...facts,
-  asking: HARNESS_ASKING[facts.id]!,
-  profile: { model: modelSetting, efforts: PROFILE_HARNESSES[facts.id]!.allowedEfforts },
-}));
+const DRIVABLE: readonly Harness[] = HARNESS_FACTS.map(({ modelSetting, ...facts }) => {
+  const { offered, asking, efforts } = DRIVABLE_HARNESSES[facts.id]!;
+  return { ...facts, offered, asking, profile: { model: modelSetting, efforts } };
+});
 
-const BY_ID = new Map(HARNESSES.map((h) => [h.id, h]));
+/** Every harness a worker looks for on a machine, in the order it ranks them: those the manifests offer. */
+export const HARNESSES: readonly Harness[] = DRIVABLE.filter((harness) => harness.offered);
 
-/** Whether a run on this harness is held to its grant or its sandbox, and so whether a worker may offer it. */
+const BY_ID = new Map(DRIVABLE.map((h) => [h.id, h]));
+
+/** Whether a worker may offer this harness: its manifest offers it, and a run on it is held to its grant or its sandbox. */
 export function offerable(harness: Harness): boolean {
-  return canOfferHarness(harness.asking);
+  return harness.offered && canOfferHarness(harness.asking);
 }
 
-/** The harness this id names, or null when the worker serves none by that name. */
+/** The environment without the variables a harness never inherits, each a name or a prefix ending in `*`. */
+export function withoutOmitted(env: NodeJS.ProcessEnv, omitted: readonly string[] = []): NodeJS.ProcessEnv {
+  const prefixes = omitted.filter((name) => name.endsWith('*')).map((name) => name.slice(0, -1));
+  return Object.fromEntries(Object.entries(env).filter(([name]) =>
+    !omitted.includes(name) && !prefixes.some((prefix) => name.toUpperCase().startsWith(prefix))));
+}
+
+/** The harness this id names, offered or not, or null when there is no driver by that name. */
 export function harnessById(id: string): Harness | null {
   return BY_ID.get(id) ?? null;
 }

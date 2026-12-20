@@ -28,8 +28,8 @@ describe('the harness facts the manifests\' runner blocks hold', () => {
   it('are the Deployment\'s secret slots, a harness\'s own among them, in the order the settings page lists them', () => {
     expect(asJson(SECRET_SLOTS)).toEqual(BEFORE.SECRET_SLOTS);
     expect(asJson(SECRET_SLOT_NAMES)).toEqual(BEFORE.SECRET_SLOT_NAMES);
-    // Every slot a harness reads is one the Deployment stores.
-    for (const harness of RUNNER_HARNESSES) {
+    // Every slot an offered harness reads is one the Deployment stores.
+    for (const harness of RUNNER_HARNESSES.filter(({ offered }) => offered)) {
       const slot = harness.credential.slot;
       expect({ harness: harness.id, stored: slot === null || (SECRET_SLOT_NAMES as readonly string[]).includes(slot) }).toEqual({ harness: harness.id, stored: true });
     }
@@ -98,8 +98,8 @@ describe('the harness facts the manifests\' runner blocks hold', () => {
   it('are how a worker runs each harness: binary, launch, login, isolation, permissions, source git, model setting and accounting, in rank order', () => {
     expect(HARNESSES.map((h) => h.id)).toEqual((BEFORE.HARNESSES as Array<{ id: string }>).map((h) => h.id));
     for (const [i, harness] of HARNESSES.entries()) {
-      // Step rules, step naming, the records that never carry a call and how calls name Myco's tools are new with the step log; `tests/member/worker-steps.test.ts` and `tests/myco-shared/command-shape.test.ts` hold them.
-      const { steps: _steps, stepTool: _stepTool, notSteps: _notSteps, mycoCalls: _mycoCalls, ...facts } = asJson(harness) as Record<string, unknown>;
+      // Step rules, step naming, the records that never carry a call and how calls name Myco's tools are new with the step log, and `offered` and `runHomeFiles` are new too; `tests/member/worker-steps.test.ts` and `tests/myco-shared/command-shape.test.ts` hold them.
+      const { steps: _steps, stepTool: _stepTool, notSteps: _notSteps, mycoCalls: _mycoCalls, offered: _offered, runHomeFiles: _runHomeFiles, ...facts } = asJson(harness) as Record<string, unknown>;
       expect({ harness: harness.id, facts }).toEqual({ harness: harness.id, facts: (BEFORE.HARNESSES as Array<Record<string, unknown>>)[i]! });
     }
   });
