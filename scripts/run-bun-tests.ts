@@ -51,7 +51,7 @@ type SharedGroup = typeof NO_ISOLATE_NODE_GROUPS[number];
 type JUnitFailure = ReturnType<typeof parseJunitFailures>[number];
 interface Deadline { at: number; budget: string }
 interface PhaseReport { label: string; file: string; log: string }
-interface PhaseResult { status: number; wedged: boolean; overBudget: boolean; evidenceError: unknown; streamFailure: boolean; where: string }
+interface PhaseResult { status: number; wedged: boolean; overBudget: boolean; phaseError: unknown; streamFailure: boolean; where: string }
 let killActiveGroup: ((signal: NodeJS.Signals) => void) | null = null;
 let runReportDir: string | null = null;
 let interrupted = false;
@@ -1028,7 +1028,7 @@ async function runFileOnce(file: string, preloads: string[], isolate: boolean, d
     `--reporter-outfile=${reportFile}`,
     file,
   ];
-  const result = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, `retry ${file}`, { deadline, hangFile: hangPath(slug) });
+  const result = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, `retry ${file}`, { deadline, hangFile: hangPath(slug), files: [file] });
   return { ...result, reportFile, teeFile };
 }
 
@@ -1153,23 +1153,23 @@ async function runPhase(label: string, extraArgs: string[], preloads: string[], 
     const deadline = groupDeadline();
     const hangFile = hangPath(label);
     fs.rmSync(hangFile, { force: true });
-    let status = 1, wedged = false, overBudget = false, evidenceError = null, streamFailure = false, where = null;
+    let status = 1, wedged = false, overBudget = false, phaseError = null, streamFailure = false, where = null;
     if (Date.now() >= deadline.at) {
       process.stderr.write(`[run-bun-tests] NOT STARTED ${label} — ${deadline.budget} has passed\n`);
       overBudgetGroups.push({ label, files, budget: deadline.budget, where, hangFile: null });
       writeOverBudgetJunit(reportFile, label, files, `group "${label}" was not started: ${deadline.budget} had passed`);
     } else {
-      ({ status, wedged, overBudget, evidenceError, streamFailure, where } = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, label, { deadline, hangFile }));
-      for (let attempt = 1; wedged && !overBudget && !evidenceError && !streamFailure && attempt <= WEDGE_RETRIES && Date.now() < deadline.at; attempt += 1) {
+      ({ status, wedged, overBudget, phaseError, streamFailure, where } = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, label, { deadline, hangFile, files }));
+      for (let attempt = 1; wedged && !overBudget && !phaseError && !streamFailure && attempt <= WEDGE_RETRIES && Date.now() < deadline.at; attempt += 1) {
         const note = `[run-bun-tests] RETRYING ${label} after wedge-kill (attempt ${attempt}/${WEDGE_RETRIES})\n`;
         process.stderr.write(note);
         fs.writeFileSync(teeFile, ''); // fresh log for the retry
-        ({ status, wedged, overBudget, evidenceError, streamFailure, where } = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, label, { deadline, hangFile }));
+        ({ status, wedged, overBudget, phaseError, streamFailure, where } = await runWithTeeAndHeartbeat(BUN_EXECUTABLE, args, teeFile, label, { deadline, hangFile, files }));
       }
       if (overBudget) {
         overBudgetGroups.push({ label, files, budget: deadline.budget, where, hangFile });
         writeOverBudgetJunit(reportFile, label, files, `group "${label}" was killed at ${deadline.budget}, ${where}`);
-      } else if (status !== 0 && !wedged && !evidenceError) {
+      } else if (status !== 0 && !wedged && !phaseError) {
         const cleared = await rerunInfrastructureFaults(label, files, teeFile, reportFile, preloads, isolate, deadline, seenFailure);
         if (cleared) {
           status = 0;
@@ -1236,12 +1236,13 @@ function parseJunitFailures(xml: string) {
 }
 
 /** Run a command directly, tee its output, and enforce quiet and wall-clock budgets. */
-async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: string, label: string, { deadline, hangFile }: { deadline: Deadline; hangFile: string }): Promise<PhaseResult> {
+async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: string, label: string, { deadline, hangFile, files }: { deadline: Deadline; hangFile: string; files: string[] }): Promise<PhaseResult> {
   const startMs = Date.now();
   process.stderr.write(`[run-bun-tests] STARTING ${label}\n`);
 
   return new Promise((resolve) => {
     let evidenceError: unknown = null;
+    let cleanupError: unknown = null;
     let streamFailure = false;
     function appendEvidence(text: string) {
       if (evidenceError) return;
@@ -1274,6 +1275,19 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
      * moved since, including a descendant reparented when its parent died.
      */
     let captured: Map<number, string> | null = null;
+    function signalTarget(pid: number, signal: NodeJS.Signals) {
+      try {
+        if (pid < 0) stopTestProcessGroup(-pid, signal);
+        else process.kill(pid, signal);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+        const message = `[run-bun-tests] FAIL: ${label} cleanup ${signal} target ${pid}: ${error} (${files.join(', ')})\n`;
+        process.stderr.write(message);
+        appendEvidence(message);
+        cleanupError = error;
+        recordObservedFailure();
+      }
+    }
     // Signals only processes this group spawned: every captured process that
     // is still the same process (same pid, same start time), every process in
     // the group's tree now, and the process group while one of them belongs to
@@ -1288,7 +1302,7 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
       const table = readProcessTable();
       if (table === null) {
         // No process table to read: the process group is all that can be named.
-        try { process.kill(-child.pid, signal); } catch { /* already gone */ }
+        signalTarget(-child.pid, signal);
         return;
       }
       const targets = groupTreeIn(table, child.pid);
@@ -1296,11 +1310,9 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
         if (table.get(pid)?.started === started) targets.add(pid);
       }
       if ([...targets].some((pid) => table.get(pid)?.pgid === child.pid)) {
-        try { process.kill(-child.pid, signal); } catch { /* already gone */ }
+        signalTarget(-child.pid, signal);
       }
-      for (const pid of targets) {
-        try { process.kill(pid, signal); } catch { /* already gone */ }
-      }
+      for (const pid of targets) signalTarget(pid, signal);
     }
     function reportAndKill(heading: string) {
       const table = readProcessTable();
@@ -1310,10 +1322,15 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
       const diagnostics = captureHangDiagnostics(pids, hangFile, heading);
       appendEvidence(`${heading}\n${diagnostics}`);
       killPhaseTree('SIGTERM');
-      // Escalate shortly after, in case anything ignored SIGTERM. The timer is
-      // held, and the group waits for it, so the runner never moves on or exits
-      // with a captured process still alive.
-      escalation = new Promise((done) => { setTimeout(() => { killPhaseTree('SIGKILL'); done(); }, 2000); });
+      // The phase waits for escalation even if the wrapper exits on SIGTERM.
+      escalation = new Promise((done) => { setTimeout(() => {
+        killPhaseTree('SIGKILL');
+        done();
+        if (cleanupError && !settled && child.exitCode === null && child.signalCode === null) {
+          child.unref();
+          closePipesAndSettle(null);
+        }
+      }, 2000); });
     }
 
     let lastNonEmptyLine = '';
@@ -1410,13 +1427,13 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
       clearInterval(watchdog);
       clearTimeout(budgetTimer);
       process.stderr.write(`[run-bun-tests] FAILED TO SPAWN ${label}: ${err?.message ?? err}\n`);
-      resolve({ status: 1, wedged: false, overBudget: false, evidenceError, streamFailure, where: where() });
+      resolve({ status: 1, wedged: false, overBudget: false, phaseError: evidenceError ?? cleanupError, streamFailure, where: where() });
     });
 
     let settled = false;
     function settle(code: number | null) {
       if (settled) return;
-      if (process.platform !== 'win32' && child.pid) stopTestProcessGroup(child.pid, 'SIGKILL');
+      if (process.platform !== 'win32' && child.pid) signalTarget(-child.pid, 'SIGKILL');
       settled = true;
       inspectActiveStreamTails = null;
       killActiveGroup = null;
@@ -1425,29 +1442,30 @@ async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: 
       const totalMs = Date.now() - startMs;
       const tail = lastNonEmptyLine ? ` (last line: ${lastNonEmptyLine})` : '';
       const killed = killedForHang || killedForBudget;
-      const exit = killed ? 124 : (code ?? 1);
+      const exit = killed ? 124 : (code ?? 1) || (cleanupError ? 1 : 0);
       const verb = killedForBudget ? 'KILLED (over budget)' : killedForHang ? 'KILLED (wedged)' : 'FINISHED';
-      const completion = `[run-bun-tests] ${verb} ${label} in ${totalMs}ms (exit ${exit})${tail}\n`;
+      const completion = `[run-bun-tests] ${verb} ${label} in ${totalMs}ms (exit ${exit})${killed ? ' ' + files.join(', ') : ''}${tail}\n`;
       process.stderr.write(completion);
       inspectStreamTails();
       appendEvidence(completion);
       if (streamFailure) process.stderr.write(`[run-bun-tests] FAIL: ${label} stream reported a failure or error\n`);
-      const outcome = { status: exit || evidenceError || streamFailure || reportFailurePersistenceError ? (exit || 1) : 0, wedged: killedForHang, overBudget: killedForBudget, evidenceError, streamFailure, where: where() };
-      if (escalation === null) resolve(outcome);
-      else resolve(escalation.then(() => outcome));
+      const outcome = () => ({ status: exit || evidenceError || cleanupError || streamFailure || reportFailurePersistenceError ? (exit || 1) : 0, wedged: killedForHang, overBudget: killedForBudget, phaseError: evidenceError ?? cleanupError, streamFailure, where: where() });
+      if (escalation === null) resolve(outcome());
+      else resolve(escalation.then(outcome));
     }
     child.on('close', settle);
     // After a kill, a process outside the tree that inherited the group's
     // pipes could hold them open and withhold 'close'; the group settles once
     // its own wrapper has exited and the pipes have had a moment to drain.
+    function closePipesAndSettle(code: number | null) {
+      if (settled) return;
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      settle(code);
+    }
     child.on('exit', (code) => {
       if (!killedForHang && !killedForBudget) return;
-      setTimeout(() => {
-        if (settled) return;
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        settle(code);
-      }, 5000).unref?.();
+      setTimeout(() => closePipesAndSettle(code), 5000).unref?.();
     });
   });
 }

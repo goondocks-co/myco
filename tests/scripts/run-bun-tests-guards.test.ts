@@ -506,14 +506,30 @@ describe('run-bun-tests guards', () => {
 
   test('samples, kills and fails a group that outlives its budget, leaving none of its processes', () => withReportDir(async (reports) => {
     const pidsFile = path.join(reports, 'fixture-children.pids');
+    fs.writeFileSync(path.join(reports, 'node'), 'ready');
+    const preload = path.join(reports, 'cleanup.mjs');
+    fs.writeFileSync(preload, `
+      const kill = process.kill;
+      let group;
+      process.kill = (pid, signal) => {
+        if (pid < 0 && signal === 'SIGTERM') group = pid;
+        if (pid === group) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+        return kill(pid, signal);
+      };
+    `);
     const { status, output, elapsedMs } = await runRunner(HANG_FIXTURE, {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(preload).href}`.trim(),
       ...REPORTS_EVERY_TEST,
       MYCO_RUNNER_HANG_FIXTURE: '1',
+      MYCO_RUNNER_CONFIG_READY_DIR: reports,
       MYCO_RUNNER_HANG_PIDS_FILE: pidsFile,
       MYCO_RUNNER_GROUP_BUDGET_MS: String(BUDGET_MS),
       MYCO_RUNNER_QUIET_MS: '500', MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '250',
       MYCO_RUNNER_REPORT_DIR: reports,
-    }, ['-t', 'blocks|token=s3cr3tvalue123']);
+    }, ['tests/fixtures/runner/dom_config_isolation_test.tsx', '-t', 'blocks|DOM preload|token=s3cr3tvalue123']);
+    expect(output).toContain('FAIL: node env cleanup SIGTERM');
+    if (process.platform === 'darwin') expect(output).not.toContain('FAIL: node env cleanup SIGKILL');
+    expect(output).toMatch(/FINISHED jsdom .*\(exit 0\)/);
 
     expect(status).toBe(124);
     expect(elapsedMs).toBeLessThan(RUN_BOUND_MS);

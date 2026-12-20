@@ -43,6 +43,22 @@ int main(int argc, char **argv) {
     return 0;
   }
   const pid_t pid = (pid_t)strtol(argv[1], NULL, 10);
+  if (argc == 3 && strcmp(argv[2], "live-group") == 0) {
+    int name[] = { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pid };
+    size_t bytes = 0;
+    if (sysctl(name, 4, NULL, &bytes, NULL, 0) < 0) { perror("group size"); return 1; }
+    if (!bytes) return 0;
+    struct kinfo_proc *members = malloc(bytes);
+    if (!members) return 1;
+    if (sysctl(name, 4, members, &bytes, NULL, 0) < 0) {
+      free(members); perror("group members"); return 1;
+    }
+    for (size_t i = 0; i < bytes / sizeof(*members); i++) {
+      if (members[i].kp_proc.p_stat != SZOMB) { puts("live"); break; }
+    }
+    free(members);
+    return 0;
+  }
   if (argc == 3 && strcmp(argv[2], "command") == 0) {
     const size_t ARGUMENT_BYTES_LIMIT = 1024 * 1024;
     int name[] = { CTL_KERN, KERN_PROCARGS2, pid };
