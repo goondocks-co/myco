@@ -168,7 +168,7 @@ describe('gates', () => {
     for (const key of ['x'.repeat(43), 'not-a-key', '']) {
       const res = await worker.fetch(withSource('/members/join', { method: 'POST', body: JSON.stringify({ key, machineId: 'machine_9' }) }), e.env);
       expect({ key: key.slice(0, 8), status: res.status, body: await res.json() })
-        .toEqual({ key: key.slice(0, 8), status: 200, body: { joined: false, code: 'enrollment_unknown', reason: 'enrollment key unknown' } });
+        .toEqual({ key: key.slice(0, 8), status: 200, body: { joined: false, code: 'enrollment_unknown', reason: expect.stringContaining('ask an administrator for a new one') } });
     }
     const started = await worker.fetch(withSource('/auth/device/start', { method: 'POST',
       body: JSON.stringify({ machineId: 'unapproved_machine', machineName: 'Unapproved', os: 'linux' }),
