@@ -46,7 +46,7 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
   };
   const event = async (db: RelationalStore, scale: number | 'long', kind: string, payload: Record<string, unknown>, expected: IngestResult) => {
     const body = { eventId: crypto.randomUUID(), sessionId: sessionOf(scale), kind, createdAt: 1_000, channel: 'cli', producer: { adapter: 'claude-code', version: '1' }, payload };
-    const answer = await handleEvents.invoke(await decide(db, handleEvents.declaration), { env: { ...env, afterResponse() {} }, now, form: 'object', body, delivery: { bodyBytes, turnEnd: false } } as never, () => now);
+    const answer = await handleEvents.invoke(await decide(db, handleEvents.declaration), { env: { ...env, afterResponse() {} }, now, form: 'object', body, delivery: { bodyBytes } } as never, () => now);
     expect(await answer.json()).toEqual(expected);
   };
   const projected = { persisted: true, projected: true } as const;

@@ -4,8 +4,7 @@
  * A turn starts when the member says so: a `turn` event with phase `start` (advertised, `MEMBER_FEATURES`), or the
  * prompt hook asking the Deployment for context (`POST /context/prompt`), which a member that predates the event still
  * does for every prompt it takes. It ends when the turn's end reaches the Deployment: a `turn` event with phase `end`,
- * the transcript the session's own turn-end hook ships (sent with `TURN_END_HEADER`; a transcript any other pass ships,
- * a backlog, a drain, an import, ends nothing), a response the member sends, or the session's end. What the
+ * a response the member sends, or the session's end. What the
  * Deployment's parse derives from a transcript ends nothing: bytes shipped mid-turn hold a reply the turn is still
  * writing. Every instant is the member's own clock: a context request's from its prompt's UUIDv7 id, and an event's
  * from its `createdAt`, so a turn event drained late from the spool still dates the turn it belongs to:
@@ -23,13 +22,9 @@
  * A session with an open turn reads as working (`read/catalog/sessions.ts`, `WORKING_CAP_MS`).
  */
 import { MAX_CLOCK_SKEW_MS, TRANSCRIPT_PARSE_ADAPTER } from '../constants.js';
-import { TURN_END_HEADER, TURN_KIND } from '@goondocks/myco-shared/member-protocol';
+import { TURN_KIND } from '@goondocks/myco-shared/member-protocol';
 
-/** The event kinds that end a turn: a response, and the session's end. A transcript segment ends one only when sent with `TURN_END_HEADER`. */
 const TURN_END_KINDS: ReadonlySet<string> = new Set(['response', 'session.end']);
-/** The kind that ends a turn only when its session's own turn-end hook sends it. */
-const TURN_END_SEGMENT_KIND = 'transcript.segment';
-export { TURN_END_HEADER };
 
 /** What the turn rules read of an event. */
 type TurnEvent = { kind: string; channel: string; producer: { adapter: string } };
@@ -37,15 +32,10 @@ type TurnEvent = { kind: string; channel: string; producer: { adapter: string } 
 /** Whether the member itself observed the event live: nothing an import carries, and nothing the Deployment's parse derives, moves a turn. */
 const observedLive = (e: TurnEvent): boolean => e.channel !== 'import' && e.producer.adapter !== TRANSCRIPT_PARSE_ADAPTER;
 
-/**
- * Whether an event ends its session's turn: a `turn` end, a response or an end the member sends, or the transcript its
- * own turn-end hook sends. Nothing an import carries does, and nothing the Deployment's parse derives: a transcript
- * shipped mid-turn reads as a reply the turn is still writing.
- */
-export function endsTurn(e: TurnEvent, turnEndHeader: boolean, payload: Record<string, unknown> = {}): boolean {
+export function endsTurn(e: TurnEvent, payload: Record<string, unknown>): boolean {
   if (!observedLive(e)) return false;
   if (e.kind === TURN_KIND) return payload.phase === 'end';
-  return TURN_END_KINDS.has(e.kind) || (e.kind === TURN_END_SEGMENT_KIND && turnEndHeader);
+  return TURN_END_KINDS.has(e.kind);
 }
 
 /**

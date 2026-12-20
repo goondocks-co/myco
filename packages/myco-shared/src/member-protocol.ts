@@ -48,12 +48,6 @@ export const PROTOCOL_HEADER = 'x-myco-protocol';
 export const MEMBER_SENT_AT_HEADER = 'x-myco-sent-at';
 
 /**
- * The header a member's turn-end hook sent on its own session's transcript before a turn's end had an event of its own.
- * The Deployment still reads it as the end of that session's open turn, from a machine on an older version.
- */
-export const TURN_END_HEADER = 'x-myco-turn-end';
-
-/**
  * A transcript segment the Deployment holds, as an overlap's answer names it. The whole key of a blob is enough to cite
  * and read it, so the answer carries a prefix: no blob reference takes one, and it still tells the bytes apart.
  */

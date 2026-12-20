@@ -127,7 +127,7 @@ describe('retained-hook replay reproduces the parity rows', () => {
     for (const kind of ['prompt', 'tool.use', 'response', 'plan']) expect({ kind, producers: [...producers(kind)] }).toEqual({ kind, producers: [] });
     // A turn's start and end are the member's own records of when the turn ran, not rows of it.
     const member = (rig.env.sqlite.query(`SELECT kind FROM events WHERE producer_adapter <> ? AND kind <> 'turn' ORDER BY received_at, rowid`).all(TRANSCRIPT_PRODUCER.adapter) as { kind: string }[]).map((r) => r.kind);
-    expect(member).toEqual(['session.start', 'transcript.segment', 'session.end', 'session.end']);
+    expect(member).toEqual(['session.start', 'transcript.segment', 'session.end']);
     expect(await rows('knowledge_git_provenance', ['capture_point'], 'capture_point')).toEqual([
       { capture_point: 'session_end' }, { capture_point: 'session_start' }, { capture_point: 'turn_end' },
     ]);

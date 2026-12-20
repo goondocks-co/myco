@@ -16,6 +16,7 @@ export function installGitProcessProbe(log: string, realGit: string) {
   ) => (command: string, args: string[], options: Options): Result | GitResult => {
     if (!isGit(command)) return run(command, args, options);
     record(args, 'start');
+    if (process.env.MYCO_TEST_KILL_ON_HEAD === '1' && args.includes('HEAD')) process.kill(process.pid, 'SIGKILL');
     return answer(args, options);
   };
   return mock.module('node:child_process', () => ({

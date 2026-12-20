@@ -125,11 +125,14 @@ export function keptRepositoryName(cwd: string, options: GitQueryBudget & { remo
 }
 
 /** Read HEAD at the boundary. Only unusual repository discovery needs a Git process here. */
-export function endGitHead(cwd: string, budget: HookBudget, now: number) {
+export function endGitHead(cwd: string, budget: HookBudget, at: number, clock: () => number) {
+  const now = clock();
+  const deadline = Math.min(at + END_STATUS_WINDOW_MS, budget.deadline);
+  if (now < at || now >= deadline) return {};
   const stat = directoryAt(cwd);
   if (stat === undefined) return {};
   const { headSha, branch } = gitHead(cwd, { askGit: askWithin(enrichmentBudget(budget, now, END_HEAD_CAP_MS)) });
-  if (headSha === undefined) return {};
+  if (headSha === undefined || clock() >= deadline) return {};
   const gitObservation: GitObservation | undefined = gitRedirected() ? undefined : { cwd: path.resolve(cwd), branch, device: stat.dev, inode: stat.ino };
   return { headSha, branch: branch === 'HEAD' ? '' : branch, gitObservation };
 }

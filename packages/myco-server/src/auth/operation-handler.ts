@@ -76,7 +76,7 @@ interface SessionInput {
   /** A member credential's own row and what its machine reports. Absent on a dashboard session. */
   credential?: PresentedCredential & { report: MachineReport };
   /** What came with an event beside its envelope: its length, its sender's clock and whether it ends a turn. */
-  delivery?: { bodyBytes: number; sentAt?: number; turnEnd: boolean };
+  delivery?: { bodyBytes: number; sentAt?: number };
   /** An upload whose body nothing has read yet. */
   upload?: Upload;
   /** Where a context request's stages are timed for its answer's header. */
