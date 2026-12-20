@@ -8,7 +8,7 @@ import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, MACHINE_SETTING_SPECS } fro
 import { commit, commitNamed, refused, type Bound } from '../db/index.js';
 import { isPlacing } from '../db/identity/placement-guard.js';
 import { clearUncaptured, clearUncapturedUnder, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
-import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL, waitingRoots } from '../db/sessions/uncaptured-roots.js';
+import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
 import { capturingRead, creationStillAllowed } from '../db/storage/projects.js';
 import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
@@ -216,13 +216,11 @@ export const repositoryReports = {
 
 /**
  * One page of the repositories the machines in scope could not capture, with the viewer's own machines named, and the
- * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them; a
- * first page that holds them all needs no second read.
+ * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them.
  */
 export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor }: { cursor?: string }) {
   if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
-  const page = await listUncaptured(db, { memberId, admitted, now }, { cursor });
-  const waiting = cursor === undefined && page.cursor === null ? page.rows : await waitingRoots(db, { memberId, admitted, now });
+  const { waiting, ...page } = await listUncaptured(db, { memberId, admitted, now }, { cursor });
   const groups = waitingGroups(waiting);
   const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups].map(row => row.machineId))]);
   return { ...page, waiting, groups, within: tellingFolder(waiting), sharedFolders: sharedNames(groups.map(group => group.folder.name)), names };

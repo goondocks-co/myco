@@ -15,6 +15,7 @@ import { folderWords, harnessSettingsFolders, removeRegistrationDirectories } fr
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { sweepWorkerServices, type WorkerServiceDeps } from './worker-service.js';
+import { pathWithin } from '@myco/utils/path-within.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { LocalVolume } from '../server/local-volume.js';
 import { resolveLocalPaths } from '../server/local.js';
@@ -57,10 +58,7 @@ const purgePathKey = (file: string, platform = process.platform): string =>
 export function unsafePurgePath(target: string, userHomes: readonly string[], cwd: string, platform = process.platform): boolean {
   const paths = platform === 'win32' ? path.win32 : path;
   const key = purgePathKey(target, platform);
-  const containsUser = userHomes.some(user => {
-    const relative = paths.relative(key, purgePathKey(user, platform));
-    return relative === '' || (!relative.startsWith(`..${paths.sep}`) && relative !== '..' && !paths.isAbsolute(relative));
-  });
+  const containsUser = userHomes.some(user => pathWithin(key, purgePathKey(user, platform), paths) !== null);
   return key === purgePathKey(paths.parse(key).root, platform) || containsUser || key === purgePathKey(cwd, platform);
 }
 

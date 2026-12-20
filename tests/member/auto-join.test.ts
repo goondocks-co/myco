@@ -161,7 +161,8 @@ describe('where a repository stands', () => {
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, leaves)).toBe('outside_folders');
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, { ...leaves, connectRoots: { [rootKeyFor(outside, mycoHome)]: '' } })).toBe('connected');
     // A folder never asked about, by its path or its key, or a dismissal, ends the question wherever the repository lies.
-    for (const root of [inside, outside]) {
+    // Two dots may begin a folder's name.
+    for (const root of [inside, outside, repository(path.join(base, '..staging'), 'widget', null)]) {
       const repo = { root, rootKey: rootKeyFor(root, mycoHome) }, none = { quietRoots: [], quietFolders: {}, dismissedRoots: {} };
       const asked = (over: Partial<Parameters<typeof askedAbout>[1]>) => askedAbout(repo, { ...none, ...over }, mycoHome);
       expect([asked({}), asked({ quietRoots: [path.join(base, 'else')] }), asked({ quietFolders: { [repo.rootKey]: 'itself' } })]).toEqual([true, true, true]);

@@ -357,7 +357,7 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
     // A transcript that arrived on a live channel is no longer a backfill's:
     // the overlay is resolved with the segment's own write.
     lifecycle: { dates: presentedDatesAfterSegment({ project: ctx.projectId, session: e.sessionId, gate: lifecycleGate(ctx, e), transcriptId, baseOffset }) },
-    reads: [...segmentReads(ctx.projectId, { transcriptId, baseOffset, blob })],
+    reads: [...segmentReads(ctx.projectId, { transcriptId, baseOffset, length, blob })],
     refusal: refused,
     heldDuplicate: duplicate,
     conflict: () => 'transcript segment already stored',

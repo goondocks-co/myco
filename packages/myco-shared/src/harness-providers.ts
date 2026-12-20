@@ -35,10 +35,3 @@ export function credentialEnvFor(harness: string, key: string): Record<string, s
 
 /** Which kind of credential a stored value is: a subscription token or an API key, told apart by its prefix. */
 export const credentialKind = (key: string): HarnessCredentialKind => key.startsWith(SUBSCRIPTION_TOKEN_PREFIX) ? 'subscription' : 'api-key';
-
-/** A retained provider runtime uses the same credential-kind declaration as its driver. */
-export function providerCredentialEnv(provider: HarnessProvider, key: string): Record<string, string> {
-  const kind = credentialKind(key);
-  const harness = Object.entries(HARNESS_CREDENTIALS).find(([, declared]) => declared.provider === provider && (declared.accepts ?? ['api-key']).includes(kind));
-  return harness === undefined ? {} : credentialEnvFor(harness[0], key);
-}

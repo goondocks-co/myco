@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathWithin } from '../utils/path-within.js';
 
 import { exclusiveTranscriptDiscovery } from '../member/settings-folder-paths.js';
 import { resolveMycoHome } from '../paths/home.js';
@@ -292,8 +293,8 @@ export function sessionIdFromTranscriptPath(
   const idPattern = discovery.sessionIdPattern ?? DEFAULT_SESSION_ID_PATTERN;
   for (const pattern of discovery.patterns) {
     for (const root of discovery.roots) {
-      const relative = path.relative(expandRoot(root, env, mycoHome), filePath);
-      if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) continue;
+      const relative = pathWithin(expandRoot(root, env, mycoHome), filePath);
+      if (!relative) continue;
       const names = relative.split(path.sep);
       const segments = patternSegments(pattern, null, idPattern);
       if (names.length !== segments.length) continue;

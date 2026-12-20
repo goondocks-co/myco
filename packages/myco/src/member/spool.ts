@@ -959,8 +959,7 @@ export class MemberSpool {
         }, now());
         if (result.endedBy === 'drained') result.endedBy = 'unreadable';
       } else if (i >= records.length && records.length > 0) {
-        // Deleted once every record is acknowledged. Turn-end marks live in their own file and are no reason to keep
-        // it. A line this pass could not parse is already logged (`refused.jsonl`) below the mark, and pins nothing.
+        // Deleted once every record is acknowledged. A line this pass could not parse is already logged (`refused.jsonl`) below the mark, and pins nothing.
         const deleted = this.buffer(sessionId).deleteIfSync((fresh) => {
           if (fresh.length > i) return false;
           const state = readSessionStateUnlocked(this.dir, sessionId);

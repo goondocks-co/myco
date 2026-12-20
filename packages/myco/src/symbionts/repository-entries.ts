@@ -8,6 +8,7 @@ import { MEMBER_PLUGIN_MARKER, MYCO_PLUGIN_FILE_MARKER } from '@myco/symbionts/l
 import { expandHome, resolveHomeDir } from '@myco/paths/home.js';
 import { canonicalPath, resolveRepositoryRoot } from '@myco/utils/git-files.js';
 import { runGitAnswer } from '@myco/utils/git.js';
+import { pathWithin } from '@myco/utils/path-within.js';
 
 export type RepositoryEntry = { root: string; file: string } & (
   | { kind: 'found'; entry: string }
@@ -42,8 +43,7 @@ export function repositoryMycoEntries(roots: Iterable<string>): RepositoryEntry[
   const home = canonicalPath(resolveHomeDir());
   const found: RepositoryEntry[] = [];
   for (const root of new Set([...roots].map(root => path.resolve(root)))) {
-    const homeRelative = path.relative(canonicalPath(root), home);
-    if (homeRelative === '' || (homeRelative !== '..' && !homeRelative.startsWith('..' + path.sep) && !path.isAbsolute(homeRelative))) continue;
+    if (pathWithin(canonicalPath(root), home) !== null) continue;
     if (repositoryAt(root) === null) continue;
     for (const target of targets) {
       const file = path.join(root, target);

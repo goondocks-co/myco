@@ -801,15 +801,6 @@ export async function writeSwitchedEmbedding(
   return written === 'applied';
 }
 
-/** Current task capabilities and live-project admission for the retained run protocol. */
-export async function taskWorkEnabled(db: RelationalStore, projectId: string, task: string | null, options: { dryRun?: boolean } = {}): Promise<boolean> {
-  if (isCurationPreview(task, options)) return projectWorkEnabled(db, projectId);
-  const gate = task === null ? null : admissionForTask(task);
-  return gate?.kind === 'capability'
-    ? settingsWriter(db).capabilityEnabled(projectId, gate.capability)
-    : projectWorkEnabled(db, projectId);
-}
-
 /** Enabled capabilities for every stored Project or the Projects named, in one statement. */
 export function enabledCapabilities(db: RelationalStore, capabilities: readonly ProjectCapability[], projects?: string | readonly string[]): Promise<EnabledCapability[]> {
   return rows(db, enabledCapabilitiesRead(capabilities, projects));

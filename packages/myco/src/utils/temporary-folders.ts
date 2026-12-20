@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { canonicalPath } from './git-files.js';
+import { pathWithin } from './path-within.js';
 
 /** The configured temporary folders, or the system temporary folders. */
 export function temporaryFolders(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -22,8 +23,8 @@ export function cacheFolders(home: string, env: NodeJS.ProcessEnv = process.env)
 export function isAgentScratchDirectory(directory: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const recordedPaths = [path.resolve(directory), canonicalPath(directory)];
   return temporaryFolders(env).some((folder) => [path.resolve(folder), canonicalPath(folder)].some((root) => recordedPaths.some((recorded) => {
-    const relative = path.relative(root, recorded);
-    return !relative.startsWith('..') && !path.isAbsolute(relative)
+    const relative = pathWithin(root, recorded);
+    return relative !== null
       && /(?:^|[\\/])claude-[^\\/]+[\\/](?:.*[\\/])?scratchpad(?:[\\/]|$)/.test(path.join(path.basename(root), relative));
   })));
 }

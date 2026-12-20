@@ -31,6 +31,7 @@
 import nodeFs from 'node:fs';
 const { accessSync, constants, mkdirSync, realpathSync, statSync, writeFileSync } = nodeFs;
 import { delimiter, dirname, join } from 'node:path';
+import { isProgram } from '../../utils/is-program.js';
 import { execFileSync } from '@goondocks/myco-shared/child-process';
 import { RUN_REPOSITORY_DIR, SOURCE_GIT_READ_COMMANDS } from '@goondocks/myco-shared/repository';
 
@@ -345,22 +346,12 @@ export function shellSetupScript(shimDir: string): string {
   ].join('\n');
 }
 
-/** Whether this file is an executable regular file. */
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /** The machine's Git: the first executable `git` on the worker's PATH that reads the configuration the confinement relies on. */
 function machineGit(path: string | undefined): string | null {
   for (const dir of (path ?? '').split(delimiter)) {
     if (dir === '') continue;
     const candidate = join(dir, 'git');
-    if (!executable(candidate)) continue;
+    if (!isProgram(candidate)) continue;
     let version: string;
     try {
       version = execFileSync(candidate, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, env: { PATH: path ?? '' } });

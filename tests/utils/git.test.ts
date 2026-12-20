@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { isProgram } from '@myco/utils/is-program.js';
 import { findGitBinary, runGitAnswer, type GitResolveDeps } from '@myco/utils/git.js';
 
 function deps(over: Partial<GitResolveDeps> & { present?: string[] }): GitResolveDeps {
@@ -58,6 +61,14 @@ describe('findGitBinary', () => {
     expect(findGitBinary(deps({ platform: 'linux', env: { PATH: '/custom/bin' }, present: [onPath] }))).toBe(onPath);
     expect(findGitBinary(deps({ platform: 'linux', env: { PATH: '' }, present: [] }))).toBe('git');
   });
+});
+
+it.skipIf(process.platform === 'win32')('passes over a git on PATH that cannot be started', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-git-')), [inert, git] = ['a', 'b'].map((name) => path.join(dir, name, 'git')) as [string, string];
+  try {
+    for (const file of [inert, git]) { fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, '', { mode: file === git ? 0o755 : 0o644 }); }
+    expect(findGitBinary({ platform: process.platform, env: { PATH: `${path.dirname(inert)}:${path.dirname(git)}` }, existsFile: isProgram })).toBe(git);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 describe('runGitAnswer', () => {

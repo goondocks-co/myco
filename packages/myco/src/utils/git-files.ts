@@ -23,6 +23,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathWithin } from './path-within.js';
 
 /** The answer that sends the caller to git: the layout is one this reader does not decide. */
 export const UNUSUAL = Symbol('git-files: unusual layout');
@@ -138,8 +139,7 @@ export function resolveRepositoryRoot(
   const recorded = canonicalRootIdentity(cwd);
   const matches = new Set<string>();
   for (const { worktree, root } of opts.retained?.() ?? retainedWorktreeRecords(retainedRoots, env)) {
-    const relative = path.relative(canonicalRootIdentity(worktree), recorded);
-    if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) matches.add(root);
+    if (pathWithin(canonicalRootIdentity(worktree), recorded) !== null) matches.add(root);
   }
   return matches.size === 1 ? [...matches][0] : null;
 }

@@ -1,6 +1,7 @@
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import path from 'node:path';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
+import { pathWithin } from '../utils/path-within.js';
 import { defaultMembership } from './default-deployment.js';
 import { resolveCredential, resolveMemberProjectRoot, type CredentialSource } from './credential.js';
 import { rootKeyFor } from './auto-join.js';
@@ -51,8 +52,8 @@ export function prepareMemberTranscriptScope(route: MemberRoutingIdentity, mycoH
 /** A member-owned transcript can be consumed only by its pinned Deployment and Project. */
 export function assertMemberTranscriptDestination(file: string, route: MemberRoutingIdentity, mycoHome: string, pendingRootKey?: string): void {
   const root = path.join(memberRoot(mycoHome), 'transcripts');
-  const relative = path.relative(root, path.resolve(file));
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  const relative = pathWithin(root, path.resolve(file));
+  if (relative === null) {
     if (isMemberOwnedTranscriptPath(file, mycoHome)) throw new TranscriptDestinationError('mismatch', 'Plugin transcript belongs to another member home');
     return;
   }
@@ -87,8 +88,8 @@ export function assertMemberTranscriptDestination(file: string, route: MemberRou
 
 /** The verified namespace of a member-owned raw transcript, or null for a harness-owned file. */
 export function memberTranscriptScopeForPath(file: string, route: MemberRoutingIdentity, mycoHome: string, pendingRootKey?: string): string | null {
-  const relative = path.relative(path.join(memberRoot(mycoHome), 'transcripts'), path.resolve(file));
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  const relative = pathWithin(path.join(memberRoot(mycoHome), 'transcripts'), path.resolve(file));
+  if (relative === null) return null;
   assertMemberTranscriptDestination(file, route, mycoHome, pendingRootKey);
   const parts = relative.split(path.sep);
   return parts.length === 4 ? `${parts[0]}/${parts[1]}` : null;
@@ -122,8 +123,7 @@ export function legacyTranscriptDestination(file: string, mycoHome: string): Mem
 
 /** Whether a transcript belongs to the binary-managed raw capture store. */
 export function isMemberOwnedTranscriptPath(file: string, mycoHome?: string): boolean {
-  const relative = mycoHome === undefined ? '..' : path.relative(path.join(memberRoot(mycoHome), 'transcripts'), path.resolve(file));
-  if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return true;
+  if (mycoHome !== undefined && pathWithin(path.join(memberRoot(mycoHome), 'transcripts'), path.resolve(file)) !== null) return true;
   const absolute = path.resolve(file);
   const marker = `${path.sep}member${path.sep}transcripts${path.sep}`;
   const boundary = absolute.lastIndexOf(marker);

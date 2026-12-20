@@ -31,6 +31,7 @@ import { mycoToolNamed } from './acp-myco.js';
 import { grantsCall, SERVER_GRANT, SHELL_TOOL, type RunGrant } from './grant.js';
 import { sourceToolAllows } from './source-access.js';
 import { recordOf, stringOf } from './stream.js';
+import { pathWithin } from '../../utils/path-within.js';
 
 /** The protocol's kind for a call it has no narrower kind for, which is the kind an MCP tool's call carries. */
 const UNKINDED = 'other';
@@ -94,8 +95,7 @@ function runsInside(toolCall: Record<string, unknown>, runDir: string): boolean 
     return WORKING_DIRECTORY_FIELDS.every((field) => {
       const named = stringOf(input?.[field]);
       if (named === null) return true;
-      const path = relative(root, physical(resolve(root, named)));
-      return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+      return pathWithin(root, physical(resolve(root, named))) !== null;
     });
   } catch {
     return false;

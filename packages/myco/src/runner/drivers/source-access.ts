@@ -1,5 +1,6 @@
 import nodeFs from 'node:fs';
 import nodePath from 'node:path';
+import { pathWithin } from '../../utils/path-within.js';
 import { RUN_REPOSITORY_DIR, RUN_REPOSITORY_DIGESTS_FILE } from '@goondocks/myco-shared/repository';
 import { RUN_INSTRUCTIONS_FILES } from '../mcp-config.js';
 
@@ -70,8 +71,7 @@ export function sourceAccess(runDir: string): SourceAccess {
 
 /** Whether the resolved target is within a physical root on the active platform. */
 function contained(root: string, target: string, path = nodePath): boolean {
-  const relative = path.relative(root, target);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  return pathWithin(root, target, path) !== null;
 }
 
 /** Explicit paths resolve physically; search roots use the run's cached, link-excluded checkout. */

@@ -30,6 +30,7 @@ import path from 'node:path';
 import { getAtPath } from '../utils/dot-path.js';
 import { canonicalPath, canonicalRootIdentity, resolveRepositoryRoot, repositoryRootResolver } from '../utils/git-files.js';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
+import { pathWithin } from '../utils/path-within.js';
 export { canonicalPath } from '../utils/git-files.js';
 import { manifestTranscriptDiscovery } from './transcript-discovery.js';
 
@@ -135,8 +136,8 @@ export function mappingCovers(mapping: DirectoryMapping, dir: string): boolean {
   if (!from.endsWith('*')) return rootContaining(dir, [from]) !== null;
   const prefix = from.slice(0, -1);
   const parent = path.dirname(prefix);
-  const relative = path.relative(parent, dir);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  const relative = pathWithin(parent, dir);
+  if (!relative) return false;
   return relative.split(path.sep)[0].startsWith(path.basename(prefix));
 }
 

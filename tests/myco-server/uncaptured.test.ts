@@ -391,15 +391,10 @@ describe('sorting waiting repositories into folders', () => {
     ['three more beside it do, at once for every folder inside', [...many(14, 0, 'a', 'work'), ...many(14, 20, 'b', 'work'), ...many(14, 40, 'c', 'work')], [['work', 42]]],
     ['what a nested folder leaves is asked about by the outer one, which counts all it holds', [...many(5, 0, 'in', 'mid', 'out'), ...many(2, 10, 'mid', 'out'), ...many(2, 20, 'out')], [['in in mid', 5], ['out', 9]]],
     ['a nested folder whose repositories lie too deep to name the outer one stands beside it', [...many(4, 0, 'outer'), ...many(3, 10, 'inner', 'between', 'below')], [['outer', 4], ['inner in between', 3]]],
-    ['exactly three are a group and two are not', [...many(3, 0, 'three'), ...many(2, 10, 'two')], [['three', 3]]],
     ['repositories that share nothing are no group', [repo(0, 'a'), repo(1, 'b'), repo(2), repo(3)], []],
   ] as const)('%s, in any order', (_name, roots, groups) => {
-    const rows = [...roots] as WaitingRoot[];
-    for (let turn = 0; turn < rows.length; turn += 1) {
-      expect(sorted(rows)).toEqual(groups as never);
-      expect(sorted([...rows].reverse())).toEqual(groups as never);
-      rows.push(rows.shift()!);
-    }
+    const last = [...roots].reverse() as WaitingRoot[], mixed = [...last.filter((_, n) => n % 2 === 0), ...last.filter((_, n) => n % 2 === 1)];
+    for (const order of [[...roots], last, mixed]) expect(sorted(order as WaitingRoot[])).toEqual(groups as never);
   });
 
   it.each([

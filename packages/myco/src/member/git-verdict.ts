@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
 import { findGitBinary, runGitAnswer } from '../utils/git.js';
+import { isProgram } from '../utils/is-program.js';
 import { INCLUDE_CONFIG, locateRepo, UNUSUAL, type RepoFilesDeps, type RepoLayout, type Unusual, type Unverified } from '../utils/git-files.js';
 import { ensureMemberDir, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
@@ -222,7 +223,7 @@ function includesAnother(files: string[]): boolean {
  * key as missing. `sources` are the system configs git named when the verdict was asked.
  */
 export function verdictKey(layout: RepoLayout, env: NodeJS.ProcessEnv = process.env, sources: string[] = [], platform: NodeJS.Platform = process.platform): string | null {
-  const git = findGitBinary({ platform, env, existsFile: (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } } });
+  const git = findGitBinary({ platform, env, existsFile: (file) => isProgram(file, platform === 'win32') });
   const entries: [string, 'lstat' | 'stat'][] = [
     [layout.top, 'stat'],
     [path.join(layout.top, '.git'), 'lstat'],

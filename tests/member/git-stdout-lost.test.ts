@@ -101,31 +101,13 @@ describe('a git stdout lost in transit', () => {
     expect(git.armsLeft()).toBe(1);
   });
 
-  it('resolves a capture hook\'s registry credential from the checkout and records no missed capture', () => {
-    git.loseNext(1);
-    const credential = hookCredential(checkout);
+  it.each(['the checkout', 'a subdirectory', 'a linked worktree'])('resolves a capture hook\'s registry credential from %s and records no missed capture', (from) => {
+    const at = from === 'the checkout' ? checkout : from === 'a subdirectory' ? path.join(checkout, 'pkg', 'src') : linkedWorktree();
+    fs.mkdirSync(at, { recursive: true });
+    if (from === 'the checkout') git.loseNext(1); else git.loseNext(1, '--git-common-dir');
+    const credential = hookCredential(at);
     expect(git.armsLeft()).toBe(1);
-    expect(credential?.root).toBe(checkout);
-    expect(credential?.projectId).toBe('proj_1');
-    expectNoMissedCapture();
-  });
-
-  it('resolves a capture hook\'s registry credential from a subdirectory and records no missed capture', () => {
-    const sub = path.join(checkout, 'pkg', 'src');
-    fs.mkdirSync(sub, { recursive: true });
-    git.loseNext(1, '--git-common-dir');
-    const credential = hookCredential(sub);
-    expect(git.armsLeft()).toBe(1);
-    expect(credential?.root).toBe(checkout);
-    expectNoMissedCapture();
-  });
-
-  it('resolves a capture hook\'s registry credential from a linked worktree and records no missed capture', () => {
-    const worktree = linkedWorktree();
-    git.loseNext(1, '--git-common-dir');
-    const credential = hookCredential(worktree);
-    expect(git.armsLeft()).toBe(1);
-    expect(credential?.root).toBe(checkout);
+    expect(credential).toMatchObject({ root: checkout, projectId: 'proj_1' });
     expectNoMissedCapture();
   });
 

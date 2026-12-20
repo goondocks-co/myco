@@ -27,10 +27,6 @@ export const RUN_ID_PREFIX = 'run_';
  */
 export const FOREIGN_LINEAGE_REVOKER = 'foreign-lineage-restore';
 
-/** Titling: how many of a session's earliest user prompts (with their first response) reach the model. */
-export const MAX_MATERIAL_PROMPTS = 12;
-/** Titling: the material's total character budget. */
-export const MAX_MATERIAL_CHARS = 8_000;
 /** Titling: each prompt or response excerpt is cut to this many characters. */
 export const MATERIAL_EXCERPT_CHARS = 600;
 /** Titling: how many automatic attempts a worker may take on one session before the clock stops asking. */
