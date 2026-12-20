@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
-import { isMemberHome } from '../member/home-role.js';
 import { isDevelopmentVersion } from '../../scripts/release-policy.mjs';
 import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { readInstallMarker, versionBinaryPath, versionsDir, type InstallMarker } from '../install/managed-binary.js';
@@ -832,7 +831,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
               && marker !== null && path.resolve(marker.bin) === path.resolve(binaryPath) && marker.version === tx.toVersion
               && marker.binary_sha256?.toLowerCase() === crypto.createHash('sha256').update(fs.readFileSync(binaryPath)).digest('hex');
           } catch (error) { log('runner update health verification failed: ' + sanitizeRunnerUpdateReason(String(error))); }
-          if (pairMatches && finishRunnerUpdate(tx, 'updated', isMemberHome(home) ? 'agents_refresh_pending' : undefined, now())) {
+          if (pairMatches && finishRunnerUpdate(tx, 'updated', undefined, now())) {
             cleanupGuardian();
             return 'continue';
           }

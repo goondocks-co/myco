@@ -359,7 +359,7 @@ describe('runner update helper', () => {
   });
 });
 
-it('leaves member refresh pending after a healthy runner update without running interactive setup', async () => {
+it('records a healthy runner update on a member machine with nothing left to do', async () => {
   const f = fixture('member-refresh-failed');
   writeDeploymentMembership({ serverUrl, token: 'fixture', machineId: 'member', joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
   f.deps.start = () => {
@@ -368,9 +368,8 @@ it('leaves member refresh pending after a healthy runner update without running 
     return { unitFile: 'fixture', loaded: true, running: true, changed: true };
   };
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({
-    result: 'updated', reason: 'agents_refresh_pending',
-  });
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'updated' });
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).not.toHaveProperty('reason');
   expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
 });
 
