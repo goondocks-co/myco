@@ -40,7 +40,7 @@ function fakeDeployment() {
     async fetch(request) {
       if (new URL(request.url).pathname === '/health') return Response.json({ status: 'ok' });
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
-      const message = await request.json() as { jsonrpc: '2.0'; id?: number | string; method: string; params?: { protocolVersion?: string } };
+      const message = await request.json() as { jsonrpc: '2.0'; id?: number | string; method: string; params?: { protocolVersion?: string; arguments?: { op?: string } } };
       const hint = request.headers.get(HINT);
       seen.push({ method: message.method, hint });
       if (request.headers.get('authorization') !== `Bearer ${TOKEN}`) return new Response(null, { status: 401 });
@@ -49,10 +49,12 @@ function fakeDeployment() {
         issued = `1.${crypto.randomUUID()}.${digest}`;
         return Response.json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params?.protocolVersion ?? '2025-03-26', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'fake', version: '1' } } }, { headers: { [HINT]: issued } });
       }
-      if (message.method === 'tools/list' && failNextList) { failNextList = false; listedAfterNotice = true; return new Response('unavailable', { status: 503 }); }
+      if (message.method === 'tools/list' && failNextList) { failNextList = false; return new Response('unavailable', { status: 503 }); }
       if (message.method === 'tools/list') listedAfterNotice = true;
       const result = message.method === 'tools/list' ? { tools: [{ name: 'myco_plans', inputSchema: { type: 'object' } }] } : { content: [{ type: 'text', text: 'listed' }], structuredContent: { result: { plans: [] } } };
       const body = { jsonrpc: '2.0', id: message.id, result };
+      // A call whose answer, headers included, arrives only after the rebuild, so only request ownership keeps it.
+      if (message.params?.arguments?.op === 'slow') { while (!listedAfterNotice) await Bun.sleep(20); await Bun.sleep(300); return Response.json(body); }
       const stale = hint !== null && hint.endsWith(`.${digest}`) === false && /^1\.[0-9a-f-]{36}\.[0-9a-f]{16}$/.test(hint);
       if (message.method === 'tools/call' && stale && (request.headers.get('accept') ?? '').includes('text/event-stream')) {
         const encoder = new TextEncoder();
@@ -106,13 +108,14 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
   fake.change();
   fake.failRefresh();
   const order: string[] = [];
-  client.setNotificationHandler('notifications/tools/list_changed', async () => { notices.push('changed'); order.push('notice'); });
+  // Like Claude Code, the agent lists its tools again on the notice; the first list fails, so the bridge rebuilds while the call's answer is still held.
+  client.setNotificationHandler('notifications/tools/list_changed', async () => { notices.push('changed'); order.push('notice'); void client.callTool({ name: 'myco_plans', arguments: { op: 'slow' } }).then(() => order.push('slow')); void client.listTools().then(({ tools }) => order.push(`listed ${tools.length}`)); });
   const answered = await client.callTool({ name: 'myco_plans', arguments: { op: 'list' } });
   order.push('result');
   const deadline = Date.now() + 2_000;
-  while (notices.length === 0 && Date.now() < deadline) await Bun.sleep(20);
-  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, order, calls: fake.seen.filter((row) => row.method === 'tools/call').length, hint: fake.seen.filter((row) => row.method === 'tools/call').at(-1)?.hint, inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
-    .toEqual({ plans: [], notices: ['changed'], order: ['notice', 'result'], calls: 1, hint: held, inits: [null] });
+  while (!order.includes('slow') && Date.now() < deadline) await Bun.sleep(20);
+  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, order, calls: fake.seen.filter((row) => row.method === 'tools/call').length, hints: [...new Set(fake.seen.filter((row) => row.method !== 'initialize').slice(1).map((row) => row.hint))], inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
+    .toEqual({ plans: [], notices: ['changed'], order: ['notice', 'listed 1', 'result', 'slow'], calls: 2, hints: [held], inits: [null] });
 }
 
 it.skipIf(process.platform === 'win32')('keeps the connection hint across a plain rebuild and delivers the notice with the result', async () => {
