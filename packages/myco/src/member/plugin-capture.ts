@@ -68,7 +68,7 @@ export function recoverPluginCapture(spool: MemberSpool, now: () => number, sour
       if (pointer === null) throw new Error('Recovered plugin transcript is unavailable');
       const size = fs.statSync(file).size;
       if (state.transcript?.transcriptId === pointer.transcriptId && pointer.nextOffset >= size) continue;
-      spool.appendTurnEnd(scope.sessionId, { slot: 'primary', transcriptId: pointer.transcriptId, atSize: size }, next => {
+      spool.appendAndRecord(scope.sessionId, [], next => {
         next.agent = scope!.agent;
         next.transcript = pointer;
         next.hookAt = now();

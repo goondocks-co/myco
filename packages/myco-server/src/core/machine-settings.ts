@@ -241,7 +241,7 @@ export async function machineBlockFor(
   throw new Error('Machine settings changed while preparing their revision.');
 }
 
-type RootsWrite = { applied: true; changed: boolean } | Extract<MachineWrite, { applied: false }>;
+type RootsWrite = { applied: true; changed: boolean } | Extract<MachineWrite, { applied: false }> & { /** The leaf that refused its edit. */ leaf?: string };
 /** The stored text of the leaves that place a machine's repositories, by leaf. */
 export type RootDocuments = ReadonlyMap<string, string>;
 
@@ -297,7 +297,7 @@ async function editMachineRoots(
       const edited = leafEdit(documents, edit);
       if ('refused' in edited) {
         if (edit.optional) continue;
-        return { applied: false, reason: 'invalid_value', detail: refusal(edit, edited) };
+        return { applied: false, reason: 'invalid_value', detail: refusal(edit, edited), leaf: edit.leaf };
       }
       if (edited.value !== (edited.previous ?? JSON.stringify(MACHINE_LEAF_SPECS[edit.leaf]!.default))) changed.push(edited);
     }
@@ -339,7 +339,7 @@ export function dismissMachineRoot(
     { leaf: DISMISSED_ROOTS_LEAF, edit: current => ({ ...current, [rootKey]: label }) },
     ...(folder === null ? [] : [{ leaf: QUIET_ROOTS_LEAF, edit: (current: object) => (current as string[]).includes(folder) ? current : [...current as string[], folder] }]),
   ], alongside, ({ leaf }, { refused, current }) => leaf === DISMISSED_ROOTS_LEAF && Object.keys(current ?? {}).length >= limit
-    ? `this machine already holds ${limit} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one`
+    ? `this machine already holds ${limit} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one that GET /api/machines/${machineId}/settings lists under ${DISMISSED_ROOTS_LEAF}`
     : refused);
 }
 

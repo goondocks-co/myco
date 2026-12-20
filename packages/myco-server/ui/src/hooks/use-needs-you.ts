@@ -80,7 +80,12 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
       if (admin) { void attentionQuery.refetch(); server.refetch(); }
       if (signedIn) void repositoriesQuery.refetch();
     },
-    repositories: { items: repositories.data?.items, groups: repositories.data?.groups, waiting: repositories.data?.waiting, pending: signedIn && repositories.pending, error: repositories.error },
+    repositories: { items: repositories.data?.items, groups: repositories.data?.groups, waiting: repositories.data?.waiting, pending: signedIn && repositories.pending,
+      error: repositoriesQuery.isFetchNextPageError ? null : repositories.error,
+      rest: {
+        hasMore: repositoriesQuery.hasNextPage, pending: repositoriesQuery.isFetchingNextPage, error: repositoriesQuery.isFetchNextPageError ? repositoriesQuery.error : null,
+        more: () => { void repositoriesQuery.fetchNextPage({ cancelRefetch: false }); },
+      } },
     server,
     projects: (projects.data?.projects ?? []).filter((p) => !isArchived(p)).map((p) => ({ projectId: p.projectId, name: p.name })),
     now,

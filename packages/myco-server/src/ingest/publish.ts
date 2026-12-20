@@ -378,13 +378,14 @@ class SessionPublication {
         || (endDue !== null && t.size <= (publication.awaitedSize ?? t.size))) return;
       Object.assign(publication, { state: 'active', diagnostic: undefined, failure: null, awaitedSize: null, changed: true });
     }
-    if (publication.state === 'awaiting' && t.size <= (publication.awaitedSize ?? -1)) {
-      if (endDue === null) return;
-      if (endDue > this.now) {
-        this.scanDue = Math.min(this.scanDue ?? endDue, endDue);
-        return;
+    /** Whether the last record is still half-written: only the complete ones before it can close. */
+    const waiting = (): boolean => publication.state === 'awaiting' && t.size <= (publication.awaitedSize ?? -1);
+    if (waiting()) {
+      if (endDue !== null && endDue <= this.now) publication.state = 'active';
+      else {
+        if (endDue !== null) this.scanDue = Math.min(this.scanDue ?? endDue, endDue);
+        if (!this.quietUnfinished(publication)) return;
       }
-      publication.state = 'active';
     }
     await this.batch.writer.readState(t.transcript_id);
     if (publication.offset === 0 || t.publication_parser_version === 0) this.batch.writer.states.delete(t.transcript_id);
@@ -459,8 +460,9 @@ class SessionPublication {
         });
         Object.assign(publication, {
           offset: window.to, segmentLines: window.segmentLines, openPromptId: window.openPromptId, unfinished,
-          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, state: 'active', diagnostic: publication.diagnostic ?? window.warning,
-          setAside: addSetAside(publication.setAside, window.setAside), failure: null, awaitedSize: null,
+          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, diagnostic: publication.diagnostic ?? window.warning,
+          ...(waiting() ? {} : { state: 'active', awaitedSize: null }),
+          setAside: addSetAside(publication.setAside, window.setAside), failure: null,
           placedRecords: null, placedDigest: null, changed: true,
         });
         this.continuationChanged = true;
@@ -470,17 +472,18 @@ class SessionPublication {
     for (;;) {
       if (this.spent()) { this.more = true; return; }
       const context = this.batch.writer.states.get(t.transcript_id);
-      if (publication.offset >= t.size) {
-        if (publication.unfinished !== 1 || context?.mycoParserUnfinished !== 1) return;
-        if (terminalRule(this.target(publication, persistence), this.now, this.limits) === undefined) return;
-      }
+      const target = this.target(publication, persistence);
+      if (waiting()) target.size = publication.offset;
+      if (publication.offset >= target.size && (publication.unfinished !== 1 || context?.mycoParserUnfinished !== 1
+        || terminalRule(target, this.now, this.limits) === undefined)) return;
       const from = publication.offset;
       const wasUnfinished = publication.unfinished;
       try {
-        const report = await parseOnce(this.env, this.target(publication, persistence), this.now, {
+        const report = await parseOnce(this.env, target, this.now, {
           ...this.limits, calls: Math.max(1, this.limits.calls - this.batch.calls),
         });
         this.batch.calls += report.calls;
+        if (report.failure === 'awaiting_bytes' && this.quietUnfinished(publication)) continue;
         if (report.nextOffset === null || publication.state !== 'active') return;
         if (publication.offset === from && (from < t.size || publication.unfinished === wasUnfinished)) return;
       } catch (error) {
@@ -526,6 +529,11 @@ class SessionPublication {
   private recordFault(publication: Publication, failure: string): void {
     publication.fault = failure;
     emit({ kind: 'document_transcript_fault', projectId: this.projectId, transcriptId: publication.transcript.transcript_id, failure });
+  }
+
+  /** Whether the complete records leave a reply or a call open on a transcript that has gone quiet. */
+  private quietUnfinished({ unfinished, transcript }: Publication): boolean {
+    return unfinished === 1 && transcript.last_received_at <= this.now - TRANSCRIPT_IDLE_MS;
   }
 
   private unfinishedDue({ transcript }: Publication): number {

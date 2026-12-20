@@ -68,15 +68,39 @@ export function waitingGroups(waiting: readonly WaitingRoot[]): WaitingGroup[] {
 }
 
 /**
- * The folder that tells a waiting repository from the others of its name: the nearest whose name none of them has in the
- * same place, or its nearest where none does. Null for a name only one has.
+ * The folder that tells a waiting repository from the others of its name, or null for a name only one has: the shortest run of
+ * neighbouring folders no other lies in, the nearest first. Where another lies in all of them, it is the shortest none
+ * is shown by already. Two folders or more read as a path. Repositories that name the same folders read the same, and
+ * no others do.
  */
-export function tellingFolder(waiting: readonly WaitingRoot[]): (root: Pick<WaitingRoot, 'label' | 'folders'>) => string | null {
-  const shared = sharedNames(waiting.map(root => root.label)), seen = new Map<string, number>();
-  const place = (label: string, name: string, at: number): string => JSON.stringify([label, name, at]);
-  for (const root of waiting) root.folders.forEach(({ name }, at) => { const key = place(root.label, name, at); seen.set(key, (seen.get(key) ?? 0) + 1); });
-  return ({ label, folders }) => !shared.has(label) ? null : (folders.find(({ name }, at) => seen.get(place(label, name, at)) === 1) ?? folders[0])?.name ?? null;
+export function tellingFolder(waiting: readonly WaitingRoot[]): (root: Pick<WaitingRoot, 'machineId' | 'rootKey'>) => string | null {
+  const keyOf = (root: Pick<WaitingRoot, 'machineId' | 'rootKey'>): string => JSON.stringify([root.machineId, root.rootKey]);
+  const named = new Map<string, WaitingRoot[]>(), shown = new Map<string, string>();
+  for (const root of waiting) named.set(root.label, [...named.get(root.label) ?? [], root]);
+  for (const roots of named.values()) {
+    if (roots.length < 2) continue;
+    const chains = new Map<string, { runs: string[]; keys: string[] }>();
+    for (const root of roots) {
+      const runs = folderRuns(root.folders), whole = runs.at(-1);
+      if (whole !== undefined) chains.set(whole, { runs, keys: [...chains.get(whole)?.keys ?? [], keyOf(root)] });
+    }
+    // The shorter first: a chain's whole path lies in none before it, so one run is always left to show it by.
+    const places = [...chains].sort(([a, { runs }], [b, { runs: others }]) => runs.length - others.length || ordered(a, b)).map(([, place]) => place);
+    const lieIn = new Map<string, number>(), taken = new Set<string>();
+    for (const { runs } of places) for (const run of new Set(runs)) lieIn.set(run, (lieIn.get(run) ?? 0) + 1);
+    const show = (open: (run: string) => boolean) => ({ runs, keys }: (typeof places)[number]): void => {
+      const run = shown.has(keys[0]!) ? undefined : runs.find(open);
+      if (run !== undefined) { taken.add(run); for (const key of keys) shown.set(key, run); }
+    };
+    places.forEach(show(run => lieIn.get(run) === 1));
+    places.forEach(show(run => !taken.has(run)));
+  }
+  return root => shown.get(keyOf(root)) ?? null;
 }
+
+/** Every run of neighbouring folders around a repository as a path, the shortest first, then the nearest. */
+const folderRuns = (folders: readonly EnclosingFolder[]): string[] => folders.flatMap((_, more) =>
+  folders.slice(more).map((_folder, at) => folders.slice(at, at + more + 1).map(({ name }) => name).reverse().join('/')));
 
 /** The names that occur twice or more. */
 export function sharedNames(names: Iterable<string>): ReadonlySet<string> {

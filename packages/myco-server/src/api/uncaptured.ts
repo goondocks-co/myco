@@ -36,7 +36,7 @@ export interface UncapturedRootItem {
   lastSeenAt: number;
   /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
   groups: string[];
-  /** The name of the folder that tells it from the other waiting repositories of its name; null where none has it. */
+  /** The folder that tells it from the other waiting repositories of its name, as a path where one name does not; null where none has its name. */
   within: string | null;
 }
 
@@ -160,7 +160,10 @@ export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields:
   if (result.refused === 'absent') return notFound();
   if (result.refused === 'folder') return badRequest(`Nothing was dismissed: the folder was refused (${result.detail}). Next call: ${example}.`);
   if (result.refused === 'conflict') return Response.json({ error: 'conflict', reason: `This machine's settings changed while saving; nothing was dismissed. Next call: the same request again.` }, { status: 409 });
-  return badRequest(`Nothing was dismissed: ${result.detail ?? 'the setting could not be saved'}. Next call: the same request once that is put right, or with {} to dismiss this repository alone.`);
+  const reason = `Nothing was dismissed: ${result.detail ?? 'the setting could not be saved'}. Next call: the same request once that is put right`;
+  // Dismissing this repository alone needs the same list, so it is no way round it.
+  return result.refused === 'dismissed_list' ? Response.json({ error: result.refused, reason: `${reason}.` }, { status: 400 })
+    : badRequest(`${reason}, or with {} to dismiss this repository alone.`);
 });
 
 /**

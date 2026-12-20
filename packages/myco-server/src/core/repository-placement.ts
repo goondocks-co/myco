@@ -4,7 +4,7 @@
  * commit that acts on them asserts them again, so a fact that moved in between changes nothing and answers a conflict.
  */
 import type { EnclosingFolder, HeldState, UncapturedReason } from '@goondocks/myco-shared/member-protocol';
-import { captureFolderRefusal, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
+import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
 import { commit, commitNamed, refused, type Bound } from '../db/index.js';
 import { isPlacing } from '../db/identity/placement-guard.js';
 import { clearUncaptured, clearUncapturedUnder, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
@@ -160,7 +160,7 @@ async function dismiss({ db, memberId, now, placed }: PlacementActor, { folder }
   const kept = folder as string | null;
   const written = await dismissMachineRoot(db, { machineId, rootKey, label: reported.label, folder: kept, actor: memberId, now },
     { documents, guards: [stillReported(machineId, rootKey, memberId, reported.remote)], writes: [clearUncaptured(machineId, rootKey)] });
-  if (!written.applied) return { refused: written.reason, detail: written.detail };
+  if (!written.applied) return { refused: written.leaf === DISMISSED_ROOTS_LEAF ? 'dismissed_list' as const : written.reason, detail: written.detail };
   emit({ kind: 'repository_dismissed', machineId, actor: memberId });
   return { machineId, rootKey, folder: kept };
 }

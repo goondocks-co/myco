@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ErrorState, StatusChip } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { useProjects } from '../../../hooks/use-projects';
 import { useStatus } from '../../../hooks/use-status';
+import { useUncaptured } from '../../../hooks/use-uncaptured';
 import { fetchJson } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { live } from '../../../lib/live';
 import { ConnectDialog, connectedWords, WaitingItems } from '../../today/Repositories';
-import type { UncapturedAnswer, UncapturedRootItem } from '../../today/wire';
+import type { UncapturedRootItem } from '../../today/wire';
 import { harnessHealthWords } from '../../today/words';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
@@ -20,18 +21,11 @@ interface MachineLeafRow { leaf: string; effective?: unknown }
 
 /** The repositories waiting on one of the viewer's own machines, from every page of the waiting list; another's is never asked for. */
 function useWaitingOn(machineId: string, own: boolean) {
-  const query = useInfiniteQuery({
-    queryKey: ['uncaptured', 'pages'],
-    enabled: own,
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => fetchJson<UncapturedAnswer>(`/api/uncaptured${pageParam === null ? '' : `?cursor=${encodeURIComponent(pageParam)}`}`, signal),
-    getNextPageParam: (last) => last.cursor ?? undefined,
-    ...live({ follows: ['sessions'] }),
-  });
+  const query = useUncaptured({ enabled: own });
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
   useEffect(() => { if (own && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [own, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
-  const items = useMemo(() => (query.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
-  const groups = useMemo(() => (query.data?.pages.at(-1)?.groups ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
+  const items = useMemo(() => (query.data?.items ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
+  const groups = useMemo(() => (query.data?.groups ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
   return { query, items, groups, complete: query.isSuccess && !hasNextPage };
 }
 

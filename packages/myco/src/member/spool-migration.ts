@@ -11,7 +11,7 @@ import type { RegistryEntry } from './registry.js';
 import { LEGACY_MIGRATION_FILE, memberRoutingIdentity, pinSpoolDestination, routedSpoolDir, ROUTING_FILE, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { bufferLockPath, emptySessionState, readMigrationSettledUnlocked, readSessionState, readSessionStateResultUnlocked, recordMigrationSettledUnlocked, sessionStatePath, writeSessionStateUnlocked, type SessionState } from './session-state.js';
 import { readSourceStateForMove, reconcileSessionState } from './session-reconcile.js';
-import { MemberSpool, OFFLINE_LATCH_FILE, REFUSED_LOG_FILE, SPOOL_DIRNAME, WIRE_FIELDS, turnEndIdentity, type SpoolRecord } from './spool.js';
+import { MemberSpool, OFFLINE_LATCH_FILE, REFUSED_LOG_FILE, SPOOL_DIRNAME, WIRE_FIELDS, type SpoolRecord } from './spool.js';
 import { ASSIGNMENT_FILE, assignmentPath, holdRouting, LEGACY_MIGRATION_VERSION as VERSION, LEGACY_SPOOL_RETIRE_GRACE_MS, legacySpoolDir, listRetiredLegacySpoolDirs, MIGRATION_LOCK, MigrationHold, pinLegacySpoolDestinationForProject, readAssignment, readPinned, readRoutingHold, reportFor, RETIRED_SPOOL_DIRNAME, ROUTING_HOLD_FILE, uniqueDestination, type LegacySpoolMigrationReport } from './spool-migration-pin.js';
 import { publishStagedBlob, readStagedBlob } from './staged-blobs.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, isPrivateMode, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, type PrivateRead } from './store.js';
@@ -40,7 +40,6 @@ interface SessionReceipt {
   sourceStateHash: string;
   copied: number;
   eventIds: string[];
-  marks: string[];
 }
 
 interface SidecarReceipt { version: typeof VERSION; files: Record<string, string> }
@@ -276,8 +275,7 @@ function receiptAt(dir: string, sessionId: string): SessionReceipt | null {
       typeof receipt.sourceHash !== 'string' || typeof receipt.sourceStateHash !== 'string' ||
       !Number.isSafeInteger(receipt.copied) || receipt.copied < 0 ||
       !Array.isArray(receipt.eventIds) || receipt.eventIds.some((id) => typeof id !== 'string' || id === '') ||
-      new Set(receipt.eventIds).size !== receipt.eventIds.length ||
-      !Array.isArray(receipt.marks) || receipt.marks.some((mark) => typeof mark !== 'string')) {
+      new Set(receipt.eventIds).size !== receipt.eventIds.length) {
     throw new MigrationHold(`Migration receipt is invalid: ${sessionId}`);
   }
   return receipt;
@@ -395,7 +393,6 @@ function copySession(source: MemberSpool, target: MemberSpool, sessionId: string
         version: VERSION, sourceCount: sourceRead.records.length, sourceHash: sha(sourceRead.raw), sourceStateHash,
         copied: (previous?.copied ?? 0) + pending.length,
         eventIds: [...new Set([...(previous?.eventIds ?? []), ...pending.map((record) => record.eventId)])],
-        marks: previous?.marks ?? [],
       };
       return { records: Math.max(0, sourceRead.records.length - sourceState.highWater), copied: additions.length, contextSkipped, receipt };
     }));
@@ -409,14 +406,12 @@ function verifyReceipts(source: MemberSpool, sessions: ReadonlySet<string>): voi
   const current = new Set([...source.sessionIds(), ...source.stateSessionIds(), ...source.transcriptBacklogIds()]);
   if (current.size !== sessions.size || [...current].some((id) => !sessions.has(id))) throw new MigrationHold('Legacy spool changed during migration');
   for (const sessionId of sessions) {
-    const pendingMarks = source.pendingTurnEnds(sessionId).map((entry) => turnEndIdentity(entry.mark));
     const lock = bufferLockPath(source.dir, sessionId);
     withFileLockSync(lock, () => {
       const receipt = receiptAt(source.dir, sessionId);
       const journal = parseJournal(sourceJournal(source.dir, sessionId));
       if (receipt === null || receipt.sourceCount !== journal.records.length || receipt.sourceHash !== sha(journal.raw) ||
-          receipt.sourceStateHash !== stateFingerprint(source.dir, sessionId) ||
-          pendingMarks.some((mark) => !receipt.marks.includes(mark))) {
+          receipt.sourceStateHash !== stateFingerprint(source.dir, sessionId)) {
         throw new MigrationHold(`Migration receipt does not cover legacy capture: ${sessionId}`);
       }
     });
@@ -549,11 +544,6 @@ function migrateSource(route: MemberRoutingIdentity, mycoHome: string, dir: stri
         report.records += moved.records;
         report.copied += moved.copied;
         report.contextSkipped = (report.contextSkipped ?? 0) + moved.contextSkipped;
-        const alreadyMarked = new Set(moved.receipt.marks);
-        const marks = source.pendingTurnEnds(sessionId).map((entry) => entry.mark)
-          .filter((mark) => !alreadyMarked.has(turnEndIdentity(mark)));
-        if (marks.length > 0) target.appendMovedTurnEnds(sessionId, marks);
-        moved.receipt.marks.push(...marks.map(turnEndIdentity));
         const state = readSessionState(target.dir, sessionId);
         if (source.hasTranscriptBacklog(sessionId) || state.transcript !== undefined || Object.keys(state.siblings).length > 0) target.markTranscriptBacklog(sessionId);
         writePrivateFileAtomic(receiptPath(source.dir, sessionId), `${JSON.stringify(moved.receipt)}\n`);
@@ -627,7 +617,7 @@ export function listLegacySpools(mycoHome: string = resolveMycoHome()): LegacySp
     try {
       if (!fs.lstatSync(dir).isDirectory()) return true;
       return fs.readdirSync(dir).some((child) => child === ROUTING_FILE || child === ROUTING_HOLD_FILE || child === ASSIGNMENT_FILE ||
-        child === CONTEXT_DIRNAME || child === OFFLINE_LATCH_FILE || child === 'blobs' || child.endsWith('.jsonl') || child.endsWith('.state.json') || child.endsWith('.turns'));
+        child === CONTEXT_DIRNAME || child === OFFLINE_LATCH_FILE || child === 'blobs' || child.endsWith('.jsonl') || child.endsWith('.state.json'));
     } catch { return true; }
   }).sort().map((projectId) => {
     let dir: string;

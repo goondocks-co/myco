@@ -35,7 +35,7 @@ import { resolveWorktreeRoot } from '@myco/project-root.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { registerTestMember, recordingFetch, runHook } from './helpers/hooks.js';
-import { FEATURES_HEADER, MAX_ID_CHARS, MEMBER_FEATURES, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { MAX_ID_CHARS, MEMBER_FEATURES } from '@goondocks/myco-shared/member-protocol';
 import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { BAGGAGE_ENV } from '@myco/member/session-lineage.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
@@ -382,146 +382,17 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
   });
 });
 
-describe('member hooks through the worker: the turn-end mark', () => {
-  /** Every transcript segment posted, with its session and whether it carried the turn-end mark. */
-  const segmentPosts = () => fetchSpy.requests
-    .filter((r) => r.path === '/events' && r.body !== undefined)
-    .map((r) => ({ envelope: JSON.parse(r.body!) as { kind: string; sessionId: string }, marked: r.headers[TURN_END_HEADER] === '1' }))
-    .filter((p) => p.envelope.kind === 'transcript.segment')
-    .map((p) => `${p.envelope.sessionId} ${p.marked ? 'marked' : 'unmarked'}`);
-  const offline: typeof rig.fetch = async () => { throw new TypeError('fetch failed'); };
-  const line = (text: string) => ({ type: 'user', uuid: `u-${text}`, message: { role: 'user', content: text } });
-
-  /** When the Deployment holds each segment as created: the time a turn end rides on. */
-  const segmentStamps = (sessionId: string) => fetchSpy.requests
-    .filter((r) => r.path === '/events' && r.body !== undefined)
-    .map((r) => JSON.parse(r.body!) as { kind: string; sessionId: string; createdAt: number })
-    .filter((e) => e.kind === 'transcript.segment' && e.sessionId === sessionId)
-    .map((e) => e.createdAt);
-  const turnEnds = (sessionId: string) => (rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND kind = 'turn'`).get(sessionId) as { n: number }).n;
-
-  it('tells a Deployment of a turn end when it happened: a mark rides the segment that reaches it, stamped with the turn\'s end, until the Deployment advertises turn events', async () => {
-    // Offline from the start: nothing is known of the Deployment's features, so the Stop leaves a mark.
-    const txA = transcript([line('a')], 'sess-a');
-    await runHook('session-start', { session_id: 'sess-a', hook_event_name: 'SessionStart', transcript_path: txA, cwd: '/work/repo' }, { helpers: 'run', fetch: offline });
-    // The turn ended an hour ago, by the hook's clock.
+describe('member hooks through the worker: a turn\'s end', () => {
+  it('reaches a Deployment nothing was known of as an event of its own, stamped when the turn ended', async () => {
+    const offline: typeof rig.fetch = async () => { throw new TypeError('fetch failed'); };
+    const line = (text: string) => ({ type: 'user', uuid: `u-${text}`, message: { role: 'user', content: text } });
+    const txA = transcript([line('a')], 'sess-a'), txB = transcript([line('b')], 'sess-b');
     const stoppedAt = Date.now() - 3_600_000;
+    await runHook('session-start', { session_id: 'sess-a', hook_event_name: 'SessionStart', transcript_path: txA, cwd: '/work/repo' }, { helpers: 'run', fetch: offline });
     await runHook('stop', { session_id: 'sess-a', hook_event_name: 'Stop', transcript_path: txA, last_assistant_message: 'x' }, { helpers: 'run', fetch: offline, now: () => stoppedAt });
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
-    expect(spool.pendingTurnEnds('sess-a').map((p) => p.mark.atSize)).toEqual([fs.statSync(txA).size]);
-
-    // Back online. Session b's start runs the helper, which ships session a's segment: it reaches the mark and carries
-    // the turn's own end, not the time it shipped.
-    const txB = transcript([line('b')], 'sess-b');
     await runHook('session-start', { session_id: 'sess-b', hook_event_name: 'SessionStart', transcript_path: txB, cwd: '/work/repo' }, { helpers: 'run', fetch: fetchSpy.fetch });
-    expect(segmentPosts().filter((p) => p.startsWith('sess-a'))).toEqual(['sess-a marked']);
-    expect(segmentStamps('sess-a')).toEqual([stoppedAt]);
-    expect(spool.pendingTurnEnds('sess-a')).toEqual([]);
-
-    // The Deployment's answers advertised `turn`: session b's Stop is a turn event, and its segment carries no mark.
-    await runHook('stop', { session_id: 'sess-b', hook_event_name: 'Stop', transcript_path: txB, last_assistant_message: 'x' }, { helpers: 'run', fetch: fetchSpy.fetch });
-    expect(turnEnds('sess-b')).toBe(1);
-    expect(segmentPosts().filter((p) => p.startsWith('sess-b'))).toEqual(['sess-b unmarked']);
-    expect(spool.pendingTurnEnds('sess-b')).toEqual([]);
-  });
-});
-
-describe('member hooks through the worker: turn ends told by the transcript alone', () => {
-  it('ends a segment at every mark, each stamped with its own turn, ignores a mark naming another transcript, and holds the turn under way, a mark written mid-ship included, until its end', async () => {
-    // A Deployment from before `turn`: no answer of its names a feature, so every turn end is a mark.
-    const stripped: typeof rig.fetch = async (input, init) => {
-      const res = await fetchSpy.fetch(input, init);
-      const headers = new Headers(res.headers);
-      headers.delete(FEATURES_HEADER);
-      return new Response(await res.text(), { status: res.status, headers });
-    };
-    let midShip: (() => void) | null = null;
-    const fetch: typeof rig.fetch = async (input, init) => {
-      const req = new Request(input, init);
-      if (midShip !== null && new URL(req.url).pathname.startsWith('/blobs/')) { const act = midShip; midShip = null; act(); }
-      return stripped(req);
-    };
-    const id = 'sess-marks';
-    const line = (text: string) => `${JSON.stringify({ type: 'user', uuid: `u-${text}`, message: { role: 'user', content: text } })}\n`;
-    const tx = transcript([], id);
-    fs.writeFileSync(tx, line('one'));
-    const hook = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>, now?: () => number, helpers: 'run' | 'record' = 'record') =>
-      runHook(name, { session_id: id, transcript_path: tx, cwd: '/work/repo', ...raw }, { helpers, fetch, now });
-    await hook('session-start', {}, undefined, 'run');
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
-    // Two turns end before any helper runs: two marks a few bytes apart, inside what one segment would carry.
-    const t1 = Date.now() - 60_000;
-    await hook('stop', { last_assistant_message: 'x' }, () => t1);
-    const x1 = fs.statSync(tx).size;
-    fs.appendFileSync(tx, line('two'));
-    const t2 = Date.now() - 30_000;
-    await hook('stop', { last_assistant_message: 'y' }, () => t2);
-    const x2 = fs.statSync(tx).size;
-    // A mark naming a transcript this session no longer points at says nothing of this one's bytes.
-    spool.appendTurnEnd(id, { slot: 'primary', transcriptId: 'tx-elsewhere', atSize: 3 }, undefined, Date.now());
-    // The third turn is under way; its Stop lands while the helper is shipping.
-    fs.appendFileSync(tx, line('three'));
-    const t3 = Date.now() - 10_000;
-    let x3 = 0;
-    midShip = () => {
-      fs.appendFileSync(tx, line('three, done'));
-      x3 = fs.statSync(tx).size;
-      const transcriptId = readSessionState(spool.dir, id).transcript!.transcriptId;
-      spool.appendTurnEnd(id, { slot: 'primary', transcriptId, atSize: x3 }, undefined, t3);
-    };
-    await hook('user-prompt-submit', { prompt: 'p' }, undefined, 'run');
-    const segments = () => fetchSpy.requests
-      .filter((r) => r.path === '/events' && r.body !== undefined)
-      .map((r) => ({ e: JSON.parse(r.body!) as { kind: string; sessionId: string; createdAt: number; payload: { baseOffset: number; length: number } }, marked: r.headers[TURN_END_HEADER] === '1' }))
-      .filter(({ e }) => e.kind === 'transcript.segment' && e.sessionId === id)
-      .map(({ e, marked }) => ({ end: e.payload.baseOffset + e.payload.length, marked, at: marked ? e.createdAt : undefined }));
-    // One segment per turn, each ending at its mark with its turn's end; nothing of the turn under way.
-    expect(segments()).toEqual([{ end: x1, marked: true, at: t1 }, { end: x2, marked: true, at: t2 }]);
-    // The mark written mid-ship waits for the pass after; the others are spent.
-    expect(spool.pendingTurnEnds(id).map((p) => p.mark.atSize)).toEqual([x3]);
-
-    await hook('user-prompt-submit', { prompt: 'q' }, undefined, 'run');
-    expect(segments().slice(2)).toEqual([{ end: x3, marked: true, at: t3 }]);
-    expect(spool.pendingTurnEnds(id)).toEqual([]);
-
-    // The session ends: what its transcript holds past the last turn ships, a turn's end no longer.
-    fs.appendFileSync(tx, line('after'));
-    await hook('session-end', {}, undefined, 'run');
-    expect(segments().slice(3)).toEqual([{ end: fs.statSync(tx).size, marked: false, at: undefined }]);
-  });
-});
-
-describe('member hooks through the worker: a session its harness left without its end', () => {
-  it('holds what the transcript holds past the last turn\'s end until the session has gone 15 minutes without a hook, then ships it', async () => {
-    const fetch: typeof rig.fetch = async (input, init) => {
-      const res = await fetchSpy.fetch(input, init);
-      const headers = new Headers(res.headers);
-      headers.delete(FEATURES_HEADER);
-      return new Response(await res.text(), { status: res.status, headers });
-    };
-    const id = 'sess-killed';
-    const line = (text: string) => `${JSON.stringify({ type: 'user', uuid: `u-${text}`, message: { role: 'user', content: text } })}\n`;
-    const tx = transcript([], id);
-    fs.writeFileSync(tx, line('one'));
-    const t0 = Date.now();
-    const hook = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>) =>
-      runHook(name, { session_id: id, transcript_path: tx, cwd: '/work/repo', ...raw }, { helpers: 'record', fetch, now: () => t0 });
-    await hook('session-start', {});
-    await hook('stop', { last_assistant_message: 'x' });
-    const ended = fs.statSync(tx).size;
-    // The next turn was under way when the harness was killed: no Stop, no SessionEnd.
-    fs.appendFileSync(tx, line('two, never finished'));
-    const pass = (at: number) => runHelperVerb(['--project', 'proj_1', '--server', 'https://member-test.invalid', '--home', mycoHome], { fetch, now: () => at, lingerMs: 0, keepStderr: true });
-    const ends = () => fetchSpy.requests
-      .filter((r) => r.path === '/events' && r.body !== undefined)
-      .map((r) => JSON.parse(r.body!) as { kind: string; sessionId: string; payload: { baseOffset: number; length: number } })
-      .filter((e) => e.kind === 'transcript.segment' && e.sessionId === id)
-      .map((e) => e.payload.baseOffset + e.payload.length);
-
-    await pass(t0 + TAIL_IDLE_MS - 1_000);
-    expect(ends()).toEqual([ended]);
-    await pass(t0 + TAIL_IDLE_MS + 1_000);
-    expect(ends()).toEqual([ended, fs.statSync(tx).size]);
+    expect(rig.env.sqlite.query("SELECT kind, created_at FROM events WHERE session_id = 'sess-a' AND kind = 'turn'").all()).toEqual([{ kind: 'turn', created_at: stoppedAt }]);
+    expect((rig.env.sqlite.query("SELECT size FROM transcripts WHERE session_id = 'sess-a'").get() as { size: number }).size).toBe(fs.statSync(txA).size);
   });
 });
 

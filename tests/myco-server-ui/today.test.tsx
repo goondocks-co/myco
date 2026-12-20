@@ -861,19 +861,23 @@ describe('Today', () => {
         const body = JSON.parse(String(init?.body)) as { folder?: string };
         bodies.push(body);
         if (body.folder === 'scratch') return Response.json({ error: 'bad_request', reason: 'Nothing was dismissed.' }, { status: 400 });
+        if (body.folder === undefined) return Response.json({ error: 'dismissed_list', reason: 'Nothing was dismissed.' }, { status: 400 });
         waiting = [];
         return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'a1b2c3d4e5f60718', folder: body.folder ?? null });
       },
     });
     mount('/');
     const row = await present('[data-repository]');
+    fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }));
+    expect((await within(row).findByRole('alert')).textContent).toBe('This machine’s list of dismissed repositories can’t take another. Ask again about one on the machine’s page first.');
+    bodies.length = 0;
     fireEvent.click(within(row).getByRole('button', { name: 'Never ask about a folder…' }));
     const folder = within(row).getByLabelText('Never ask about anything under this folder');
     for (const value of ['scratch', '~/scratch']) {
       fireEvent.change(folder, { target: { value } });
       fireEvent.click(within(row).getByRole('button', { name: 'Never ask' }));
       await waitFor(() => expect(bodies).toHaveLength(value === 'scratch' ? 1 : 2));
-      if (value === 'scratch') expect((await within(row).findByRole('alert')).textContent).toBe('Myco couldn’t use that folder. Start it with ~/ or / and name a folder below it.');
+      if (value === 'scratch') await waitFor(() => expect(within(row).getByRole('alert').textContent).toBe('Myco couldn’t use that folder. Start it with ~/ or / and name a folder below it.'));
     }
     await waitFor(() => expect(document.querySelector('[data-repository]')).toBeNull());
     expect(bodies).toEqual([{ folder: 'scratch' }, { folder: '~/scratch' }]);
@@ -909,7 +913,13 @@ describe('Today', () => {
 
   it('counts a folder\'s repositories with the rest in one line, and reviews the folder beside each one alone', async () => {
     screenWidth(1280);
-    server(day({ uncaptured: { items: [...IN_CLAUDE, repository()], groups: [{ ...CLAUDE, within: 'work', repositories: 120, losing: 2 }], waiting: { repositories: 121, losing: 2 } } }));
+    const all = { groups: [{ ...CLAUDE, within: 'work', repositories: 120, losing: 2 }], waiting: { repositories: 121, losing: 2 } };
+    // Between the two reads the folder falls below the fewest one is asked about for, and a repository moves to the next page.
+    const older = [repository(), repository({ label: 'older', rootKey: 'ee' }), repository({ label: 'elsewhere', machineId: 'mt_laptop_machine' })];
+    const left = { groups: [], waiting: { repositories: 6, losing: 0 } };
+    let reads = 0;
+    server({ ...day(), '/api/uncaptured': (url) => url.searchParams.get('cursor') === null ? Response.json({ ...all, items: [...IN_CLAUDE, repository()], cursor: 'next' })
+      : (reads += 1) === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ ...left, items: older, cursor: null }) });
     mount('/');
     const group = await present('[data-repositories]');
     expect(group.textContent).toContain('121 repositories aren’t being captured yetWork in 2 of them isn’t being kept.');
@@ -920,6 +930,36 @@ describe('Today', () => {
     expect(review.querySelectorAll('[data-repository]')).toHaveLength(4);
     expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('120 repositories in claude in work');
     expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('These are the 3 most recent. The machine’s page lists every one.');
+    // Those past the first page are read when asked for, again after a read that failed, and each is listed once.
+    expect(review.textContent).toContain('Showing 4 of 121 repositories');
+    fireEvent.click(within(review).getByRole('button', { name: 'Show more' }));
+    await within(review).findByRole('alert');
+    fireEvent.click(within(review).getByRole('button', { name: 'Show more' }));
+    await within(review).findByText('older isn’t being captured yet');
+    expect([...review.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent!.replace(' isn’t being captured yet', '')))
+      .toEqual(['s1 in claude', 's2', 's3', 'widget', 'older', 'elsewhere']);
+    expect(review.querySelector('[data-repository-folder]')).toBeNull();
+    expect(screen.getByRole('dialog', { name: '6 repositories aren’t being captured yet' })).toBe(review);
+    expect(within(review).queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(within(review).queryByRole('alert')).toBeNull();
+  });
+
+  it('reads on in a folder that holds them all, again after a read that failed', async () => {
+    screenWidth(1280);
+    const all = { groups: [{ ...CLAUDE, repositories: 4 }], waiting: { repositories: 4, losing: 0 } };
+    let reads = 0;
+    server({ ...day(), '/api/uncaptured': (url) => url.searchParams.get('cursor') === null ? Response.json({ ...all, items: IN_CLAUDE, cursor: 'next' })
+      : (reads += 1) === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ ...all, items: [repository({ label: 'older', rootKey: 'ee', groups: [CLAUDE.folder.key] })], cursor: null }) });
+    mount('/');
+    const row = await present('[data-repository-folder]');
+    fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
+    expect(row.textContent).toContain('Showing 3 of 4 repositories');
+    fireEvent.click(within(row).getByRole('button', { name: 'Show more' }));
+    await within(row).findByRole('alert');
+    fireEvent.click(within(row).getByRole('button', { name: 'Show more' }));
+    await within(row).findByText('older isn’t being captured yet');
+    expect(row.querySelectorAll('[data-repository]')).toHaveLength(4);
+    expect(within(row).queryByRole('button', { name: 'Show more' })).toBeNull();
   });
 
   it('tells a member when their repositories could not be read, on a wide screen and on a phone', async () => {

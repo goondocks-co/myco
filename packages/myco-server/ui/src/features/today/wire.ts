@@ -171,7 +171,7 @@ export interface UncapturedRootItem {
   lastSeenAt: number;
   /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
   groups: string[];
-  /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
+  /** The folder that tells it from the other waiting repositories of its name, as a path where one name does not; null where none has its name. */
   within: string | null;
 }
 
@@ -200,6 +200,9 @@ export interface UncapturedAnswer {
   /** Passed back as `cursor` for the next page; null on the last. */
   cursor: string | null;
 }
+
+/** The pages of `GET /api/uncaptured` read so far, as one list: each repository once, with the newest word on the folders and the counts. */
+export type UncapturedList = Pick<UncapturedAnswer, 'items' | 'groups' | 'waiting'>;
 
 /** `POST /api/uncaptured/{machineId}/{rootKey}/connect`: the project to join, or none for the one its remote names, or a new one. */
 export interface ConnectRequest {

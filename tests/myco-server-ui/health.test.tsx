@@ -84,7 +84,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
     needsYou: [{ key: 'sign-in:rn_mini', projectId: null, what: 'homelab-mini can’t sign in to a coding agent', why: 'Sign in to a coding agent on this runner.', at: NOW, runId: null, retryAt: null }] }),
   '/api/settings': () => Response.json({ leaves: [], taskTiers: [], embedding: null, quickJobs: { answeredBy: 'included', offered: ['included'] } }),
-  '/api/uncaptured': () => Response.json({ items: [], cursor: null }),
+  '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
   '/api/runners/agents': () => Response.json({ agents: [], today: [{ id: 'homelab-mini', name: 'homelab-mini', agent: 'claude-code' }, { id: 'studio', name: 'studio', agent: 'claude-code' }] }),
   '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 0, sources: [] }),
   '/api/embedding/switch': () => Response.json({ switch: null }),

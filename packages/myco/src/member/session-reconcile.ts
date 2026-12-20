@@ -45,8 +45,8 @@ export type SessionFieldRule = ScalarRule | CompositeRule;
 export const SESSION_FIELD_RULES = {
   // Written by the target's own writer.
   version: 'meta', updatedAt: 'meta', pendingLosses: 'meta',
-  // Count in the target spool's own journal, marks file and retry waits.
-  highWater: 'target', markWater: 'target', markGeneration: 'target',
+  // Count in the target spool's own journal and retry waits.
+  highWater: 'target',
   eventRetry: 'target', transcriptRetry: 'target', agentUnknown: 'target',
   promptRecall: 'target',
   contextAsks: 'context', renderedAsk: 'context',

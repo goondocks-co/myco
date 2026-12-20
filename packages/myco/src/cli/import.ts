@@ -139,6 +139,7 @@ const SKIP_WORDS: Readonly<Record<string, string>> = {
   tombstoned: 'deleted from this Deployment',
   vault_sourced: 'already brought from Myco 1.4',
   replaced: 'the file changed since it was written',
+  cut: 'the file changed while it was being sent, so its end may be missing',
   window: 'older than this Deployment reaches back',
   cap: 'past the per-agent limit',
   quota: 'refused for the Deployment\'s storage quota; update the Deployment',

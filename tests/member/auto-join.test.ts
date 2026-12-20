@@ -22,7 +22,7 @@ import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { readMissingMembership, recordMissingMembership } from '@myco/member/no-membership.js';
-import { appendPending, appendPendingTurnEnd, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool } from '@myco/member/pending.js';
+import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool } from '@myco/member/pending.js';
 import { readRegistryEntry, registryEntryPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readCaptureLoss } from '@myco/member/capture-loss.js';
@@ -785,7 +785,7 @@ describe('held capture reaches the project however the repository is connected',
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, root, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
     await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
-    expect(kindsOf('sess-d')).toEqual(['session.start']);
+    expect(kindsOf('sess-d')).toEqual(['session.start', 'transcript.segment']);
   });
 
   it('a join that stopped after writing the connection leaves nothing stranded: the next hook there moves and delivers it', async () => {
@@ -1100,30 +1100,6 @@ describe('the pending spool', () => {
     expect(appendPending(repo, 'sess-q', [sessionStartEvent({ ...ctx, sessionId: 'sess-q' }, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('full');
   });
 
-  it('moves a held session\'s unconsumed turn-end marks into the project\'s marks file, each with the time its turn ended', () => {
-    const root = repository(path.join(base, 'Repos'), 'widget', null);
-    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
-    const at = Date.now();
-    const held = pendingSpool(repo, { mycoHome, now: at })!;
-    const ctx = { agent: 'claude-code', sessionId: 'sess-j', stage: held.stagerFor('sess-j'), now: () => at };
-    const mark = (atSize: number) => ({ slot: 'primary' as const, transcriptId: `tx_${'a'.repeat(32)}`, atSize });
-    appendPending(repo, 'sess-j', [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at });
-    expect([appendPendingTurnEnd(repo, 'sess-j', mark(10), undefined, { mycoHome, now: at + 1 }), appendPendingTurnEnd(repo, 'sess-j', mark(20), undefined, { mycoHome, now: at + 2 })]).toEqual(['pending', 'pending']);
-    // A pass already consumed the first held mark.
-    const [first] = held.pendingTurnEnds('sess-j');
-    held.consumeTurnEnds('sess-j', { generation: first!.generation, line: first!.line });
-    const into = new MemberSpool({ projectId: 'proj_1', serverUrl: SERVER_URL }, { mycoHome });
-    into.appendTurnEnd('sess-j', mark(5), undefined, at + 5);
-    expect(flushPending(repo.rootKey, into, { mycoHome, now: at + 10 })).toBe(1);
-    const landed = into.pendingTurnEnds('sess-j');
-    expect(landed.map((p) => ({ atSize: p.mark.atSize, at: p.mark.at }))).toEqual([{ atSize: 5, at: at + 5 }, { atSize: 20, at: at + 2 }]);
-    expect(into.readRecords('sess-j').map((r) => (r === null ? null : r.kind))).toEqual(['session.start']);
-    expect(fs.existsSync(pendingDir(repo.rootKey, mycoHome, SERVER_URL))).toBe(false);
-    // A pass holding the held file's place consumes nothing in the project's file.
-    into.consumeTurnEnds('sess-j', { generation: first!.generation, line: 9 });
-    expect(into.pendingTurnEnds('sess-j')).toHaveLength(2);
-  });
-
   it('lands a hook\'s capture after what was held, when the connection is written but not yet settled', () => {
     const root = repository(path.join(base, 'Repos'), 'widget', null);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
@@ -1138,25 +1114,6 @@ describe('the pending spool', () => {
     expect(into.readRecords('sess-o').map((r) => r?.kind)).toEqual(['prompt']);
     expect(flushPending(repo.rootKey, into, { mycoHome, now: at + 2 })).toBe(1);
     expect(into.readRecords('sess-o').map((r) => r?.kind)).toEqual(['session.start', 'prompt']);
-  });
-
-  it('moves each held turn-end mark once when a move stopped part-way runs again, and leaves a hook\'s own marks as they come', () => {
-    const root = repository(path.join(base, 'Repos'), 'widget', null);
-    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
-    const mark = { slot: 'primary' as const, transcriptId: `tx_${'b'.repeat(32)}`, atSize: 42 };
-    expect(appendPendingTurnEnd(repo, 'sess-k', mark, undefined, { mycoHome, now: 1 })).toBe('pending');
-    // A move that stopped after appending, before it removed what it moved: the held files are there again.
-    const dir = pendingDir(repo.rootKey, mycoHome, SERVER_URL);
-    const kept = fs.mkdtempSync(path.join(base, 'kept-'));
-    fs.cpSync(dir, kept, { recursive: true });
-    const into = new MemberSpool({ projectId: 'proj_1', serverUrl: SERVER_URL }, { mycoHome });
-    flushPending(repo.rootKey, into, { mycoHome, now: 2 });
-    fs.cpSync(kept, dir, { recursive: true });
-    flushPending(repo.rootKey, into, { mycoHome, now: 3 });
-    expect(into.pendingTurnEnds('sess-k').map((p) => p.mark.atSize)).toEqual([42]);
-    // A hook's own mark is appended as it comes, the same turn's end or not.
-    into.appendTurnEnd('sess-k', mark, undefined, 4);
-    expect(into.pendingTurnEnds('sess-k').map((p) => p.mark.atSize)).toEqual([42, 42]);
   });
 
   it('lands a hook\'s capture in the project\'s spool when the join connects the repository while the hook runs', async () => {

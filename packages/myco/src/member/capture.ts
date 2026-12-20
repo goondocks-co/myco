@@ -25,7 +25,7 @@ import { parseCredentialFlag, redeemsJoinCode, registryCredential, resolveCreden
 import { withAsk, type ContextAskRequest } from './context-cache.js';
 import { deliveryNotice, withNotice } from './delivery-notice.js';
 import { projectGoneNotice, hookTakesNotice, autoJoinHold, connectedToolsNotice, wakeAwaitingProject, wakePendingImports, LEFT_ALONE, type AutoJoinHold } from './auto-join-hook.js';
-import { appendPending, appendPendingTurnEnd } from './pending.js';
+import { appendPending } from './pending.js';
 import { restoreHeldReceiptsForHook } from './held.js';
 import { ensureJoinedFromCode } from './join-code.js';
 import type { EnvelopeContext, OutboundEvent } from './envelope.js';
@@ -38,7 +38,7 @@ import { refreshableRoot } from './refresh.js';
 import { environmentTokenId, readRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from './registry.js';
 import { getMachineId } from '../machine-id.js';
 import { readSessionState, type SessionState } from './session-state.js';
-import { MemberSpool, turnEndIdentity, type SessionEvents, type TurnEndMark } from './spool.js';
+import { MemberSpool, type SessionEvents } from './spool.js';
 import type { FetchLike } from './transport.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { transcriptWritesTurnRows } from '../hooks/turn-rows.js';
@@ -127,15 +127,10 @@ export interface HookOutcome {
   /** Optional response work after durable capture, outside the session lock. */
   respond?: (run: HookRun) => Promise<HookClaim & { claim?: (state: SessionState) => HookClaim }>;
   /**
-   * A turn's end the Deployment is to learn of from the transcript lane: a turn-end mark (`.<session>.turns`) naming
-   * where the session's transcript stood. Appended after the records.
-   */
-  turnEnd?: Pick<TurnEndMark, 'slot' | 'transcriptId' | 'atSize'>;
-  /**
    * Where the session's own transcript stood when this end hook read it: part of the turn it ends, which an inline
    * end delivers before it exits (`hookDelivered`).
    */
-  transcriptAt?: Pick<TurnEndMark, 'transcriptId' | 'atSize'>;
+  transcriptAt?: HookAppended['transcriptTo'];
   /**
    * How this hook hands the person a delivery notice, for a hook whose answer
    * the harness shows the agent: the response with the notice added to it.
@@ -153,8 +148,6 @@ export interface HookClaim {
 
 export interface OptionalHookCapture {
   events: OutboundEvent[];
-  /** Replaces the hook's fallback turn-end mark after a successful optional step. */
-  turnEnd?: HookOutcome['turnEnd'];
 }
 
 /** Whether the hook command asks its turn's and session's end to deliver in-process (`--ship inline`). */
@@ -180,8 +173,8 @@ export async function runMemberHook(
 ): Promise<void> {
   let symbiont: string | undefined;
   let response: HookResponse = {};
-  const pendingFull = (root: string, subject: 'capture' | 'turn end'): void => {
-    const notice = `Pending capture for ${root} is full; this hook's ${subject} was not retained.`;
+  const pendingFull = (root: string): void => {
+    const notice = `Pending capture for ${root} is full; this hook's capture was not retained.`;
     process.stderr.write(`[myco] member: ${notice}\n`);
     response = withNotice(notice, response);
   };
@@ -268,7 +261,7 @@ export async function runMemberHook(
       }
       if (credential === null) {
         if (hold === null || hold.spool === null) {
-          if (hold?.spool === null) pendingFull(hold.repo.root, 'capture');
+          if (hold?.spool === null) pendingFull(hold.repo.root);
           joinSteps(); return;
         }
         credential = hold.credential;
@@ -336,7 +329,7 @@ export async function runMemberHook(
       const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond ? (state: SessionState) => {
         state.agent ??= input.agent;
         state.hookAt = now();
-        // A session id that hooks again after its end has resumed: its transcript waits on turn ends once more.
+        // A session id that hooks again after its end has resumed.
         if (hookName !== 'session-end') delete state.endedAt;
         outcome.record?.(state);
         point(state);
@@ -357,12 +350,11 @@ export async function runMemberHook(
         if (pending !== null) {
           const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now() });
           if (destination === 'project') capturedInProject = true;
-          if (destination === 'full') pendingFull(pending.repo.root, 'capture');
+          if (destination === 'full') pendingFull(pending.repo.root);
         }
         else spool.appendAndRecord(sessionId, events, receipt, now());
       };
       let appendedEvents = outcome.events;
-      let turnEnd = outcome.turnEnd;
       try {
         append(captured, record);
         // A delivery moved the pointer while this hook read the file: read it again for where the pointer stands now.
@@ -376,18 +368,9 @@ export async function runMemberHook(
             const extra = await outcome.optional(run);
             if (extra.events.length > 0) append(extra.events);
             appendedEvents = [...appendedEvents, ...extra.events];
-            turnEnd = extra.turnEnd;
           } catch (error) {
             process.stderr.write(`[myco] ${hookName} optional capture skipped: ${(error as Error).message}\n`);
           }
-        }
-        if (turnEnd !== undefined) {
-          if (pending !== null) {
-            const destination = appendPendingTurnEnd(pending.repo, sessionId, turnEnd, undefined, { mycoHome, now: now() });
-            if (destination === 'project') capturedInProject = true;
-            if (destination === 'full') pendingFull(pending.repo.root, 'turn end');
-          }
-          else spool.appendTurnEnd(sessionId, turnEnd, undefined, now());
         }
       } finally {
         joinSteps();
@@ -413,7 +396,6 @@ export async function runMemberHook(
         const detachable = source === 'registry';
         const appended: HookAppended = {
           eventIds: events.map((event) => event.envelope.eventId),
-          ...(turnEnd !== undefined ? { turnEnd: turnEndIdentity(turnEnd) } : {}),
           ...(outcome.transcriptAt !== undefined ? { transcriptTo: outcome.transcriptAt } : {}),
         };
         if (!detachable || (outcome.ends !== undefined && shipsInlineFlag(argv))) {

@@ -224,6 +224,7 @@ describe('the dashboard', () => {
     const refused = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/dismiss`, MEMBER_SUB, { folder: '~/scratch' });
     expect(refused.status).toBe(400);
     expect(refused.body.reason).toContain(`POST /api/uncaptured/machine_2/{rootKey}/restore`);
+    expect([refused.body.error, refused.body.reason]).toEqual(['dismissed_list', expect.not.stringContaining('{}')]);
     const leaves = async () => Object.fromEntries(((await r.dashboard('GET', '/api/machines/machine_2/settings', MEMBER_SUB)).body.leaves as Array<{ leaf: string; value: unknown }>).map((leaf) => [leaf.leaf, leaf.value]));
     expect((await leaves())['capture.quiet_roots']).toEqual([]);
     expect((await r.dashboard('GET', '/api/uncaptured', MEMBER_SUB)).body.items).toHaveLength(1);
@@ -401,9 +402,15 @@ describe('sorting waiting repositories into folders', () => {
     }
   });
 
-  it('tells repositories of one name apart by the nearest folder no other has', () => {
-    const all = [['scratch', 'work', 'alpha'], ['scratch', 'work', 'beta'], ['scratch', 'desk'], ['other', 'work']].map(([label, ...folders], n) => ({ ...repo(n, ...folders), label: label! }));
-    expect(all.map(tellingFolder(all))).toEqual(['alpha', 'beta', 'desk', null]);
+  it.each([
+    ['the nearest folder no other has', ['work/alpha', 'work/beta', 'desk'], ['alpha', 'beta', 'desk']],
+    ['never a name another has farther out', ['work/alpha', 'tmp/work/beta', 'tmp/desk'], ['alpha', 'beta', 'desk']],
+    ['the nearest one left where another lies in all of them', ['work', 'work/tmp', 'work/tmp/desk', ''], ['work', 'tmp', 'desk', null]],
+    ['two together where no one folder does', ['work/tmp', 'tmp/work', 'tmp', 'work'], ['tmp/work', 'work/tmp', 'tmp', 'work']],
+    ['one name for those in the same folders alone', ['a', 'a/a/a', 'a/a/a', 'a/a/a', 'work', 'work'], ['a', 'a/a', 'a/a', 'a/a', 'work', 'work']],
+  ])('tells repositories of one name apart by %s, in any order', (_name, lists, shown) => {
+    const all = lists.map((folders, n) => ({ ...repo(n, ...folders.split('/').filter(Boolean)), label: 'scratch' })), other = { ...repo(9, 'work'), label: 'other' };
+    for (const order of [[...all, other], [other, ...all].reverse()]) expect([...all, other].map(tellingFolder(order))).toEqual([...shown, null]);
   });
 
   it('never puts two machines\' repositories in one folder', () => {

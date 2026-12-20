@@ -167,8 +167,7 @@ describe('Deployment and Project member routing', () => {
     rig.setOffline(false);
     for (const entry of rig.entries) await runHelper({ projectId: PROJECT, serverUrl: entry.serverUrl, mycoHome, lingerMs: 0, pass: helperPass(entry, mycoHome, { fetch: rig.fetch }) });
     await helperPass(rig.entries[0], mycoHome, { fetch: rig.fetch })(Date.now() + 5000, { force: true });
-    expect(rig.a.rows('events')).toBe(1);
-    expect(rig.b.rows('events')).toBe(1);
+    expect([rig.a.rows('events'), rig.b.rows('events')]).toEqual([2, 2]);
     expect(spools.map((spool) => spool.depth(SESSION))).toEqual([0, 0]);
     expect(new Set(rig.calls.map((call) => call.destination))).toEqual(new Set([A, B]));
   });
@@ -300,7 +299,7 @@ describe('Deployment and Project member routing', () => {
     await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 10000, { force: true });
     expect(roots.map((root) => readRegistryEntry(root, mycoHome)?.serverUrl)).toEqual([A, B]);
     expect(roots.map((root) => readRegistryEntry(root, mycoHome)?.projectId)).toEqual([PROJECT, PROJECT]);
-    expect([rig.a.rows('events'), rig.b.rows('events')]).toEqual([1, 1]);
+    expect([rig.a.rows('events'), rig.b.rows('events')]).toEqual([2, 2]);
   });
 
   it('reports retained buffered destinations after their last repository rebinds', async () => {

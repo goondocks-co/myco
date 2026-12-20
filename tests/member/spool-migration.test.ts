@@ -1,4 +1,4 @@
-import { drainEntryBacklog, holdsTranscriptTail } from '@myco/member/backlog.js';
+import { drainEntryBacklog } from '@myco/member/backlog.js';
 import { warmProjectContext } from '@myco/member/prefetch.js';
 import { readProjectContext, withAsk } from '@myco/member/context-cache.js';
 import { listRoutingEntries } from '@myco/member/routing.js';
@@ -725,7 +725,6 @@ describe('legacy member spool migration', () => {
 
 describe('legacy session state reconciliation', () => {
   const sessionId = 'reconciled';
-  const holdsTail = (state: SessionState, now: number): boolean => holdsTranscriptTail(new MemberSpool(routeA, { mycoHome }), state, now, routeA.serverUrl, false);
   function rig(): { source: MemberSpool; target: MemberSpool } {
     const source = legacy();
     const target = new MemberSpool(routeA, { mycoHome });
@@ -745,7 +744,6 @@ describe('legacy session state reconciliation', () => {
     finally { rolledBack.mockRestore(); }
     const state = readSessionState(target.dir, sessionId);
     expect({ hookAt: state.hookAt, endedAt: state.endedAt }).toEqual({ hookAt: 200, endedAt: undefined });
-    expect(holdsTail(state, 201)).toBe(true);
   });
 
   it('reconciles against the destination again on a retry after the destination recorded an end', () => {
@@ -756,7 +754,6 @@ describe('legacy session state reconciliation', () => {
     expect(migrateLegacySpool(routeA, mycoHome, 1_001).status).toBe('migrated');
     const state = readSessionState(target.dir, sessionId);
     expect({ hookAt: state.hookAt, endedAt: state.endedAt }).toEqual({ hookAt: 200, endedAt: undefined });
-    expect(holdsTail(state, 201)).toBe(true);
   });
 
   it('drops legacy asks and leaves the destination\'s settled queue settled, counting the drop once', () => {

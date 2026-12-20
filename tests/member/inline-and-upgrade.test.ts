@@ -6,7 +6,7 @@
  * - The same for any hook told to ship inline, and for a helper started inside the caller's Job Object (`contained`):
  *   the turn's end delivers in-process, and nothing waits on a helper that ends with the hook.
  * - G4h, upgrade directions: a journal this build writes holds only events an older build can read (its protocol
- *   stamp on every line, turn-end marks kept apart), and a journal an older build wrote delivers whole here.
+ *   stamp on every line), and a journal an older build wrote delivers whole here.
  */
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import fs from 'node:fs';
@@ -249,8 +249,6 @@ describe('a turn\'s end that ships inline', () => {
   it('waits only for what the turn\'s end appended: a transcript of the session waiting out a refusal holds it no longer', async () => {
     const tx = transcript('sess-own');
     await runHookWithHookRows('user-prompt-submit', { session_id: 'sess-own', prompt: 'own', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'windsurf', helperSpawn: () => ({ started: true, pid: process.pid, contained: true }) });
-    // The Deployment takes `turn`: the turn's end is a record of its own, not a mark on the transcript.
-    updateProjectContext(spool().dir, mycoHome, (cache) => { cache.features = ['turn']; });
     // The session's transcripts wait out a refusal for ten minutes: the session as a whole is not delivered before then.
     updateSessionState(spool().dir, 'sess-own', (state) => { state.transcriptRetry = { at: Date.now() + 600_000, backoffMs: 600_000 }; });
     // A helper the harness's job holds takes the lock and keeps it for eight seconds, delivering as it goes.
@@ -266,7 +264,6 @@ describe('a turn\'s end that ships inline', () => {
     // Back once its own records are delivered, not when the helper lets go or the session's transcript ships.
     expect(Date.now() - started).toBeLessThan(4_000);
     expect(rig.rows("events WHERE kind='response'")).toBe(1);
-    expect(spool().pendingTurnEnds('sess-own')).toEqual([]);
     expect(fs.statSync(tx).size).toBeGreaterThan(readSessionState(spool().dir, 'sess-own').transcript?.nextOffset ?? 0);
     await holder;
   }, 20_000);
@@ -274,7 +271,6 @@ describe('a turn\'s end that ships inline', () => {
   it('waits for its turn\'s own transcript as well as its records, the transcript slower to arrive than they are', async () => {
     const tx = transcript('sess-tx');
     await runHook('user-prompt-submit', { session_id: 'sess-tx', prompt: 'tx', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: () => ({ started: true, pid: process.pid, contained: true }) });
-    updateProjectContext(spool().dir, mycoHome, (cache) => { cache.features = ['turn']; });
     // The Deployment takes records at once and a transcript's bytes 700 ms late.
     const slowBlobs: typeof rig.fetch = async (input, init) => {
       const req = new Request(input, init);
@@ -305,9 +301,8 @@ describe('a turn\'s end that ships inline', () => {
       { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: noStart });
     await publishFixture(rig.env);
     expect(await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId)).toEqual([]);
-    const now = () => retryAt + 1;
-    await runHelper({ ...route, mycoHome, now, lingerMs: 0, noSuccessor: true,
-      pass: helperPass(route, mycoHome, { fetch: rig.fetch, now }) });
+    setSystemTime(new Date(retryAt + 1));
+    await runHelper({ ...route, mycoHome, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: rig.fetch }) });
     await expectCaptured(sessionId);
   });
 
@@ -315,7 +310,7 @@ describe('a turn\'s end that ships inline', () => {
     const tx = transcript('sess-capture');
     await runHookWithHookRows('user-prompt-submit', { session_id: 'sess-capture', prompt: 'later', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'windsurf', helperSpawn: () => ({ started: false }) });
     expect(rig.rows("events WHERE kind='prompt'")).toBe(0);
-    expect(spool().depth('sess-capture')).toBe(1);
+    expect(spool().depth('sess-capture')).toBe(2);
   });
 });
 
@@ -324,7 +319,7 @@ describe('a journal across builds (G4h)', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
   });
 
-  it('this build writes only lines an older build reads as events, and keeps turn-end marks out of the journal', async () => {
+  it('this build writes only lines an older build reads as events', async () => {
     const offline = async () => { throw new TypeError('fetch failed'); };
     const tx = transcript('sess-new');
     await runHookWithHookRows('session-start', { session_id: 'sess-new', transcript_path: tx, cwd: process.cwd() }, { fetch: offline, symbiont: 'windsurf' });
@@ -332,8 +327,8 @@ describe('a journal across builds (G4h)', () => {
     await runHookWithHookRows('stop', { session_id: 'sess-new', last_assistant_message: 'r', transcript_path: tx }, { fetch: offline, symbiont: 'windsurf' });
     const raw = fs.readFileSync(path.join(spool().dir, 'sess-new.jsonl'), 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(raw.length).toBeGreaterThan(2);
-    // An older build stops at a line without its protocol stamp: every line has one, and none is a mark.
-    expect(raw.filter((line) => line._memberProtocol !== MEMBER_PROTOCOL || line.t !== undefined)).toEqual([]);
+    // An older build stops at a line without its protocol stamp: every line has one.
+    expect(raw.filter((line) => line._memberProtocol !== MEMBER_PROTOCOL)).toEqual([]);
   });
 
   it('delivers whole a journal an older build wrote: no journal stamp, the same protocol', async () => {

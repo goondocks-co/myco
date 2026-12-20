@@ -71,14 +71,6 @@ export interface SessionState {
   /** Spool records (from the start of the current file) acknowledged: acked or refused. */
   highWater: number;
   /**
-   * Lines of the session's marks file (`turnsFileOf`) consumed: every mark at a line below it has been read by the
-   * pass that acts on it. Absent reads as 0. The marks file is deleted, and this starts again at 0, only once it
-   * reaches the file's end, so no mark is deleted before it is read.
-   */
-  markWater?: number;
-  /** The generation of the marks file `markWater` counts in; a file of another generation is read from its start. */
-  markGeneration?: string;
-  /**
    * Set once the event lane is past one of the session's `session.start` records, delivered or dropped for good. A
    * transcript waits for the session's start only until then: a start a later resume, compaction or clear writes is
    * the same session again, and the Deployment already holds it. Kept when the journal is deleted.
@@ -158,7 +150,7 @@ export interface SessionState {
   promptBackfill?: { transcriptPath: string; at: number };
   /** When a hook last appended for this session: how a pass tells a live session from one its harness left. */
   hookAt?: number;
-  /** When the session's end hook ran: nothing of its transcript waits on a turn's end after it. */
+  /** When the session's end hook ran: nothing more is written to its transcript. */
   endedAt?: number;
   /** The id of the ask whose served context a prompt of this session last rendered: each answer is rendered once. */
   renderedAsk?: string;
@@ -201,14 +193,6 @@ export function emptySessionState(now: number = Date.now()): SessionState {
 
 export function sessionStatePath(spoolDir: string, sessionId: string): string {
   return path.join(spoolDir, `${sessionId}.state.json`);
-}
-
-/**
- * A session's turn-end marks file (`TurnEndMark`), `.<session>.turns`: apart from its journal, and not a `*.jsonl`,
- * so no build lists it as a session's journal (#1561 D8).
- */
-export function turnsFileOf(spoolDir: string, sessionId: string): string {
-  return path.join(spoolDir, `.${sessionId}.turns`);
 }
 
 /** The buffer lock companion `EventBuffer` serializes appends on; session-state shares it. */
@@ -463,8 +447,6 @@ export function retireSessionFiles(spoolDir: string, sessionId: string, stillRet
     if (fs.existsSync(journal)) return false;
     if (!stillRetired(readSessionStateUnlocked(spoolDir, sessionId))) return false;
     try { fs.unlinkSync(sessionStatePath(spoolDir, sessionId)); } catch { /* absent */ }
-    // A mark is read against the state's transcript pointers: without them it has nothing left to wait for.
-    try { fs.unlinkSync(turnsFileOf(spoolDir, sessionId)); } catch { /* absent */ }
     removeSessionContext(spoolDir, sessionId);
     if (process.platform !== 'win32') {
       try { fs.unlinkSync(lock); } catch { /* absent */ }
