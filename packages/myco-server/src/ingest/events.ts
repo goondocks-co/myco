@@ -29,10 +29,10 @@ import {
 } from '@goondocks/myco-shared/prompt-identity';
 import { endsTurn, turnStartFrom } from './turns.js';
 import { endTurn, startTurnFromEvent } from '../db/sessions/turns.js';
-import { commit, first, namedBatch, type Bound } from '../db/index.js';
+import { commit, first, namedBatch, refused as storeRefused, type Bound } from '../db/index.js';
 import { captureChecks, eventAdmitted, rawEventInsert, type CaptureFacts } from '../db/capture/admission.js';
 import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered } from '../db/capture/deliveries.js';
-import { chargeStoredBytes, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
+import { captureShapeChanged, chargeStoredBytes, existingSessionWrite, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
 
 import { EVENT_INLINE_PAYLOAD_BYTES, retainedEventPayload } from './event-payload.js';
 import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js';
@@ -151,8 +151,17 @@ export async function ingestEvent(
   const planned = await planEventWrite(env, ctx, body);
   if (!planned.ok) return refused(ctx, planned);
   try {
-    const results = await commit(env.db, ...planned.write.statements);
-    return planned.write.interpret(results);
+    const { write } = planned;
+    let batch = write.guarded ?? write;
+    let results: RunResult[];
+    try {
+      results = await commit(env.db, ...batch.statements);
+    } catch (error) {
+      if (!write.guarded || !storeRefused(error, captureShapeChanged)) throw error;
+      batch = write;
+      results = await commit(env.db, ...batch.statements);
+    }
+    return batch.interpret(results);
   } finally {
     await planned.write.settleBody?.();
   }
@@ -161,9 +170,14 @@ export async function ingestEvent(
 const readRows = (group: RunResult[]): ReadRows => group.map(row => row.results as Record<string, unknown>[]);
 
 /** The statements one event needs, run as one batch, and how to read their answers. */
-interface EventWrite {
+interface EventBatch {
   statements: Bound[];
   interpret(results: readonly RunResult[]): IngestResult;
+}
+
+interface EventWrite extends EventBatch {
+  /** Standalone capture can retry a refused guard. Composed batches use the unconditional form. */
+  guarded?: EventBatch;
   /** Consumes a body's upload authority when its event did not store it; the caller runs it on every exit. */
   settleBody?: () => Promise<void>;
 }
@@ -308,14 +322,19 @@ export async function planEventWrite(
   // on its own housekeeping. A server write still opens a session row that is
   // absent, so a derived event is never refused for want of one.
   const writer = { project: ctx.projectId, session: e.sessionId, machine: ctx.machineId, token: ctx.tokenId, event: e.eventId, nonce: write.nonce };
-  const receipt = sessionReceipt(writer, { charged, now: ctx.now, createdAt: e.createdAt, agent: e.kind === 'session.start' ? (p.agent as string) : null,
-    live: e.channel !== 'import', start: e.kind === 'session.start', activityAt: ctx.sentAt === undefined ? ctx.now : Math.min(e.createdAt + (ctx.now - ctx.sentAt), ctx.now) });
+  const start = e.kind === 'session.start';
+  const receipt = {
+    charged, now: ctx.now, createdAt: e.createdAt, agent: start ? (p.agent as string) : null,
+    live: !facts.imported, start,
+    activityAt: ctx.sentAt === undefined ? ctx.now : Math.min(e.createdAt + (ctx.now - ctx.sentAt), ctx.now),
+  };
 
   // The nonce, not a change count, decides whether THIS write stored the row: reading it back asks the store what
   // happened instead of asking the driver.
   const stored = storedEvent(ctx.projectId, e.eventId, ctx.machineId);
   const checks = captureChecks(spec, facts);
   const priors = plan.priors ?? [];
+  const bodyReads = eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)];
   // Beside the projections in the batch, outside the evidence a conflict is read from.
   // A turn's end moves the session's last turn end and closes its open turn, unless the turn started after it.
   const turnEnd = endsTurn(e, ctx.turnEnd === true, p)
@@ -327,8 +346,6 @@ export async function planEventWrite(
     ? []
     : [startTurnFromEvent({ projectId: ctx.projectId, sessionId: e.sessionId, machineId: ctx.machineId, at: startedAt, eventId: e.eventId, nonce: write.nonce })];
   const incidental = [
-    ...bodyProof,
-    ...(plan.incidental ?? []),
     ...(e.kind === 'plan' && typeof p.content === 'string' ? sectionWrites({
       project: ctx.projectId, plan: p.planKey as string, event: e.eventId, hash: contentHash,
     }, await planSections(p.planKey as string, typeof p.title === 'string' ? p.title : null, p.content)) : []),
@@ -337,29 +354,40 @@ export async function planEventWrite(
     ...await deliveryStatements(write, e, p),
     ...(eventBody === undefined ? [] : eventBodyStatements(eventBody, ctx.now)),
   ];
-  const batch = namedBatch({
-    raw, counted, receipt, priors, projections: plan.projections, incidental, stored,
+  const { lifecycle, continuation } = plan;
+  const existing = existingSessionWrite(writer, receipt, {
+    dates: lifecycle !== undefined, turn: lifecycle?.turn !== undefined,
+    establishesLive: e.kind === SESSION_END_KIND || e.kind === TRANSCRIPT_SEGMENT_KIND,
+    transcript: continuation?.transcriptId ?? null,
+  });
+  const batch = (narrow: typeof existing) => namedBatch({
+    guard: narrow ? [narrow.guard] : [],
+    raw, counted, receipt: narrow?.receipt ?? sessionReceipt(writer, receipt), priors,
+    projections: narrow && continuation ? continuation.projections : plan.projections,
+    bodyProof,
+    lifecycle: narrow || !lifecycle ? [] : [lifecycle.dates, ...(lifecycle.turn ? [lifecycle.turn] : [])],
+    incidental, stored,
     checks: checks.map(c => c.read),
     reads: plan.reads,
-    body: eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)],
+    body: bodyReads,
   });
 
+  const full = batch(null);
   let landed = false;
-  const interpret = (results: readonly RunResult[]): IngestResult => {
-    const answer = batch.group(results);
+  const interpret = (answer: ReturnType<typeof full.group>): IngestResult => {
     const storedRow = answer.stored.results[0];
     const reads = readRows(answer.reads);
     const extra = plan.extra ? plan.extra(reads) : {};
 
     if (storedRow?.ingest_nonce === write.nonce) {
       landed = true;
-      if (plan.projections.length > 0 && answer.projections.every((r) => r.results.length === 0)) {
+      if (answer.projections.length > 0 && answer.projections.every((r) => r.results.length === 0)) {
         const reason = plan.conflict ? plan.conflict(reads) : 'projection did not apply';
         emit({ kind: 'projection_conflict', projectId: ctx.projectId, tokenId: ctx.tokenId, eventKind: e.kind });
         return { persisted: true, projected: false, code: 'projection_conflict', reason, ...extra };
       }
       plan.landed?.(readRows(answer.priors));
-      return plan.projections.length > 0 || DOCUMENT_EVENT_KINDS.includes(e.kind)
+      return answer.projections.length > 0 || DOCUMENT_EVENT_KINDS.includes(e.kind)
         ? { persisted: true, projected: true, ...extra }
         : { persisted: true, ...extra };
     }
@@ -380,11 +408,14 @@ export async function planEventWrite(
     return { ...refused(ctx, sharedRefusal ?? plan.refusal(reads)), ...extra };
   };
 
+  const prepare = ({ statements, group }: typeof full): EventBatch => ({
+    statements, interpret: results => interpret(group(results)),
+  });
   return {
     ok: true,
     write: {
-      statements: batch.statements,
-      interpret,
+      ...prepare(full),
+      guarded: existing ? prepare(batch(existing)) : undefined,
       ...(eventBody === undefined ? {} : { settleBody: async () => { if (!landed) await settleUnstoredEventBody(env.settle ?? uploadSettlement(db), eventBody!, ctx.now); } }),
     },
   };

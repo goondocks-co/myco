@@ -25,6 +25,17 @@ const segment = write<[project: string, transcript: string, offset: number, leng
 const segmentWritten = (s: Slots<Label>) =>
   `EXISTS (SELECT 1 FROM transcript_segments WHERE project_id = ${s.at('project')} AND transcript_id = ${s.at('transcript')} AND base_offset = ${s.at('baseOffset')} AND event_id = ${s.at('event')})`;
 
+const segmentGate = (s: Slots<Label>) =>
+  `${storedByThisRequest(s.at('project'), s.at('event'), s.at('nonce'))} AND ${segmentWritten(s)}`;
+const advance = (size: string, received: string, head: string) =>
+  `size = ${size}, segment_count = transcripts.segment_count + 1,
+   last_received_at = ${received}, head_hash = COALESCE(transcripts.head_hash, ${head})`;
+const continuationSlots = new Slots<Label>();
+const continuation = write<BindValue[], { applied: number }>({ name: 'capture.continueTranscript', sql:
+  `UPDATE transcripts SET ${advance(continuationSlots.at('size'), continuationSlots.at('now'), continuationSlots.at('headHash'))}
+    WHERE project_id=${continuationSlots.at('project')} AND transcript_id=${continuationSlots.at('transcript')}
+      AND ${segmentGate(continuationSlots)} RETURNING 1 AS applied` });
+
 /**
  * The transcript row. `imported_at` is the lane of the newest segment, not the first: a session imported and then
  * continued live is live work. The record scheme's declarations are rendered once and validated again for every
@@ -41,9 +52,8 @@ const registration = ((): { slots: Slots<Label>; statement: ReturnType<typeof wr
       SELECT ${s.at('project')}, ${s.at('transcript')}, ${s.at('session')}, ${s.at('machine')}, ${s.at('agent')}, ${s.at('originPath')}, ${s.at('role')},
         ${s.at('headHash')}, ${s.at('size')}, 1, ${s.at('now')}, ${s.at('now')}, ${s.at('token')}, ${s.at('importedAt')},
         ${admittedSchemeSql(s.at('project'), s.at('session'), s.at('agent'))}, ${record}
-        WHERE ${storedByThisRequest(s.at('project'), s.at('event'), s.at('nonce'))} AND ${segmentWritten(s)}
-      ON CONFLICT (project_id, transcript_id) DO UPDATE SET size = excluded.size, segment_count = transcripts.segment_count + 1,
-        last_received_at = excluded.last_received_at, head_hash = COALESCE(transcripts.head_hash, excluded.head_hash),
+        WHERE ${segmentGate(s)}
+      ON CONFLICT (project_id, transcript_id) DO UPDATE SET ${advance('excluded.size', 'excluded.last_received_at', 'excluded.head_hash')},
         imported_at = excluded.imported_at RETURNING 1 AS applied` });
   return { slots: s, statement };
 })();
@@ -51,7 +61,7 @@ const registration = ((): { slots: Slots<Label>; statement: ReturnType<typeof wr
 const agentSlots = new Slots<Label>();
 const sessionAgent = write<BindValue[], { applied: number }>({ name: 'capture.transcriptSessionAgent', sql:
   `UPDATE sessions SET agent = COALESCE(agent, ${agentSlots.at('agent')}) WHERE project_id = ${agentSlots.at('project')} AND session_id = ${agentSlots.at('session')}
-    AND ${storedByThisRequest(agentSlots.at('project'), agentSlots.at('event'), agentSlots.at('nonce'))} AND ${segmentWritten(agentSlots)} RETURNING 1 AS applied` });
+    AND ${segmentGate(agentSlots)} RETURNING 1 AS applied` });
 
 const transcriptRow = read<[project: string, transcript: string], { size: number; segment_count: number; machine_id: string; head_hash: string | null; last_offset: number | null }>({
   name: 'capture.transcriptHeld', sql: `SELECT size, segment_count, machine_id, head_hash,
@@ -77,7 +87,7 @@ export interface SegmentEvent {
 }
 
 /** The segment, the transcript and the session's agent, in that order. */
-export function segmentProjections(st: Stored, g: SegmentEvent): Bound<{ applied: number }>[] {
+export function segmentProjections(st: Stored, g: SegmentEvent) {
   recordDeclarations();
   if ('refused' in registration) throw registration.refused;
   const values: Record<Label, BindValue> = {
@@ -85,11 +95,16 @@ export function segmentProjections(st: Stored, g: SegmentEvent): Bound<{ applied
     headHash: g.headHash, size: g.baseOffset + g.length, now: g.now, token: g.token, importedAt: g.imported ? g.now : null, legacy: LEGACY_RECORD_ID_SCHEME,
     event: st.event, nonce: st.nonce, baseOffset: g.baseOffset,
   };
-  return [
-    segment.bind(st.project, g.transcriptId, g.baseOffset, g.length, g.blob, st.event, g.createdAt, g.now, g.token, st.nonce),
-    registration.statement.bind(...registration.slots.values(values)),
-    sessionAgent.bind(...agentSlots.values(values)),
-  ];
+  const insert = segment.bind(st.project, g.transcriptId, g.baseOffset, g.length, g.blob, st.event, g.createdAt, g.now, g.token, st.nonce);
+  const agent = sessionAgent.bind(...agentSlots.values(values));
+  const projections = (row: Bound<{ applied: number }>) => [insert, row, agent];
+  return {
+    projections: projections(registration.statement.bind(...registration.slots.values(values))),
+    continuation: g.imported || g.baseOffset === 0 ? undefined : {
+      transcriptId: g.transcriptId,
+      projections: projections(continuation.bind(...continuationSlots.values(values))),
+    },
+  };
 }
 
 /** The reads a segment's answer is decided from: the transcript held, the segments held from this offset on, and the blob's size. */

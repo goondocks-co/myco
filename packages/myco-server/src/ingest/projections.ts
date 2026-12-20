@@ -53,8 +53,10 @@ export interface KindPlan {
   projections: Bound[];
   /** Same-batch reads placed ahead of the projections, so a kind sees the row it is about to move. */
   priors?: Bound<unknown, 'read'>[];
-  /** Statements a kind runs beside its projections whose row change is not evidence that the kind's own projection applied. A conflict is decided from `projections` alone. */
-  incidental?: Bound[];
+  /** Lifecycle writes are outside projection evidence. A guarded batch may omit them together. */
+  lifecycle?: { dates: Bound; turn?: Bound };
+  /** A later live segment may advance an existing live transcript. */
+  continuation?: { transcriptId: string; projections: Bound[] };
   /** Same-batch reads that decide the response. */
   reads: Bound<unknown, 'read'>[];
   /** Runs once the event landed and its projections applied, with the prior reads' rows. */
@@ -215,7 +217,7 @@ const sessionStart = ({ ctx, e, p, spec }: Inputs): KindPlan => {
       ...(projectName === null ? [] : [nameProjectFromStart(at, projectName)]),
       ...sessionCommit(ctx, e, p, 'session_start', startedAt),
     ],
-    incidental: [presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e))],
+    lifecycle: { dates: presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)) },
     reads: [],
     refusal: () => NOT_STORED,
   };
@@ -264,7 +266,7 @@ const sessionEnd = ({ ctx, e, p, spec }: Inputs): KindPlan => {
       ...importedTitle(ctx, e, p),
       ...sessionCommit(ctx, e, p, 'session_end', endedAt),
     ],
-    incidental: [presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e))],
+    lifecycle: { dates: presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)) },
     reads: [],
     refusal: () => NOT_STORED,
   };
@@ -347,14 +349,14 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
     segment: { blob, length, transcriptId, baseOffset, headHash },
     // `imported_at` is the lane of the NEWEST segment; the prompt identity scheme is written by the insert alone,
     // admitted into its session's group of the agent's transcripts (`prompt-scheme.ts`).
-    projections: segmentProjections(stored(ctx, e), {
+    ...segmentProjections(stored(ctx, e), {
       transcriptId, baseOffset, length, blob, headHash, agent: opt(p.agent) as string | null, originPath: opt(p.originPath) as string | null,
       role: (opt(p.role) as string | null) ?? 'primary', machine: ctx.machineId, token: ctx.tokenId, createdAt: e.createdAt, now: ctx.now,
       imported: e.channel === 'import',
     }),
     // A transcript that arrived on a live channel is no longer a backfill's:
     // the overlay is resolved with the segment's own write.
-    incidental: [presentedDatesAfterSegment({ project: ctx.projectId, session: e.sessionId, gate: lifecycleGate(ctx, e), transcriptId, baseOffset })],
+    lifecycle: { dates: presentedDatesAfterSegment({ project: ctx.projectId, session: e.sessionId, gate: lifecycleGate(ctx, e), transcriptId, baseOffset }) },
     reads: [...segmentReads(ctx.projectId, { transcriptId, baseOffset, blob })],
     refusal: refused,
     heldDuplicate: duplicate,
@@ -376,10 +378,10 @@ const transcriptSegment = ({ ctx, e, p }: Inputs): KindPlan => {
 const documentOnly = ({ ctx, e, p }: Inputs): KindPlan => ({
   ...rawOnly(),
   identities: [String(p[DOCUMENT_ID_FIELDS[e.kind]!])],
-  incidental: e.kind !== 'prompt' ? [] : [
-    presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)),
-    ...(p.origin !== 'user' ? [] : [settleSessionTurn(ctx.projectId, e.sessionId, lifecycleGate(ctx, e))]),
-  ],
+  lifecycle: e.kind !== 'prompt' ? undefined : {
+    dates: presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)),
+    turn: p.origin === 'user' ? settleSessionTurn(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)) : undefined,
+  },
 });
 
 const PLANNERS: Record<KindSpec['projection'], (input: Inputs) => KindPlan> = {

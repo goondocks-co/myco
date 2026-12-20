@@ -7,7 +7,7 @@ import { bodyCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from '@myco-s
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { envelope, journaled, memberPost, registeredObject, sqliteEnv, uuid } from './helpers/fixtures.js';
-import { changingAt, counting, dying, failingAt } from './helpers/store-faults.js';
+import { changingAt, changingAtStatement, counting, dying, failingAt } from './helpers/store-faults.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
@@ -70,6 +70,20 @@ describe('direct object-store intake of an event payload', () => {
     expect(different).toMatchObject({ persisted: false, code: 'event_id_conflict' });
     expect(await eventContent(e.serverEnv, 'proj_1', uuid(13))).toBe(JSON.stringify(payload));
     expect(count(e, 'events')).toBe(1);
+  });
+
+  it('releases a single spill when deletion wins before a new session commits', async () => {
+    const e = sqliteEnv();
+    const t = await member(e);
+    e.env.MYCO_DB = changingAtStatement(e.db, 'capture.rawInsert.prompt', () =>
+      e.sqlite.run("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('proj_1','sess_1',1,'mem_machine_1')")).store;
+    const answer = await post(e, t.token, { payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + 1, uuid(6)) });
+    expect(await json(answer)).toMatchObject({ persisted: false, code: 'session_tombstoned' });
+    expect(e.bucket.puts).toHaveLength(1);
+    expect(count(e, 'blob_reservations')).toBe(0);
+    await drainObjectReleases(e.serverEnv, Date.now());
+    expect(e.bucket.objects.size).toBe(0);
+    e.sqlite.close();
   });
 
   it('puts no bytes in the store for a refused event', async () => {
