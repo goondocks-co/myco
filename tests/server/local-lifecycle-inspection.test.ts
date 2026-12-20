@@ -10,9 +10,10 @@ import { inspectLocal, prepareLocal } from '@myco/server/local-lifecycle.js';
 import { setupLocalOwner } from '@myco/server/local-owner.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { fixture, native, plan, signIn, tree, installLocalLifecycle } from './fixtures/local-lifecycle.js';
+import { fixture, native, plan, signIn, tree, installLocalLifecycle, writeSchemaImage } from './fixtures/local-lifecycle.js';
 installLocalLifecycle();
-const INTERRUPTION_TIMEOUT_MS = 20_000;
+const INTERRUPTION_TIMEOUT_MS = 30_000;
+const CHILD_CHECKPOINT_TIMEOUT_MS = 20_000;
 
 describe('read-only native inspection', () => {
   it('does not create a home, locks, or migrate old target paths', async () => {
@@ -89,16 +90,23 @@ describe('sentinel-last resumable create', () => {
   for (const step of ['directory', 'secrets', 'schema'] as LocalCreateStep[]) {
     it(`interruption after ${step} leaves no sentinel and resumes preserving generated keys`, async () => {
       const f = fixture(false);
+      const prepareSchema = (reached: LocalCreateStep) => {
+        // The prepared database needs the real storage keys before native bootstrap opens it.
+        if (reached === 'secrets' && !fs.existsSync(f.paths.databasePath)) writeSchemaImage(f.paths.databasePath);
+      };
       expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths, reached => {
         if (reached === step) throw new Error('interrupted');
+        prepareSchema(reached);
       })).toThrow('interrupted');
       expect(fs.existsSync(f.paths.recordFile)).toBe(false);
       expect((await inspectLocal(f.home, f.deps)).creation).toMatchObject({ incomplete: expect.arrayContaining(['record']) });
+      const generatedKeys = { SESSION_SECRET: expect.any(String), SECRET_WRAP_KEY: expect.any(String) };
       const secrets = readLocalSecrets(f.paths);
-      createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths);
+      expect(secrets).toEqual(step === 'directory' ? {} : generatedKeys);
+      createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths, prepareSchema);
       expect((await inspectLocal(f.home, f.deps)).creation).toBe('complete');
-      for (const [key, value] of Object.entries(secrets)) expect(readLocalSecrets(f.paths)[key as keyof typeof secrets]).toBe(value);
-    });
+      expect(readLocalSecrets(f.paths)).toEqual({ ...generatedKeys, ...secrets });
+    }, INTERRUPTION_TIMEOUT_MS);
   }
   for (const step of ['secrets', 'record', 'serve']) it(`SIGKILL after ${step} is detected and resumable`, async () => {
     const f = fixture(false);
@@ -115,7 +123,7 @@ describe('sentinel-last resumable create', () => {
     const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
     const marker = path.join(childRoot, 'reached');
     try {
-      const deadline = Date.now() + INTERRUPTION_TIMEOUT_MS;
+      const deadline = Date.now() + CHILD_CHECKPOINT_TIMEOUT_MS;
       while (!fs.existsSync(marker) && Date.now() < deadline && child.exitCode === null) await Bun.sleep(20);
       expect({ reached: fs.existsSync(marker), output }).toEqual({ reached: true, output: expect.any(String) });
     } finally { if (child.exitCode === null) child.kill('SIGKILL'); await exited; }

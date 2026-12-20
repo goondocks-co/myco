@@ -24,6 +24,11 @@ export function installLocalLifecycle(): void {
   afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true }); });
 }
 
+export function writeSchemaImage(databasePath: string, options: { through?: number } = {}): void {
+  using sqlite = schemaSqlite(options);
+  fs.writeFileSync(databasePath, sqlite.serialize());
+}
+
 export function fixture(create = true, name = 'myco', options: { through?: number } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-native-lifecycle-'));
   homes.push(root);
@@ -31,8 +36,7 @@ export function fixture(create = true, name = 'myco', options: { through?: numbe
   const paths = peekLocalPaths(home);
   if (create) {
     ensureLocalSecrets(paths);
-    const sqlite = schemaSqlite(options);
-    try { fs.writeFileSync(paths.databasePath, sqlite.serialize()); } finally { sqlite.close(); }
+    writeSchemaImage(paths.databasePath, options);
     // Native bootstrap completes budget activation on current volumes. Historical fixtures must stay at their requested step.
     if (options.through === undefined) createLocalDeployment(DEFAULT_LOCAL_RECORD, native, paths);
     else writeLocalRecord(DEFAULT_LOCAL_RECORD, paths);
