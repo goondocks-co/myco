@@ -16,7 +16,7 @@ import { validInstallMarker } from '../install/marker-reader.js';
 import { placeExecutable, type ProgramProbe } from '../install/place-binary.js';
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
 import { assetName, githubHeaders, mycoReleasesApiUrl, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
-import { installService, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec } from '../server/service.js';
+import { installService, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -62,6 +62,7 @@ interface RunnerUpdateTransaction {
   platform: NodeJS.Platform;
   localAppData?: string;
   serviceSpec: ServiceSpec;
+  previousTask?: WindowsTaskBackup;
   installMarker: InstallMarker;
   localCandidate?: RunnerLocalCandidate;
   ownerPid: number;
@@ -283,6 +284,8 @@ function decodeState(home: string): RunnerUpdateState {
       typeof tx.home !== 'string' || path.resolve(tx.home) !== path.resolve(home) ||
       !['waiting', 'placing', 'adopted', 'healthy', 'probation', 'rollback'].includes(tx.phase) || !Number.isSafeInteger(tx.ownerPid) || tx.ownerPid < 1 ||
       !Number.isFinite(tx.startedAt) || tx.serviceSpec?.binaryPath !== tx.binaryPath ||
+      (tx.previousTask !== undefined && (typeof tx.previousTask?.xml !== 'string'
+        || (tx.previousTask.fileBase64 !== undefined && typeof tx.previousTask.fileBase64 !== 'string'))) ||
       !validInstallMarker(tx.installMarker)
       || (tx.localCandidate !== undefined && (!validLocalCandidate(tx.localCandidate, home, tx.platform) || tx.localCandidate.version !== tx.toVersion)))) ||
     (cleanup !== undefined && ((cleanup.failedVersion !== undefined && !semver.valid(cleanup.failedVersion)) || !semver.valid(cleanup.currentVersion)
@@ -353,6 +356,12 @@ export function strictRunnerReleaseProbe(file: string, version: string, platform
   if (platform === 'darwin') {
     const signed = spawnSync('codesign', ['--verify', '--strict', file], { cwd: path.dirname(file), encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
     if (signed.status !== 0) return { runs: false, detail: `macOS code signature verification failed: ${signed.error?.message ?? signed.stderr?.trim() ?? signed.status}` };
+  }
+  if (platform === 'win32') {
+    const check = spawnSync(file, ['service-run', '--check'], { cwd: path.dirname(file), encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
+    if (check.status !== 0 || check.stdout.trim() !== 'service-run') {
+      return { runs: false, detail: 'The selected program cannot start Windows service tasks. Choose a release with service-run support.' };
+    }
   }
   return runnerCurrentReleaseProbe(file, version, platform);
 }
@@ -992,8 +1001,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       fs.mkdirSync(path.dirname(guardianPath), { recursive: true });
       try {
         placeExecutable(binaryPath, previous, { platform, ready: file => runnerCurrentReleaseProbe(file, currentVersion, platform) });
-        placeExecutable(localCandidate?.binaryPath ?? binaryPath, guardianPath, { platform, ready: file => {
-          if (!localCandidate) return runnerCurrentReleaseProbe(file, currentVersion, platform);
+        const guardianSource = localCandidate?.binaryPath ?? (platform === 'win32'
+          ? versionBinaryPath(home, platform, version, options.localAppData) : binaryPath);
+        placeExecutable(guardianSource, guardianPath, { platform, ready: file => {
+          if (!localCandidate) return platform === 'win32' ? probe(file, version, platform) : runnerCurrentReleaseProbe(file, currentVersion, platform);
           return probeRunnerLocalCandidate(localCandidate, file, () => probe(file, version, platform));
         } });
       } catch (error) { refuse('trusted current binary backup failed: ' + String(error)); return 'continue'; }

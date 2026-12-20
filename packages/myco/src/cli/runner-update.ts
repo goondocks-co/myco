@@ -88,7 +88,7 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   } finally {
     try {
       const pending = readRunnerUpdateState(home);
-      if (target.platform === 'win32' && pending.guardian && pending.transaction?.ownerPid === process.pid) {
+      if ((target.platform ?? process.platform) === 'win32' && pending.guardian && pending.transaction?.ownerPid === process.pid) {
         out('The update helper starts the runner service after this command exits.');
       } else restart();
     } finally { for (const { signal, handler } of handlers) process.off(signal, handler); }

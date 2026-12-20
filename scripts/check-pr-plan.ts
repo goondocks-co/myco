@@ -32,6 +32,7 @@ const CLI_AND_HOOKS = ['packages/myco/src/cli/**', 'packages/myco/src/hooks/**',
 const HOOK_BINARY = ['packages/myco/src/**', 'packages/myco-shared/src/**', 'packages/myco/scripts/build-single-target.mjs',
   'packages/myco/scripts/build-libsqlite3-target.sh', 'packages/myco/scripts/measure-hook-startup.mjs',
   'packages/myco/scripts/measure-hook-work.ts', '.bun-version', 'package-lock.json'];
+const WINDOWS_BINARY = [...HOOK_BINARY, 'packages/myco/scripts/windows-manifest.mjs', 'scripts/windows-service-contract.ts'];
 /** What the self-hosted image is built from, and the scripts that boot it and check its data survives replacement. */
 const IMAGE = ['packages/myco-shared/**', 'packages/myco-server/Dockerfile', 'packages/myco-server/src/**', 'packages/myco-server/ui/**',
   'packages/myco-server/migrations/**', 'packages/myco-server/docker-entrypoint.sh', '.dockerignore', 'package-lock.json'];
@@ -134,14 +135,14 @@ export const CONSUMERS: ConsumerRow[] = [
   },
   {
     name: 'hook startup on Windows',
-    ci: 'hook startup (windows-x64, measured): Measure a no-op hook; Measure every hook at work',
-    when: { paths: HOOK_BINARY },
+    ci: 'hook startup (windows-x64, measured): Check Windows service tasks, terminal and pipes; Measure a no-op hook; Measure every hook at work',
+    when: { paths: WINDOWS_BINARY },
     ciOnly: 'it runs on Windows',
   },
   {
     name: 'Windows ARM64 smoke',
-    ci: 'windows-arm64: Smoke the Windows ARM64 binary; Measure a no-op hook',
-    when: { paths: [...HOOK_BINARY, 'scripts/windows-arm64-smoke.ps1'] },
+    ci: 'windows-arm64: Check Windows service tasks, terminal and pipes; Smoke the Windows ARM64 binary; Measure a no-op hook',
+    when: { paths: [...WINDOWS_BINARY, 'scripts/windows-arm64-smoke.ps1'] },
     ciOnly: 'it runs on Windows ARM64',
   },
   {

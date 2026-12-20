@@ -13,7 +13,10 @@ import { patchWindowsExecutable } from './windows-manifest.mjs';
 import { signExecutable } from './sign-executable.mjs';
 import { RELEASE_TARGETS, binaryFileName, hostReleaseTarget, releaseTarget } from './release-targets.mjs';
 
-const { spawnSync } = await tsImport('@goondocks/myco-shared/child-process', import.meta.url);
+const { spawnSync } = await tsImport('@goondocks/myco-shared/child-process', {
+  parentURL: import.meta.url,
+  tsconfig: fileURLToPath(new URL('../tsconfig.json', import.meta.url)),
+});
 
 function buildSingleTarget() {
   const target = process.env.TARGET ?? hostReleaseTarget()?.name;

@@ -11,7 +11,7 @@ import { readLockHolder } from '@myco/utils/lifecycle-lock.js';
 import { createLocalDeployment, localSecretNames, localStorageKeysReady, LOCAL_STORAGE_KEYS_MISSING, LOCAL_DATABASE_MISSING, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalRecord, assertRecordServable } from './local.js';
 import { setupLocalOwner, type LocalOwnerLink } from './local-owner.js';
 import { hasPendingSignIn, registerGitHubApp, type RegisterOptions } from './github-app.js';
-import { assertUnquotablePath, assertServiceTargetHome, defaultSpec, installService, startService, stopService, statusOfService, servicePaths, UNIT_NOT_HELD, type ServiceOptions, type ServiceSpec } from './service.js';
+import { assertUnquotablePath, assertServiceTargetHome, defaultSpec, installService, startService, stopService, statusOfService, servicePaths, UNIT_NOT_HELD, type ServiceOptions, type ServiceSpec, type WindowsTaskRestart } from './service.js';
 
 export interface LocalInspection {
   url?: string;
@@ -121,11 +121,11 @@ export async function inspectLocal(home: string, deps: LocalLifecycleDeps = {}):
     if (fs.existsSync(servicePaths(spec, deps.service?.platform).unitFile)) assertServiceTargetHome(spec, deps.service);
   }
   catch (error) { result.creation = { unavailable: cause(error) }; return result; }
-  const service = statusOfService(spec, { ...deps.service, includePid: true });
+  const holder = liveServeHolder(paths.root);
+  const service = statusOfService(spec, { ...deps.service, includePid: true, holderPid: holder?.pid });
   if (service.detail !== undefined && service.detail !== UNIT_NOT_HELD && service.installed && !service.loaded) {
     result.creation = { unavailable: service.detail };
   }
-  const holder = liveServeHolder(paths.root);
   result.serving = holder !== null
     ? { mode: holder.pid === service.pid ? 'service' : 'foreground', pid: holder.pid, healthy: false }
     : { mode: service.running ? 'service' : 'stopped', pid: service.pid ?? null, healthy: false };
@@ -162,7 +162,7 @@ async function waitForHealth(url: string, spec: ServiceSpec, terminal: boolean, 
   while (true) {
     const answered = await healthy(url, deps);
     const holder = liveServeHolder(peekLocalPaths(spec.env.MYCO_HOME!).root);
-    if (answered && holder !== null && (terminal || holder.pid === statusOfService(spec, { ...deps.service, includePid: true }).pid)) return;
+    if (answered && holder !== null && (terminal || holder.pid === statusOfService(spec, { ...deps.service, includePid: true, holderPid: holder.pid }).pid)) return;
     if (!terminal && now() >= deadline) {
       throw new Error(`Your Myco did not answer at ${url}; data was kept. Check ${servicePaths(spec, deps.service?.platform).errLog}; run myco server status --target local, then myco server install --target local`);
     }
@@ -171,8 +171,8 @@ async function waitForHealth(url: string, spec: ServiceSpec, terminal: boolean, 
 }
 
 /** Start the native service and prove that its process holds the answering volume. */
-export async function startLocalService(spec: ServiceSpec, url: string, deps: LocalLifecycleDeps = {}, action: 'install' | 'start' = 'start') {
-  const outcome = action === 'install' ? installService(spec, deps.service) : startService(spec, deps.service);
+export async function startLocalService(spec: ServiceSpec, url: string, deps: LocalLifecycleDeps = {}, action: 'install' | 'start' = 'start', task?: WindowsTaskRestart) {
+  const outcome = action === 'install' ? installService(spec, deps.service) : startService(spec, { ...deps.service, task });
   if (!outcome.loaded) throw new Error(`native service was not registered: ${outcome.detail ?? 'platform refused'}. Run myco server install --target local; check ${servicePaths(spec, deps.service?.platform).errLog}`);
   deps.log?.('Deployment service registered; waiting for its listener.');
   await waitForHealth(url, spec, false, deps);

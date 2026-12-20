@@ -190,7 +190,7 @@ export function serviceHomeOwnership(spec: ServiceSpec, options: ServiceOptions 
 function ownershipProbe(spec: ServiceSpec, platform: NodeJS.Platform): string[] {
   if (platform === 'darwin') return ['launchctl', 'print', `gui/${process.getuid?.() ?? 501}/${spec.unit.label}`];
   if (platform === 'linux') return ['systemctl', '--user', 'show', `${spec.unit.unitName}.service`, '--property=LoadState,Environment'];
-  return ['schtasks', '/Query', '/TN', spec.unit.unitName, '/XML'];
+  return windowsCommands(spec.unit).query;
 }
 
 function registeredServiceHome(spec: ServiceSpec, platform: NodeJS.Platform, source: string): string | null | undefined {
@@ -443,9 +443,18 @@ function lifecycleCommands(unit: ServiceUnit, paths: ServicePaths, platform: Nod
       unload: [['systemctl', '--user', 'disable', '--now', name], ['systemctl', '--user', 'stop', name]],
     };
   }
+  const { end, remove } = windowsCommands(unit);
+  return { load: [], unload: [end, remove] };
+}
+
+function windowsCommands(unit: ServiceUnit) {
+  const target = ['/TN', unit.unitName];
   return {
-    load: [],
-    unload: [['schtasks', '/End', '/TN', unit.unitName], ['schtasks', '/Delete', '/TN', unit.unitName, '/F']],
+    end: ['schtasks', '/End', ...target],
+    remove: ['schtasks', '/Delete', ...target, '/F'],
+    create: (file: string) => ['schtasks', '/Create', ...target, '/XML', file, '/F'],
+    query: ['schtasks', '/Query', ...target, '/XML'],
+    run: ['schtasks', '/Run', ...target],
   };
 }
 
@@ -540,7 +549,18 @@ export function reloadServiceDetached(spec: ServiceSpec, options: ServiceOptions
   })(spec, options);
 }
 
+export interface WindowsTaskBackup {
+  xml: string;
+  fileBase64?: string;
+}
+
+export interface WindowsTaskRestart {
+  previous: WindowsTaskBackup;
+  mode: 'upgrade' | 'restore';
+}
+
 interface WindowsSnapshot {
+  bytes?: Buffer;
   file?: string;
   registered?: string;
 }
@@ -559,30 +579,32 @@ function ownedTask(spec: ServiceSpec, xml: string): WindowsAction {
 
 function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions): WindowsSnapshot {
   const unitFile = servicePaths(spec, 'win32').unitFile;
-  const file = existsSync(unitFile) ? serviceOutput({ stdoutBytes: readFileSync(unitFile) }) : undefined;
-  if (file !== undefined) ownedTask(spec, file);
+  const bytes = existsSync(unitFile) ? readFileSync(unitFile) : undefined;
+  const file = bytes && serviceOutput({ stdoutBytes: bytes });
+  const saved = file === undefined ? undefined : ownedTask(spec, file);
   const runner = options.runner ?? platformRunner;
   const query = runner('schtasks', ownershipProbe(spec, 'win32').slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
   if (query.error) throw new Error('Windows service ownership could not be read (' + query.error.message + ')');
   if (query.status !== 0) {
     const state = statusOfService(spec, { ...options, platform: 'win32', inspectMissing: true });
     if (state.detail !== UNIT_NOT_HELD) throw new Error('Windows service ownership could not be read');
-    return { file };
+    return { file, bytes };
   }
   const registered = serviceOutput(query);
-  ownedTask(spec, registered);
-  return { file, registered };
+  const active = ownedTask(spec, registered);
+  if (saved && saved.binaryPath !== active.binaryPath) throw new Error('Windows task program differs from its saved unit. Nothing changed.');
+  return { file, bytes, registered };
 }
 
-function checkedTask(runner: ServiceRunner, spec: ServiceSpec, verb: string, ...args: string[]): CommandResult {
-  const result = runner('schtasks', [verb, '/TN', spec.unit.unitName, ...args]);
-  if (result.error || result.status !== 0) throw new Error('schtasks ' + verb + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
+function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
+  const result = runner(command!, args);
+  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
   return result;
 }
 
 const taskBytes = (xml: string) => Buffer.from('\uFEFF' + xml, 'utf16le');
 
-function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: string, previous: WindowsSnapshot): ServiceOutcome {
+function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: string, previous: WindowsSnapshot, publication = taskBytes(xml)): ServiceOutcome {
   const runner = options.runner ?? platformRunner;
   const { unitFile, logDir } = servicePaths(spec, 'win32');
   const expected = ownedTask(spec, xml);
@@ -594,33 +616,38 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: st
   mkdirSync(path.dirname(unitFile), { recursive: true });
   mkdirSync(logDir, { recursive: true });
   const stage = unitFile + '.register.xml';
-  const task = (verb: string, ...args: string[]) => checkedTask(runner, spec, verb, ...args);
+  const commands = windowsCommands(spec.unit);
   const create = (source: string) => {
     atomicWriteFileSync(stage, taskBytes(source), { mode: 0o600 });
-    task('/Create', '/XML', stage, '/F');
+    checkedTask(runner, commands.create(stage));
   };
-  let replaced = false, ended = false, started = false;
+  let replaced = false, ended = false, started = false, published = false;
   try {
-    if (running) { task('/End'); ended = true; }
+    if (running) { checkedTask(runner, commands.end); ended = true; }
     create(xml);
     replaced = true;
-    const registered = readWindowsAction(serviceOutput(task('/Query', '/XML')));
+    const registered = readWindowsAction(serviceOutput(checkedTask(runner, commands.query)));
     if (JSON.stringify(expected) !== JSON.stringify(registered)) throw new Error('Task Scheduler registered a different action');
-    task('/Run');
+    atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
+    published = true;
+    checkedTask(runner, commands.run);
     started = true;
     const state = statusOfService(spec, { ...options, inspectMissing: true });
     if (!state.loaded) throw new Error(state.detail ?? 'Task Scheduler lost the task');
-    atomicWriteFileSync(unitFile, taskBytes(xml), { mode: 0o600 });
     return { unitFile, loaded: true, running: state.running, changed: true, detail: state.detail };
   } catch (cause) {
     let detail = String(cause);
     try {
-      if (started) task('/End');
+      if (started) checkedTask(runner, commands.end);
+      if (published) {
+        if (previous.bytes) atomicWriteFileSync(unitFile, previous.bytes, { mode: 0o600, durable: true });
+        else rmSync(unitFile, { force: true });
+      }
       if (replaced) {
         if (previous.registered) create(previous.registered);
-        else task('/Delete', '/F');
+        else checkedTask(runner, commands.remove);
       }
-      if (ended) task('/Run');
+      if (ended) checkedTask(runner, commands.run);
     } catch (recovery) { detail += '; restoring the previous task failed: ' + String(recovery); }
     return { unitFile, loaded: false, running: false, changed: false, detail };
   } finally { rmSync(stage, { force: true }); }
@@ -694,23 +721,46 @@ export const installService = serviceMutation((spec: ServiceSpec, options: Insta
 });
 
 /** Stop the running service without removing its unit, for an operator acting on the volume underneath it. */
-export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions, previous): void => {
+export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { saveTask?: (backup: WindowsTaskBackup) => void }, previous): void => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
   if (platform === 'win32') {
+    if (options.saveTask) {
+      const xml = previous.registered ?? previous.file;
+      if (!xml) throw new Error('Windows service has no readable task to save');
+      const task = ownedTask(spec, xml);
+      if (task.role === 'runner' && task.binaryPath !== spec.binaryPath) throw new Error('Windows runner program changed before update');
+      if (task.role === 'server') {
+        atomicWriteFileSync(paths.unitFile + '.previous', previous.bytes ?? taskBytes(xml), { durable: true, mode: 0o600 });
+      }
+      options.saveTask({ xml, fileBase64: previous.bytes?.toString('base64') });
+    }
     if (previous.registered) {
-      if (statusOfService(spec, { ...options, inspectMissing: true }).running) checkedTask(runner, spec, '/End');
-      checkedTask(runner, spec, '/Delete', '/F');
+      const commands = windowsCommands(spec.unit);
+      if (statusOfService(spec, { ...options, inspectMissing: true }).running) checkedTask(runner, commands.end);
+      checkedTask(runner, commands.remove);
     }
   } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
 
 /** Start a service whose unit is already written. */
-export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions, previous): ServiceOutcome => {
+export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { task?: WindowsTaskRestart }, previous): ServiceOutcome => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
+  if (platform === 'win32' && options.task) {
+    const { mode, previous: backup } = options.task;
+    const task = ownedTask(spec, backup.xml);
+    if (task.role === 'runner' && task.binaryPath !== spec.binaryPath) throw new Error('Saved task names another runner program');
+    if (mode === 'restore') {
+      const publication = backup.fileBase64 === undefined ? taskBytes(backup.xml) : Buffer.from(backup.fileBase64, 'base64');
+      ownedTask(spec, serviceOutput({ stdoutBytes: publication }));
+      return registerWindowsTask(spec, options, backup.xml, previous, publication);
+    }
+    const pathEnv = servicePathEnv(spec.binaryPath, spec.home, platform, task.folders);
+    return registerWindowsTask(spec, options, renderWindowsTask({ ...spec, pathEnv }), previous);
+  }
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
   if (platform === 'win32') return registerWindowsTask(spec, { ...options, keepRunning: true }, previous.file!, previous);
   const before = statusOfService(spec, options);
@@ -762,7 +812,7 @@ export interface ServiceStatus {
  * platform rather than from the unit file: launchd lists a running job with its
  * PID, systemd answers `is-active`, Task Scheduler reports the task's state.
  */
-export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { inspectMissing?: boolean; includePid?: boolean } = {}): ServiceStatus {
+export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { inspectMissing?: boolean; includePid?: boolean; holderPid?: number } = {}): ServiceStatus {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
@@ -792,13 +842,15 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
       && ask(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTask -TaskName '${spec.unit.unitName}').State`]).stdout?.trim() === 'Running';
     if (running && options.includePid) {
       const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+      const program = installed ? ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(paths.unitFile) })).binaryPath : spec.binaryPath;
+      const holder = Number.isSafeInteger(options.holderPid) ? ' -and $_.ProcessId -eq ' + options.holderPid : '';
       const script = [
         '$scheduler = New-Object -ComObject Schedule.Service', '$scheduler.Connect()',
         `$task = $scheduler.GetFolder('\\').GetTask(${literal(spec.unit.unitName)})`,
         '$ids = @($task.GetInstances(0) | ForEach-Object { $_.EnginePID })',
         '$processes = @(Get-CimInstance Win32_Process)',
         `for ($depth = 0; $depth -lt ${MAX_TASK_PROCESS_DEPTH}; $depth++) { $next = @($processes | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); if ($next.Count -eq 0) { break }; $ids += $next }`,
-        `$processes | Where-Object { $ids -contains $_.ProcessId -and $_.ExecutablePath -eq ${literal(spec.binaryPath)} } | Select-Object -First 1 -ExpandProperty ProcessId`,
+        `$processes | Where-Object { $ids -contains $_.ProcessId -and $_.ExecutablePath -eq ${literal(program)}${holder} } | Select-Object -First 1 -ExpandProperty ProcessId`,
       ].join('; ');
       const reported = ask(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script]);
       const value = Number(reported.stdout?.trim());

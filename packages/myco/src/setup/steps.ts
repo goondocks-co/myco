@@ -12,7 +12,6 @@ import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, ru
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
 import { servicePaths } from '@myco/server/service.js';
-const WINDOWS_SERVICE_NOTE = 'On Windows versions before Windows 11 24H2 or Windows Server 2025, a service window may stay open while Myco runs.';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
@@ -36,6 +35,7 @@ import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { observeLegacyMigration, legacyConfirmationObserver } from '@myco/cli/cutover.js';
 
+const WINDOWS_SERVICE_NOTE = 'On Windows versions before Windows 11 24H2 or Windows Server 2025, a service window may stay open while Myco runs.';
 const OFFER_WAIT_MS = 2 * 60_000;
 const OFFER_POLL_MS = 1000;
 

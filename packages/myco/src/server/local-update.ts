@@ -2,7 +2,7 @@ import { admitNativeUpgrade, stampedSchemaVersion } from '@goondocks/myco-server
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { assertRecordServable, peekLocalPaths, readLocalRecord, updateLocalDeployment } from './local.js';
 import { localServiceSpec, startLocalService, waitForLocalStop, type LocalPrepareDeps } from './local-lifecycle.js';
-import { assertServiceTargetHome, statusOfService, stopService, servicePaths, UNIT_NOT_HELD } from './service.js';
+import { assertServiceTargetHome, statusOfService, stopService, servicePaths, UNIT_NOT_HELD, type WindowsTaskBackup, type WindowsTaskRestart } from './service.js';
 import { LocalVolume } from './local-volume.js';
 
 function admitUpdate(databasePath: string, deps: LocalPrepareDeps): number {
@@ -22,6 +22,9 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps): 
   const record = readLocalRecord(paths);
   assertRecordServable(record);
   const url = `http://127.0.0.1:${record.port}`;
+  let previous: WindowsTaskBackup | undefined;
+  const restart = (mode: WindowsTaskRestart['mode']) =>
+    startLocalService(spec, url, deps, 'start', previous && { previous, mode });
   let before: number | undefined;
   let restore = false;
   let stopped = false;
@@ -37,7 +40,7 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps): 
         restore = service.loaded || service.running;
         if (restore) {
           stopped = true;
-          stopService(spec, deps.service);
+          stopService(spec, { ...deps.service, saveTask: task => { previous = task; } });
           await waitForLocalStop(home, deps);
         }
         return updateLocalDeployment(deps.native, paths);
@@ -48,15 +51,25 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps): 
     try {
       const reached = stampedSchemaVersion(paths.databasePath, deps.native);
       if (reached !== before) throw new Error(`schema advanced from ${before} to ${reached}; the previous service cannot safely serve it. Run myco server update --target local with a compatible binary, or myco server restore --target local --from <artifact> --secrets-from <file> --source-retired --yes under a fresh MYCO_HOME`);
-      await startLocalService(spec, url, deps);
+      await restart('restore');
     } catch (recovery) {
       throw new AggregateError([cause, recovery], `native update failed (${reason}); serving could not be restored: ${recovery instanceof Error ? recovery.message : String(recovery)}`);
     }
     throw new Error(`native update failed (${reason}); the previous service is answering again. Run myco server update --target local after resolving the failure`, { cause });
   }
   if (restore) {
-    try { await startLocalService(spec, url, deps); }
+    try { await restart('upgrade'); }
     catch (cause) {
+      if (previous && stampedSchemaVersion(paths.databasePath, deps.native) === before) {
+        try {
+          stopService(spec, deps.service);
+          await waitForLocalStop(home, deps);
+          await restart('restore');
+        } catch (recovery) {
+          throw new AggregateError([cause, recovery], 'Windows service update failed (' + String(cause) + '); restoring the previous task failed: ' + String(recovery));
+        }
+        throw new Error('Windows service update failed; the previous task is answering again: ' + String(cause), { cause });
+      }
       throw new Error(`native schema updated to ${SERVER_SCHEMA_VERSION}; the service did not answer: ${cause instanceof Error ? cause.message : String(cause)}. Check ${servicePaths(spec, deps.service?.platform).errLog}; run myco server status --target local, then myco server install --target local`, { cause });
     }
     deps.log?.('Deployment running again.');

@@ -1,8 +1,10 @@
+import fs from 'node:fs';
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { expect, it } from 'bun:test';
 import { run } from '@myco/cli/server.js';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { installService, servicePaths } from '@myco/server/service.js';
+import { installService, servicePaths, serviceOutput } from '@myco/server/service.js';
 import { updateLocalService } from '@myco/server/local-update.js';
 import { LocalVolume } from '@myco/server/local-volume.js';
 import { startLocalService } from '@myco/server/local-lifecycle.js';
@@ -98,4 +100,30 @@ it('reports a completed schema update and an unanswered service without suggesti
   expect(failure.message).toContain('myco server status --target local, then myco server install --target local');
   expect(failure.message).not.toContain('restore');
   expect(failure.message).not.toContain('artifact');
+});
+
+it('restores the Windows task after a refused start and adopts the direct server action on retry', async () => {
+  const f = fixture();
+  const name = f.spec.unit.unitName;
+  const paths = servicePaths(f.spec, 'win32');
+  fs.mkdirSync(paths.logDir, { recursive: true });
+  fs.mkdirSync(f.root + '/.myco', { recursive: true });
+  const legacy = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command>' +
+    '<Arguments>/c "set "PATH=/bin;%PATH%" &amp;&amp; set "MYCO_HOME=' + f.home + '" &amp;&amp; "' + f.spec.binaryPath +
+    '" server run --target local &gt;&gt; /logs/out 2&gt;&gt; /logs/err"</Arguments></Exec></Actions></Task>';
+  fs.writeFileSync(paths.unitFile, legacy);
+  f.platform.runner('schtasks', ['/Create', '/TN', name, '/XML', paths.unitFile]);
+  f.platform.runner('schtasks', ['/Run', '/TN', name]);
+  const registered = () => readWindowsAction(serviceOutput(f.platform.runner('schtasks', ['/Query', '/TN', name, '/XML'])));
+  let refuse = true;
+  const deps = { ...f.deps, service: { platform: 'win32' as const, runner: (command: string, args: readonly string[]) => {
+    if (refuse && args[0] === '/Run') { refuse = false; return { status: 1 }; }
+    return f.platform.runner(command, args);
+  } } };
+  await expect(updateLocalService(f.home, deps)).rejects.toThrow('previous task is answering again');
+  expect(registered()).toMatchObject({ legacy: true, home: f.home });
+  expect(readWindowsAction(fs.readFileSync(paths.unitFile, 'utf8'))?.legacy).toBe(true);
+  await updateLocalService(f.home, deps);
+  expect(registered()).toMatchObject({ legacy: false, role: 'server', binaryPath: f.spec.binaryPath });
+  expect(f.platform.running.has(name)).toBe(true);
 });
