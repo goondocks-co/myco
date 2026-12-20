@@ -3,7 +3,10 @@ import { membershipUpgradeRefusal, membershipUpgradeSource } from '@goondocks/my
 import { USER_AGENT_ID } from '../../constants.js';
 import { assertion, read, refusalCode } from '../index.js';
 
-type Source = typeof membershipUpgradeSource.values[number];
+/** The records that can say who worked in a Project. */
+export type EvidenceSource = Exclude<typeof membershipUpgradeSource.values[number], 'member_credentials' | 'enrollment_authorities'>;
+/** The evidence a backup carries: a machine's settings name folders of the server it reports to. */
+export type ArtifactEvidence = Exclude<EvidenceSource, 'machine_settings'>;
 type Row = Readonly<Record<string, unknown>>;
 export type Key = readonly string[];
 const source = membershipUpgradeSource.key;
@@ -13,21 +16,18 @@ const changed = refusalCode(membershipUpgradeRefusal.key.membership_page_changed
 // Narrow identity pages fit one JSON bind. A single settings map can itself name 256 Projects.
 const PAGE = 128;
 const SETTINGS_PAGE = 1;
-// Each lineage or code adds a separate revocation statement to the page transaction.
-const REVOCATION_PAGE = 32;
 
 export interface RestoredEvidence {
   schemaVersion: number;
   artifactHash: string;
   foreign: boolean;
-  /** Only successful insertions, in canonical key order, with original attribution and destination keys. */
+  /** The artifact's rows as `inKeyOrder` lists them, with their original attribution and the keys they have here. */
   inserted: ReadonlyMap<string, readonly Row[]>;
   /** Original parent and uploader rows, before foreign authority is held. Duplicate identities are inadmissible. */
   members: ReadonlyMap<string, Row>;
   projects: ReadonlyMap<string, Row>;
   credentials: ReadonlyMap<string, Row>;
   raw: ReadonlyMap<string, Row>;
-  insertedCredentialIds: ReadonlySet<string>;
 }
 
 const deleted = 'EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(s.project_id,s.session_id))';
@@ -55,22 +55,19 @@ export interface Fact extends Row {
   token_id?: string;
   created_by_token_id?: string;
   machine_id?: string;
-  lineage_root?: string;
-  member_id?: string;
-  id?: string;
 }
 
-function selection(table: Source, keys: string[], columns: string[], options: {
-  limit?: number; join?: string; fields?: Record<string, string>; ignored?: string;
+function selection(table: EvidenceSource, keys: string[], columns: string[], options: {
+  limit?: number; join?: string; fields?: Record<string, string>; ignored?: string; where?: string;
 } = {}) {
   const limit = options.limit ?? PAGE;
   const order = keys.join(',');
   const select = `SELECT json_array(${order}) AS cursor FROM ${table}`;
   const name = `placement.${table.replaceAll('_', '')}`;
   const first = read<[], { cursor: string }>({ name: `${name}First`,
-    sql: `${select} ORDER BY ${order} LIMIT ${limit}` });
+    sql: `${select}${options.where ? ` WHERE ${options.where}` : ''} ORDER BY ${order} LIMIT ${limit}` });
   const next = read<[cursor: string], { cursor: string }>({ name: `${name}Next`,
-    sql: `${select} WHERE (${order})>(${keys.map((_, i) => `json_extract(?1,'$[${i}]')`).join(',')}) ORDER BY ${order} LIMIT ${limit}` });
+    sql: `${select} WHERE (${order})>(${keys.map((_, i) => `json_extract(?1,'$[${i}]')`).join(',')})${options.where ? ` AND ${options.where}` : ''} ORDER BY ${order} LIMIT ${limit}` });
   const facts = { ...Object.fromEntries([...keys, ...columns].map(column => [column, `s.${column}`])),
     ...options.fields, ignored: options.ignored ?? '0' };
   const fields = Object.entries(facts).map(([name, expression]) => `'${name}',${expression}`).join(',');
@@ -95,22 +92,16 @@ const sources = {
   plans: selection(source.plans, ['project_id','plan_key'], ['token_id','machine_id','session_id'],
     { ...uploader('token_id'), ignored: deleted }),
   machine_settings: selection(source.machine_settings, ['machine_id','leaf'], ['value'], {
-    limit: SETTINGS_PAGE, join: 'LEFT JOIN machine_claims mc ON mc.machine_id=s.machine_id',
+    limit: SETTINGS_PAGE, where: `leaf='${roots}'`, join: 'LEFT JOIN machine_claims mc ON mc.machine_id=s.machine_id',
     fields: {
       member: 'mc.member_id',
       value: `CASE WHEN s.leaf='${roots}' AND json_valid(s.value) THEN
         CASE WHEN NOT EXISTS (SELECT key FROM (SELECT key FROM json_each(s.value) LIMIT ${MACHINE_SETTING_SPECS[roots].maxItems + 1})
           GROUP BY key HAVING count(*)>1) THEN s.value END END`,
-    }, ignored: `s.leaf<>'${roots}'`,
+    },
   }),
   project_remotes: selection(source.project_remotes, ['remote'], ['bound_by','project_id'], { fields: { member: 's.bound_by' } }),
-  member_credentials: selection(source.member_credentials, ['id'], ['member_id','lineage_root','issued_at'], {
-    limit: REVOCATION_PAGE, ignored: 's.revoked_at IS NOT NULL OR s.purpose IS NOT NULL',
-  }),
-  enrollment_authorities: selection(source.enrollment_authorities, ['id'], ['created_at','member_id','project_id'], {
-    limit: REVOCATION_PAGE, ignored: 's.revoked_at IS NOT NULL OR s.used_at IS NOT NULL OR s.purpose IS NOT NULL',
-  }),
-} satisfies Record<Source, ReturnType<typeof selection>>;
+} satisfies Record<EvidenceSource, ReturnType<typeof selection>>;
 
 export interface Candidate { memberId: string; projectId: string }
 export interface Placement extends Candidate { revision: number; hold: number | null }
@@ -151,4 +142,20 @@ function keyOf(row: Row, keys: string[]): Key {
   });
 }
 
-export const evidence = { sources, standing, keyOf, restoredOwner, assignments };
+/** Where a row's page ends, as text that orders the rows of one table. */
+export const cursorOf = (table: EvidenceSource, row: Row): string => JSON.stringify(keyOf(row, sources[table].keys));
+/** Rows in the one order a placement walks them, so the next page is found by key whatever has left the list since. */
+export const inKeyOrder = (table: EvidenceSource, rows: readonly Row[]): Row[] => rows
+  .map(row => ({ row, cursor: cursorOf(table, row) })).sort((a, b) => (a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0)).map(({ row }) => row);
+/** The first of `rows`, in key order, past `after`. */
+function following(table: EvidenceSource, rows: readonly Row[], after: string | null): number {
+  let low = 0;
+  for (let high = after === null ? 0 : rows.length; low < high;) {
+    const middle = (low + high) >>> 1;
+    if (cursorOf(table, rows[middle]!) <= after!) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+export const evidence = { following, sources, standing, keyOf, restoredOwner, assignments };

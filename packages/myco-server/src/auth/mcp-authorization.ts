@@ -20,6 +20,7 @@ export async function authorizeTool(ctx: ProtocolContext, declaration: Authoriza
       : `${name} op '${op}' is not yet served by this Deployment (${notServed})`);
   }
   switch (decision.code) {
+    case 'placing': throw new ToolError('tool_call_failed', decision.message);
     case 'no_project': throw new ToolError('invalid_input', decision.message);
     case 'write_target': throw new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${name}: a write names the project id or the repository's git remote`);
     case 'no_selector': throw new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${name}: this connection has no default project`);

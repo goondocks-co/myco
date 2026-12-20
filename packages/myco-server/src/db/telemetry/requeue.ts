@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { TELEMETRY_REQUEUE_PAGE, TELEMETRY_REQUEUE_SESSION_PAGE } from '../../core/telemetry-policy.js';
+import { TELEMETRY_REQUEUE_PAGE } from '../../core/telemetry-policy.js';
 import { commit, read, rows, write } from '../index.js';
 import { readSlotted, slottedRead } from '../slotted-read.js';
 
@@ -14,7 +14,7 @@ interface RequeueRow {
 interface ProjectPageRow {
   session_id: string;
   trace_id: string;
-  sentinel: number;
+  here: number;
 }
 const next = read<[], RequeueRow>({
   name: 'telemetryRequeue.next',
@@ -29,34 +29,10 @@ const allPage = slottedRead<{ trace_id: string }>(
 );
 const projectPage = slottedRead<ProjectPageRow>(
   'telemetryRequeue.projectPage',
-  `WITH window AS (
-      SELECT s.session_id, ROW_NUMBER() OVER (ORDER BY s.session_id) AS pos
-      FROM sessions s
-      WHERE s.project_id={project} AND s.session_id>={afterSession}
-      ORDER BY s.session_id
-      LIMIT {sessionLimit}
-    ),
-    bounds AS MATERIALIZED (
-      SELECT
-        MAX(CASE WHEN pos<{sessionLimit} THEN session_id END) AS max_session,
-        MAX(CASE WHEN pos={sessionLimit} THEN session_id END) AS next_session
-      FROM window
-    ),
-    matched AS (
-      SELECT s.session_id, d.trace_id
-      FROM sessions s
-      CROSS JOIN telemetry_dependency_ids d INDEXED BY idx_telemetry_dependency_key_session
-        ON d.key_id={key} AND d.session_id=s.session_id
-          AND d.trace_id>CASE WHEN s.session_id={afterSession} THEN {afterTrace} ELSE '' END
-      WHERE s.project_id={project}
-        AND s.session_id>={afterSession}
-        AND s.session_id<=(SELECT max_session FROM bounds)
-      ORDER BY s.session_id, d.trace_id
-      LIMIT {traceLimit}
-    )
-    SELECT session_id, trace_id, 0 AS sentinel FROM matched
-    UNION ALL
-    SELECT next_session, '', 1 AS sentinel FROM bounds WHERE next_session IS NOT NULL`,
+  `SELECT d.session_id,d.trace_id,EXISTS (SELECT 1 FROM sessions s WHERE s.project_id={project} AND s.session_id=d.session_id) AS here
+    FROM telemetry_dependency_ids d INDEXED BY idx_telemetry_dependency_key_session
+    WHERE d.key_id={key} AND (d.session_id,d.trace_id)>({afterSession},{afterTrace})
+    ORDER BY d.session_id,d.trace_id LIMIT {limit}`,
 );
 const mark = write<[key: string, traces: string]>({
   name: 'telemetryRequeue.mark',
@@ -73,7 +49,10 @@ const end = write<[key: string, project: string, revision: number]>({
   sql: 'DELETE FROM telemetry_requeue WHERE key_id=?1 AND project_id=?2 AND revision=?3',
 });
 
-/** Marks one bounded page of retained traces due for a key whose creator scope changed or upgraded. */
+/**
+ * Marks one bounded page of retained traces due for a key whose creator scope changed or upgraded. A change to one Project
+ * walks the sessions the key's own reports name, so its cost follows those reports and never the Project's sessions.
+ */
 export async function drainTelemetryRequeue(db: RelationalStore): Promise<number> {
   const row = (await rows(db, next.bind()))[0];
   if (row === undefined) return 0;
@@ -103,23 +82,17 @@ export async function drainTelemetryRequeue(db: RelationalStore): Promise<number
     project: row.project_id,
     afterSession: row.cursor_session,
     afterTrace: row.cursor_trace,
-    sessionLimit: TELEMETRY_REQUEUE_SESSION_PAGE + 1,
-    traceLimit: TELEMETRY_REQUEUE_PAGE + 1,
+    limit: TELEMETRY_REQUEUE_PAGE + 1,
   });
-  const matches = found.filter((entry) => entry.sentinel === 0);
-  const nextSession = found.find((entry) => entry.sentinel === 1)?.session_id ?? null;
-  const moreMatches = matches.length > TELEMETRY_REQUEUE_PAGE;
-  const batch = moreMatches ? matches.slice(0, TELEMETRY_REQUEUE_PAGE) : matches;
-  const uniqueTraces = [...new Set(batch.map((entry) => entry.trace_id))];
-  const finish = moreMatches
-    ? advance.bind(row.key_id, row.project_id, row.revision, batch.at(-1)!.session_id, batch.at(-1)!.trace_id)
-    : nextSession !== null
-      ? advance.bind(row.key_id, row.project_id, row.revision, nextSession, '')
-      : end.bind(row.key_id, row.project_id, row.revision);
+  const batch = found.slice(0, TELEMETRY_REQUEUE_PAGE);
+  const last = batch.at(-1);
+  const traces = [...new Set(batch.filter((entry) => entry.here === 1).map((entry) => entry.trace_id))];
   await commit(
     db,
-    ...(uniqueTraces.length > 0 ? [mark.bind(row.key_id, JSON.stringify(uniqueTraces))] : []),
-    finish,
+    ...(traces.length > 0 ? [mark.bind(row.key_id, JSON.stringify(traces))] : []),
+    last !== undefined && found.length > batch.length
+      ? advance.bind(row.key_id, row.project_id, row.revision, last.session_id, last.trace_id)
+      : end.bind(row.key_id, row.project_id, row.revision),
   );
-  return uniqueTraces.length;
+  return traces.length;
 }

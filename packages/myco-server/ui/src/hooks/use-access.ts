@@ -1,4 +1,4 @@
-import { identityLinkRefusal, PLACEMENT_CHANGED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { identityLinkRefusal, PLACEMENT_CHANGED, PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fetchEveryPage, patchJson, postJson, putJson } from '../lib/api';
 import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
@@ -29,7 +29,7 @@ export function useInvitations(options: { enabled?: boolean } = {}) {
 }
 
 type AccessRefusal = typeof revokeMemberRefusal.values[number] | typeof identityLinkRefusal.values[number]
-  | 'member_is_runtime' | 'bad_request' | 'already_archived' | 'not_archived' | 'placement_changed';
+  | 'member_is_runtime' | 'bad_request' | 'already_archived' | 'not_archived' | 'placement_changed' | 'placement_unfinished';
 
 const REFUSALS: Record<AccessRefusal, string | null> = {
   absent: null, active_owner: null, not_owner: null, system_member: null,
@@ -45,6 +45,7 @@ const REFUSALS: Record<AccessRefusal, string | null> = {
   already_archived: 'Already archived.',
   not_archived: 'Not archived.',
   placement_changed: PLACEMENT_CHANGED,
+  placement_unfinished: PLACEMENT_UNFINISHED,
 };
 
 /** What to tell the person when the server refused, in their words. */

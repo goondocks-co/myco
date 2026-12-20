@@ -6,6 +6,7 @@
 import type { HeldState, UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { captureFolderRefusal, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
 import { commit, commitNamed, refused, type Bound } from '../db/index.js';
+import { isPlacing } from '../db/identity/placement-guard.js';
 import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
@@ -97,7 +98,10 @@ async function resolve({ placed, connectLater, bound, ...creator }: PlacementAct
       if (joined.created) connectLater({ projectId: joined.projectId, remote, boundBy: memberId });
       return joined;
     }
-    if (joined.refused === 'held') return { refused: joined.refused };
+    if (joined.refused === 'held') {
+      if (await isPlacing(db)) throw new Error('The address is held while people are being placed');
+      return { refused: joined.refused };
+    }
     return miss(joined.refused === 'invalid_field' ? 'refused' : joined.refused, 'holder');
   }
   // A repository with no remote keeps the Project it is given, so its next resolve joins the same one: both land, or neither.

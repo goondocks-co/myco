@@ -12,7 +12,7 @@ import { startableByHand } from '../read/task-descriptions.js';
 
 export const denial = vocabulary('malformed', 'no_selector', 'write_target', 'no_project', 'repository_held', 'lookup_miss', 'not_found',
   'ended', 'unserved', 'not_admin', 'fresh_needs_admin', 'not_owner', 'owner_pending', 'member_revoked',
-  'not_claimant', 'spore_import', 'bootstrap', 'credential_edit', 'no_run', 'run_scope', 'project_archived', 'runner_removed');
+  'not_claimant', 'spore_import', 'bootstrap', 'credential_edit', 'no_run', 'run_scope', 'project_archived', 'runner_removed', 'placing');
 export type Denial = Refusal<keyof typeof denial.key> & { removedAt?: number | null };
 export const deny = (code: Denial['code'], message: string = code): Denial =>
   ({ kind: 'refused', code, message: code === 'no_project' ? 'Project not found' : message });
