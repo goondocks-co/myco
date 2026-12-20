@@ -8,7 +8,7 @@ import {
   ActionMenu, Avatar, Button, Card, CommandBlock, ConfirmDialog, Dialog, DialogContent, DialogFooter, Disclosure, EmptyState, ErrorState, Input, LoadingState, MoreMenu,
   ShowMore, type ActionMenuItem,
 } from '../../../design';
-import { refusalText, useAccessActions, type useInvitations } from '../../../hooks/use-access';
+import { NO_SIGN_IN_STOPPED, refusalText, useAccessActions, type useInvitations } from '../../../hooks/use-access';
 import { useMe } from '../../../hooks/use-me';
 import { usePaged } from '../../../hooks/use-paged';
 import { ApiError } from '../../../lib/api';
@@ -414,8 +414,13 @@ export function RunCredentials() {
         error={error}
         onConfirm={() => {
           if (stopping === null) return;
+          setError(null);
           stop.mutate([stopping.id], {
-            onSuccess: (outcome) => { if (outcome.failed.length === 0) setStopping(null); else setError(refusalText(outcome.failed[0]!.error)); },
+            onSuccess: ({ stopped, failed }) => {
+              if (failed.length > 0) setError(refusalText(failed[0]!.error));
+              else if (stopped.length > 0) setStopping(null);
+              else setError(NO_SIGN_IN_STOPPED);
+            },
             onError: (err) => setError(refusalText(err)),
           });
         }}

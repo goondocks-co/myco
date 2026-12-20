@@ -3,6 +3,7 @@
  * through this module.
  */
 import type { RelationalStore } from '../adapters.js';
+import type { Bound } from '../../db/index.js';
 import { isEmbeddingProvider, type EmbeddingProviderId } from '@goondocks/myco-shared/settings-contract';
 import {
   deleteStoredSwitch, holdStoredSwitch, insertStoredSwitch, pauseStoredSwitch, progressStoredSwitch, resumeStoredSwitch, storedProjectArchived, storedSwitch,
@@ -62,9 +63,9 @@ export async function readSwitch(db: RelationalStore): Promise<EmbeddingSwitch |
   };
 }
 
-/** Record a new switch, unless one stands. Answers whether it is recorded. */
-export async function insertSwitch(db: RelationalStore, sw: Omit<EmbeddingSwitch, 'state' | 'reason' | 'retryAt' | 'failures' | 'progressedAt'>, now: number): Promise<boolean> {
-  return insertStoredSwitch(db, { ...sw, fromModelKey: sw.fromModelKey ?? NONE }, now);
+/** Record a new switch, unless one stands or a setting its start read has moved since, which `settings` asserts in the same commit. */
+export async function insertSwitch(db: RelationalStore, sw: Omit<EmbeddingSwitch, 'state' | 'reason' | 'retryAt' | 'failures' | 'progressedAt'>, settings: Bound, now: number): Promise<'recorded' | 'standing' | 'moved'> {
+  return insertStoredSwitch(db, { ...sw, fromModelKey: sw.fromModelKey ?? NONE }, settings, now);
 }
 
 /** Pause the building switch `id`, saying why. Answers whether it had been building. */

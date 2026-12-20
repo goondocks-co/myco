@@ -14,6 +14,9 @@ import type { maintenanceRefusal } from '@goondocks/myco-shared/vocabulary';
  * its port declares (`Exclusivity`). A completion lands only on the record its own run created, so no run ever
  * replaces the outcome of a newer one.
  *
+ * Whoever asks for a check is admitted by its claim. What the claimed run writes after that is the server's own
+ * (`MaintenanceRecords`), so a check keeps what it finds when the standing of whoever started it changes meanwhile.
+ *
  * A run on a `serving-owner` target has no bound but the store's size, so its caller claims it and hands the work
  * to the env's deferral (`afterResponse`), which the serving process drains before it closes the store; the tick
  * carries on with its other jobs, and an owner's request is answered with the running claim. A `platform-limit`
@@ -22,7 +25,7 @@ import type { maintenanceRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from './adapters.js';
 import type { PowerState } from './power.js';
 import { storedSettings } from './settings.js';
-import { claimMaintenanceOutcome, completeMaintenanceOutcome, maintenanceOutcomeText, recordMaintenanceProgress } from '../db/maintenance/outcomes.js';
+import { claimMaintenanceOutcome, maintenanceOutcomeText, maintenanceRecords } from '../db/maintenance/outcomes.js';
 import { boundFindings, type BoundedFindings } from '../db/maintenance/findings.js';
 import { IntegrityWalkInterrupted } from '../db/maintenance/store-checks.js';
 import { readDeploymentStorageUsage } from '../db/storage/usage.js';
@@ -159,6 +162,12 @@ export interface MaintenanceOutcome {
   previous?: MaintenanceOutcome | null;
 }
 
+/** Where a claimed run writes. `progress` refuses once the run no longer holds a live claim; `finish` answers whether its outcome landed on its own record. */
+export interface MaintenanceRecords {
+  progress(record: MaintenanceOutcome, now: number): Promise<void>;
+  finish(record: MaintenanceOutcome): Promise<boolean>;
+}
+
 /** Why a run did not start. */
 type MaintenanceRefusal = typeof maintenanceRefusal.values[number];
 
@@ -279,7 +288,7 @@ export async function anyMaintenanceDue(env: ServerEnv, now: number): Promise<bo
  * did not cover every table is never healthy. Nothing is recorded as healthy that the store did not answer.
  * Every finished run is reported as a `store_maintenance` event.
  */
-async function finishRun(env: ServerEnv, port: StoreMaintenancePort, record: MaintenanceOutcome, clock: () => number): Promise<{ record: MaintenanceOutcome; recorded: boolean }> {
+async function finishRun(env: ServerEnv, port: StoreMaintenancePort, records: MaintenanceRecords, record: MaintenanceOutcome, clock: () => number): Promise<{ record: MaintenanceOutcome; recorded: boolean }> {
   let finished: MaintenanceOutcome;
   try {
     const result = await port.run(record.check,async (progress,found) => {
@@ -291,7 +300,7 @@ async function finishRun(env: ServerEnv, port: StoreMaintenancePort, record: Mai
           + MAINTENANCE_COMPLETION_STATEMENTS)*limit.statementLimitMs
         : null;
       const next = { ...record, ...found, progress, claimExpiresAt };
-      await recordMaintenanceProgress(env.db,next,now);
+      await records.progress(next, now);
       Object.assign(record,next);
     });
     const measurements = [...result.measurements, ...(await recordMeasurements(env, record.check))];
@@ -307,7 +316,7 @@ async function finishRun(env: ServerEnv, port: StoreMaintenancePort, record: Mai
       errorClass: classify(interrupted?.cause ?? err, env.platform?.classifyError),
     };
   }
-  const recorded = await completeMaintenanceOutcome(env.db, finished);
+  const recorded = await records.finish(finished);
   emit({ kind: 'store_maintenance', check: finished.check, state: finished.state, error_class: finished.errorClass ?? 'none', recorded });
   return { record: maintenanceWordsCodes(finished), recorded };
 }
@@ -319,10 +328,13 @@ async function finishRun(env: ServerEnv, port: StoreMaintenancePort, record: Mai
  * exclusivity. On a `serving-owner` target the in-flight mark is taken before the first await, so two callers in
  * the serving process cannot both pass it, and it is released only when the port's work has settled inside the
  * deferral that carries it, which reports a failure to record the outcome as a `store_maintenance_failed` event.
+ *
+ * The claim is written through `env.db`, under the authority that store carries; `records` is where the claimed run
+ * writes from then on, the same store where none is named.
  */
 export async function runMaintenance(
   env: ServerEnv, check: MaintenanceCheck, trigger: MaintenanceTrigger, now: number,
-  options: { powerState?: PowerState; clock?: () => number } = {},
+  options: { powerState?: PowerState; clock?: () => number; records?: MaintenanceRecords } = {},
 ): Promise<RunAnswer> {
   const port = env.storeMaintenance;
   if (port === undefined) return { outcome: 'refused', refusal: 'unsupported', reason: 'this server cannot run store checks' };
@@ -343,6 +355,7 @@ export async function runMaintenance(
       notBefore = now - cadence.intervalHours * HOUR_MS;
     }
     const clock = options.clock ?? (() => Date.now());
+    const records = options.records ?? maintenanceRecords(env.db);
     const claimedAt = clock();
     const record: MaintenanceOutcome = {
       runId: crypto.randomUUID(), check, trigger, state: 'running', startedAt: now,
@@ -359,14 +372,14 @@ export async function runMaintenance(
         : { outcome: 'refused', refusal: 'not_due', reason: `${check} is not due yet` };
     }
     if (running !== null) {
-      env.afterResponse(() => finishRun(env, port, record, clock).then(
+      env.afterResponse(() => finishRun(env, port, records, record, clock).then(
         () => undefined,
         (err: unknown) => { emit({ kind: 'store_maintenance_failed', check, error_class: classify(err, env.platform?.classifyError) }); },
       ).finally(() => { running.delete(check); }));
       deferred = true;
       return { outcome: 'started', record };
     }
-    return { outcome: 'ran', ...(await finishRun(env, port, record, clock)) };
+    return { outcome: 'ran', ...(await finishRun(env, port, records, record, clock)) };
   } finally {
     if (!deferred) running?.delete(check);
   }

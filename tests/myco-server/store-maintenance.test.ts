@@ -12,13 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { seededSqlite } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, asOwner, asOwnerPost, ownerCookie } from './helpers/owner.js';
+import { OWNER_ENV, PRINCIPAL, asOwner, asOwnerPost, ownerCookie } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { sqliteStoreMaintenance, checkIntegrityOffThread } from '@myco-server-worker/platform/bun/store-maintenance.js';
 import { classifyD1Error } from '@myco-server-worker/platform/cloudflare/env.js';
 import {
   cadenceOf, latestMeasurements, latestOutcome, maintenanceDue, maintenanceStatus, runMaintenance,
-  type Exclusivity, type MaintenanceCheck, type PortResult, type StoreMaintenancePort, type StoreMeasurement,
+  type Exclusivity, type MaintenanceCheck, type MaintenanceOutcome, type PortResult, type StoreMaintenancePort, type StoreMeasurement,
 } from '@myco-server-worker/core/store-maintenance.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { engineAssertions, runTick } from '@myco-server-worker/core/tick.js';
@@ -121,13 +121,14 @@ it('capture keeps committing while the native integrity check reads', async () =
   expect((sqlite.query(`SELECT COUNT(*) AS n FROM maint_load WHERE a LIKE 'w%'`).get() as { n: number }).n).toBe(writes);
 });
 
-/** A port whose run waits until the test releases it, so two runs can be made to overlap. */
-function gatedPort(exclusivity: Exclusivity = { kind: 'serving-owner', holder: 'this-process' }, result: PortResult = { findings: [], measurements: [] }) {
+/** A port that runs `checks` alone and whose run waits until the test releases it, so two runs can be made to overlap. */
+function gatedPort(exclusivity: Exclusivity = { kind: 'serving-owner', holder: 'this-process' }, result: PortResult = { findings: [], measurements: [] }, checks: MaintenanceCheck = 'optimize') {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const calls: MaintenanceCheck[] = [];
+  const supportOf = (check: MaintenanceCheck) => check === checks ? { supported: true as const, label: 'test' } : { supported: false as const, reason: 'not on this target' };
   const port: StoreMaintenancePort = {
-    support: { optimize: { supported: true, label: 'test' }, integrity: { supported: false, reason: 'not on this target' } },
+    support: { optimize: supportOf('optimize'), integrity: supportOf('integrity') },
     exclusivity,
     ...UNMEASURED,
     run: async (check) => { calls.push(check); await gate; return result; },
@@ -147,12 +148,20 @@ function coreEnv(port: StoreMaintenancePort) {
   const setLeaf = (leaf: string, value: unknown) => fixture.sqlite
     .query(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES (?, ?, 0, 'test')`)
     .run(leaf, JSON.stringify(value));
-  const setRecord = (check: MaintenanceCheck, record: Record<string, unknown>) => fixture.sqlite
-    .query(`INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)`).run(`maintenance.${check}`, JSON.stringify(record));
+  const setRecord = (check: MaintenanceCheck, record: Partial<MaintenanceOutcome>) => fixture.sqlite
+    .query(`INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)`).run(`maintenance.${check}`, JSON.stringify({ check, trigger: 'owner', state: 'running', claimExpiresAt: null,
+      holder: null, finishedAt: null, errorClass: null, findings: [], findingsOmitted: 0, measurements: [], powerState: null, ...record }));
   return { env, setLeaf, setRecord, settle: fixture.deferred.settle };
 }
 
 const D1_LIKE: Exclusivity = { kind: 'platform-limit', statementLimitMs: 30_000, statements: { optimize: 1, integrity: 2 } };
+/** A platform-limited port that runs both checks, finds nothing and measures the store's size. */
+const MEASURED: StoreMaintenancePort = {
+  support: { optimize: { supported: true, label: 'test' }, integrity: { supported: true, label: 'test' } },
+  exclusivity: D1_LIKE,
+  ...UNMEASURED,
+  run: async () => ({ findings: [], measurements: [{ name: 'size', state: 'measured', value: 4096, unit: 'bytes' }] }),
+};
 
 it('an unset or invalid cadence is stated as such and schedules nothing', async () => {
   const { env, setLeaf } = coreEnv(gatedPort().port);
@@ -217,10 +226,7 @@ it('on the serving owner, an owner\'s run answers its running claim, and work in
 
 it('on the serving owner, a running record another process left is not a run', async () => {
   const { env, setRecord } = coreEnv(releasedPort());
-  setRecord('optimize', {
-    runId: 'dead', check: 'optimize', trigger: 'owner', state: 'running', startedAt: 0, claimExpiresAt: null, holder: 'a-process-that-died',
-    finishedAt: null, errorClass: null, findings: [], findingsOmitted: 0, measurements: [], powerState: null,
-  });
+  setRecord('optimize', { runId: 'dead', startedAt: 0, holder: 'a-process-that-died' });
   expect(await runMaintenance(env, 'optimize', 'owner', HOUR)).toMatchObject({ outcome: 'started', record: { holder: 'this-process' } });
 });
 
@@ -243,14 +249,8 @@ it('on a platform-limited store, a run inside its bound refuses another, and pas
 });
 
 it('optimize records the bytes recorded blobs hold beside the port\'s measurements, and integrity adds none', async () => {
-  const both: StoreMaintenancePort = {
-    support: { optimize: { supported: true, label: 'test' }, integrity: { supported: true, label: 'test' } },
-    exclusivity: D1_LIKE,
-    ...UNMEASURED,
-    run: async () => ({ findings: [], measurements: [{ name: 'size', state: 'measured', value: 4096, unit: 'bytes' }] }),
-  };
   const fixture = sqliteEnv();
-  const env = { ...fixture.serverEnv, storeMaintenance: both } as ServerEnv;
+  const env = { ...fixture.serverEnv, storeMaintenance: MEASURED } as ServerEnv;
   fixture.sqlite.query(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at, generation) VALUES ('proj_1', 'a', 300, 'text/plain', 't', 0, '00000000-0000-4000-8000-000000000001'), ('proj_2', 'b', 45, 'text/plain', 't', 0, '00000000-0000-4000-8000-000000000002')`).run();
   expect(await runMaintenance(env, 'optimize', 'owner', HOUR)).toMatchObject({ outcome: 'ran', record: { measurements: [
     { name: 'size', state: 'measured', value: 4096, unit: 'bytes' }, { name: 'blob_bytes', state: 'measured', value: 345, unit: 'bytes' },
@@ -262,17 +262,14 @@ it('serves each measurement from the check that finished last, whichever check t
   const { env, setRecord } = coreEnv(releasedPort());
   const size = (value: number): StoreMeasurement => ({ name: 'size', state: 'measured', value, unit: 'bytes' });
   const blobs: StoreMeasurement = { name: 'blob_bytes', state: 'measured', value: 7, unit: 'bytes' };
-  const finished = (check: MaintenanceCheck, finishedAt: number, measurements: unknown[]) => setRecord(check, {
-    runId: `${check}-${finishedAt}`, check, trigger: 'owner', state: 'healthy', startedAt: finishedAt - 1, claimExpiresAt: null, holder: null,
-    finishedAt, errorClass: null, findings: [], findingsOmitted: 0, measurements, powerState: null,
-  });
+  const finished = (check: MaintenanceCheck, finishedAt: number, measurements: StoreMeasurement[]) =>
+    setRecord(check, { runId: `${check}-${finishedAt}`, state: 'healthy', startedAt: finishedAt - 1, finishedAt, measurements });
   finished('optimize', 100, [size(1_000), blobs]);
   finished('integrity', 200, [size(2_000)]);
   expect(await latestMeasurements(env)).toEqual([{ ...size(2_000), measuredAt: 200 }, { ...blobs, measuredAt: 100 }]);
   finished('optimize', 300, [size(3_000), blobs]);
   expect(await latestMeasurements(env)).toEqual([{ ...size(3_000), measuredAt: 300 }, { ...blobs, measuredAt: 300 }]);
-  setRecord('integrity', { runId: 'running', check: 'integrity', trigger: 'owner', state: 'running', startedAt: 400, claimExpiresAt: null, holder: null,
-    finishedAt: null, errorClass: null, findings: [], findingsOmitted: 0, measurements: [], powerState: null });
+  setRecord('integrity', { runId: 'running', startedAt: 400 });
   expect(await latestMeasurements(env)).toEqual([{ ...size(3_000), measuredAt: 300 }, { ...blobs, measuredAt: 300 }]);
 });
 
@@ -326,18 +323,21 @@ it('an owner reads every check and runs one through the served routes, on the pa
   expect((await worker.fetch(signedOut, env)).status).toBe(401);
 });
 
-/** A native integrity port whose work waits until the test releases it, on the serving-owner exclusivity the self-hosted port declares. */
-function pendingIntegrity() {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  const calls: MaintenanceCheck[] = [];
-  const port: StoreMaintenancePort = {
-    support: { optimize: { supported: false, reason: 'not in this test' }, integrity: { supported: true, label: 'test' } },
-    exclusivity: { kind: 'serving-owner', holder: 'this-process' },
-    ...UNMEASURED,
-    run: async (check) => { calls.push(check); await gate; return { findings: [], measurements: [] }; },
-  };
-  return { port, calls, release };
+/** The same for the integrity check, on the serving-owner exclusivity the self-hosted port declares. */
+const pendingIntegrity = (result?: PortResult) => gatedPort(undefined, result, 'integrity');
+
+/** A self-hosted server over a volume of its own whose checks run on `port`, and its owner's requests to it. */
+async function servedVolume(port: StoreMaintenancePort) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-maintenance-served-'));
+  dirs.push(dir);
+  const databasePath = path.join(dir, 'myco.db');
+  seedVolume(databasePath);
+  const handler = await createBunHandler({ databasePath, blobDir: path.join(dir, 'blobs'), header: 'x-forwarded-for', wakeLoop: false, ...OWNER_ENV });
+  handler.env.storeMaintenance = port;
+  const owner = async (route: string, method = 'GET') => handler.fetch(new Request(`https://s${route}`, {
+    method, headers: { cookie: await ownerCookie(handler.env.db), 'x-forwarded-for': '1.2.3.4', origin: 'https://s' },
+  }));
+  return { handler, databasePath, owner };
 }
 
 function nativeEnv(port: StoreMaintenancePort) {
@@ -408,13 +408,8 @@ it('an unreadable maintenance record is reported by name without stopping the ti
 });
 
 it('on the self-hosted target, close() waits for a handed-off check and records it before the store closes', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-maintenance-close-'));
-  dirs.push(dir);
-  const databasePath = path.join(dir, 'myco.db');
-  seedVolume(databasePath);
-  const handler = await createBunHandler({ databasePath, blobDir: path.join(dir, 'blobs'), header: 'x-forwarded-for', wakeLoop: false });
   const pending = pendingIntegrity();
-  handler.env.storeMaintenance = pending.port;
+  const { handler, databasePath } = await servedVolume(pending.port);
   await handler.env.db.prepare(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('maintenance.auto_integrity_check', 'true', 0, 't'), ('maintenance.auto_integrity_check_interval_hours', '24', 0, 't')`).run();
   expect(await runMaintenance(handler.env, 'integrity', 'schedule', 1_000 * HOUR)).toMatchObject({ outcome: 'started' });
   let closed = false;
@@ -430,16 +425,8 @@ it('on the self-hosted target, close() waits for a handed-off check and records 
 });
 
 it('on the self-hosted target, an owner\'s run is answered at once with its running claim, reads as running, and lands after the answer', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-maintenance-owner-'));
-  dirs.push(dir);
-  const databasePath = path.join(dir, 'myco.db');
-  seedVolume(databasePath);
-  const handler = await createBunHandler({ databasePath, blobDir: path.join(dir, 'blobs'), header: 'x-forwarded-for', wakeLoop: false, ...OWNER_ENV });
   const pending = pendingIntegrity();
-  handler.env.storeMaintenance = pending.port;
-  const owner = async (route: string, method = 'GET') => handler.fetch(new Request(`https://s${route}`, {
-    method, headers: { cookie: await ownerCookie(handler.env.db), 'x-forwarded-for': '1.2.3.4', origin: 'https://s' },
-  }));
+  const { handler, owner } = await servedVolume(pending.port);
   const ran = await owner('/api/maintenance/integrity/run', 'POST');
   expect(ran.status).toBe(200);
   expect(await ran.json()).toMatchObject({ check: 'integrity', trigger: 'owner', state: 'running', finishedAt: null, holder: 'this-process' });
@@ -452,6 +439,37 @@ it('on the self-hosted target, an owner\'s run is answered at once with its runn
   await handler.env.settle();
   const after = await (await owner('/api/maintenance')).json() as { checks: Array<{ check: string; running: boolean; latest: { state: string; trigger: string } | null }> };
   expect(after.checks.find((c) => c.check === 'integrity')).toMatchObject({ running: false, latest: { state: 'healthy', trigger: 'owner' } });
+  await handler.close();
+});
+
+/** A check the owner started over the served route: `settled` lets it checkpoint, finish and answers the record it left. */
+async function startedCheck() {
+  const pending = pendingIntegrity({ findings: ['row 1 missing from index a'], measurements: [] });
+  const { handler, owner } = await servedVolume({ ...pending.port, run: async (check, progress) => {
+    const result = await pending.port.run(check);
+    await progress!({ completedTables: 1, totalTables: 2, completedStatements: 1, totalStatements: 2, remainingBatches: 1 }, { findings: result.findings, findingsOmitted: 0 });
+    return result;
+  } });
+  const start = () => owner('/api/maintenance/integrity/run', 'POST');
+  const latest = () => latestOutcome(handler.env, 'integrity');
+  const record = await (await start()).json() as MaintenanceOutcome;
+  return { handler, start, latest, record, settled: async () => { pending.release(); await handler.env.settle(); return latest(); } };
+}
+
+it('an administrator who loses the role while their check runs keeps its result, and can start no other', async () => {
+  const { handler, start, latest, record, settled } = await startedCheck();
+  await handler.env.db.prepare(`UPDATE members SET role = 'member' WHERE id = ?`).bind(PRINCIPAL.id).run();
+  const kept = await settled();
+  expect(kept).toMatchObject({ runId: record.runId, state: 'findings', finishedAt: expect.any(Number), findings: ['row 1 missing from index a'] });
+  expect((await start()).status).toBe(403);
+  expect(await latest()).toEqual(kept);
+  await handler.close();
+});
+
+it('a check an administrator started writes nothing once another run holds the record', async () => {
+  const { handler, record, settled } = await startedCheck();
+  await handler.env.db.prepare(`UPDATE schema_meta SET value = ? WHERE key = 'maintenance.integrity'`).bind(JSON.stringify({ ...record, runId: 'newer' })).run();
+  expect(await settled()).toMatchObject({ runId: 'newer', state: 'running', findings: [] });
   await handler.close();
 });
 
@@ -484,14 +502,8 @@ it('adds codes beside text in stored and freshly run maintenance outcomes', asyn
     if (/storage_usage/.test(sql)) throw new Error('storage usage unavailable');
     return prepare(sql);
   });
-  const port: StoreMaintenancePort = {
-    support: { optimize: { supported: true, label: 'test' }, integrity: { supported: true, label: 'test' } },
-    exclusivity: D1_LIKE,
-    ...UNMEASURED,
-    run: async () => ({ findings: [], measurements: [{ name: 'size', state: 'measured', value: 4096, unit: 'bytes' }] }),
-  };
   try {
-    expect(await runMaintenance({ ...fixture.serverEnv, storeMaintenance: port }, 'optimize', 'owner', HOUR)).toMatchObject({
+    expect(await runMaintenance({ ...fixture.serverEnv, storeMaintenance: MEASURED }, 'optimize', 'owner', HOUR)).toMatchObject({
       outcome: 'ran', record: { state: 'healthy', errorClass: null, measurements: [
         { name: 'size', state: 'measured', value: 4096, unit: 'bytes' },
         { name: 'blob_bytes', state: 'unavailable', reason: expect.any(String) },
@@ -613,8 +625,7 @@ it('a claim lands once inside its bound and again once the bound has passed', as
   const first = await runMaintenance(env, 'optimize', 'owner', t0, { clock: () => t0 });
   expect(first).toMatchObject({ outcome: 'ran', recorded: true });
   const { env: racing, setRecord } = coreEnv(releasedPort(D1_LIKE));
-  setRecord('optimize', { runId: 'held', check: 'optimize', trigger: 'owner', state: 'running', startedAt: t0, claimExpiresAt: t0 + 10, holder: null,
-    finishedAt: null, errorClass: null, findings: [], findingsOmitted: 0, measurements: [], powerState: null });
+  setRecord('optimize', { runId: 'held', startedAt: t0, claimExpiresAt: t0 + 10 });
   expect(await runMaintenance(racing, 'optimize', 'owner', t0 + 5, { clock: () => t0 + 5 })).toMatchObject({ outcome: 'refused', refusal: 'already_running' });
   expect(await latestOutcome(racing, 'optimize')).toMatchObject({ runId: 'held' });
   expect(await runMaintenance(racing, 'optimize', 'owner', t0 + 10, { clock: () => t0 + 10 })).toMatchObject({ outcome: 'ran', recorded: true });

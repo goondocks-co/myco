@@ -33,7 +33,8 @@ import {
   providerFailureAction as switchFailureAction,
 } from '@myco-server-worker/core/embedding/provider-failure.js';
 import { RECOVERED_SWITCH, holdRecoveredSwitch } from '@myco-server-worker/core/embedding/switch-store.js';
-import { settingsWriter, switchUnderWay } from '@myco-server-worker/core/settings.js';
+import { settingsRevisions, settingsWriter, switchUnderWay } from '@myco-server-worker/core/settings.js';
+import { handleStartEmbeddingSwitch } from '@myco-server-worker/api/settings.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { resolveSemanticSearch } from '@myco-server-worker/core/search.js';
@@ -43,7 +44,8 @@ import type { EmbeddingSwitchStatus } from '@goondocks/myco-shared/settings-cont
 import { seededSqlite } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { indexFixture } from './helpers/vector-index.js';
-import { asOwner, asOwnerPost, asOwnerPut, ownerCookie, OWNER_ENV } from './helpers/owner.js';
+import { askedBy, asOwner, asOwnerPost, asOwnerPut, ownerCookie, OWNER_ENV } from './helpers/owner.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 
 configureSqliteLibrary();
 const WRAP = btoa('e'.repeat(32));
@@ -580,6 +582,21 @@ describe('guards the completion and the settings writer carry', () => {
     const written = await settingsWriter(db, { target: 'cloudflare' }).setEmbedding({ provider: 'workers-ai', model: '@cf/baai/bge-large-en-v1.5' }, 'mem_machine_1', 5_000);
     expect(written).toEqual({ applied: false, refusal: { reason: 'invalid_value', leaf: 'embedding.provider', detail: switchUnderWay('@cf/baai/bge-base-en-v1.5'), next: expect.stringContaining('GET /api/embedding/switch') } });
     expect(storedModel(t)).toBeUndefined();
+  });
+
+  it('stores no switch, and answers the revision conflict, when search is turned off while the switch starts', async () => {
+    const t = await built(selfHosted);
+    const env = t.env();
+    const revision = async () => (await settingsRevisions(env.db))['embedding.provider']!;
+    const read = await revision();
+    const landing = changingAtStatement(env.db, 'embedding.switchInsert', () =>
+      settingsWriter(env.db, { target: 'bun' }).resetLeaf('embedding.provider', 'mem_machine_2', 5_000));
+    const answer = await askedBy(handleStartEmbeddingSwitch, { ...env, db: landing.store }, { now: 5_000, body: { ...t.sameSize, confirm: true } });
+    expect(landing.landed()).toBe(true);
+    expect(answer.status).toBe(409);
+    expect(await json(answer)).toEqual({ applied: false, reason: 'conflict', leaf: 'embedding.provider', expected: read, actual: await revision(), next: expect.stringContaining('Nothing was saved') });
+    expect(await status(t)).toBeNull();
+    expect(await env.embeddingProvider!()).toBeNull();
   });
 });
 

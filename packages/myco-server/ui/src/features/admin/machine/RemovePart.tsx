@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { REJOIN_FOR_ADMIN } from '@goondocks/myco-shared/member-protocol';
 import { Button, ConfirmDialog, MoreMenu } from '../../../design';
-import { refusalText, useAccessActions } from '../../../hooks/use-access';
+import { NO_SIGN_IN_STOPPED, refusalText, useAccessActions } from '../../../hooks/use-access';
 import { scopeOf, useMe } from '../../../hooks/use-me';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
@@ -38,7 +38,7 @@ export function StopCapturePart({ claim, runnersContinue }: { claim: Machine | n
   const confirm = () => {
     setError(null);
     stop.mutate(claim.machineId!, {
-      onSuccess: (outcome) => { if (outcome.revoked > 0) setOpen(false); else setError('No sign-in was stopped. It may have ended, or you may no longer be allowed to stop it.'); },
+      onSuccess: (outcome) => { if (outcome.revoked > 0) setOpen(false); else setError(NO_SIGN_IN_STOPPED); },
       onError: (failure) => setError(refusalText(failure)),
     });
   };

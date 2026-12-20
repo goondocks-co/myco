@@ -4,7 +4,7 @@
  * last finished outcome as `previous` until its own run finishes, so a finding stays readable while it is checked again.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import type { MaintenanceCheck, MaintenanceOutcome } from '../../core/store-maintenance.js';
+import type { MaintenanceCheck, MaintenanceOutcome, MaintenanceRecords } from '../../core/store-maintenance.js';
 import { assertion, commit, read, readSet, write } from '../index.js';
 
 const OUTCOME_KEY: Readonly<Record<MaintenanceCheck, string>> = { optimize: 'maintenance.optimize', integrity: 'maintenance.integrity' };
@@ -67,3 +67,9 @@ export async function completeMaintenanceOutcome(db: RelationalStore, record: Ma
   const [replaced] = await commit(db, replace.bind(JSON.stringify(record), OUTCOME_KEY[record.check], record.runId));
   return replaced.results.length === 1;
 }
+
+/** What a claimed run may write through `db`: its progress and its outcome, over the record its own claim created and nothing else. */
+export const maintenanceRecords = (db: RelationalStore): MaintenanceRecords => Object.freeze({
+  progress: (record: MaintenanceOutcome, now: number) => recordMaintenanceProgress(db, record, now),
+  finish: (record: MaintenanceOutcome) => completeMaintenanceOutcome(db, record),
+});

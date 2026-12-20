@@ -516,14 +516,17 @@ function afterConflict(leaf: string, scope: string, actual: number): string {
   return `GET /api/settings for ${leaf}'s current value and revision, ${repeat}`;
 }
 
-async function conflict(db: RelationalStore, leaf: string, expected: Readonly<Record<string, number>>, scope = ''): Promise<SettingsResult> {
+/** The refusal of a change judged against `expected` revisions, one of which has moved. */
+export async function revisionConflict(db: RelationalStore, leaf: string, expected: Readonly<Record<string, number>>, scope = ''): Promise<Extract<SettingsRefusal, { reason: 'conflict' }>> {
   const revisions = await settingRevisions(db, scope);
   const stale = Object.keys(expected).find(name => (revisions[name] ?? 0) !== expected[name]) ?? Object.keys(expected)[0];
   const named = stale === undefined || scope.startsWith('capability:') ? leaf : stale;
   const key = stale ?? leaf;
   const actual = revisions[key] ?? 0;
-  return { applied: false, refusal: { reason: 'conflict', leaf: named, actual, expected: expected[key] ?? actual, next: afterConflict(named, scope, actual) } };
+  return { reason: 'conflict', leaf: named, actual, expected: expected[key] ?? actual, next: afterConflict(named, scope, actual) };
 }
+
+const conflict = async (...change: Parameters<typeof revisionConflict>): Promise<SettingsResult> => ({ applied: false, refusal: await revisionConflict(...change) });
 
 export type SettingsResult = { applied: true } | { applied: false; refusal: SettingsRefusal };
 

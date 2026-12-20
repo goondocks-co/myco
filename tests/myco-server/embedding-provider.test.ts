@@ -4,6 +4,8 @@ import { CAPTURE_TEXT, MASKED_TEXT, GITHUB_PAT, DIAGNOSTIC_PAYLOADS } from '../h
 import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { afterEach, expect, test } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { indexFixture } from './helpers/vector-index.js';
+import { serverEnvFromBindings } from '../../packages/myco-server/src/platform/cloudflare/env.js';
 import { settingsWriter } from '../../packages/myco-server/src/core/settings.js';
 import { deploymentSecretStore } from '../../packages/myco-server/src/core/secrets.js';
 import { configuredEmbeddingProvider } from '../../packages/myco-server/src/core/embedding/configured-provider.js';
@@ -12,11 +14,12 @@ import { cloudflareEmbeddingProvider, EMBEDDING_MODEL } from '../../packages/myc
 import { wrappingKeyFromText } from '../../packages/myco-server/src/platform/wrapping-key.js';
 import { BUN_EMBEDDING_PLATFORM } from '../../packages/myco-server/src/platform/bun/env.js';
 
+const WRAP = btoa('k'.repeat(32));
 const opened: ReturnType<typeof sqliteEnv>[] = [];
 afterEach(() => { for (const f of opened.splice(0)) f.sqlite.close(); });
 function fixture() {
   const f = sqliteEnv(); opened.push(f);
-  const key = wrappingKeyFromText(async () => btoa('k'.repeat(32)), 'test');
+  const key = wrappingKeyFromText(async () => WRAP, 'test');
   const settings = settingsWriter(f.db, { target: 'bun' });
   const configure = async (provider: string, base?: string) => {
     expect(await settings.setLeaf('embedding.provider', provider, 'operator', 1)).toEqual({ applied: true });
@@ -38,7 +41,7 @@ test('Cloudflare calls the selected Workers AI model with bounded input', async 
   await expect(cloudflareEmbeddingProvider({ run: async () => ({ data: [[0, 0]] }) }, BGE_M3).embed('query')).rejects.not.toBeInstanceOf(EmbeddingUnavailable);
 });
 
-test('self-hosted Ollama uses its configured protocol without fixed-provider credentials', async () => {
+test('self-hosted Ollama uses its configured protocol without fixed-provider credentials, and a search sends it a stored key masked', async () => {
   const f = fixture(); await f.configure('ollama', 'http://models:11434');
   await f.secrets.put('openai', 'fixed-provider-credential', 'operator', 1);
   let request: Request | undefined;
@@ -46,10 +49,20 @@ test('self-hosted Ollama uses its configured protocol without fixed-provider cre
   expect(await client.embed(CAPTURE_TEXT + '\nfixed-provider-credential')).toEqual([1, 0]);
   expect(await request!.json()).toMatchObject({ input: [MASKED_TEXT + '\n' + '*'.repeat('fixed-provider-credential'.length)] });
   await searchDeployment({ ...f.serverEnv, vectors: sqliteVectorStore(f.sqlite), embeddingProvider: async () => client },
-    { projectId: 'proj_1' }, { query: 'rotation ' + GITHUB_PAT, mode: 'semantic' }, 'member:test');
-  expect(await request!.json()).toMatchObject({ input: ['rotation ' + '*'.repeat(GITHUB_PAT.length)] });
+    { projectId: 'proj_1' }, { query: 'rotation ' + GITHUB_PAT + ' fixed-provider-credential', mode: 'semantic' }, 'member:test');
+  expect(await request!.json()).toMatchObject({ input: ['rotation ' + '*'.repeat(GITHUB_PAT.length) + ' ' + '*'.repeat('fixed-provider-credential'.length)] });
   expect(request!.url).toBe('http://models:11434/api/embed');
   expect(request!.headers.get('authorization')).toBeNull();
+});
+
+test('a search on the hosted default model sends it a stored provider key masked', async () => {
+  const f = fixture();
+  await f.secrets.put('openai', 'fixed-provider-credential', 'operator', 1);
+  let asked: string[] = [];
+  const env = serverEnvFromBindings({ ...f.env, SECRET_WRAP_KEY: { get: async () => WRAP }, VECTORIZE: indexFixture(),
+    AI: { run: async (_model: string, input: { text: string[] }) => { asked = input.text; return { data: [[1, 0]] }; } } }, f.deferred);
+  await searchDeployment(env, { projectId: 'proj_1' }, { query: 'lease fixed-provider-credential renewal', mode: 'semantic' }, 'member:test');
+  expect(asked).toEqual([`lease ${'*'.repeat('fixed-provider-credential'.length)} renewal`]);
 });
 
 test('malformed successful HTTP replies remain errors', async () => {

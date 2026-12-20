@@ -622,16 +622,30 @@ describe('Myco\'s runs', () => {
     expect(await screen.findByRole('button', { name: /^50 runs, 50 still signed in/ })).toBeTruthy();
   });
 
-  it('stops a run\'s credential from its menu, behind a confirm', async () => {
+  /** Stops a run's sign-in from its menu and confirms it, with the server answering `revoked`. */
+  const stopRun = async (revoked: boolean) => {
     const { posts } = accessServer(
       { run: [credential({ id: 'mt_runaaaaaaaaaa', memberId: 'mem_harness', machineId: 'harness', runtimeLabel: null, purpose: 'run' })] },
-      { '/api/credentials/mt_runaaaaaaaaaa/revoke': () => Response.json({ revoked: true }) },
+      { '/api/credentials/mt_runaaaaaaaaaa/revoke': () => Response.json({ revoked }) },
     );
     mount(PEOPLE);
     fireEvent.click(await screen.findByRole('button', { name: /^1 run, 1 still signed in/ }));
     fireEvent.click(within(await openMenu('More for this run')).getByRole('menuitem', { name: 'Stop' }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Stop this run’s sign-in?' })).getByRole('button', { name: 'Stop its sign-in' }));
-    await waitFor(() => expect(posts).toEqual([{ path: '/api/credentials/mt_runaaaaaaaaaa/revoke', body: undefined }]));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop this run’s sign-in?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop its sign-in' }));
+    return { posts, dialog };
+  };
+
+  it('stops a run\'s credential from its menu, behind a confirm', async () => {
+    const { posts } = await stopRun(true);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(posts).toEqual([{ path: '/api/credentials/mt_runaaaaaaaaaa/revoke', body: undefined }]);
+  });
+
+  it('says no sign-in was stopped, and shows none as stopped, when the server ended nothing', async () => {
+    const { dialog } = await stopRun(false);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('No sign-in was stopped. It may have ended, or you may no longer be allowed to stop it.');
+    expect(screen.getByRole('list', { name: 'Sign-ins of Myco’s runs', hidden: true }).textContent).toContain('allowed to write');
   });
 });
 
