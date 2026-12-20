@@ -2,12 +2,12 @@ import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
-import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositories, RepositoryGroup, RepositoryItem, repositoriesTitle, type AllWaiting, type ConnectTarget } from './Repositories';
+import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositories, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from './Repositories';
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
 import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
-import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedAnswer, type UncapturedGroup, type UncapturedRootItem } from './wire';
+import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRootItem } from './wire';
 import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { warn: 'Needs attention', bad: 'Failing' } as const;
@@ -90,9 +90,10 @@ function TurnOff({ label, projectId, capability, done }: { label: string; projec
 export interface RepositoriesRead {
   items: UncapturedRootItem[] | undefined;
   groups: UncapturedGroup[] | undefined;
-  waiting: UncapturedAnswer['waiting'] | undefined;
+  waiting: UncapturedList['waiting'] | undefined;
   pending: boolean;
   error: unknown;
+  rest: RestOfWaiting;
 }
 
 export interface NeedsYouProps {
@@ -148,21 +149,21 @@ function rowsOf({ admin, answer, repositories, server, now, projectName }: Needs
     const words = serverItemWords(item);
     return { key: serverItemKey(item), tone: item.tone, title: words.title, render: () => <NeedsYouItem key={serverItemKey(item)} tone={item.tone} words={words} /> };
   });
-  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, now, admin)];
+  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
 }
 
 /** One repository, or one folder that holds them all, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
-function waitingRows(waiting: AllWaiting, now: number, admin: boolean): Row[] {
+function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, admin: boolean): Row[] {
   const tone = waiting.waiting.losing > 0 ? 'bad' : 'warn';
   const [group, ...groups] = waiting.groups, [alone, ...others] = loneRepositories(waiting);
   if (group === undefined && alone === undefined) return [];
-  if (group === undefined && others.length === 0) {
+  if (group === undefined && others.length === 0 && !rest.hasMore) {
     return [{ key: 'repository', tone, title: repositoryWords(alone!, now).title, render: (connect) => <RepositoryItem key="repository" item={alone!} now={now} admin={admin} onConnect={connect} /> }];
   }
   if (group !== undefined && groups.length === 0 && group.repositories === waiting.waiting.repositories) {
-    return [{ key: 'folder', tone, title: folderTitle(group), render: (connect) => <FolderGroup key="folder" group={group} items={waiting.items} now={now} admin={admin} onConnect={connect} /> }];
+    return [{ key: 'folder', tone, title: folderTitle(group), render: (connect) => <FolderGroup key="folder" group={group} items={waiting.items} rest={rest} now={now} admin={admin} onConnect={connect} /> }];
   }
-  return [{ key: 'repositories', tone, title: repositoriesTitle(waiting), render: (connect) => <RepositoryGroup key="repositories" waiting={waiting} now={now} admin={admin} onConnect={connect} /> }];
+  return [{ key: 'repositories', tone, title: repositoriesTitle(waiting), render: (connect) => <RepositoryGroup key="repositories" waiting={waiting} rest={rest} now={now} admin={admin} onConnect={connect} /> }];
 }
 
 /** What could not be read, and what is still being read, in quiet lines, so a short list is never taken for all clear. */

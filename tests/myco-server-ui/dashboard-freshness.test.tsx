@@ -146,7 +146,7 @@ it('retries the repository source without asking an ordinary member for admin re
   let reads = 0;
   let adminReads = 0;
   const { wrapper } = setup(url => {
-    if (url.pathname === '/api/uncaptured') { reads++; return reads === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : empty(); }
+    if (url.pathname === '/api/uncaptured') { reads++; return reads === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }); }
     if (url.pathname === '/api/attention') { adminReads++; return empty(); }
     return empty();
   });

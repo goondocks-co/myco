@@ -96,21 +96,22 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
 }
 
 /**
- * Whether the newest release is the one installed, so a busy runner has nothing to wait for. Anything unsure is not a
- * yes and is queued: a check or record that cannot be read, a record still to be repaired, a program whose version is
+ * Whether the newest release is the one installed, so a busy runner has nothing to wait for: `current`, or `trial` while
+ * that release is still being checked and may be rolled back. Anything unsure is neither and is queued: a check or record that cannot be read, a record still to be repaired, a program whose version is
  * unknown, a request already waiting, which only a new one replaces, and another version being installed.
  */
-async function alreadyCurrent(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void): Promise<boolean> {
+async function newestInstalled(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void): Promise<'current' | 'trial' | null> {
   try {
     const { currentVersion } = update.statusPayload();
     const state = readRunnerUpdateState(home);
-    if (semver.valid(currentVersion) === null || state.metadataFailure !== undefined || state.requests?.[serverUrl] !== undefined) return false;
-    if (state.transaction !== undefined && state.transaction.toVersion !== currentVersion) return false;
-    if (selection.targetVersion !== undefined) return selection.targetVersion === currentVersion;
+    if (semver.valid(currentVersion) === null || state.metadataFailure !== undefined || state.requests?.[serverUrl] !== undefined) return null;
+    if (state.transaction !== undefined && state.transaction.toVersion !== currentVersion) return null;
+    const installed = (): 'current' | 'trial' => readRunnerUpdateState(home).transaction === undefined ? 'current' : 'trial';
+    if (selection.targetVersion !== undefined) return selection.targetVersion === currentVersion ? installed() : null;
     out('Runner is busy; checking whether a newer release exists.');
     const found = await update.check(selection);
-    return found.channel !== null && (found.latestVersion === null || found.latestVersion === currentVersion);
-  } catch { return false; }
+    return found.channel !== null && (found.latestVersion === null || found.latestVersion === currentVersion) ? installed() : null;
+  } catch { return null; }
 }
 
 async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate = false): Promise<boolean> {
@@ -163,8 +164,12 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         return false;
       }
     }
-    if (!deps.sourceArtifact && !leavingSource && await alreadyCurrent(serverUrl, home, update, selection, out)) {
-      summary('already current', undefined, update.statusPayload().currentVersion);
+    const newest = deps.sourceArtifact || leavingSource ? null : await newestInstalled(serverUrl, home, update, selection, out);
+    if (newest !== null) {
+      const { currentVersion } = update.statusPayload();
+      const trial = newest === 'trial' ? readRunnerUpdateState(home).transaction : undefined;
+      summary(trial ? 'installed; still being checked' : 'already current', undefined, currentVersion);
+      if (trial) out(`Myco ${currentVersion} is installed and still being checked. If the check fails, this runner goes back to ${trial.fromVersion}. Nothing was queued. Next: myco runner status --server ${serverUrl}`);
       return true;
     }
     queue();

@@ -75,7 +75,7 @@ function deployment(viewer: ReturnType<typeof me>, credentials: CredentialRow[],
   return server({
     '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/runners/removed': () => Response.json({ runners: [], cursor: null }),
-    '/api/uncaptured': () => Response.json({ items: [], cursor: null }),
+    '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
     ...one,
     '/auth/me': () => Response.json(dashboardMe(viewer)),
     '/api/projects': () => Response.json({ projects: [{ projectId: PROJECT, name: 'Myco', createdAt: 0, sessionCount: 1, lastActivityAt: NOW_MS, archivedAt: null, archivedBy: null }] }),

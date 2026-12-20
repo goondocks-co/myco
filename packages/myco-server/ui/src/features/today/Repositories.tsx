@@ -1,11 +1,11 @@
 import { HELD_CAPTURE_TTL_DAYS, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { connectRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useId, useState } from 'react';
-import { ActionLink, Button, Dialog, DialogContent, DialogFooter, HealthDot, Input, Select } from '../../design';
+import { ActionLink, Button, Dialog, DialogContent, DialogFooter, ErrorState, HealthDot, Input, Select, ShowMore } from '../../design';
 import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-uncaptured';
 import { ApiError } from '../../lib/api';
 import { PROJECTS_PATH } from '../../routes/nav';
-import type { ConnectRefusalCode, UncapturedAnswer, UncapturedGroup, UncapturedRootItem } from './wire';
+import type { ConnectRefusalCode, UncapturedGroup, UncapturedList, UncapturedRootItem } from './wire';
 import { count, repositoryMachine, repositoryWords, waitingName } from './words';
 
 const TONE_LABEL = { warn: 'Not captured yet', bad: 'Work there isn’t being kept' } as const;
@@ -71,6 +71,7 @@ export function RepositoryItem({ item, now, admin, onConnect }: {
 
 /** A refused dismissal in words, by what the server answered, never by its own words. */
 function dismissRefusalWords(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'dismissed_list') return 'This machine’s list of dismissed repositories can’t take another. Ask again about one on the machine’s page first.';
   if (error instanceof ApiError && error.status === 404) return 'It’s no longer waiting: it was connected or dismissed already, or its machine left.';
   if (error instanceof ApiError && error.status === 400) return 'Myco couldn’t use that folder. Start it with ~/ or / and name a folder below it.';
   return 'Myco couldn’t dismiss it just now. Try again.';
@@ -105,9 +106,24 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
 }
 
 /** What waits, as the viewer is asked about it: the folders that hold many, and each repository, which names those that hold it. */
-export type Waiting = Pick<UncapturedAnswer, 'items' | 'groups'>;
-/** The same, with how many wait in all and in how many work is no longer kept. */
-export type AllWaiting = Pick<UncapturedAnswer, 'items' | 'groups' | 'waiting'>;
+export type Waiting = Pick<UncapturedList, 'items' | 'groups'>;
+
+/** The waiting repositories past those read so far: whether there are any, and reading the next of them. */
+export interface RestOfWaiting {
+  hasMore: boolean;
+  pending: boolean;
+  /** Why the next of them could not be read. */
+  error: unknown;
+  more: () => void;
+}
+
+/** How many of the waiting repositories are shown, and the way to the next of them, again after a read that failed. */
+function MoreWaiting({ rest, shown, total }: { rest: RestOfWaiting; shown: number; total: number }) {
+  return <>
+    {rest.error !== null && <ErrorState error={rest.error} />}
+    {(rest.hasMore || rest.pending) && <ShowMore shown={shown} total={total} noun="repositories" hasMore={rest.hasMore} pending={rest.pending} onMore={rest.more} />}
+  </>;
+}
 
 /** The repositories asked about one by one. */
 export const loneRepositories = ({ items }: Waiting): UncapturedRootItem[] => items.filter((item) => item.groups.length === 0);
@@ -120,7 +136,7 @@ function losingWords(losing: number, of: number): string {
 }
 
 /** The title "Needs you" gives two or more repositories Myco isn't capturing yet, as one line. */
-export const repositoriesTitle = ({ waiting }: AllWaiting): string => `${count(waiting.repositories, 'repository', 'repositories')} aren’t being captured yet`;
+export const repositoriesTitle = ({ waiting }: UncapturedList): string => `${count(waiting.repositories, 'repository', 'repositories')} aren’t being captured yet`;
 
 /** The title of a folder that holds many waiting repositories, with the folder around it where another one asked about shares its name. */
 export const folderTitle = (group: UncapturedGroup): string => `${count(group.repositories, 'repository', 'repositories')} in ${waitingName({ label: group.folder.name, within: group.within })}`;
@@ -134,10 +150,10 @@ function folderRefusalWords(error: unknown): string {
 
 /**
  * The waiting repositories in one folder, as one thing that needs the viewer: never ask about the folder, which ends it
- * for every one there now and later, or show them to act on each.
+ * for every one there now and later, or show them to act on each, and the `rest` of them where nothing around it does.
  */
-export function FolderGroup({ group, items, now, admin, onConnect }: {
-  group: UncapturedGroup; items: readonly UncapturedRootItem[]; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+export function FolderGroup({ group, items, rest, now, admin, onConnect }: {
+  group: UncapturedGroup; items: readonly UncapturedRootItem[]; rest?: RestOfWaiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const dismiss = useDismissUncaptured();
   const [open, setOpen] = useState(false);
@@ -159,7 +175,8 @@ export function FolderGroup({ group, items, now, admin, onConnect }: {
           <ul className="flex flex-col gap-s3" aria-labelledby={title}>
             {items.map((item) => <RepositoryItem key={item.rootKey} item={item} now={now} admin={admin} onConnect={onConnect} />)}
           </ul>
-          {items.length < group.repositories && <p className="t-small text-muted">{items.length === 0 ? 'These are older than the ones listed here.' : `These are the ${items.length} most recent.`} The machine’s page lists every one.</p>}
+          {rest !== undefined && <MoreWaiting rest={rest} shown={items.length} total={group.repositories} />}
+          {rest?.hasMore !== true && items.length < group.repositories && <p className="t-small text-muted">{items.length === 0 ? 'These are older than the ones listed here.' : `These are the ${items.length} most recent.`} The machine’s page lists every one.</p>}
         </>}
       </div>
     </li>
@@ -181,8 +198,8 @@ export function WaitingItems({ waiting, now, admin, onConnect }: { waiting: Wait
  * Two or more repositories Myco isn't capturing yet, as one thing that needs the viewer: how many, whether any machine
  * has stopped keeping work, and a Review that lists each with its way to connect or dismiss it.
  */
-export function RepositoryGroup({ waiting, now, admin, onConnect }: {
-  waiting: AllWaiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+export function RepositoryGroup({ waiting, rest, now, admin, onConnect }: {
+  waiting: UncapturedList; rest: RestOfWaiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const { repositories, losing } = waiting.waiting;
@@ -200,6 +217,7 @@ export function RepositoryGroup({ waiting, now, admin, onConnect }: {
           <ul className="flex flex-col gap-s3" aria-label="Repositories not captured yet">
             <WaitingItems waiting={waiting} now={now} admin={admin} onConnect={(picked) => { setOpen(false); onConnect(picked); }} />
           </ul>
+          <MoreWaiting rest={rest} shown={waiting.items.length} total={repositories} />
         </DialogContent>
       </Dialog>
     </li>

@@ -318,14 +318,21 @@ describe('explicit runner service opt-in', () => {
         expect(output.join('\n')).toMatch(/from 2\.0\.0-alpha\.2 to 2\.0\.0-alpha\.2 on channel \S+ \(already current\)/);
         expect(output.at(-1)).toBe('Agents refreshed: no (this home is not a member machine).');
         expect(queued()).toBeUndefined();
+        // Installed and still on trial, it may yet be rolled back: that is said, and nothing waits to put it back.
+        const trial = (toVersion: string, phase: string) => withRunnerUpdateState(mycoHome, state => { state.transaction = { id: 'tx', serverUrl: SERVER, fromVersion: '2.0.0-alpha.0', toVersion, home: mycoHome,
+          binaryPath: scoped.binaryPath, serviceSpec: { binaryPath: scoped.binaryPath }, installMarker: { channel: 'alpha', source: 'curl', bin: scoped.binaryPath }, ownerPid: 1, startedAt: 1, phase } as never; });
+        output.length = 0; trial(version, 'probation'); await update();
+        await update('--target-version', version);
+        expect(output.join('\n')).not.toContain('already current');
+        expect(output.filter(line => line.includes('2.0.0-alpha.2 is installed and still being checked. If the check fails, this runner goes back to 2.0.0-alpha.0.'))).toHaveLength(2);
+        expect(queued()).toBeUndefined();
         const newer = () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: 'https://fixture.invalid/' + name })) }]);
         const unanswered = () => { throw new Error('offline'); };
         // A request that already waits is replaced, never left to install what the person has since turned down.
         answer = newer; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
         answer = () => Response.json([]); await update(); expect(queued()?.manual).toBe(true); expect(queued()?.channel).toBeUndefined();
         for (const [reply, args, spoil] of [
-          [() => Response.json([]), [], () => withRunnerUpdateState(mycoHome, state => { state.transaction = { id: 'tx', serverUrl: SERVER, fromVersion: version, toVersion: '2.0.0-alpha.1', home: mycoHome,
-            binaryPath: scoped.binaryPath, serviceSpec: { binaryPath: scoped.binaryPath }, installMarker: { channel: 'alpha', source: 'curl', bin: scoped.binaryPath }, ownerPid: 1, startedAt: 1, phase: 'waiting' } as never; })],
+          [() => Response.json([]), [], () => trial('2.0.0-alpha.1', 'waiting')],
           [unanswered, [], () => {}],
           [newer, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
           [() => Response.json([]), [], () => expect(readRunnerUpdateState(mycoHome).metadataFailure).toBeDefined()],

@@ -1,20 +1,34 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { fetchJson, postJson } from '../lib/api';
-import type { ConnectAnswer, ConnectRequest, DismissAnswer, DismissRequest, UncapturedAnswer, UncapturedRootItem } from '../features/today/wire';
+import type { ConnectAnswer, ConnectRequest, DismissAnswer, DismissRequest, UncapturedAnswer, UncapturedList, UncapturedRootItem } from '../features/today/wire';
 import { live } from '../lib/live';
 
 export type { UncapturedAnswer, UncapturedRootItem } from '../features/today/wire';
 
 /**
- * The repositories the viewer's own machines are not capturing yet. Only a machine's member can connect or dismiss one,
- * so every viewer asks and an admin reads no one else's.
+ * The pages read so far as one list, under the folders the newest page asks about: a repository whose folder is asked
+ * about no more stands alone, and one that moved between two pages is listed once.
+ */
+function listOf({ pages }: InfiniteData<UncapturedAnswer, string | null>): UncapturedList {
+  const { groups, waiting } = pages.at(-1)!;
+  const asked = new Set(groups.map(({ machineId, folder }) => `${machineId}:${folder.key}`));
+  const items = new Map(pages.flatMap((page) => page.items).map((item) => [`${item.machineId}:${item.rootKey}`, { ...item, groups: item.groups.filter((key) => asked.has(`${item.machineId}:${key}`)) }]));
+  return { items: [...items.values()], groups, waiting };
+}
+
+/**
+ * The repositories the viewer's own machines are not capturing yet, page by page. Only a machine's member can connect or
+ * dismiss one, so every viewer asks and an admin reads no one else's.
  */
 export function useUncaptured({ enabled }: { enabled: boolean }) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['uncaptured'],
-    queryFn: ({ signal }) => fetchJson<UncapturedAnswer>('/api/uncaptured', signal),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => fetchJson<UncapturedAnswer>(`/api/uncaptured${pageParam === null ? '' : `?cursor=${encodeURIComponent(pageParam)}`}`, signal),
+    getNextPageParam: (last) => last.cursor ?? undefined,
+    select: listOf,
     enabled,
-    ...live<UncapturedAnswer>({ follows: ['sessions'] }),
+    ...live({ follows: ['sessions'] }),
   });
 }
 
