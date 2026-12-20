@@ -28,6 +28,8 @@ export interface RestoredEvidence {
   projects: ReadonlyMap<string, Row>;
   credentials: ReadonlyMap<string, Row>;
   raw: ReadonlyMap<string, Row>;
+  /** The ids of the sign-ins and of the codes the artifact holds live and lands ended, each a JSON array. */
+  ended: readonly [credentials: string, codes: string];
 }
 
 const deleted = 'EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(s.project_id,s.session_id))';

@@ -31,8 +31,8 @@ async function setup(db: RelationalStore) {
   for (let m = 0; m < 3; m++) await db.prepare('INSERT INTO members(id,label,created_at) VALUES(?,?,1)').bind(`mem_${m}`, `member ${m}`).run();
   for (let m = 0; m < 6; m++) {
     await db.prepare('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES(?,?,1)').bind(`m_${m}`, `mem_${m % 3}`).run();
-    await db.prepare(`INSERT INTO member_credentials(id,member_id,token_hash,machine_id,runtime_label,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES(?,?,?,?,?,1,?,?,1)`).bind(`mt_${m}`, `mem_${m % 3}`, `hash_${m}`, `m_${m}`, `host ${m}`, NOW + DAY, `mt_${m}`).run();
+    await db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,machine_id,runtime_label,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES('person',?,?,?,?,?,1,?,?,1)`).bind(`mt_${m}`, `mem_${m % 3}`, `hash_${m}`, `m_${m}`, `host ${m}`, NOW + DAY, `mt_${m}`).run();
   }
   // Each machine's capture head is a session received in the last minutes.
   for (let m = 0; m < 6; m++) {
@@ -60,8 +60,8 @@ async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO machine_claims(machine_id,member_id,claimed_at,label) SELECT 'machine-'||i,'member-'||i,1,'host '||i FROM n`);
   await eachUnit(db, from, to, `INSERT INTO member_credentials(id,member_id,token_hash,machine_id,runtime_label,issued_at,expires_at,revoked_at,lineage_root,lineage_started_at)
     SELECT 'rotated-'||i,'mem_'||(i%6%3),'rotated-hash-'||i,'m_'||(i%6),'host '||(i%6),0,?3,2,'mt_'||(i%6),1 FROM n`, NOW + DAY);
-  await eachUnit(db, from, to, `INSERT INTO member_credentials(id,member_id,token_hash,machine_id,runtime_label,issued_at,expires_at,lineage_root,lineage_started_at)
-    SELECT 'expired-'||i,'member-'||i,'expired-hash-'||i,'machine-'||i,'host '||i,1,2,'expired-'||i,1 FROM n`);
+  await eachUnit(db, from, to, `INSERT INTO member_credentials(purpose,id,member_id,token_hash,machine_id,runtime_label,issued_at,expires_at,lineage_root,lineage_started_at)
+    SELECT 'person','expired-'||i,'member-'||i,'expired-hash-'||i,'machine-'||i,'host '||i,1,2,'expired-'||i,1 FROM n`);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,ended_at)
     SELECT 'proj_'||(i%3),'s-'||i,'m_'||(i%6),'mt_'||(i%6),?3-?4-i*?5,?3-?4-i*?5,'claude-code',?3-?4-i*?5+1 FROM n`, NOW, DAY, MINUTE);
   await eachUnit(db, from, to, `INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,created_at,updated_at,token_id,received_at)

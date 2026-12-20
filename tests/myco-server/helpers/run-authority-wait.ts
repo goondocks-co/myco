@@ -19,8 +19,8 @@ export async function runAuthorityWait(db: RelationalStore): Promise<{ bound: st
     const now = Date.now(), expiry = now + 100;
     const credential = `credential-${bound}`, run = `run-${bound}`;
     await db.batch([
-      db.prepare(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-        VALUES(?1,'m',?1,?2,?3,?1,?2)`).bind(credential, now, bound === 'credential' ? expiry : now + 600_000),
+      db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+        VALUES('person',?1,'m',?1,?2,?3,?1,?2)`).bind(credential, now, bound === 'credential' ? expiry : now + 600_000),
       db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,dispatched_by,status,lease_expires_at,started_at,run_context)
         VALUES('p',?1,'authority-agent',?2,'running',?3,?4,'{"timeoutSeconds":300}')`)
         .bind(run, credential, bound === 'lease' ? expiry : null, bound === 'attempt' ? expiry - 420_000 : now),

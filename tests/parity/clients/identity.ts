@@ -42,14 +42,20 @@ export async function selectOwner(target: IdentityTarget): Promise<string> {
   return String(selected.body.revision);
 }
 
-/** A member the owner invited, joined from a fresh machine; an admin invitation needs a selected owner. */
-export async function joinMember(target: IdentityTarget, options: { role?: 'admin' | 'member'; machineId?: string; runtimeLabel?: string; runtimeKind?: string } = {}): Promise<Omit<Person, 'sub' | 'session'>> {
+/** Adds a person to Projects, as an administrator does on the People page. */
+export async function enterProjects(target: IdentityTarget, memberId: string, ...projectIds: string[]): Promise<void> {
+  for (const projectId of projectIds) expect((await owner(target, `/api/projects/${projectId}/members/${memberId}`, { method: 'PUT', body: '{}' })).status).toBe(200);
+}
+
+/** A member the owner invited, joined from a fresh machine and added to the Projects of `within`; an admin invitation needs a selected owner. */
+export async function joinMember(target: IdentityTarget, options: { role?: 'admin' | 'member'; machineId?: string; runtimeLabel?: string; runtimeKind?: string; within?: readonly string[] } = {}): Promise<Omit<Person, 'sub' | 'session'>> {
   const invite = await owner(target, '/api/enrollment', { method: 'POST', body: JSON.stringify({ role: options.role ?? 'member' }) });
   expect(invite.status).toBe(201);
   const machineId = options.machineId ?? `machine_${crypto.randomUUID()}`;
-  const { role: _role, machineId: _machine, ...runtime } = options;
+  const { role: _role, machineId: _machine, within = [], ...runtime } = options;
   const joined = await client(target, '/members/join', { key: invite.body.key, machineId, ...runtime });
   expect({ status: joined.status, joined: joined.body.joined, code: joined.body.code }).toEqual({ status: 200, joined: true, code: undefined });
+  await enterProjects(target, String(joined.body.memberId), ...within);
   return { id: String(joined.body.memberId), token: String(joined.body.token), tokenId: String(joined.body.tokenId), machineId };
 }
 

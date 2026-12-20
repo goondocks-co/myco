@@ -261,10 +261,10 @@ describe('versioned schema steps', () => {
       ...upgraded.rotating, rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
     });
     expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-      VALUES ('mt_new', 'mem_1', ?, 'machine_1', 1, 2, 'mt_new', 1)`, ['b'.repeat(64)]);
-    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, rotates)
-      VALUES ('mt_fixed', 'mem_1', ?, 'machine_1', 1, 2, 'mt_fixed', 1, 0)`, ['c'.repeat(64)]);
+    sqlite.run(`INSERT INTO member_credentials (purpose, id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+      VALUES ('person', 'mt_new', 'mem_1', ?, 'machine_1', 1, 2, 'mt_new', 1)`, ['b'.repeat(64)]);
+    sqlite.run(`INSERT INTO member_credentials (purpose, id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, rotates)
+      VALUES ('person', 'mt_fixed', 'mem_1', ?, 'machine_1', 1, 2, 'mt_fixed', 1, 0)`, ['c'.repeat(64)]);
     expect(sqlite.query("SELECT id, rotates FROM member_credentials WHERE member_id='mem_1' ORDER BY id").all()).toEqual([{ id: 'mt_fixed', rotates: 0 }, { id: 'mt_new', rotates: 1 }, { id: 'mt_old', rotates: 1 }]);
   });
 

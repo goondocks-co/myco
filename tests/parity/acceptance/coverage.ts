@@ -9,7 +9,6 @@ const STATES = {
   'stored nothing': 'a write naming another Project was refused alike and left every row as it was, where the owner’s own write stored rows',
   exercised: 'a write of its own, answered as the case promises',
   'refused for what it is': 'admitted by the declaration and refused with the code written beside the request, where the owner succeeded',
-  'waits for commit 8': 'a member’s own write naming another Project, which the server still admits',
 } as const;
 type State = keyof typeof STATES;
 

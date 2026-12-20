@@ -209,6 +209,6 @@ For connected projects on a machine with two Deployments, Claude Code uses priva
 
 ## Who sees what
 
-Processed project knowledge is available to members across the Deployment. Raw capture is private to its uploader. Your machine's name appears beside your own work; other members see the member's name. Administrators can see machine names on **Settings › People and machines**.
+You see the projects you are in: their sessions, spores, plans, code map and Myco's work there, in the dashboard and through your agents' tools. A project you are not in looks the same as one that does not exist. You are in a project when you create it or when an administrator adds you under **Project settings › People**. Administrators see every project. A sandbox or CI job sees the one project its code was made for. Raw capture is private to its uploader, whatever project it is in. Your machine's name appears beside your own work; other members see the member's name. Administrators can see machine names on **Settings › People and machines**.
 
 Myco's own work requires a separately registered runner with a signed-in coding agent. Joining or provisioning a capture agent does not start a runner. See [Run your own Myco](self-hosting.md).

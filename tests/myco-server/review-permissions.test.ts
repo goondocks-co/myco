@@ -14,6 +14,7 @@ import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { writeSpore } from '@myco-server-worker/core/spore-admission.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { enterProjects } from './helpers/projects.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import { OWNER_ENV, asOwnerPost, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
@@ -22,6 +23,7 @@ async function rig(role: 'admin' | 'member' = 'member') {
   const now = Date.now();
   const token = await issueMemberToken(f.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
   f.sqlite.run("UPDATE members SET role=? WHERE id='mem_machine_2'", [role]);
+  await enterProjects(f.db, 'mem_machine_2', 'proj_1');
   const server = createServer({ now: () => now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('unexpected outbound request'); } });
   const post = async (path: string, body: unknown) => (await worker.fetch(memberPost(token.token, body, path), f.env)).json() as Promise<any>;
   const rpc = async (key: string, name: string, args: Record<string, unknown>) => {

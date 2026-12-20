@@ -14,6 +14,7 @@ import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { serve } from '@myco-server-worker/entry/bun.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { extractStructuredResult } from '@myco/mcp/client-call.js';
 import { resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { pathToFileURL } from 'node:url';
@@ -40,9 +41,9 @@ interface Deployment { url: string; database: string; blobDir: string; token: st
 const deployments: Deployment[] = [];
 const roots = [path.join(scratch, 'repo-a'), path.join(scratch, 'repo-b')];
 
-function querySession(database: string): number {
+function querySession(database: string, session = SESSION): number {
   const db = new Database(database, { readonly: true });
-  try { return (db.query('SELECT count(*) AS n FROM sessions WHERE session_id = ?').get(SESSION) as { n: number }).n; }
+  try { return (db.query('SELECT count(*) AS n FROM sessions WHERE session_id = ?').get(session) as { n: number }).n; }
   finally { db.close(); }
 }
 
@@ -213,25 +214,54 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('routes one machine and ide
   }
 }, 120_000);
 
+function change<T>(deployment: Deployment, apply: (db: Database) => T): T {
+  const db = new Database(deployment.database);
+  try { db.run('PRAGMA foreign_keys = OFF'); return apply(db); } finally { db.close(); }
+}
+const held = (spool: MemberSpool, session: string) =>
+  spool.append(session, sessionStartEvent({ agent: 'claude-code', sessionId: session, stage: spool.stagerFor(session) }, { startedAt: Date.now() }));
+/** A folder the compiled member connects to the Project, holding one event. */
+async function connect(deployment: Deployment, projectId: string, folder = projectId) {
+  const root = path.join(scratch, folder);
+  execFileSync('git', ['init', '-q', root], { env: childEnv() });
+  const join = async (token: string) => {
+    const joined = await cli(root, ['member', 'join', deployment.url, '--project', projectId, '--token-stdin', '--no-worker'], token);
+    expect(joined.code, joined.err).toBe(0);
+  };
+  await join(deployment.token);
+  const spool = new MemberSpool(readRegistryEntry(root, mycoHome)!, { mycoHome });
+  held(spool, SESSION);
+  return { root, spool, join };
+}
+
+it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('keeps its connection and what it holds when an update ends its sign-in, and sends it after the next one', async () => {
+  const deployment = await createDeployment(3), waiting = 'sess_waiting';
+  const { root, spool, join } = await connect(deployment, PROJECT, 'repo-ended');
+  expect((await cli(root, ['member', 'drain'])).code).toBe(0);
+  held(spool, waiting);
+  const bytes = spool.readRecords(waiting), person = { memberId: 'mem_route_3', machineId: 'machine_routing_same' };
+  // The person worked here before anybody was in a Project, and the update places them by it.
+  const db = new Database(deployment.database);
+  try {
+    db.run("UPDATE members SET role='member'");
+    db.run('UPDATE member_credentials SET purpose=NULL');
+    db.run("UPDATE project_membership_upgrade SET phase='pending',completed_at=NULL");
+    expect(await placeUnderOwnClaim(sqliteRelationalStore(db), Date.now())).toMatchObject({ phase: 'complete', people: 1, ended_credentials: 1 });
+    await cli(root, ['member', 'drain']);
+    expect([readRegistryEntry(root, mycoHome)?.projectId, spool.readRecords(waiting), querySession(deployment.database, waiting)]).toEqual([PROJECT, bytes, 0]);
+    await join((await issueMemberToken(sqliteRelationalStore(db), person, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false })).token);
+  } finally { db.close(); }
+  const drained = await cli(root, ['member', 'drain']);
+  expect(drained.code, drained.err).toBe(0);
+  expect([spool.depth(waiting), querySession(deployment.database, waiting)]).toEqual([0, 1]);
+}, 60_000);
+
 it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project while the other folder delivers through the compiled member', async () => {
   const deployment = await createDeployment(2);
-  const change = (sql: string) => {
-    const db = new Database(deployment.database);
-    try { db.run('PRAGMA foreign_keys = OFF'); db.run(sql); } finally { db.close(); }
-  };
-  change("INSERT INTO projects (project_id, name, created_at) VALUES ('proj_missing', 'missing', 0)");
-  const connect = async (projectId: string) => {
-    const root = path.join(scratch, projectId);
-    execFileSync('git', ['init', '-q', root], { env: childEnv() });
-    const joined = await cli(root, ['member', 'join', deployment.url, '--project', projectId, '--token-stdin', '--no-worker'], deployment.token);
-    expect(joined.code, joined.err).toBe(0);
-    const spool = new MemberSpool(readRegistryEntry(root, mycoHome)!, { mycoHome });
-    spool.append(SESSION, sessionStartEvent({ agent: 'claude-code', sessionId: SESSION, stage: spool.stagerFor(SESSION) }, { startedAt: Date.now() }));
-    return { root, spool };
-  };
-  const gone = await connect('proj_missing');
-  const live = await connect(PROJECT);
-  change("DELETE FROM projects WHERE project_id = 'proj_missing'");
+  change(deployment, db => db.run("INSERT INTO projects (project_id, name, created_at) VALUES ('proj_missing', 'missing', 0)"));
+  const gone = await connect(deployment, 'proj_missing');
+  const live = await connect(deployment, PROJECT);
+  change(deployment, db => db.run("DELETE FROM projects WHERE project_id = 'proj_missing'"));
   for (const { root } of [gone, live]) {
     const drained = await cli(root, ['member', 'drain']);
     expect(drained.code, drained.err).toBe(0);

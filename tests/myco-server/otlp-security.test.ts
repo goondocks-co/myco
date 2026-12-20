@@ -235,16 +235,17 @@ it('leaves a trace due rather than publishing when its Project or creator change
     expect((await f.owner('/api/projects/proj_1/unarchive', {})).status).toBe(200);
     while ((await runTelemetryWork(f.e.db, NOW)).more) {}
     const own = { actorId: 'mem_machine_1', memberId: 'mem_machine_1', projectId: 'proj_1', now: NOW };
-    for (const [trace, change] of [[51, { ...own, via: 'add', revision: 0 }], [52, { ...own, via: 'remove', revision: 1, startRevision: 1 }]] as const) {
-      const held = trace - 51;
+    for (const [trace, reported, change] of [[51, 0, { ...own, via: 'remove', revision: 2, startRevision: 1 }], [52, 2, { ...own, via: 'add', revision: 3 }],
+      [53, 0, { ...own, via: 'remove', revision: 4, startRevision: 4 }]] as const) {
       await f.send(telemetryBatch([telemetrySpan(1, { trace, conversation: 'race-member', operation: 'invoke_agent' })]));
       const changedMembership = changingAtStatement(f.e.db, 'telemetryMatching.unchanged', async () => { await changeMembership(f.e.db, change); });
       expect(await reconcileTelemetry(changedMembership.store, NOW)).toBe(0);
       expect(changedMembership.landed()).toBe(true);
-      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held);
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toEqual([]);
       while ((await runTelemetryWork(f.e.db, NOW)).more) {}
-      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(held + 1);
+      expect((await invocationsForSession(f.e.db, 'proj_1', 'race-member')).rows).toHaveLength(reported);
     }
+    await changeMembership(f.e.db, { ...own, via: 'add', revision: 5 });
 
     // Overlapping wakes: a slow wake ending an old requeue cannot drop a newer request from unarchive.
     await f.start('overlap', 'proj_1');

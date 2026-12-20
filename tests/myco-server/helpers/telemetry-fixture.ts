@@ -3,6 +3,7 @@ import { expect } from 'bun:test';
 import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ingestEvent } from './capture.js';
+import { enterProjects } from './projects.js';
 import { TELEMETRY_RETENTION_MS } from '@myco-server-worker/core/telemetry-policy.js';
 import { seedCredential } from './d1.js';
 import { sqliteEnv, envelope, noOutboundFetch, uuid } from './fixtures.js';
@@ -11,6 +12,7 @@ import { TELEMETRY_NOW as NOW } from './telemetry.js';
 export async function telemetryFixture(sqlite?: Database) {
   const e = sqliteEnv({ sqlite });
   Object.assign(e.env, OWNER_ENV);
+  await enterProjects(e.db, 'mem_machine_1', ...(e.sqlite.query('SELECT project_id AS id FROM projects ORDER BY id').all() as { id: string }[]).map(project => project.id));
   const env = e.serverEnv;
   let now = NOW;
   const server = createServer({ now: () => now, sourceOf: () => 'loopback', fetchImpl: noOutboundFetch });

@@ -37,7 +37,8 @@ import { fakeGitHub, SETUP_APP } from './fixtures/github.js';
 import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
-import { seededSqlite } from '../myco-server/helpers/d1.js';
+import { seededSqlite, sqliteD1 } from '../myco-server/helpers/d1.js';
+import { enterProjects } from '../myco-server/helpers/projects.js';
 import { SESSION_SECRET } from '../myco-server/helpers/owner.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
 import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -141,16 +142,18 @@ const configuredFetch = fakeFetch(async (input) => {
 
 async function deployment(target: 'native' | 'd1-adapter', projectIds: readonly string[] = []) {
   const github = fakeGitHub();
-  const addProjects = (sqlite: Database) => {
+  /** The teammate is a member of every Project here. */
+  const populate = async (sqlite: Database) => {
     for (const id of projectIds) sqlite.run('INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 0)', [id, id]);
+    sqlite.run("UPDATE members SET github_id = '770001', role = 'member' WHERE id = 'mem_machine_2'");
+    await enterProjects(sqliteD1(sqlite), 'mem_machine_2', 'proj_1', 'proj_2', ...projectIds);
   };
   let handler: BunHandler | undefined;
   let handle: (request: Request) => Promise<Response>;
   const secrets = { GITHUB_CLIENT_ID: SETUP_APP.clientId, GITHUB_CLIENT_SECRET: SETUP_APP.clientSecret, SESSION_SECRET };
   if (target === 'native') {
     const sqlite = seededSqlite();
-    addProjects(sqlite);
-    sqlite.run("UPDATE members SET github_id = '770001', role = 'member' WHERE id = 'mem_machine_2'");
+    await populate(sqlite);
     const databasePath = path.join(root, 'server.sqlite');
     fs.writeFileSync(databasePath, sqlite.serialize()); sqlite.close();
     handler = await createBunHandler({ databasePath, blobDir: path.join(root, 'blobs'), header: 'x-forwarded-for', wakeLoop: false, ...secrets, fetchImpl: github.fetchImpl });
@@ -158,8 +161,7 @@ async function deployment(target: 'native' | 'd1-adapter', projectIds: readonly 
     handle = handler.fetch;
   } else {
     const fixture = sqliteEnv();
-    addProjects(fixture.sqlite);
-    fixture.sqlite.run("UPDATE members SET github_id = '770001', role = 'member' WHERE id = 'mem_machine_2'");
+    await populate(fixture.sqlite);
     closers.push(() => fixture.sqlite.close());
     const server = createServer({ now: Date.now, sourceOf: () => '192.0.2.30', fetchImpl: github.fetchImpl });
     handle = (request) => server.handleRequest(request, { ...fixture.serverEnv, secrets });

@@ -154,6 +154,26 @@ describe('the auth gate', () => {
     client.clear();
   });
 
+  it('leaves the page of a Project the viewer was just taken out of, asking /auth/me once', async () => {
+    let inside = true;
+    const refused = () => Response.json({ error: 'not_found' }, { status: 404 });
+    const client = createQueryClient({ retryDelay: 0 }), project = { projectId: 'proj_left', name: 'Left', createdAt: 0, sessionCount: 1, lastActivityAt: 1, archivedAt: null, archivedBy: null };
+    const { asked } = server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: { ...ME.member, role: 'member' }, viewerScope: inside ? 'in it' : 'in none' })),
+      '/api/projects': () => Response.json({ projects: inside ? [project] : [] }),
+      '/api/work/now': () => inside ? Response.json({ viewerScope: 'in it', running: [], waiting: [], needsYou: [], unavailable: [], marks: {} }) : refused() });
+    render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={['/p/proj_left/plans']}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+    await waitFor(() => expect(client.getQueryState(['work-now', 'proj_left'])?.status).toBe('success'));
+    client.setQueryData(['plans', 'proj_left'], { secret: 'kept' });
+    const beat = () => act(async () => { await client.fetchQuery({ queryKey: ['work-now', 'proj_left'], staleTime: 0, queryFn: () => fetchJson('/api/work/now') }).catch(() => undefined); });
+    inside = false;
+    await beat();
+    await waitFor(() => expect(client.getQueryData(['plans', 'proj_left'])).toBeUndefined());
+    expect(await screen.findByText('There is nothing at this address.')).toBeTruthy();
+    await beat();
+    expect(asked.filter(path => path === '/auth/me')).toHaveLength(2);
+    client.clear();
+  });
+
   it('a member reaches the application', async () => {
     server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }) });
     mount('/projects');

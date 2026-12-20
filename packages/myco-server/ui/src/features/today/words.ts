@@ -347,6 +347,8 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     }
     case 'people_placed':
       return { title: placedWords(item), detail: placementDetail(item), action: { label: 'Review', to: PLACEMENT_PATH }, decline: { dismiss: item.generation } };
+    case 'people_in_no_project':
+      return { title: `${count(item.people, 'person is', 'people are')} in no project`, detail: 'A member sees only the projects they are in, so they see none yet. Add them to the projects they work on.', action: { label: 'Add to a project', to: PLACEMENT_PATH } };
     case 'unreadable_secrets':
       return {
         title: item.paused,
@@ -474,6 +476,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
   people_placed: 'who is in which project',
+  people_in_no_project: 'people in no project',
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',

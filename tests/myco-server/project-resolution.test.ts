@@ -13,7 +13,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { MAX_PROJECTS, PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { envelope, memberPost, RETIRED_BYTE_CEILING, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { LINKED_SUB, MEMBER_SUB, OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { membersOnly, seedProjects } from './helpers/projects.js';
+import { seedProjects } from './helpers/projects.js';
 import { sweep } from './helpers/store-race.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
@@ -26,9 +26,9 @@ const post = (token: string, project: string, n: number, sessionId = 'sess_1') =
 
 const ADMIN = 'mem_machine_1', MEMBER = 'mem_machine_2';
 
-/** An administrator and a member, each with a machine and a browser, on a Deployment where a person sees only the Projects they are in. */
+/** An administrator and a member, each with a machine and a browser. */
 const rig = async () => {
-  const e = sqliteEnv(), now = Date.now(), only = membersOnly(e.env.MYCO_DB);
+  const e = sqliteEnv(), now = Date.now();
   e.sqlite.run('UPDATE members SET role=CASE id WHEN ? THEN ? ELSE ? END, github_id=CASE id WHEN ? THEN ? WHEN ? THEN ? END', [ADMIN, 'admin', 'member', ADMIN, LINKED_SUB, MEMBER, MEMBER_SUB]);
   const tokens = {
     [ADMIN]: await issueMemberToken(e.db, { memberId: ADMIN, machineId: 'machine_1' }, now),
@@ -36,12 +36,12 @@ const rig = async () => {
   };
   e.sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES(?,?,1),(?,?,1)', ['machine_1', ADMIN, 'machine_2', MEMBER]);
   const cookies = { [ADMIN]: await ownerCookie(e.db, now, LINKED_SUB), [MEMBER]: await ownerCookie(e.db, now, MEMBER_SUB) };
-  const env = { ...e.env, ...OWNER_ENV, MYCO_DB: only.store };
+  const env = { ...e.env, ...OWNER_ENV };
   type Person = typeof ADMIN | typeof MEMBER;
   const rows = (sql: string, ...values: (string | number)[]) => e.sqlite.query(sql).all(...values) as Record<string, unknown>[];
   return {
-    ...e, env, rows, narrowed: only.narrowed, token: tokens[ADMIN].token, tokens,
-    send: (person: Person, path: string, body: unknown, db = only.store) => worker.fetch(memberPost(tokens[person].token, body, path, { [PROJECT_HEADER]: '' }), { ...env, MYCO_DB: db }),
+    ...e, env, rows, token: tokens[ADMIN].token, tokens,
+    send: (person: Person, path: string, body: unknown, db = env.MYCO_DB) => worker.fetch(memberPost(tokens[person].token, body, path, { [PROJECT_HEADER]: '' }), { ...env, MYCO_DB: db }),
     browse: (person: Person, path: string, body: unknown) => worker.fetch(new Request(`https://s${path}`, { method: 'POST', body: JSON.stringify(body),
       headers: { cookie: cookies[person], origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), env),
     count: () => Number(rows('SELECT COUNT(*) AS n FROM projects')[0]!.n),
@@ -49,7 +49,7 @@ const rig = async () => {
     placed: () => ['projects', 'project_remotes', 'project_memberships', 'project_membership_history', 'machine_settings', 'uncaptured_roots'].map(table => rows(`SELECT * FROM ${table}`))
       .concat([rows('SELECT id, membership_revision FROM members')]),
     bind: () => e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='enr_1' WHERE id=?", [tokens[MEMBER].tokenId]),
-    join: (memberId: Person, projectId: string) => commit(e.db, ...membershipChange({ via: 'add', actorId: ADMIN, memberId, projectId, revision: 0, now })),
+    join: (memberId: Person, projectId: string, revision = 0) => commit(e.db, ...membershipChange({ via: 'add', actorId: ADMIN, memberId, projectId, revision, now })),
     full: () => e.sqlite.run('UPDATE active_project_count SET active=?', [MAX_PROJECTS]),
     closed: () => e.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',0,'test')"),
   };
@@ -77,7 +77,6 @@ describe('a Project named by a request', () => {
       expect(answers).toEqual(Array(3).fill({ status: 200, protocol: String(SERVER_PROTOCOL), body: { persisted: false, code: 'no_project', reason: expect.any(String) } }));
       expect(new Set(answers.map(({ body }) => body.reason)).size).toBe(1);
       expect([r.placed(), r.rows('SELECT event_id FROM events')]).toEqual([before, []]);
-      expect(r.narrowed()).toBeGreaterThan(0);
     }
   });
 
@@ -173,7 +172,8 @@ describe('a repository’s address', () => {
 
   it('is bound by an explicit join to the Project it names, and stays where it was once held', async () => {
     const r = await rig(), join = (projectId: string) => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE, projectId }, r.db);
-    for (const projectId of ['proj_1', 'proj_2']) {
+    for (const [revision, projectId] of ['proj_1', 'proj_2'].entries()) {
+      await r.join(MEMBER, projectId, revision);
       expect(await json(await join(projectId))).toMatchObject({ persisted: true, projectId, created: false });
       expect(r.rows('SELECT remote, project_id, bound_by FROM project_remotes')).toEqual([{ remote: ADDRESS, project_id: 'proj_1', bound_by: MEMBER }]);
     }
@@ -182,11 +182,12 @@ describe('a repository’s address', () => {
   it('raced for by two people has one creator, and the other is told it is held and joins nothing', async () => {
     for (const open of [false, true]) {
       const r = await rig(), address = (run: number) => `github.com/acme/raced-${run}`;
+      r.sqlite.run('UPDATE members SET role=?', [open ? 'admin' : 'member']);
       const asks = (person: typeof ADMIN | typeof MEMBER, path: string) => (run: number) => async (db: RelationalStore) =>
         json(await r.send(person, path, { name: 'engine', label: 'engine', rootKey: ROOT, remote: `https://${address(run)}` }, db as never));
       for (const path of ['/members/projects', '/members/projects/resolve']) {
         const offset = path.endsWith('resolve') ? 1_000 : 0;
-        await sweep(open ? r.db : r.env.MYCO_DB, {
+        await sweep(r.env.MYCO_DB, {
           left: run => asks(ADMIN, path)(run + offset), right: run => asks(MEMBER, path)(run + offset),
           after: async (run, answers, at) => {
             const [project, ...others] = r.rows('SELECT project_id AS id, bound_by AS by FROM project_remotes WHERE remote=?', address(run + offset));
@@ -199,7 +200,6 @@ describe('a repository’s address', () => {
       }
       // Each loser created nothing under another address either.
       expect(r.rows('SELECT p.project_id FROM projects p LEFT JOIN project_remotes r ON r.project_id=p.project_id WHERE r.remote IS NULL').length).toBe(2);
-      expect(r.narrowed() > 0).toBe(!open);
     }
   });
 
@@ -238,6 +238,7 @@ describe('attribution', () => {
     // credential must not break that: revocation ends what a credential can do, not
     // the record of what it did.
     const r = await rig();
+    await r.join(MEMBER, 'proj_1');
     const second = await issueMemberToken(r.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now());
     expect((await json(await worker.fetch(post(r.token, 'proj_1', 20), { ...r.env, MYCO_DB: r.db }))).persisted).toBe(true);
     expect((await json(await worker.fetch(post(second.token, 'proj_1', 21, 'sess_2'), { ...r.env, MYCO_DB: r.db }))).persisted).toBe(true);

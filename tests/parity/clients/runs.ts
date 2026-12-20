@@ -72,8 +72,9 @@ export async function askTitle(target: RouteTarget, sessionId: string): Promise<
 export async function report(target: RouteTarget, run: ClaimedRun, action: string, summary: string): Promise<void> {
   await runTool(target, run, 'myco_run', { op: 'report', action, summary, audit: RUN_AUDIT });
 }
+/** A member of the target's own Project, signed in with the account `sub`. */
 export async function linkedMember(target: ParityTarget, sub: string): Promise<{ memberId: string; token: string; machineId: string; headers: Record<string, string> }> {
-  const joined = await person(target, sub);
+  const joined = await person(target, sub, { within: [target.projectId] });
   return { memberId: joined.id, token: joined.token, machineId: joined.machineId, headers: { ...joined.session, origin: target.url, 'content-type': 'application/json' } };
 }
 export function asMember(target: RouteTarget, token: string): RouteTarget {

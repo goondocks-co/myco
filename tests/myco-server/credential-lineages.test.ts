@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -42,6 +43,7 @@ async function seedStore(db: RelationalStore) {
   await ensureMember(db, OWNER, 1, 'admin');
   await ensureMember(db, ADA, 2, 'member');
   await ensureMember(db, LIN, 3, 'member');
+  for (const person of [ADA, LIN]) await enterProjects(db, person, 'proj_1');
 }
 
 /** What a head must say, recomputed from every credential row the slow way. */
@@ -182,8 +184,8 @@ describe('credential lineage heads', () => {
   it('reads a flat number of rows however long a member\'s credential history is', async () => {
     const measure = async (history: number) => withStore('D1', async (db, d1) => {
       const ids = JSON.stringify(Array.from({ length: history }, (_, n) => n));
-      const insert = (member: string, machine: string, revokedAt: string, expiresAt: string) => db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at,revoked_at)
-        SELECT ?1||'-'||value,?1,?2,?1||'-h-'||value,?3-value-5,${expiresAt},?1||'-root',?3-value-5,${revokedAt} FROM json_each(?4)`).bind(member, machine, NOW, ids);
+      const insert = (member: string, machine: string, revokedAt: string, expiresAt: string) => db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at,revoked_at)
+        SELECT 'person',?1||'-'||value,?1,?2,?1||'-h-'||value,?3-value-5,${expiresAt},?1||'-root',?3-value-5,${revokedAt} FROM json_each(?4)`).bind(member, machine, NOW, ids);
       await insert(ADA, 'machine_1', '?3', '?3 + 10').run();
       await insert(LIN, 'machine_2', 'NULL', '?3 - 1').run();
       const current = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_1' }, NOW);

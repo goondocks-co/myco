@@ -46,8 +46,8 @@ async function seed(db: RelationalStore): Promise<string[]> {
     db.prepare(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','agent','built-in',1,1)`),
     db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at) VALUES(?,'run','agent','task','completed',1)`).bind(P),
     db.prepare(`INSERT INTO members(id,label,created_at) VALUES('member','member',1)`),
-    db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES('credential','member','machine','hash',1,99999999,'credential',1)`),
+    db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES('person','credential','member','machine','hash',1,99999999,'credential',1)`),
     db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
       VALUES(?,'session','machine','credential',1,1),(?,'session','machine','credential',1,1)`).bind(P, OTHER),
     ...Array.from({ length: holderInserts.length + 4 }, (_, n) => db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)

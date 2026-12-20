@@ -19,8 +19,8 @@ export async function budgetFixture(active=true) {
   f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Agent','built-in',1,?)",[now]);
   if(active) await completeBudgetMigration(f.db,now);
   const setting=async(value:number)=>expectApplied(await settingsWriter(f.db).setLeaf('agent.budget.daily_usd',value,'mem_worker',now));
-  const credential=(id:string)=>f.sqlite.run(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-    VALUES(?,'mem_harness',?,?,?, ?,?)`,[id,`fixture-${id}`,now,now+3_600_000,id,now]);
+  const credential=(id:string)=>f.sqlite.run(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+    VALUES('run',?,'mem_harness',?,?,?, ?,?)`,[id,`fixture-${id}`,now,now+3_600_000,id,now]);
   const queue=(id:string,origin='automatic',projectId='proj_1',task='title-summary',queuedAt=now)=>{
     f.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,instruction,dispatch_spec,origin)
       VALUES(?,?,'myco-agent',?,'queued',?,'fixture input',?,?)`,[projectId,id,task,queuedAt,JSON.stringify({actor:origin==='manual'?'mem_worker':'clock',params:{session_id:'budget-session',mode:'claim'},timeoutSeconds:300}),origin]);

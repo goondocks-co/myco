@@ -13,7 +13,7 @@ import { asMember, askTitle, dispatch, report, repository } from '../clients/run
 import { wordVectorProvider } from '../embedding/word-vectors.ts';
 import { PARITY_OPERATOR } from '../github-fixture.ts';
 import { revisionHeaders } from '../settings-revision.ts';
-import { ageRows, documentsPublished, lit, type ParityTarget } from '../harness.ts';
+import { ageRows, documentsPublished, lit, MEMBER_ID, type ParityTarget } from '../harness.ts';
 import { telemetryBatch, telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
 
 export const DAY = 86_400_000;
@@ -115,8 +115,10 @@ export async function signIn(target: ParityTarget, session: Record<string, strin
 }
 export interface Runner { runnerId: string; token: string; name: string }
 /** A runner an administrator approved. */
+let runners = 0;
+/** A runner named after every earlier one, so lists by name keep the order they were made in. */
 export async function register(target: ParityTarget): Promise<Runner> {
-  const name = `walk-runner-${crypto.randomUUID().slice(0, 8)}`, registered = await registerRunner(target, target.ownerHeaders(), name);
+  const name = `walk-runner-${String(runners += 1).padStart(4, '0')}-${crypto.randomUUID().slice(0, 8)}`, registered = await registerRunner(target, target.ownerHeaders(), name);
   await settledSignIn(target, name);
   return { ...registered, name };
 }
@@ -131,10 +133,14 @@ export async function settleSignIns(target: ParityTarget): Promise<void> {
 /** The settings, machines and senders every world shares. They are in place before the first world is recorded. */
 export async function deploymentOf(target: ParityTarget, holding: number): Promise<Deployment> {
   await selectOwner(target);
+  // A sender's reports land where the person who made its key is a member.
+  await posted(target, `/api/projects/${target.projectId}/members/${MEMBER_ID}`, {}, 200, 'PUT');
   await allowWorkerClaims(target);
   await set(target, { 'agent.budget.daily_usd': 1000, 'agent.limits.concurrent_runs': 24, 'agent.limits.task_concurrent_runs': 24, 'agent.scheduled_tasks_enabled': false, 'agent.tasks': WAITING, ...TITLES_ON_RUNNERS });
   const worker = await register(target), holders: Runner[] = [];
   for (let index = 0; index < holding; index += 1) holders.push(await register(target));
+  // Every runner is seen before the first world, so a Project that arrives can only make one busy.
+  for (const runner of holders) expect((await offer(target, runner)).claimed).toBe(false);
   const { machineId, token: machineToken, tokenId: machineTokenId } = await signIn(target, target.ownerHeaders()), key = rootKey();
   for (const [path, body] of [['/members/uncaptured', { rootKey: key, label: 'scratch', reason: 'outside_folders' }], ['/members/harnesses/report', { harnesses: [{ id: 'codex', provisioned: true, state: 'ready', ranAt: Date.now() }] }]] as const)
     expect((await client(target, path, body, machineToken)).body).toMatchObject({ persisted: true });

@@ -1,13 +1,14 @@
 import { expect } from 'bun:test';
+import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { MAX_PROJECTS, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { telemetrySpan } from '../../myco-server/helpers/telemetry.ts';
 import { browser, client } from '../clients/identity.ts';
 import { archived as whileArchived, event, owner, untilPublished } from '../clients/requests.ts';
 import { askTitle, captureSession, runList } from '../clients/runs.ts';
-import { ageRows, documentsPublished, lit, memberHeadersFor } from '../harness.ts';
+import { ageRows, documentsPublished, lit, MEMBER_ID, memberHeadersFor } from '../harness.ts';
 import { carried } from './compare.ts';
-import { confined, type Persona } from './personas.ts';
+import { addTo, confined, removeFrom, type Persona } from './personas.ts';
 import { asking, secretsOf, send, type Others, type Walker } from './walk.ts';
 import { inProject, offer, reportSpans, rootKey, set, type Held } from './worlds.ts';
 
@@ -39,7 +40,32 @@ export async function runnerBusy(probe: Probe, persona: Persona): Promise<void> 
   } else expect(busy).toMatchObject({ runId: hidden.live.id, projectId: hidden.projectId, leaseExpiresAt: expect.any(Number) });
 }
 
-/** A span whose conversation is in two Projects the sender may write to matches neither, and neither's page says so. */
+/**
+ * Someone in no Project is told of none, by name or by count, and someone who searches every Project of theirs for a word
+ * only another holds finds nothing.
+ */
+export async function nothingOfOthers(probe: Probe, member: Persona, stranger: Record<string, string>): Promise<void> {
+  const { walker, own, hidden } = probe, nowhere = { ...member, session: stranger };
+  const rowsOf = async (persona: Persona, path: string) => {
+    const { body, text } = await browse(walker, persona, path);
+    tellsNothing(text.replaceAll(hidden.word, ''), probe);
+    return { body, text };
+  };
+  for (const path of ['/api/sessions', '/api/spores', '/api/plans', '/api/runs/finished']) {
+    const { body } = await rowsOf(nowhere, path);
+    expect({ path, listed: body.rows ?? body.spores ?? body.plans ?? body.sessions }).toEqual({ path, listed: [] });
+  }
+  for (const path of ['/api/projects', '/api/work', '/api/work/now', '/api/runs/hours', '/api/agents', '/api/status', `/api/search?q=${own.word}&mode=fts`])
+    expect({ path, told: carried((await rowsOf(nowhere, path)).text.replaceAll(own.word, ''), secretsOf(own)) }).toEqual({ path, told: [] });
+  expect((await fetch(`${walker.target.url}/api/projects/${own.projectId}/sessions`, { headers: stranger })).status).toBe(404);
+  const finds = async (word: string) => (await rowsOf(member, `/api/search?q=${word}&mode=fts`)).body.hits.length > 0;
+  expect([await finds(own.word), await finds(hidden.word)]).toEqual([true, false]);
+}
+
+/**
+ * A span whose conversation is in two Projects the sender may write to matches neither, and neither's page says so. Once
+ * the sender has left one of them, it matches the other, as though the first held no such conversation.
+ */
 export async function spanWithTwoDestinations(probe: Probe, persona: Persona): Promise<void> {
   const { walker: { target, at, now }, own, hidden } = probe, twin = crypto.randomUUID(), alone = crypto.randomUUID();
   for (const [place, sessions] of [[target, [twin, alone]], [inProject(target, hidden.projectId), [twin]]] as const) for (const session of sessions) {
@@ -51,6 +77,9 @@ export async function spanWithTwoDestinations(probe: Probe, persona: Persona): P
   // The span sent beside it has one destination and lands, so the batch was matched when the twin's is read.
   await untilPublished(target, () => owner(target, invocations(alone)), answer => answer.body.rows.length === 1);
   expect((await browse(probe.walker, persona, invocations(twin))).body).toEqual({ rows: [], nextCursor: null });
+  await removeFrom(target, MEMBER_ID, hidden.projectId);
+  await untilPublished(target, () => owner(target, invocations(twin)), answer => answer.body.rows.length === 1);
+  await addTo(target, MEMBER_ID, hidden.projectId);
 }
 
 /** A session launched from a Project a caller is not in reads as one launched by a session that never was. */
@@ -110,21 +139,23 @@ export async function heldByTheServer(probe: Probe, persona: Persona): Promise<v
 const unheld = (): string => `github.com/parity/${crypto.randomUUID()}`;
 
 /**
- * A sandbox credential that names a repository’s address places nothing: the address stays with whoever held it or with
- * no one, and every answer is the same whether the Project holding it is active, archived, or was never there.
+ * A person or a sandbox that names the address of a repository another Project holds places nothing: the address stays
+ * with whoever held it or with no one, and every answer is the same whether the Project holding it is active or archived.
+ * A sandbox is answered alike where no Project holds it; a person is told whom to ask.
  */
-export async function heldAddress({ target }: Walker, bound: Persona, own: Held, { active, archived }: Pick<Others, 'active' | 'archived'>): Promise<void> {
-  const { token } = await bound.spare!();
+export async function heldAddress({ target }: Walker, persona: Persona, own: Held, { active, archived }: Pick<Others, 'active' | 'archived'>): Promise<void> {
+  const { token } = await persona.spare!(), sandbox = persona.name === 'bound credential', reason = sandbox ? 'Project not found' : REPOSITORY_HELD;
   const ask = async (path: string, body: unknown): Promise<Record<string, unknown>> => (await browser(target, path, memberHeadersFor(token, own.projectId), body)).body;
   const starts = async (remote: string) => expect(await ask('/context/session', { kind: 'start', sessionId: crypto.randomUUID(), remote: `https://${remote}` })).toMatchObject({ persisted: true });
   const nobodys = unheld();
-  for (const [remote, holder] of [[nobodys, []], [active.remote, [active.projectId]], [archived.remote, [archived.projectId]]] as const) {
+  for (const [remote, holder] of [...(sandbox ? [[nobodys, []]] as const : []), [active.remote, [active.projectId]], [archived.remote, [archived.projectId]]] as const) {
     await starts(remote);
     const answer = await ask('/members/projects/resolve', { rootKey: rootKey(), label: 'met', remote: `https://${remote}` });
-    expect({ remote, answer }).toEqual({ remote, answer: { persisted: false, code: 'no_project', reason: 'Project not found' } });
+    expect({ remote, answer }).toEqual({ remote, answer: { persisted: false, code: 'no_project', reason } });
     expect(await ask('/members/projects/by-remote', { remote })).toEqual({ persisted: true, project: null });
     expect((await target.sql(`SELECT project_id AS id FROM project_remotes WHERE remote = ${lit(remote)}`)).map(({ id }) => id)).toEqual([...holder]);
   }
+  if (!sandbox) return;
   await whileArchived(target, own.projectId, () => starts(nobodys));
   expect(await target.sql(`SELECT project_id FROM project_remotes WHERE remote = ${lit(nobodys)}`)).toEqual([]);
 }

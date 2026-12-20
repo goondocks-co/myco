@@ -12,7 +12,7 @@
 import { DIRECT_TITLE_BUDGET_MS, DIRECT_TITLE_SETTLEMENT_MS } from '../core/completion/provider.js';
 import type { Database } from 'bun:sqlite';
 import { createServer, type ServerDeps } from '../pipeline.js';
-import { assertSchemaCurrent, openDatabase } from '../platform/bun/database.js';
+import { assertPeoplePlaced, assertSchemaCurrent, openDatabase } from '../platform/bun/database.js';
 import { sweepPartialObjects } from '../platform/bun/blobs.js';
 import { serverEnvFromBunConfig, type BunServerConfig, type BunServerEnv } from '../platform/bun/env.js';
 import { startBunWake } from '../platform/bun/wake.js';
@@ -94,6 +94,7 @@ export async function createBunHandler(options: BunServerOptions): Promise<BunHa
   const sqlite: Database = openDatabase(options.databasePath, options.native);
   try {
     await assertSchemaCurrent(sqlite);
+    await assertPeoplePlaced(sqlite);
   } catch (err) {
     sqlite.close();
     throw err;

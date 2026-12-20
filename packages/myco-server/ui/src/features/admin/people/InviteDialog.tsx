@@ -26,8 +26,8 @@ export interface InviteDialogProps {
 const WORDS: Record<InviteKind, { title: string; description: string; ready: string; caption: string; create: string }> = {
   invite: {
     title: INVITE_CONTROLS.invite,
-    description: 'You make a one-time link and send it to your teammate. On the machine where they use their coding agents, they run myco login with it. That machine joins this server, and they become a member.',
-    ready: 'Send this link to your teammate. Opening it shows them the command below, which they run on the machine where they use their coding agents. That machine then joins this server, and they become a member.',
+    description: 'You make a one-time link and send it to your teammate. On the machine where they use their coding agents, they run myco login with it. That machine joins this server, and they become a member. Then add them to a project: until you do, they see none.',
+    ready: 'Send this link to your teammate. Opening it shows them the command below, which they run on the machine where they use their coding agents. That machine then joins this server, and they become a member. Then add them to a project: until you do, they see none.',
     caption: 'They run, on that machine:',
     create: 'Create invitation link',
   },

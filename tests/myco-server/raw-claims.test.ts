@@ -109,7 +109,7 @@ describe('explicit owner claim of missing raw uploader', () => {
       missing(e, 'other-member', 30, other.tokenId);
       e.sqlite.run("UPDATE transcripts SET machine_id = 'machine_2' WHERE transcript_id = 'other-member'");
       // Contradictory recorded credentials are unavailable and excluded from a claim.
-      e.sqlite.run("INSERT INTO member_credentials (id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES ('ambiguous','mem_machine_2','machine_1','ambiguous',0,99999,'ambiguous',0)");
+      e.sqlite.run("INSERT INTO member_credentials (purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES ('person','ambiguous','mem_machine_2','machine_1','ambiguous',0,99999,'ambiguous',0)");
       missing(e, 'ambiguous', 40, 'ambiguous');
       await complete(e);
       const preview = await rawClaimPreview(e.db, 'mem_machine_1');

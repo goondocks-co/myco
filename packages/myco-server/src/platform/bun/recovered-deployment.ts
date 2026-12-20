@@ -10,6 +10,7 @@ import { assertStoredCredentialsOpen } from '../../core/secrets.js';
 import { discardRecoveredVectorPages } from '../../db/embeddings/vector-pages.js';
 import { resetEveryEmbeddingIndex } from '../../db/embeddings/work.js';
 import { readSchemaVersion } from '../../db/migrate.js';
+import { placeUnderOwnClaim } from '../../db/identity/project-memberships.js';
 import { discardRecoveredCredentials, type RecoveryCredential } from '../../db/settings/recovery-credentials.js';
 import { assignRestoreGeneration } from '../../db/storage/release-queue.js';
 import { withNativeStore } from './database.js';
@@ -39,7 +40,7 @@ interface RecoveredDeployment {
 /**
  * Pauses a copied model switch, brings the copy to this build's schema through the one migration applier, and clears
  * what belongs to the source alone: its tenant's live authority where forked, its object lifecycle, and vectors the
- * destination will not hold. Every registered blob is named under one fresh restore generation. The file is proven to be
+ * destination will not hold. Its people are then placed in Projects, under a claim of the copy's own. Every registered blob is named under one fresh restore generation. The file is proven to be
  * the verified private copy before each open, so nothing is ever written to a volume that may be live.
  */
 export async function prepareRecoveredDeployment(copy: PrivateRecoveryCopy, options: RecoveredDeploymentOptions): Promise<RecoveredDeployment> {
@@ -59,6 +60,7 @@ export async function prepareRecoveredDeployment(copy: PrivateRecoveryCopy, opti
     if (options.destination === 'local') await discardRecoveredVectorPages(db);
     if (rebuildEmbeddings) await resetEveryEmbeddingIndex(db);
     await prepareRecoveredTenant(db, options.tenantMode, Date.now());
+    await placeUnderOwnClaim(db, Date.now());
     await resetRecoveryLedger(db);
     await assignRestoreGeneration(db, crypto.randomUUID());
     return { schemaVersion: await readSchemaVersion(db), rebuildEmbeddings, ...(discarded === undefined ? {} : { discarded }) };

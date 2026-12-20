@@ -1,3 +1,4 @@
+import { enterProjects } from '../myco-server/helpers/projects.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
 import { execFileSync } from 'node:child_process';
@@ -74,9 +75,11 @@ it('disconnects every matching folder while both other destinations deliver', as
   other.env.sqlite.close();
 });
 
-it('keeps the journal byte-for-byte and sends zero requests from later hooks, helper, drain and an open spool', async () => {
+it('keeps the journal byte-for-byte and only asks for its Projects from later hooks, helper, drain and an open spool', async () => {
   const before = spool.readRecords(session);
   await drain();
+  grant();
+  rig.env.sqlite.run("UPDATE members SET role='member'");
   // The hook starts while the marker and a live binding coexist.
   bind('first');
   const spy = recordingFetch(rig.fetch);
@@ -85,7 +88,7 @@ it('keeps the journal byte-for-byte and sends zero requests from later hooks, he
   const lines: string[] = [];
   await runDrain(args, { ...deps(spy.fetch), stdout: line => lines.push(line) });
   await drain(spool, entry, spy.fetch);
-  expect(spy.requests.length).toBe(0);
+  expect(spy.requests.map(request => request.path)).toEqual(['/tokens/refresh', '/members/projects/list']);
   expect(spool.sessionIds()).toEqual([session]);
   expect(lines.join(' ')).toContain('myco member join');
   expect(spool.readRecords(session)).toEqual(before);
@@ -130,6 +133,23 @@ it('keeps the connection on header loss, archive, service failure and context re
   await helperPass(entry, home, { fetch: spy.fetch })(Date.now() + 5000, { force: true });
   expect(spy.requests.some(r => r.path === '/context/session')).toBe(true);
   expect(readRegistryEntry(entry.root, home)?.projectId).toBe(projectId);
+});
+
+it('connects the folder again and sends what it held once the person is added, and never after a local leave', async () => {
+  const { env, tokenId } = rig;
+  grant();
+  env.sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
+  const left = bind('left');
+  expect((await drain()).endedBy).toBe('retired');
+  expect((await prompt(session)).stdout).toContain('An administrator can add you');
+  expect(readRegistryEntry(entry.root, home)).toBeNull();
+  expect(await runLeave(['--root', left.root], deps(rig.fetch))).toBe(true);
+  await enterProjects(env.db, 'mem_machine_1', projectId);
+  await runHook('user-prompt-submit', { ...input('sess_added'), hook_event_name: 'UserPromptSubmit', prompt: 'sample' },
+    { fetch: rig.fetch, helpers: 'run', now: () => Date.now() + 3 * 60_000 });
+  expect(readRegistryEntry(entry.root, home)).toMatchObject({ projectId, tokenId });
+  expect(env.sqlite.query('SELECT session_id FROM sessions').all()).toEqual([{ session_id: session }]);
+  expect(readRegistryEntry(left.root, home)).toBeNull();
 });
 
 it('finishes an interrupted retirement on the next helper pass', async () => {

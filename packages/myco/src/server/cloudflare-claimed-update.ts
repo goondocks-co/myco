@@ -4,7 +4,7 @@ import { getPluginVersion } from '../version.js';
 import type { CloudflareOptions, DeploymentRecord } from './cloudflare.js';
 import { admitCloudflareUpgrade, applyCloudflareSchema, cloudflareRestoreCommand } from './cloudflare-schema.js';
 import {
-  claimStampDisagrees, CloudflareMaintenanceRefused, CLOUDFLARE_STATUS_COMMAND, readCloudflareMaintenance, refuseCloudflareClaim,
+  claimStampDisagrees, CloudflareMaintenanceRefused, CLOUDFLARE_STATUS_COMMAND, peopleUnplaced, readCloudflareMaintenance, refuseCloudflareClaim,
   releaseCloudflareClaim, requireCloudflareUpdateDatabase, takeCloudflareClaim,
   type MaintenanceDatabase, type MaintenanceState,
 } from './cloudflare-maintenance.js';
@@ -35,8 +35,10 @@ interface ClaimedUpdateOptions extends MaintenanceDatabase {
   reportActivation: (phase: 'attempted; outcome unknown' | 'applied') => void;
   reportPublication: () => void;
   /** Places the Deployment's people once its schema is ready and before the new Worker serves them. */
-  place?: CloudflarePlacement;
+  place: CloudflarePlacement;
 }
+
+const CANNOT_HOLD = `The serving Worker is from a release before 2.0.0-alpha.35, which cannot hold writes while people are placed in projects, so nothing was changed. Update the server with Myco 2.0.0-alpha.42 first. Then, with this release, run ${CLOUDFLARE_UPDATE_COMMAND}.`;
 
 export function cloudflareClaimRestore(options: CloudflareOptions, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): string | undefined {
   if (receipt.point === undefined) return undefined;
@@ -72,12 +74,12 @@ export function requireCloudflareUpdateState(record: DeploymentRecord, receipt: 
   }
   if (receipt.stage === 'rollback-serving') throw new Error(`A rollback has started. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
   const beforeClaim = ['prepared', 'uploaded', 'claim-sent'].includes(receipt.stage);
-  const mayLackClaim = beforeClaim || receipt.unfenced || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
+  const mayLackClaim = beforeClaim || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
   const beforeMigration = !receipt.migrationSent;
   const afterMigration = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
   const expectedStamp = afterMigration ? receipt.target : beforeMigration ? receipt.start : null;
   if ((!mayLackClaim && state.claim === null)
-    || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded' || receipt.unfenced) && state.claim !== null)
+    || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded') && state.claim !== null)
     || (expectedStamp !== null && state.schema !== expectedStamp)
     || state.schema < receipt.start || state.schema > receipt.target
     || (receipt.stage !== 'prepared' && receipt.candidate === undefined)) {
@@ -103,6 +105,8 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   };
   const state = await readCloudflareMaintenance(bound);
   requireCloudflareUpdateState(record, receipt, state);
+  // A database restored to a moment before its people were placed has them placed again, whatever this machine recorded.
+  if (['placed', 'activating', 'serving', 'released'].includes(receipt.stage) && state.claim !== null && await peopleUnplaced(bound)) checkpoint({ stage: 'schema-ready' });
 
   if (receipt.stage === 'prepared') {
     const prepared = await options.prepare(record);
@@ -145,24 +149,20 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   }
   if (receipt.stage === 'fallback-releasing') {
     await releaseCloudflareClaim(bound, receipt, { schema: receipt.start, next: CLOUDFLARE_UPDATE_COMMAND });
-    checkpoint({ stage: 'unfenced', unfenced: true });
-  }
-  if (receipt.unfenced && receipt.stage !== 'released') {
-    options.report?.('The serving Worker predates the write fence. This update runs without a hold. Writes between its recovery point and first migration are outside that recovery point.');
+    checkpoint({ stage: 'uploaded', preClaimProbe: undefined });
+    throw new CloudflareMaintenanceRefused(CANNOT_HOLD);
   }
 
-  if (['fenced', 'unfenced', 'bookmarked', 'migrating', 'schema-ready'].includes(receipt.stage)) {
-    const database: MaintenanceDatabase = receipt.unfenced
-      ? { ...options.workerConfig, databaseName: options.databaseName } : bound;
+  if (['fenced', 'bookmarked', 'migrating', 'schema-ready'].includes(receipt.stage)) {
     record = await applyCloudflareSchema({
-      ...database, record, receipt, checkedSchema: state.schema, persist: options.persist,
+      ...bound, record, receipt, checkedSchema: state.schema, persist: options.persist,
       report: options.report, observe: options.observe, overloadRetry: options.overloadRetry,
     });
     receipt = record.updateReceipts!.find(entry => entry.owner === receipt.owner)!;
   }
 
   if (receipt.stage === 'schema-ready') {
-    await options.place?.({ database: bound, record, receipt });
+    await options.place({ database: bound, record, receipt });
     checkpoint({ stage: 'placed' });
   }
 
@@ -179,13 +179,11 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
       await worker.deploy(candidate);
     }
     const after = await confirmCloudflareActivation(bound, {
-      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.unfenced,
+      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true,
     });
     confirmed = after;
     requireCloudflareUpdateDatabase(after, record, receipt);
-    if (receipt.unfenced) {
-      if (after.claim !== null) refuseCloudflareClaim(after, 'update');
-    } else if (after.claim?.owner !== receipt.owner) {
+    if (after.claim?.owner !== receipt.owner) {
       if (after.claim !== null) refuseCloudflareClaim(after, 'update');
       throw new Error(`D1 no longer holds this update's claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
     }
@@ -199,7 +197,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   options.reportActivation('applied');
   if (receipt.stage === 'serving' || receipt.stage === 'released') {
     const after = confirmed ?? await confirmCloudflareActivation(bound, {
-      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.unfenced,
+      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true,
     });
     requireCloudflareUpdateDatabase(after, record, receipt);
     if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');

@@ -28,8 +28,8 @@ async function setup(db: RelationalStore) {
 
 /** Each unit is an expired credential of the former machine, and a session that ended long ago in the Project and in another one. */
 async function grow(db: RelationalStore, from: number, to: number) {
-  await eachUnit(db, from, to, `INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-    SELECT 'old-'||i,'mem_a','m_former','hash-'||i,?3-i,?3-i+?4,'old-'||i,?3-i FROM n`, NOW - 30 * DAY, MEMBER_TOKEN_TTL_MS);
+  await eachUnit(db, from, to, `INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+    SELECT 'person','old-'||i,'mem_a','m_former','hash-'||i,?3-i,?3-i+?4,'old-'||i,?3-i FROM n`, NOW - 30 * DAY, MEMBER_TOKEN_TTL_MS);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at,holds_content)
     SELECT 'proj_1','old-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1,1 FROM n`, NOW - 30 * DAY, MINUTE);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at,holds_content)

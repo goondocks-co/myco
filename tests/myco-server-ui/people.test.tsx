@@ -108,7 +108,9 @@ describe('People and machines', () => {
     const people = await screen.findByRole('list', { name: 'Members' });
     const ada = within(people).getAllByRole('listitem').find((item) => item.textContent?.includes('Ada'))!;
     expect(ada.textContent).toContain('Owner');
-    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Add a machine for them']);
+    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Manage']);
+    fireEvent.keyDown(within(ada).getByRole('button', { name: 'Manage' }), { key: 'Enter' });
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Projects', 'Add a machine for them']);
     cleanup();
 
     const asked = deployment(me(LIN, 'Lin', 'member'), [], { '/api/members': () => Response.json({ members: [{ id: ADA, label: 'Ada' }, { id: LIN, label: 'Lin' }], cursor: null }) });

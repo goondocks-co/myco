@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '@myco-server-worker/core/run-deadline.js';
 import { indexFixture } from './helpers/vector-index.js';
 import { describe, expect, it } from 'bun:test';
@@ -308,6 +309,7 @@ describe('live authority at administrative writes', () => {
         f.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.tasks', ?, 1, 'seed')`, [JSON.stringify({ [TASK]: { schedule: { memberRunsPerDay: 1 } } })]);
         const operation = { ...operations.find(value => value.name === 'dispatch')!, body: { task: TASK, projectId: 'proj_1', timeoutSeconds: 123 } };
         const sub = role === 'admin' ? '9002' : '9003';
+        if (role === 'member') await enterProjects(f.db, MEMBER, 'proj_1');
         const response = await send(f, operation, sub);
         expect(response.status).toBe(200);
         const run = f.sqlite.query('SELECT run_context FROM agent_runs').get() as { run_context: string };

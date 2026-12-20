@@ -30,7 +30,7 @@ function AddBody({ target, onClose }: { target: AddTarget; onClose: () => void }
   const project = active.find((option) => option.value === picked.projectId);
   const unread = members.isError ? members : projects.isError ? projects : null;
   return (
-    <DialogContent title="Add to a project" description="Pick a person and a project. Adding someone who is already in it changes nothing.">
+    <DialogContent title="Add to a project" description="Pick a person and a project. Only its people and admins can see a project. Adding someone who is already in it changes nothing.">
       {unread !== null ? <ErrorState error={unread.error} onRetry={() => void unread.refetch()} />
         : members.isPending || projects.isPending ? <LoadingState label="Reading the people and projects" count={2} /> : (
           <>

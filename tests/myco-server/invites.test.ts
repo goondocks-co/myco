@@ -190,9 +190,9 @@ describe('who administers membership', () => {
     const r = rig();
     r.e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
     expect((await r.call(await asOwnerPost(r.e.db, '/api/enrollment', { projectId: 'no_such_project' }))).status).toBe(404);
-    r.e.sqlite.run("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES ('proj_old','old',0,1)");
+    r.e.sqlite.run("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES ('proj_old','old',0,1),('proj_new','new',0,NULL)");
     for (const [body, status, error] of [[{ projectId: 'proj_1', role: 'member' }, 400, 'bad_request'], [{ projectId: 'proj_old' }, 409, 'project_archived'],
-      [{ projectId: 'proj_1', memberId: 'mem_machine_2' }, 409, 'sponsor_not_in_project']] as const) {
+      [{ projectId: 'proj_new', memberId: 'mem_machine_2' }, 409, 'sponsor_not_in_project']] as const) {
       const refused = await r.call(await asOwnerPost(r.e.db, '/api/enrollment', body));
       expect({ body, status: refused.status, error: (await json(refused)).error }).toEqual({ body, status, error });
     }

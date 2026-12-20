@@ -45,6 +45,21 @@ export function mayMove(path: string, [before, after]: [unknown, unknown], { fro
   return instant(before) && instant(after);
 }
 
+/** A runner that takes up another Project's work is busy, and nothing says with what: `runnerBusy` holds the whole answer to that. */
+export function onlyBusy(path: string, [before, after]: [unknown, unknown]): boolean {
+  const turned = { busy: [null, true], display: ['Online', 'Busy'], lastReason: ['no_work', 'claimed'] }[/\.runners\[\d+\]\.(\w+)$/.exec(path)?.[1] ?? ''];
+  if (turned !== undefined) return before === turned[0] && after === turned[1];
+  if (path.endsWith('.totals.busy')) return Number(after) > Number(before);
+  // Whoever starts a task is offered the runners that are free.
+  if (/\.workers(\.length)?$/.test(path)) return Number(after) < Number(before);
+  if (/\.workers\[\d+\]\./.test(path)) return after === undefined;
+  const idle = (marks: unknown): string => String(marks).split('|').map(runner => runner.replace(/:(Busy|Online):$/, '')).sort().join('|');
+  return path.endsWith('.marks.fleet') && idle(before) === idle(after);
+}
+/** A person's own joining and leaving counts up their own machines' settings, whose values stay as they were. */
+export const recounted = (path: string, [before, after]: [unknown, unknown]): boolean =>
+  /\.leaves\[\d+\]\.revision$/.test(path) && String(before).replace(/^m\d+-/, '') === String(after).replace(/^m\d+-/, '');
+
 const decoded = (token: string): string => {
   try { return new TextDecoder('utf-8', { fatal: false }).decode(Uint8Array.from(atob(token.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0))); } catch { return ''; }
 };

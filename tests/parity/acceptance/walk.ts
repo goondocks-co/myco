@@ -1,7 +1,7 @@
 import { matchRoute } from '@myco-server-worker/routes.js';
 import { NO_OP } from '@myco-server-worker/core/tool-catalogue.js';
 import { THE_SAME_EVERYWHERE, unserved, UPLOADERS_ALONE, type Case } from './cases.ts';
-import { carried, differences, headersOf, mayMove, succeeded, summary, unnamed, type Answer, type Window } from './compare.ts';
+import { type Answer, carried, differences, headersOf, mayMove, onlyBusy, recounted, succeeded, summary, unnamed, type Window } from './compare.ts';
 import type { Coverage } from './coverage.ts';
 import { confined, declaredRefusal, presents, type Persona } from './personas.ts';
 import { ROUTE_ASKS, TOOL_ASKS, valuesOf, type Ask, type Asked } from './values.ts';
@@ -152,7 +152,7 @@ export function compareWorlds(walker: Walker, personas: readonly Persona[], [fir
       if (succeeded(answer)) coverage.succeeded(entry);
       moved ||= real.length > 0;
       if (!confined(persona)) continue;
-      fails.moved('moved when another Project arrived', real);
+      fails.moved('moved when another Project arrived', real.filter(([path, values]) => !onlyBusy(path, values) && !(name === 'removed member' && recounted(path, values))));
       fails.told('carries another Project’s', answer, secrets);
     }
     if (unserved(entry)) {
@@ -253,11 +253,11 @@ export async function openPages(walker: Walker, persona: Persona, held: Held): P
   }
   return cursors;
 }
-/** Sends every kept cursor after the persona left the Project. Once members see only their own, none may be answered; until then each is. */
+/** Sends every kept cursor after the persona left the Project: none is answered. */
 export async function replay(walker: Walker, persona: Persona, cursors: Cursors): Promise<void> {
   if (cursors.length === 0) walker.coverage.fail('cursors', persona.name, 'no paged read gave a cursor to keep');
   for (const { entry, ask, cursor, held } of cursors) {
     const answer = await send(entry, asking(walker, persona, held), ask, cursor);
-    if (succeeded(answer) === confined(persona)) walker.coverage.fail(entry, persona.name, `a cursor kept from before the removal was ${confined(persona) ? 'answered' : 'refused'}: ${summary(answer)}`);
+    if (succeeded(answer)) walker.coverage.fail(entry, persona.name, `a cursor kept from before the removal was answered: ${summary(answer)}`);
   }
 }

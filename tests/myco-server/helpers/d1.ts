@@ -75,6 +75,8 @@ export function migrateAndSeed(sqlite: Database, options: { beforeStep42?: (sqli
   sqlite.query(`UPDATE members SET github_id = '583231' WHERE id = 'mem_machine_1'`).run();
   options.beforeStep42?.(sqlite);
   for (const file of files.slice(step42)) sqlite.exec(file.sql);
+  // The seeded people stand for ones who joined a new server: no update has them to place.
+  sqlite.run("UPDATE project_membership_upgrade SET phase='fresh'");
   return sqlite;
 }
 
@@ -145,8 +147,8 @@ export function seedCredential(
   const issuedAt = over.issuedAt ?? 0;
   sqlite.query(`INSERT OR IGNORE INTO members (id,label,created_at,revoked_at) VALUES (?,?,?,NULL)`).run(memberId, memberId, issuedAt);
   sqlite.query(`INSERT INTO member_credentials
-      (id,member_id,machine_id,token_hash,issued_at,expires_at,revoked_at,bytes_written,lineage_root,lineage_started_at,predecessor_id,first_used_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)`)
+      (id,member_id,machine_id,token_hash,issued_at,expires_at,revoked_at,bytes_written,lineage_root,lineage_started_at,predecessor_id,first_used_at,purpose)
+      VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL,IIF(?2='mem_harness','run','person'))`)
     .run(id, memberId, machineId, over.hash ?? `h_${id}`, issuedAt, over.expiresAt ?? 9, over.revokedAt ?? null, over.bytesWritten ?? 0, id, issuedAt);
   return id;
 }

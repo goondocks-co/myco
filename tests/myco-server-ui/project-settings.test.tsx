@@ -159,7 +159,7 @@ describe('a project\'s settings', () => {
     expect(sent.map((request) => request.body)).toEqual([body, { ...body, continuation: first }, body, { ...body, continuation: further }, body, body]);
   });
 
-  it('holds what Myco does there, the repository, the access keys and release tracking, in that order, naming the project and never an id', async () => {
+  it('holds its people, what Myco does there, the repository, the access keys and release tracking, in that order, naming the project and never an id', async () => {
     server(base());
     mount(`/p/${P}/settings`);
     expect(await screen.findByRole('heading', { level: 1, name: 'Project settings' })).toBeTruthy();
@@ -167,10 +167,10 @@ describe('a project\'s settings', () => {
     await waitFor(() => expect(document.body.textContent).toContain('How Myco works in Myco:'));
     const headings = await waitFor(() => {
       const found = [...document.querySelectorAll('[data-admin-page="project-settings"] h2')].map((h) => h.textContent);
-      expect(found).toHaveLength(4);
+      expect(found).toHaveLength(5);
       return found;
     });
-    expect(headings).toEqual(['What Myco does here', 'Repository', 'Access keys', 'Release tracking']);
+    expect(headings).toEqual(['People', 'What Myco does here', 'Repository', 'Access keys', 'Release tracking']);
     expect(['capabilities', 'repository', 'access-keys', 'release-tracking'].every((id) => sectionOf(id) !== null)).toBe(true);
     await screen.findByText('review bot');
     await within(sectionOf('repository')).findByText('https://github.com/goondocks-co/myco');

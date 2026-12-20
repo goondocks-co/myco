@@ -2,9 +2,8 @@ import { expect } from 'bun:test';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { SESSION_SECRET, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { selectOwner, credentials } from '../clients/identity.ts';
+import { selectOwner, credentials, person } from '../clients/identity.ts';
 import { owner, event, mcp } from '../clients/requests.ts';
-import { linkedMember } from '../clients/runs.ts';
 import { bootSelfhosted } from '../targets/selfhosted.ts';
 
 // State-changing owner routes hold a same-origin line; a scenario names its own origin the way a browser would.
@@ -81,8 +80,7 @@ export const backupRestore: ParityScenario = {
       // The reverse direction: the sibling's own backup lands here under the same adoption rule. The sibling's live
       // member credential and External Agent grant land revoked, and its GitHub-linked admin lands held: none of them
       // acts here until this server's owner re-admits the admin.
-      const joinedAdmin = await linkedMember(sibling, '970001');
-      const heldAdmin = joinedAdmin.memberId;
+      const heldAdmin = (await person(sibling, '970001')).id;
       expect((await owner(sibling, `/api/members/${heldAdmin}/role`, { method: 'POST', body: JSON.stringify({ role: 'admin', expected_revision: '0' }) })).status).toBe(200);
       const signedIn = async (on: ParityTarget) => ({ cookie: `${SESSION_COOKIE}=${await signSession(SESSION_SECRET, { aud: on.deploymentId, sub: '970001', login: 'sibling-admin', iat: Date.now(), exp: Date.now() + 3_600_000 })}`,
         'cf-connecting-ip': '1.2.3.4', origin: on.url, 'content-type': 'application/json' });

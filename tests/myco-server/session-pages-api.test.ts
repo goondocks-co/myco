@@ -5,6 +5,7 @@
  * and 404 names only a project this caller may not see. The feed is one page
  * across sessions, runs and spores, newest first, and never another project's.
  */
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -90,8 +91,8 @@ describe('the session pages', () => {
     session('proj_1', 's1', NOW, { agent: 'claude-code', branch: 'main' });
     sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at) VALUES ('mem_a', 'chris', 1)`);
     sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES ('m1', 'mem_a', 1, 'chris-laptop'), ('m_own', 'mem_machine_1', 1, 'studio')`);
-    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
-                VALUES ('tok_1', 'mem_a', 'h', 'm1', 'laptop', 'host', 1, 99, 'tok_1', 1), ('tok_own', 'mem_machine_1', 'h2', 'm_own', 'studio-host', 'host', 1, ?, 'tok_own', 1)`, [NOW * 2]);
+    sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
+                VALUES ('person','tok_1', 'mem_a', 'h', 'm1', 'laptop', 'host', 1, 99, 'tok_1', 1), ('person','tok_own', 'mem_machine_1', 'h2', 'm_own', 'studio-host', 'host', 1, ?, 'tok_own', 1)`, [NOW * 2]);
     sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at) VALUES (1, 'proj_1', 's_own', 'm_own', 'tok_own', ?, ?, ?)`, [NOW - 1, NOW - 1, NOW - 1]);
     const list = (await get('/api/projects/proj_1/sessions')).body.rows as Record<string, unknown>[];
     const across = (await get('/api/sessions')).body.rows as Record<string, unknown>[];
@@ -226,6 +227,7 @@ describe('a session\'s family', () => {
       sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='enr_b' WHERE id=?", [bearer.tokenId]);
       const boundHttp = (path: string) => worker.fetch(new Request(`https://test.myco.local${path}`, { headers: { authorization: `Bearer ${bearer.token}`, 'cf-connecting-ip': '1.2.3.4' } }), env);
       const boundMcp = async (args: Record<string, unknown>) => ((await (await worker.fetch(memberPost(bearer.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_sessions', arguments: args } }, '/mcp'), env)).json()) as { result: { structuredContent: { result: unknown } } }).result.structuredContent.result;
+      await enterProjects(db, 'mem_machine_1', 'proj_1', 'proj_2');
       const subEvent = (project: string, id: string, agentType: string, at: number) => sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) VALUES(?,?,'a_hub','tok_1','subagent.start','hook',?,'h',?,?)`, [project, id, JSON.stringify({ agentType }), at, at]);
       add('proj_1', 'a_lead', 1, { title: 'Lead in A' }); add('proj_1', 'a_by_ext', 2, { launch: 'ext_lead', title: '' });
       add('proj_1', 'a_cont_ext', 3, { continues: 'ext_prev', reason: 'compact' }); add('proj_1', 'a_both', 4, { launch: 'a_lead', continues: 'ext_prev', reason: 'fork' });

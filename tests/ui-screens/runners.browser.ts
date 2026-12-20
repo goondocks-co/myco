@@ -50,7 +50,7 @@ sqlite.run('INSERT INTO runner_model_catalogs(runner_id,harness,catalog,resoluti
   ['rn_idle','claude-code',JSON.stringify({harness:'claude-code',source:{kind:'command',command:'claude models'},signIn:'worker-login',fetchedAt:now-60000,models:[]}), '{}',now-60000,now-30000]);
 for (const [id,status] of [['busy','running'],['paused','running'],['idle-completed','completed'],['idle-failed','failed']] as const) {
   const owner = id.startsWith('idle-')?'idle':id;
-  sqlite.run('INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES (?,?,?,?,?,?,?)',
+  sqlite.run('INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES (\'person\',?,?,?,?,?,?,?)',
     ['attempt_'+id,OWNER.id,'fixture-attempt-'+id,now,now+3600000,'attempt_'+id,now]);
   sqlite.run("INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,lease_expires_at,leased_runner_id,leased_runner_credential_id,dispatched_by) VALUES (?,'proj_runner_screens','myco-agent','title-summary',?,?,?,?,?,?,?,?)",
     ['run_'+id,status,now-3600000,now-1800000,status==='running'?null:now-600000,status==='running'?now+3600000:null,'rn_'+owner,'rc_'+owner,'attempt_'+id]);

@@ -13,7 +13,7 @@ import { kickHelper, type KickOutcome } from './helper.js';
 import { listRoutingEntries, routingKey, type MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
-import { autoJoinDir, JOIN_BUCKET, listAutoJoinStates, needsReportMaintenance } from './auto-join.js';
+import { autoJoinDir, awaitingProjectDue, JOIN_BUCKET, listAutoJoinStates, needsReportMaintenance } from './auto-join.js';
 import { assertMemberPathContained } from './store.js';
 
 /** The least time between two sweeps' kicks of one project. */
@@ -57,12 +57,12 @@ export function kickWaitingProjects(mycoHome: string, self: MemberRoutingIdentit
     markSwept(spool.dir, now());
     kicked.push({ projectId, outcome: kickHelper({ projectId, serverUrl, mycoHome, reason: 'capture', spawn: opts.spawn, now }) });
   }
-  // An active Project's detached helper also wakes the join bucket for report maintenance.
+  // An active Project's detached helper also wakes the join bucket for report maintenance and folders awaiting their Project.
   const joinDir = autoJoinDir(mycoHome);
   if (typeof self !== 'string' && fs.existsSync(joinDir) && !sweptRecently(joinDir, now())) {
     assertMemberPathContained(joinDir, mycoHome);
     markSwept(joinDir, now());
-    if (listAutoJoinStates(mycoHome).some(needsReportMaintenance)) {
+    if (listAutoJoinStates(mycoHome).some(needsReportMaintenance) || awaitingProjectDue(mycoHome, now())) {
       kicked.push({ projectId: JOIN_BUCKET, outcome: kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: opts.spawn, now }) });
     }
   }

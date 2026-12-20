@@ -5,6 +5,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { enterProjects } from './helpers/projects.js';
 import worker from '@myco-server-worker/index.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import type { PreparedStatement } from '@myco-server-worker/core/adapters.js';
@@ -41,7 +42,11 @@ function rig() {
 type Rig = ReturnType<typeof rig>;
 const stored = ({ fixture }: Rig) => ['spores', 'plans', 'events', 'session_artifacts'].flatMap(table => fixture.sqlite.query(`SELECT * FROM ${table}`).all());
 const spores = ({ fixture }: Rig) => (fixture.sqlite.query('SELECT COUNT(*) AS n FROM spores').get() as { n: number }).n;
-const memberToken = ({ fixture }: Rig) => issueMemberToken(fixture.db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, NOW);
+/** A sign-in of a person who is in the Project every case works in. */
+const memberToken = async ({ fixture }: Rig) => {
+  await enterProjects(fixture.db, MEMBER, 'proj_1');
+  return issueMemberToken(fixture.db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, NOW);
+};
 const memberCaller = ({ fixture }: Rig, tokenId: string, projectId?: string) => asCaller(fixture.serverEnv, { kind: 'member', memberId: MEMBER, machineId: MEMBER_MACHINE, tokenId }, { projectId, now: NOW });
 const grantCaller = ({ fixture }: Rig, grantId: string) => asCaller(fixture.serverEnv, { kind: 'grant', projectId: 'proj_1', grantId }, { now: NOW });
 

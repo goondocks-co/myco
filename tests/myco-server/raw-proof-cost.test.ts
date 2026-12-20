@@ -14,8 +14,8 @@ it('the upload ownership proof costs the same as a Project\'s registered proofs 
         "INSERT INTO projects(project_id,name,created_at) VALUES('proj_a','a',1)",
         "INSERT INTO members(id,label,created_at) VALUES('member','member',1)",
         "INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','member',1)",
-        `INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-          VALUES('token','member','machine','hash',1,9999999999999,'token',1)`,
+        `INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+          VALUES('person','token','member','machine','hash',1,9999999999999,'token',1)`,
         `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation) VALUES('proj_a','${OWNED}',1,'text/plain','token',1,'${GENERATION}')`,
       ]) await db.prepare(sql).run();
     },

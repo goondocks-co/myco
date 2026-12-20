@@ -27,13 +27,14 @@ import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js
 import { NO_RUNTIME_CLAIMS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { schemaFile } from '../myco-server/helpers/deployment-volume.js';
+import { enterProjects } from '../myco-server/helpers/projects.js';
 import { serve } from '@myco-server-worker/entry/bun.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { callTool } from '@myco/mcp/client-call.js';
 import { deploymentTransport, resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { ENV_JOIN_CODE } from '@myco/member/constants.js';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/credential.js';
-import { deploymentPath, registryEntryPath } from '@myco/member/registry.js';
+import { deploymentPath, readDeploymentMembership, registryEntryPath } from '@myco/member/registry.js';
 
 const CLI = path.resolve('packages/myco/src/cli.ts');
 const PROJECT = 'proj_1', SPONSOR = 'mem_sponsor';
@@ -97,6 +98,7 @@ beforeAll(async () => {
   sqlite.query(`INSERT INTO projects (project_id,name,created_at) VALUES (?,?,0)`).run(PROJECT, 'loopback');
   sqlite.query(`INSERT INTO members (id,label,created_at,revoked_at,role) VALUES ('mem_orchestrated','orchestrated',0,NULL,'member'),(?,'sponsor',0,NULL,'admin')`).run(SPONSOR);
   ({ token: orchestratorToken } = await issueMemberToken(sqliteRelationalStore(sqlite), { memberId: 'mem_orchestrated', machineId: 'machine_orchestrated' }, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false }));
+  await enterProjects(sqliteRelationalStore(sqlite), 'mem_orchestrated', PROJECT);
   sqlite.close();
   const started = await serve({ databasePath, blobDir: path.join(root, 'blobs'), port: 0, bind: 'loopback', transport: 'loopback', sourceFrom: 'socket' });
   cleanup.push(started.stop);
@@ -180,6 +182,8 @@ describe('a member of a loopback http native Deployment', () => {
     const invite = await invitation(false);
     const login = await cli(m, ['login', invite.code]);
     expect(login.status).toBe(0);
+    const db = new Database(databasePath);
+    try { await enterProjects(sqliteRelationalStore(db), readDeploymentMembership(loopback, m.home)!.memberId!, PROJECT); } finally { db.close(); }
     expect((await cli(m, ['member', 'join', '--project', PROJECT, '--no-agents', '--no-worker'])).status).toBe(0);
     expect(spent(invite.id)).toBe(true);
 

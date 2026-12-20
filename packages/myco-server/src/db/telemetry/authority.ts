@@ -6,7 +6,7 @@ export const eligibleKeysForProjectSql = (projectSlot: string, extraWhere = ''):
   `SELECT k.id AS key_id, k.label, k.created_by
     FROM telemetry_keys k INDEXED BY idx_telemetry_live_key
     WHERE k.revoked_at IS NULL${extraWhere}
-      AND EXISTS(${telemetryCreatorProjectsSql('k.created_by', ` AND p.project_id=${projectSlot}`)})`;
+      AND EXISTS(${telemetryCreatorProjectsSql('k.created_by', projectSlot)})`;
 
 /**
  * Shared resolution CTE: for one unrevoked telemetry key and a set of distinct conversation ids,
@@ -56,6 +56,6 @@ export const eligibleInvocationKeysCte = (projectSlot: string, sessionSlot: stri
       SELECT 1 FROM sessions other_s INDEXED BY idx_sessions_telemetry_id
       WHERE other_s.session_id=${sessionSlot} AND other_s.project_id<>${projectSlot}
         AND ${notTombstonedSql('other_s')}
-        AND EXISTS (${telemetryCreatorProjectsSql('mk.created_by', ' AND p.project_id=other_s.project_id')})
+        AND EXISTS (${telemetryCreatorProjectsSql('mk.created_by', 'other_s.project_id')})
     )
   )`;

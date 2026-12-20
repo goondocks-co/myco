@@ -214,7 +214,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         }}
       >
         {placed && roleReview !== null && (roleReview.role === 'admin'
-          ? <ProjectsLine memberId={roleReview.id} lead="Projects they are in:" none="They are in no project." />
+          ? <ProjectsLine memberId={roleReview.id} lead="Projects they are in:" then="They lose the others." none="They are in no project, so they will see none until you add them to one." />
           : <p className="t-small text-ink-2">{ADMIN_OPENS_ALL}</p>)}
         <label className="flex items-start gap-s2 t-small"><Input type="checkbox" className="size-s4 shrink-0 px-0" checked={roleConfirmed} onChange={(event) => setRoleConfirmed(event.target.checked)} />I reviewed this role change.</label>
       </ConfirmDialog>
@@ -236,7 +236,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         }}
       >
         {placed && readmitting !== null && <>
-          <ProjectsLine memberId={readmitting.id} lead="Projects they come back to:" none="They come back to no project." />
+          <ProjectsLine memberId={readmitting.id} lead="Projects they come back to:" none="They come back to no project. They see none until you add them to one." />
           {readmitting.role === 'admin' && <p className="t-small text-ink-2">{ADMIN_OPENS_ALL}</p>}
         </>}
       </ConfirmDialog>

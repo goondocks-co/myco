@@ -6,21 +6,13 @@ export async function seedProjects(db: RelationalStore, ...projectIds: string[])
   for (const projectId of projectIds) if (!await createProject(db, projectId, projectId, Date.now())) throw new Error(`Project ${projectId} was not created`);
 }
 
-const PERSON = /g\.project_id=([^)\s]+)\)[\s\S]*?ELSE EXISTS \(SELECT 1 FROM members m WHERE m\.id=(\S+) AND m\.revoked_at IS NULL\)/g;
-
-/**
- * The store of a Deployment where a person sees only the Projects they are in, in what is decided and in what is
- * committed alike. `narrowed` counts the statements it changed, so a test can tell that it did.
- */
-export function membersOnly<Store extends { prepare(sql: string): unknown }>(db: Store): { store: Store; narrowed(): number } {
-  let narrowed = 0;
-  const prepare = (sql: string) => db.prepare(sql.replace(PERSON, (found, project: string, member: string) => {
-    narrowed += 1;
-    return `${found} AND EXISTS (SELECT 1 FROM project_memberships joined WHERE joined.project_id=${project} AND joined.member_id=${member})`;
-  }));
-  return { store: new Proxy(db, { get: (target, key) => {
-    if (key === 'prepare') return prepare;
-    const value = Reflect.get(target, key) as unknown;
-    return typeof value === 'function' ? value.bind(target) : value;
-  } }), narrowed: () => narrowed };
+/** Puts a person in Projects, as an administrator adding them does. */
+export async function enterProjects(db: RelationalStore, memberId: string, ...projectIds: string[]): Promise<void> {
+  for (const projectId of projectIds) await db.batch([
+    db.prepare(`INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
+      SELECT id,membership_revision+1,?2,'start','add',?1,1,membership_revision+1 FROM members WHERE id=?1`).bind(memberId, projectId),
+    db.prepare(`INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision)
+      SELECT id,?2,?1,1,'add',membership_revision+1 FROM members WHERE id=?1`).bind(memberId, projectId),
+    db.prepare('UPDATE members SET membership_revision=membership_revision+1 WHERE id=?1').bind(memberId),
+  ]);
 }

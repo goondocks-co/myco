@@ -1,4 +1,5 @@
 import { membershipUpgradePhase, membershipUpgradeSource } from '@goondocks/myco-shared/vocabulary';
+import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { clampLimit, type Page } from '../../read/scope.js';
 import { commit, first, read, readSet, write } from '../index.js';
@@ -23,9 +24,14 @@ interface PlacementRow {
 /** What the server's placing of people in projects did, and who has since said it is reviewed. */
 export interface PlacementSummary extends Omit<PlacementRow, 'unresolvedBySource'> { unresolvedBySource: Partial<Record<PlacementSource, number>> }
 
+/**
+ * A restore that places people adds to the record, so while one runs, and after one that ended part way, the record
+ * reads as it stood before it.
+ */
+const STANDS = `CASE WHEN u.phase='${phase.running}' AND u.restore_digest IS NOT NULL THEN IIF(u.completed_at>0,'${phase.complete}','${phase.fresh}') ELSE u.phase END`;
 const summary = read<[], PlacementRow>({
   name: 'placementReview.summary',
-  sql: `SELECT u.phase,u.generation,u.completed_at AS completedAt,u.people,u.projects,u.unresolved,u.unresolved_by_source AS unresolvedBySource,
+  sql: `SELECT ${STANDS} AS phase,u.generation,u.completed_at AS completedAt,u.people,u.projects,u.unresolved,u.unresolved_by_source AS unresolvedBySource,
       u.ended_credentials AS endedSignIns,u.ended_codes AS endedCodes,u.dismissed_at AS dismissedAt,u.dismissed_by AS dismissedBy
     FROM project_membership_upgrade u WHERE u.id=1`,
 });
@@ -33,12 +39,21 @@ function told(row: PlacementRow | null | undefined): PlacementSummary {
   if (!row) throw new Error('The placement record is missing');
   return { ...row, unresolvedBySource: JSON.parse(row.unresolvedBySource) as PlacementSummary['unresolvedBySource'] };
 }
+/** The members in no project on a server that never had anyone to place. They see no project, and only an administrator can change that. */
+const alone = read<[], { people: number }>({
+  name: 'placementReview.alone',
+  sql: `SELECT COUNT(*) AS people FROM members m WHERE ${personMemberSql('m.id')} AND m.role='member' AND m.revoked_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE c.member_id=m.id)
+    AND EXISTS (SELECT 1 FROM project_membership_upgrade u WHERE u.id=1 AND ${STANDS}='${phase.fresh}')`,
+});
+export const membersInNoProject = async (db: RelationalStore): Promise<number> => (await first(db, alone.bind()))!.people;
+
 export const placementSummary = async (db: RelationalStore): Promise<PlacementSummary> => told(await first(db, summary.bind()));
 
 const dismiss = write<[generation: number, at: number, actor: string]>({
   name: 'placementReview.dismiss',
-  sql: `UPDATE project_membership_upgrade SET dismissed_at=?2,dismissed_by=?3
-    WHERE id=1 AND generation=?1 AND phase='${phase.complete}' AND dismissed_at IS NULL`,
+  sql: `UPDATE project_membership_upgrade AS u SET dismissed_at=?2,dismissed_by=?3
+    WHERE u.id=1 AND u.generation=?1 AND ${STANDS}='${phase.complete}' AND u.dismissed_at IS NULL`,
 });
 /** Records who reviewed one finished placement. The first to say so stays; null where that placement is not the one that stands. */
 export async function dismissPlacement(db: RelationalStore, generation: number, actor: string, now: number): Promise<PlacementSummary | null> {

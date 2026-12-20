@@ -80,6 +80,10 @@ it('tells any admin who a placement put where and what it could not match, each 
 it('needs an admin after a placement until the first of them dismisses that one, and again after the next', async () => {
   const { db, sqlite, ask, every, item } = await rig();
   expect(await item()).toEqual([]);
+  const alone = async () => (await ask('mem_ada', 'attention')).items.filter((held: { kind: string }) => held.kind === 'people_in_no_project');
+  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]);
+  expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'PUT', {})).status).toBe(200);
+  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
   sqlite.run("UPDATE project_membership_upgrade SET phase='pending' WHERE id=1");
   expect(await item()).toEqual([]);
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 0 })).toEqual({ status: 409, error: 'placement_changed', reason: PLACEMENT_CHANGED });

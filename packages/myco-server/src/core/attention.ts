@@ -42,7 +42,7 @@ import type { ServerEnv } from './adapters.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
-import { placementSummary } from '../db/identity/placement-review.js';
+import { membersInNoProject, placementSummary } from '../db/identity/placement-review.js';
 import { statusMetadata, type StatusMetadata } from '../db/documents/failure-head.js';
 import { memberNamingFailures, type MemberNamingFailure } from '../db/meta/member-naming-failure.js';
 import { OUTCOME_LOOKBACK_MS } from './attention-state.js';
@@ -104,6 +104,7 @@ export type AttentionItem =
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
+  | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
@@ -295,6 +296,13 @@ const RULES: readonly Rule[] = [
       const { phase, dismissedAt, generation, people, projects, unresolved, endedSignIns, endedCodes } = await placementSummary(env.db);
       return phase !== membershipUpgradePhase.key.complete || dismissedAt !== null ? []
         : [{ kind: 'people_placed', tone: 'warn', generation, people, projects, unresolved, endedSignIns, endedCodes }];
+    },
+  },
+  {
+    kind: 'people_in_no_project',
+    read: async (env) => {
+      const people = await membersInNoProject(env.db);
+      return people === 0 ? [] : [{ kind: 'people_in_no_project', tone: 'warn', people }];
     },
   },
   {

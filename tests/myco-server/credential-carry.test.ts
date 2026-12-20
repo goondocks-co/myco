@@ -5,7 +5,7 @@ import { sqliteEnv } from './helpers/fixtures.js';
 it('carries a rotated credential\'s live reservations, excluding expired ones, and the Deployment\'s own, up to a fixed number of reservations', async () => {
   const f = sqliteEnv(), now = 1_000;
   f.sqlite.run(`INSERT INTO members(id,label,created_at) VALUES('m','m',1)`);
-  f.sqlite.run(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at,bytes_written) VALUES('old','m','h',1,99999,'old',1,50)`);
+  f.sqlite.run(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at,bytes_written) VALUES('person','old','m','h',1,99999,'old',1,50)`);
   const insert = f.sqlite.query(`INSERT INTO blob_reservations(reservation_id,project_id,key,token_id,size,expires_at) VALUES(?,'proj_1',?,'old',?,?)`);
   insert.run('expired', 'k', 1000, now - 1);
   for (let index = 0; index < 300; index += 1) insert.run(`live-${index}`, `k-${index}`, 10, now + 1 + index);

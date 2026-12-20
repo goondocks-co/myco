@@ -195,8 +195,8 @@ describe('server schema', () => {
     expect(table('events')).toMatch(/envelope_hash TEXT NOT NULL/);
     const sqlite = applied();
     sqlite.run("INSERT INTO members(id,created_at) VALUES ('mem_bytes',0)");
-    const stored = sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES ('mt_bytes','mem_bytes','hash',0,1,'mt_bytes',0) RETURNING bytes_written`).get();
+    const stored = sqlite.query(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES ('person','mt_bytes','mem_bytes','hash',0,1,'mt_bytes',0) RETURNING bytes_written`).get();
     expect(stored).toEqual({ bytes_written: 0 });
     expect(sqlite.query("UPDATE member_credentials SET bytes_written=2147483648 WHERE id='mt_bytes' RETURNING bytes_written").get())
       .toEqual({ bytes_written: 2147483648 });
@@ -278,8 +278,8 @@ describe('server schema', () => {
     sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0)`).run();
     sqlite.query(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_m', 'm', 0, NULL)`).run();
     const insert = (id: string, predecessor: string | null, revokedAt: number | null) => {
-      sqlite.query(`INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, revoked_at, bytes_written, predecessor_id, lineage_root, lineage_started_at)
-                    VALUES (?, 'mem_m', 'm', ?, 0, 9, ?, 0, ?, 'mt_root', 0)`).run(id, `h_${id}`, revokedAt, predecessor);
+      sqlite.query(`INSERT INTO member_credentials (purpose,id, member_id, machine_id, token_hash, issued_at, expires_at, revoked_at, bytes_written, predecessor_id, lineage_root, lineage_started_at)
+                    VALUES ('person',?, 'mem_m', 'm', ?, 0, 9, ?, 0, ?, 'mt_root', 0)`).run(id, `h_${id}`, revokedAt, predecessor);
     };
     insert('mt_root', null, null);
     insert('mt_root2', null, null);

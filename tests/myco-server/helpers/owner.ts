@@ -32,6 +32,12 @@ export const MEMBER_PRINCIPAL = { id: 'mem_machine_2', label: 'machine_2', role:
 /** Link `MEMBER_SUB` to a member-role member on a migrated fixture. */
 export function seedMemberRoleAccount(sqlite: { query(sql: string): { run(...args: unknown[]): unknown } }): void {
   sqlite.query(`UPDATE members SET github_id = ?, role = 'member' WHERE id = '${MEMBER_PRINCIPAL.id}'`).run(MEMBER_SUB);
+  sqlite.query(`INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
+    SELECT m.id, m.membership_revision + n, project_id, 'start', 'add', m.id, 1, m.membership_revision + n FROM members m,
+      (SELECT project_id, row_number() OVER (ORDER BY project_id) AS n FROM projects WHERE project_id NOT IN (SELECT project_id FROM project_memberships WHERE member_id = ?1)) WHERE m.id = ?1`).run(MEMBER_PRINCIPAL.id);
+  sqlite.query(`INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision)
+    SELECT member_id, project_id, actor_id, at, via, revision FROM project_membership_history h WHERE member_id = ?1 AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE c.member_id = h.member_id AND c.project_id = h.project_id)`).run(MEMBER_PRINCIPAL.id);
+  sqlite.query('UPDATE members SET membership_revision = (SELECT MAX(revision) FROM project_membership_history WHERE member_id = members.id) WHERE id = ? AND EXISTS (SELECT 1 FROM projects)').run(MEMBER_PRINCIPAL.id);
 }
 
 /**

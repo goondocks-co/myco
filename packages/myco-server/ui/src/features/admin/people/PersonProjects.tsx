@@ -40,11 +40,11 @@ export function PersonProjectsDialog({ member, name, onClose, onAdd }: { member:
 }
 
 /** A person's projects in one line of a confirmation, or that they could not be read. */
-export function ProjectsLine({ memberId, lead, none }: { memberId: string; lead: string; none: string }) {
+export function ProjectsLine({ memberId, lead, none, then }: { memberId: string; lead: string; none: string; then?: string }) {
   const projects = useMemberships({ memberId });
   return (
     <p className="t-small text-ink-2">
-      {projects.data !== undefined ? projectsSentence(projects.data.rows, lead, none) : projects.isError ? 'Couldn’t read which projects they are in.' : 'Reading which projects they are in…'}
+      {projects.data !== undefined ? projectsSentence(projects.data.rows, lead, none, then) : projects.isError ? 'Couldn’t read which projects they are in.' : 'Reading which projects they are in…'}
     </p>
   );
 }

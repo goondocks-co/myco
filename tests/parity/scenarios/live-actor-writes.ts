@@ -28,7 +28,7 @@ export const liveActorWrites: ParityScenario = {
     try {
     await selectOwner(target);
     const adminActor = await person(target, '720901', { role: 'admin', login: 'live-write' });
-    const memberActor = await person(target, '720902', { login: 'live-write' });
+    const memberActor = await person(target, '720902', { login: 'live-write', within: [target.projectId] });
     const admin = adminActor.session;
     const member = memberActor.session;
     expect((await putCapability(target, 'vault_evolution', true)).status).toBe(200);

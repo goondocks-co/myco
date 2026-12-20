@@ -804,9 +804,10 @@ const leftPath = (rootKey: string, mycoHome: string): string => path.join(autoJo
 
 /**
  * Opt a repository out of auto-join, as `myco member leave` there does: its hooks capture nothing, hold nothing and say
- * nothing, until it is joined again. Ordinary leave markers also accept a connection from "Needs you".
+ * nothing, until it is joined again. Ordinary leave markers also accept a connection from "Needs you". A folder marked
+ * `projectGone` comes back when its own Project is listed for this person again ({@link foldersAwaitingProject}).
  */
-export function markLeft(rootKey: string, mycoHome: string, now: number, opts: { explicitJoinOnly?: true; locked?: true; repository?: LeftRepository } = {}): void {
+export function markLeft(rootKey: string, mycoHome: string, now: number, opts: { explicitJoinOnly?: true; projectGone?: true; locked?: true; repository?: LeftRepository } = {}): void {
   const mark = (): void => {
     const file = leftPath(rootKey, mycoHome);
     const held = readPrivateJson<{ explicitJoinOnly?: true; repository?: LeftRepository }>(file);
@@ -818,28 +819,49 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
     });
     const explicitJoinOnly = opts.explicitJoinOnly === true || strict;
     ensureMemberDir(path.dirname(file), mycoHome);
-    writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: opts.repository ?? (held.ok ? held.value.repository : undefined), ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}) })}\n`);
+    writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: opts.repository ?? (held.ok ? held.value.repository : undefined), ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
   };
   if (opts.locked) mark();
   else withRegistryLock(mark, mycoHome);
 }
 
 /** Local opt-outs, including older markers whose repository identity was not recorded. */
-export function listLeftRepositories(mycoHome: string): ({ key: string; root?: string; serverUrl?: string; projectId?: string; explicitJoinOnly: boolean } | { key: string; error: string })[] {
+export function listLeftRepositories(mycoHome: string): ({ key: string; root?: string; serverUrl?: string; projectId?: string; explicitJoinOnly: boolean; projectGone: boolean } | { key: string; error: string })[] {
   const dir = path.join(autoJoinDir(mycoHome), 'left');
   if (pathIsAbsent(dir)) return [];
   return fs.readdirSync(dir).sort().filter(name => name.endsWith('.json')).map(name => {
     const file = path.join(dir, name);
     try {
-      const read = readPrivateJson<{ at: number; explicitJoinOnly?: true; repository?: LeftRepository }>(file);
+      const read = readPrivateJson<{ at: number; explicitJoinOnly?: true; projectGone?: true; repository?: LeftRepository }>(file);
       if (!read.ok || !Number.isFinite(read.value?.at)) throw new Error(`Repository opt-out ${file} could not be read`);
       const repository = read.value.repository;
       if (repository !== undefined && (repository === null || typeof repository.root !== 'string' || (repository.serverUrl !== undefined && typeof repository.serverUrl !== 'string') || (repository.projectId !== undefined && typeof repository.projectId !== 'string'))) throw new Error(`Invalid repository opt-out ${file}`);
-      return { key: name.slice(0, -'.json'.length), ...repository, explicitJoinOnly: read.value.explicitJoinOnly === true };
+      return { key: name.slice(0, -'.json'.length), ...repository, explicitJoinOnly: read.value.explicitJoinOnly === true, projectGone: read.value.projectGone === true };
     } catch (error) {
       return { key: name.slice(0, -'.json'.length), error: error instanceof Error ? error.message : String(error) };
     }
   });
+}
+
+export interface FolderAwaitingProject { key: string; root: string; serverUrl: string; projectId: string }
+
+/** The folders disconnected because their Project no longer answered this person. */
+export function foldersAwaitingProject(mycoHome: string): FolderAwaitingProject[] {
+  return listLeftRepositories(mycoHome).flatMap(mark => 'error' in mark || !mark.projectGone || !mark.root || !mark.serverUrl || !mark.projectId ? []
+    : [{ key: mark.key, root: mark.root, serverUrl: mark.serverUrl, projectId: mark.projectId }]);
+}
+
+const awaitingAskedPath = (mycoHome: string): string => path.join(autoJoinDir(mycoHome), 'awaiting-asked.json');
+
+/** Whether a folder awaits its Project and the Deployment was last asked at least {@link AUTO_JOIN_RETRY_MS} ago. */
+export function awaitingProjectDue(mycoHome: string, now: number): boolean {
+  if (foldersAwaitingProject(mycoHome).length === 0) return false;
+  const asked = readPrivateJson<{ at: number }>(awaitingAskedPath(mycoHome));
+  return !asked.ok || !Number.isFinite(asked.value?.at) || now < asked.value.at || now - asked.value.at >= AUTO_JOIN_RETRY_MS;
+}
+
+export function markAwaitingAsked(mycoHome: string, now: number): void {
+  writePrivateFileAtomic(awaitingAskedPath(mycoHome), `${JSON.stringify({ at: now })}\n`);
 }
 
 /** Logout opt-outs require an explicit local join; settings directives carry no proof of a new connection choice. */

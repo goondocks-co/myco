@@ -25,8 +25,8 @@ function rig() {
   sqlite.run(`UPDATE members SET label = 'Lin' WHERE id = 'mem_machine_2'`);
   sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES ('ada_box', 'mem_machine_1', 0, 'Ada’s studio Mac'), ('lin_box', 'mem_machine_2', 0, 'Lin’s build box')`);
   for (const [id, member, machine, label] of [['mt_ada', 'mem_machine_1', 'ada_box', 'ada-host'], ['mt_lin', 'mem_machine_2', 'lin_box', 'lin-host']] as const) {
-    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
-                VALUES (?, ?, ?, ?, ?, 'persistent', ?, ?, ?, ?)`, [id, member, `h_${id}`, machine, label, now - 1000, now + 86_400_000, id, now - 1000]);
+    sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, runtime_label, runtime_kind, issued_at, expires_at, lineage_root, lineage_started_at)
+                VALUES ('person',?, ?, ?, ?, ?, 'persistent', ?, ?, ?, ?)`, [id, member, `h_${id}`, machine, label, now - 1000, now + 86_400_000, id, now - 1000]);
   }
   for (const [id, machine, token] of [['s_ada', 'ada_box', 'mt_ada'], ['s_lin', 'lin_box', 'mt_lin']] as const) {
     sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at)

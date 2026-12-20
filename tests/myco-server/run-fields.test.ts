@@ -20,8 +20,8 @@ function harness() {
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, 0)`);
   sqlite.run(`INSERT INTO members (id, label, created_at) VALUES ('mem_worker', 'worker', 0)`);
   const credential = (id: string, machine: string, label: string | null, issuedAt: number, opts: { revoked?: boolean; expired?: boolean; member?: string } = {}) =>
-    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, revoked_at, lineage_root, lineage_started_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, [id, opts.member ?? 'mem_worker', `h_${id}`, machine, label, issuedAt, opts.expired ? NOW - 1 : NOW + DAY, opts.revoked ? NOW - 1 : null, id]);
+    sqlite.run(`INSERT INTO member_credentials (purpose,id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, revoked_at, lineage_root, lineage_started_at)
+                VALUES (IIF(?2='mem_harness','run','person'),?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)`, [id, opts.member ?? 'mem_worker', `h_${id}`, machine, label, issuedAt, opts.expired ? NOW - 1 : NOW + DAY, opts.revoked ? NOW - 1 : null, id]);
   const run = (project: string, id: string, opts: { status?: string; context?: unknown; actor?: string; leasedBy?: string; at?: number } = {}) =>
     sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, queued_at, run_context, dispatch_spec, leased_by)
                 VALUES (?, ?, 'agent_1', 'extract-curate', ?, ?, ?, ?, ?, ?)`,

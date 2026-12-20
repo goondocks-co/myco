@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { readFileSync } from 'node:fs';
 import { documentTurnInput } from '@myco-server-worker/content/turn-material.js';
 import { trimTurn } from '@myco-server-worker/core/turn-card-rules.js';
@@ -272,6 +273,7 @@ test('parent-bearing and person sessions title and learn their three instruction
     const harness = await cardWorker(db, now);
     const session = parent === undefined ? 'person-work' : 'delegated-work';
     await ensureMember(db, 'member', now, 'member');
+    await enterProjects(db, 'member', 'project');
     const issued = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
     const started = await worker.fetch(memberPost(issued.token, envelope({ eventId: crypto.randomUUID(), sessionId: session,
       kind: 'session.start', createdAt: now, payload: { agent: 'codex', startedAt: now - DAY,
@@ -426,6 +428,7 @@ test('reported Codex errors reach the failure count and filter, and a drifted se
         }
       } else {
         const now = Date.now();
+        await enterProjects(fixture.db, 'member', 'proj_1');
         const { token } = await issueMemberToken(fixture.db, { memberId: 'member', machineId: 'machine' }, now);
         for (const [toolName, result] of [['Read', { promptId: failed.promptId, success: true }], ['Reported', { success: true, reportedError: true }],
           ['Unanswered', { success: false, resultReason: 'no_result' }]] as const) {

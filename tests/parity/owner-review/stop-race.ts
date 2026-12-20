@@ -1,6 +1,7 @@
 import { issueRecoveryForget } from '../../../packages/myco-server/src/db/recovery/forget-commands.ts';
 import { MemberWriteRefused } from '../../../packages/myco-server/src/auth/member-write-store.ts';
 import { changeMembership } from '../../../packages/myco-server/src/db/identity/project-memberships.ts';
+import { changeMemberRole } from '../../../packages/myco-server/src/db/identity/ownership.ts';
 import { ensureMemberWrite } from '../../../packages/myco-server/src/auth/enrollment.ts';
 import { mintWrite, NO_RUNTIME_CLAIMS } from '../../../packages/myco-server/src/auth/tokens.ts';
 import { HARNESS_MEMBER_ID } from '../../../packages/myco-server/src/constants.ts';
@@ -14,6 +15,7 @@ const STOP_WRITE = /^UPDATE member_credentials SET revoked_at\s*=/i;
 /** A change no route makes yet, made on the serving store by the test that needs it. */
 export type Standing =
   | { change: 'remove'; memberId: string; projectId: string }
+  | { change: 'demote'; memberId: string }
   | { change: 'account'; memberId: string; githubId: string | null }
   | { change: 'pauseSwitch'; switchId: string }
   | { change: 'place' };
@@ -30,6 +32,13 @@ async function changeStanding(db: RelationalStore, standing: Standing): Promise<
       const owner = await db.prepare('SELECT member_id AS id FROM deployment_ownership').first<{ id: string | null }>();
       if (typeof owner?.id !== 'string') throw new Error('only a Deployment with an owner removes a person from a Project');
       await changeMembership(db, { via: 'remove', memberId: standing.memberId, projectId: standing.projectId, actorId: owner.id, now, ...held });
+      return;
+    }
+    // Stays: a demotion lands in front of a write only where the test puts it there.
+    case 'demote': {
+      const held = await db.prepare('SELECT role_revision AS revision, (SELECT member_id FROM deployment_ownership) AS owner FROM members WHERE id = ?1')
+        .bind(standing.memberId).first<{ revision: number; owner: string }>();
+      await changeMemberRole(db, held!.owner, standing.memberId, 'member', String(held!.revision), now);
       return;
     }
     // Stays: a Deployment whose administrators never signed in is one setup leaves, and none is left once a walk has people.

@@ -79,6 +79,18 @@ Take a verified full backup before a local storage-format change. Cloudflare sav
 
 <a id="upgrading-from-myco-14"></a>
 
+### The update that places people in projects
+
+From this update on, a member sees only the projects they are in. Admins still see every project. The first time a server with people on it takes the update, Myco puts each person in the projects their recorded work shows, which takes about a minute. Machines keep what they capture until it is done.
+
+Afterwards:
+
+1. Open the dashboard. **Today** says how many people were placed. Choose **Review** to see who is in no project, and add them before they sign in again.
+2. Run `myco login <address>` once on every computer that uses the server. What it captured since the update is then sent.
+3. Issue invitations and sandbox links again. Those made before the update no longer work.
+
+Runners, access keys, telemetry keys and the dashboard's own sign-in carry on as they were.
+
 ## Moving from Myco 1.4
 
 Myco 1.4 retains its local service and background updater. Moving to 2.0 hands capture to member hooks; Myco's own work needs a registered runner.

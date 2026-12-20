@@ -16,7 +16,7 @@ The checklist also appears when **Projects** is empty. **Hide for now** dismisse
 
 ## Your projects
 
-Today, Sessions, Knowledge and Myco's work each show one project, or every project at once. Switch with the project picker. Administrators can also open **Projects** for the full list and session counts.
+Today, Sessions, Knowledge and Myco's work each show one project, or every project you are in at once. An administrator is shown every project on the server. Switch with the project picker. Administrators can also open **Projects** for the full list and session counts.
 
 ### Today
 
@@ -62,7 +62,7 @@ Every member can run a task in a project. A member who is not an administrator c
 
 An administrator sets what Myco does in each project under **Project settings**:
 
-- **People.** Who is in the project and how each was added, with **Add a person**. An archived project takes nobody new until it is unarchived. It appears once Myco has placed everyone in projects.
+- **People.** Who is in the project and how each was added, with **Add a person**. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
 - **What Myco does here.** Its switches are **Learning**, **Code map** and **Context for sessions**. They are described in [Configuration](configuration.md).
 - **Repository.** The repository Myco reads to build the code map and learn from the code.
 - **Access keys.** Keys for agents that are not members, such as a hosted code reviewer. See [External agents](external-agents.md).
@@ -95,13 +95,14 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Settings â€º People and machines** lists the server's members, the invitations still open, every machine, and the sign-ins Myco's own runs used. A person's **Manage** holds what you may do to them:
 
-- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day, and it shows the exact `myco login` command to send.
+- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day, and it shows the exact `myco login` command to send. Then add them to a project: until you do, they see none.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
 - **Remove** ends a member's access. Their history stays, and their machines stay theirs.
-- **Projects** lists the projects a person is in and how each began, with **Add to a project**.
+- **Projects** lists the projects a person is in and how each began, with **Add to a project**. A person can be added to a project but not yet taken out of one.
+- **Make member** takes administration away from an administrator. They keep the projects they are in and lose the others.
 
-**Review who is in which project** opens once Myco has placed everyone in projects from the work they had already recorded. It lists the people in no project, each person's projects, and the records Myco couldn't match to anyone. **Add to a project** and **Add someone** put a person in an active project. The same review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. **Projects** and the review appear only after that placement.
+**Review who is in which project** lists the people in no project and each person's projects. **Add to a project** puts a person in an active project. On a server that people worked on before projects had members, Myco placed each person in the projects their recorded work names, and the review also lists the records it couldn't match to anyone. That review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. On any other server, **Needs you** says when someone is in no project.
 
 > **Coming in beta.1:** inviting a teammate from the command line, for an owner whose GitHub sign-in is not set up yet ([#1551](https://github.com/goondocks-co/myco/issues/1551)). Until then, invitations are made here.
 

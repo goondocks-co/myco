@@ -38,7 +38,7 @@ export const tokenRefresh: ParityScenario = {
     const rowOf = async (id: string) => (await credentials(target)).find((row) => row.id === id);
     const joined: string[] = [];
     const lapsedMember = async () => {
-      const member = await joinMember(target);
+      const member = await joinMember(target, { within: [target.projectId] });
       joined.push(member.id);
       await lapse(target, member.tokenId);
       return member;

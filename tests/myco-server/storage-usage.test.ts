@@ -38,8 +38,8 @@ function objectStore() {
 async function seedStore(db: RelationalStore) {
   await db.batch([
     db.prepare(`INSERT INTO members(id,label,created_at) VALUES('member','member',1)`),
-    db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-      VALUES('credential','member','machine','hash',1,99999999,'credential',1)`),
+    db.prepare(`INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES('person','credential','member','machine','hash',1,99999999,'credential',1)`),
     ...PROJECTS.map(p => db.prepare(`INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)`).bind(p, p)),
   ]);
 }

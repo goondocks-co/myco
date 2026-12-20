@@ -37,8 +37,8 @@ describe('fleet corrections', () => {
       runner(sqlite, 'rn_1');
       sqlite.query(`INSERT INTO agents(id,name,created_at) VALUES ('myco-agent','Myco agent',?)`).run(NOW - 300);
       const attempted = async (run: string, status: string, claimed: number) => {
-        sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
-          VALUES ('at_'||?1,'mem_machine_1','hash_'||?1,?2,?3,'at_'||?1,?2)`).run(run, NOW - 300, NOW + 1000);
+        sqlite.query(`INSERT INTO member_credentials(purpose,id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+          VALUES ('person','at_'||?1,'mem_machine_1','hash_'||?1,?2,?3,'at_'||?1,?2)`).run(run, NOW - 300, NOW + 1000);
         sqlite.query(`INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
           VALUES (?1,'proj_1','myco-agent','canopy-map',?2,?3,?4,?4+12,'rn_1','rc_rn_1','at_'||?1)`).run(run, status, NOW - 300, claimed);
         sqlite.query(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)

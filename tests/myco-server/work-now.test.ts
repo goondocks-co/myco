@@ -2,6 +2,7 @@
  * What Myco is doing now (`/api/work/now`, `read/work-now.ts`): a running run with its latest step, each reason work
  * waits under in the server's own words, and a needs-you item that clears once a later run succeeds.
  */
+import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { HELD_BY_WORDS } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -249,6 +250,7 @@ describe('Myco’s work now', () => {
     const told: unknown[] = [];
     for (const change of ["UPDATE members SET role='admin'", "UPDATE members SET role='member' WHERE id='mem_machine_1'", "INSERT INTO projects(project_id,name,created_at) VALUES('proj_new','New',1)"]) {
       h.sqlite.run(change);
+      if (change.includes('proj_new')) await enterProjects(h.fixture.db, 'mem_machine_1', 'proj_new');
       const [scope, ...others] = await scopes();
       expect([scope, others]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/), []]);
       told.push(scope);
