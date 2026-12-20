@@ -10,7 +10,7 @@ import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { resolveToolDeliveries } from '../db/capture/tool-delivery-links.js';
 import { DOCUMENT_EVENT_KINDS } from '../db/document-tables.js';
 
-import type { ServerEnv } from '../core/adapters.js';
+import type { RunResult, ServerEnv } from '../core/adapters.js';
 import { sha256Hex, sha256HexOf, utf8 } from '../hash.js';
 import { emit, refusal, StorageContractError, type Classifier, type Refusal } from '../telemetry.js';
 import { parseEnvelope, type CaptureEnvelope, type Refused } from './envelope.js';
@@ -29,7 +29,7 @@ import {
 } from '@goondocks/myco-shared/prompt-identity';
 import { endsTurn, turnStartFrom } from './turns.js';
 import { endTurn, startTurnFromEvent } from '../db/sessions/turns.js';
-import { commit, first, type Bound } from '../db/index.js';
+import { commit, first, namedBatch, type Bound } from '../db/index.js';
 import { captureChecks, eventAdmitted, rawEventInsert, type CaptureFacts } from '../db/capture/admission.js';
 import { deliverAnswer, deliverInjection, deliverSessionRecord, type Delivered } from '../db/capture/deliveries.js';
 import { chargeStoredBytes, sessionReceipt, storedEvent } from '../db/capture/event-write.js';
@@ -158,13 +158,12 @@ export async function ingestEvent(
   }
 }
 
-/** What one statement of an event's batch answers: the rows it returned. */
-type BatchResult = { results: unknown[] };
+const readRows = (group: RunResult[]): ReadRows => group.map(row => row.results as Record<string, unknown>[]);
 
 /** The statements one event needs, run as one batch, and how to read their answers. */
 interface EventWrite {
   statements: Bound[];
-  interpret(results: readonly BatchResult[]): IngestResult;
+  interpret(results: readonly RunResult[]): IngestResult;
   /** Consumes a body's upload authority when its event did not store it; the caller runs it on every exit. */
   settleBody?: () => Promise<void>;
 }
@@ -338,43 +337,28 @@ export async function planEventWrite(
     ...await deliveryStatements(write, e, p),
     ...(eventBody === undefined ? [] : eventBodyStatements(eventBody, ctx.now)),
   ];
-  const statements: Bound[] = [
-    raw,
-    counted,
-    receipt,
-    ...priors,
-    ...plan.projections,
-    ...incidental,
-    stored,
-    ...checks.map((c) => c.read),
-    ...plan.reads,
-    ...(eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)]),
-  ];
+  const batch = namedBatch({
+    raw, counted, receipt, priors, projections: plan.projections, incidental, stored,
+    checks: checks.map(c => c.read),
+    reads: plan.reads,
+    body: eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)],
+  });
 
   let landed = false;
-  const interpret = (results: readonly BatchResult[]): IngestResult => {
-    if (results.length !== statements.length)
-      throw new StorageContractError(`batch answered ${results.length} results for ${statements.length} statements`);
-
-    const base = 3 + priors.length;
-    const priorRows: ReadRows = results.slice(3, base).map((r) => r.results as Record<string, unknown>[]);
-    const projectionResults = results.slice(base, base + plan.projections.length);
-    const afterWrites = base + plan.projections.length + incidental.length;
-    const storedRow = results[afterWrites]!.results[0] as { envelope_hash?: string; ingest_nonce?: string } | undefined;
-    const allReads: ReadRows = results.slice(afterWrites + 1).map((r) => r.results as Record<string, unknown>[]);
-    const sharedRows = allReads.slice(0, checks.length);
-    const bodyRead = eventBody === undefined ? [] : allReads.slice(-1);
-    const reads = allReads.slice(checks.length, allReads.length - bodyRead.length);
+  const interpret = (results: readonly RunResult[]): IngestResult => {
+    const answer = batch.group(results);
+    const storedRow = answer.stored.results[0];
+    const reads = readRows(answer.reads);
     const extra = plan.extra ? plan.extra(reads) : {};
 
     if (storedRow?.ingest_nonce === write.nonce) {
       landed = true;
-      if (plan.projections.length > 0 && projectionResults.every((r) => r.results.length === 0)) {
+      if (plan.projections.length > 0 && answer.projections.every((r) => r.results.length === 0)) {
         const reason = plan.conflict ? plan.conflict(reads) : 'projection did not apply';
         emit({ kind: 'projection_conflict', projectId: ctx.projectId, tokenId: ctx.tokenId, eventKind: e.kind });
         return { persisted: true, projected: false, code: 'projection_conflict', reason, ...extra };
       }
-      plan.landed?.(priorRows);
+      plan.landed?.(readRows(answer.priors));
       return plan.projections.length > 0 || DOCUMENT_EVENT_KINDS.includes(e.kind)
         ? { persisted: true, projected: true, ...extra }
         : { persisted: true, ...extra };
@@ -387,10 +371,11 @@ export async function planEventWrite(
       return { persisted: false, code: 'event_id_conflict', reason: 'event id conflict', ...extra };
     }
     // A body verified and then lost to the release owner or expiry can land on a retry, which this answer asks for.
-    if (eventBody !== undefined && (bodyRead[0]?.[0] as { held?: number } | undefined)?.held !== 1) throw new Error('event_body_authority_lost');
+    if (eventBody !== undefined && answer.body[0]?.results[0]?.held !== 1) throw new Error('event_body_authority_lost');
     if (plan.heldDuplicate && plan.heldDuplicate(reads)) {
       return { persisted: true, duplicate: true, ...extra };
     }
+    const sharedRows = readRows(answer.checks);
     const sharedRefusal = checks.map((c, i) => checkRefusal(c.check, ctx.machineId, sharedRows[i]?.[0])).find((r) => r !== null) ?? null;
     return { ...refused(ctx, sharedRefusal ?? plan.refusal(reads)), ...extra };
   };
@@ -398,7 +383,7 @@ export async function planEventWrite(
   return {
     ok: true,
     write: {
-      statements,
+      statements: batch.statements,
       interpret,
       ...(eventBody === undefined ? {} : { settleBody: async () => { if (!landed) await settleUnstoredEventBody(env.settle ?? uploadSettlement(db), eventBody!, ctx.now); } }),
     },
