@@ -108,7 +108,7 @@ export async function bootstrapClientRoots(downstream: StdioServerTransport): Pr
         const version = message.params?.protocolVersion;
         await downstream.send({ jsonrpc: '2.0', id: message.id, result: {
           protocolVersion: typeof version === 'string' && PROTOCOL_VERSIONS.includes(version) ? version : PROTOCOL_VERSIONS[0],
-          instructions: SERVER_INSTRUCTIONS, capabilities: { tools: {} }, serverInfo: { name: 'myco', version: getPluginVersion() },
+          instructions: SERVER_INSTRUCTIONS, capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'myco', version: getPluginVersion() },
         } });
         return;
       }

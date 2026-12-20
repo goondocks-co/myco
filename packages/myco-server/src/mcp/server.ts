@@ -301,7 +301,7 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
 export function createProtocolServer(ctx: ProtocolContext, version: string, onFailure: (err: unknown) => void): Server {
   const server = new Server(
     { name: SERVER_NAME, version },
-    { capabilities: { tools: {} }, instructions: surfaceFor(ctx).instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
+    { capabilities: { tools: { listChanged: true } }, instructions: surfaceFor(ctx).instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
   );
 
   server.setRequestHandler('tools/list', async () => {

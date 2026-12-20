@@ -290,12 +290,14 @@ export const telemetryIngest: TelemetryOperation = new AdmittedOperation(issuer,
   batch.signal !== 'traces' ? null
     : storeTelemetrySpans(admittedStore(decision, clock), { key: admittedTelemetryKey(decision), now, spans: batch.parsed.spans, rejected: batch.parsed.rejected }), 'telemetry');
 
-/** What a protocol adapter is handed beside whom the route admitted: the body as parsed, or null where it is not JSON, and the Project a call that names none addresses. */
+/** What a protocol adapter is handed beside whom the route admitted: the body as parsed, or null where it is not JSON, the Project a call that names none addresses, and the Accept and connection hint the request carried. */
 export interface ProtocolInput {
   env: Omit<ServerEnv, 'db'>;
   projectId?: string;
   body: { json: unknown } | null;
   now: number;
+  accept: string | null;
+  sessionHint: string | null;
 }
 
 export type ProtocolOperation = AdmittedOperation<typeof protocolPolicy, ProtocolInput, Response>;
