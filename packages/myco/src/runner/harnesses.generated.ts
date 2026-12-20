@@ -797,7 +797,16 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "binary": "grok",
     "omitInherited": [
       "GROK_*",
-      "XAI_*"
+      "XAI_*",
+      "CURSOR_*",
+      "AGENT_HOST_*",
+      "INFERENCE_PROXY_JWT",
+      "VM_DAEMON_AUTH_TOKEN",
+      "GROVE_AUTH_TOKEN",
+      "ANTHROPIC_*",
+      "OPENAI_*",
+      "GOOGLE_*",
+      "AWS_*"
     ],
     "launch": {
       "kind": "subcommand",

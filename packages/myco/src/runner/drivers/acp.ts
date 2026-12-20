@@ -337,10 +337,14 @@ export async function* turnOver(
   }
 }
 
-/** An answered error in the agent's words: its message, and the first line of the cause it gives beside it. */
+/** The most of a cause that is kept: what the harness wrote to stderr follows it on the same line, of which only the start is read. */
+const MAX_CAUSE_CHARS = 160;
+
+/** An answered error in the agent's words: its message, and the start of the cause it gives beside it, in whole words of its first line. */
 function errorWords(error: Record<string, unknown>): string {
-  const cause = stringOf(error.data) ?? stringOf(recordOf(error.data)?.message);
-  return [stringOf(error.message) ?? 'no reason given', ...(cause === null ? [] : [cause.trim().split('\n')[0]!])].join(': ');
+  const line = (stringOf(error.data) ?? stringOf(recordOf(error.data)?.message) ?? '').trim().split('\n')[0]!;
+  const cause = line.length <= MAX_CAUSE_CHARS ? line : line.slice(0, MAX_CAUSE_CHARS + 1).replace(/\S*$/, '').trimEnd();
+  return [stringOf(error.message) ?? 'no reason given', ...(cause === '' ? [] : [cause])].join(': ');
 }
 
 /** The run's server, as its MCP configuration names it. */
@@ -367,28 +371,32 @@ function acpServerOf(server: RunServer): Record<string, unknown> {
  * whose driver was given no writer fails here, before the harness is started,
  * rather than being started over the machine's own configuration.
  */
-function runHomeOf(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { env: Record<string, string>; refusal?: PreparedRunHome['refusal'] } {
+function runHomeOf(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { env: Record<string, string>; prepared?: PreparedRunHome } {
   if (harness.asking.kind !== 'run-home') return { env: {} };
   if (writeHome === undefined) throw new Error(`no run configuration is written for ${harness.id}, so its own would decide the run's calls`);
   const home = freshRunHome(spec.scratchDir, runHomeName(harness.id));
-  const prepared = writeHome(home, spec);
-  return { env: { ...prepared?.env, [harness.asking.env]: home }, refusal: prepared?.refusal };
+  const prepared = writeHome(home, spec) ?? undefined;
+  return { env: { ...prepared?.env, [harness.asking.env]: home }, prepared };
 }
 
 /**
  * How the harness is started for a run or a listing: asking under a run agent of its own where it asks only where its
  * configuration says, a configuration directory of its own where it reads one, and the Deployment's credential.
  */
-function acpLaunch(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { launch: Launch; asking: RunAsking; refusal?: PreparedRunHome['refusal'] } {
+function acpLaunch(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { launch: Launch; asking: RunAsking; prepared?: PreparedRunHome } {
   const asking = runAsking(harness, runAgentName(), spec.profile);
   const home = runHomeOf(harness, spec, writeHome);
-  return { asking, refusal: home.refusal, launch: { env: { ...spec.credentialEnv, ...asking.env, ...home.env }, omitInherited: harness.omitInherited ?? [] } };
+  return { asking, prepared: home.prepared, launch: { env: { ...spec.credentialEnv, ...asking.env, ...home.env }, omitInherited: harness.omitInherited ?? [] } };
 }
 
 export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
   return {
     id,
-    launch: (spec) => acpLaunch(harnessById(id)!, spec, writeHome).launch,
+    launch(spec) {
+      const { launch, prepared } = acpLaunch(harnessById(id)!, spec, writeHome);
+      if (prepared !== undefined) throw new Error(`${id} is started only for a run, which checks what it loaded first`);
+      return launch;
+    },
     async *run(spec: RunSpec, signal: AbortSignal): AsyncIterable<RunEvent> {
       const harness = harnessById(id)!;
       const { command, args } = commandOf(harness);
@@ -400,21 +408,22 @@ export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
       const cwd = grant.source?.root ?? spec.scratchDir;
       let asking: RunAsking;
       let env: NodeJS.ProcessEnv;
+      let prepared: PreparedRunHome | undefined;
       try {
         const launched = acpLaunch(harness, spec, writeHome);
-        asking = launched.asking;
+        ({ asking, prepared } = launched);
         env = launchEnvironment({ ...launched.launch.env, ...grant.env }, launched.launch.omitInherited);
-        const refused = await launched.refusal?.({ command, env, cwd, runDirectory: spec.scratchDir, signal }) ?? null;
+        const refused = await prepared?.refusal({ command, env, cwd, runDirectory: spec.scratchDir, signal }) ?? null;
         if (refused !== null) throw new Error(refused);
       } catch (error) {
         yield { kind: 'ended', stop: 'error', detail: error instanceof Error ? error.message : String(error), code: 'launch_failed' };
         return;
       }
-      const owner = spawnOwnedGroup(command, args, {
+      const owner = spawnOwnedGroup(command, [...(prepared?.args ?? []), ...args], {
         cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
-      }, signal, spec.scratchDir);
+      }, signal, spec.scratchDir, prepared?.detaches);
       const { child } = owner;
       let errors = '';
       const exited: { status: { exitCode: number | null; signal: string | null } | null } = { status: null };
@@ -434,6 +443,8 @@ export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
         owner.assertStarted();
         // A harness that went away mid-turn ends with the status its process exited with.
         for await (const event of turnOver(channel, id, spec, () => errors, listRunTools, { grant, signal, asking })) {
+          // What it started by now is known even if it goes away by itself.
+          if (event.kind === 'started') await owner.recordDetached();
           yield event.kind === 'ended' && event.code === 'crashed' && exited.status !== null ? { ...event, ...exited.status } : event;
         }
       } finally {

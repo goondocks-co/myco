@@ -31,6 +31,10 @@ export interface LaunchCheck {
 export interface PreparedRunHome {
   /** Variables beside the one naming the home. */
   env: Record<string, string>;
+  /** Arguments before the harness's own. */
+  args: readonly string[];
+  /** Whether the harness starts processes that lead groups of their own, which end with the run. */
+  detaches: boolean;
   /** Asked before the session starts: why this launch must not go ahead, or null where it may. */
   refusal(launch: LaunchCheck): Promise<string | null>;
 }

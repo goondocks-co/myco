@@ -14,7 +14,7 @@
  *
  * Settings the harness does not understand are skipped without an error. So before a session starts the harness is
  * asked, under the run's exact environment and folder, what it loaded, and a run whose answer is not the one written
- * here does not start.
+ * here does not start. The denials are given on its command line too, where no later change to a file reaches them.
  */
 import nodeFs from 'node:fs';
 const { existsSync, readFileSync, statSync, writeFileSync } = nodeFs;
@@ -58,20 +58,32 @@ const RUN_SETTINGS = {
   compat: COMPAT_OFF,
 };
 
-/** The denials the machine's own settings hold, in both forms the harness reads; unreadable settings are an error, never none. */
-function machineDenials(machineHome: string): { deny: unknown[]; rules: unknown[] } {
-  const at = join(machineHome, CONFIG_FILE);
-  if (!existsSync(at)) return { deny: [], rules: [] };
-  let settings: Record<string, unknown>;
-  try { settings = parse(readFileSync(at, 'utf8')); } catch (error) {
+/** The organization's two settings files, which the harness reads beside its own in its home and in the folder of the whole machine. */
+const POLICY_FILES = ['requirements.toml', 'managed_config.toml'];
+/** Where the harness reads the settings of everyone on the machine, under any home. */
+const SYSTEM_FOLDER = '/etc/grok';
+
+/** The permission table of one of the machine's settings files, null where it has none; a file that cannot be read is an error, never none. */
+function permissionAt(at: string): Record<string, unknown> | null {
+  if (!existsSync(at)) return null;
+  try { return recordOf(parse(readFileSync(at, 'utf8')).permission); } catch (error) {
     throw new Error(`the machine's Grok Build settings (${at}) cannot be read, so the rules in them cannot be kept: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const permission = recordOf(settings.permission);
+}
+
+/** The denials the machine's own settings hold, in both forms the harness reads. Those of the whole machine reach a run by themselves, so they are only read. */
+function machineDenials(machineHome: string): { deny: unknown[]; rules: unknown[] } {
+  for (const file of POLICY_FILES) permissionAt(join(SYSTEM_FOLDER, file));
+  const tables = [CONFIG_FILE, ...POLICY_FILES].map((file) => permissionAt(join(machineHome, file)));
   return {
-    deny: [permission?.deny ?? []].flat(),
-    rules: [permission?.rules ?? []].flat().filter((rule) => recordOf(rule)?.action === 'deny'),
+    deny: tables.flatMap((permission) => [permission?.deny ?? []].flat()),
+    rules: tables.flatMap((permission) => [permission?.rules ?? []].flat()).filter((rule) => recordOf(rule)?.action === 'deny'),
   };
 }
+
+/** The rules the command line takes as they are written: it reads a comma as the end of one rule, so a rule that holds one is in the settings alone. */
+const denyFlags = (deny: readonly unknown[]): string[] =>
+  deny.filter((rule): rule is string => typeof rule === 'string' && !rule.includes(',')).map((rule) => `--deny=${rule}`);
 
 /** Write a run's home and answer how it is signed in and checked. */
 export function prepareGrokRunHome(home: string, spec: LaunchSpec): PreparedRunHome {
@@ -86,8 +98,11 @@ export function prepareGrokRunHome(home: string, spec: LaunchSpec): PreparedRunH
   if (given !== undefined) writeFileSync(join(home, INSTRUCTIONS_FILE), readFileSync(given), { mode: 0o600 });
   return {
     env: Object.keys(spec.credentialEnv).length > 0 ? {} : { [LOGIN_VARIABLE]: login },
+    args: denyFlags(deny),
+    // Its background service, which holds the run's key, leads a group of its own and outlives it.
+    detaches: true,
     refusal: async (launch) => {
-      const refused = refusalOf(await inspected(launch), { config, instructions, rules: deny.length + machine.rules.length });
+      const refused = refusalOf(await inspected(launch), { config, instructions, rules: deny.length + machine.rules.length, folders: [home, dirname(login), SYSTEM_FOLDER] });
       return refused === null ? null : `Grok Build was not started for this run: ${refused}`;
     },
   };
@@ -120,25 +135,30 @@ function sameFile(a: string, b: string): boolean {
 
 /** How a rule source that is a settings file of the harness's own is marked after its path. */
 const CONFIG_SOURCE = / \(config\)$/;
-/** Whether a skipped rule is another settings file's: named as another agent's settings name theirs, or as that whole file. Any other is the run's. */
-const anothersRule = (rule: string, config: string): boolean => rule.startsWith('permissions.') || (isAbsolute(rule) && existsSync(rule) && !sameFile(rule, config));
+/** Whether a skipped rule is another agent's: named as another agent's settings name theirs, or as a whole file outside the harness's own folders. */
+const anothersRule = (rule: string, folders: readonly string[]): boolean => rule.startsWith('permissions.')
+  || (isAbsolute(rule) && existsSync(rule) && !folders.some((folder) => dirname(rule) === folder || sameFile(dirname(rule), folder)));
+/** The one warning the run's own settings cause: the harness heeds the import mark and does not list it among its settings. */
+const expectedWarning = (warning: Record<string, unknown> | null): boolean => warning?.kind === 'unknown-field' && warning.path === 'claude_compat';
 
-/** What a run's home holds, which the harness's answer must show it loaded. */
-interface WrittenHome { config: string; instructions: string | null; rules: number }
+/** What a run's home holds, which the harness's answer must show it loaded, and the folders of the harness's own settings. */
+interface WrittenHome { config: string; instructions: string | null; rules: number; folders: readonly string[] }
 
 /** Why a launch that answered this must not start its session, in words a person can act on; null where it may. */
 function refusalOf(answer: unknown, written: WrittenHome): string | null {
   const found = recordOf(answer);
   const permissions = recordOf(found?.permissions);
   const loaded = numberOf(permissions?.loaded);
-  const lists = [permissions?.sources, permissions?.skipped, found?.hooks, found?.mcpServers, found?.projectInstructions];
+  const lists = [permissions?.sources, permissions?.skipped, found?.hooks, found?.mcpServers, found?.projectInstructions, found?.configWarnings ?? []];
   if (loaded === null || !lists.every(Array.isArray)) return 'its answer to grok inspect could not be read. Run grok inspect --json on this runner, and update Grok Build or Myco if it fails or looks different';
-  const [sources, skipped, hooks, servers, files] = lists as unknown[][];
+  const [sources, skipped, hooks, servers, files, warnings] = lists as unknown[][];
   if (!sources!.some((source) => typeof source === 'string' && CONFIG_SOURCE.test(source) && sameFile(source.replace(CONFIG_SOURCE, ''), written.config))) {
     return 'it did not read the settings written for the run, so nothing would hold the run to its rules. Check this runner’s Grok Build version';
   }
-  const rule = skipped!.map(recordOf).find((entry) => !anothersRule(stringOf(entry?.rule) ?? '', written.config));
+  const rule = skipped!.map(recordOf).find((entry) => !anothersRule(stringOf(entry?.rule) ?? '', written.folders));
   if (rule !== undefined) return `it skipped a rule (${stringOf(rule?.rule) ?? 'unnamed'}: ${stringOf(rule?.reason) ?? 'no reason given'}). Correct or remove that rule in this machine’s Grok Build settings`;
+  const warning = warnings!.map(recordOf).find((entry) => !expectedWarning(entry));
+  if (warning !== undefined) return `a setting did not load (${stringOf(warning?.path) ?? 'unnamed'}: ${stringOf(warning?.reason) ?? 'no reason given'}). Correct it in ${SYSTEM_FOLDER} if it is set there, or check this runner’s Grok Build version`;
   if (loaded < written.rules) return `it loaded ${loaded} of the ${written.rules} rules written for the run. Check this runner’s Grok Build version`;
   const enabled = (entries: unknown[]): Array<Record<string, unknown>> => entries.map((entry) => recordOf(entry) ?? {}).filter((entry) => entry.disabled !== true);
   const placeOf = (entry: Record<string, unknown>): string => stringOf(entry.path) ?? stringOf(recordOf(entry.source)?.path) ?? 'a place it did not name';

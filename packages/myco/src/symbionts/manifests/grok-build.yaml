@@ -101,8 +101,9 @@ runner:
     binary: grok
     signInHint:
       default: "Run grok login on this runner."
-    # Its own variables override the settings a run is given: none of the machine's reaches a run.
-    omitInherited: ['GROK_*', 'XAI_*']
+    # Its own variables override the settings a run is given, and the others sign it in, or its background service,
+    # with another provider's account: none of the machine's reaches a run.
+    omitInherited: ['GROK_*', 'XAI_*', 'CURSOR_*', 'AGENT_HOST_*', INFERENCE_PROXY_JWT, VM_DAEMON_AUTH_TOKEN, GROVE_AUTH_TOKEN, 'ANTHROPIC_*', 'OPENAI_*', 'GOOGLE_*', 'AWS_*']
     # A process of the run's own, never the background service it shares between the machine's sessions.
     launch: { kind: subcommand, args: [agent, --no-leader, stdio] }
     login: { kind: file, path: ~/.grok/auth.json, requires: [] }

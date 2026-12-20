@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import fs from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { writeRunDir, discardRunDir } from '@myco/runner/mcp-config.js';
 import * as directories from '@myco/runner/run-directory.js';
@@ -41,10 +41,13 @@ describe('run home correction gates', () => {
     const unknown = join(runs, 'run_unknown');
     const young = join(runs, 'run_young');
     const linkedHome = join(runs, 'run_linked_home');
+    const homeFiles = ['grok-build-home/auth.json', 'grok-build-home/config.toml', 'cursor-home/cli-config.json', 'cursor-home/acp-config.json'];
     for (const path of [old, unknown, young]) {
       mkdirSync(join(path, 'codex-home'), { recursive: true });
-      mkdirSync(join(path, 'grok-build-home'));
-      writeFileSync(join(path, 'grok-build-home', 'auth.json'), 'synthetic-provider-secret');
+      for (const file of homeFiles) {
+        mkdirSync(dirname(join(path, file)), { recursive: true });
+        writeFileSync(join(path, file), 'synthetic-provider-secret');
+      }
       writeFileSync(join(path, 'mcp.json'), 'synthetic-run-secret');
       writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-run-secret');
       symlinkSync(join(outside, 'auth.json'), join(path, 'codex-home', 'auth.json'));
@@ -61,7 +64,7 @@ describe('run home correction gates', () => {
     expect(readFileSync(join(unknown, 'keep.txt'), 'utf8')).toBe('unknown-owned-content');
     expect(existsSync(join(unknown, 'mcp.json'))).toBe(false);
     expect(existsSync(join(unknown, 'codex-home', 'config.toml'))).toBe(false);
-    expect(existsSync(join(unknown, 'grok-build-home', 'auth.json'))).toBe(false);
+    expect(homeFiles.filter((file) => existsSync(join(unknown, file)))).toEqual([]);
     expect(readFileSync(join(young, 'mcp.json'), 'utf8')).toBe('synthetic-run-secret');
     expect(existsSync(join(linkedHome, 'mcp.json'))).toBe(false);
     expect(readFileSync(join(outside, 'auth.json'), 'utf8')).toBe('synthetic-login-target');
