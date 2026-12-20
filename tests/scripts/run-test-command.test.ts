@@ -167,7 +167,7 @@ describe('non-Bun test command temp boundary', () => {
     });
   }
 
-  it.skipIf(process.platform === 'win32')('removes the root even when process-tree termination fails', () => {
+  it.skipIf(process.platform === 'win32')('removes the root even when a live process group refuses termination', () => {
     const parent = fs.mkdtempSync(path.join(scratch, 'kill-fault-'));
     const preload = path.join(scratch, 'kill-fault.mjs');
     fs.writeFileSync(preload, `
@@ -177,7 +177,9 @@ describe('non-Bun test command temp boundary', () => {
         return original(pid, signal);
       };
     `);
-    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.ts', 'node', '-e', '0'], {
+    // The child keeps the group live through cleanup and the output pipe open until it exits.
+    const command = "require('node:child_process').spawn('sleep', ['3'], { stdio: 'inherit' }).unref()";
+    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.ts', 'node', '-e', command], {
       env: { ...process.env, TMPDIR: parent, TEMP: parent, TMP: parent }, encoding: 'utf8',
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 1, stderr: expect.stringContaining('fixture signal refused') });
