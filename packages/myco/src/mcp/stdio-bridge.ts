@@ -2,7 +2,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { credentialRequiredError } from './credential-refusal.js';
-import { DEPLOYMENT_HEARTBEAT_INTERVAL_MS, DEPLOYMENT_SELF_HEAL_MAX_ATTEMPTS, declaredCredentialSource, deploymentTransport, probeDeploymentHealth, resolveDeploymentUpstream, soleDeploymentUpstream } from './deployment-upstream.js';
+import { DEPLOYMENT_HEARTBEAT_INTERVAL_MS, DEPLOYMENT_SELF_HEAL_MAX_ATTEMPTS, declaredCredentialSource, deploymentTransport, probeDeploymentHealth, resolveDeploymentUpstream, soleDeploymentUpstream, type DeploymentResume } from './deployment-upstream.js';
 import { bootstrapClientRoots, refuseClientRoots, type RootsBootstrap } from './client-roots.js';
 import type { DeploymentUpstream } from './deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
@@ -115,7 +115,7 @@ interface UpstreamSource {
 
   first(): Promise<Upstream | null>;
 
-  resolve(): Upstream | null;
+  resolve(resume?: DeploymentResume): Upstream | null;
 
   validate(): void;
 
@@ -144,11 +144,11 @@ function deploymentUpstreamSource(source: CredentialSource, clientDestination?: 
     destination = selected;
     return upstream;
   };
-  const resolve = (): Upstream | null => {
+  const resolve = (resume?: DeploymentResume): Upstream | null => {
     const upstream = current();
     if (upstream === null) return null;
     return {
-      transport: deploymentTransport(upstream),
+      transport: deploymentTransport(upstream, {}, undefined, resume),
       probe: () => probeDeploymentHealth(upstream.healthUrl),
       label: `deployment ${upstream.mcpUrl.origin} project ${upstream.projectId} (credential: ${source})`,
     };
@@ -205,26 +205,50 @@ export async function main(): Promise<void> {
 
 async function runBridge(source: CredentialSource, downstream: StdioServerTransport, bootstrap?: RootsBootstrap): Promise<void> {
   const upstreamSource = deploymentUpstreamSource(source, bootstrap?.destination);
-  const initial = await upstreamSource.first();
-  if (!initial) {
+  let contextInvalidated = false;
+  let initialization: { resolve: () => void; reject: (error: Error) => void } | undefined;
+  let held: DeploymentResume | undefined;
+  // The connection each request from the agent was last sent on: only that connection's answer reaches the agent, once.
+  const owners = new Map<number | string, StreamableHTTPClientTransport>();
+  const owns = (t: StreamableHTTPClientTransport): boolean => [...owners.values()].includes(t);
+  let reconnectInFlight: Promise<boolean> | null = null;
+
+  function remember(t: StreamableHTTPClientTransport): void {
+    if (t.sessionId) held = { sessionId: t.sessionId, ...(t.protocolVersion === undefined ? {} : { protocolVersion: t.protocolVersion }) };
+  }
+
+  /** Retires a replaced connection once no request still waits on it, or after the send timeout. */
+  async function drainTransport(t: StreamableHTTPClientTransport): Promise<void> {
+    const deadline = Date.now() + UPSTREAM_SEND_TIMEOUT_MS;
+    while (owns(t) && Date.now() < deadline) await sleepMs(20);
+    t.onmessage = undefined;
+    try { await t.close(); } catch (err) {
+      logErr(`self-heal: old upstream close errored (ignored): ${(err as Error).message}`);
+    }
+  }
+
+  const started = upstreamSource.resolve();
+  if (!started) {
     if (bootstrap) throw new Error('The selected Deployment is unavailable; reconnect Myco tools after restoring it');
     logErr(`${upstreamSource.describe}: no upstream to bridge stdio MCP to`);
     process.exit(1);
   }
+  if (!(await started.probe())) {
+    if (bootstrap) throw new Error('The selected Deployment is unavailable; reconnect Myco tools after restoring it');
+    logErr(`${started.label}: health probe failed at startup`);
+    process.exit(1);
+  }
+  const initial = started;
 
   logErr(`bridge starting (pid=${process.pid}, ppid=${process.ppid}, upstream=${initial.label})`);
 
   let upstream = initial.transport;
-
   let probe = initial.probe;
-  let contextInvalidated = false;
-  let initialization: { resolve: () => void; reject: (error: Error) => void } | undefined;
-
-  let reconnectInFlight: Promise<boolean> | null = null;
 
   function wireUpstream(t: StreamableHTTPClientTransport): void {
     t.onmessage = (msg) => {
       if (contextInvalidated) return;
+      remember(t);
       if (initialization && !('method' in msg) && msg.id === bootstrap?.initialize.id) {
         const pending = initialization;
         initialization = undefined;
@@ -232,6 +256,10 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
         else pending.resolve();
         return;
       }
+      if (!('method' in msg) && 'id' in msg && msg.id !== undefined) {
+        if (owners.get(msg.id) !== t) { logErr(`dropped an answer (id=${msg.id}) from a connection that no longer holds its request`); return; }
+        owners.delete(msg.id);
+      } else if (t !== upstream && !owns(t)) return;
       downstream.send(msg).catch((err: Error) => logErr(`downstream send failed: ${err.message}`));
     };
     t.onclose = () => {
@@ -270,7 +298,7 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
           const backoffIdx = Math.min(attempt - 1, SELF_HEAL_PROBE_BACKOFFS_MS.length - 1);
           await sleepMs(SELF_HEAL_PROBE_BACKOFFS_MS[backoffIdx]!);
         }
-        const rebuilt = upstreamSource.resolve();
+        const rebuilt = upstreamSource.resolve(held);
         if (!rebuilt) {
           if (attempt === 0 || attempt % 5 === 0) {
             logErr(`self-heal: attempt ${attempt + 1} — ${upstreamSource.describe} has no upstream yet, retrying`);
@@ -292,18 +320,16 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
         const old = upstream;
         old.onclose = undefined;
         old.onerror = undefined;
-        old.onmessage = undefined;
-        try { await old.close(); } catch (err) {
-          logErr(`self-heal: old upstream close errored (ignored): ${(err as Error).message}`);
-        }
         try { upstreamSource.validate(); }
         catch (error) { await rebuilt.transport.close(); throw error; }
         upstream = rebuilt.transport;
         probe = rebuilt.probe;
         wireUpstream(upstream);
+        void drainTransport(old);
         try {
           await upstream.start();
-          await primeUpstream(upstream, bootstrap);
+          if (held === undefined) await primeUpstream(upstream, bootstrap);
+          remember(upstream);
           logErr(`self-heal: upstream rebuilt (${rebuilt.label}) after ${attempt + 1} attempts`);
           return true;
         } catch (err) {
@@ -336,6 +362,7 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
       try {
         if (contextInvalidated) throw new Error('Client roots changed; reconnect Myco tools');
         upstreamSource.validate();
+        if (isJsonRpcRequest(msg)) owners.set(msg.id, upstream);
         await withTimeout(upstream.send(msg), UPSTREAM_SEND_TIMEOUT_MS, 'upstream.send');
       } catch (err) {
         const errMsg = (err as Error).message;
@@ -355,6 +382,7 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
 
   function respondWithError(originalMsg: unknown, reason: string): void {
     if (!isJsonRpcRequest(originalMsg)) return; // notifications get no response
+    owners.delete(originalMsg.id);
     const errorResponse = {
       jsonrpc: '2.0' as const,
       id: originalMsg.id,
@@ -378,6 +406,7 @@ async function runBridge(source: CredentialSource, downstream: StdioServerTransp
   try {
     await upstream.start();
     await primeUpstream(upstream, bootstrap);
+    remember(upstream);
     if (bootstrap) bootstrap.release(pump);
     else {
       downstream.onmessage = pump;

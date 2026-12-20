@@ -71,14 +71,21 @@ function upstreamWithHeaders(serverUrl: string, headers: Record<string, string>,
   };
 }
 
+/** A resumed connection to the same Deployment: the hint and protocol version the previous transport held. */
+export interface DeploymentResume {
+  sessionId: string;
+  protocolVersion?: string;
+}
+
 /** A fresh client transport to the Deployment's `/mcp`, carrying the member headers on every request, over `fetchImpl` when one is given. */
 export function deploymentTransport(
   upstream: DeploymentUpstream,
   extraHeaders: Record<string, string> = {},
   fetchImpl?: FetchLike,
+  resume?: DeploymentResume,
 ): StreamableHTTPClientTransport {
   const requests = maskedMcpRequests({ ...upstream.headers, ...extraHeaders }, upstream.mycoHome, fetchImpl);
-  return new StreamableHTTPClientTransport(upstream.mcpUrl, requests);
+  return new StreamableHTTPClientTransport(upstream.mcpUrl, resume === undefined ? requests : { ...requests, sessionId: resume.sessionId, ...(resume.protocolVersion === undefined ? {} : { protocolVersion: resume.protocolVersion }) });
 }
 
 /** True when the Deployment answers its health route. */

@@ -77,6 +77,8 @@ myco server status --target cloudflare
 
 Take a verified full backup before a local storage-format change. Cloudflare saves a D1 Time Travel bookmark before advancing an existing database's schema; a Worker rollback alone leaves that database unchanged. Follow [Update and recover an update](self-hosting.md#update-and-recover-an-update) for bookmarks, rollback and full recovery. After updating, check dashboard sign-in, new capture and runner contact.
 
+After an update that adds a tool, start a new Codex session. A connected Codex session keeps the tool list it read when it started, and a call for a tool that list does not name is refused by Codex before Myco sees it. Connections made before this release still need one reconnect.
+
 <a id="upgrading-from-myco-14"></a>
 
 ### The update that places people in projects

@@ -36,12 +36,13 @@ import { acceptedActions } from '../core/run-postconditions.js';
 import { RunWorkOff, RunWriteExpired } from '../core/run-write-store.js';
 import type { RunAccount } from '../core/run-account.js';
 import { isServedTool, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
+import { TASK_TOOLS } from '../core/task-catalogue.js';
 import { emit } from '../telemetry.js';
 import { principalFields, refusalOf, type ProtocolContext } from './context.js';
 import { TOOL_DEFINITIONS, definitionOf, offeringOps, type ToolDefinition } from './definitions.js';
 import { externalDefinitions, isExternalCall } from './external.js';
 import { entryFor, opOf, type RegistryEntry } from './registry.js';
-import { isRunCall, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
+import { isRunCall, runAllowlist, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
 import { REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { RUN_ANSWER_BYTES } from '../core/read-window.js';
 import { answerBytes } from '../core/material-pages.js';
@@ -49,7 +50,7 @@ import { normalizeInput, ToolError, unknownTool, validateInput, type ToolInput }
 import { SessionMaterialPendingError } from '../db/sessions/material.js';
 import { GrantEndedError } from '../auth/write-authority-store.js';
 import { TokenRevokedError } from '../telemetry.js';
-import { admittedAccount } from '../auth/authorization.js';
+import { admittedAccount, projectsAction, type AuthorizationSubject } from '../auth/authorization.js';
 import { authorizeTool, toolProjection } from '../auth/mcp-authorization.js';
 import { MemberWriteRefused, ProjectWriteRefused } from '../auth/member-write-store.js';
 import { isOperationHandler } from '../auth/operation-handler.js';
@@ -243,6 +244,49 @@ export async function authorizedDefinitionsFor(ctx: ProtocolContext): Promise<re
   });
 }
 
+/** The fields `tools/list` writes for one definition. */
+export function listedTools(definitions: readonly ToolDefinition[]) {
+  return definitions.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema as unknown as Tool['inputSchema'], annotations: d.annotations }));
+}
+
+const OFFER = 'offer';
+
+function offerSubject(kind: 'member' | 'grant' | 'run', role: 'member' | 'admin' = 'member'): AuthorizationSubject {
+  if (kind === 'member') return { kind, deploymentId: OFFER, transport: 'mcp', live: true, memberId: OFFER, role };
+  if (kind === 'grant') return { kind, deploymentId: OFFER, transport: 'mcp', live: true, grantId: OFFER, projectId: OFFER };
+  return { kind, deploymentId: OFFER, transport: 'mcp', live: true, projectId: OFFER, runId: OFFER, tokenId: OFFER, attempt: 1 };
+}
+
+function offerPrincipal(kind: 'member' | 'grant' | 'run', task: string | null = null, dryRun = false): ProtocolContext['principal'] {
+  if (kind === 'member') return { kind, memberId: OFFER, machineId: OFFER, tokenId: OFFER };
+  if (kind === 'grant') return { kind, grantId: OFFER };
+  return { kind, runId: OFFER, task, tokenId: OFFER, allow: runAllowlist(task === null ? [] : TASK_TOOLS[task] ?? [], { dryRun }) };
+}
+
+function staticallyOffered(surface: Surface, subject: AuthorizationSubject): ToolDefinition[] {
+  return filterDefinitions(surface, (name, op) => {
+    if (!surface.allows(name, op)) return false;
+    const declaration = surface.entryFor(name, op)?.authorization;
+    return !!declaration && projectsAction(subject, declaration, {
+      projectId: subject.projectId, runId: subject.runId, tokenId: subject.tokenId, attempt: subject.attempt,
+    });
+  });
+}
+
+/**
+ * The listing this kind of caller is offered, after the registry and policy
+ * filters, with the wire fields `tools/list` writes. Worked out from the
+ * catalogues and fixed subject evidence: no database read.
+ */
+export function listedOfferForKind(kind: 'member' | 'grant' | 'run') {
+  if (kind === 'member') {
+    return (['member', 'admin'] as const).map((role) => listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('member') }), offerSubject('member', role))));
+  }
+  if (kind === 'grant') return listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('grant') }), offerSubject('grant')));
+  return Object.keys(TASK_TOOLS).flatMap((task) => [false, true].map((dryRun) =>
+    listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('run', task, dryRun) }), offerSubject('run')))));
+}
+
 const MEMBER_WRITE_ENDED = 'Nothing was saved: the credential behind this call is no longer live (rotated, revoked or expired), or its member was removed. Repeat this call; if it is refused again, run `myco member join` with a new invitation and repeat it.';
 const MEMBER_WRITE_CHANGED = 'Nothing was saved: what this member may do on this Deployment changed while the call ran. Repeat this call.';
 const PROJECT_WRITE_CHANGED = 'Nothing was saved: the Project this call names, or this member\'s access to it, changed while the call ran. Repeat this call.';
@@ -298,15 +342,15 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
  * storage fault — is handed to `onFailure` for the pipeline to answer as
  * retryable, with the JSON-RPC error that leaves the transport standing in.
  */
-export function createProtocolServer(ctx: ProtocolContext, version: string, onFailure: (err: unknown) => void): Server {
+export function createProtocolServer(ctx: ProtocolContext, version: string, onFailure: (err: unknown) => void, onToolCall?: () => void): Server {
   const server = new Server(
     { name: SERVER_NAME, version },
-    { capabilities: { tools: {} }, instructions: surfaceFor(ctx).instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
+    { capabilities: { tools: { listChanged: true } }, instructions: surfaceFor(ctx).instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
   );
 
   server.setRequestHandler('tools/list', async () => {
     try {
-      return { tools: (await authorizedDefinitionsFor(ctx)).map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema as unknown as Tool['inputSchema'], annotations: d.annotations })) };
+      return { tools: listedTools(await authorizedDefinitionsFor(ctx)) };
     } catch (error) {
       if (!(error instanceof ToolError)) onFailure(error);
       throw toolError(error instanceof ToolError ? error : new ToolError('tool_call_failed', 'the Deployment could not list tools'));
@@ -314,6 +358,7 @@ export function createProtocolServer(ctx: ProtocolContext, version: string, onFa
   });
 
   server.setRequestHandler('tools/call', async (request) => {
+    onToolCall?.();
     const { name, arguments: args } = request.params;
     // Every call a run's surface admits is recorded against the run, answered or
     // failed, with what a failure said: an empty list against a closed run is how

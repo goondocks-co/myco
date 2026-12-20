@@ -28,7 +28,7 @@ function protocol() {
 it('finishes local initialization before requesting roots and isolates roots response IDs from queued client requests', async () => {
   const probe = protocol();
   const response = await probe.initialize();
-  expect(response).toMatchObject({ id: 0, result: { protocolVersion: '2025-11-25', instructions: SERVER_INSTRUCTIONS, capabilities: { tools: {} } } });
+  expect(response).toMatchObject({ id: 0, result: { protocolVersion: '2025-11-25', instructions: SERVER_INSTRUCTIONS, capabilities: { tools: { listChanged: true } } } });
   expect(probe.messages).toHaveLength(1);
   probe.send({ method: 'notifications/initialized' });
   await probe.tick();

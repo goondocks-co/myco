@@ -560,7 +560,7 @@ export function createServer(deps: ServerDeps) {
       const decision = await authorizeHttp(env, route.authorization, { kind: 'grant', projectId: auth.projectId, grantId: auth.grantId }, {}, now);
       if (decision.kind === 'refused') return unauthorized();
       await touchGrant(env.db, auth.grantId, now);
-      return await spoken(route, decision, env, body.text, now);
+      return await spoken(route, decision, env, body.text, now, request);
     } catch (err) {
       emit({ kind: 'mcp_error', grantId: auth.grantId, error_class: classify(err, errorClassifierOf(env)) });
       return unavailableFor(route);
@@ -645,7 +645,7 @@ export function createServer(deps: ServerDeps) {
       if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
       const decision = await authorizeHttp(env, route.authorization, principal, {}, now);
       if (decision.kind === 'refused') return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-      return spoken(route, decision, env, body.text, now);
+      return spoken(route, decision, env, body.text, now, request);
     }
     const projectId = speaksProtocol(route) && header && normalizeRemote(header) ? header : requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'project_header');
@@ -695,7 +695,7 @@ export function createServer(deps: ServerDeps) {
       }
       const admission = await admit(body.text);
       if (admission instanceof Response) return admission;
-      if (speaksProtocol(route)) return await spoken(route, admission, env, body.text, now, projectId);
+      if (speaksProtocol(route)) return await spoken(route, admission, env, body.text, now, request, projectId);
       const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
         { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
       return await memberMachineSettings(request, env, auth, admission, answered, route);
@@ -705,12 +705,12 @@ export function createServer(deps: ServerDeps) {
   }
 
   /** Answers a protocol body for whichever principal the decision admitted. `projectId` is the default a member's request named, which a call may name past. */
-  async function spoken(route: ProtocolRoute, decision: Authorized, env: ServerEnv, text: string, now: number, projectId?: string): Promise<Response> {
+  async function spoken(route: ProtocolRoute, decision: Authorized, env: ServerEnv, text: string, now: number, request: Request, projectId?: string): Promise<Response> {
     if (!isOperationHandler(route.protocol, route.authorization)) return refusalResponse(shapeOf(route), 'not_admin', NOT_ADMIN, 'terminal');
     let body: { json: unknown } | null;
     try { body = { json: JSON.parse(text) }; } catch { body = null; }
     const { db: _store, ...bindings } = env;
-    return route.protocol.invoke(decision, { env: bindings, projectId, body, now }, deps.now);
+    return route.protocol.invoke(decision, { env: bindings, projectId, body, now, accept: request.headers.get('accept'), sessionHint: request.headers.get('mcp-session-id') }, deps.now);
   }
 
   /** Runs a registered operation over the credential a member presented. It receives the decision and the body, and no Project the request named. */
@@ -852,7 +852,7 @@ export function createServer(deps: ServerDeps) {
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), held.task === CARD_TASK ? `${body.reason}. ${CARD_WRITE_BOUND}` : body.reason, 'body_cap');
-      return await spoken(route, decision, env, body.text, now);
+      return await spoken(route, decision, env, body.text, now, request);
     } catch (err) {
       return failed(env, auth, route, err);
     }

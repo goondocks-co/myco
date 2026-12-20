@@ -130,14 +130,10 @@ describe('POST /mcp', () => {
     const { env, t1, sqlite } = await setup();
     const before = sqlite.query('SELECT COUNT(*) AS count FROM projects').get();
     const anonymous = await worker.fetch(new Request('https://s/mcp', { method: 'POST', headers: { 'cf-connecting-ip': '1.2.3.4' }, body: rpc('tools/list') }), env);
-    expect(anonymous.status).toBe(401);
     const noProject = await worker.fetch(post(t1.token, rpc('tools/list'), { [PROJECT_HEADER]: '' }), env);
-    expect(noProject.status).toBe(200);
-    const body = await noProject.json() as any;
-    expect(body.result.tools.map((t: any) => t.name)).toEqual(TOOL_DEFINITIONS.map(d => d.name));
     const initialized = await worker.fetch(post(t1.token, rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'global-test', version: '1' } }), { [PROJECT_HEADER]: '' }), env);
-    expect((await initialized.json() as any).result.serverInfo.name).toBe('myco');
-    expect(sqlite.query('SELECT COUNT(*) AS count FROM projects').get()).toEqual(before);
+    expect({ anonymous: anonymous.status, listed: noProject.status, tools: ((await noProject.json()) as any).result.tools.map((t: any) => t.name), name: ((await initialized.json()) as any).result.serverInfo.name, projects: sqlite.query('SELECT COUNT(*) AS count FROM projects').get() })
+      .toEqual({ anonymous: 401, listed: 200, tools: TOOL_DEFINITIONS.map(d => d.name), name: 'myco', projects: before });
   });
 
   it('resolves each call independently and never registers a stale connection default', async () => {
@@ -153,11 +149,8 @@ describe('POST /mcp', () => {
       return (id: number) => replies.find(r => r.id === id)!.result;
     };
     const answer = await answers(t1.token);
-    expect(answer(1).structuredContent.result).toEqual(MISSING);
-    expect(answer(2).structuredContent.result.total).toBe(0);
     const listed = (reply: any) => reply.structuredContent.result.projects.map((p: { id: string }) => p.id).sort();
-    expect(listed(answer(3))).toEqual(['proj_1', 'proj_2']);
-    expect(answer(4).tools.length).toBeGreaterThan(0);
+    expect({ missing: answer(1).structuredContent.result, total: answer(2).structuredContent.result.total, projects: listed(answer(3)), tools: answer(4).tools.length > 0 }).toEqual({ missing: MISSING, total: 0, projects: ['proj_1', 'proj_2'], tools: true });
     sqlite.run("UPDATE member_credentials SET rotates=0, purpose='sandbox', bound_project_id='proj_2', source_enrollment_id='e' WHERE id=?", [t2.tokenId]);
     expect(listed((await answers(t2.token))(3))).toEqual(['proj_2']);
   });
@@ -178,15 +171,11 @@ describe('POST /mcp', () => {
     const { env, t1, call, sqlite } = await setup();
     const before = sqlite.query('SELECT COUNT(*) AS count FROM projects').get();
     await call(t1.token, 'myco_spores', { op: 'list' });
-    for (const args of [{ op: 'list' }, { op: 'list', project: 'unknown_project' }]) {
-      const response = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_spores', arguments: args }), { [PROJECT_HEADER]: '' }), env);
-      expect((await response.json() as any).result.structuredContent.result.code).toBe('invalid_input');
-    }
-    const response = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list', project: FIXTURE_PROJECT } }), { [PROJECT_HEADER]: '' }), env);
-    expect((await response.json() as any).result.structuredContent.result.total).toBe(0);
-    expect(sqlite.query('SELECT COUNT(*) AS count FROM projects').get()).toEqual(before);
+    const refused = await Promise.all([{ op: 'list' }, { op: 'list', project: 'unknown_project' }].map(async (args) => ((await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_spores', arguments: args }), { [PROJECT_HEADER]: '' }), env)).json()) as any).result.structuredContent.result.code));
+    const named = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list', project: FIXTURE_PROJECT } }), { [PROJECT_HEADER]: '' }), env);
     const malformed = await worker.fetch(post(t1.token, rpc('tools/list'), { [PROJECT_HEADER]: 'invalid project' }), env);
-    expect((await malformed.json() as any).error.data.code).toBe('project_header');
+    expect({ refused, total: ((await named.json()) as any).result.structuredContent.result.total, projects: sqlite.query('SELECT COUNT(*) AS count FROM projects').get(), header: ((await malformed.json()) as any).error.data.code })
+      .toEqual({ refused: ['invalid_input', 'invalid_input'], total: 0, projects: before, header: 'project_header' });
   });
 
   it('refuses a body that is not JSON-RPC as a parse error at 400, in the same envelope', async () => {
@@ -201,46 +190,35 @@ describe('POST /mcp', () => {
   it('lists the seven tools as the definitions declare them', async () => {
     const { env, t1 } = await setup();
     const res = await worker.fetch(post(t1.token, rpc('tools/list')), env);
-    expect(res.status).toBe(200);
-    const body = await res.json() as any;
-    expect(body.result.tools).toEqual(TOOL_DEFINITIONS.map((d) => {
+    expect({ status: res.status, tools: ((await res.json()) as any).result.tools }).toEqual({ status: 200, tools: TOOL_DEFINITIONS.map((d) => {
       const op = d.inputSchema.properties.op;
       const unserved = UNSERVED_OPS[d.name];
       const inputSchema = op?.enum && unserved
         ? { ...d.inputSchema, properties: { ...d.inputSchema.properties, op: { ...op, enum: op.enum.filter((value) => typeof value === 'string' && !Object.hasOwn(unserved, value)) } } }
         : d.inputSchema;
       return { name: d.name, description: d.description, inputSchema, annotations: d.annotations };
-    }));
+    }) });
   });
 
   it('answers an unknown tool as a JSON-RPC error, and bad arguments, an undeclared op, and a not-yet-served op as refused results naming their code', async () => {
     const { call, t1 } = await setup();
-    expect((await call(t1.token, 'myco_nope')).error.data.code).toBe('unknown_tool');
     const missing = await call(t1.token, 'myco_search');
-    expect({ isError: missing.body.result.isError, text: JSON.parse(missing.body.result.content[0].text), code: missing.result.code }).toEqual({ isError: true, text: missing.result, code: 'invalid_input' });
-    expect((await call(t1.token, 'myco_sessions', { op: 'purge' })).result.code).toBe('invalid_input');
-    expect((await call(t1.token, 'myco_search', { query: 'anything' })).result).toMatchObject({ hits: [], mode: 'fts', provider_unavailable: true });
-    expect((await call(t1.token, 'myco_search', { query: 'a\u0000b' })).result).toMatchObject({ code: 'invalid_input', error: expect.stringContaining('control characters') });
+    expect({ unknown: (await call(t1.token, 'myco_nope')).error.data.code, missing: { isError: missing.body.result.isError, text: JSON.parse(missing.body.result.content[0].text), code: missing.result.code }, purge: (await call(t1.token, 'myco_sessions', { op: 'purge' })).result.code, search: (await call(t1.token, 'myco_search', { query: 'anything' })).result, control: (await call(t1.token, 'myco_search', { query: 'a\u0000b' })).result, notifications: (await call(t1.token, 'myco_cortex', { op: 'notifications' })).result.code, skill: (await call(t1.token, 'myco_search', { query: 'q', type: 'skill' })).result.code })
+      .toEqual({ unknown: 'unknown_tool', missing: { isError: true, text: missing.result, code: 'invalid_input' }, purge: 'invalid_input', search: expect.objectContaining({ hits: [], mode: 'fts', provider_unavailable: true }), control: expect.objectContaining({ code: 'invalid_input', error: expect.stringContaining('control characters') }), notifications: 'not_served', skill: 'invalid_input' });
     for (const [name, args] of [['myco_plans', { op: 'delete', id: 'x' }], ['myco_cortex', { op: 'digest' }]] as const)
       expect((await call(t1.token, name, args)).result, name).toMatchObject({ code: 'not_served', error: expect.stringContaining('not offered') });
-    expect((await call(t1.token, 'myco_cortex', { op: 'notifications' })).result.code).toBe('not_served');
-    expect((await call(t1.token, 'myco_search', { query: 'q', type: 'skill' })).result.code).toBe('invalid_input');
   });
 
   it('records, reads, lists, supersedes and consolidates spores under the built-in user agent', async () => {
     const { call, sqlite, t1 } = await setup();
     const saved = (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'the first thing', tags: ['a', 'b'] })).result;
-    expect({ type: saved.observation_type, status: saved.status, shape: /^gotcha-[0-9a-f]{8}$/.test(saved.id) }).toEqual({ type: 'gotcha', status: 'active', shape: true });
-    expect((sqlite.query(`SELECT agent_id, session_id, tags FROM spores WHERE id = ?`).get(saved.id) as any)).toEqual({ agent_id: 'user', session_id: null, tags: 'a, b' });
-
     const got = (await call(t1.token, 'myco_spores', { op: 'get', id: saved.id })).result;
-    expect({ id: got.id, observation_type: got.observation_type, content: got.content, superseded_by: got.superseded_by }).toEqual({ id: saved.id, observation_type: 'gotcha', content: 'the first thing', superseded_by: [] });
+    expect({ type: saved.observation_type, status: saved.status, shape: /^gotcha-[0-9a-f]{8}$/.test(saved.id), row: sqlite.query(`SELECT agent_id, session_id, tags FROM spores WHERE id = ?`).get(saved.id), got: { id: got.id, observation_type: got.observation_type, content: got.content, superseded_by: got.superseded_by } })
+      .toEqual({ type: 'gotcha', status: 'active', shape: true, row: { agent_id: 'user', session_id: null, tags: 'a, b' }, got: { id: saved.id, observation_type: 'gotcha', content: 'the first thing', superseded_by: [] } });
 
     const second = (await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'the second thing' })).result;
     const superseded = (await call(t1.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, expect_revision: 0, reason: 'replaced' })).result;
-    expect(superseded).toEqual({ old_spore: saved.id, new_spore: second.id, status: 'superseded' });
-    expect((await call(t1.token, 'myco_spores', { op: 'get', id: saved.id })).result.superseded_by).toEqual([second.id]);
-    expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE spore_id = ?`).get(saved.id) as any).c).toBe(1);
+    expect({ superseded, by: (await call(t1.token, 'myco_spores', { op: 'get', id: saved.id })).result.superseded_by, events: (sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE spore_id = ?`).get(saved.id) as any).c }).toEqual({ superseded: { old_spore: saved.id, new_spore: second.id, status: 'superseded' }, by: [second.id], events: 1 });
 
     const listed = (await call(t1.token, 'myco_spores', { op: 'list', status: 'active' })).result;
     expect({ total: listed.total, ids: listed.spores.map((s: any) => s.id), hasMore: listed.has_more, cursor: listed.cursor })
@@ -253,17 +231,12 @@ describe('POST /mcp', () => {
     const searched = await call(t1.token, 'myco_spores', { op: 'list', search: 'second' });
     expect({ code: searched.result?.code, message: searched.result?.error })
       .toEqual({ code: 'invalid_input', message: expect.stringMatching(/^Not read: myco_spores list; search is not a list filter.*Next call: myco_search \{"query":"second","type":"spore","mode":"fts"\}\.$/) });
-    expect((await call(t1.token, 'myco_spores', { op: 'list', search: 'second', status: 'active', observation_type: 'decision' })).result?.error)
-      .toMatch(/Next call: myco_search \{"query":"second","type":"spore","mode":"fts","status":"active","observation_type":"decision"\}\.$/);
-    expect((await call(t1.token, 'myco_spores', { op: 'list', offset: 1 })).result?.error).toMatch(/Next call: myco_spores \{"op":"list","cursor":/);
-    expect((await call(t1.token, 'myco_spores', { op: 'list', cursor: 'nope' })).result.error).toMatch(/^Not read: cursor "nope".*Next call: myco_spores/);
-
+    expect({ filtered: (await call(t1.token, 'myco_spores', { op: 'list', search: 'second', status: 'active', observation_type: 'decision' })).result?.error, offset: (await call(t1.token, 'myco_spores', { op: 'list', offset: 1 })).result?.error, cursor: (await call(t1.token, 'myco_spores', { op: 'list', cursor: 'nope' })).result.error })
+      .toEqual({ filtered: expect.stringMatching(/Next call: myco_search \{"query":"second","type":"spore","mode":"fts","status":"active","observation_type":"decision"\}\.$/), offset: expect.stringMatching(/Next call: myco_spores \{"op":"list","cursor":/), cursor: expect.stringMatching(/^Not read: cursor "nope".*Next call: myco_spores/) });
     const consolidated = (await call(t1.token, 'myco_spores', { op: 'consolidate', source_spore_ids: [second.id], consolidated_content: 'wisdom', observation_type: 'wisdom' })).result;
-    expect({ sources: consolidated.sources_consolidated, status: consolidated.status }).toEqual({ sources: 1, status: 'consolidated' });
-    expect((sqlite.query(`SELECT status FROM spores WHERE id = ?`).get(second.id) as any).status).toBe('consolidated');
+    expect({ sources: consolidated.sources_consolidated, status: consolidated.status, stored: (sqlite.query(`SELECT status FROM spores WHERE id = ?`).get(second.id) as any).status }).toEqual({ sources: 1, status: 'consolidated', stored: 'consolidated' });
 
-    expect((await call(t1.token, 'myco_spores', { op: 'get', id: 'nope' })).result).toEqual({ ok: false, error: 'Spore not found' });
-    expect((await call(t1.token, 'myco_spores', { op: 'obsolete', id: 'nope', reason: 'r' })).result).toEqual({ ok: false, error: 'spore_id not found' });
+    expect({ get: (await call(t1.token, 'myco_spores', { op: 'get', id: 'nope' })).result, obsolete: (await call(t1.token, 'myco_spores', { op: 'obsolete', id: 'nope', reason: 'r' })).result }).toEqual({ get: { ok: false, error: 'Spore not found' }, obsolete: { ok: false, error: 'spore_id not found' } });
   });
 
   it('files a spore under the session the caller names, storing no prompt, and answers one refusal for every id the caller\'s machine does not hold', async () => {
@@ -281,16 +254,11 @@ describe('POST /mcp', () => {
     expect(sqlite.query(`SELECT session_id, prompt_id FROM spores WHERE id = ?`).get(saved.id)).toEqual({ session_id: 'sess_mine', prompt_id: null });
 
     const refusal = { ok: false, error: expect.stringContaining('session_id not found') };
-    expect((await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'x', session_id: 'sess_nowhere' })).result).toEqual(refusal);
-    expect((await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'x', session_id: 'sess_theirs' })).result).toEqual(refusal);
-    expect((sqlite.query(`SELECT COUNT(*) c FROM spores WHERE content = 'x'`).get() as any).c).toBe(0);
+    expect({ nowhere: (await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'x', session_id: 'sess_nowhere' })).result, theirs: (await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'x', session_id: 'sess_theirs' })).result, saved: (sqlite.query(`SELECT COUNT(*) c FROM spores WHERE content = 'x'`).get() as any).c }).toEqual({ nowhere: refusal, theirs: refusal, saved: 0 });
 
     const second = (await call(t1.token, 'myco_spores', { op: 'save', type: 'decision', content: 'replacement', session_id: 'sess_mine' })).result;
-    expect((await call(t1.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, session_id: 'sess_theirs' })).result).toEqual(refusal);
-    expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events`).get() as any).c).toBe(0);
-
-    expect((await call(t1.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, session_id: 'sess_mine' })).result.status).toBe('superseded');
-    expect(sqlite.query(`SELECT session_id FROM resolution_events WHERE spore_id = ?`).get(saved.id)).toEqual({ session_id: 'sess_mine' });
+    expect({ foreign: (await call(t1.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, session_id: 'sess_theirs' })).result, events: (sqlite.query(`SELECT COUNT(*) c FROM resolution_events`).get() as any).c }).toEqual({ foreign: refusal, events: 0 });
+    expect({ status: (await call(t1.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, session_id: 'sess_mine' })).result.status, session: sqlite.query(`SELECT session_id FROM resolution_events WHERE spore_id = ?`).get(saved.id) }).toEqual({ status: 'superseded', session: { session_id: 'sess_mine' } });
 
     const got = (await call(t1.token, 'myco_spores', { op: 'get', id: second.id })).result;
     expect({ predecessors: got.predecessors, superseded_by: got.superseded_by }).toEqual({ predecessors: [saved.id], superseded_by: [] });
@@ -308,14 +276,10 @@ describe('POST /mcp', () => {
     const b = (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'b' })).result;
 
     const merged = (await call(t1.token, 'myco_spores', { op: 'consolidate', source_spore_ids: [a.id, b.id], consolidated_content: 'wisdom', observation_type: 'wisdom', session_id: 'sess_mine' })).result;
-    expect(merged.sources_consolidated).toBe(2);
-    expect(sqlite.query(`SELECT session_id, prompt_id FROM spores WHERE id = ?`).get(merged.new_spore_id)).toEqual({ session_id: 'sess_mine', prompt_id: null });
-    expect(sqlite.query(`SELECT session_id, COUNT(*) c FROM resolution_events WHERE new_spore_id = ? GROUP BY session_id`).get(merged.new_spore_id)).toEqual({ session_id: 'sess_mine', c: 2 });
+    expect({ sources: merged.sources_consolidated, spore: sqlite.query(`SELECT session_id, prompt_id FROM spores WHERE id = ?`).get(merged.new_spore_id), events: sqlite.query(`SELECT session_id, COUNT(*) c FROM resolution_events WHERE new_spore_id = ? GROUP BY session_id`).get(merged.new_spore_id) }).toEqual({ sources: 2, spore: { session_id: 'sess_mine', prompt_id: null }, events: { session_id: 'sess_mine', c: 2 } });
 
     const third = (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'c' })).result;
-    expect((await call(t1.token, 'myco_spores', { op: 'obsolete', id: third.id, reason: 'gone', session_id: 'sess_theirs' })).result).toEqual({ ok: false, error: expect.stringContaining('session_id not found') });
-    expect(sqlite.query(`SELECT status FROM spores WHERE id = ?`).get(third.id)).toEqual({ status: 'active' });
-    expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE spore_id = ?`).get(third.id) as any).c).toBe(0);
+    expect({ refused: (await call(t1.token, 'myco_spores', { op: 'obsolete', id: third.id, reason: 'gone', session_id: 'sess_theirs' })).result, status: sqlite.query(`SELECT status FROM spores WHERE id = ?`).get(third.id), events: (sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE spore_id = ?`).get(third.id) as any).c }).toEqual({ refused: { ok: false, error: expect.stringContaining('session_id not found') }, status: { status: 'active' }, events: 0 });
   });
 
   it('saves a plan by its file on the key a member hook derives, updates it on a second save, and reads it back with its content and tags', async () => {
@@ -327,19 +291,16 @@ describe('POST /mcp', () => {
     expect(listed).toEqual({ plans: [{ id: first.id, title: 'X', status: 'active', progress: '1/2', prompt_id: null, tags: ['t1'], created_at: first.created_at,
       updated_at: first.updated_at, preview: '- [x] one - [ ] two' }], has_more: false, cursor: null, body_call: PLAN_BODY_CALL });
 
-    expect((await call(t1.token, 'myco_plans', { op: 'save', id: first.id, status: 'in_progress' })).result).toEqual({ ok: false, error: 'session_id is required for op: save' });
+    const missingSession = (await call(t1.token, 'myco_plans', { op: 'save', id: first.id, status: 'in_progress' })).result;
     const updated = (await call(t1.token, 'myco_plans', { op: 'save', id: first.id, session_id: 'sess_a', status: 'in_progress' })).result;
-    expect({ ok: updated.ok, id: updated.id, status: updated.status, title: updated.title }).toEqual({ ok: true, id: first.id, status: 'in_progress', title: 'X' });
-    expect((sqlite.query(`SELECT COUNT(*) c FROM plans`).get() as any).c).toBe(1);
+    expect({ missingSession, updated: { ok: updated.ok, id: updated.id, status: updated.status, title: updated.title }, plans: (sqlite.query(`SELECT COUNT(*) c FROM plans`).get() as any).c })
+      .toEqual({ missingSession: { ok: false, error: 'session_id is required for op: save' }, updated: { ok: true, id: first.id, status: 'in_progress', title: 'X' }, plans: 1 });
 
     expect((await call(t1.token, 'myco_plans', { op: 'save', id: first.id, session_id: 'sess_a', status: 'all' })).result).toEqual({ ok: false, error: 'status must be one of: active, in_progress, completed, abandoned' });
     const got = (await call(t1.token, 'myco_plans', { op: 'get', id: first.id })).result;
-    expect({ content: got.content, progress: got.progress, status: got.status }).toEqual({ content: '- [x] one\n- [ ] two', progress: '1/2', status: 'in_progress' });
-
     const byKey = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'primary', content: 'p' })).result;
-    expect({ id: byKey.id, logical_key: byKey.logical_key }).toEqual({ id: await uuidv5('plan-key', 'proj_1', 'primary'), logical_key: 'session:sess_a:key:primary' });
-    expect((await call(t1.token, 'myco_plans', { op: 'get', id: 'nope' })).result).toEqual({ ok: false, error: 'Plan not found' });
-    expect((await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', content: 'c' })).result).toEqual({ ok: false, error: 'source_path or plan_key is required when creating a new plan' });
+    expect({ content: got.content, progress: got.progress, status: got.status, id: byKey.id, logical_key: byKey.logical_key, missing: (await call(t1.token, 'myco_plans', { op: 'get', id: 'nope' })).result, unnamed: (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', content: 'c' })).result })
+      .toEqual({ content: '- [x] one\n- [ ] two', progress: '1/2', status: 'in_progress', id: await uuidv5('plan-key', 'proj_1', 'primary'), logical_key: 'session:sess_a:key:primary', missing: { ok: false, error: 'Plan not found' }, unnamed: { ok: false, error: 'source_path or plan_key is required when creating a new plan' } });
   });
 
   it('names the prompt a plan came from only when the caller names it, refuses a prompt another machine captured, and lands a tags-only update on identical content', async () => {
@@ -349,28 +310,22 @@ describe('POST /mcp', () => {
     await worker.fetch(new Request('https://s/events', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify(envelope({ sessionId: 'sess_a', createdAt: 100, payload: { promptId: p1, text: 'one', origin: 'user' } })) }), env);
     await worker.fetch(new Request('https://s/events', { method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify(envelope({ eventId: '00000000-0000-7000-8000-000000000110', sessionId: 'sess_a', createdAt: 200, payload: { promptId: p2, text: 'two', origin: 'user' } })) }), env);
     const unnamed = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'latest', content: 'c' })).result;
-    expect([unnamed.ok, unnamed.prompt_id]).toEqual([true, null]);
     const named = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'named', content: 'c', prompt_id: p1 })).result;
-    expect([named.ok, named.prompt_id]).toEqual([true, p1]);
     const foreign = (await call(t2.token, 'myco_plans', { op: 'save', session_id: 'sess_b', plan_key: 'foreign', content: 'c', prompt_id: p1 })).result;
-    expect({ ok: foreign.ok, code: foreign.code }).toEqual({ ok: false, code: 'identity_mismatch' });
-    // An update keeps the prompt the row names; new tags land although nothing else moved.
     const retagged = (await call(t1.token, 'myco_plans', { op: 'save', id: named.id, session_id: 'sess_a', tags: ['later'] })).result;
-    expect([retagged.ok, retagged.prompt_id, retagged.tags]).toEqual([true, p1, ['later']]);
-    expect((sqlite.query(`SELECT tag FROM tags WHERE entity_id = ?`).all(named.id) as any[]).map((r) => r.tag)).toEqual(['later']);
+    expect({ unnamed: [unnamed.ok, unnamed.prompt_id], named: [named.ok, named.prompt_id], foreign: { ok: foreign.ok, code: foreign.code }, retagged: [retagged.ok, retagged.prompt_id, retagged.tags], tags: (sqlite.query(`SELECT tag FROM tags WHERE entity_id = ?`).all(named.id) as any[]).map((r) => r.tag) })
+      .toEqual({ unnamed: [true, null], named: [true, p1], foreign: { ok: false, code: 'identity_mismatch' }, retagged: [true, p1, ['later']], tags: ['later'] });
   });
 
   it('lets another member update a plan, keeping the creating session and machine and recording the updating member, while a session another machine captured stays its own', async () => {
     const { call, sqlite, env, t1, t2 } = await setup();
     const created = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'shared', content: 'v1' })).result;
     const updated = (await call(t2.token, 'myco_plans', { op: 'save', id: created.id, session_id: 'sess_b', status: 'abandoned' })).result;
-    expect({ ok: updated.ok, status: updated.status, session: updated.session_id }).toEqual({ ok: true, status: 'abandoned', session: 'sess_a' });
     const row = sqlite.query(`SELECT machine_id, session_id, token_id, updated_by, status FROM plans WHERE plan_key = ?`).get(created.id) as any;
     const t2Member = (sqlite.query(`SELECT member_id FROM member_credentials WHERE id = ?`).get(t2.tokenId) as any).member_id;
-    expect(row).toEqual({ machine_id: 'machine_1', session_id: 'sess_a', token_id: t1.tokenId, updated_by: t2Member, status: 'abandoned' });
-
     const foreign = await worker.fetch(new Request('https://s/events', { method: 'POST', headers: memberHeaders(t2.token), body: JSON.stringify(envelope({ sessionId: 'sess_a' })) }), env);
-    expect(await jsonBody(foreign)).toEqual({ persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' });
+    expect({ updated: { ok: updated.ok, status: updated.status, session: updated.session_id }, row, foreign: await jsonBody(foreign) })
+      .toEqual({ updated: { ok: true, status: 'abandoned', session: 'sess_a' }, row: { machine_id: 'machine_1', session_id: 'sess_a', token_id: t1.tokenId, updated_by: t2Member, status: 'abandoned' }, foreign: { persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' } });
   });
 
   it('projects a same-millisecond status update as the newer write, whatever the event-id tiebreak says', async () => {
@@ -388,9 +343,8 @@ describe('POST /mcp', () => {
     const { call, db, t1 } = await setup();
     await archiveProject(db, 'proj_1', 'mem_machine_1', Date.now());
     const plan = await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'k', content: 'c' });
-    expect({ status: plan.status, result: plan.result }).toEqual({ status: 200, result: { ok: false, code: 'project_archived', error: 'this project is archived on the server; unarchive it from the dashboard to resume capture' } });
-    expect((await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'still editable' })).result.status).toBe('active');
-    expect((await call(t1.token, 'myco_plans', {})).result).toEqual(NO_PLANS);
+    expect({ plan: { status: plan.status, result: plan.result }, spore: (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'still editable' })).result.status, read: (await call(t1.token, 'myco_plans', {})).result })
+      .toEqual({ plan: { status: 200, result: { ok: false, code: 'project_archived', error: 'this project is archived on the server; unarchive it from the dashboard to resume capture' } }, spore: 'active', read: NO_PLANS });
   });
 
   it('caps a spore body, and consolidates all sources or none: a source retired meanwhile refuses the call by name and saves nothing', async () => {
@@ -415,27 +369,19 @@ describe('POST /mcp', () => {
     const refused = (await call(t1.token, 'myco_spores', { op: 'consolidate', source_spore_ids: [a.id, b.id], consolidated_content: 'ab', observation_type: 'wisdom' })).result;
     expect(refused).toMatchObject({ ok: false, error: 'stale', spore_id: b.id, status: 'obsolete', repairCall: { tool: 'myco_spores', op: 'get', id: b.id },
       reason: expect.stringContaining('Nothing was saved') });
-    expect({
-      sources: sqlite.query(`SELECT id, status FROM spores WHERE id IN (?, ?) ORDER BY id`).all(a.id, b.id),
-      wisdom: sqlite.query(`SELECT COUNT(*) c FROM spores WHERE observation_type = 'wisdom'`).get(),
-      lineage: sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE action = 'consolidate'`).get(),
-    }).toEqual({
-      sources: [{ id: a.id, status: 'active' }, { id: b.id, status: 'obsolete' }].sort((x, y) => x.id.localeCompare(y.id)),
-      wisdom: { c: 0 }, lineage: { c: 0 },
-    });
+    expect({ sources: sqlite.query(`SELECT id, status FROM spores WHERE id IN (?, ?) ORDER BY id`).all(a.id, b.id), wisdom: sqlite.query(`SELECT COUNT(*) c FROM spores WHERE observation_type = 'wisdom'`).get(), lineage: sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE action = 'consolidate'`).get() })
+      .toEqual({ sources: [{ id: a.id, status: 'active' }, { id: b.id, status: 'obsolete' }].sort((x, y) => x.id.localeCompare(y.id)), wisdom: { c: 0 }, lineage: { c: 0 } });
     const c = (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'c' })).result;
     const merged = (await call(t1.token, 'myco_spores', { op: 'consolidate', source_spore_ids: [a.id, c.id], consolidated_content: 'ac', observation_type: 'wisdom' })).result;
-    expect({ sources: merged.sources_consolidated, status: merged.status }).toEqual({ sources: 2, status: 'consolidated' });
-    expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE new_spore_id = ?`).get(merged.new_spore_id) as any).c).toBe(2);
+    expect({ sources: merged.sources_consolidated, status: merged.status, events: (sqlite.query(`SELECT COUNT(*) c FROM resolution_events WHERE new_spore_id = ?`).get(merged.new_spore_id) as any).c }).toEqual({ sources: 2, status: 'consolidated', events: 2 });
   });
 
   it('saves a plan the size the payload cap admits, and saves another past the retired 1 GiB ceiling (#1416)', async () => {
     const { call, sqlite, t1 } = await setup();
     const big = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'big', content: 'x'.repeat(200_000) })).result;
-    expect(big.ok).toBe(true);
     sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, t1.tokenId);
     const past = await call(t1.token, 'myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'more', content: 'y'.repeat(1000) });
-    expect({ status: past.status, ok: past.result.ok }).toEqual({ status: 200, ok: true });
+    expect({ big: big.ok, past: { status: past.status, ok: past.result.ok } }).toEqual({ big: true, past: { status: 200, ok: true } });
   });
 
   it('lists and reads sessions in the member-side shape, filtered in the query', async () => {
@@ -448,16 +394,14 @@ describe('POST /mcp', () => {
     sqlite.query(`UPDATE sessions SET title = 'Fixed the parser', summary = 'What happened.', titled_at = 4000 WHERE session_id = 's_done'`).run();
     const all = (await call(t1.token, 'myco_sessions')).result;
     expect(all.sessions.map((s: any) => [s.id, s.status, s.user, s.title, s.summary])).toEqual([['s_done', 'completed', 'machine_1', 'Fixed the parser', 'What happened.'], ['s_open', 'active', 'machine_1', null, '']]);
-    expect((await call(t1.token, 'myco_sessions', { status: 'abandoned' })).result).toEqual({ ok: false, error: 'status must be active or completed' });
-    expect((await call(t1.token, 'myco_sessions', { branch: 'main' })).result.sessions.map((s: any) => s.id)).toEqual(['s_open']);
-    expect((await call(t1.token, 'myco_sessions', { status: 'completed' })).result.sessions.map((s: any) => s.id)).toEqual(['s_done']);
-    expect((await call(t1.token, 'myco_sessions', { since: new Date(1_500).toISOString() })).result.sessions.map((s: any) => s.id)).toEqual(['s_done']);
+    expect({ abandoned: (await call(t1.token, 'myco_sessions', { status: 'abandoned' })).result, branch: (await call(t1.token, 'myco_sessions', { branch: 'main' })).result.sessions.map((s: any) => s.id), completed: (await call(t1.token, 'myco_sessions', { status: 'completed' })).result.sessions.map((s: any) => s.id), since: (await call(t1.token, 'myco_sessions', { since: new Date(1_500).toISOString() })).result.sessions.map((s: any) => s.id) })
+      .toEqual({ abandoned: { ok: false, error: 'status must be active or completed' }, branch: ['s_open'], completed: ['s_done'], since: ['s_done'] });
     const first = (await call(t1.token, 'myco_sessions', { limit: 1 })).result;
     const next = (await call(t1.token, 'myco_sessions', { limit: 1, cursor: first.cursor })).result;
     expect([first.sessions[0].id, next.sessions[0].id, next.cursor]).toEqual(['s_done', 's_open', null]);
     const got = (await call(t1.token, 'myco_sessions', { op: 'get', id: 's_done' })).result;
-    expect({ id: got.id, ended_at: got.ended_at, prompts: got.prompt_count, counts: got.counts }).toEqual({ id: 's_done', ended_at: 3_000, prompts: 2, counts: { prompts: 2, promptEntries: 2, userPrompts: 0, mycoCalls: 0, failedTools: 0, toolCalls: 1, responses: 0, plans: 0, attachments: 0 } });
-    expect((await call(t1.token, 'myco_sessions', { op: 'get', id: 'nope' })).result).toEqual({ ok: false, error: 'Session not found' });
+    expect({ id: got.id, ended_at: got.ended_at, prompts: got.prompt_count, counts: got.counts, missing: (await call(t1.token, 'myco_sessions', { op: 'get', id: 'nope' })).result })
+      .toEqual({ id: 's_done', ended_at: 3_000, prompts: 2, counts: { prompts: 2, promptEntries: 2, userPrompts: 0, mycoCalls: 0, failedTools: 0, toolCalls: 1, responses: 0, plans: 0, attachments: 0 }, missing: { ok: false, error: 'Session not found' } });
   });
 
   it('opens a found conversation through session and card pointers, with paged turn and reply reads', async () => {
@@ -474,44 +418,31 @@ describe('POST /mcp', () => {
     }
     await publishFixture(f);
     const session = (await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1' })).result;
-    expect(session.turns.rows[0].promptId).toBe(promptId);
     const turn = (await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1', prompt_id: promptId })).result;
-    expect(turn.prompt.text).toBe('cobalt question');
-    expect(turn.responses[0].text).toBe('cobalt answer');
-    expect(turn.tools).toMatchObject({ total: 1, complete: true, byTool: [{ toolName: 'Bash', count: 1 }] });
     const replies = (await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1', prompt_id: promptId, collection: 'responses' })).result;
-    expect(replies.rows.map((r: any) => r.text)).toEqual(['cobalt answer']);
-    expect(replies.cursor).toBeNull();
-    expect((await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1', prompt_id: promptId, project: 'proj_2' })).result.ok).toBe(false);
+    expect({ promptId: session.turns.rows[0].promptId, question: turn.prompt.text, answer: turn.responses[0].text, tools: turn.tools, replies: replies.rows.map((r: any) => r.text), cursor: replies.cursor, foreign: (await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1', prompt_id: promptId, project: 'proj_2' })).result.ok })
+      .toEqual({ promptId, question: 'cobalt question', answer: 'cobalt answer', tools: expect.objectContaining({ total: 1, complete: true, byTool: [{ toolName: 'Bash', count: 1 }] }), replies: ['cobalt answer'], cursor: null, foreign: false });
   });
 
   it('answers the instructions template beside the Project id: Myco’s own until an owner writes one', async () => {
     const { call, db, t1 } = await setup();
     // The default op: an agent that names none is answered the standing guidance.
-    expect((await call(t1.token, 'myco_cortex')).result)
-      .toEqual({ content: DEFAULT_SESSION_INSTRUCTIONS, project_id: 'proj_1', configured: true });
-
+    const own = (await call(t1.token, 'myco_cortex')).result;
     await settingsWriter(db).setLeaf(INSTRUCTIONS_TEMPLATE_LEAF, '# Keep the plan current.', 'mem_machine_1', 10);
-    expect((await call(t1.token, 'myco_cortex', { op: 'instructions' })).result)
-      .toEqual({ content: '# Keep the plan current.', project_id: 'proj_1', configured: true });
-
-    // The Project id it answers is the one the call addressed, which is what a write must name.
-    expect((await call(t1.token, 'myco_cortex', { project: 'proj_2' })).result)
-      .toEqual({ content: '# Keep the plan current.', project_id: 'proj_2', configured: true });
-
+    const written = (await call(t1.token, 'myco_cortex', { op: 'instructions' })).result;
+    const other = (await call(t1.token, 'myco_cortex', { project: 'proj_2' })).result;
     const activity = (await call(t1.token, 'myco_cortex', { op: 'projects_activity' })).result;
     await db.prepare(`INSERT INTO sessions(project_id, session_id, created_by_token_id, first_received_at, last_received_at)
       VALUES('proj_2', 'empty', ?1, ?2, ?2)`).bind(t1.tokenId, Date.now()).run();
-    expect(activity.projects.map((p: any) => p.id).sort()).toEqual(['proj_1', 'proj_2']);
-    expect((await call(t1.token, 'myco_cortex', { op: 'projects_activity' })).result.projects).toEqual(activity.projects);
+    expect({ own, written, other, ids: activity.projects.map((p: any) => p.id).sort(), again: (await call(t1.token, 'myco_cortex', { op: 'projects_activity' })).result.projects })
+      .toEqual({ own: { content: DEFAULT_SESSION_INSTRUCTIONS, project_id: 'proj_1', configured: true }, written: { content: '# Keep the plan current.', project_id: 'proj_1', configured: true }, other: { content: '# Keep the plan current.', project_id: 'proj_2', configured: true }, ids: ['proj_1', 'proj_2'], again: activity.projects });
   });
 
   it('serializes every result as JSON, beside the structured result', async () => {
     const { env, t1 } = await setup();
     const cortex = await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_cortex', arguments: {} })), env)).json() as any;
-    expect(JSON.parse(cortex.result.content[0].text)).toEqual(cortex.result.structuredContent.result);
     const plans = await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: {} })), env)).json() as any;
-    expect({ text: plans.result.content[0].text, structured: plans.result.structuredContent }).toEqual({ text: JSON.stringify(NO_PLANS), structured: { result: NO_PLANS } });
+    expect({ cortex: JSON.parse(cortex.result.content[0].text), plans: { text: plans.result.content[0].text, structured: plans.result.structuredContent } }).toEqual({ cortex: cortex.result.structuredContent.result, plans: { text: JSON.stringify(NO_PLANS), structured: { result: NO_PLANS } } });
   });
 
   it('reads skills and runs in the member-side shapes', async () => {
@@ -519,31 +450,22 @@ describe('POST /mcp', () => {
     // Skills are the files the plugin ships, not rows: the answer is the same on
     // a Deployment that has never stored anything, which is the state a fresh
     // install is in when an agent makes its first call.
-    expect(sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('skill_records','skill_candidates','skill_lineage','skill_usage')").all()).toEqual([]);
     const listed = (await call(t1.token, 'myco_skills')).result;
-    expect(listed.map((s: any) => s.name)).toEqual(SHIPPED_SKILLS.map((s) => s.name));
-    expect(listed.every((s: any) => s.description.length > 0 && s.when_to_use.length > 0 && s.content === undefined)).toBe(true);
     const first = SHIPPED_SKILLS[0];
     const got = (await call(t1.token, 'myco_skills', { op: 'get', id: first.name })).result;
     // No body: the catalogue is bundled into the Worker script, whose size
     // ceiling is a free-tier tripwire. A member holds every body under its Myco
     // home, so it is told where rather than refused.
-    expect({ name: got.name, at: got.body_at, body: 'content' in got }).toEqual({ name: first.name, at: skillBodyLocation(first.name), body: false });
-    expect((await call(t1.token, 'myco_skills', { op: 'get', id: 'nope' })).result).toEqual({ ok: false, error: 'Skill not found' });
-    // A filter the catalogue cannot honour is refused, not ignored: answering
-    // the whole catalogue would look like a filter that matched everything.
-    expect((await call(t1.token, 'myco_skills', { op: 'list', status: 'active' })).result).toEqual({ ok: false, error: NO_STATUS_MESSAGE });
-    expect((await call(t1.token, 'myco_agent')).result).toEqual({ ok: true, op: 'runs', data: { runs: [], cursor: null } });
-    expect((await call(t1.token, 'myco_agent', { op: 'run', id: 'nope' })).result).toEqual({ ok: false, op: 'run', error: 'run not found' });
+    expect({ tables: sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('skill_records','skill_candidates','skill_lineage','skill_usage')").all(), names: listed.map((s: any) => s.name), shaped: listed.every((s: any) => s.description.length > 0 && s.when_to_use.length > 0 && s.content === undefined), skill: { name: got.name, at: got.body_at, body: 'content' in got }, missing: (await call(t1.token, 'myco_skills', { op: 'get', id: 'nope' })).result, filtered: (await call(t1.token, 'myco_skills', { op: 'list', status: 'active' })).result, runs: (await call(t1.token, 'myco_agent')).result, run: (await call(t1.token, 'myco_agent', { op: 'run', id: 'nope' })).result })
+      .toEqual({ tables: [], names: SHIPPED_SKILLS.map((s) => s.name), shaped: true, skill: { name: first.name, at: skillBodyLocation(first.name), body: false }, missing: { ok: false, error: 'Skill not found' }, filtered: { ok: false, error: NO_STATUS_MESSAGE }, runs: { ok: true, op: 'runs', data: { runs: [], cursor: null } }, run: { ok: false, op: 'run', error: 'run not found' } });
     sqlite.query(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('evolver', 'evolver', 'built-in', 1, 0)`).run();
     const seedRun = sqlite.query(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at) VALUES ('proj_1', ?, ?, 'digest', 'completed', ?)`);
     seedRun.run('r_user', 'user', 1_000);
     seedRun.run('r_evolver', 'evolver', 2_000);
     const page = (await call(t1.token, 'myco_agent', { limit: 1 })).result.data;
     const next = (await call(t1.token, 'myco_agent', { limit: 1, cursor: page.cursor })).result.data;
-    expect([page.runs[0].id, next.runs[0].id, next.cursor]).toEqual(['r_evolver', 'r_user', null]);
-    const filtered = (await call(t1.token, 'myco_agent', { agent_id: 'user', limit: 1 })).result;
-    expect(filtered.data.runs.map((r: any) => r.id)).toEqual(['r_user']);
+    expect({ page: [page.runs[0].id, next.runs[0].id, next.cursor], filtered: (await call(t1.token, 'myco_agent', { agent_id: 'user', limit: 1 })).result.data.runs.map((r: any) => r.id) })
+      .toEqual({ page: ['r_evolver', 'r_user', null], filtered: ['r_user'] });
   });
 
   it('answers an id two Projects hold from the one the call names, and an id only another Project holds as one never recorded', async () => {
@@ -555,9 +477,8 @@ describe('POST /mcp', () => {
       sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at) VALUES (?, ?, 'user', ?, 'completed', 1)`, [project, id, project]);
     }
     for (const project of ['proj_1', 'proj_2']) {
-      expect((await read('myco_sessions', { op: 'get', id: 'both', project })).title).toBe(`cobalt in ${project}`);
-      expect((await read('myco_agent', { op: 'run', id: 'both', project })).data.run.task).toBe(project);
-      expect([...new Set((await read('myco_search', { query: 'cobalt', type: 'session', project })).hits.map((hit: any) => hit.title))]).toEqual([`cobalt in ${project}`]);
+      expect({ title: (await read('myco_sessions', { op: 'get', id: 'both', project })).title, task: (await read('myco_agent', { op: 'run', id: 'both', project })).data.run.task, hits: [...new Set((await read('myco_search', { query: 'cobalt', type: 'session', project })).hits.map((hit: any) => hit.title))] })
+        .toEqual({ title: `cobalt in ${project}`, task: project, hits: [`cobalt in ${project}`] });
     }
     for (const [name, op] of [['myco_sessions', 'get'], ['myco_agent', 'run']] as const) expect(await read(name, { op, id: 'theirs' }), name).toEqual(await read(name, { op, id: 'never' }));
   });
@@ -574,38 +495,31 @@ describe('POST /mcp', () => {
     const caller = { memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
     const { result } = await callTool(asCaller(env, { kind: 'member', ...caller }, { projectId: 'proj_1', now }), 'myco_cortex', { op: 'prompt_preview', prompt });
     const hook = await (await askAsMachine(handlePromptContext, env, { projectId: 'proj_1', ...caller, now }, { sessionId: 's1', promptId: 'p1', text: prompt })).json() as any;
-    expect(hook.context).toContain('[sp1]');
-    expect(result).toMatchObject({ context: hook.context });
-    expect(embedded).toEqual(Array(2).fill(prompt.replace(key, '*'.repeat(key.length))));
+    expect({ attached: hook.context.includes('[sp1]'), preview: result, embedded }).toEqual({ attached: true, preview: expect.objectContaining({ context: hook.context }), embedded: Array(2).fill(prompt.replace(key, '*'.repeat(key.length))) });
   });
 
   it('reads another Project through the tenancy argument without creating one, and answers an unknown Project as absent', async () => {
     const { call, sqlite, t1 } = await setup();
     const before = (sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c;
-    expect((await call(t1.token, 'myco_plans', { project: 'proj_2' })).result).toEqual(NO_PLANS);
-    for (const name of ['myco_plans', 'myco_sessions', 'myco_agent']) expect((await call(t1.token, name, { project: 'proj_unknown' })).result, name).toEqual(MISSING);
-    expect((sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c).toBe(before);
+    expect({ other: (await call(t1.token, 'myco_plans', { project: 'proj_2' })).result, unknown: await Promise.all(['myco_plans', 'myco_sessions', 'myco_agent'].map(async (name) => (await call(t1.token, name, { project: 'proj_unknown' })).result)), projects: (sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c })
+      .toEqual({ other: NO_PLANS, unknown: [MISSING, MISSING, MISSING], projects: before });
   });
 
   it('serves the protocol revisions before the modern era only: a server/discover probe is answered method-not-found, so every client runs the initialize handshake', async () => {
     const { env, t1 } = await setup();
-    expect({ served: SERVED_PROTOCOL_VERSIONS.length > 0, modern: SERVED_PROTOCOL_VERSIONS.filter((v) => v >= FIRST_MODERN_REVISION) }).toEqual({ served: true, modern: [] });
     const probe = await worker.fetch(post(t1.token, rpc('server/discover', {})), env);
     const body = await probe.json() as any;
-    expect({ status: probe.status, code: body.error?.code, id: body.id }).toEqual({ status: 200, code: -32601, id: 1 });
     const init = await worker.fetch(post(t1.token, rpc('initialize', { protocolVersion: SERVED_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: 't', version: '0' } })), env);
-    expect(((await init.json()) as any).result.protocolVersion).toBe(SERVED_PROTOCOL_VERSIONS[0]);
+    expect({ served: SERVED_PROTOCOL_VERSIONS.length > 0, modern: SERVED_PROTOCOL_VERSIONS.filter((v) => v >= FIRST_MODERN_REVISION), probe: { status: probe.status, code: body.error?.code, id: body.id }, version: ((await init.json()) as any).result.protocolVersion })
+      .toEqual({ served: true, modern: [], probe: { status: 200, code: -32601, id: 1 }, version: SERVED_PROTOCOL_VERSIONS[0] });
   });
 
   it('tells a client what Myco is and how tenancy works, in the handshake, under the ceiling that rides every one', async () => {
     const { env, t1 } = await setup();
-    expect(Buffer.byteLength(SERVER_INSTRUCTIONS, 'utf8')).toBeLessThanOrEqual(SERVER_INSTRUCTIONS_MAX_BYTES);
     const init = await worker.fetch(post(t1.token, rpc('initialize', { protocolVersion: SERVED_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: 't', version: '0' } })), env);
-    const body = await init.json() as any;
-    expect(body.result.instructions).toBe(SERVER_INSTRUCTIONS);
-    // The rule an agent cannot discover from a schema: a read falls back, a write does not.
-    expect(body.result.instructions).toContain('Writes always name a project.');
-    expect(body.result.instructions).toContain('Without a default, every call must name a project.');
+    const instructions = ((await init.json()) as any).result.instructions as string;
+    expect({ bytes: Buffer.byteLength(SERVER_INSTRUCTIONS, 'utf8') <= SERVER_INSTRUCTIONS_MAX_BYTES, instructions, writes: instructions.includes('Writes always name a project.'), reads: instructions.includes('Without a default, every call must name a project.') })
+      .toEqual({ bytes: true, instructions: SERVER_INSTRUCTIONS, writes: true, reads: true });
   });
 
   it('answers a storage failure inside a call as a retryable JSON-RPC error at 503', async () => {
@@ -618,9 +532,8 @@ describe('POST /mcp', () => {
     const fault = failingStatementCall(e.db, 'sessionBrowse.start', 1, { error: () => new Error('storage is away') });
     e.env.MYCO_DB = fault.store;
     const res = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: {} })), e.env);
-    expect(fault.failures()).toBeGreaterThan(0);
     const body = await res.json() as any;
-    expect({ status: res.status, retry: res.headers.get('retry-after') !== null, code: body.error?.data?.code }).toEqual({ status: 503, retry: true, code: 'unavailable' });
+    expect({ failed: fault.failures() > 0, status: res.status, retry: res.headers.get('retry-after') !== null, code: body.error?.data?.code }).toEqual({ failed: true, status: 503, retry: true, code: 'unavailable' });
   });
 });
 
@@ -645,26 +558,19 @@ describe('POST /mcp over an External Agent grant', () => {
   it('lists the six tools as the member side declares them, narrowed to the ops it answers, and answers every allowlisted read in the member-side shape', async () => {
     const { env, db, grant, callAs, memberCall } = await grantSetup();
     const listed = await (await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env)).json() as any;
-    expect(listed.result.tools.map((t: any) => t.name).sort()).toEqual([...EXTERNAL_TOOLS].sort());
-    expect(listed.result.tools).toEqual(externalDefinitions().map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: d.annotations })));
+    expect({ names: listed.result.tools.map((t: any) => t.name).sort(), tools: listed.result.tools }).toEqual({ names: [...EXTERNAL_TOOLS].sort(), tools: externalDefinitions().map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: d.annotations })) });
     await memberCall('myco_spores', { op: 'save', type: 'gotcha', content: 'seen by the bot', project: 'proj_1' });
     await settingsWriter(db).setLeaf(INSTRUCTIONS_TEMPLATE_LEAF, 'the standing guidance', 'mem_machine_1', 10);
     const spores = await callAs(grant.key, 'myco_spores', { op: 'list' });
-    expect({ total: spores.result.total, content: spores.result.spores[0].content }).toEqual({ total: 1, content: 'seen by the bot' });
-    expect((await callAs(grant.key, 'myco_spores', { op: 'get', id: spores.result.spores[0].id })).result.content).toBe('seen by the bot');
-    expect(spores.result.spores.map((s: any) => 'author' in s)).toEqual([false]);
-    expect('author' in (await callAs(grant.key, 'myco_spores', { op: 'get', id: spores.result.spores[0].id })).result).toBe(false);
-    expect('author' in (await memberCall('myco_spores', { op: 'get', id: spores.result.spores[0].id })).result).toBe(true);
-    expect((await callAs(grant.key, 'myco_plans', { op: 'list' })).result).toEqual(NO_PLANS);
-    expect((await callAs(grant.key, 'myco_sessions', {})).result).toEqual({ sessions: [], cursor: null });
-    expect((await callAs(grant.key, 'myco_skills', { op: 'list' })).result.map((s: any) => s.name)).toEqual(SHIPPED_SKILLS.map((s) => s.name));
+    const got = (await callAs(grant.key, 'myco_spores', { op: 'get', id: spores.result.spores[0].id })).result;
+    expect({ total: spores.result.total, content: spores.result.spores[0].content, got: got.content, listedAuthor: spores.result.spores.map((s: any) => 'author' in s), grantAuthor: 'author' in got, memberAuthor: 'author' in (await memberCall('myco_spores', { op: 'get', id: spores.result.spores[0].id })).result, plans: (await callAs(grant.key, 'myco_plans', { op: 'list' })).result, sessions: (await callAs(grant.key, 'myco_sessions', {})).result, skills: (await callAs(grant.key, 'myco_skills', { op: 'list' })).result.map((s: any) => s.name) })
+      .toEqual({ total: 1, content: 'seen by the bot', got: 'seen by the bot', listedAuthor: [false], grantAuthor: false, memberAuthor: true, plans: NO_PLANS, sessions: { sessions: [], cursor: null }, skills: SHIPPED_SKILLS.map((s) => s.name) });
     // An access key holds no copy of any body, so it is told that rather than
     // handed a path to a file it does not have.
     const grantGot = (await callAs(grant.key, 'myco_skills', { op: 'get', id: SHIPPED_SKILLS[0].name })).result;
-    expect({ body: grantGot.body, at: grantGot.body_at }).toEqual({ body: NO_BODY_FOR_GRANT, at: undefined });
-    expect((await callAs(grant.key, 'myco_cortex', { op: 'instructions' })).result.content).toBe('the standing guidance');
-    const search = await callAs(grant.key, 'myco_search', { query: 'seen' });
-    expect(search.result.hits).toMatchObject([{ type: 'spore', id: spores.result.spores[0].id }]);
+    expect({ body: grantGot.body, at: grantGot.body_at, instructions: (await callAs(grant.key, 'myco_cortex', { op: 'instructions' })).result.content })
+      .toEqual({ body: NO_BODY_FOR_GRANT, at: undefined, instructions: 'the standing guidance' });
+    expect((await callAs(grant.key, 'myco_search', { query: 'seen' })).result.hits).toMatchObject([{ type: 'spore', id: spores.result.spores[0].id }]);
   });
 
   it('finds nothing of another Project for an access key, whose cursor carrying that Project\'s document number answers as one carrying nobody\'s', async () => {
@@ -679,8 +585,8 @@ describe('POST /mcp over an External Agent grant', () => {
       const crafted = (over: object) => search(Buffer.from(JSON.stringify({ ...cursor, ...over })).toString('base64url'));
       const carrying = async (id: number) => (await crafted({ l: [...cursor.l, [id, 0]] })).hits;
       const theirs = sqlite.query("SELECT doc_id FROM search_documents WHERE project_id = 'proj_2' AND kind = ?").get(type!) as { doc_id: number };
-      expect(await carrying(theirs.doc_id)).toEqual(await carrying(1));
-      expect(await carrying(1)).toHaveLength(1);
+      const nobody = await carrying(1);
+      expect({ theirs: await carrying(theirs.doc_id), nobody, length: nobody.length }).toEqual({ theirs: nobody, nobody, length: 1 });
       // A kind is a word of the query: text that would widen it past the Project, or one this search does not read, is refused.
       for (const kind of ['x OR {headline body}:("elsewhere") OR facets:kx', other!]) expect(await crafted({ f: { ...cursor.f, [kind]: theirs.doc_id } })).toMatchObject({ error: expect.stringContaining('cursor_foreign') });
     }
@@ -690,8 +596,7 @@ describe('POST /mcp over an External Agent grant', () => {
   it('refuses conversation content to a grant and names the summary call it can make', async () => {
     const { grant, callAs } = await grantSetup();
     const answer = (await callAs(grant.key, 'myco_sessions', { op: 'get', id: 'session', prompt_id: 'prompt', collection: 'responses' })).result;
-    expect(answer.ok).toBe(false);
-    expect(answer.error).toContain('Next call: myco_sessions {"op":"get","id":"session"} without prompt_id or collection');
+    expect(answer).toMatchObject({ ok: false, error: expect.stringContaining('Next call: myco_sessions {"op":"get","id":"session"} without prompt_id or collection') });
   });
 
   it('refuses every write, every admin read, myco_agent, an op outside the enum and an empty op exactly as a tool that does not exist', async () => {
@@ -711,12 +616,8 @@ describe('POST /mcp over an External Agent grant', () => {
     }
     refused.push(['myco_plans', { op: '' }]);
     const named = refused.map(([tool, args]) => `${tool}:${args.op ?? ''}`);
-    expect(named).toContain('myco_spores:consolidate');
-    expect(named).toContain('myco_spores:erase');
-    expect(named).toContain('myco_plans:save');
-    expect(named).toContain('myco_agent:runs');
-    expect(named).not.toContain('myco_spores:save');
-    expect(named).not.toContain('myco_spores:supersede');
+    expect({ consolidate: named.includes('myco_spores:consolidate'), erase: named.includes('myco_spores:erase'), savePlan: named.includes('myco_plans:save'), runs: named.includes('myco_agent:runs'), saveSpore: named.includes('myco_spores:save'), supersede: named.includes('myco_spores:supersede') })
+      .toEqual({ consolidate: true, erase: true, savePlan: true, runs: true, saveSpore: false, supersede: false });
     for (const [name, args] of refused) {
       const res = await callAs(grant.key, name, args);
       expect({ name, args, status: res.status, error: res.error }).toEqual({ name, args, status: 200, error: { ...unknown.error, message: `Unknown tool: ${name}` } });
@@ -728,13 +629,11 @@ describe('POST /mcp over an External Agent grant', () => {
     await memberCall('myco_spores', { op: 'save', type: 'gotcha', content: 'in proj_1', project: 'proj_1' });
     const plain = await callAs(grant.key, 'myco_spores', { op: 'list' });
     const own = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_1' });
-    expect(own.body).toEqual(plain.body);
     const foreign = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_2' });
     const absent = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_nowhere' });
-    expect([foreign.result, absent.result]).toEqual([MISSING, MISSING]);
     const misnamed = await callAs(grant.key, 'myco_spores', { op: 'list' }, { [PROJECT_HEADER]: 'proj_2' });
-    expect(misnamed.result.total).toBe(1);
-    expect((await memberCall('myco_spores', { op: 'list' }, { [PROJECT_HEADER]: 'proj_2' })).result.total).toBe(0);
+    expect({ same: own.body, foreign: foreign.result, absent: absent.result, header: misnamed.result.total, member: (await memberCall('myco_spores', { op: 'list' }, { [PROJECT_HEADER]: 'proj_2' })).result.total })
+      .toEqual({ same: plain.body, foreign: MISSING, absent: MISSING, header: 1, member: 0 });
   });
 
   it('records use once per interval, keys the limiter on the grant id, never charges the source bucket, and issues no write but that record on any allowlisted read', async () => {
@@ -754,20 +653,17 @@ describe('POST /mcp over an External Agent grant', () => {
       const res = await callAs(grant.key, name, args);
       expect({ name, args, answered: res.error === undefined && (res.body.result?.isError !== true || res.result?.code === 'not_served') }).toEqual({ name, args, answered: true });
     }
-    expect(lastUsed()).toBe(first);
-    expect(executed.slice(from).filter((sql) => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)).every((sql) => /UPDATE external_grants/.test(sql))).toBe(true);
-    expect(executed.slice(from).some((sql) => /UPDATE external_grants/.test(sql))).toBe(true);
-    expect({ tokenKeys: [...new Set(tokenKeys.slice(keysFrom))], sourceKeys }).toEqual({ tokenKeys: [grant.id], sourceKeys: [] });
+    expect({ used: lastUsed(), onlyGrant: executed.slice(from).filter((sql) => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)).every((sql) => /UPDATE external_grants/.test(sql)), recorded: executed.slice(from).some((sql) => /UPDATE external_grants/.test(sql)), tokenKeys: [...new Set(tokenKeys.slice(keysFrom))], sourceKeys })
+      .toEqual({ used: first, onlyGrant: true, recorded: true, tokenKeys: [grant.id], sourceKeys: [] });
   });
 
   it('refuses a revoked grant and a rotated grant\'s predecessor with 401, admits the successor, and charges the source bucket for a key it does not hold', async () => {
     const { env, db, grant, callAs, now, sourceKeys } = await grantSetup();
     const rotated = await rotateExternalGrant(db, { projectId: 'proj_1' }, grant.id, 'mem_machine_1', now);
-    expect((await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env)).status).toBe(401);
-    expect((await callAs(rotated!.key, 'myco_plans', { op: 'list' })).result).toEqual(NO_PLANS);
+    const predecessor = (await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env)).status;
+    const successor = (await callAs(rotated!.key, 'myco_plans', { op: 'list' })).result;
     await revokeExternalGrant(db, { projectId: 'proj_1' }, rotated!.id, 'mem_machine_1', now);
-    expect((await worker.fetch(grantRequest(rotated!.key, rpc('tools/list')), env)).status).toBe(401);
-    expect(sourceKeys).toEqual(['1.2.3.4', '1.2.3.4']);
+    expect({ predecessor, successor, revoked: (await worker.fetch(grantRequest(rotated!.key, rpc('tools/list')), env)).status, sourceKeys }).toEqual({ predecessor: 401, successor: NO_PLANS, revoked: 401, sourceKeys: ['1.2.3.4', '1.2.3.4'] });
   });
 
   it('reaches POST /mcp alone: every other path answers 401, and a served path asked with the wrong method answers 405 naming the method, to a member and to a grant alike', async () => {
@@ -777,10 +673,9 @@ describe('POST /mcp over an External Agent grant', () => {
       expect({ method, path, status: res.status }).toEqual({ method, path, status: 401 });
     }
     const grantGet = await worker.fetch(grantRequest(grant.key, undefined, { method: 'GET' }), env);
-    expect({ status: grantGet.status, allow: grantGet.headers.get('allow') }).toEqual({ status: 405, allow: 'POST' });
     const memberGet = await worker.fetch(new Request('https://s/mcp', { method: 'GET', headers: memberHeaders(t1.token) }), env);
-    expect({ status: memberGet.status, allow: memberGet.headers.get('allow') }).toEqual({ status: 405, allow: 'POST' });
-    expect((await worker.fetch(new Request('https://s/mcp', { method: 'GET', headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)).status).toBe(401);
+    expect({ grant: { status: grantGet.status, allow: grantGet.headers.get('allow') }, member: { status: memberGet.status, allow: memberGet.headers.get('allow') }, anonymous: (await worker.fetch(new Request('https://s/mcp', { method: 'GET', headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)).status })
+      .toEqual({ grant: { status: 405, allow: 'POST' }, member: { status: 405, allow: 'POST' }, anonymous: 401 });
   });
 
   it('refuses an over-cap body in the answered shape, keeps reading an archived Project, and answers a storage fault or a limiter fault as a retryable 503', async () => {
@@ -798,15 +693,13 @@ describe('POST /mcp over an External Agent grant', () => {
       const sessions = failingStatementCall(faulty.db, 'sessionBrowse.start', 1, { error: () => new Error('storage is away') });
       faulty.env.MYCO_DB = sessions.store;
       const fault = await worker.fetch(grantRequest(faulty.grant.key, rpc('tools/call', { name: 'myco_sessions', arguments: {} })), faulty.env);
-      expect(sessions.failures()).toBeGreaterThan(0);
-      expect({ status: fault.status, retry: fault.headers.get('retry-after') !== null, code: ((await fault.json()) as any).error?.data?.code }).toEqual({ status: 503, retry: true, code: 'unavailable' });
-      expect(lines.map((l) => JSON.parse(l)).filter((e) => e.kind === 'mcp_error').map((e) => ({ grantId: e.grantId, memberId: e.memberId }))).toEqual([{ grantId: faulty.grant.id, memberId: undefined }]);
+      expect({ failed: sessions.failures() > 0, status: fault.status, retry: fault.headers.get('retry-after') !== null, code: ((await fault.json()) as any).error?.data?.code, logged: lines.map((l) => JSON.parse(l)).filter((e) => e.kind === 'mcp_error').map((e) => ({ grantId: e.grantId, memberId: e.memberId })) })
+        .toEqual({ failed: true, status: 503, retry: true, code: 'unavailable', logged: [{ grantId: faulty.grant.id, memberId: undefined }] });
 
       const limiterless = await grantSetup();
       limiterless.env.TOKEN_LIMIT = { limit: async () => { throw new Error('limiter is away'); } };
       const early = await worker.fetch(grantRequest(limiterless.grant.key, rpc('tools/list')), limiterless.env);
-      expect({ status: early.status, retry: early.headers.get('retry-after') !== null }).toEqual({ status: 503, retry: true });
-      expect(lines.map((l) => JSON.parse(l)).filter((e) => e.kind === 'request_error').map((e) => e.grantId)).toEqual([limiterless.grant.id]);
+      expect({ status: early.status, retry: early.headers.get('retry-after') !== null, logged: lines.map((l) => JSON.parse(l)).filter((e) => e.kind === 'request_error').map((e) => e.grantId) }).toEqual({ status: 503, retry: true, logged: [limiterless.grant.id] });
     } finally {
       console.log = original;
     }
@@ -880,12 +773,8 @@ describe('POST /mcp addressed by git remote', () => {
   it('resolves a member read by any spelling of the remote its Project holds', async () => {
     const { sqlite, call, t1 } = await setup();
     held(sqlite);
-    expect((await call(t1.token, 'myco_sessions', {}, { [PROJECT_HEADER]: SSH_ON_443 })).result).toEqual({ sessions: [], cursor: null });
-    for (const project of [REMOTE, SSH_ON_443])
-      expect((await call(t1.token, 'myco_sessions', { project })).result).toEqual({ sessions: [], cursor: null });
-    // A remote no Project has claimed is absent, never someone else's Project.
-    expect((await call(t1.token, 'myco_sessions', { project: 'git@github.com:someone/else.git' })).result)
-      .toEqual(MISSING);
+    expect({ header: (await call(t1.token, 'myco_sessions', {}, { [PROJECT_HEADER]: SSH_ON_443 })).result, named: await Promise.all([REMOTE, SSH_ON_443].map(async (project) => (await call(t1.token, 'myco_sessions', { project })).result)), foreign: (await call(t1.token, 'myco_sessions', { project: 'git@github.com:someone/else.git' })).result })
+      .toEqual({ header: { sessions: [], cursor: null }, named: [{ sessions: [], cursor: null }, { sessions: [], cursor: null }], foreign: MISSING });
   });
 
   it('keeps the admitted Project when a remote moves before the tool reads or writes', async () => {
@@ -909,8 +798,7 @@ describe('POST /mcp addressed by git remote', () => {
     sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_other', 'proj_other', 0)`).run();
     sqlite.query(`INSERT INTO project_remotes (remote, project_id, first_seen_at) VALUES ('github.com/goondocks/other', 'proj_other', 0)`).run();
 
-    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: SSH_ON_443 })).error).toBeUndefined();
-    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: 'git@github.com:goondocks/other.git' })).result).toEqual(MISSING);
+    expect({ own: (await callAs(grant.key, 'myco_spores', { op: 'list', project: SSH_ON_443 })).error, other: (await callAs(grant.key, 'myco_spores', { op: 'list', project: 'git@github.com:goondocks/other.git' })).result }).toEqual({ own: undefined, other: MISSING });
   });
 
   it('admits a run naming its own Project by remote', async () => {
@@ -931,12 +819,10 @@ describe('POST /mcp over a run credential', () => {
     const { harness, dispatch, list } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP);
     const listed = await list(harness.token);
-    expect(listed.status).toBe(200);
     const expected = runDefinitions(runAllowlist(TASK_TOOLS[SWEEP], { dryRun: false }),SWEEP);
-    expect(listed.body.result.tools).toEqual(expected.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: d.annotations })));
-    expect(listed.body.result.tools.map((t: any) => t.name).sort()).toEqual(['myco_run', 'myco_run_learning', 'myco_run_sessions', 'myco_run_spores', 'myco_search', 'myco_spores']);
     const spores = listed.body.result.tools.find((t: any) => t.name === 'myco_spores');
-    expect(spores.inputSchema.properties.op.enum.sort()).toEqual(['consolidate', 'obsolete', 'save', 'supersede']);
+    expect({ status: listed.status, tools: listed.body.result.tools, names: listed.body.result.tools.map((t: any) => t.name).sort(), ops: [...spores.inputSchema.properties.op.enum].sort() })
+      .toEqual({ status: 200, tools: expected.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: d.annotations })), names: ['myco_run', 'myco_run_learning', 'myco_run_sessions', 'myco_run_spores', 'myco_search', 'myco_spores'], ops: ['consolidate', 'obsolete', 'save', 'supersede'] });
 
     // A task that declares no tools of its own still closes: `report` is the run
     // protocol rather than a task capability.
@@ -955,8 +841,7 @@ describe('POST /mcp over a run credential', () => {
     await dispatch(harness, 'run_1', SWEEP);
     const allow = runAllowlist(TASK_TOOLS[SWEEP], { dryRun: false });
     const outside = everyRegistryCall().filter(({ tool, op }) => !(allow.get(tool as any)?.has(op) ?? false));
-    expect(outside.length).toBeGreaterThan(10);
-    expect(outside.map((c) => `${c.tool}:${c.op}`)).toEqual(expect.arrayContaining(['myco_plans:save', 'myco_spores:erase', 'myco_cortex:instructions', 'myco_agent:runs', 'myco_sessions:list', 'myco_spores:list']));
+    expect({ count: outside.length > 10, names: outside.map((c) => `${c.tool}:${c.op}`) }).toEqual({ count: true, names: expect.arrayContaining(['myco_plans:save', 'myco_spores:erase', 'myco_cortex:instructions', 'myco_agent:runs', 'myco_sessions:list', 'myco_spores:list']) });
     const from = executed.length;
     for (const { tool, op, args } of outside) {
       const answered = await call(harness.token, tool, args);
@@ -970,33 +855,18 @@ describe('POST /mcp over a run credential', () => {
     await dispatch(harness, 'run_1', SWEEP);
     const foreign = await list(harness.token, { [PROJECT_HEADER]: 'proj_2' });
     expect({ status: foreign.status, code: foreign.body.error.data.code, message: foreign.body.error.message }).toEqual({ status: 400, code: 'no_project', message: 'Project not found' });
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_2' })).result).toEqual(MISSING);
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_nowhere' })).result).toEqual(MISSING);
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_1' })).result).toMatchObject({ total: 0 });
+    expect({ foreign: (await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_2' })).result, absent: (await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_nowhere' })).result, own: (await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_1' })).result }).toEqual({ foreign: MISSING, absent: MISSING, own: expect.objectContaining({ total: 0 }) });
   });
 
   it('holds no surface without exactly one live run: none, pending, completed, stale, or two rows naming one credential', async () => {
     const none = await runSetup();
     const answered = await none.list(none.harness.token);
-    expect({ status: answered.status, code: answered.body.error.data.code, message: answered.body.error.message }).toEqual({ status: 400, code: 'no_run', message: NO_LIVE_RUN });
-
-    const pending = await runSetup();
-    await pending.dispatch(pending.harness, 'run_1', SWEEP, { status: 'pending' });
-    expect((await pending.list(pending.harness.token)).body.error.data.code).toBe('no_run');
-
-    const completed = await runSetup();
-    await completed.dispatch(completed.harness, 'run_1', SWEEP, { status: 'completed' });
-    expect((await completed.list(completed.harness.token)).body.error.data.code).toBe('no_run');
-
-    const stale = await runSetup();
-    await stale.dispatch(stale.harness, 'run_1', SWEEP, { startedAt: Date.now() - 3_600_000 });
-    expect((await stale.list(stale.harness.token)).body.error.data.code).toBe('no_run');
-
-    // The dispatcher mints one credential per launch; two rows naming one is recorded here directly to pin the fail-closed answer.
-    const two = await runSetup();
-    await two.dispatch(two.harness, 'run_1', SWEEP);
-    await two.dispatch(two.harness, 'run_2', SWEEP, { projectId: 'proj_2', sessionId: null });
-    expect((await two.list(two.harness.token)).body.error.data.code).toBe('no_run');
+    const pending = await runSetup(); await pending.dispatch(pending.harness, 'run_1', SWEEP, { status: 'pending' });
+    const completed = await runSetup(); await completed.dispatch(completed.harness, 'run_1', SWEEP, { status: 'completed' });
+    const stale = await runSetup(); await stale.dispatch(stale.harness, 'run_1', SWEEP, { startedAt: Date.now() - 3_600_000 });
+    const two = await runSetup(); await two.dispatch(two.harness, 'run_1', SWEEP); await two.dispatch(two.harness, 'run_2', SWEEP, { projectId: 'proj_2', sessionId: null });
+    expect({ none: { status: answered.status, code: answered.body.error.data.code, message: answered.body.error.message }, pending: (await pending.list(pending.harness.token)).body.error.data.code, completed: (await completed.list(completed.harness.token)).body.error.data.code, stale: (await stale.list(stale.harness.token)).body.error.data.code, two: (await two.list(two.harness.token)).body.error.data.code })
+      .toEqual({ none: { status: 400, code: 'no_run', message: NO_LIVE_RUN }, pending: 'no_run', completed: 'no_run', stale: 'no_run', two: 'no_run' });
   });
 
   it("authorizes extraction save and consolidate only from this run's served sessions", async () => {
@@ -1012,15 +882,12 @@ describe('POST /mcp over a run credential', () => {
     expect(sqlite.query('SELECT served_id,run_id,session_id,record_id FROM run_served_material').all())
       .toEqual([{served_id:served!.servedId,run_id:'run_1',session_id:'sess_1',record_id:'p_1'}]);
     const saved = (await call(harness.token, 'myco_spores', args)).result;
-    expect(saved.id).toEqual(expect.any(String));
     const combined = (await call(harness.token, 'myco_spores', {
       op: 'consolidate', source_spore_ids: [{ id: saved.id, revision: 0 }], consolidated_content: 'Session wisdom', observation_type: 'wisdom', session_id: 'sess_1',
     })).result;
-    expect(combined.new_spore_id).toEqual(expect.any(String));
-    expect(sqlite.query('SELECT DISTINCT session_id, prompt_id FROM spores').all()).toEqual([{ session_id: 'sess_1', prompt_id: null }]);
     const read = (await call(member.token, 'myco_spores', { op: 'get', id: saved.id })).result;
-    expect(read).toMatchObject({ session_id: 'sess_1', source_created_at: RUN_NOW - 10_000 });
-    expect(read).not.toHaveProperty('prompt_id');
+    expect({ saved: saved.id, combined: combined.new_spore_id, spores: sqlite.query('SELECT DISTINCT session_id, prompt_id FROM spores').all(), read, prompt: 'prompt_id' in read })
+      .toEqual({ saved: expect.any(String), combined: expect.any(String), spores: [{ session_id: 'sess_1', prompt_id: null }], read: expect.objectContaining({ session_id: 'sess_1', source_created_at: RUN_NOW - 10_000 }), prompt: false });
     sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
       VALUES ('proj_1','other-session','m1','tok_1',1,1)`);
     sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,status,started_at) VALUES ('proj_1','other-run','myco-agent','completed',1)`);
@@ -1049,9 +916,8 @@ describe('POST /mcp over a run credential', () => {
     await serve([{promptId:'p_1',sessionId:'sess_1',createdAt:RUN_NOW,endedAt:RUN_NOW},{promptId:'p_2',sessionId:'sess_2',createdAt:RUN_NOW,endedAt:RUN_NOW}]);
     const args = { op: 'save', type: 'gotcha', content: 'A finding from the second session', session_id: 'sess_2' };
     const saved = (await call(harness.token, 'myco_spores', args)).result;
-    expect(saved.id).toEqual(expect.any(String));
     const consolidation = { op: 'consolidate', source_spore_ids: [{ id: saved.id, revision: 0 }], consolidated_content: 'Served session wisdom', observation_type: 'wisdom', session_id: 'sess_2' };
-    expect((await call(harness.token, 'myco_spores', consolidation)).result.new_spore_id).toEqual(expect.any(String));
+    expect({ saved: saved.id, combined: (await call(harness.token, 'myco_spores', consolidation)).result.new_spore_id }).toEqual({ saved: expect.any(String), combined: expect.any(String) });
     for (const input of [args, consolidation]) {
       expectRunRefusal((await call(harness.token, 'myco_spores', { ...input, session_id: 'sess_3' })).result, 'session_id not served to this run', { tool: 'myco_run_learning', op: 'material', page: 1 });
     }
@@ -1085,22 +951,15 @@ describe('POST /mcp over a run credential', () => {
     const scope = { projectId: 'proj_1' };
     sqlite.run("UPDATE schema_meta SET value = ? WHERE key = 'ledger_enabled_at'", [String(boundary)]);
     await dispatch(harness, 'run_1', SWEEP, { status: 'pending', startedAt: boundary - 1 });
-    expect(await returnToQueue(db, scope, 'run_1', {
-      heldBy: 'runtime', dispatchSpec: '{}', credential: harness.tokenId, now: boundary + 1,
-    })).toBe(true);
-    expect(sqlite.query("SELECT queued_at AS queuedAt,started_at AS startedAt FROM agent_runs WHERE project_id='proj_1' AND id='run_1'").get())
-      .toEqual({ queuedAt: boundary - 1, startedAt: boundary - 1 });
-    expect(await launchQueued(db, scope, 'run_1', {
-      task: SWEEP, dispatchedBy: harness.tokenId, startedAt: boundary + 2, runContext: null, provider: 'anthropic', model: null,
-    })).toBe(true);
+    const queued = await returnToQueue(db, scope, 'run_1', { heldBy: 'runtime', dispatchSpec: '{}', credential: harness.tokenId, now: boundary + 1 });
+    const held = sqlite.query("SELECT queued_at AS queuedAt,started_at AS startedAt FROM agent_runs WHERE project_id='proj_1' AND id='run_1'").get();
+    const launched = await launchQueued(db, scope, 'run_1', { task: SWEEP, dispatchedBy: harness.tokenId, startedAt: boundary + 2, runContext: null, provider: 'anthropic', model: null });
+    expect({ queued, held, launched }).toEqual({ queued: true, held: { queuedAt: boundary - 1, startedAt: boundary - 1 }, launched: true });
     sqlite.run("UPDATE agent_runs SET status='running' WHERE project_id='proj_1' AND id='run_1'");
     const saved = (await call(harness.token, 'myco_spores', {
       op: 'save', type: 'gotcha', content: 'A finding from the original dispatch', prompt_id: 'p_1',
     })).result;
-    expect(saved.id).toEqual(expect.any(String));
-    expect(sqlite.query('SELECT session_id,prompt_id FROM spores WHERE id=?').get(saved.id))
-      .toEqual({ session_id: 'sess_1', prompt_id: null });
-    expect(sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
+    expect({ id: saved.id, row: sqlite.query('SELECT session_id,prompt_id FROM spores WHERE id=?').get(saved.id), served: sqlite.query('SELECT * FROM run_served_material').all() }).toEqual({ id: expect.any(String), row: { session_id: 'sess_1', prompt_id: null }, served: [] });
   });
 
   it('rechecks a served citation at the save and consolidate commit after a concurrent tombstone', async () => {
@@ -1119,9 +978,7 @@ describe('POST /mcp over a run credential', () => {
         ? { op, type: 'gotcha', content: 'A raced finding', session_id: 'sess_1' }
         : { op, source_spore_ids: [{ id: 'source', revision: 0 }], consolidated_content: 'Raced wisdom', observation_type: 'wisdom', session_id: 'sess_1' });
       expectRunRefusal(answer.result, 'session_id not served to this run', { tool: 'myco_run_learning', op: 'material', page: 1 });
-      expect(raced.landed()).toBe(true);
-      expect(sqlite.query('SELECT id,status FROM spores').all()).toEqual([{ id: 'source', status: 'active' }]);
-      expect(sqlite.query('SELECT * FROM resolution_events').all()).toEqual([]);
+      expect({ landed: raced.landed(), spores: sqlite.query('SELECT id,status FROM spores').all(), events: sqlite.query('SELECT * FROM resolution_events').all() }).toEqual({ landed: true, spores: [{ id: 'source', status: 'active' }], events: [] });
     }
   });
 
@@ -1130,8 +987,7 @@ describe('POST /mcp over a run credential', () => {
     await dispatch(harness, 'run_1', SWEEP);
     sqlite.exec(`CREATE TRIGGER fail_served BEFORE INSERT ON run_served_material BEGIN SELECT RAISE(ABORT, 'ledger unavailable'); END`);
     await expect(serve()).rejects.toThrow('ledger unavailable');
-    expect(sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
-    expect(sqlite.query('SELECT * FROM run_reads').all()).toEqual([]);
+    expect({ served: sqlite.query('SELECT * FROM run_served_material').all(), reads: sqlite.query('SELECT * FROM run_reads').all() }).toEqual({ served: [], reads: [] });
   });
 
   it('requires ledger authority at the exact dispatch boundary and preserves old queued and resumed runs', async () => {
@@ -1175,12 +1031,9 @@ describe('POST /mcp over a run credential', () => {
     expectRunRefusal((await call(harness.token, 'myco_spores', { ...args, prompt_id: 'foreign-prompt' })).result, 'prompt_id not found', { tool: 'myco_spores', op: 'save' });
     expect((await call(member.token, 'myco_spores', { ...args, session_id: 'sess_1', prompt_id: 'p_1' })).result).toEqual({ ok: false, error: expect.stringContaining('session_id not found') });
     const saved = (await call(harness.token, 'myco_spores', { ...args, prompt_id: 'p_1' })).result;
-    expect(sqlite.query('SELECT author, session_id, prompt_id FROM spores WHERE id = ?').get(saved.id)).toEqual({
-      author: 'run_1', session_id: 'sess_1', prompt_id: null,
-    });
     const read = (await call(member.token, 'myco_spores', { op: 'get', id: saved.id })).result;
-    expect(read).toMatchObject({ session_id: 'sess_1', source_created_at: RUN_NOW - 10_000 });
-    expect(read).not.toHaveProperty('prompt_id');
+    expect({ row: sqlite.query('SELECT author, session_id, prompt_id FROM spores WHERE id = ?').get(saved.id), read, prompt: 'prompt_id' in read })
+      .toEqual({ row: { author: 'run_1', session_id: 'sess_1', prompt_id: null }, read: expect.objectContaining({ session_id: 'sess_1', source_created_at: RUN_NOW - 10_000 }), prompt: false });
     expectRunRefusal((await call(harness.token, 'myco_spores', { ...args, prompt_id: 'p_1', session_id: 'another-session' })).result, 'session_id not found', { tool: 'myco_spores', op: 'save' });
     const consolidation = { op: 'consolidate', source_spore_ids: [{ id: saved.id, revision: 0 }], consolidated_content: 'Combined observation', observation_type: 'wisdom' };
     expectRunRefusal((await call(harness.token, 'myco_spores', consolidation)).result, 'prompt_id is required for extraction spore writes', { tool: 'myco_spores', op: 'consolidate' });
@@ -1193,10 +1046,9 @@ describe('POST /mcp over a run credential', () => {
     sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'ledger_enabled_at'`, [String(Date.now() + 60_000)]);
     await dispatch(harness, 'run_1', SWEEP);
     const saved = (await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'seen by the run', prompt_id: 'p_1' })).result;
-    expect(sqlite.query(`SELECT agent_id, author, session_id, prompt_id FROM spores WHERE id = ?`).get(saved.id)).toEqual({ agent_id: 'myco-agent', author: 'run_1', session_id: 'sess_1', prompt_id: null });
     const second = (await call(harness.token, 'myco_spores', { op: 'save', type: 'decision', content: 'the successor', prompt_id: 'p_1' })).result;
-    expect((await call(harness.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, expect_revision: 0, reason: 'replaced' })).result.status).toBe('superseded');
-    expect(sqlite.query(`SELECT agent_id, author, session_id FROM resolution_events WHERE spore_id = ?`).get(saved.id)).toEqual({ agent_id: 'myco-agent', author: 'run_1', session_id: 'sess_1' });
+    expect({ row: sqlite.query(`SELECT agent_id, author, session_id, prompt_id FROM spores WHERE id = ?`).get(saved.id), status: (await call(harness.token, 'myco_spores', { op: 'supersede', old_spore_id: saved.id, new_spore_id: second.id, expect_revision: 0, reason: 'replaced' })).result.status, event: sqlite.query(`SELECT agent_id, author, session_id FROM resolution_events WHERE spore_id = ?`).get(saved.id) })
+      .toEqual({ row: { agent_id: 'myco-agent', author: 'run_1', session_id: 'sess_1', prompt_id: null }, status: 'superseded', event: { agent_id: 'myco-agent', author: 'run_1', session_id: 'sess_1' } });
     expectRunRefusal((await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', session_id: 'sess_other', prompt_id: 'p_1' })).result, 'session_id not found', { tool: 'myco_spores', op: 'save' });
     // A run reads a body through its own bounded inventory, not the member tool.
     expect((await call(harness.token, 'myco_run_spores', { op: 'get', id: saved.id })).result.spore.author).toBe('run_1');
@@ -1213,10 +1065,8 @@ describe('POST /mcp over a run credential', () => {
     await publishFixture(f);
     await dispatch(harness, 'run_1', 'title-summary');
     sqlite.run(`UPDATE agent_runs SET run_context = ? WHERE id = 'run_1'`, [JSON.stringify({ session_id: 'sess_1', mode: 'claim', timeoutSeconds: 300 })]);
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'material' })).result).toMatchObject({ session_id: 'sess_1', prompt_count: 1 });
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'title', title: 'Session title', summary: 'Session summary' })).result).toMatchObject({ written: true });
-    expect((await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'not a titling operation' })).error.data.code).toBe('unknown_tool');
-    expect(sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
+    expect({ material: (await call(harness.token, 'myco_run_sessions', { op: 'material' })).result, titled: (await call(harness.token, 'myco_run_sessions', { op: 'title', title: 'Session title', summary: 'Session summary' })).result, save: (await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'not a titling operation' })).error.data.code, served: sqlite.query('SELECT * FROM run_served_material').all() })
+      .toEqual({ material: expect.objectContaining({ session_id: 'sess_1', prompt_count: 1 }), titled: expect.objectContaining({ written: true }), save: 'unknown_tool', served: [] });
   });
 
   it('keeps a seeding write attributed to its run when its dispatch session is absent', async () => {
@@ -1230,11 +1080,8 @@ describe('POST /mcp over a run credential', () => {
     const { harness, dispatch, call, list } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP, { dryRun: true });
     const tools = (await list(harness.token)).body.result.tools;
-    expect(tools.map((t: any) => t.name).sort()).toEqual(['myco_run', 'myco_run_learning', 'myco_run_sessions', 'myco_run_spores', 'myco_search']);
-    expect(tools.find((t: any) => t.name === 'myco_run_spores').inputSchema.properties.op.enum.sort()).toEqual(['get', 'list']);
-    expect(tools.find((t: any) => t.name === 'myco_run_prompts')).toBeUndefined();
-    expect((await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x' })).error.data.code).toBe('unknown_tool');
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list' })).result).toMatchObject({ total: 0 });
+    expect({ names: tools.map((t: any) => t.name).sort(), ops: [...tools.find((t: any) => t.name === 'myco_run_spores').inputSchema.properties.op.enum].sort(), prompts: tools.find((t: any) => t.name === 'myco_run_prompts'), save: (await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x' })).error.data.code, list: (await call(harness.token, 'myco_run_spores', { op: 'list' })).result })
+      .toEqual({ names: ['myco_run', 'myco_run_learning', 'myco_run_sessions', 'myco_run_spores', 'myco_search'], ops: ['get', 'list'], prompts: undefined, save: 'unknown_tool', list: expect.objectContaining({ total: 0 }) });
   });
 
   it('is refused on every member route that is not the run-control plane, live run or not, before admission and writing nothing, while a member is admitted', async () => {
@@ -1256,9 +1103,7 @@ describe('POST /mcp over a run credential', () => {
       expect({ path, status: answered.status, body: answered.body }).toEqual({ path, status: 401, body: { error: 'unauthorized' } });
     }
     const blob = await worker.fetch(new Request(`https://s/blobs/${'a'.repeat(64)}`, { method: 'POST', headers: memberHeaders(harness.token, { 'content-type': 'text/plain; charset=utf-8', 'content-length': '1' }), body: new Uint8Array([1]) }), env);
-    expect(await jsonBody(blob)).toEqual({ error: 'unauthorized' });
-    expect(writes(from)).toEqual([]);
-    expect((await asJson(member.token, '/spores/list', {})).body.persisted).toBe(true);
+    expect({ blob: await jsonBody(blob), writes: writes(from), member: (await asJson(member.token, '/spores/list', {})).body.persisted }).toEqual({ blob: { error: 'unauthorized' }, writes: [], member: true });
 
     const idle = await runSetup();
     const idleAnswer = await worker.fetch(new Request('https://s/spores/list', { method: 'POST', headers: memberHeaders(idle.harness.token), body: '{}' }), idle.env);
@@ -1321,8 +1166,7 @@ describe('guarded spore lifecycle on MCP', () => {
     try {
       await f.dispatch(f.harness, 'run_1', SWEEP);
       const saved = (await f.call(f.member.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'guard me' })).result;
-      expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'get', id: saved.id })).result.spore.revision).toBe(0);
-      expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).result.spores[0].revision).toBe(0);
+      expect({ get: (await f.call(f.harness.token, 'myco_run_spores', { op: 'get', id: saved.id })).result.spore.revision, list: (await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).result.spores[0].revision }).toEqual({ get: 0, list: 0 });
       const obsolete = { op: 'obsolete', id: saved.id, reason: 'retired' };
       for (const extra of [{}, { source_spore_ids: [] }, { source_spore_ids: [{ id: saved.id, revision: 0 }] }]) {
         expectRunRefusal((await f.call(f.harness.token, 'myco_spores', { ...obsolete, ...extra })).result, 'expect_revision is required', { tool: 'myco_spores', op: 'obsolete' });
