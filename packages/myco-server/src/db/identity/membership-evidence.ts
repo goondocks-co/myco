@@ -145,7 +145,7 @@ function keyOf(row: Row, keys: string[]): Key {
 }
 
 /** Where a row's page ends, as text that orders the rows of one table. */
-export const cursorOf = (table: EvidenceSource, row: Row): string => JSON.stringify(keyOf(row, sources[table].keys));
+const cursorOf = (table: EvidenceSource, row: Row): string => JSON.stringify(keyOf(row, sources[table].keys));
 /** Rows in the one order a placement walks them, so the next page is found by key whatever has left the list since. */
 export const inKeyOrder = (table: EvidenceSource, rows: readonly Row[]): Row[] => rows
   .map(row => ({ row, cursor: cursorOf(table, row) })).sort((a, b) => (a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0)).map(({ row }) => row);

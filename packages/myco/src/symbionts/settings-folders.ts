@@ -191,7 +191,7 @@ export function removeRegistrationDirectories(manifest: FolderManifest, folder: 
 }
 
 /** The targets that would land outside `folder` once every link along them is followed. */
-export function settingsFolderEscapes(folder: string, targets: readonly string[], allowNew = false): string[] {
+function settingsFolderEscapes(folder: string, targets: readonly string[], allowNew = false): string[] {
   const root = allowNew ? landing(folder) : realDirectory(folder);
   if (root === null) return [...targets];
   return targets.filter((target) => {
