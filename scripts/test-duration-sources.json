@@ -267,5 +267,10 @@
   "https://github.com/goondocks-co/myco/actions/runs/47672603351",
   "https://github.com/goondocks-co/myco/actions/runs/47541558068",
   "ci: node duration refresh from test-reports-node-* artifacts of green full runs 48142968833, 47672603351, 47541558068 (17 node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. Caps old weights at 1.5x the slowest recorded time for files measured in every run.",
-  "ci: issue #2676 job logs, full runs 50399149241, 50360765125, 50354466613, 50310773866, 50267887049, 50230696144, 50210220065, 50074271249 and 49865545728. Node and DOM file timing uses the visible Bun file boundaries of completed groups, with recorded JUnit floors retained for Node. Parity weights use the largest completed paired wall sample rounded up to a second, including dedicated boots. Shared target startup and shutdown reserve 60 seconds per shard in the audit."
+  "ci: issue #2676 job logs, full runs 50399149241, 50360765125, 50354466613, 50310773866, 50267887049, 50230696144, 50210220065, 50074271249 and 49865545728. Node and DOM file timing uses the visible Bun file boundaries of completed groups, with recorded JUnit floors retained for Node. Parity weights use the largest completed paired wall sample rounded up to a second, including dedicated boots. Shared target startup and shutdown reserve 60 seconds per shard in the audit.",
+  "ci: issue #2676 parity job logs, full runs 50606410039, 50610556819, 50611163870, 50612428368, 50614690792 and 50620769712. Each parity weight is the scenario's largest time over both stores in one run, rounded up to a second; a dedicated scenario's time includes its own boot, and the boot shared by a shard's other scenarios is the planner's 60 s setup.",
+  "https://github.com/goondocks-co/myco/actions/runs/50620769712",
+  "https://github.com/goondocks-co/myco/actions/runs/50614690792",
+  "https://github.com/goondocks-co/myco/actions/runs/50611163870",
+  "ci: node duration refresh from test-reports-node-* artifacts of green full runs 50620769712, 50614690792, 50611163870 (18 node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. Caps old weights at 1.5x the slowest recorded time for files measured in every run."
 ]

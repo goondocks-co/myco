@@ -1,6 +1,7 @@
 // Download the last N green full runs (the nightly) that ran the current node matrix, replace the recorded
 // runs, and merge those times into scripts/test-durations.json. Only a full run measures every file: a main push
-// leaves out the heavy and scale suites, so their weights would never be measured again.
+// leaves out the heavy and scale suites, so their weights would never be measured again. `--runs <id>...` names the
+// runs instead, such as a pull request's full run, when too few nightlies have run the current matrix.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,14 +12,22 @@ import { canRebaselineNodeDurations, type NodeWorkload } from './node-test-durat
 import { testsMatrixInclude, workloadRun } from './node-report-workload.ts';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const count = Number(process.argv[2] ?? 3);
+const named = process.argv[2] === '--runs' ? process.argv.slice(3) : null;
+if (named?.some((id) => !/^\d+$/.test(id))) throw new Error('--runs takes workflow run ids');
+const count = named?.length ?? Number(process.argv[2] ?? 3);
 if (!Number.isSafeInteger(count) || count < 1) throw new Error('refresh count must be a positive integer');
 
 function gh(args: string[]) {
   return execFileSync('gh', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-const listed: unknown = JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'nightly.yml', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
+function namedRun(id: string) {
+  const { conclusion, ...run } = JSON.parse(gh(['run', 'view', id, '--json', 'databaseId,url,conclusion']));
+  if (conclusion !== 'success') throw new Error(`run ${id} is not green`);
+  return run;
+}
+
+const listed: unknown = named ? named.map((id) => namedRun(id)) : JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'nightly.yml', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
 const include = testsMatrixInclude(fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8'));
 const nodeSlots = include.filter((entry) => entry.kind === 'node').length;
 if (!Array.isArray(listed)) throw new Error('Expected a workflow run list');
