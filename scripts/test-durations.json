@@ -860,6 +860,7 @@
     "tests/runtime/binary-resolution-cjs-agreement.test.ts": 118,
     "tests/runtime/binary-resolution.test.ts": 137,
     "tests/runtime/bundled-path.test.ts": 137,
+    "tests/runtime/child-process.test.ts": 268,
     "tests/runtime/spawn-detached.test.ts": 228,
     "tests/scripts/check-pr-plan.test.ts": 1349,
     "tests/scripts/check-test-budget.test.ts": 486,

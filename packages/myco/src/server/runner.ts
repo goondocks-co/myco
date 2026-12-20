@@ -146,6 +146,9 @@ export function systemRunner(): CommandRunner {
       // being prepared: there is no tree, so nothing of one is running.
       const gone = (): boolean => options?.signal?.aborted === true;
       if (gone()) throw new CommandCancelled(command, args, 'absent');
+      // One turn for a caller that withdraws as soon as it has asked: nothing is started for it either.
+      await Promise.resolve();
+      if (gone()) throw new CommandCancelled(command, args, 'absent');
       return new Promise<CommandResult>((resolve, reject) => {
         const child = spawn(command, [...args], {
           cwd: options?.cwd,

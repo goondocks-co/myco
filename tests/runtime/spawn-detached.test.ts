@@ -15,13 +15,15 @@ const CONSOLE = `const { dlopen, ptr } = require('bun:ffi'), held = new Uint32Ar
   const k = dlopen('kernel32.dll', { GetConsoleWindow: { returns: 'u64' }, GetConsoleProcessList: { args: ['ptr', 'u32'], returns: 'u32' } }).symbols;
   console.log(JSON.stringify({ window: k.GetConsoleWindow() !== 0n, shared: [...held.slice(0, k.GetConsoleProcessList(ptr(held), 64))] }));`;
 
+const START = path.resolve(import.meta.dir, '../../packages/myco-shared/src/child-process.ts');
+
 describe('a detached start', () => {
   it('runs the command with its arguments in the directory it is given, answers at once, and opens no console window for what the command starts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-detached-'));
     const out = path.join(dir, 'out.json');
     const script = path.join(dir, 'child.ts');
     fs.writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(),
-      console: process.platform === 'win32' ? JSON.parse(require('node:child_process').spawnSync(process.execPath, ['-e', ${JSON.stringify(CONSOLE)}], { encoding: 'utf8' }).stdout) : null }));\n`);
+      console: process.platform === 'win32' ? JSON.parse(require(${JSON.stringify(START)}).spawnSync(process.execPath, ['-e', ${JSON.stringify(CONSOLE)}], { encoding: 'utf8' }).stdout) : null }));\n`);
     const args = [script, 'plain', 'with space', 'with "quote"', 'trailing\\', ''];
     const started = Date.now();
     const answer = spawnDetached(process.execPath, args, { cwd: dir });
