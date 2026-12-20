@@ -2,6 +2,7 @@
  * Per-target entry — windows-x64. See cli.darwin-arm64.ts for details.
  */
 
+import './windows-service.js';
 // @ts-expect-error - Bun file-embed import assertion
 import libsqliteEmbed from '../../vendor-src/libsqlite3/windows-x64/libsqlite3.dll' with { type: 'file' };
 // @ts-expect-error

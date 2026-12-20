@@ -1,3 +1,4 @@
+import { servicePath, windowsFolders } from '../runtime/service-arguments.js';
 import { stopService } from '../server/service.js';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import path from 'node:path';
@@ -101,7 +102,7 @@ export async function preflightRunnerService(target: WorkerServiceTarget, harnes
   const spec = workerServiceSpec(target, harnessDirs);
   const runDir = path.join(runnerDir(target.serverUrl, target.mycoHome), 'runs');
   const pathEnv = (target.platform ?? process.platform) === 'win32'
-    ? spec.pathEnv.replace(/%PATH%/gi, () => process.env.PATH ?? '') : spec.pathEnv;
+    ? servicePath(windowsFolders(spec.pathEnv)) : spec.pathEnv;
   try {
     return await runnerHarnessPreflight({ ...process.env, HOME: target.home, MYCO_HOME: target.mycoHome, PATH: pathEnv }, {
       home: target.home, mycoHome: target.mycoHome, runDir, codexHome: path.join(runDir, 'codex-home'),

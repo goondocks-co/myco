@@ -16,14 +16,13 @@
  *   - **The network is waited for, and failure restarts.** A process that
  *     starts before the network is up fails its first work and stays down.
  *
- * The binary path is absolute and unquoted, matching the hook installer's rule
- * (`symbionts/installer.ts`): a path carrying whitespace breaks the hosts that
- * split on it, so it is refused at install rather than found at first boot.
- *
  * Every platform command runs through a {@link ServiceRunner}, so a caller can
  * exercise install and uninstall without handing a unit to the real platform.
  */
 import { spawn, spawnSync } from '@goondocks/myco-shared/child-process';
+import { readWindowsAction, writeWindowsAction, type WindowsAction } from '../runtime/windows-task.js';
+import { logFiles, SERVER_ARGS } from '../runtime/service-arguments.js';
+import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import nodeFs from 'node:fs';
 const { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } = nodeFs;
 import path from 'node:path';
@@ -56,7 +55,7 @@ export const SERVER_UNIT: ServiceUnit = {
   label: 'co.goondocks.myco-server',
   unitName: 'myco-server',
   description: 'Myco Deployment',
-  args: ['server', 'run', '--target', 'local'],
+  args: SERVER_ARGS,
   logName: 'server',
   restartDelaySeconds: 5,
 };
@@ -115,9 +114,9 @@ const BINARY_NAMES = new Set(['myco', 'myco.exe']);
  * is then that runtime rather than Myco. A unit written from it would name a
  * program that answers the unit's arguments with a usage error at every login.
  */
-export function assertInstalledBinary(binaryPath: string): void {
-  assertUnquotablePath(binaryPath);
-  if (!BINARY_NAMES.has(path.basename(binaryPath))) {
+export function assertInstalledBinary(binaryPath: string, platform = process.platform): void {
+  if (platform !== 'win32' || !path.win32.isAbsolute(binaryPath)) assertUnquotablePath(binaryPath);
+  if (!BINARY_NAMES.has((platform === 'win32' ? path.win32 : path).basename(binaryPath))) {
     throw new ServicePathUnsupported(
       `the service runs the installed myco binary, and this process is ${binaryPath}. Install Myco and run the install from it.`,
     );
@@ -132,7 +131,8 @@ const DEFAULT_PATH_ENV = '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin';
 export function servicePathEnv(binaryPath: string, home: string, platform: NodeJS.Platform, extra: readonly string[] = []): string {
   const separator = platform === 'win32' ? ';' : ':';
   const inherited = platform === 'win32' ? '%PATH%' : DEFAULT_PATH_ENV;
-  const dirs = [path.join(home, '.local', 'bin'), path.dirname(binaryPath), ...extra];
+  const dirs = [path.join(home, '.local', 'bin'), platform === 'win32' ? path.win32.dirname(binaryPath) : path.dirname(binaryPath), ...extra];
+  if (platform === 'win32' && dirs.some(dir => /[;%]/.test(dir))) throw new ServicePathUnsupported('A Windows service PATH directory cannot contain ; or %');
   return [...new Set(dirs), inherited].join(separator);
 }
 
@@ -151,8 +151,7 @@ export function defaultSpec(binaryPath: string, home = homedir(), platform = pro
 export function servicePaths(spec: ServiceSpec, platform = process.platform): ServicePaths {
   const base = {
     logDir: spec.logDir,
-    outLog: path.join(spec.logDir, `${spec.unit.logName}.log`),
-    errLog: path.join(spec.logDir, `${spec.unit.logName}.error.log`),
+    ...logFiles(spec.logDir, spec.unit.logName),
   };
   if (platform === 'darwin') {
     return { ...base, unitFile: path.join(spec.home, 'Library', 'LaunchAgents', `${spec.unit.label}.plist`) };
@@ -222,12 +221,8 @@ function registeredServiceHome(spec: ServiceSpec, platform: NodeJS.Platform, sou
 }
 
 function windowsTaskHome(spec: ServiceSpec, source: string): string | null {
-  if (!/<Task(?:\s|>)/.test(source)) return null;
-  const argumentsText = [...source.matchAll(/<Arguments(?:\s[^>]*)?>([\s\S]*?)<\/Arguments>/g)];
-  if (argumentsText.length !== 1) return null;
-  const command = xmlUnescape(argumentsText[0]![1]!);
-  const homes = [...command.matchAll(/(?:^|[\s"])set\s+"MYCO_HOME=([^"]*)"/gi)].map(match => match[1]!);
-  return homes.length === 1 ? homes[0]! : homes.length === 0 && !/MYCO_HOME/i.test(command) ? path.join(spec.home, '.myco') : null;
+  const task = readWindowsAction(source);
+  return task && JSON.stringify(task.args) === JSON.stringify(spec.unit.args) ? task.home : null;
 }
 
 const SERVICE_OWNERSHIP_READ_TIMEOUT_MS = 2_000;
@@ -238,11 +233,15 @@ function homeCommand(home: string, platform: NodeJS.Platform): string {
 
 /** Refuse a native unit or registration that belongs to another Deployment's home. */
 export function assertServiceTargetHome(spec: ServiceSpec, options: ServiceOptions = {}): void {
-  if (spec.unit.label !== SERVER_UNIT.label) return;
   const platform = options.platform ?? process.platform;
+  if (platform === 'win32') {
+    windowsSnapshot(spec, options);
+    return;
+  }
+  if (spec.unit.label !== SERVER_UNIT.label) return;
   const file = servicePaths(spec, platform).unitFile;
   const probe = ownershipProbe(spec, platform);
-  const inspect = commandLine(probe, platform === 'win32' ? 'cmd' : 'posix');
+  const inspect = commandLine(probe, 'posix');
   const runner: ServiceRunner = (command, args) => {
     const result = (options.runner ?? platformRunner)(command, args, { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
     if (result.error !== undefined) throw result.error;
@@ -277,12 +276,13 @@ export function assertServiceTargetHome(spec: ServiceSpec, options: ServiceOptio
 }
 
 /** Every native service mutation admits the installed home's ownership first. */
-function serviceMutation<O extends ServiceOptions, T>(operation: (spec: ServiceSpec, options: O) => T) {
+function serviceMutation<O extends ServiceOptions, T>(operation: (spec: ServiceSpec, options: O, previous: WindowsSnapshot) => T) {
   return (spec: ServiceSpec, options: O = {} as O): T => {
-    if (spec.unit.label !== SERVER_UNIT.label) return operation(spec, options);
+    if (spec.unit.label !== SERVER_UNIT.label && (options.platform ?? process.platform) !== 'win32') return operation(spec, options, {});
     const mutate = () => {
+      if ((options.platform ?? process.platform) === 'win32') return operation(spec, options, windowsSnapshot(spec, options));
       assertServiceTargetHome(spec, options);
-      return operation(spec, options);
+      return operation(spec, options, {});
     };
     return withFileLockSync(`${servicePaths(spec, options.platform).unitFile}.lock`, mutate);
   };
@@ -355,23 +355,8 @@ WantedBy=default.target
 `;
 }
 
-/**
- * Task Scheduler: at logon, restart on failure, both streams appended to the
- * same files the other platforms write.
- *
- * Task Scheduler redirects nothing of its own, so the action runs through the
- * command processor, which is what supplies the append operators. The binary
- * path carries no whitespace (`assertUnquotablePath`), so the inner command
- * needs no quoting that `cmd /c` would then have to unwrap. Task Scheduler
- * restarts no sooner than a minute, whatever the unit asks for.
- */
-export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): string {
-  assertUnquotablePath(spec.binaryPath);
-  const settings = environmentOf(spec).filter(([key]) => key !== 'HOME').map(([key, value]) => {
-    commandArgument(value, 'cmd', key === 'PATH' ? ['PATH'] : []);
-    return `set "${key}=${value}" && `;
-  }).join('');
-  const action = `${settings}${commandLine([spec.binaryPath, ...spec.unit.args], 'cmd')} >> ${commandArgument(paths.outLog, 'cmd')} 2>> ${commandArgument(paths.errLog, 'cmd')}`;
+export function renderWindowsTask(spec: ServiceSpec): string {
+  const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -389,12 +374,11 @@ export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): strin
       <Interval>PT1M</Interval>
       <Count>3</Count>
     </RestartOnFailure>`}
-    <NetworkSettings><Id></Id></NetworkSettings>
   </Settings>
-  <Actions Context="Author">
+  <Actions>
     <Exec>
-      <Command>cmd.exe</Command>
-      <Arguments>/c "${xmlEscape(action)}"</Arguments>
+      <Command>${xmlEscape(spec.binaryPath)}</Command>
+      <Arguments>${xmlEscape(action)}</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -404,7 +388,7 @@ export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): strin
 export function renderUnit(spec: ServiceSpec, paths: ServicePaths, platform = process.platform): string {
   if (platform === 'darwin') return renderLaunchdPlist(spec, paths);
   if (platform === 'linux') return renderSystemdUnit(spec, paths);
-  if (platform === 'win32') return renderWindowsTask(spec, paths);
+  if (platform === 'win32') return renderWindowsTask(spec);
   throw new ServicePlatformUnsupported(`no per-user service is defined for ${platform}`);
 }
 
@@ -423,7 +407,7 @@ export interface ServiceRunOptions {
 
 export type ServiceRunner = (command: string, args: readonly string[], options?: ServiceRunOptions) => CommandResult;
 
-function serviceOutput(result: Pick<CommandResult, 'stdout' | 'stdoutBytes'>): string {
+export function serviceOutput(result: Pick<CommandResult, 'stdout' | 'stdoutBytes'>): string {
   if (result.stdoutBytes === undefined) return result.stdout ?? '';
   const bytes = Buffer.from(result.stdoutBytes);
   const littleEndian = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[1] === 0 && bytes[3] === 0;
@@ -460,7 +444,7 @@ function lifecycleCommands(unit: ServiceUnit, paths: ServicePaths, platform: Nod
     };
   }
   return {
-    load: [['schtasks', '/End', '/TN', unit.unitName], ['schtasks', '/Create', '/TN', unit.unitName, '/XML', paths.unitFile, '/F'], ['schtasks', '/Run', '/TN', unit.unitName]],
+    load: [],
     unload: [['schtasks', '/End', '/TN', unit.unitName], ['schtasks', '/Delete', '/TN', unit.unitName, '/F']],
   };
 }
@@ -556,6 +540,92 @@ export function reloadServiceDetached(spec: ServiceSpec, options: ServiceOptions
   })(spec, options);
 }
 
+interface WindowsSnapshot {
+  file?: string;
+  registered?: string;
+}
+
+function ownedTask(spec: ServiceSpec, xml: string): WindowsAction {
+  const action = readWindowsAction(xml);
+  if (!action || JSON.stringify(action.args) !== JSON.stringify(spec.unit.args)) {
+    throw new Error('Windows service mutation refused: owning home is unknown or task arguments differ. Nothing changed.');
+  }
+  const expected = spec.env.MYCO_HOME ?? path.join(spec.home, '.myco');
+  if (canonicalHomePath(action.home) !== canonicalHomePath(expected)) {
+    throw new Error('Windows service mutation refused; owning home: ' + action.home + '. Nothing changed; inspect with ' + homeCommand(action.home, 'win32') + ' myco ' + action.args[0] + ' status');
+  }
+  return action;
+}
+
+function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions): WindowsSnapshot {
+  const unitFile = servicePaths(spec, 'win32').unitFile;
+  const file = existsSync(unitFile) ? serviceOutput({ stdoutBytes: readFileSync(unitFile) }) : undefined;
+  if (file !== undefined) ownedTask(spec, file);
+  const runner = options.runner ?? platformRunner;
+  const query = runner('schtasks', ownershipProbe(spec, 'win32').slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
+  if (query.error) throw new Error('Windows service ownership could not be read (' + query.error.message + ')');
+  if (query.status !== 0) {
+    const state = statusOfService(spec, { ...options, platform: 'win32', inspectMissing: true });
+    if (state.detail !== UNIT_NOT_HELD) throw new Error('Windows service ownership could not be read');
+    return { file };
+  }
+  const registered = serviceOutput(query);
+  ownedTask(spec, registered);
+  return { file, registered };
+}
+
+function checkedTask(runner: ServiceRunner, spec: ServiceSpec, verb: string, ...args: string[]): CommandResult {
+  const result = runner('schtasks', [verb, '/TN', spec.unit.unitName, ...args]);
+  if (result.error || result.status !== 0) throw new Error('schtasks ' + verb + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
+  return result;
+}
+
+const taskBytes = (xml: string) => Buffer.from('\uFEFF' + xml, 'utf16le');
+
+function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: string, previous: WindowsSnapshot): ServiceOutcome {
+  const runner = options.runner ?? platformRunner;
+  const { unitFile, logDir } = servicePaths(spec, 'win32');
+  const expected = ownedTask(spec, xml);
+  const running = previous.registered !== undefined && statusOfService(spec, { ...options, inspectMissing: true }).running;
+  if (options.keepRunning && running && previous.file && previous.registered &&
+    [previous.file, previous.registered].every(source => ownedTask(spec, source).binaryPath === expected.binaryPath)) {
+    return { unitFile, loaded: true, running: true, changed: false };
+  }
+  mkdirSync(path.dirname(unitFile), { recursive: true });
+  mkdirSync(logDir, { recursive: true });
+  const stage = unitFile + '.register.xml';
+  const task = (verb: string, ...args: string[]) => checkedTask(runner, spec, verb, ...args);
+  const create = (source: string) => {
+    atomicWriteFileSync(stage, taskBytes(source), { mode: 0o600 });
+    task('/Create', '/XML', stage, '/F');
+  };
+  let replaced = false, ended = false, started = false;
+  try {
+    if (running) { task('/End'); ended = true; }
+    create(xml);
+    replaced = true;
+    const registered = readWindowsAction(serviceOutput(task('/Query', '/XML')));
+    if (JSON.stringify(expected) !== JSON.stringify(registered)) throw new Error('Task Scheduler registered a different action');
+    task('/Run');
+    started = true;
+    const state = statusOfService(spec, { ...options, inspectMissing: true });
+    if (!state.loaded) throw new Error(state.detail ?? 'Task Scheduler lost the task');
+    atomicWriteFileSync(unitFile, taskBytes(xml), { mode: 0o600 });
+    return { unitFile, loaded: true, running: state.running, changed: true, detail: state.detail };
+  } catch (cause) {
+    let detail = String(cause);
+    try {
+      if (started) task('/End');
+      if (replaced) {
+        if (previous.registered) create(previous.registered);
+        else task('/Delete', '/F');
+      }
+      if (ended) task('/Run');
+    } catch (recovery) { detail += '; restoring the previous task failed: ' + String(recovery); }
+    return { unitFile, loaded: false, running: false, changed: false, detail };
+  } finally { rmSync(stage, { force: true }); }
+}
+
 /** The unit's text with its `PATH` value blanked, so two units differing only there compare equal. */
 function withoutPath(unit: string): string {
   return unit
@@ -563,8 +633,7 @@ function withoutPath(unit: string): string {
     .replace(/^Environment=(.*)$/gm, (line, value: string) => {
       const words = systemdWords(value, 'systemd-environment');
       return words === null ? line : `Environment=${words.map(word => commandArgument(word.startsWith('PATH=') ? 'PATH=' : word, 'systemd-environment')).join(' ')}`;
-    })
-    .replace(/set &quot;PATH=.*?&quot; &amp;&amp; /, '');
+    });
 }
 
 export interface ServiceOutcome {
@@ -596,12 +665,13 @@ export interface InstallOptions extends ServiceOptions {
  * Write the unit and hand it to the platform, which starts it, or restarts it
  * where it was already running.
  */
-export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions): ServiceOutcome => {
+export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions, previous): ServiceOutcome => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
-  assertInstalledBinary(spec.binaryPath);
+  assertInstalledBinary(spec.binaryPath, platform);
   const paths = servicePaths(spec, platform);
   const unit = renderUnit(spec, paths, platform);
+  if (platform === 'win32') return registerWindowsTask(spec, options, unit, previous);
   if (options.keepRunning === true && existsSync(paths.unitFile) && withoutPath(readFileSync(paths.unitFile, 'utf8')) === withoutPath(unit)) {
     const held = statusOfService(spec, options);
     if (held.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
@@ -624,19 +694,25 @@ export const installService = serviceMutation((spec: ServiceSpec, options: Insta
 });
 
 /** Stop the running service without removing its unit, for an operator acting on the volume underneath it. */
-export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions): void => {
+export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions, previous): void => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
-  for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
+  if (platform === 'win32') {
+    if (previous.registered) {
+      if (statusOfService(spec, { ...options, inspectMissing: true }).running) checkedTask(runner, spec, '/End');
+      checkedTask(runner, spec, '/Delete', '/F');
+    }
+  } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
 
 /** Start a service whose unit is already written. */
-export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions): ServiceOutcome => {
+export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions, previous): ServiceOutcome => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
+  if (platform === 'win32') return registerWindowsTask(spec, { ...options, keepRunning: true }, previous.file!, previous);
   const before = statusOfService(spec, options);
   if (before.loaded && before.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
   for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).load) runner(command!, args);

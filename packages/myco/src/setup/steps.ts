@@ -12,6 +12,7 @@ import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, ru
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
 import { servicePaths } from '@myco/server/service.js';
+const WINDOWS_SERVICE_NOTE = 'On Windows versions before Windows 11 24H2 or Windows Server 2025, a service window may stay open while Myco runs.';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
@@ -470,6 +471,7 @@ const CREATE_STEPS: readonly SetupStep[] = [
       const signin = fact(ctx, 'deployment.signin')?.state === 'complete' && !hasPendingSignIn(signInTarget(ctx), answers.url) ? 'skip' : await signInOptions(ctx);
       if (fact(ctx, 'deployment.owner')?.state !== 'complete') await consent(ctx, 'owner', { url: answers.url }, 'Next you become its owner. Open your private owner link? It works once and expires in 15 minutes.');
       if (answers.serve === 'service') {
+        if (process.platform === 'win32') ctx.out(WINDOWS_SERVICE_NOTE);
         const deps = localDeps(ctx);
         const spec = localServiceSpec(ctx.home, deps);
         await consent(ctx, 'local.service', { unit: spec.unit.label, binary: spec.binaryPath, home: ctx.home, url: answers.url }, 'Install and start your Myco whenever you log in?');
@@ -663,6 +665,7 @@ const STEPS: readonly SetupStep[] = [
         saveSetupFile(ctx.home, ctx.file);
       }
       if (ctx.file.answers.runnerService === 'skip') { ctx.out(`Runner service declined. Start it when ready: myco runner run --server ${url}`); return; }
+      if (process.platform === 'win32') ctx.out(WINDOWS_SERVICE_NOTE);
       await consent(ctx, 'service', plan, 'Install and start this runner service?');
       const before = workerServiceStatus(target, { runner: deps.runner, lockDir: deps.lockDir });
       const unitFile = servicePaths(workerServiceSpec(target, []), target.platform).unitFile;

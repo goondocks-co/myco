@@ -24,7 +24,7 @@ import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 import { recordUpdateCheck } from '../upgrade/check-cache.js';
 import { sanitizeRunnerUpdateReason, type RunnerUpdateResult as UpdateReceipt, type RunnerUpdateReport } from '@goondocks/myco-shared/runner-update';
 
-const UPDATE_FILE = 'update.json';
+import { UPDATE_FILE, updateJournal as statePath, guardianId, guardianLog } from '../runtime/service-arguments.js';
 const UPDATE_LOCK = '.update.lock';
 const UPDATE_OPERATION_LOCK = '.update-operation.lock';
 const UPDATE_CLEANUP_LOCK = '.update-cleanup.lock';
@@ -171,7 +171,6 @@ export interface RunnerUpdateDeps {
   statePublisher?: typeof atomicWriteFileSync;
 }
 
-function statePath(home: string): string { return path.join(home, 'runner', UPDATE_FILE); }
 function freshState(): RunnerUpdateState {
   return { version: 1, nextCheckAt: 0, lastCheckAt: null, latestVersion: null, failures: 0 };
 }
@@ -402,10 +401,10 @@ async function releases(channel: ReleaseChannel, currentVersion: string, etag: s
 
 /** One per-home OS unit runs a bounded handoff from a verified executable. */
 export function runnerUpdateGuardianLabel(home: string): string {
-  return `co.goondocks.myco-runner-update.${crypto.createHash('sha256').update(path.resolve(home)).digest('hex').slice(0, 16)}`;
+  return `co.goondocks.myco-runner-update.${guardianId(home)}`;
 }
 export function runnerUpdateGuardianSpec(tx: RunnerUpdateTransaction): ServiceSpec {
-  const id = crypto.createHash('sha256').update(path.resolve(tx.home)).digest('hex').slice(0, 16);
+  const id = guardianId(tx.home);
   const binaryPath = runnerUpdateGuardianBinary(tx.home, tx.platform);
   return {
     unit: {
@@ -413,7 +412,7 @@ export function runnerUpdateGuardianSpec(tx: RunnerUpdateTransaction): ServiceSp
       unitName: `myco-runner-update-${id}`,
       description: 'Myco runner update guardian',
       args: ['runner', '__apply-update', statePath(tx.home)],
-      logName: `runner-update-${id}`,
+      logName: guardianLog(tx.home),
       restartDelaySeconds: 60,
       restart: 'never',
     },

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { CommandResult, ServiceRunner } from '@myco/server/service.js';
 
@@ -11,6 +12,7 @@ export interface RecordingPlatform {
 }
 
 export function recordingPlatform(): RecordingPlatform {
+  const xml = new Map<string, Uint8Array>();
   const commands: string[] = [];
   const loaded = new Set<string>();
   const running = new Set<string>();
@@ -35,10 +37,15 @@ export function recordingPlatform(): RecordingPlatform {
     else if (line.startsWith('systemctl --user show') && args.includes('--property=LoadState,Environment')) return { status: 0, stdout: `LoadState=${loaded.has(args[2]!.replace(/\.service$/, '')) ? 'loaded' : 'not-found'}\nEnvironment=` };
     else if (line.startsWith('systemctl --user is-enabled')) return { status: loaded.has(name) ? 0 : 1 };
     else if (line.startsWith('systemctl --user is-active')) return { status: running.has(name) ? 0 : 3 };
-    else if (line.startsWith('schtasks /Create')) loaded.add(args[args.indexOf('/TN') + 1]!);
+    else if (line.startsWith('schtasks /Create')) {
+      const task = args[args.indexOf('/TN') + 1]!;
+      xml.set(task, fs.readFileSync(args[args.indexOf('/XML') + 1]!));
+      loaded.add(task);
+    }
+    else if (line.startsWith('schtasks /End')) running.delete(args[args.indexOf('/TN') + 1]!);
     else if (line.startsWith('schtasks /Run')) start(args[args.indexOf('/TN') + 1]!);
     else if (line.startsWith('schtasks /Delete')) drop(args[args.indexOf('/TN') + 1]!);
-    else if (line.startsWith('schtasks /Query') && args.includes('/XML')) return { status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
+    else if (line.startsWith('schtasks /Query') && args.includes('/XML')) return { stdoutBytes: xml.get(args[args.indexOf('/TN') + 1]!), status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('schtasks /Query')) return { status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('powershell.exe')) {
       const task = /-TaskName '([^']+)'/.exec(line)?.[1] ?? '';
