@@ -1,7 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { vectorSourceTitle, embeddingSourceSelect, SECTION_SOURCE } from '../embedding-sources.js';
 import { currentPassedOver } from './passed-over.js';
-import { commit, read, readSet, write } from '../index.js';
+import { commit, read, readSet, refused, write, type Bound } from '../index.js';
+import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 
 /** True while a switch stands. Binds nothing. */
 export const SWITCH_STANDS_SQL = 'EXISTS (SELECT 1 FROM embedding_switches)';
@@ -43,9 +44,16 @@ export async function storedSwitch(db: RelationalStore): Promise<SwitchRow | nul
   const [[row]] = await readSet(db, switchRow.bind());
   return row ?? null;
 }
-export async function insertStoredSwitch(db: RelationalStore, sw: SwitchStart, now: number): Promise<boolean> {
-  const [rows] = await commit(db, insertSwitchRow.bind(sw.id, sw.provider, sw.model, sw.endpoint, sw.modelKey, sw.fromModelKey, sw.estimatedTokens, sw.estimatedSources, sw.startedAt, sw.startedBy, now));
-  return rows.results.length === 1;
+/** Stores a new switch while `settings`, the assertion of the revisions its start read, holds: `moved` where one changed, `standing` where a switch stands. */
+export async function insertStoredSwitch(db: RelationalStore, sw: SwitchStart, settings: Bound, now: number): Promise<'recorded' | 'standing' | 'moved'> {
+  try {
+    const [, inserted] = await commit(db, settings,
+      insertSwitchRow.bind(sw.id, sw.provider, sw.model, sw.endpoint, sw.modelKey, sw.fromModelKey, sw.estimatedTokens, sw.estimatedSources, sw.startedAt, sw.startedBy, now));
+    return inserted.results.length === 1 ? 'recorded' : 'standing';
+  } catch (error) {
+    if (refused(error, SETTINGS_REVISION_CONFLICT)) return 'moved';
+    throw error;
+  }
 }
 export async function pauseStoredSwitch(db: RelationalStore, id: string, reason: string, now: number): Promise<boolean> {
   const [rows] = await commit(db, pauseRow.bind(reason, now, id));

@@ -2,6 +2,7 @@ import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.j
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { insertSwitch,pauseSwitch,resumeSwitch,deleteSwitch } from '@myco-server-worker/core/embedding/switch-store.js';
+import { observedSettingsGuard } from '@myco-server-worker/core/settings.js';
 import { recordedWork } from '@myco-server-worker/core/embedding/work-state.js';
 import { prepareEmbeddingDue } from '@myco-server-worker/db/embeddings/work.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
@@ -404,7 +405,7 @@ test('switch lifecycle changes fence failures from a superseded provider call', 
   try {
     const before=await embeddingProviderRevision(f.db);
     expect(await insertSwitch(f.db,{id:'switch',provider:'openai-compatible',model:'model',endpoint:'http://model.invalid',
-      modelKey:MODEL,fromModelKey:'old',estimatedTokens:0,estimatedSources:0,startedAt:NOW,startedBy:'operator'},NOW)).toBe(true);
+      modelKey:MODEL,fromModelKey:'old',estimatedTokens:0,estimatedSources:0,startedAt:NOW,startedBy:'operator'},(await observedSettingsGuard(f.db,[])).assertion,NOW)).toBe('recorded');
     const rejectOld=async(revision:string)=>{
       await recordEmbeddingProviderFailure(f.db,MODEL,revision,new Error('old call failed'),NOW,1);
       expect(await embeddingProviderReady(f.db,MODEL,NOW+1)).toBe(true);

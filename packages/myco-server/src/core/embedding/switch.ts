@@ -16,7 +16,7 @@ import { EmbeddingSwitchFailure, providerFailureAction as switchFailureAction } 
  */
 import type { ServerEnv } from '../adapters.js';
 import { EMBEDDING_CATALOGUE, embeddingDimensions, embeddingPrice, type EmbeddingSwitchEstimate, type EmbeddingSwitchStatus, type PassedOverList, type HealthPassedOverList } from '@goondocks/myco-shared/settings-contract';
-import { heldPartitions, judgeEmbeddingChoice, storedEmbedding, writeSwitchedEmbedding, type EmbeddingChoice } from '../settings.js';
+import { heldPartitions, judgeEmbeddingChoice, observedSettingsGuard, revisionConflict, storedEmbedding, writeSwitchedEmbedding, type EmbeddingChoice, type SettingsRefusal } from '../settings.js';
 import { resolveSemanticSearch } from '../search.js';
 import { deploymentLatestTaskRun } from '../../db/runs/claim.js';
 import { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
@@ -29,7 +29,7 @@ import {
   switchPassedOver,
 } from '../../db/embeddings/switch.js';
 import { modelProgress } from '../../db/embeddings/status.js';
-import { SWITCH_REFUSAL, heldPartition, resolveEmbedding, selectionChangeRefusal, type EmbeddingSelection, type StoredEmbedding } from './policy.js';
+import { EMBEDDING_SELECTION_LEAVES, SWITCH_REFUSAL, heldPartition, resolveEmbedding, selectionChangeRefusal, type EmbeddingSelection, type StoredEmbedding } from './policy.js';
 import { calibrationPending } from './hubness.js';
 import { VECTOR_DIMENSIONS } from './vectors.js';
 import { EMBEDDING_TASK } from './task.js';
@@ -40,7 +40,7 @@ const CHARS_PER_TOKEN = 4;
 /** How long a building switch may go without a new vector before it says why. */
 export const SWITCH_STALL_MS = 30 * 60_000;
 
-type SwitchRefusal = { reason: 'invalid_value' | 'conflict'; detail: string };
+type SwitchRefusal = { reason: 'invalid_value' | 'conflict'; detail: string } | Extract<SettingsRefusal, { reason: 'conflict' }>;
 export type SwitchAnswer = { applied: true; switch: EmbeddingSwitchStatus | null } | { applied: false; refusal: SwitchRefusal };
 
 /** What switching to a model would read and cost, shown before an admin confirms it. */
@@ -139,9 +139,10 @@ export type SwitchEnv = Pick<ServerEnv, 'db' | 'platform' | 'vectors' | 'embeddi
 /**
  * Judge switching search to the model `choice` names: refused while a switch stands, for a choice the settings surface
  * would refuse, for a model the index cannot hold, for a model search can move to without rebuilding, and for one this
- * server cannot reach now.
+ * server cannot reach now. `settings` is the embedding settings it was judged against.
  */
-async function judgeSwitch(env: SwitchEnv, choice: EmbeddingChoice): Promise<{ refusal: SwitchRefusal } | { refusal: null; selection: EmbeddingSelection; stored: StoredEmbedding; current: EmbeddingSelection | null }> {
+async function judgeSwitch(env: SwitchEnv, choice: EmbeddingChoice): Promise<{ refusal: SwitchRefusal }
+  | { refusal: null; selection: EmbeddingSelection; stored: StoredEmbedding; current: EmbeddingSelection | null; settings: Awaited<ReturnType<typeof observedSettingsGuard>> }> {
   const standing = await readSwitch(env.db);
   if (standing !== null) return { refusal: { reason: 'conflict', detail: `A switch to ${standing.model} is already under way` } };
   const target = env.platform.name;
@@ -149,14 +150,15 @@ async function judgeSwitch(env: SwitchEnv, choice: EmbeddingChoice): Promise<{ r
   if (judged.refusal !== null) return { refusal: { reason: 'invalid_value', detail: 'detail' in judged.refusal ? judged.refusal.detail : judged.refusal.reason } };
   const { selection, stored } = judged;
   if (selection === null) return { refusal: { reason: 'invalid_value', detail: 'Choose a provider and a model to switch to' } };
-  const current = resolveEmbedding(await storedEmbedding(env.db), target).selection;
+  const settings = await observedSettingsGuard(env.db, EMBEDDING_SELECTION_LEAVES);
+  const current = resolveEmbedding(await storedEmbedding(settings.view), target).selection;
   const refusal = selectionChangeRefusal(current, selection, await heldPartitions(env.db));
   if (refusal === null) return { refusal: { reason: 'invalid_value', detail: 'Search can use this model without rebuilding; choose it directly' } };
   if (refusal !== SWITCH_REFUSAL) return { refusal: { reason: 'invalid_value', detail: refusal } };
   if (env.vectors === undefined || env.embeddingProviderFor === undefined) return { refusal: { reason: 'invalid_value', detail: CANNOT_BUILD.reason.replace(/\.$/, '') } };
   const reachable = await env.embeddingProviderFor(stored);
   if (reachable.provider === null) return { refusal: { reason: 'invalid_value', detail: reachable.reason.replace(/\.$/, '') } };
-  return { refusal: null, selection, stored, current };
+  return { refusal: null, selection, stored, current, settings };
 }
 
 /**
@@ -188,11 +190,14 @@ export async function estimateEmbeddingSwitch(env: SwitchEnv, choice: EmbeddingC
   return judged.refusal !== null ? { applied: false, refusal: judged.refusal } : { applied: true, estimate: await estimateFor(env, judged.selection, now) };
 }
 
-/** Start switching search to the model `choice` names, judged as `estimateEmbeddingSwitch` judges it. */
+/**
+ * Start switching search to the model `choice` names, judged as `estimateEmbeddingSwitch` judges it. The switch names
+ * the model it moves from, so it is stored only while the embedding settings are the ones it was judged against.
+ */
 export async function startEmbeddingSwitch(env: SwitchEnv, choice: EmbeddingChoice, actor: string, now: number): Promise<SwitchAnswer> {
   const judged = await judgeSwitch(env, choice);
   if (judged.refusal !== null) return { applied: false, refusal: judged.refusal };
-  const { selection, stored, current } = judged;
+  const { selection, stored, current, settings } = judged;
   const estimate = await estimateFor(env, selection, now);
   const recorded = await insertSwitch(env.db, {
     id: crypto.randomUUID(),
@@ -205,8 +210,12 @@ export async function startEmbeddingSwitch(env: SwitchEnv, choice: EmbeddingChoi
     estimatedSources: estimate.sources,
     startedAt: now,
     startedBy: actor,
-  }, now);
-  if (!recorded) return { applied: false, refusal: { reason: 'conflict', detail: 'Another switch started first' } };
+  }, settings.assertion, now);
+  if (recorded === 'moved') {
+    const refusal = await revisionConflict(env.db, 'embedding.provider', settings.revisions);
+    return { applied: false, refusal: { ...refusal, next: 'GET /api/settings for the model search uses now, then repeat this request if search should still switch. Nothing was saved.' } };
+  }
+  if (recorded === 'standing') return { applied: false, refusal: { reason: 'conflict', detail: 'Another switch started first' } };
   return { applied: true, switch: await embeddingSwitchStatus(env, now) };
 }
 
