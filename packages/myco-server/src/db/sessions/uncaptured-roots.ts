@@ -32,22 +32,18 @@ export interface UncapturedRoot {
 /** What sorting waiting repositories into folders reads of each. */
 export type WaitingRoot = Pick<UncapturedRoot, 'machineId' | 'rootKey' | 'label' | 'held' | 'folders'>;
 
-interface WaitingRow { machine_id: string; root_key: string; label: string; held: string; folders: string | null }
-interface UncapturedRow extends WaitingRow {
+interface UncapturedRow {
+  machine_id: string; root_key: string; label: string; held: string; folders: string | null;
   member_id: string; member_label: string | null; remote: string | null;
   reason: string; misses: number; first_seen_at: number; last_seen_at: number;
 }
 
-const toWaiting = (row: WaitingRow): WaitingRoot => ({
+const toRoot = (row: UncapturedRow): UncapturedRoot => ({
   machineId: row.machine_id,
   rootKey: row.root_key,
   label: row.label,
   held: row.held,
   folders: row.folders === null ? [] : JSON.parse(row.folders) as EnclosingFolder[],
-});
-
-const toRoot = (row: UncapturedRow): UncapturedRoot => ({
-  ...toWaiting(row),
   member: { id: row.member_id, label: row.member_id === HARNESS_MEMBER_ID ? 'Myco' : row.member_label },
   remote: row.remote,
   reason: row.reason,
@@ -64,23 +60,19 @@ const REASON = `CASE WHEN u.reason='archived' AND NOT (
     OR ${seenArchived(`(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
       WHERE s.machine_id=u.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' AND j.key=u.root_key AND j.type='text')`)})
   THEN 'refused' ELSE u.reason END`;
-const COLUMNS = `u.machine_id, u.root_key, u.member_id, m.label AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at, u.folders`;
-const FROM = 'uncaptured_roots u CROSS JOIN members m ON m.id = u.member_id';
 /** The most repositories one page answers: the most recently missed, which are the ones still being worked in. */
 export const UNCAPTURED_PAGE_LIMIT = 100;
 
-const after = (at: string, machine: string, root: string) => `(u.last_seen_at < ${at} OR (u.last_seen_at = ${at} AND (u.machine_id < ${machine} OR (u.machine_id = ${machine} AND u.root_key < ${root}))))`;
-const ORDER = 'ORDER BY u.last_seen_at DESC, u.machine_id DESC, u.root_key DESC';
-
-/** Only machines in contact list theirs: a former machine never connects a repository it is told to. */
-const OWN = `u.member_id={member} AND ${machineInContactSql('u.machine_id', '{now}')}`;
-const own = (name: string, window: string) => admittedStatement<UncapturedRow>(`uncaptured.${name}`, `SELECT ${COLUMNS} FROM ${FROM}
-  WHERE ${OWN} ${window} ${ORDER} LIMIT {limit}`, { archived: true });
-const ownFirst = own('ownFirst', '');
-const ownAfter = own('ownAfter', `AND u.last_seen_at<={at} AND ${after('{at}', '{machine}', '{root}')}`);
-
-const ownWaiting = admittedStatement<WaitingRow>('uncaptured.ownWaiting', `SELECT u.machine_id, u.root_key, u.label, u.held, u.folders FROM uncaptured_roots u
-  WHERE ${OWN} ${ORDER}`, { archived: true });
+/**
+ * Every repository the member's own machines in contact could not capture: a former machine never connects one it is
+ * told to. What is the same for all of them, which machines are in contact and the member's name, is read once and not
+ * for each, so the read follows the repositories alone.
+ */
+const ownWaiting = admittedStatement<UncapturedRow>('uncaptured.ownWaiting', `SELECT u.machine_id, u.root_key, u.member_id,
+    (SELECT m.label FROM members m WHERE m.id={member}) AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at, u.folders
+  FROM uncaptured_roots u INDEXED BY idx_uncaptured_roots_member_recent
+  WHERE u.member_id={member} AND u.machine_id IN (SELECT mc.machine_id FROM machine_claims mc WHERE mc.member_id={member} AND ${machineInContactSql('mc.machine_id', '{now}')})
+  ORDER BY u.last_seen_at DESC, u.machine_id DESC, u.root_key DESC`, { archived: true });
 
 interface UncapturedKey { lastSeenAt: number; machineId: string; rootKey: string }
 
@@ -108,20 +100,19 @@ export function decodeUncapturedCursor(text: string): UncapturedKey | null {
 /** Whose repositories, and the Projects that member may be told of. */
 interface UncapturedReader { memberId: string; admitted: AdmittedProjects; now: number }
 
-/** Every repository a member's own machines in contact at `now` hold, as sorting them into folders needs it. */
-export const waitingRoots = async (db: RelationalStore, { memberId, admitted, now }: UncapturedReader): Promise<WaitingRoot[]> =>
-  (await rows(db, bindAdmitted(ownWaiting, admitted, { member: memberId, now }))).map(toWaiting);
+const isAfter = (root: UncapturedRoot, key: UncapturedKey): boolean => root.lastSeenAt !== key.lastSeenAt ? root.lastSeenAt < key.lastSeenAt
+  : root.machineId !== key.machineId ? root.machineId < key.machineId : root.rootKey < key.rootKey;
 
-/** One page of the repositories a member's own machines in contact at `now` hold, the most recently missed first, ties held apart by machine and root so a page boundary never skips or repeats one. */
-export async function listUncaptured(db: RelationalStore, { memberId, admitted, now }: UncapturedReader, opts: { cursor?: string } = {}): Promise<Page<UncapturedRoot>> {
+/**
+ * One page of the repositories a member's own machines in contact at `now` hold, the most recently missed first, ties held
+ * apart by machine and root so a page boundary never skips or repeats one; and `waiting`, all of them. A page is cut
+ * from the whole list because what it says of the folders is told over the whole list.
+ */
+export async function listUncaptured(db: RelationalStore, { memberId, admitted, now }: UncapturedReader, opts: { cursor?: string } = {}): Promise<Page<UncapturedRoot> & { waiting: UncapturedRoot[] }> {
   const key = opts.cursor === undefined ? null : decodeUncapturedCursor(opts.cursor);
-  if (opts.cursor !== undefined && key === null) return { rows: [], cursor: null };
-  const limit = UNCAPTURED_PAGE_LIMIT + 1;
-  const statement = bindAdmitted(key === null ? ownFirst : ownAfter, admitted, { member: memberId, now, limit,
-    ...(key === null ? {} : { at: key.lastSeenAt, machine: key.machineId, root: key.rootKey }) });
-  const found = (await rows(db, statement)).map(toRoot);
-  const more = found.length > UNCAPTURED_PAGE_LIMIT;
-  const page = more ? found.slice(0, UNCAPTURED_PAGE_LIMIT) : found;
-  const last = page.at(-1);
-  return { rows: page, cursor: more && last !== undefined ? encodeCursor(last) : null };
+  if (opts.cursor !== undefined && key === null) return { rows: [], cursor: null, waiting: [] };
+  const waiting = (await rows(db, bindAdmitted(ownWaiting, admitted, { member: memberId, now }))).map(toRoot);
+  const left = key === null ? waiting : waiting.filter(root => isAfter(root, key));
+  const page = left.slice(0, UNCAPTURED_PAGE_LIMIT);
+  return { rows: page, cursor: left.length > page.length ? encodeCursor(page.at(-1)!) : null, waiting };
 }

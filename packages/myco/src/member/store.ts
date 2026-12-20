@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
 import { MEMBER_DIR_MODE, MEMBER_FILE_MODE } from './constants.js';
+import { pathWithin } from '../utils/path-within.js';
 
 import { MEMBER_DIRNAME } from '../../scripts/home-role.mjs';
 export { MEMBER_DIRNAME } from '../../scripts/home-role.mjs';
@@ -63,12 +64,6 @@ export function isPrivateMode(mode: number, platform: NodeJS.Platform = process.
   return (mode & OTHER_BITS) === 0;
 }
 
-/** `p` under `base`, or null where it is not. Lexical only. */
-function containedRel(base: string, p: string): string | null {
-  const rel = path.relative(base, p);
-  return rel.startsWith('..') || path.isAbsolute(rel) ? null : rel;
-}
-
 /** What `lstat` says is at `p`: the entry, or nothing, or a failure that is neither. */
 function entryAt(p: string): { at: 'entry'; stat: fs.Stats } | { at: 'absent' } | { at: 'unknown'; code?: string } {
   try {
@@ -110,8 +105,8 @@ export function assertMemberPathContained(target: string, mycoHome: string = res
   }
 
   const resolved = path.resolve(target);
-  const rel = containedRel(path.join(home, MEMBER_DIRNAME), resolved)
-    ?? containedRel(path.join(homeAnchor, MEMBER_DIRNAME), resolved);
+  const rel = pathWithin(path.join(home, MEMBER_DIRNAME), resolved)
+    ?? pathWithin(path.join(homeAnchor, MEMBER_DIRNAME), resolved);
   if (rel === null) throw refusal('is outside');
 
   // The member component first, so a member root that is a link is held to the
@@ -131,7 +126,7 @@ export function assertMemberPathContained(target: string, mycoHome: string = res
         const code = (err as NodeJS.ErrnoException).code;
         throw refusal(code === 'ENOENT' ? 'passes through a link leading nowhere under' : `passes through a link that could not be read (${code}) under`);
       }
-      if (containedRel(bound, dest) === null) throw refusal('passes through a link out of');
+      if (pathWithin(bound, dest) === null) throw refusal('passes through a link out of');
       at = dest;
     }
     // Below the member root, containment is the member root itself.
@@ -148,8 +143,8 @@ export function ensureMemberDir(dir: string, mycoHome: string = resolveMycoHome(
   // The levels below are built by joining `rel` onto the root, so the writer
   // takes only a path under the root AS NAMED. A canonical alias of the home,
   // which a read may use, puts `..` in `rel` and would walk the modes out.
-  const rel = path.relative(root, resolved);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  const rel = pathWithin(root, resolved);
+  if (rel === null) {
     throw new Error(`ensureMemberDir: ${dir} is outside the member root ${root}`);
   }
   fs.mkdirSync(path.dirname(root), { recursive: true });

@@ -7,6 +7,7 @@ import { PROMPT_PROSE_EXTENSION } from '@goondocks/myco-shared/prompt-file-refer
 import { promptFileRootRefusal } from '@goondocks/myco-shared/member-protocol';
 import { isSafeProjectRoot } from '@myco/project-root.js';
 import { isAgentScratchDirectory, temporaryFolders } from '@myco/utils/temporary-folders.js';
+import { pathWithin } from '@myco/utils/path-within.js';
 import { PROMPT_KEY_TEXT_MAX_CHARS as PROMPT_ASK_MAX_CHARS } from '@goondocks/myco-shared/prompt-identity';
 import { PROMPT_FILE_CONTEXT_CHARS, PROMPT_FILE_OPENING_CHARS, type PromptFileInput, type PromptFileRead } from './prompt-file-policy.js';
 
@@ -17,10 +18,8 @@ const PRIVATE_NAME = /(?:secret|credential|creds|password|passwd|pgpass|token|ke
 /** A path part is private under its own name and under its name without a prose extension (`id_rsa.txt`, `.netrc.md`). */
 const privatePart = (part: string): boolean => PRIVATE_COMPONENT.test(part) || PRIVATE_COMPONENT.test(part.replace(PROMPT_PROSE_EXTENSION, '')) || PRIVATE_NAME.test(part);
 const samePath = (left: string, right: string): boolean => path.relative(left, right) === '';
-const inside = (root: string, file: string): boolean => {
-  const relative = path.relative(root, file);
-  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-};
+/** In the folder and not the folder itself. */
+const inside = (root: string, file: string): boolean => Boolean(pathWithin(root, file));
 
 /** Home, an ancestor of home and a filesystem root are never a root of any kind. */
 const broadRoot = (root: string, home: string): boolean => samePath(root, home) || inside(root, home) || samePath(root, path.parse(root).root);

@@ -70,13 +70,19 @@ const transcriptRow = read<[project: string, transcript: string], { size: number
 /** The most segments one answer names. A member that proved them all asks again from the end of the last. */
 export const HELD_SEGMENTS_PAGE = 500;
 export interface HeldSegmentRow { base_offset: number; length: number; blob_key: string }
-/** The segments held from an offset on, archived ones under the key they were sent with. A segment just stored is the only one past its own offset. */
-const segmentsHeld = read<[project: string, transcript: string, offset: number, limit: number], HeldSegmentRow>({ name: 'capture.segmentsHeld', sql:
+const HELD_AT = 'project_id = ?1 AND transcript_id = ?2 AND base_offset = ?3 AND length = ?5';
+/**
+ * The segments held from an offset on, archived ones under the key they were sent with. Where the one at the offset is
+ * the one that was sent, just stored or sent before, it is the whole answer: the later ones are read only to prove bytes that differ.
+ */
+const segmentsHeld = read<[project: string, transcript: string, offset: number, limit: number, length: number, blob: string], HeldSegmentRow>({ name: 'capture.segmentsHeld', sql:
   `SELECT base_offset, length, blob_key FROM transcript_segments WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3
    UNION ALL
    SELECT base_offset, length, source_blob_key AS blob_key FROM raw_archive_refs INDEXED BY idx_raw_archive_transcript_page
     WHERE project_id = ?1 AND transcript_id = ?2 AND base_offset >= ?3 AND source_kind = 'transcript' AND disposition = 'archived'
-   ORDER BY base_offset LIMIT ?4` });
+   ORDER BY base_offset LIMIT CASE WHEN EXISTS (SELECT 1 FROM transcript_segments WHERE ${HELD_AT} AND blob_key = ?6)
+     OR EXISTS (SELECT 1 FROM raw_archive_refs INDEXED BY idx_raw_archive_transcript_page WHERE ${HELD_AT} AND source_blob_key = ?6
+       AND source_kind = 'transcript' AND disposition = 'archived') THEN 1 ELSE ?4 END` });
 const blobSize = read<[project: string, blob: string], { size: number }>({ name: 'capture.segmentBlobSize', sql:
   'SELECT size FROM blobs WHERE project_id = ?1 AND key = ?2' });
 
@@ -107,6 +113,6 @@ export function segmentProjections(st: Stored, g: SegmentEvent) {
   };
 }
 
-/** The reads a segment's answer is decided from: the transcript held, the segments held from this offset on, and the blob's size. */
-export const segmentReads = (project: string, g: Pick<SegmentEvent, 'transcriptId' | 'baseOffset' | 'blob'>) =>
-  [transcriptRow.bind(project, g.transcriptId), segmentsHeld.bind(project, g.transcriptId, g.baseOffset, HELD_SEGMENTS_PAGE), blobSize.bind(project, g.blob)] as const;
+/** The reads a segment's answer is decided from: the transcript held, what is held from this offset on, and the blob's size. */
+export const segmentReads = (project: string, g: Pick<SegmentEvent, 'transcriptId' | 'baseOffset' | 'length' | 'blob'>) =>
+  [transcriptRow.bind(project, g.transcriptId), segmentsHeld.bind(project, g.transcriptId, g.baseOffset, HELD_SEGMENTS_PAGE, g.length, g.blob), blobSize.bind(project, g.blob)] as const;

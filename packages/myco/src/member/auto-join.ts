@@ -27,6 +27,7 @@ import { ENCLOSING_FOLDERS_MAX, HELD_CAPTURE_TTL_DAYS, REPOSITORY_HELD, REPOSITO
 import { resolveRepositoryProjectRoot, isSafeProjectRoot } from '../project-root.js';
 import { canonicalPath, canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
+import { pathWithin } from '../utils/path-within.js';
 export { temporaryFolders } from '../utils/temporary-folders.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
@@ -365,8 +366,7 @@ function real(target: string): string {
 
 /** Whether `child` is `parent` or lies beneath it. */
 function within(child: string, parent: string): boolean {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return pathWithin(parent, child) !== null;
 }
 
 /**
@@ -384,8 +384,7 @@ export function silentRepository(root: string, opts: { mycoHome: string; env?: N
   if (movedSettingsFolders(opts.mycoHome, env).some((dir) => within(at, real(dir)))) return true;
   if (within(at, real(opts.mycoHome))) return true;
   // Every Myco home directly under the home folder: the default home and any separately named homes.
-  const rel = path.relative(home, at);
-  return !rel.startsWith('..') && !path.isAbsolute(rel) && rel.split(path.sep)[0]!.startsWith('.myco');
+  return pathWithin(home, at)?.split(path.sep)[0]!.startsWith('.myco') ?? false;
 }
 
 /**

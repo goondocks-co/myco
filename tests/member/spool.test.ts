@@ -24,7 +24,7 @@ import { MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, PR
 import { mintId, promptEvent, toolFailureEvent, sessionStartEvent, type MemberEnvelope, type EnvelopeContext } from '@myco/member/envelope.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { drainBacklog } from '@myco/member/backlog.js';
-import { WIRE_FIELDS, toWire, type SpoolRecord } from '@myco/member/spool.js';
+import { JOURNAL_VERSION, WIRE_FIELDS, toWire, type SpoolRecord } from '@myco/member/spool.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { shipTranscriptSegments } from '@myco/member/transcript.js';
 import { type FetchLike } from '@myco/member/transport.js';
@@ -52,74 +52,34 @@ const ctxFor = (spool: MemberSpool, sessionId: string): EnvelopeContext => ({ ag
 const prompts = (ctx: EnvelopeContext, n: number) => Array.from({ length: n }, (_, i) => promptEvent(ctx, { promptId: mintId(), text: `p${i}` }));
 
 describe('member spool', () => {
-  it.each([false, true])('ships projectName only to an advertising Deployment (advertised: %s)', async (advertised) => {
-    const rig = await memberRig();
+  const optional = {
+    projectName: { feature: PROJECT_NAME_FEATURE, sent: 'whisker-sites', kept: 'whisker-sites', otherwise: 'agent', read: 'SELECT name AS v FROM projects',
+      event: (ctx: EnvelopeContext) => sessionStartEvent(ctx, { originPath: '/worktrees/agent', projectName: 'whisker-sites' }) },
+    resultReason: { feature: TOOL_RESULT_REASON_FEATURE, sent: 'reported', kept: 'reported', otherwise: null, read: "SELECT json_extract(payload,'$.resultReason') AS v FROM events WHERE kind='tool.failure'",
+      event: (ctx: EnvelopeContext) => toolFailureEvent(ctx, normalizeHookInput({ tool_name: 'Shell', tool_input: { command: 'false' }, error: 'exit 1' })) },
+    launchParentSessionId: { feature: LAUNCH_PARENT_FEATURE, sent: 'sess-orchestrator', kept: 'sess-orchestrator', otherwise: null, read: 'SELECT launch_parent_session_id AS v FROM sessions',
+      event: (ctx: EnvelopeContext) => sessionStartEvent(ctx, { startedAt: Date.now(), launchParentSessionId: launchParentSession('sess-optional', { BAGGAGE: 'gen_ai.conversation.id=sess-orchestrator' }) }) },
+  } as const;
+  it.each((['projectName', 'resultReason', 'launchParentSessionId'] as const).flatMap((field) => [[field, false], [field, true]] as const))('ships %s only to an advertising Deployment (advertised: %s)', async (field, advertised) => {
+    const { feature, sent, kept, otherwise, read, event } = optional[field], rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     rig.env.sqlite.run(`UPDATE projects SET name = project_id WHERE project_id = 'proj_1'`);
-    const features = advertised ? ['turn', PROJECT_NAME_FEATURE] as const : ['turn'] as const;
+    const features = advertised ? ['turn', feature] as const : ['turn'] as const;
     cacheDeploymentFeatures('https://s', [...features], mycoHome);
     const payloads: Record<string, unknown>[] = [];
     const fetch: FetchLike = async (input, init) => {
       const request = new Request(input, init);
       const payload = (await request.clone().json() as MemberEnvelope).payload;
       payloads.push(payload);
-      if (!advertised && 'projectName' in payload) return Response.json({ code: 'unknown_field', reason: 'projectName' }, { status: 400, headers: { [PROTOCOL_HEADER]: '1', [FEATURES_HEADER]: 'turn' } });
+      if (!advertised && field in payload) return Response.json({ code: 'unknown_field', reason: field }, { status: 400, headers: { [PROTOCOL_HEADER]: '1', [FEATURES_HEADER]: 'turn' } });
       const response = await rig.fetch(request);
       response.headers.set(FEATURES_HEADER, features.join(','));
       return response;
     };
-    spool.append('sess-name', sessionStartEvent(ctxFor(spool, 'sess-name'), { originPath: '/worktrees/agent', projectName: 'whisker-sites' }));
-    const result = await spool.drainSession('sess-name', clientFor(rig, fetch), unboundedBudget());
-    expect(result).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
-    expect(payloads).toHaveLength(1);
-    expect(payloads[0].projectName).toBe(advertised ? 'whisker-sites' : undefined);
-    expect(rig.env.sqlite.query('SELECT name FROM projects WHERE project_id = ?').get('proj_1')).toMatchObject({ name: advertised ? 'whisker-sites' : 'agent' });
-  });
-
-  it.each([false, true])('ships resultReason only to an advertising Deployment (advertised: %s)', async (advertised) => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const features = advertised ? [TOOL_RESULT_REASON_FEATURE] as const : [] as const;
-    cacheDeploymentFeatures('https://s', [...features], mycoHome);
-    const payloads: Record<string, unknown>[] = [];
-    const fetch: FetchLike = async (input, init) => {
-      const request = new Request(input, init);
-      const payload = (await request.clone().json() as MemberEnvelope).payload;
-      payloads.push(payload);
-      if (!advertised && 'resultReason' in payload) return Response.json({ code: 'unknown_field', reason: 'resultReason' }, { status: 400, headers: { [PROTOCOL_HEADER]: '1' } });
-      const response = await rig.fetch(request);
-      response.headers.set(FEATURES_HEADER, features.join(','));
-      return response;
-    };
-    const input = normalizeHookInput({ tool_name: 'Shell', tool_input: { command: 'false' }, error: 'exit 1' });
-    spool.append('sess-reason', toolFailureEvent(ctxFor(spool, 'sess-reason'), input));
-    const result = await spool.drainSession('sess-reason', clientFor(rig, fetch), unboundedBudget());
-    expect(result).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
-    expect(payloads).toHaveLength(1);
-    expect(payloads[0].resultReason).toBe(advertised ? 'reported' : undefined);
-    expect(rig.env.sqlite.query(`SELECT json_extract(payload,'$.resultReason') AS result_reason FROM events WHERE kind='tool.failure'`).get()).toEqual({ result_reason: advertised ? 'reported' : null });
-  });
-
-  it.each([false, true])('ships launchParentSessionId only to an advertising Deployment (advertised: %s)', async (advertised) => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const features = advertised ? [LAUNCH_PARENT_FEATURE] as const : [] as const;
-    cacheDeploymentFeatures('https://s', [...features], mycoHome);
-    const payloads: Record<string, unknown>[] = [];
-    const fetch: FetchLike = async (input, init) => {
-      const request = new Request(input, init);
-      const payload = (await request.clone().json() as MemberEnvelope).payload;
-      payloads.push(payload);
-      if (!advertised && 'launchParentSessionId' in payload) return Response.json({ code: 'unknown_field', reason: 'launchParentSessionId' }, { status: 400, headers: { [PROTOCOL_HEADER]: '1' } });
-      const response = await rig.fetch(request);
-      response.headers.set(FEATURES_HEADER, features.join(','));
-      return response;
-    };
-    spool.append('sess-launched', sessionStartEvent(ctxFor(spool, 'sess-launched'), { startedAt: Date.now(), launchParentSessionId: launchParentSession('sess-launched', { BAGGAGE: 'gen_ai.conversation.id=sess-orchestrator' }) }));
-    const result = await spool.drainSession('sess-launched', clientFor(rig, fetch), unboundedBudget());
-    expect(result).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
-    expect(payloads.map((payload) => payload.launchParentSessionId)).toEqual([advertised ? 'sess-orchestrator' : undefined]);
-    expect(rig.env.sqlite.query('SELECT launch_parent_session_id AS v FROM sessions').get()).toEqual({ v: advertised ? 'sess-orchestrator' : null });
+    spool.append('sess-optional', event(ctxFor(spool, 'sess-optional')));
+    expect(await spool.drainSession('sess-optional', clientFor(rig, fetch), unboundedBudget())).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
+    expect(payloads.map((payload) => payload[field])).toEqual([advertised ? sent : undefined]);
+    expect(rig.env.sqlite.query(read).get()).toEqual({ v: advertised ? kept : otherwise });
   });
 
   it('appends before sending and the wire carries only the seven envelope fields — never a sidecar or the buffer timestamp', async () => {
@@ -139,7 +99,7 @@ describe('member spool', () => {
     expect(captureLeaks(staged)).toEqual([]);
     expect(staged).not.toContain(other);
     expect(records[0].payload.threadLabel).toEndWith('**********');
-    expect(records[0]._memberProtocol).toBe(MEMBER_PROTOCOL);
+    expect(records[0]).toMatchObject({ _journal: JOURNAL_VERSION, _memberProtocol: MEMBER_PROTOCOL });
     expect(records[0]._blobSource?.sha256).toBe(big.blobSource!.sha256);
     expect((records[0] as unknown as Record<string, unknown>).timestamp).toBeDefined();
     expect(Object.keys(toWire(records[0])).sort()).toEqual([...WIRE_FIELDS].sort());
@@ -457,63 +417,26 @@ describe('member spool', () => {
     expect(rig.rows('transcript_segments')).toBe(1);
   });
 
-  it('the transcript pointer moves only its own transcript: a value committed mid-flight does not regress', async () => {
+  it.each(['a value committed mid-flight does not regress', 'a rotation committed mid-flight survives untouched'])('the transcript pointer moves only its own transcript: %s', async (change) => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const sessionId = 'sess-cas-1';
-    const file = path.join(mycoHome, 'cas.jsonl');
+    const sessionId = 'sess-cas', file = path.join(mycoHome, 'cas.jsonl');
     fs.writeFileSync(file, '{"type":"user"}\n{"type":"assistant"}\n');
-    const transcriptId = `tx_${'c'.repeat(32)}`;
-    updateSessionState(spool.dir, sessionId, (s) => {
-      s.transcript = { path: file, transcriptId, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
-    });
-    // Another hook's committer advances `parsedSize` while the segment is in
-    // flight; the ship path holds a snapshot that still says 0.
-    const parsed = fs.statSync(file).size;
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
-      const request = new Request(input, init);
-      if (new URL(request.url).pathname === '/events') {
-        updateSessionState(spool.dir, sessionId, (s) => { if (s.transcript) s.transcript.parsedSize = parsed; });
-      }
-      return rig.fetch(request);
-    });
-    const ctx: EnvelopeContext = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' };
-
-    const result = await shipTranscriptSegments(ctx, spool, client, unboundedBudget());
-
-    expect(result).toEqual({ shipped: 1, endedBy: 'done' });
-    const stored = readSessionState(spool.dir, sessionId).transcript!;
-    expect(stored.parsedSize).toBe(parsed);
-    expect(stored.nextOffset).toBe(parsed);
-    expect(stored.transcriptId).toBe(transcriptId);
-  });
-
-  it('the transcript pointer moves only its own transcript: a rotation committed mid-flight survives untouched', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const sessionId = 'sess-cas-2';
-    const file = path.join(mycoHome, 'cas2.jsonl');
-    fs.writeFileSync(file, '{"type":"user"}\n{"type":"assistant"}\n');
-    const before = { path: file, transcriptId: `tx_${'d'.repeat(32)}`, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
-    const rotated = { path: file, transcriptId: `tx_${'e'.repeat(32)}`, inode: before.inode + 1, nextOffset: 0, parsedSize: 0 };
+    const { ino, size } = fs.statSync(file);
+    const before = { path: file, transcriptId: `tx_${'d'.repeat(32)}`, inode: ino, nextOffset: 0, parsedSize: 0 };
+    // Another hook commits while the segment is in flight, and the ship path holds the snapshot from before: how far the
+    // same transcript is parsed, or the pointer of the new file under a new id, which the old one's offset never reaches.
+    const [committed, kept] = change.startsWith('a value') ? [{ ...before, parsedSize: size }, { ...before, parsedSize: size, nextOffset: size }]
+      : Array<typeof before>(2).fill({ ...before, transcriptId: `tx_${'e'.repeat(32)}`, inode: ino + 1 }) as [typeof before, typeof before];
     updateSessionState(spool.dir, sessionId, (s) => { s.transcript = before; });
-    // The transcript rotates while the segment is in flight: another hook
-    // commits a pointer for the NEW file, under a new id.
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
       const request = new Request(input, init);
-      if (new URL(request.url).pathname === '/events') {
-        updateSessionState(spool.dir, sessionId, (s) => { s.transcript = rotated; });
-      }
+      if (new URL(request.url).pathname === '/events') updateSessionState(spool.dir, sessionId, (s) => { s.transcript = committed; });
       return rig.fetch(request);
     });
     const ctx: EnvelopeContext = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' };
-
-    const result = await shipTranscriptSegments(ctx, spool, client, unboundedBudget());
-
-    expect(result.endedBy).toBe('done');
-    // The rotated pointer is exactly as committed: this path's offset, which
-    // belongs to the old transcript, never reaches it.
-    expect(readSessionState(spool.dir, sessionId).transcript).toEqual(rotated);
+    expect(await shipTranscriptSegments(ctx, spool, client, unboundedBudget())).toEqual({ shipped: 1, endedBy: 'done' });
+    expect(readSessionState(spool.dir, sessionId).transcript).toMatchObject(kept);
   });
 
   it('the backlog walk stops at the first outcome that will answer the same way for every other session', async () => {

@@ -126,6 +126,9 @@ const ALLOWLIST: readonly string[] = [
   'utils/retry-after.ts',
   'utils/terminal-text.ts',
   'utils/git.ts',
+  // Whether a file can be started, and whether a path lies in a folder. Node built-ins only.
+  'utils/is-program.ts',
+  'utils/path-within.ts',
   // A repository's identity read from git's own files, so no hook starts git for it (#1561). Node built-ins only.
   'utils/git-files.ts',
   'utils/filesystem-proof.ts',

@@ -339,10 +339,7 @@ export function subagentStopEvent(ctx: EnvelopeContext, input: NormalizedHookInp
   return envelope(ctx, 'subagent.stop', { ...subagentIdentity(ctx, input), parentPromptId: opts.parentPromptId });
 }
 
-/**
- * A turn's start or end, timed by the envelope's own `createdAt`. It is an advertised kind: build it only for a
- * Deployment that names the `turn` feature.
- */
+/** A turn's start or end, timed by the envelope's own `createdAt`. */
 export function turnEvent(ctx: EnvelopeContext, opts: { phase: TurnPhase; promptId?: string; branch?: string; headSha?: string; dirty?: boolean }): OutboundEvent {
   return envelope(ctx, TURN_KIND, {
     phase: opts.phase, promptId: opts.promptId, branch: trunc(ctx, opts.branch, BOUNDS.branch), headSha: opts.headSha, dirty: opts.dirty,

@@ -48,8 +48,8 @@ export const PROTOCOL_HEADER = 'x-myco-protocol';
 export const MEMBER_SENT_AT_HEADER = 'x-myco-sent-at';
 
 /**
- * The header a member's turn-end hook sends on its own session's transcript, which the Deployment reads as the end of
- * that session's open turn. No other pass that ships a transcript sends it, and a Deployment that predates it ignores it.
+ * The header a member's turn-end hook sent on its own session's transcript before a turn's end had an event of its own.
+ * The Deployment still reads it as the end of that session's open turn, from a machine on an older version.
  */
 export const TURN_END_HEADER = 'x-myco-turn-end';
 

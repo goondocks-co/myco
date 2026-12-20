@@ -134,7 +134,7 @@ describe('git\'s verdict on a repository whose owner the files cannot match', ()
       ['config given in the environment', () => {}, { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' }],
       ['the work tree\'s top', () => { const t = later(); fs.utimesSync(wt, t, t); }],
       ['the user git runs as under sudo', () => {}, { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*', SUDO_UID: '0' }],
-      ['another git first on PATH', () => { fs.mkdirSync(otherGitDir, { recursive: true }); fs.writeFileSync(otherGit, ''); }, { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*', SUDO_UID: '0', PATH: otherGitDir }],
+      ['another git first on PATH', () => { fs.mkdirSync(otherGitDir, { recursive: true }); fs.writeFileSync(otherGit, '', { mode: 0o755 }); }, { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*', SUDO_UID: '0', PATH: otherGitDir }],
       ['that git upgraded in place', () => fs.writeFileSync(otherGit, 'a newer git')],
     ];
     let current: NodeJS.ProcessEnv = env;

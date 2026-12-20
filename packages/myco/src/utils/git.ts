@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from '@goondocks/myco-shared/child-process';
 import { fileURLToPath } from 'node:url';
+import { isProgram } from './is-program.js';
 
 let cachedGitBinary: { key: string; binary: string } | undefined;
 
@@ -37,6 +38,7 @@ function gitBinaryKey(): string {
 export interface GitResolveDeps {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
+  /** Whether a path is a program that can be started. */
   existsFile: (p: string) => boolean;
 }
 
@@ -44,13 +46,7 @@ function defaultGitDeps(): GitResolveDeps {
   return {
     platform: process.platform,
     env: process.env,
-    existsFile: (p: string) => {
-      try {
-        return p.length > 0 && fs.existsSync(p) && fs.statSync(p).isFile();
-      } catch {
-        return false;
-      }
-    },
+    existsFile: isProgram,
   };
 }
 

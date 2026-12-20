@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runGitAnswer } from '@myco/utils/git.js';
+import { pathWithin } from '@myco/utils/path-within.js';
 
 /** Ignore a machine-local file in Git's clone-local exclude file. Non-repositories need no entry. */
 export function ensureGitIgnored(projectRoot: string, targetPath: string): void {
-  const relativeToProject = path.relative(projectRoot, targetPath);
-  if (relativeToProject === '..' || relativeToProject.startsWith(`..${path.sep}`) || path.isAbsolute(relativeToProject)) {
+  const relativeToProject = pathWithin(projectRoot, targetPath);
+  if (relativeToProject === null) {
     throw new Error(`Cannot exclude a path outside ${projectRoot}: ${targetPath}`);
   }
   let top: string;
@@ -16,8 +17,8 @@ export function ensureGitIgnored(projectRoot: string, targetPath: string): void 
   } catch {
     return;
   }
-  const relative = path.relative(fs.realpathSync(top), path.resolve(fs.realpathSync(projectRoot), relativeToProject)).split(path.sep).join('/');
-  if (relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) {
+  const relative = pathWithin(fs.realpathSync(top), path.resolve(fs.realpathSync(projectRoot), relativeToProject))?.split(path.sep).join('/');
+  if (relative === undefined) {
     throw new Error(`Cannot exclude a path outside ${projectRoot}: ${targetPath}`);
   }
   const pattern = '/' + relative.replace(/[\\*?[\]#! ]/g, '\\$&');

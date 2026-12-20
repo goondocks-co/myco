@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import { abortable } from './abortable.js';
+import { isProgram } from './is-program.js';
 
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 
@@ -25,13 +26,7 @@ function* candidates(name: string, env: NodeJS.ProcessEnv, windows: boolean): Ge
 /** The first `name` a program given `env` would find, or null. */
 export function findProgram(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const windows = process.platform === 'win32';
-  for (const file of candidates(name, env, windows)) {
-    try {
-      if (!fs.statSync(file).isFile()) continue;
-      if (!windows) fs.accessSync(file, fs.constants.X_OK);
-      return file;
-    } catch { /* not there, or not this user's to run */ }
-  }
+  for (const file of candidates(name, env, windows)) if (isProgram(file, windows)) return file;
   return null;
 }
 

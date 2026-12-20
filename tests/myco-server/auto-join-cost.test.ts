@@ -7,6 +7,7 @@ import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { clearUncaptured, heldUncaptured, pruneUncaptured, recordUncaptured } from '@myco-server-worker/db/sessions/uncaptured-reports.js';
+import { listUncaptured, UNCAPTURED_PAGE_LIMIT } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { handleResolveMemberProject } from '@myco-server-worker/api/member-projects.js';
 import { handleConnectUncaptured } from '@myco-server-worker/api/uncaptured.js';
@@ -34,13 +35,15 @@ async function serve(db: RelationalStore, operation: typeof handleResolveMemberP
   return (await operation.invoke(decision, { env: { db, secrets: {} }, now: NOW, form: 'object', body } as never, () => NOW)).json();
 }
 
-/** Each unit is a repository another machine reported recently, a remote one of the Projects holds, and another member's machine told what to connect. */
+/** Each unit is a repository this machine and another reported recently, a remote one of the Projects holds, and another member's machine told what to connect. */
 async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO machine_claims(machine_id,member_id,claimed_at) SELECT 'machine-u'||i,'mem_2',1 FROM n`);
   await eachUnit(db, from, to, `INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
     SELECT 'machine-u'||i,'capture.connect_roots',json_object(printf('%016x',i),''),1,'mem_2' FROM n`);
   await eachUnit(db, from, to, `INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,remote,reason,held,first_seen_at,last_seen_at)
     SELECT 'machine-'||(i%50),printf('%016x',i),'mem_2','repo '||i,'github.com/other/repo-'||i,'no_remote','held',?3,?3 FROM n`, NOW);
+  await eachUnit(db, from, to, `INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,reason,held,first_seen_at,last_seen_at,folders)
+    SELECT 'machine_1',printf('%032x',i),'mem_1','repo','outside_folders','held',?3,?3-i,'[{"key":"aaaaaaaaaaaaaaaa","name":"work"}]' FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO project_remotes(remote,project_id,first_seen_at) SELECT 'github.com/acme/repo-'||i,'proj_'||(i%2),1 FROM n`);
 }
 
@@ -50,6 +53,11 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
     setup,
     grow,
     cases: [
+      // A page tells of every waiting repository's folder, so it reads each once, and nothing more for each.
+      { name: 'the first page of a member\'s waiting repositories', extra: 4_500, run: async (db, { scale }) => {
+        const { rows, waiting } = await listUncaptured(db, { memberId: 'mem_1', admitted: { kind: 'unrestricted' }, now: NOW });
+        expect([rows.length, waiting.length]).toEqual([UNCAPTURED_PAGE_LIMIT, scale === 1 ? 5_000 : 500]);
+      } },
       { name: 'report, hold and forget a repository', run: async (db, { scale }) => {
         const key = keyOf(scale);
         await commit(db, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: key, label: 'widget', remote: null, reason: 'no_remote', held: 'held', sessions: 1, folders: [], now: NOW }));

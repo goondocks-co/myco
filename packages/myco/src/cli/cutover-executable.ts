@@ -6,6 +6,7 @@ import { valid } from 'semver';
 import type { LegacyExecutableRecovery } from '@myco/member/cutover-backup.js';
 import type { MycoUnit } from '@myco/member/legacy-unit-files.js';
 import { validInstallMarker } from '@myco/install/marker-reader.js';
+import { pathWithin } from '@myco/utils/path-within.js';
 import { isStampedSourceVersion } from '../../scripts/release-policy.mjs';
 
 export const LEGACY_EXECUTABLE_RECORD = 'legacy-executable.json';
@@ -44,8 +45,7 @@ export function identifyLegacyExecutable(unit: Pick<MycoUnit, 'executable' | 'ho
   let recordedCopy: Candidate | null = null;
   const rejected = new Set<string>();
   if (recordedHash && typeof record?.path === 'string') {
-    const relative = path.relative(bin, record.path);
-    if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+    if (pathWithin(bin, record.path) !== null) {
       const digest = hash(record.path);
       if (digest === recordedHash) recordedCopy = { source: record.path, sha256: digest, version: recordedVersion };
       else {

@@ -251,6 +251,7 @@ describe('the repositories machines could not capture', () => {
   it('pages ties by machine and root without skipping or repeating one, a member\'s own, from machines in contact alone', async () => {
     const r = rig();
     for (const id of ['mem_a', 'mem_b']) r.sqlite.run(`INSERT INTO members (id, role, created_at) VALUES (?, 'member', 1)`, [id]);
+    r.sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m1','mem_a',1),('m2','mem_a',1),('m_former','mem_a',1)");
     for (const machineId of ['m1', 'm2']) await issueMemberToken(r.db, { memberId: 'mem_a', machineId }, NOW);
     await issueMemberToken(r.db, { memberId: 'mem_a', machineId: 'm_former' }, NOW - MEMBER_TOKEN_TTL_MS);
     const root = (machine: string, key: string, member: string, seen: number) => r.sqlite.run(`INSERT INTO uncaptured_roots

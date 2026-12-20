@@ -16,12 +16,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { unboundedBudget } from '@myco/member/budget.js';
-import { MEMBER_PROTOCOL } from '@myco/member/constants.js';
 import { mintId, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
 import { bufferLockPath, readSessionState, retireSessionFiles, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
 import { drainBacklog } from '@myco/member/backlog.js';
 import { prunePluginTranscripts } from '@myco/member/retention.js';
-import { JOURNAL_VERSION, type SpoolRecord } from '@myco/member/spool.js';
+import { type SpoolRecord } from '@myco/member/spool.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listBufferSessionIds } from '@myco/member/buffer.js';
 import { shipSessionTranscripts, transcriptPointerFor } from '@myco/member/transcript.js';
@@ -57,12 +56,6 @@ function transcriptFile(name: string, lines: number): string {
 }
 
 describe('the journal, format 2', () => {
-  it('stamps every line it writes with the journal format', () => {
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    spool.append('sess-stamp', prompt(ctxFor(spool, 'sess-stamp')));
-    expect(spool.readRecords('sess-stamp')).toEqual([expect.objectContaining({ _journal: JOURNAL_VERSION, _memberProtocol: MEMBER_PROTOCOL })]);
-  });
-
   it('loses only a line a write cut off, never the record after it, and still deletes the journal once delivered (G4a)', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });

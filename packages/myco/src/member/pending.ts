@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { filesystemWitnesses, filesystemWitnessesCurrent, type FilesystemWitness } from '../utils/filesystem-proof.js';
 import { canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
+import { pathWithin } from '../utils/path-within.js';
 import { resolveMycoHome } from '../paths/home.js';
 import type { OutboundEvent } from './envelope.js';
 import { BLOBS_DIRNAME, MemberSpool, REFUSED_LOG_FILE, SPOOL_DIRNAME, toWire, type SessionEvents } from './spool.js';
@@ -502,8 +503,7 @@ function liveReferencesPending(pendingPath: string, mycoHome: string): boolean {
       for (const record of journal.records.slice(first)) {
         const file = record?._blobSource?.path;
         if (file !== undefined) {
-          const relative = path.relative(sourceDir, path.resolve(file));
-          if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return true;
+          if (pathWithin(sourceDir, path.resolve(file)) !== null) return true;
         }
       }
     }
