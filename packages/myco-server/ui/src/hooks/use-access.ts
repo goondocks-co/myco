@@ -71,7 +71,10 @@ export function addRefusalText(err: unknown): string {
   return projectMemberRefusal.has(err.code) ? PROJECT_MEMBER_REFUSALS[err.code] : refusalText(err);
 }
 
-/** What stopping several credentials came to: those stopped, and each that was not with why. */
+/** What to tell the person when the server accepted a stop and ended no sign-in. */
+export const NO_SIGN_IN_STOPPED = 'No sign-in was stopped. It may have ended, or you may no longer be allowed to stop it.';
+
+/** What stopping several credentials came to: those this request stopped, and each the server failed to answer with why. One in neither was not stopped. */
 export interface RevokeOutcome {
   stopped: string[];
   failed: Array<{ id: string; error: unknown }>;
@@ -111,8 +114,8 @@ export function useAccessActions() {
         const outcome: RevokeOutcome = { stopped: [], failed: [] };
         for (const id of ids) {
           try {
-            await postJson<{ revoked: boolean }>(`/api/credentials/${encodeURIComponent(id)}/revoke`);
-            outcome.stopped.push(id);
+            const { revoked } = await postJson<{ revoked: boolean }>(`/api/credentials/${encodeURIComponent(id)}/revoke`);
+            if (revoked) outcome.stopped.push(id);
           } catch (error) {
             outcome.failed.push({ id, error });
           }
