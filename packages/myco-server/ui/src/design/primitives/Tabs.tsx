@@ -56,7 +56,9 @@ export interface TabLinkItem {
 
 /**
  * Whether a row that scrolls sideways has more past its right edge: true while
- * its end is out of view, so the row can fade there and read as scrollable.
+ * its end is out of view, so the row can fade there and read as scrollable. The
+ * row holds its content in one element as wide as that content, which is watched
+ * too: a web font that arrives late changes the content's width and not the row's.
  */
 function useMoreToTheRight<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -68,7 +70,7 @@ function useMoreToTheRight<T extends HTMLElement>() {
     measure();
     el.addEventListener('scroll', measure, { passive: true });
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(el);
+    for (const box of [el, ...el.children]) observer?.observe(box);
     return () => { el.removeEventListener('scroll', measure); observer?.disconnect(); };
   }, []);
   return { ref, more };
@@ -94,22 +96,24 @@ export function TabLinks({ label, items, className }: { label: string; items: re
   }, [ref, current]);
   return (
     <div className={cn('relative', className)} data-tab-links="">
-      <nav ref={ref} aria-label={label} className="flex gap-s6 overflow-x-auto border-b border-line">
-        {items.map((item) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            aria-current={item.active ? 'page' : undefined}
-            className={cn(
-              'inline-flex min-h-tap min-w-tap shrink-0 items-center justify-center gap-s2 border-b-2 pb-s3 pt-s2 t-control font-medium transition-colors duration-120',
-              item.active ? 'border-primary text-ink' : 'border-transparent text-muted hover:text-ink-2',
-              focusRing,
-            )}
-          >
-            {item.label}
-            {item.count != null && <span className="t-meta font-normal text-faint">{item.count.toLocaleString()}</span>}
-          </Link>
-        ))}
+      <nav ref={ref} aria-label={label} className="overflow-x-auto border-b border-line">
+        <div className="flex w-max gap-s6">
+          {items.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              aria-current={item.active ? 'page' : undefined}
+              className={cn(
+                'inline-flex min-h-tap min-w-tap shrink-0 items-center justify-center gap-s2 border-b-2 pb-s3 pt-s2 t-control font-medium transition-colors duration-120',
+                item.active ? 'border-primary text-ink' : 'border-transparent text-muted hover:text-ink-2',
+                focusRing,
+              )}
+            >
+              {item.label}
+              {item.count != null && <span className="t-meta font-normal text-faint">{item.count.toLocaleString()}</span>}
+            </Link>
+          ))}
+        </div>
       </nav>
       {more && <span aria-hidden data-more-tabs="" className="pointer-events-none absolute inset-y-0 right-0 w-s10 bg-linear-to-l from-bg to-transparent" />}
     </div>

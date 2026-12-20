@@ -293,7 +293,7 @@ it('routes a source candidate through the installed runner owner', async () => {
   });
   expect(queued).toBe(true);
   expect(output.join('\n')).toContain('source replacement queued');
-  expect(output.join('\n')).toContain('Agents refreshed: no (runner update pending).');
+  expect(output.join('\n')).toContain('Agents refreshed: no (this home is not a member machine). Next: myco runner status');
   expect(output.join('\n')).toContain('After the binary update, run myco server update --target local.');
 });
 

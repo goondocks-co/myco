@@ -391,7 +391,7 @@ describe('blob route', () => {
     expect(e.bucket.objects.has(registered)).toBe(true);
   });
 
-  it('returns a retryable refusal when the drain consumes a reconciled upload before publication', async () => {
+  for (const taken of [0, 1]) it(`returns a retryable refusal when the drain consumes a reconciled upload before publication${taken ? ', also once another machine stored the same bytes' : ''}`, async () => {
     const e = sqliteEnv();
     const startedAt=Date.now();
     let now = startedAt;
@@ -410,6 +410,7 @@ describe('blob route', () => {
           .get('proj_1',key) as {expires_at:number}|null;
         if (!fired && held!==null && held.expires_at>startedAt+BLOB_RESERVATION_TTL_MS) {
           fired = true;
+          if (taken) otherWriter(e, key);
           now += BLOB_RESERVATION_TTL_MS + 1;
           await drainObjectReleases(e.serverEnv,now,()=>now);
         }
@@ -420,7 +421,8 @@ describe('blob route', () => {
     expect(res.status).toBe(503);
     expect(await json(res)).toMatchObject({stored:false,code:'unavailable'});
     expect(e.bucket.objects.size).toBe(0);
-    expect([count(e.sqlite,'blobs'),reservations(e),bytesWritten(e.sqlite,t.tokenId)]).toEqual([0,0,0]);
+    expect([count(e.sqlite,'blobs'),reservations(e),bytesWritten(e.sqlite,t.tokenId)]).toEqual([taken,0,0]);
+    expect(await json(await server.handleRequest(blobPost(t.token, key, bytes), e.serverEnv))).toMatchObject({ stored: true, duplicate: taken === 1 });
   });
 
   it('keeps a completed upload through a whole acknowledged deletion of another upload of the same content: each deletes only its own generation', async () => {

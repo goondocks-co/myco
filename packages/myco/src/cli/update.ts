@@ -266,7 +266,9 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     const state = readRunnerUpdateState(home);
     if (isCheck) console.log('Agents refreshed: no (check only).');
     else if (state.transaction || Object.keys(state.requests ?? {}).length > 0) {
-      console.log('Agents refreshed: no (runner update pending). Next: myco runner status; once idle, run myco update again to finish member setup if no binary handoff was needed.');
+      console.log(memberHome()
+        ? 'Agents refreshed: no (runner update pending). Next: myco runner status; once idle, run myco update again to finish member setup if no binary handoff was needed.'
+        : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
       if (!parsed.has('--skip-binary')) await reportDeploymentUpdate(home, 'After the binary update, run');
     } else await refresh();
     return;
