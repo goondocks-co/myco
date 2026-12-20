@@ -22,8 +22,10 @@ function gh(args: string[]) {
 }
 
 function namedRun(id: string) {
-  const { conclusion, ...run } = JSON.parse(gh(['run', 'view', id, '--json', 'databaseId,url,conclusion']));
+  const { conclusion, jobs, ...run } = JSON.parse(gh(['run', 'view', id, '--json', 'databaseId,url,conclusion,jobs']));
   if (conclusion !== 'success') throw new Error(`run ${id} is not green`);
+  // Only a full run has the parity shards; any other run has the same node shards without the heavy and scale suites.
+  if (!jobs.some((job: { name: string; conclusion: string }) => /\bparity \(\d+\//.test(job.name) && job.conclusion === 'success')) throw new Error(`run ${id} is not a full run`);
   return run;
 }
 

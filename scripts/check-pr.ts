@@ -13,6 +13,7 @@ import { installRoots, staleReason } from './ensure-deps.ts';
 import { affectedTests, PARITY_TEST, SERVER_GATES_TEST } from './pr-test-selection.ts';
 import { buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from './check-pr-plan.ts';
 import { imageInputs } from './check-pr-image.ts';
+import { builtSqlite, checkoutsOf } from './built-sqlite.ts';
 import { CHILD_HOME_NAMES } from './test-environment.ts';
 import { resolveTestTool } from './test-tool-path.ts';
 import { binaryFileName, hostReleaseTarget } from '../packages/myco/scripts/release-targets.mjs';
@@ -307,15 +308,14 @@ async function generators(copy: string, steps: ReturnType<typeof buildSteps>) {
 
 /**
  * The SQLite library the binary embeds, as CI's "Build the Linux SQLite library" step makes it: the checkout's own
- * build when it has one, else one built in the copy and kept under target/check-pr for the next run.
+ * build or its main checkout's when there is one, else one built in the copy and kept under target/check-pr for the next run.
  */
 async function nativeLibrary(copy: string, target: string) {
   const vendor = path.join(copy, 'packages/myco/vendor-src');
-  for (const built of [path.join(root, 'packages/myco/vendor-src'), path.join(checkRoot, 'vendor-src')]) {
-    if (fs.existsSync(path.join(built, 'libsqlite3', target))) {
-      fs.symlinkSync(built, vendor, 'junction');
-      return;
-    }
+  const built = builtSqlite(root, target, path.join(checkRoot, 'vendor-src/libsqlite3'));
+  if (built !== null) {
+    fs.symlinkSync(path.dirname(built.directory), vendor, 'junction');
+    return;
   }
   await run('bash', ['packages/myco/scripts/build-libsqlite3-target.sh', target], { cwd: copy });
   fs.rmSync(path.join(checkRoot, 'vendor-src'), { recursive: true, force: true });
@@ -332,7 +332,7 @@ let base = 'unknown';
 const copy = path.join(scratch, 'checkout');
 const holdsChromium = (dir: string) => fs.existsSync(dir) && fs.readdirSync(dir).some((entry) => entry.startsWith('chromium'));
 // Chromium where CI installs it in this checkout; a linked worktree has no such folder, so it uses its main checkout's.
-const browsers = [root, path.dirname(git(['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir']).trim())]
+const browsers = checkoutsOf(root)
   .map((dir) => path.join(dir, 'target', 'playwright-browsers')).find(holdsChromium) ?? path.join(root, 'target', 'playwright-browsers');
 /** A tool a consumer row needs: Chromium where Playwright looks for it, anything else on PATH. */
 const hasTool = (name: string) => name === 'chromium' ? holdsChromium(browsers) : resolveTestTool(name) !== null;
@@ -373,8 +373,7 @@ try {
   const host = hostReleaseTarget();
   await check('native SQLite library', 'tests (node): Restore the Linux SQLite library',
     `bash packages/myco/scripts/build-libsqlite3-target.sh ${host?.name ?? '<release target>'}`, () => {
-      const vendor = path.join(root, 'packages/myco/vendor-src/libsqlite3');
-      if (!fs.existsSync(vendor) || !fs.readdirSync(vendor).some((name) => name.startsWith('sqlite-amalgamation-'))) {
+      if (builtSqlite(root) === null) {
         throw new Error('packages/myco/vendor-src/libsqlite3 holds no SQLite amalgamation: tests that measure reads compile against it, as CI builds it before its shards.');
       }
     });

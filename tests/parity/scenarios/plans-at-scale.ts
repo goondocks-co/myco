@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { expectPersisted, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { joinMember } from '../clients/identity.ts';
+import { joinMember, stopMember } from '../clients/identity.ts';
 import { createProject, event, owner } from '../clients/requests.ts';
 
 /**
@@ -14,7 +14,7 @@ export const plansAtScale: ParityScenario = {
     const session = `parity-plans-scale-${stamp}`;
     const projectId = await createProject(target, 'Plan pagination');
     // These writes nearly use up one member's requests for a minute, so they are a member's own and not the one the next scenarios send as.
-    const { token } = await joinMember(target, { within: [projectId] });
+    const { id: memberId, token } = await joinMember(target, { within: [projectId] });
     target = { ...target, projectId, memberHeaders: (extra = {}) => memberHeadersFor(token, projectId, extra) };
     await expectPersisted(await fetch(`${target.url}/events`, { method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' }, body: JSON.stringify({ eventId: crypto.randomUUID(), sessionId: session, kind: 'session.start', createdAt: stamp, channel: 'cli', producer: { adapter: 'parity', version: '1' }, payload: { agent: 'claude-code', startedAt: stamp } }) }), 'session.start');
     const saved: Array<{ id: string; updated: number }> = [];
@@ -47,9 +47,9 @@ export const plansAtScale: ParityScenario = {
         if (cursor === null || cursor === undefined) break;
       }
       expect(cursor).toBeNull();
-      expect(new Set(seen).size).toBe(seen.length);
       expect(seen).toEqual(saved.sort((a,b) => b.updated - a.updated || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)).map(row => row.id));
     } finally {
+      await stopMember(target, memberId);
       expect((await owner(target, `/api/projects/${projectId}/archive`, { method: 'POST' })).status).toBe(200);
     }
   },

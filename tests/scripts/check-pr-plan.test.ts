@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { CONSUMERS, buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from '../../scripts/check-pr-plan.ts';
 import { imageInputs } from '../../scripts/check-pr-image.ts';
+import { builtSqlite } from '../../scripts/built-sqlite.ts';
 import { affectedTests } from '../../scripts/pr-test-selection.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
@@ -43,6 +44,24 @@ test.each([
 ])('check:pr changing %j, reaching %j, runs %j and names %j as not run', (changed, tests, runs, notRun) => {
   expect(names(changed, tests)).toEqual({ runs, notRun });
 });
+
+test('a worktree uses the SQLite its main checkout built, only at the version the worktree pins', () => scratch((dir) => {
+  const main = path.join(fs.realpathSync(dir), 'main'), worktree = path.join(main, '../worktree');
+  const git = (...args: string[]) => expect(spawnSync('git', ['-C', main, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]).status).toBe(0);
+  const builder = 'packages/myco/scripts/build-libsqlite3-target.sh', built = 'packages/myco/vendor-src/libsqlite3';
+  write(main, { [builder]: 'SQLITE_VERSION=1\n' });
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'one'); git('worktree', 'add', '-q', worktree);
+  expect(builtSqlite(worktree)).toBeNull();
+  // The worktree's own source has no library for the target, and the main checkout's library is of another version until it is built again.
+  write(main, { [`${built}/sqlite-amalgamation-1/sqlite3.h`]: '#define SQLITE_SOURCE_ID "one"', [`${built}/host/libsqlite3.so`]: 'two' });
+  expect(builtSqlite(worktree)).toEqual({ directory: path.join(main, built), source: path.join(main, built, 'sqlite-amalgamation-1'), library: null });
+  write(worktree, { [`${built}/sqlite-amalgamation-1/sqlite3.h`]: '#define SQLITE_SOURCE_ID "one"' });
+  expect(builtSqlite(worktree, 'host')).toBeNull();
+  write(main, { [`${built}/host/libsqlite3.so`]: '-one-' });
+  expect(builtSqlite(worktree, 'host')).toMatchObject({ directory: path.join(main, built), library: path.join(main, built, 'host/libsqlite3.so') });
+  write(worktree, { [builder]: 'SQLITE_VERSION=2\n' });
+  expect(builtSqlite(worktree)).toBeNull();
+}));
 
 test('a consumer row whose tests need a missing tool runs nothing and is named as not run, with the tool', () => {
   expect(names(['Makefile'], [], ['pwsh', 'shellcheck'])).toEqual({ runs: [], notRun: ['installer and source install (pwsh, shellcheck not installed)'] });

@@ -20,7 +20,7 @@ import { jsonBody } from '../../helpers/json-body.js';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
+import { mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { FRAME_HEADERS } from '@myco-server-worker/platform/bun/static.js';
 import { memberPost, envelope } from '../helpers/fixtures.js';
 import { hostReleaseTarget } from '../../../packages/myco/scripts/release-targets.mjs';
+import { builtSqlite } from '../../../scripts/built-sqlite.ts';
 
 const roots: string[] = [];
 afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
@@ -55,18 +56,9 @@ function vec0Path(): string {
   return join(manifest, '..', `vec0.${suffix}`);
 }
 
-/**
- * The SQLite library a released binary embeds, when this checkout has it staged.
- *
- * `packages/myco/vendor-src/` is a build artifact and is absent from a fresh
- * worktree, so the assertion that uses it stands down where it is not there
- * rather than passing vacuously somewhere it could not have run.
- */
+/** The SQLite library a released binary embeds, when this machine has built it; the test that opens it stands down where it is not there. */
 function carriedLibrary(): string | null {
-  const target = hostReleaseTarget()!.name;
-  const name = process.platform === 'darwin' ? 'libsqlite3.dylib' : process.platform === 'win32' ? 'libsqlite3.dll' : 'libsqlite3.so';
-  const staged = join(fileURLToPath(new URL('../../../', import.meta.url)), 'packages', 'myco', 'vendor-src', 'libsqlite3', target, name);
-  return existsSync(staged) ? staged : null;
+  return builtSqlite(fileURLToPath(new URL('../../../', import.meta.url)), hostReleaseTarget()!.name)?.library ?? null;
 }
 
 /** A migrated volume carrying one project and one member, plus the paths a deployment serves it from. */
@@ -93,9 +85,15 @@ const shell = (): Record<string, Uint8Array> => ({
   'assets/app-abc123.js': new TextEncoder().encode('export const app = 1;'),
 });
 
+/** The deployment over a volume, with its dashboard carried as bytes. */
+const serving = (paths: ReturnType<typeof volume>) => createBunHandler({
+  ...paths, header: 'x-forwarded-for', uiAssets: shell(), native: { library: null, vec0: vec0Path() }, wakeLoop: false,
+});
+
 describe('the deployment a compiled binary runs', () => {
-  it('loads the vector extension from the path it is handed, and ranks by cosine distance', async () => {
-    configureSqliteLibrary({ library: null, vec0: null });
+  /** Opens a database through `library`, loads the extension into it, and ranks two vectors by cosine distance. */
+  const ranksThrough = async (library: string | null) => {
+    configureSqliteLibrary({ library, vec0: null });
     const sqlite = new Database(':memory:');
     const store = sqliteVectorStore(sqlite, vec0Path());
     const scope = { projectId: 'proj_1', modelKey: 'm' };
@@ -111,7 +109,9 @@ describe('the deployment a compiled binary runs', () => {
     expect(ranked.map((r) => r.id)).toEqual([near, far]);
     expect(ranked[0]!.score).toBeCloseTo(1, 5);
     sqlite.close();
-  });
+  };
+
+  it('loads the vector extension from the path it is handed, and ranks by cosine distance', () => ranksThrough(null));
 
   it('opens a database through the SQLite library it is handed, and loads the extension into it', async () => {
     // The headline claim of the binary target: a deployment carrying its own
@@ -127,14 +127,7 @@ describe('the deployment a compiled binary runs', () => {
       return;
     }
 
-    configureSqliteLibrary({ library: carried, vec0: null });
-    const sqlite = new Database(':memory:');
-    const store = sqliteVectorStore(sqlite, vec0Path());
-    const scope = { projectId: 'proj_1', modelKey: 'm' };
-    const id = await vectorId(scope, 'spore', 'rec_carried', 'r1');
-    await store.upsert(scope, [{ id, values: [1, 0, 0], metadata: metadata('rec_carried') }]);
-    expect((await store.query(scope, { values: [1, 0, 0], topK: 1 })).map((r) => r.id)).toEqual([id]);
-    sqlite.close();
+    await ranksThrough(carried);
   });
 
   it('chooses the SQLite library it is handed over the operator variable and the host lookup', () => {
@@ -158,13 +151,7 @@ describe('the deployment a compiled binary runs', () => {
 
   it('serves a fresh volume with its dashboard carried as bytes, and admits a member prompt', async () => {
     const paths = volume();
-    const handler = await createBunHandler({
-      ...paths,
-      header: 'x-forwarded-for',
-      uiAssets: shell(),
-      native: { library: null, vec0: vec0Path() },
-      wakeLoop: false,
-    });
+    const handler = await serving(paths);
     try {
       expect((await handler.fetch(new Request('https://s/health'))).status).toBe(200);
 
@@ -185,13 +172,7 @@ describe('the deployment a compiled binary runs', () => {
   });
 
   it('answers a deep route with the carried shell, refuses a traversal, and refuses a write to a path it does not own', async () => {
-    const handler = await createBunHandler({
-      ...volume(),
-      header: 'x-forwarded-for',
-      uiAssets: shell(),
-      native: { library: null, vec0: vec0Path() },
-      wakeLoop: false,
-    });
+    const handler = await serving(volume());
     try {
       const deep = await handler.fetch(new Request('https://s/p/proj_1/sessions'));
       expect({ status: deep.status, type: deep.headers.get('content-type') })
