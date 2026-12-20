@@ -213,6 +213,7 @@ describe('a session working now', () => {
   it('publishes a markerless child reply when the session end settles', async () => {
     const r = await rig();
     await r.segment('sess_1', r.now, false, 'cli', assistant('done'), 'child');
+    expect(await r.replies()).toEqual([]);
     const endedAt = Date.now();
     await r.event({ kind: 'session.end', sessionId: 'sess_1', createdAt: endedAt, payload: { endedAt } });
     expect(await r.replies()).toEqual([]);
@@ -257,7 +258,7 @@ describe('a session working now', () => {
     expect((checkpoint.mycoParserState as {reply:{parts:{text:string}[]}}).reply.parts[0]!.text).toBe('Running the loop now.');
     expect(r.workingSince('sess_1')).toBe(at);
     await r.segment('sess_1', at + 20_000, false, 'cli',
-      assistant('one', 'refusal', 'same') + assistant('two', 'refusal', 'same').padStart(70_000) + assistant('next', 'end_turn'));
+      assistant('one', 'refusal', 'same') + assistant('foreign', 'end_turn').replace('{', '{"sessionId":"sess_2",') + assistant('two', 'refusal', 'same').padStart(70_000) + assistant('next', 'end_turn'));
     expect(await r.replies()).toEqual(['Running the loop now.\n\none\n\ntwo', 'next']);
   });
 

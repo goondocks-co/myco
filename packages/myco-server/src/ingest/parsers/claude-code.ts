@@ -203,8 +203,8 @@ export const claudeCodeParser: TranscriptParser = {
       && TURN_END_REASONS.has(value.message.stop_reason);
   },
 
-  messageId(value) {
-    return value.type === 'assistant' && isBlock(value.message) ? str(value.message.id) : undefined;
+  messageId(value, sessionId) {
+    return value.type === 'assistant' && claudeRecordBelongsToSession(value, sessionId) && isBlock(value.message) ? str(value.message.id) : undefined;
   },
 
   async claimKeys(lines, scheme, sessionId) {

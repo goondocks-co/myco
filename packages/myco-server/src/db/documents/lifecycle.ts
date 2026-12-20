@@ -112,7 +112,7 @@ const recheckEndedTranscript = write<[project: string, session: string, eventPro
     WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.due_at IS NOT 0
       AND EXISTS(SELECT 1 FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2 AND s.ended_at IS NOT NULL)
       AND EXISTS(SELECT 1 FROM transcript_publication p INDEXED BY idx_transcript_publication_session
-        WHERE p.project_id=?1 AND p.session_id=?2 AND p.generation=d.generation AND p.state='awaiting')
+        WHERE p.project_id=?1 AND p.session_id=?2 AND p.generation=d.generation AND (p.state='awaiting' OR (p.state='active' AND p.unfinished=1)))
       AND ${RAW_ROW_GATE}`,
 });
 const REOPENED_END_AT = `CASE WHEN ${READY} THEN ${SETTLED_END_AT} WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_at END`;

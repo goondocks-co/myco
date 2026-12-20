@@ -264,8 +264,8 @@ export interface TranscriptParser {
   replyAggregation?: 'last';
   /** A vendor record that explicitly closes the assistant turn. */
   endsTurn?(value: Record<string, unknown>, sessionId: string): boolean;
-  /** Adjacent records with this identity share a single assistant stop. */
-  messageId?(value: Record<string, unknown>): string | undefined;
+  /** The message a record of this session is part of: its records share a single assistant stop, whatever stands between them. */
+  messageId?(value: Record<string, unknown>, sessionId: string): string | undefined;
   /** Metadata from the beginning of the recording, retained across parse windows. */
   headerContext?(lines: readonly ParsedLine[]): Record<string, unknown>;
   /**
