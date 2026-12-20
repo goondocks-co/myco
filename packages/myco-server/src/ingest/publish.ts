@@ -101,6 +101,7 @@ function publicationOutcome(error: unknown): { failure: string; terminal: boolea
 }
 
 interface Publication {
+  solePrimary: boolean;
   transcript: TranscriptRow;
   held: number | null;
   offset: number;
@@ -317,6 +318,8 @@ class SessionPublication {
         if (this.spent()) { this.more = true; break; }
         const cleared = t.state === 'failed' && CLEARABLE_FAILURES.has(t.failure);
         const publication: Publication = {
+          // The first directory page lists primary transcripts before any children.
+          solePrimary: cursor === null && t.priority === 0 && transcripts[1]?.priority !== 0,
           transcript: t, held: t.published_offset, offset: t.published_offset ?? 0, segmentLines: t.segment_lines ?? 0,
           openPromptId: t.open_prompt_id, unfinished: t.unfinished ?? 0, replyUnfinished: t.reply_unfinished ?? 0,
           replyLatestAt: t.reply_latest_at, promptScheme: t.prompt_scheme,
@@ -365,7 +368,8 @@ class SessionPublication {
       parserContext: context, lastReceivedAt: t.last_received_at, sessionEndedAt: this.doc.ended_at, imported: t.imported_at !== null,
       originPath: t.origin_path ?? undefined,
       ...(t.role === 'subagent' || t.role === 'primary' ? { role: t.role } : {}),
-      turnEnded: t.role !== 'subagent' && this.doc.working_since === null && Number(this.doc.last_turn_end_at) > Number(context?.mycoParserReplyLatestAt),
+      turnEnded: publication.solePrimary && publication.replyUnfinished === 1
+        && this.doc.working_since === null && Number(this.doc.last_turn_end_at) > Number(context?.mycoParserReplyLatestAt),
       launchParentSessionId: this.doc.launch_parent_session_id ?? undefined,
     };
   }

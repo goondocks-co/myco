@@ -63,6 +63,8 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
           state.reply.chars += REPLY_SEPARATOR.length;
           state.reply.bytes += textBytes(REPLY_SEPARATOR);
         }
+        if (event.submissionId !== undefined) state.reply.submissionId = event.submissionId;
+        else delete state.reply.submissionId;
         state.reply.parts.push(kept);
         state.reply.chars += kept.text.length;
         state.reply.bytes += textBytes(kept.text);
@@ -71,6 +73,7 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
         const ending = state.reply?.endingMessageId;
         const messageId = parser.messageId?.(line.value, input.sessionId);
         if (ending !== undefined && messageId !== undefined && messageId !== ending) await flushReply();
+        const endsTurn = parser.endsTurn?.(line.value, input.sessionId, state);
         const derived = await parser.parse({ ...input, now:input.view?line.receivedAt??input.now:input.now, terminal: undefined, state, transcriptMeta, lines: [line], openPromptId, claims });
         for (const event of derived) {
           if (event.kind === 'prompt' && event.opensTurn === false) {
@@ -89,7 +92,7 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
           if (event.kind === 'response') await appendReply(event);
           else events.push(event);
         }
-        if (state.reply !== undefined && parser.endsTurn?.(line.value, input.sessionId)) {
+        if (state.reply !== undefined && endsTurn) {
           if (messageId === undefined) await flushReply();
           else state.reply.endingMessageId = messageId;
         }

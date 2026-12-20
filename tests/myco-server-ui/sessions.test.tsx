@@ -2209,6 +2209,7 @@ describe('the session reading page', () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ fidelity: 'no_tool_results' }, 'Read; this format may leave out some tool results'],
       [{ fidelity: 'no_tool_results', parseError: 'parse', parseFailedAt: NOW }, 'Could not be read in full'],
+      [{ replyUnfinished: true }, 'A reply is still being written'],
       [{ fidelity: 'no_tool_results', parsedOffset: 1_000_000, parseWarning: { branch: 'foreign_session_record', offset: 12 } }, 'Still being read'],
     ];
     for (const [over, words] of cases) {

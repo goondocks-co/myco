@@ -52,6 +52,7 @@ const promptIdAt = (sessionId: string, offset: number): Promise<string> => promp
 /** The turn a `turn_context` or `task_started` record opens, or undefined for any other line. */
 function turnOpened(value: Record<string, unknown>): string | undefined {
   if (!isBlock(value.payload)) return undefined;
+  if (!str(value.payload.turn_id)?.trim()) return undefined;
   if (str(value.type) === 'turn_context') return str(value.payload.turn_id);
   if (str(value.type) === 'event_msg' && str(value.payload.type) === 'task_started') return str(value.payload.turn_id);
   return undefined;
@@ -96,6 +97,14 @@ export const codexParser: TranscriptParser = {
   planTags: ['proposed_plan'],
   replyMetadataTags: ['oai-mem-citation'],
   headerContext: codexHeaderContext,
+
+  endsTurn(value, _session, { turn }) {
+    if (!turn?.id.trim()) return false;
+    const opened = turnOpened(value);
+    if (opened !== undefined) return opened !== turn.id;
+    return value.type === 'event_msg' && isBlock(value.payload) && value.payload.turn_id === turn.id
+      && (value.payload.type === 'task_complete' || value.payload.type === 'turn_aborted');
+  },
 
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const { lines, sessionId, now, openPromptId, transcriptMeta, scheme } = input;

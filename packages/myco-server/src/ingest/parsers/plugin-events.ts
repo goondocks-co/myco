@@ -90,6 +90,12 @@ export function pluginEventsParser(options: {
     schemes: ['stamp-or-offset-v1', 'stamp-or-offset-v2'],
     planTags,
     lineTimeField: 'at',
+    endsTurn(value, sessionId, { reply }) {
+      return value.v === PLUGIN_TRANSCRIPT_FORMAT && value.type === 'turn_ended'
+        && (value.sessionId === undefined || value.sessionId === sessionId)
+        && (value.submissionId === undefined || !!str(value.submissionId)?.trim())
+        && value.submissionId === reply?.submissionId;
+    },
     async parse(input: ParserInput): Promise<DerivedEvent[]> {
       const events: DerivedEvent[] = [];
       let promptId = input.openPromptId;
@@ -144,7 +150,7 @@ export function pluginEventsParser(options: {
           const text = typeof line.text === 'string' ? line.text : '';
           if (text.trim() === '') continue;
           events.push({
-            kind: 'response',
+            kind: 'response', submissionId: str(line.submissionId),
             source: recordSource(input, agent, { kind: 'response', record: value, block: 0 }),
             payload: { promptId: attributedPrompt(line), text },
             createdAt,

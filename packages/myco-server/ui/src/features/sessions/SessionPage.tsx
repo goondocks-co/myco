@@ -203,6 +203,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             <TabsTrigger value="family">Family</TabsTrigger>
           </TabsList>
         )}
+        {tab === 'conversation' && session.replyUnfinished && <p role="status" className="t-small text-muted">A reply is still being written.</p>}
         {panel}
       </Tabs>
       {aboutOpen && <SessionAbout open onClose={() => setAbout(false)} answer={answer} projectId={projectId} projectName={name} now={now} live={live} rawSection={rawSection} />}

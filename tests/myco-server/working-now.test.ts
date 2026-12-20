@@ -1,3 +1,4 @@
+import { assertSessionMaterialReady, SessionMaterialPendingError } from '@myco-server-worker/db/sessions/material.js';
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 /**
  * A session working now (#1531): a turn opens when its prompt asks the Deployment for context and closes when the
@@ -72,9 +73,9 @@ async function rig(agent = 'claude-code') {
   await event({ sessionId: 'sess_1', createdAt: now - 110_000, payload: { promptId: uuid(2), text: 'hi', origin: 'user' } });
   /** A transcript segment of `sessionId`: sent by its own turn-end hook when `turnEnd`, and by any other pass when not. */
   const offsets = new Map<string, number>();
-  const segment = async (sessionId: string, createdAt: number, turnEnd: boolean, channel = 'cli', text?: string, child?: string) => {
+  const segment = async (sessionId: string, createdAt: number, turnEnd: boolean, channel = 'cli', text?: string, child?: string, source = child ?? sessionId) => {
     const bytes = utf8(text ?? `{"at":${createdAt},"session":"${sessionId}"}\n`);
-    const transcriptId = `tx_${(await sha256HexOf(utf8(child ?? sessionId))).slice(0, 32)}`;
+    const transcriptId = `tx_${(await sha256HexOf(utf8(source))).slice(0, 32)}`;
     const baseOffset = offsets.get(transcriptId) ?? 0;
     offsets.set(transcriptId, baseOffset + bytes.byteLength);
     const key = await sha256HexOf(bytes);
@@ -210,6 +211,65 @@ describe('a session working now', () => {
 
   const assistant = (text: string, stop_reason?: string, id = text) =>
     JSON.stringify({ type: 'assistant', uuid: text, message: { id, stop_reason, content: [{ type: 'text', text }] } }) + '\n';
+  const task = (type: string, turn_id = 'one') => ({ type: 'event_msg', payload: { type, turn_id } });
+  const item = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
+  const pi = (content: unknown, stopReason?: string) => ({ type: 'message', message: { role: 'assistant', content, stopReason } });
+  const copilot = (content: string, toolRequests?: unknown[]) => ({ type: 'assistant.message', id: 'msg-' + content, data: { content, originatingMessageId: 'u', toolRequests } });
+  const step = { type: 'assistant.turn_end' };
+  const cursor = (role: string, content: string) => ({ role, message: { content } });
+  const plugin = (type: string, text?: string, submissionId = 'one') => ({ v: 1, type, text, submissionId });
+  const cases: [string, unknown[], unknown[]][] = [
+    ['codex', [task('task_started'), item('user', 'ask'), item('assistant', 'A'), task('task_complete', 'other'), task('task_started')], [item('assistant', 'B'), task('task_complete')]],
+    ['pi', [{ type: 'message', message: { role: 'user', content: 'ask' } }, pi('A', 'error'), pi('', 'stop'),
+      pi([{ type: 'toolCall', id: 't', name: 'read' }], 'stop')], [pi('B', 'stop')]],
+    ['copilot', [{ type: 'user.message', data: { content: 'ask', messageId: 'u' } },
+      copilot('A', [{ toolCallId: 't', name: 'read' }]), step, copilot(''), step], [copilot('B'), step]],
+    ['claude-code', [{ type: 'user', uuid: 'user', promptId: 'p', message: { content: 'ask' } }, JSON.parse(assistant('A'))], [JSON.parse(assistant('B', 'end_turn'))]],
+  ];
+  for (const agent of ['cursor', 'grok-build']) cases.push([agent, [cursor('user', 'ask'), cursor('assistant', 'A')], [cursor('assistant', 'B'), { type: 'turn_ended' }]]);
+  for (const agent of ['cline', 'opencode']) cases.push([agent, [plugin('prompt', 'ask'), plugin('response', 'A'), plugin('turn_ended', undefined, 'other')], [plugin('response', 'B'), plugin('turn_ended')]]);
+  for (const [agent, first, last] of cases) it(`${agent} publishes one reply whether the member end arrives first or last`, async () => {
+    for (const early of [true, false]) {
+      const r = await rig(agent);
+      const send = (lines: unknown[]) => r.segment('sess_1', r.now, false, 'cli', lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+      const end = () => r.event({ kind: 'turn', createdAt: r.now + 30_000, payload: { phase: 'end' } });
+      await send(first);
+      if (early) await end();
+      expect(await r.replies()).toEqual([]);
+      if (agent === 'pi') {
+        expect((await r.get('/api/projects/proj_1/sessions/sess_1')).session.replyUnfinished).toBe(true);
+        await expect(assertSessionMaterialReady(r.e.db, 'proj_1', 'sess_1')).rejects.toThrow(SessionMaterialPendingError);
+      }
+      await send(last);
+      expect(await r.replies()).toEqual(['A\n\nB']);
+      if (!early) {
+        await end();
+        expect(await r.replies()).toEqual(['A\n\nB']);
+      }
+      if (agent === 'pi') await assertSessionMaterialReady(r.e.db, 'proj_1', 'sess_1');
+    }
+  });
+
+  it('only publishes a replaceable Antigravity snapshot on a member end', async () => {
+    const prompt = '{"step_index":0,"type":"USER_INPUT","content":"ask"}\n';
+    const part = (step_index: number, content: string) => JSON.stringify({ step_index, type: 'PLANNER_RESPONSE', content }) + '\n';
+    for (const mode of ['stable', 'no prompt', 'legacy', 'replacement']) {
+      const r = await rig('antigravity');
+      const send = (text: string, source?: string) => r.segment('sess_1', r.now, false, 'cli', text, undefined, source);
+      if (mode === 'legacy') {
+        await send(prompt);
+        await r.replies();
+        r.e.sqlite.run("UPDATE transcript_publication SET record_scheme='legacy-session-v1'");
+      }
+      if (mode === 'replacement') await send('{"type":"GENERIC"}\n', 'previous');
+      await send((mode === 'legacy' || mode === 'no prompt' ? '' : prompt) + part(1, 'A'));
+      await r.event({ kind: 'turn', createdAt: r.now + 30_000, payload: { phase: 'end' } });
+      expect(await r.replies(), mode).toEqual(mode === 'stable' ? ['A'] : []);
+      await send(part(2, 'B'));
+      expect(await r.replies(r.now + 11 * 60_000), mode).toEqual(['B']);
+    }
+  });
+
   it('publishes a markerless child reply when the session end settles', async () => {
     const r = await rig();
     await r.segment('sess_1', r.now, false, 'cli', assistant('done'), 'child');

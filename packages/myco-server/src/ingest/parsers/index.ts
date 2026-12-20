@@ -130,7 +130,8 @@ export interface ParserState {
   pluginPrompts?: Record<string, string>;
   pending?: Record<string, PendingCall>;
   findings?: {kind:'key_reuse';recordId:string;offset:number}[];
-  reply?: { endingMessageId?: string; parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
+  copilotMessage?: { origin?: string };
+  reply?: { submissionId?: string; endingMessageId?: string; parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
   planPosition?: number;
   legacyReplies?: { until: number; remaining?: string; promptId?: string };
   /** The Codex turn the cursor stands in under `codex-turn-v1`, and whether its opener has been named. */
@@ -247,6 +248,7 @@ export interface DerivedEvent {
   callOffset?: number;
   outcomeOrigin?: 'synthetic' | 'reported';
   kind: string;
+  submissionId?: string;
   payload: Payload;
   createdAt: number;
   offset: number;
@@ -263,7 +265,7 @@ export interface TranscriptParser {
   /** A format whose prose snapshots replace earlier narration within the same turn. */
   replyAggregation?: 'last';
   /** A vendor record that explicitly closes the assistant turn. */
-  endsTurn?(value: Record<string, unknown>, sessionId: string): boolean;
+  endsTurn?(value: Record<string, unknown>, sessionId: string, before: Readonly<ParserState>): boolean;
   /** The message a record of this session is part of: its records share a single assistant stop, whatever stands between them. */
   messageId?(value: Record<string, unknown>, sessionId: string): string | undefined;
   /** Metadata from the beginning of the recording, retained across parse windows. */

@@ -529,11 +529,11 @@ async function sessions_sessionsWithImportedPrompts(db: sessions_import_Relation
 
 /** One session inside the scope, or null — including when the session exists under another project. */
 /** One session; given `nowMs`, marked working or not, and given its quiet instant too, live or not. */
- async function sessions_getSession(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionId: string, nowMs?: number, quietBefore?: number): Promise<(sessions_SessionRow & { publishedRevision: number }) | null> {
+ async function sessions_getSession(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionId: string, nowMs?: number, quietBefore?: number): Promise<(sessions_SessionRow & { publishedRevision: number; replyUnfinished: boolean }) | null> {
   const stored = await readSessionDetail(db, scope.projectId, sessionId, quietBefore ?? null);
   if (stored === null) return null;
   const [row] = await sessions_withLauncherTitles(db, [stored], () => scope.projectId);
-  return { ...sessions_toSession(row, nowMs, quietBefore), publishedRevision: stored.published_revision };
+  return { ...sessions_toSession(row, nowMs, quietBefore), publishedRevision: stored.published_revision, replyUnfinished: stored.reply_unfinished === 1 };
 }
 
 /** How many of each child a session holds. One statement per table rather than a join: the projections have no common key and a five-way LEFT JOIN would multiply rows. */

@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KINDS } from '@myco-server-worker/ingest/kinds.js';
-import { TRANSCRIPT_PARSE_ADAPTER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { TRANSCRIPT_PARSE_ADAPTER, SERVER_PROTOCOL, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 const TRANSCRIPT_PRODUCER={adapter:TRANSCRIPT_PARSE_ADAPTER,version:String(SERVER_PROTOCOL)};
 import { promptIdFor } from '@myco-server-worker/ingest/parsers/index.js';
 import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
@@ -80,7 +80,7 @@ async function replay(file: string, sessionId = SESSION, prompt = 'add the reten
   await runHook('stop', { ...common, hook_event_name: 'Stop', last_assistant_message: 'Tests pass.' }, { helpers: 'run', fetch: spy.fetch });
   await runHook('session-end', { ...common, hook_event_name: 'SessionEnd' }, { helpers: 'run', fetch: spy.fetch });
   for (let pass = 0; pass < 20; pass += 1) {
-    if ((await publishFixtureDocuments(rig.env.serverEnv, Date.now())).changed === 0) break;
+    if ((await publishFixtureDocuments(rig.env.serverEnv, Date.now() + SESSION_END_SETTLE_MS)).changed === 0) break;
   }
 }
 

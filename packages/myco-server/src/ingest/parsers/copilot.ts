@@ -10,6 +10,12 @@ export const copilotParser: TranscriptParser = {
   fidelity: 'full',
   schemes: ['member-transcript-v1'],
   planTags: [],
+  endsTurn(value, _session, { copilotMessage }) {
+    if (value.type !== 'assistant.turn_end' || !copilotMessage) return false;
+    if (value.data === undefined) return true;
+    return isBlock(value.data) && (value.data.originatingMessageId === undefined
+      || value.data.originatingMessageId === copilotMessage.origin);
+  },
   async parse(input) {
     const events: DerivedEvent[] = [];
     const continuation = parserContinuation(input);
@@ -35,6 +41,7 @@ export const copilotParser: TranscriptParser = {
     };
     for (const line of input.lines) {
       const { value, offset, undatedAt } = line;
+      if (input.state) delete input.state.copilotMessage;
       if (!isBlock(value.data)) continue;
       const data = value.data;
       const createdAt = lineTime(value, input.now, undatedAt);
@@ -50,6 +57,10 @@ export const copilotParser: TranscriptParser = {
         const origin = str(data.originatingMessageId);
         const promptId = origin ? await promptFor(origin, offset) : undefined;
         const text = str(data.content);
+        if (input.state && text?.trim() && (data.originatingMessageId === undefined || origin?.trim())
+          && (data.toolRequests === undefined || (Array.isArray(data.toolRequests) && !data.toolRequests.length))) {
+          input.state.copilotMessage = { origin };
+        }
         if (text?.trim()) events.push({ kind: 'response', offset, createdAt,
           source: recordSource(input, this.agent, { kind: 'response', record: value, block: 0 }), payload: { promptId, text } });
         for (const call of Array.isArray(data.toolRequests) ? data.toolRequests : []) {
