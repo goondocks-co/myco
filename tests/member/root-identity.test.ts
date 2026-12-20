@@ -12,7 +12,7 @@ import {
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
 import { filesystemWitnessesCurrent } from '@myco/utils/filesystem-proof.js';
 import { resolveMemberProjectRoot, resolveCredential } from '@myco/member/credential.js';
-import { rootKeyFor, machineSalt, listJoinRequests, markLeft, isLeft, clearLeft, joinStanding, writeAutoJoinState, autoJoinDir, markSweepDone, requestJoin, queueImport, listPendingImports, autoJoinIdentityIssues } from '@myco/member/auto-join.js';
+import { rootKeyFor, rootKeysFor, withRepositoryRecords, machineSalt, listJoinRequests, markLeft, isLeft, clearLeft, joinStanding, writeAutoJoinState, autoJoinDir, markSweepDone, requestJoin, queueImport, listPendingImports, autoJoinIdentityIssues } from '@myco/member/auto-join.js';
 import { autoJoinHold, LEFT_ALONE } from '@myco/member/auto-join-hook.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { appendPending, listPending, pendingSpool, pendingDir, withPendingLock } from '@myco/member/pending.js';
@@ -268,6 +268,24 @@ it('a retargeted recorded alias cannot transfer capture, opt-outs, or a saved ch
   cacheMachineSettings('https://work.invalid', { leaves: { 'capture.auto_join_roots': [base], 'capture.connect_roots': { [held.repo.rootKey]: 'proj_original' } } }, mycoHome);
   expect(() => joinStanding(other, key, 'https://work.invalid', mycoHome, 2)).toThrow('unavailable identity');
   expect(isLeft(rootKeyFor(root, mycoHome), mycoHome)).toBe(true);
+});
+
+it('a folder that was a link to a repository for a moment lends it no saved choice, so its opt-out stands', () => {
+  const swapped = path.join(base, 'Swapped'), aside = path.join(base, 'Aside'), serverUrl = 'https://work.invalid';
+  fs.mkdirSync(swapped);
+  const key = rootKeyFor(root, mycoHome), other = rootKeyFor(swapped, mycoHome);
+  writeAutoJoinState({ root: swapped, rootKey: other, label: 'Swapped', serverUrl, outcome: 'missed', attemptAt: 1 }, mycoHome);
+  cacheMachineSettings(serverUrl, { leaves: { 'capture.auto_join_roots': [base], 'capture.connect_roots': { [other]: 'proj_other' } } }, mycoHome);
+  // Left from another process, so nothing in this piece of work is told of it.
+  markLeft(key, mycoHome, 1, { repository: { root } });
+  withRepositoryRecords(mycoHome, () => {
+    fs.renameSync(swapped, aside);
+    fs.symlinkSync(root, swapped, 'junction');
+    rootKeysFor(base, mycoHome);
+    fs.unlinkSync(swapped);
+    fs.renameSync(aside, swapped);
+    expect(joinStanding(root, key, serverUrl, mycoHome, 2).standing).toBe('left');
+  });
 });
 
 it('queued legacy joins and imports retain stale aliases without executing their new target', async () => {

@@ -28,7 +28,7 @@ import { resolveMycoHome } from '../paths/home.js';
 import {
   clearJoinRequest, clearPendingImport, dropJoinRequest, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
-  autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
+  autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, withRepositoryRecords, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
 import { connectProject } from '../member/project-gone.js';
 import { drainEntryBacklog } from '../member/backlog.js';
@@ -190,10 +190,13 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     return { root, result: 'connected', ...(toolsPending ? { toolsPending } : {}) };
   }
   if (silentRepository(root, { mycoHome, env: deps.env })) return { root, result: 'silent' };
+  // An idle attempt only follows the connected origin of the repository it was saved for, so that is all it asks git for until there is one.
+  const here = deps.idle ? resolveRepositoryProjectRoot(root) : undefined;
+  if (here === null || (here !== undefined && canonicalRootIdentity(here) !== canonicalRootIdentity(root))) return { root, result: 'silent' };
+  const localOrigin = here === undefined ? undefined : connectedOrigin(here, mycoHome);
+  if (localOrigin === null) return { root, result: 'silent' };
   const repo: Repository = repositoryAt(root, mycoHome);
   const previous = readAutoJoinState(repo.rootKey, mycoHome, membership.serverUrl);
-  const localOrigin = deps.idle ? connectedOrigin(repo.root, mycoHome) : undefined;
-  if (deps.idle && localOrigin === null) return { root, result: 'silent' };
 
   await seedMachineSettings({ serverUrl: membership.serverUrl, token: membership.token }, { mycoHome, fetch: deps.fetch });
   const leaves = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
@@ -534,7 +537,7 @@ async function sweep(membership: DeploymentMembership, run: AttemptRun, err: (li
 export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () => number } = {}): HelperPass {
   const now = deps.now ?? Date.now;
   const err = (line: string) => process.stderr.write(`[myco] helper: ${line}\n`);
-  return async (deadline) => {
+  return (deadline) => withRepositoryRecords(mycoHome, async () => {
     const membership = defaultMembership(mycoHome);
     const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false };
     for (const request of listJoinRequests(mycoHome)) {
@@ -575,7 +578,7 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
 
     if (await maintainUncapturedReports(run, err, deadline)) return { more: true };
     if (membership !== null && !sweepDone(mycoHome) && !(await sweep(membership, run, err, deadline)).done) return { more: true };
-  };
+  });
 }
 
 export async function runAutoJoin(args: readonly string[], deps: MemberCliDeps = {}): Promise<AutoJoinResult[]> {

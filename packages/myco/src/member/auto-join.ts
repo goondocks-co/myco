@@ -19,6 +19,7 @@
  * A repository that did not join, or lies outside the folders, is named to the person once per Deployment and session, in the answer
  * of a hook whose answer reaches the agent.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -199,6 +200,23 @@ export interface AutoJoinState {
   mcpReady?: string[];
 }
 
+/** This machine's saved records, held for one piece of work: the key and folder of each, and the repository that folder was. */
+interface RepositoryRecords { home: string; recorded?: Array<{ root: string; rootKey: string; identity: string | null }> }
+const repositoryRecords = new AsyncLocalStorage<RepositoryRecords>();
+const heldRecords = (mycoHome: string): RepositoryRecords | undefined => {
+  const held = repositoryRecords.getStore();
+  return held?.home === path.resolve(mycoHome) ? held : undefined;
+};
+
+/**
+ * Run `work` listing this machine's saved records once. What `work` adds or forgets is seen at once. The list only says
+ * which records are worth a look: whether one names a repository, and what it holds, are read again where it is decided
+ * on. A key another process saves meanwhile is the repository's current one, which needs no record to be known.
+ */
+export function withRepositoryRecords<T>(mycoHome: string, work: () => T): T {
+  return heldRecords(mycoHome) === undefined ? repositoryRecords.run({ home: path.resolve(mycoHome) }, work) : work();
+}
+
 const SALT_FILE = 'salt';
 /** A salt as it is written: 32 random bytes, as hex. Anything else is one still being written, or one a crash cut short. */
 const SALT_SHAPE = /^[0-9a-f]{64}$/;
@@ -250,12 +268,12 @@ export function machineSalt(mycoHome: string): string {
 interface RootKeyContext { home: string; identity: string; key: string; keys: Set<string> }
 const rootKeyContexts = new Map<string, RootKeyContext>();
 const rootContextKey = (rootKey: string, mycoHome: string): string => `${path.resolve(mycoHome)}\0${rootKey}`;
-const saltedRootKey = (root: string, mycoHome: string): string => crypto.createHash('sha256').update(`${machineSalt(mycoHome)}\0${root}`).digest('hex').slice(0, 32);
+const saltedRootKey = (root: string, mycoHome: string, salt = machineSalt(mycoHome)): string => crypto.createHash('sha256').update(`${salt}\0${root}`).digest('hex').slice(0, 32);
 
 function rootKeyContext(root: string, mycoHome: string): RootKeyContext {
   const identity = canonicalRootIdentity(root);
-  const key = saltedRootKey(identity, mycoHome);
-  return { home: path.resolve(mycoHome), identity, key, keys: new Set([key, saltedRootKey(real(root), mycoHome), saltedRootKey(real(canonicalPath(root)), mycoHome)]) };
+  const salt = machineSalt(mycoHome), key = saltedRootKey(identity, mycoHome, salt);
+  return { home: path.resolve(mycoHome), identity, key, keys: new Set([key, saltedRootKey(real(root), mycoHome, salt), saltedRootKey(real(canonicalPath(root)), mycoHome, salt)]) };
 }
 
 function rememberRootKey(root: string, mycoHome: string, persistedKey?: string): RootKeyContext {
@@ -286,9 +304,23 @@ export function rootKeyMatches(rootKey: string, root: string, mycoHome: string):
   } catch { return false; }
 }
 
-function recordedRootKeys(mycoHome: string): Array<{ root: string; rootKey: string }> {
-  return [...listAutoJoinStates(mycoHome),
-    ...listLeftRepositories(mycoHome).flatMap(mark => 'root' in mark && mark.root !== undefined ? [{ root: mark.root, rootKey: mark.key }] : [])];
+function recordedRootKeys(mycoHome: string): Array<{ root: string; rootKey: string; identity: string | null }> {
+  const held = heldRecords(mycoHome);
+  if (held?.recorded !== undefined) return held.recorded;
+  const recorded = [...listAutoJoinStates(mycoHome),
+    ...listLeftRepositories(mycoHome).flatMap(mark => 'root' in mark && mark.root !== undefined ? [{ root: mark.root, rootKey: mark.key }] : [])]
+    .map(({ root, rootKey }) => {
+      try { return { root, rootKey, identity: canonicalRootIdentity(root) }; } catch { return { root, rootKey, identity: null }; }
+    });
+  if (held !== undefined) held.recorded = recorded;
+  return recorded;
+}
+
+/** Called before records are saved or forgotten: the list is read again, unless it already says exactly what is saved. */
+function recordsChanged(mycoHome: string, saved?: { root: string; rootKey: string }): void {
+  const held = heldRecords(mycoHome);
+  const same = saved === undefined ? [] : held?.recorded?.filter(record => record.rootKey === saved.rootKey) ?? [];
+  if (held !== undefined && (same.length === 0 || same.some(record => record.root !== saved!.root))) held.recorded = undefined;
 }
 
 function compatibleRootKeys(rootKey: string, mycoHome: string): string[] {
@@ -296,6 +328,7 @@ function compatibleRootKeys(rootKey: string, mycoHome: string): string[] {
   if (context === undefined) return [rootKey];
   const keys = new Set(context.keys);
   for (const record of recordedRootKeys(mycoHome)) {
+    if (record.identity !== context.identity || keys.has(record.rootKey)) continue;
     if (rootKeyMatches(record.rootKey, record.root, mycoHome) && canonicalRootIdentity(record.root) === context.identity) keys.add(record.rootKey);
   }
   return [...keys];
@@ -497,6 +530,7 @@ export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHo
   const file = statePath(state.rootKey, mycoHome, state.serverUrl);
   ensureMemberDir(path.dirname(file), mycoHome);
   const record: AutoJoinState = { version: STATE_VERSION, ...state, serverUrl: deploymentUrl(state.serverUrl) };
+  recordsChanged(mycoHome, state);
   writePrivateFileAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
   const legacy = readStateFile(statePath(state.rootKey, mycoHome));
   if (legacy !== null && deploymentUrl(legacy.serverUrl) === record.serverUrl) fs.rmSync(statePath(state.rootKey, mycoHome), { force: true });
@@ -504,6 +538,7 @@ export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHo
 
 /** Forget what auto-join found of a repository, and the sessions it counted there. */
 export function forgetAutoJoinState(rootKey: string, mycoHome: string): void {
+  recordsChanged(mycoHome);
   fs.rmSync(statePath(rootKey, mycoHome), { force: true });
   for (const file of scopedFiles('states', rootKey, mycoHome)) fs.rmSync(file, { force: true });
   fs.rmSync(seenPath(rootKey, mycoHome), { force: true });
@@ -512,6 +547,7 @@ export function forgetAutoJoinState(rootKey: string, mycoHome: string): void {
 
 /** Forget just this Deployment's report bookkeeping. Pending capture has its own retention. */
 export function forgetUncapturedReport(state: AutoJoinState, mycoHome: string): void {
+  recordsChanged(mycoHome);
   fs.rmSync(statePath(state.rootKey, mycoHome, state.serverUrl), { force: true });
   const legacy = statePath(state.rootKey, mycoHome);
   const saved = readStateFile(legacy);
@@ -613,14 +649,16 @@ export function markSweepDone(mycoHome: string, now: number): void {
 export function joinStanding(root: string, rootKey: string, serverUrl: string, mycoHome: string, now: number): {
   standing: 'left' | 'due' | 'waiting' | 'busy'; leaves: AutoJoinLeaves; state: AutoJoinState | null; asked: boolean;
 } {
-  const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
-  const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, rootKey) ? leaves.connectRoots[rootKey]! : null;
-  const state = readAutoJoinState(rootKey, mycoHome, serverUrl);
-  const left = leftForConnection(rootKey, mycoHome, connectTo);
-  const asked = askedAbout({ root, rootKey }, leaves, mycoHome);
-  if (left !== 'ready') return { standing: left, leaves, state, asked };
-  const moved = settingsMoved(state, { placement: placeRepository({ root, rootKey }, leaves, { origin: state?.quietOrigin && { asked } }), connectTo, asked });
-  return { standing: moved || autoJoinDue(state, now) ? 'due' : 'waiting', leaves, state, asked };
+  return withRepositoryRecords(mycoHome, () => {
+    const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
+    const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, rootKey) ? leaves.connectRoots[rootKey]! : null;
+    const state = readAutoJoinState(rootKey, mycoHome, serverUrl);
+    const left = leftForConnection(rootKey, mycoHome, connectTo);
+    const asked = askedAbout({ root, rootKey }, leaves, mycoHome);
+    if (left !== 'ready') return { standing: left, leaves, state, asked };
+    const moved = settingsMoved(state, { placement: placeRepository({ root, rootKey }, leaves, { origin: state?.quietOrigin && { asked } }), connectTo, asked });
+    return { standing: moved || autoJoinDue(state, now) ? 'due' : 'waiting', leaves, state, asked };
+  });
 }
 
 /** A repository a hook asked the helper to try joining, when, and for which Deployment. */
@@ -865,6 +903,7 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
       return read.ok && read.value?.explicitJoinOnly === true;
     });
     const explicitJoinOnly = opts.explicitJoinOnly === true || strict;
+    recordsChanged(mycoHome);
     ensureMemberDir(path.dirname(file), mycoHome);
     writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: opts.repository ?? (held.ok ? held.value.repository : undefined), ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
   };
@@ -951,7 +990,9 @@ export function readOptOutStatus(rootKey: string, mycoHome: string): { status: '
 }
 
 export function clearLeft(rootKey: string, mycoHome: string): void {
-  for (const key of compatibleRootKeys(rootKey, mycoHome)) fs.rmSync(leftPath(key, mycoHome), { force: true });
+  const keys = compatibleRootKeys(rootKey, mycoHome);
+  recordsChanged(mycoHome);
+  for (const key of keys) fs.rmSync(leftPath(key, mycoHome), { force: true });
 }
 
 /** Whether this session has not been told on this Deployment yet, marking it told. A marker that cannot be written tells it again next time. */
