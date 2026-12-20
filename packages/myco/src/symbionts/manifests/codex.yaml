@@ -447,6 +447,7 @@ runner:
     # A file holding none of the three is a logged-out file, not a login.
     login: { kind: file, path: ~/.codex/auth.json, requires: [OPENAI_API_KEY, tokens, personal_access_token] }
     isolation: { kind: home, env: CODEX_HOME }
+    runHomeFiles: [auth.json, config.toml]
     # Its driver holds a run to a sandbox rather than to the run's grant.
     sourceGit: none
     modelSetting: config

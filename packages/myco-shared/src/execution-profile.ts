@@ -1,5 +1,6 @@
 import { isReportOrder } from './report-order.js';
 import { keyLike } from './command-shape.js';
+import { OFFERED_HARNESSES } from './offered-harnesses.js';
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
 
 /** The server resolves and records every claimed run's execution profile. */
@@ -106,9 +107,9 @@ interface HarnessProfileDefaults {
   presets?: readonly ModelPreset[];
 }
 
-/** Model defaults and validation vocabulary for each harness's settings, from its manifest's `runner.profile`, in the order a worker ranks them. */
+/** Model defaults and validation vocabulary for each offered harness's settings, from its manifest's `runner.profile`, in the order a worker ranks them. */
 export const PROFILE_HARNESSES: Readonly<Record<string, HarnessProfileDefaults>> = Object.fromEntries(
-  RUNNER_HARNESSES.map((harness) => [harness.id, harness.profile as HarnessProfileDefaults]),
+  OFFERED_HARNESSES.map((harness) => [harness.id, harness.profile as HarnessProfileDefaults]),
 );
 
 /** The name a person reads for each agent a worker runs, as its manifest declares it. */
@@ -360,9 +361,14 @@ export type Asking =
   | { kind: 'run-home'; env: string; sourceReads?: 'unheld' }
   | { kind: 'unheld' };
 
-/** The boundary each worker applies when it offers this agent, from its manifest's `runner.asking`. */
+/** The boundary a worker applies to each offered agent, from its manifest's `runner.asking`. */
 export const HARNESS_ASKING: Readonly<Record<string, Asking>> = Object.fromEntries(
-  RUNNER_HARNESSES.map((harness) => [harness.id, harness.asking as Asking]),
+  OFFERED_HARNESSES.map((harness) => [harness.id, harness.asking as Asking]),
+);
+
+/** What a worker reads of every agent it has a driver for, offered or not: whether it is offered, its boundary and its efforts. */
+export const DRIVABLE_HARNESSES: Readonly<Record<string, { offered: boolean; asking: Asking; efforts: readonly string[] }>> = Object.fromEntries(
+  RUNNER_HARNESSES.map((harness) => [harness.id, { offered: harness.offered, asking: harness.asking as Asking, efforts: harness.profile.allowedEfforts }]),
 );
 
 /** A worker offers only agents whose runs can be bounded. */

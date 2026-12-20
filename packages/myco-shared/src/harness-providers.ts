@@ -1,5 +1,6 @@
 /** Each agent's manifest declares its stored-key slot, accepted kinds and environment variables. */
-import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
+import { OFFERED_HARNESSES } from './offered-harnesses.js';
+import type { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
 import { SUBSCRIPTION_TOKEN_PREFIX } from './secret-shapes.js';
 import type { SecretSlotName } from './secret-slots.js';
 
@@ -17,9 +18,9 @@ export interface HarnessCredential {
   accepts?: readonly HarnessCredentialKind[];
 }
 
-/** Each harness's credential, from its manifest's `runner.credential` (`runner-harnesses.generated.ts`), in the order a worker ranks them. */
+/** Each offered harness's credential, from its manifest's `runner.credential` (`runner-harnesses.generated.ts`), in the order a worker ranks them. */
 export const HARNESS_CREDENTIALS: Readonly<Record<string, HarnessCredential>> = Object.fromEntries(
-  RUNNER_HARNESSES.map((harness) => [harness.id, harness.credential as HarnessCredential]),
+  OFFERED_HARNESSES.map((harness) => [harness.id, harness.credential as HarnessCredential]),
 );
 
 /** The environment a harness can use for this credential; unsupported kinds inject nothing. */

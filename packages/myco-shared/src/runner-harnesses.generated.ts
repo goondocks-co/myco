@@ -5,6 +5,7 @@ export const RUNNER_HARNESSES = [
   {
     "id": "claude-code",
     "name": "Claude Code",
+    "offered": true,
     "asking": {
       "kind": "native"
     },
@@ -77,6 +78,7 @@ export const RUNNER_HARNESSES = [
   {
     "id": "codex",
     "name": "Codex",
+    "offered": true,
     "asking": {
       "kind": "sandbox"
     },
@@ -138,6 +140,7 @@ export const RUNNER_HARNESSES = [
   {
     "id": "opencode",
     "name": "OpenCode",
+    "offered": true,
     "asking": {
       "kind": "run-agent",
       "env": "OPENCODE_CONFIG_CONTENT",
@@ -229,6 +232,7 @@ export const RUNNER_HARNESSES = [
   {
     "id": "cursor",
     "name": "Cursor",
+    "offered": true,
     "asking": {
       "kind": "run-home",
       "env": "CURSOR_CONFIG_DIR",
@@ -289,6 +293,7 @@ export const RUNNER_HARNESSES = [
   {
     "id": "antigravity",
     "name": "Google Antigravity",
+    "offered": true,
     "asking": {
       "kind": "unheld"
     },
@@ -332,10 +337,76 @@ export const RUNNER_HARNESSES = [
         "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|deadline exceeded|idle timeout|request timeout"
       }
     ]
+  },
+  {
+    "id": "grok-build",
+    "name": "Grok Build",
+    "offered": false,
+    "asking": {
+      "kind": "run-home",
+      "env": "GROK_HOME",
+      "sourceReads": "unheld"
+    },
+    "credential": {
+      "provider": "xai",
+      "slot": "grok-build",
+      "variables": [
+        "XAI_API_KEY"
+      ],
+      "accepts": [
+        "api-key"
+      ]
+    },
+    "profile": {
+      "models": {
+        "low": null,
+        "default": null,
+        "high": null
+      },
+      "efforts": {
+        "low": "low",
+        "default": "medium",
+        "high": "high"
+      },
+      "allowedEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "modelPattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
+      "modelHint": "Name a model as Grok Build lists it. With no model set, work of this size waits."
+    },
+    "diagnostics": [
+      {
+        "code": "out_of_credit",
+        "pattern": "\\b(?:insufficient|out of|run out of|no) (?:prepaid )?credits?\\b|\\bcredit(?:s| balance) (?:is |are |has been )?exhausted\\b|(?:HTTP|status|status code)[ :=\"]*402\\b"
+      },
+      {
+        "code": "invalid_key",
+        "pattern": "\\b(?:invalid|incorrect) api key\\b|\\bapi key (?:is invalid|(?:has been |was )?(?:revoked|disabled))\\b"
+      },
+      {
+        "code": "login_missing",
+        "pattern": "authentication required|not (?:logged|signed) in|\\b(?:log|sign)[ -]?in\\b[^\\n]{0,40}\\brequired\\b|grok login|\\bunauthorized\\b|(?:HTTP|status|status code|error_status)[ :=\"]*401\\b|\\b401 Unauthorized\\b|\\(401\\)"
+      },
+      {
+        "code": "rate_limited",
+        "pattern": "(?:HTTP|status|status code|error_status)[ :=\"]*429\\b|\\b429 Too Many\\b|\\(429\\)|too many requests|rate[_ -]?limit|usage limit|\\bquota\\b"
+      },
+      {
+        "code": "model_refused",
+        "pattern": "\\bmodel\\b[^\\n]{0,80}\\b(?:not found|not supported|does not exist|not available)\\b|unknown model"
+      },
+      {
+        "code": "timed_out",
+        "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|idle timeout|request timeout"
+      }
+    ]
   }
 ] as const;
 
-/** The Deployment secret slots a harness's manifest declares as its own (`runner.credential.slot: own`), named after it. */
+/** The Deployment secret slots an offered harness's manifest declares as its own (`runner.credential.slot: own`), named after it. */
 export const RUNNER_OWN_SLOTS = [
   {
     "name": "codex",

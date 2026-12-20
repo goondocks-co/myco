@@ -186,6 +186,7 @@ runner:
     launch: { kind: subcommand, args: [acp] }
     login: { kind: command, args: [status] }
     isolation: { kind: additive }
+    runHomeFiles: [cli-config.json, acp-config.json]
     # Its shell puts the system directories first on PATH before each command.
     sourceGit: none
     modelSetting: none

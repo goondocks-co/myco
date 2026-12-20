@@ -32,7 +32,7 @@ import { credentialFile, harnessById, type Harness } from '../harnesses.js';
 import type { Driver, Launch, LaunchSpec, RunEvent, RunSpec } from '../events.js';
 import { MCP_SERVER_NAME } from '../mcp-config.js';
 import { workerLogLine } from '../log.js';
-import { freshRunHome } from './run-home.js';
+import { freshRunHome, runHomeName } from './run-home.js';
 import { confinedGitEnv } from './source-git.js';
 import { resolveHomeDir, resolveMycoHome } from '../../paths/home.js';
 import { jsonLines, numberOf, recordOf, startHarness, stringOf } from './stream.js';
@@ -429,7 +429,7 @@ function runConfig(spec: LaunchSpec, harness: Harness, home: string, probe: Deve
 
 /** The configuration home a run reads, built where the run's own files are (`run-home.ts`). */
 function runHome(spec: LaunchSpec, harness: Harness, probe: DeveloperDirProbe, log: (line: string) => void): string {
-  const home = freshRunHome(spec.scratchDir, 'codex-home');
+  const home = freshRunHome(spec.scratchDir, runHomeName('codex'));
   carryLogin(home, spec, harness);
   writeFileSync(join(home, 'config.toml'), runConfig(spec, harness, home, probe, log), { mode: 0o600 });
   return home;

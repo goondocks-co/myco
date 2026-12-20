@@ -18,5 +18,9 @@ export const STEP_WORDS: Readonly<Record<string, Readonly<Record<string, string>
   "antigravity": {
     "think": "Thought it through",
     "switch_mode": "Switched its mode"
+  },
+  "grok-build": {
+    "think": "Thought it through",
+    "switch_mode": "Switched its mode"
   }
 };

@@ -14,7 +14,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HARNESSES, offerable } from '@myco/runner/harnesses.js';
+import { harnessById, HARNESSES, offerable } from '@myco/runner/harnesses.js';
 import { DRIVERS, driverFor, RUN_HOMES } from '@myco/runner/drivers/registry.js';
 import { offerOf } from '@myco/runner/detect.js';
 import { callOutcome, failedCallsNote, reachedEnd, type RunEvent } from '@myco/runner/events.js';
@@ -108,7 +108,8 @@ describe('the harness manifest', () => {
     // A run-home harness with no writer would read the machine's configuration,
     // whose approvals are exactly what the home keeps from the run.
     const homed = HARNESSES.filter((h) => h.asking.kind === 'run-home').map((h) => h.id).sort();
-    expect(Object.keys(RUN_HOMES).sort()).toEqual(homed);
+    expect(Object.keys(RUN_HOMES).sort()).toEqual(expect.arrayContaining(homed));
+    expect(Object.keys(RUN_HOMES).filter((id) => harnessById(id)?.asking.kind !== 'run-home')).toEqual([]);
   });
 
   it('offers no harness a run cannot be held on, whatever detection finds logged in', () => {

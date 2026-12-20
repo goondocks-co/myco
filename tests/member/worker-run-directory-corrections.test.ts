@@ -43,6 +43,8 @@ describe('run home correction gates', () => {
     const linkedHome = join(runs, 'run_linked_home');
     for (const path of [old, unknown, young]) {
       mkdirSync(join(path, 'codex-home'), { recursive: true });
+      mkdirSync(join(path, 'grok-build-home'));
+      writeFileSync(join(path, 'grok-build-home', 'auth.json'), 'synthetic-provider-secret');
       writeFileSync(join(path, 'mcp.json'), 'synthetic-run-secret');
       writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-run-secret');
       symlinkSync(join(outside, 'auth.json'), join(path, 'codex-home', 'auth.json'));
@@ -59,6 +61,7 @@ describe('run home correction gates', () => {
     expect(readFileSync(join(unknown, 'keep.txt'), 'utf8')).toBe('unknown-owned-content');
     expect(existsSync(join(unknown, 'mcp.json'))).toBe(false);
     expect(existsSync(join(unknown, 'codex-home', 'config.toml'))).toBe(false);
+    expect(existsSync(join(unknown, 'grok-build-home', 'auth.json'))).toBe(false);
     expect(readFileSync(join(young, 'mcp.json'), 'utf8')).toBe('synthetic-run-secret');
     expect(existsSync(join(linkedHome, 'mcp.json'))).toBe(false);
     expect(readFileSync(join(outside, 'auth.json'), 'utf8')).toBe('synthetic-login-target');

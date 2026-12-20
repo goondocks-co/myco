@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { getMachineId } from '@myco/machine-id.js';
+import { HARNESS_FACTS } from './harnesses.generated.js';
+import { runHomeName } from './drivers/run-home.js';
 
 export const RUN_DIRECTORY_MANIFEST = '.myco-run.json';
 const MANIFEST_VERSION = 2;
@@ -9,9 +11,9 @@ const LEGACY_MANIFEST_VERSION = 1;
 const PROCESS_NONCE = randomUUID();
 /** Minimum age of an allocation without stable machine identity eligible for the startup credential sweep. */
 export const LEGACY_RUN_DIRECTORY_AGE_MS = 24 * 60 * 60 * 1_000;
-/** Configuration files that can carry a run or provider credential. */
-const CREDENTIAL_FILES = ['mcp.json', 'codex-home/auth.json', 'codex-home/config.toml',
-  'cursor-home/cli-config.json', 'cursor-home/acp-config.json'] as const;
+/** Files that can carry a run or provider credential: the run's connection, and what each manifest names in a run's own configuration directory. */
+const CREDENTIAL_FILES: readonly string[] = ['mcp.json',
+  ...HARNESS_FACTS.flatMap(({ id, runHomeFiles }) => (runHomeFiles ?? []).map((file) => `${runHomeName(id)}/${file}`))];
 const PENDING_DISCARDS = new Set<string>();
 
 export type RunDirectoryIdentity =

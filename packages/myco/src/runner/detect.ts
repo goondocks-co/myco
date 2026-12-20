@@ -13,7 +13,7 @@ import { STORED_SIGN_IN_HINT, type RunnerSignInSource, type HarnessSignInFailure
 import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { credentialFile, harnessById, HARNESSES, offerable, type Harness } from './harnesses.js';
+import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
 import { spawnOwnedGroup, type OwnedProcess } from './process-group.js';
 import { runnerRequest } from './request.js';
 import type { ProfileCapability } from '@goondocks/myco-shared/execution-profile';
@@ -92,15 +92,9 @@ function commandSucceeds(binary: string, args: readonly string[], env: NodeJS.Pr
   }
 }
 
-function credentialProbeEnvironment(harness: Harness, inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env = { ...inherited };
-  for (const key of harness.omitInherited ?? []) delete env[key];
-  return env;
-}
-
 function authenticated(harness: Harness, env: NodeJS.ProcessEnv): boolean {
   const probe = harness.credential;
-  if (probe.kind === 'command') return commandSucceeds(harness.binary, probe.args, credentialProbeEnvironment(harness, env));
+  if (probe.kind === 'command') return commandSucceeds(harness.binary, probe.args, withoutOmitted(env, harness.omitInherited));
   const file = credentialFile(harness, env);
   return fileHolds(file, probe.requires);
 }
@@ -266,7 +260,7 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
     try {
       const probe = harness.credential;
       const authenticated = probe.kind === 'command'
-        ? await probeCommand(harness.binary, probe.args, signal, credentialProbeEnvironment(harness, probeEnv())) !== null
+        ? await probeCommand(harness.binary, probe.args, signal, withoutOmitted(probeEnv(), harness.omitInherited)) !== null
         : mode.credentialBytes ? await fileHoldsAsync(credentialFile(harness), probe.requires) : await fileNonEmpty(credentialFile(harness));
       return await own ? withVersion({ id: harness.id, installed, authenticated }) : { id: harness.id, installed: false, authenticated: false };
     } catch (error) { return withVersion({ id: harness.id, installed, authenticated: false, error: error instanceof Error ? error.message : String(error) }); }
@@ -343,5 +337,11 @@ export function offerOf(detected: readonly DetectedHarness[]): { offered: Offere
   };
 }
 
-/** Why a logged-in harness is not offered, in the operator's words. */
+/** Why a logged-in harness whose runs cannot be held is not offered, in the operator's words. */
 export const WITHHELD_REASON = 'its own configuration would approve a run\'s calls unasked, and a run cannot be given one of its own';
+
+/** Why a harness the manifests do not offer is given no run, in the operator's words. */
+export const NOT_OFFERED_REASON = 'this version of Myco does not run work on it yet';
+
+/** Why this worker gives a harness it has a driver for no run. */
+export const unofferedReason = (harness: Harness): string => (harness.offered ? WITHHELD_REASON : NOT_OFFERED_REASON);

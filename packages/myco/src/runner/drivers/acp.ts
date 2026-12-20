@@ -1,7 +1,7 @@
 import { harnessStopFields } from '@goondocks/myco-shared/run-text';
 import { accountingEvents } from '../accounting.js';
 /**
- * OpenCode, Cursor and Antigravity, over the agent protocol.
+ * OpenCode, Cursor, Antigravity and Grok Build, over the agent protocol.
  *
  * A minimal client of the protocol's version 1 over the harness's own standard
  * input and output: `initialize`, then a session naming this run's MCP server,
@@ -32,7 +32,7 @@ import { applyProfile, optionsOf, type AnnouncedOptions } from './acp-profile.js
 import { answerPermission, ToolCalls } from './acp-permission.js';
 import { runGrant, type RunGrant } from './grant.js';
 import { listRunTools, type RunServer, type RunTools } from './run-tools.js';
-import { freshRunHome } from './run-home.js';
+import { freshRunHome, runHomeName, type PreparedRunHome, type RunHomeWriter } from './run-home.js';
 import { heldStderr, launchEnvironment, recordOf, stringOf } from './stream.js';
 
 const STOP: readonly StopReason[] = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
@@ -285,7 +285,7 @@ export async function* turnOver(
     const session = await connection.call('session/new', { cwd: grant.source?.root ?? spec.scratchDir, mcpServers: [acpServerOf(server)] });
     const refusedSession = recordOf(session.error);
     if (refusedSession !== null) {
-      yield { kind: 'ended', stop: 'error', detail: `the harness refused the session: ${stringOf(refusedSession.message) ?? 'no reason given'} ${detailOnFailure()}`.trim() };
+      yield { kind: 'ended', stop: 'error', detail: `the harness refused the session: ${errorWords(refusedSession)} ${detailOnFailure()}`.trim() };
       return;
     }
     const info = recordOf(session.result) ?? {};
@@ -325,7 +325,7 @@ export async function* turnOver(
     yield known !== null
       ? { kind: 'ended', stop: known, detail: null, ...(known === 'error' ? { fields: harnessStopFields({ stop_reason: reason }) } : {}) }
       : answeredError !== null
-        ? { kind: 'ended', stop: 'error', detail: `the harness answered an error: ${stringOf(answeredError.message) ?? 'no reason given'} ${detailOnFailure()}`.trim() }
+        ? { kind: 'ended', stop: 'error', detail: `the harness answered an error: ${errorWords(answeredError)} ${detailOnFailure()}`.trim() }
         : { kind: 'ended', stop: 'error', detail: `the harness answered no stop reason: ${detailOnFailure()}`, code: 'protocol_error' };
     await connection.call('session/close', { sessionId }).catch(() => undefined);
   } catch (error) {
@@ -335,6 +335,12 @@ export async function* turnOver(
       ? { kind: 'ended', stop: 'error', detail: `${error.message} ${detailOnFailure()}`.trim(), code: 'crashed' }
       : { kind: 'ended', stop: 'error', detail: String(error) };
   }
+}
+
+/** An answered error in the agent's words: its message, and the first line of the cause it gives beside it. */
+function errorWords(error: Record<string, unknown>): string {
+  const cause = stringOf(error.data) ?? stringOf(recordOf(error.data)?.message);
+  return [stringOf(error.message) ?? 'no reason given', ...(cause === null ? [] : [cause.trim().split('\n')[0]!])].join(': ');
 }
 
 /** The run's server, as its MCP configuration names it. */
@@ -354,30 +360,29 @@ function acpServerOf(server: RunServer): Record<string, unknown> {
   };
 }
 
-/** Writes what a harness that reads a configuration directory of the run's own finds there. */
-export type RunHomeWriter = (home: string) => void;
-
 /**
  * The environment a run-home harness reads its configuration directory from,
- * with the directory written; nothing for any other harness. A run-home harness
+ * with the directory written, and what the directory's writer adds to the
+ * launch; nothing for any other harness. A run-home harness
  * whose driver was given no writer fails here, before the harness is started,
  * rather than being started over the machine's own configuration.
  */
-function runHomeOf(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): Record<string, string> {
-  if (harness.asking.kind !== 'run-home') return {};
+function runHomeOf(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { env: Record<string, string>; refusal?: PreparedRunHome['refusal'] } {
+  if (harness.asking.kind !== 'run-home') return { env: {} };
   if (writeHome === undefined) throw new Error(`no run configuration is written for ${harness.id}, so its own would decide the run's calls`);
-  const home = freshRunHome(spec.scratchDir, `${harness.id}-home`);
-  writeHome(home);
-  return { [harness.asking.env]: home };
+  const home = freshRunHome(spec.scratchDir, runHomeName(harness.id));
+  const prepared = writeHome(home, spec);
+  return { env: { ...prepared?.env, [harness.asking.env]: home }, refusal: prepared?.refusal };
 }
 
 /**
  * How the harness is started for a run or a listing: asking under a run agent of its own where it asks only where its
  * configuration says, a configuration directory of its own where it reads one, and the Deployment's credential.
  */
-function acpLaunch(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { launch: Launch; asking: RunAsking } {
+function acpLaunch(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { launch: Launch; asking: RunAsking; refusal?: PreparedRunHome['refusal'] } {
   const asking = runAsking(harness, runAgentName(), spec.profile);
-  return { asking, launch: { env: { ...spec.credentialEnv, ...asking.env, ...runHomeOf(harness, spec, writeHome) }, omitInherited: harness.omitInherited ?? [] } };
+  const home = runHomeOf(harness, spec, writeHome);
+  return { asking, refusal: home.refusal, launch: { env: { ...spec.credentialEnv, ...asking.env, ...home.env }, omitInherited: harness.omitInherited ?? [] } };
 }
 
 export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
@@ -392,15 +397,22 @@ export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
         yield { kind: 'ended', stop: 'error', detail: error instanceof Error ? error.message : String(error), code: 'launch_failed' };
         return;
       }
-      let launched: { launch: Launch; asking: RunAsking };
-      try { launched = acpLaunch(harness, spec, writeHome); } catch (error) {
+      const cwd = grant.source?.root ?? spec.scratchDir;
+      let asking: RunAsking;
+      let env: NodeJS.ProcessEnv;
+      try {
+        const launched = acpLaunch(harness, spec, writeHome);
+        asking = launched.asking;
+        env = launchEnvironment({ ...launched.launch.env, ...grant.env }, launched.launch.omitInherited);
+        const refused = await launched.refusal?.({ command, env, cwd, runDirectory: spec.scratchDir, signal }) ?? null;
+        if (refused !== null) throw new Error(refused);
+      } catch (error) {
         yield { kind: 'ended', stop: 'error', detail: error instanceof Error ? error.message : String(error), code: 'launch_failed' };
         return;
       }
-      const { launch, asking } = launched;
       const owner = spawnOwnedGroup(command, args, {
-        cwd: grant.source?.root ?? spec.scratchDir,
-        env: launchEnvironment({ ...launch.env, ...grant.env }, launch.omitInherited),
+        cwd,
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       }, signal, spec.scratchDir);
       const { child } = owner;

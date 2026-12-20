@@ -15,6 +15,31 @@
 import nodeFs from 'node:fs';
 const { mkdirSync, rmSync } = nodeFs;
 import { join } from 'node:path';
+import type { LaunchSpec } from '../events.js';
+
+/** A launch as its harness is about to be started: the program, its whole environment and its folder. */
+export interface LaunchCheck {
+  command: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  /** The run's directory, which records every process started for it. */
+  runDirectory: string;
+  signal: AbortSignal;
+}
+
+/** What a written home adds to its launch. */
+export interface PreparedRunHome {
+  /** Variables beside the one naming the home. */
+  env: Record<string, string>;
+  /** Asked before the session starts: why this launch must not go ahead, or null where it may. */
+  refusal(launch: LaunchCheck): Promise<string | null>;
+}
+
+/** Writes what a harness that reads a configuration directory of the run's own finds there. */
+export type RunHomeWriter = (home: string, spec: LaunchSpec) => PreparedRunHome | void;
+
+/** The name of a harness's configuration directory inside a run's. */
+export const runHomeName = (harness: string): string => `${harness}-home`;
 
 /** An empty directory named `name` inside the run's directory, replacing whatever an earlier attempt left there. */
 export function freshRunHome(scratchDir: string, name: string): string {
