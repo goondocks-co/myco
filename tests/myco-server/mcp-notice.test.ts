@@ -13,9 +13,7 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { failingStatementCall } from './helpers/store-faults.js';
-import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
 import { listedOfferForKind } from '@myco-server-worker/mcp/server.js';
-import { digestOfOffer } from '@myco-server-worker/mcp/offer-hint.js';
 
 const HINT = 'mcp-session-id';
 const SSE = 'application/json, text/event-stream';
@@ -143,11 +141,10 @@ describe('POST /mcp tool-list notice', () => {
     expect({ status: refused.status, json: jsonType(refused), id: body.id, code: body.error?.code }).toEqual({ status: 200, json: true, id: 1, code: -32602 });
   });
 
-  it('changes the member digest when only visibility changes and the raw definitions stay the same', async () => {
-    const raw = JSON.stringify(TOOL_DEFINITIONS);
-    const hidden = listedOfferForKind('member');
-    const served = listedOfferForKind('member', [['myco_cortex', 'notifications']]);
-    expect({ raw: JSON.stringify(TOOL_DEFINITIONS), changed: await digestOfOffer(hidden) !== await digestOfOffer(served) }).toEqual({ raw, changed: true });
+  it('works out the member digest from exactly the tools a member is listed, after visibility filters', async () => {
+    const { env, t1 } = await setup();
+    const listed = await (await worker.fetch(post(t1.token, rpc('tools/list', {})), env)).json() as { result: { tools: ReturnType<typeof listedOfferForKind>[number] } };
+    expect(listedOfferForKind('member')).toContainEqual(listed.result.tools);
   });
 
   it('answers a batch, a missing hint and an unreadable hint as JSON even when the client accepts an event stream', async () => {

@@ -263,9 +263,8 @@ function offerPrincipal(kind: 'member' | 'grant' | 'run', task: string | null = 
   return { kind, runId: OFFER, task, tokenId: OFFER, allow: runAllowlist(task === null ? [] : TASK_TOOLS[task] ?? [], { dryRun }) };
 }
 
-function staticallyOffered(surface: Surface, subject: AuthorizationSubject, alsoServe?: readonly (readonly [string, string])[]): ToolDefinition[] {
+function staticallyOffered(surface: Surface, subject: AuthorizationSubject): ToolDefinition[] {
   return filterDefinitions(surface, (name, op) => {
-    if (alsoServe?.some(([tool, served]) => tool === name && served === op)) return true;
     if (!surface.allows(name, op)) return false;
     const declaration = surface.entryFor(name, op)?.authorization;
     return !!declaration && projectsAction(subject, declaration, {
@@ -279,13 +278,13 @@ function staticallyOffered(surface: Surface, subject: AuthorizationSubject, also
  * filters, with the wire fields `tools/list` writes. Worked out from the
  * catalogues and fixed subject evidence: no database read.
  */
-export function listedOfferForKind(kind: 'member' | 'grant' | 'run', alsoServe?: readonly (readonly [string, string])[]) {
+export function listedOfferForKind(kind: 'member' | 'grant' | 'run') {
   if (kind === 'member') {
-    return (['member', 'admin'] as const).map((role) => listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('member') }), offerSubject('member', role), alsoServe)));
+    return (['member', 'admin'] as const).map((role) => listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('member') }), offerSubject('member', role))));
   }
-  if (kind === 'grant') return listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('grant') }), offerSubject('grant'), alsoServe));
+  if (kind === 'grant') return listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('grant') }), offerSubject('grant')));
   return Object.keys(TASK_TOOLS).flatMap((task) => [false, true].map((dryRun) =>
-    listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('run', task, dryRun) }), offerSubject('run'), alsoServe))));
+    listedTools(staticallyOffered(surfaceFor({ principal: offerPrincipal('run', task, dryRun) }), offerSubject('run')))));
 }
 
 const MEMBER_WRITE_ENDED = 'Nothing was saved: the credential behind this call is no longer live (rotated, revoked or expired), or its member was removed. Repeat this call; if it is refused again, run `myco member join` with a new invitation and repeat it.';
