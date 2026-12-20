@@ -1,7 +1,7 @@
 import { SymbiontManifestSchema, type SymbiontManifest } from './manifest-schema.js';
 import { BUNDLED_MANIFESTS } from './manifests.generated.js';
 import { findCorePackageRoot } from '../utils/find-package-root.js';
-import { execFileSync } from '@goondocks/myco-shared/child-process';
+import { findProgram } from '../utils/find-program.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
@@ -120,25 +120,8 @@ export function hasSymbiontInstallation(manifest: SymbiontManifest, binaryFound 
   return binaryFound(manifest.binary) || (manifest.health?.installLocations ?? []).some(location => fs.existsSync(expandHome(location)));
 }
 
-/**
- * The PATH-lookup program for a platform. `which` is POSIX-only; Windows ships
- * `where`. Both exit 0 (printing the matching path(s)) when the binary is on
- * PATH and non-zero when it isn't, so the exit-code contract is identical
- * across platforms — only the program name differs.
- */
-export function pathLookupProgram(platform: NodeJS.Platform = process.platform): 'where' | 'which' {
-  return platform === 'win32' ? 'where' : 'which';
-}
-
 /** Check if a binary is available on PATH. */
-export function isBinaryOnPath(binary: string): boolean {
-  try {
-    execFileSync(pathLookupProgram(), [binary], { stdio: 'pipe', env: { ...process.env } });
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const isBinaryOnPath = (binary: string): boolean => findProgram(binary) !== null;
 
 /**
  * Find the Myco package root (where package.json lives).
