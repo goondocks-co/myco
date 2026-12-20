@@ -287,7 +287,7 @@ describe('explicit runner service opt-in', () => {
         update: { probe: () => ({ runs: true }) },
       })).toBe(supported === true);
       const queued = readRunnerUpdateState(mycoHome).requests?.[SERVER];
-      if (supported) expect(queued?.localCandidate?.version).toBe('0.0.0-dev+fixture.b2');
+      if (supported) expect(output.join('\n')).toContain(' to 0.0.0-dev+fixture.b2 on channel alpha (queued;');
       else {
         expect(queued).toBeUndefined();
         expect(output.join('\n')).toContain('stop it through its normal controls, then retry');
@@ -315,6 +315,7 @@ describe('explicit runner service opt-in', () => {
         refreshMember: async () => { throw new Error('pending runner update refreshed member setup'); },
       });
       expect(output).toContain('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
+      expect(output.join('\n')).toContain('Myco: from 0.0.0-dev+fixture.b1 to the newest release on channel');
       expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]?.manual).toBe(true);
       expect(fs.readFileSync(scoped.binaryPath)).toEqual(before);
     } finally { print.mockRestore(); held.lock.release(); }
