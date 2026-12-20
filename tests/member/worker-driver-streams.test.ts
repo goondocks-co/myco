@@ -1415,12 +1415,8 @@ const PERMISSION_OPTIONS = [
   { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
 ];
 
-/** The options cursor-agent offered with every permission request in a recorded session. */
-const CURSOR_OPTIONS = [
-  { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
-  { optionId: 'allow-always', name: 'Allow always', kind: 'allow_always' },
-  { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
-];
+/** Distinct option ids for permission requests that carry only a call update. */
+const UPDATE_OPTIONS = PERMISSION_OPTIONS.map(({ kind, name }) => ({ kind, name, optionId: kind.replace('_', '-') }));
 
 interface Turn {
   /** The id the client gave its prompt call. */
@@ -1600,45 +1596,40 @@ describe('the agent-protocol driver answering what the agent asks of it', () => 
   });
 });
 
-/**
- * cursor-agent's own shapes, from a recorded session: its permission request
- * carries only what changed about a call, and what the call is was said in the
- * session's updates before it.
- */
-describe('the agent-protocol driver answering cursor-agent', () => {
-  const MCP_CALL = 'call-73d7b7b8-94c0-4ee7-8d2d-ecf76f3b8634-1\nfc_p2jeY2Y-4SRMt5-91d0bee7-aws_ue1_0';
-  const SHELL_CALL = 'call-73d7b7b8-94c0-4ee7-8d2d-ecf76f3b8634-2\nfc_p2jeY2Y-4SRMt5-91d0bee7-aws_ue1_1';
+describe('the agent-protocol driver answering incremental tool calls', () => {
+  const MCP_CALL = 'mcp-call\npart-1';
+  const SHELL_CALL = 'shell-call\npart-2';
 
-  /** The recorded MCP call to the run server's `noop_ping`, up to its permission request; the answer is returned. */
-  async function cursorMcpCall(agent: Turn): Promise<Record<string, unknown> | null> {
+  /** The MCP call to the run server's `noop_ping`, up to its permission request; the answer is returned. */
+  async function incrementalMcpCall(agent: Turn): Promise<Record<string, unknown> | null> {
     agent.update({ sessionUpdate: 'tool_call', toolCallId: MCP_CALL, title: 'MCP: tool', kind: 'other', status: 'pending', rawInput: {} });
     agent.update({ sessionUpdate: 'tool_call_update', toolCallId: MCP_CALL, title: 'myco: noop_ping', rawInput: { providerIdentifier: 'myco', toolName: 'noop_ping', args: {} } });
     agent.update({ sessionUpdate: 'tool_call_update', toolCallId: MCP_CALL, status: 'in_progress' });
     return agent.ask(0, 'session/request_permission', permissionFor({
       toolCallId: MCP_CALL, title: 'myco-noop_ping: noop_ping', kind: 'other', status: 'pending',
       content: [{ type: 'content', content: { type: 'text', text: '```json\n{}\n```' } }],
-    }, CURSOR_OPTIONS));
+    }, UPDATE_OPTIONS));
   }
 
-  /** The recorded shell call, up to its permission request; the answer is returned. */
-  async function cursorShellCall(agent: Turn, command: string): Promise<Record<string, unknown> | null> {
+  /** The shell call, up to its permission request; the answer is returned. */
+  async function incrementalShellCall(agent: Turn, command: string): Promise<Record<string, unknown> | null> {
     agent.update({ sessionUpdate: 'tool_call', toolCallId: SHELL_CALL, title: `\`${command}\``, kind: 'execute', status: 'pending', rawInput: { command } });
     agent.update({ sessionUpdate: 'tool_call_update', toolCallId: SHELL_CALL, status: 'in_progress' });
     return agent.ask(1, 'session/request_permission', permissionFor({
       toolCallId: SHELL_CALL, title: `\`${command}\``, kind: 'execute', status: 'pending',
       content: [{ type: 'content', content: { type: 'text', text: `Not in allowlist: ${command}` } }],
-    }, CURSOR_OPTIONS));
+    }, UPDATE_OPTIONS));
   }
 
   it('allows a call of the run server\'s tool that the request itself names only by title', async () => {
     const answers: unknown[] = [];
     const channel = askingAgent(async (agent) => {
-      answers.push((await cursorMcpCall(agent))?.result);
+      answers.push((await incrementalMcpCall(agent))?.result);
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: MCP_CALL, status: 'completed', rawOutput: { success: true } });
     });
-    const events = await collect(turnOver(channel, 'cursor', { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', listed));
+    const events = await collect(turnOver(channel, STUB_HARNESS, { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', listed, ASKING));
     expect(answers).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow-once' } }]);
-    // Cursor names the server and tool in an update after the call starts, so the call reads as Myco's from then on.
+    // The peer names the server and tool in an update after the call starts, so the call reads as Myco's from then on.
     expect(toolCalls(events)).toEqual([
       { kind: 'tool_call', name: 'other', status: 'started' },
       { kind: 'tool_call', name: 'mcp__myco__noop_ping', status: 'ok' },
@@ -1651,22 +1642,21 @@ describe('the agent-protocol driver answering cursor-agent', () => {
     const spec = { ...run, sourceReadOnly: true, prompt: 'read history', credentialEnv: {} };
     const answerFor = async (sourceGit: 'shim' | 'none'): Promise<unknown[]> => {
       const answers: unknown[] = [];
-      const channel = askingAgent(async (agent) => { answers.push((await cursorShellCall(agent, 'git -C repo log'))?.result); });
-      await collect(turnOver(channel, 'cursor', spec, () => '', listed, { grant: runGrant(spec, { sourceGit, asking: { kind: 'native' } }) }));
+      const channel = askingAgent(async (agent) => { answers.push((await incrementalShellCall(agent, 'git -C repo log'))?.result); });
+      await collect(turnOver(channel, STUB_HARNESS, spec, () => '', listed, { ...ASKING, grant: runGrant(spec, { sourceGit, asking: { kind: 'native' } }) }));
       return answers;
     };
     expect(await answerFor('shim')).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow-once' } }]);
-    // Cursor's own grant holds no Git reads: its shell does not reach the run's git.
     expect(await answerFor('none')).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject-once' } }]);
   });
 
   it('keeps a refused call failed when the agent then reports it completed', async () => {
     const answers: unknown[] = [];
     const channel = askingAgent(async (agent) => {
-      answers.push((await cursorShellCall(agent, 'git status'))?.result);
+      answers.push((await incrementalShellCall(agent, 'git status'))?.result);
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: SHELL_CALL, status: 'completed' });
     });
-    const events = await collect(turnOver(channel, 'cursor', { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', listed));
+    const events = await collect(turnOver(channel, STUB_HARNESS, { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', listed, ASKING));
     expect(answers).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject-once' } }]);
     expect(toolCalls(events)).toEqual([
       { kind: 'tool_call', name: 'execute', status: 'started' },
@@ -1680,16 +1670,16 @@ describe('the agent-protocol driver answering cursor-agent', () => {
     mkdirSync(join(run.scratchDir, 'repo'));
     const answers: unknown[] = [];
     const channel = askingAgent(async (agent) => {
-      answers.push((await agent.ask(2, 'session/request_permission', permissionFor({ toolCallId: 'web_search_1', title: 'Search: secret source text', kind: 'search', status: 'pending' }, CURSOR_OPTIONS)))?.result);
+      answers.push((await agent.ask(2, 'session/request_permission', permissionFor({ toolCallId: 'web_search_1', title: 'Search: secret source text', kind: 'search', status: 'pending' }, UPDATE_OPTIONS)))?.result);
     });
-    await collect(turnOver(channel, 'cursor', { ...run, sourceReadOnly: true, prompt: 'read history', credentialEnv: {} }, () => '', listed, { grant: runGrant({ ...run, sourceReadOnly: true, prompt: '', credentialEnv: {} }, { sourceGit: 'none', asking: { kind: 'native' } }) }));
+    await collect(turnOver(channel, STUB_HARNESS, { ...run, sourceReadOnly: true, prompt: 'read history', credentialEnv: {} }, () => '', listed, { ...ASKING, grant: runGrant({ ...run, sourceReadOnly: true, prompt: '', credentialEnv: {} }, { sourceGit: 'none', asking: { kind: 'native' } }) }));
     expect(answers).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject-once' } }]);
   });
 
   it('ends the run before opening a session when the run\'s tools could not be listed, and says why', async () => {
     const p = peer((_method, id) => `${JSON.stringify({ jsonrpc: '2.0', id, result: { sessionId: 's', ...RUN_AGENT_MODE } })}\n`);
     const unlisted = async (): Promise<RunTools> => ({ ok: false, reason: 'unauthorized: The upstream refused the credential (HTTP 401).' });
-    const events = await collect(turnOver(p.channel, 'cursor', { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', unlisted));
+    const events = await collect(turnOver(p.channel, STUB_HARNESS, { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', unlisted));
     expect(p.asked).toEqual(['initialize']);
     expect(events).toEqual([{
       kind: 'ended', stop: 'error',

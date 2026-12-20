@@ -12,9 +12,8 @@ import { runningEnv as sqliteEnv } from '../myco-server/helpers/running-env.js';
  * the protocol window, the credential, the machine identity and the
  * runner authority check all run on each request the worker actually sends.
  *
- * The harness is the stub on PATH from `tests/helpers/stub-acp-harness.ts`, so a
- * run is claimed, driven and ended without a real agent. Nothing here reaches
- * the network.
+ * Stubs on PATH let the worker claim, drive and end a run without a real agent.
+ * Nothing here reaches the network.
  *
  * Two things keep a failure legible rather than a timeout: the detection the
  * worker's offer is built from is asserted before anything is claimed, and the
@@ -283,7 +282,7 @@ describe('a worker on the real claim wire', () => {
       run: {
         projectId: PROJECT_ID, id: 'run_profile_refused', task: 'title-summary', instruction: 'do it',
         harness: STUB_HARNESS, runToken: MYCO_TOKENS.run.format('run_token'.padEnd(43, 'x')), credentialEnv: {}, timeoutSeconds: 60,
-        profile: { tier: 'default', model: 'sonnet', effort: 'medium', sources: { tier: 'task', model: 'default' } },
+        profile: { tier: 'default', model: 'stub/model', effort: 'unsupported', sources: { tier: 'task', model: 'default' } },
       },
     };
     const r = await rig((path) => path === '/worker/claim' ? Response.json(claim, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'execution-profile' } }) : null);
