@@ -17,7 +17,7 @@
  * A LaunchAgent's restart of a replaced program is a third failure, and is not
  * the file's: see `reloadServiceDetached` in `server/service.ts`.
  */
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import fs from 'node:fs';
 import path from 'node:path';
 

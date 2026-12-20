@@ -31,7 +31,7 @@
 import nodeFs from 'node:fs';
 const { accessSync, constants, mkdirSync, realpathSync, statSync, writeFileSync } = nodeFs;
 import { delimiter, dirname, join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '@goondocks/myco-shared/child-process';
 import { RUN_REPOSITORY_DIR, SOURCE_GIT_READ_COMMANDS } from '@goondocks/myco-shared/repository';
 
 /**

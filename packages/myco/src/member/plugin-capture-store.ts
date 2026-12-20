@@ -2,7 +2,7 @@ import { MEMBER_TRANSCRIPT_RETENTION_MS } from './constants.js';
 import { captureMask } from './capture-credentials.js';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 
 export interface WriterClaim { instance: string; at: number; born?: number }
 

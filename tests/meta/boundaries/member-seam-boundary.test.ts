@@ -59,6 +59,8 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/cursor-parser.ts',
   // The harness `any_agent` capture rules also apply to, generated from the manifests: data only.
   'packages/myco-shared/src/any-agent-rules.generated.ts',
+  // The one way to start a program: `node:child_process` with no window on Windows; it reaches nothing else.
+  'packages/myco-shared/src/child-process.ts',
   'packages/myco-shared/src/dot-path.ts',
   'packages/myco-shared/src/member-protocol.ts',
   'packages/myco-shared/src/myco-activity.ts',

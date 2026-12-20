@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn } from '@goondocks/myco-shared/child-process';
 
 /** Throw with the command and its output when a supervisor shell-out exits non-zero. */
 export function assertRunSucceeded(

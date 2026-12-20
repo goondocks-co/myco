@@ -4,5 +4,22 @@
   "rules": {
     "typescript/switch-exhaustiveness-check": "error",
     "typescript/no-floating-promises": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["packages/*/src/**/*.ts"],
+      "excludeFiles": ["packages/myco-shared/src/child-process.ts", "packages/myco/src/symbionts/templates/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "paths": [
+          {"name": "node:child_process", "message": "Start programs through @goondocks/myco-shared/child-process: started any other way, each one opens a console window on Windows when this process has no console."},
+          {"name": "child_process", "message": "Start programs through @goondocks/myco-shared/child-process: started any other way, each one opens a console window on Windows when this process has no console."}
+        ] }],
+        "no-restricted-properties": ["error",
+          {"object": "Bun", "property": "spawn", "message": "Start programs through @goondocks/myco-shared/child-process: started any other way, each one opens a console window on Windows when this process has no console."},
+          {"object": "Bun", "property": "spawnSync", "message": "Start programs through @goondocks/myco-shared/child-process: started any other way, each one opens a console window on Windows when this process has no console."},
+          {"object": "Bun", "property": "$", "message": "Start programs through @goondocks/myco-shared/child-process: started any other way, each one opens a console window on Windows when this process has no console."}
+        ]
+      }
+    }
+  ]
 }

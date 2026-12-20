@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from './child-process.js';
 
 export function openBrowser(url: string): Promise<boolean> {
   const command = process.platform === 'darwin'

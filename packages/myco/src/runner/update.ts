@@ -6,7 +6,7 @@ import { issueReportOrder } from '@myco/utils/order-stamp.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
 import { isMemberHome } from '../member/home-role.js';
 import { isDevelopmentVersion } from '../../scripts/release-policy.mjs';

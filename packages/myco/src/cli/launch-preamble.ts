@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '@goondocks/myco-shared/child-process';
 import { resolveRuntimePinForCwd } from '../runtime/runtime-pin.js';
 import { hookStdinText, setBufferedStdin } from '../hooks/read-stdin.js';
 import { isHookObject } from '../hooks/normalize.js';

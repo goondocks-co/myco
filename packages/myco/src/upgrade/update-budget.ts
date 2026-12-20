@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import type { ReleaseFetch } from '@myco/upgrade/release-resolver.js';
 import type { CommandRun } from '@myco/install/place-binary.js';
 

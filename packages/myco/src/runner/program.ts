@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import semver from 'semver';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 import { programRuns, type ProgramProbe } from '../install/place-binary.js';
 
 const VERSION_PROBE_TIMEOUT_MS = 30_000;

@@ -1,5 +1,5 @@
 /** Finish a member home's update using the installed binary under a bounded subprocess budget. */
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '@goondocks/myco-shared/child-process';
 
 export const MEMBER_REFRESH_TIMEOUT_MS = 120_000;
 /** The member op that only asks again about refused renewals, for a home whose agent setup a peer manages. */

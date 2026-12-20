@@ -1,5 +1,6 @@
 /** Process execution port for Deployment lifecycle commands. */
 import { existsSync } from 'node:fs';
+import { spawn, type ChildProcess } from '@goondocks/myco-shared/child-process';
 
 export interface CommandResult {
   code: number;
@@ -100,7 +101,6 @@ async function endProcessTree(child: { pid?: number; kill(signal?: NodeJS.Signal
   const pid = child.pid;
   if (pid === undefined) return 'absent';
   if (process.platform === 'win32') {
-    const { spawn } = await import('node:child_process');
     return await new Promise<ProcessTreeEnd>((resolve) => {
       let settled = false;
       const answer = (outcome: { code?: number | null; error?: unknown; timedOut?: boolean }): void => {
@@ -113,9 +113,9 @@ async function endProcessTree(child: { pid?: number; kill(signal?: NodeJS.Signal
         try { killer.kill('SIGKILL'); } catch { /* it is the thing that would not answer */ }
         answer({ timedOut: true });
       }, TREE_END_TIMEOUT_MS);
-      let killer: import('node:child_process').ChildProcess;
+      let killer: ChildProcess;
       try {
-        killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
       } catch (error) { answer({ error }); return; }
       // A spawn failure arrives as an event, not as a throw, and an unhandled one would take the process down.
       killer.on('error', (error) => { answer({ error }); });
@@ -146,7 +146,8 @@ export function systemRunner(): CommandRunner {
       // being prepared: there is no tree, so nothing of one is running.
       const gone = (): boolean => options?.signal?.aborted === true;
       if (gone()) throw new CommandCancelled(command, args, 'absent');
-      const { spawn } = await import('node:child_process');
+      // One turn for a caller that withdraws as soon as it has asked: nothing is started for it either.
+      await Promise.resolve();
       if (gone()) throw new CommandCancelled(command, args, 'absent');
       return new Promise<CommandResult>((resolve, reject) => {
         const child = spawn(command, [...args], {

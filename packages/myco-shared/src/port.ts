@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './child-process.js';
 import { runPowerShell } from './process.js';
 
 export const PORT_RANGE_START = 19200;

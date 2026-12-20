@@ -272,7 +272,7 @@ describe('one instance speaks for a session', () => {
       .split('{{mycoCredentialSource}}').join('registry');
     fs.writeFileSync(script, [
       'import nodeFs from "node:fs";',
-      'import { spawnSync } from "node:child_process";',
+      'import { spawnSync as startSync } from "node:child_process";',
       'import { accessSync, appendFileSync, closeSync, constants as fsConstants, fstatSync, readSync, renameSync, rmdirSync, readdirSync, lstatSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";',
       'import { homedir } from "node:os";',
       'import { dirname, join, resolve } from "node:path";',

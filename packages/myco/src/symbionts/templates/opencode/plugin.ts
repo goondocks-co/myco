@@ -17,7 +17,7 @@
  */
 // myco:plugin-marker — Myco owns this file; `myco remove` deletes it while it carries this line.
 // myco:member-plugin — a global Myco plugin steps aside for a project that carries this line.
-import { spawnSync } from "node:child_process";
+import { spawnSync as startSync } from "node:child_process";
 import nodeFs from 'node:fs';
 const { accessSync, appendFileSync, closeSync, fstatSync, readSync, renameSync, rmdirSync, readdirSync, constants: fsConstants, lstatSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } = nodeFs;
 import { homedir } from "node:os";
@@ -46,7 +46,7 @@ import { dirname, join, resolve } from "node:path";
 //   `openSync`, `closeSync`, `writeSync`, `unlinkSync`, `fstatSync`, `readSync`,
 //   `renameSync`, `rmdirSync`, `readdirSync`,
 //   `constants as fsConstants`, `join`, `dirname`, `resolve`, `homedir`,
-//   `spawnSync`
+//   `spawnSync as startSync`
 // and nothing else from the outer file.
 //
 // Export discipline: opencode's legacy-plugin loader throws on any module
@@ -61,6 +61,9 @@ import { dirname, join, resolve } from "node:path";
 
 /** Version of the transcript line format. A parser meeting an unknown value fails the segment. */
 const MYCO_TRANSCRIPT_FORMAT = 1;
+
+/** How a plugin starts a program: its host may have no console, and Windows would then open a window for each one. */
+const spawnSync = ((program: string, args: string[], options: object) => startSync(program, args, { windowsHide: true, ...options })) as typeof startSync;
 
 /** Ceiling on a hook subprocess, so a stalled binary never blocks the harness. */
 const MYCO_HOOK_TIMEOUT_MS = 5000;

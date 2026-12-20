@@ -2,6 +2,10 @@
  * Start a process apart from this one, so it outlives it: in its own session or process group, with no stdio tied to
  * this process's, and no console window on Windows. A start that fails answers `started: false` and never throws.
  *
+ * On Windows the child gets a console without a window (`CREATE_NO_WINDOW`), and every program it starts shares that
+ * one. A child with no console at all (`DETACHED_PROCESS`) has Windows open a new one, in a window the person sees,
+ * for each console program it starts.
+ *
  * On Windows the child is asked to break away from any Job Object this process runs in (`CREATE_BREAKAWAY_FROM_JOB`):
  * a harness that runs its hooks in a kill-on-close job would otherwise end the child with the hook. A job that forbids
  * breakaway refuses that start (`ERROR_ACCESS_DENIED`), and the child is started inside the job instead, answered as
@@ -16,7 +20,7 @@
  * Everything the child needs travels on its command line: the Windows start passes the environment this process
  * started with, not changes made to it since.
  */
-import { spawn } from 'node:child_process';
+import { spawn } from '@goondocks/myco-shared/child-process';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 
 export interface DetachedStart {
@@ -41,8 +45,8 @@ const posixSpawnDetached: DetachedSpawn = (command, args, opts) => {
 };
 
 // CreateProcessW flags. None has bit 31 set, which bun:ffi marshals wrongly for a u32.
-const DETACHED_PROCESS = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP = 0x0000_0200;
+const CREATE_NO_WINDOW = 0x0800_0000;
 const CREATE_BREAKAWAY_FROM_JOB = 0x0100_0000;
 const ERROR_ACCESS_DENIED = 5;
 
@@ -180,7 +184,7 @@ const winSpawnDetached: DetachedSpawn = (command, args, opts) => {
     // PROCESS_INFORMATION: hProcess, hThread, then dwProcessId.
     return { ok: true, error: 0, pid: view.getUint32(16, true) };
   };
-  const base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+  const base = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
   // The job that started this process lets nothing it holds outlive it: the start is contained however it is asked.
   if (startingJobHolds === true) {
     const inJob = attempt(base);

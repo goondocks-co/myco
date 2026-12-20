@@ -10,7 +10,7 @@ import { STORED_SIGN_IN_HINT, type RunnerSignInSource, type HarnessSignInFailure
  *
  * A probe never prints a credential. It answers whether one is present.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';

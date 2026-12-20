@@ -36,7 +36,7 @@ export function snippetModule(
   return new Function(
     'nodeFs', 'pinFs', 'pinOs', 'pinPath', 'pinHash', 'pinNonce',
     'readFileSync', 'appendFileSync', 'mkdirSync', 'statSync', 'lstatSync', 'accessSync', 'openSync', 'closeSync',
-    'writeSync', 'unlinkSync', 'fstatSync', 'readSync', 'renameSync', 'rmdirSync', 'readdirSync', 'fsConstants', 'join', 'dirname', 'resolve', 'homedir', 'spawnSync', 'process', 'Date', 'performance',
+    'writeSync', 'unlinkSync', 'fstatSync', 'readSync', 'renameSync', 'rmdirSync', 'readdirSync', 'fsConstants', 'join', 'dirname', 'resolve', 'homedir', 'startSync', 'process', 'Date', 'performance',
     `${js}; return { transcriptPathFor, appendTranscriptLine, holdsSessionClaim, releaseSessionClaim, runMycoHook, withClaimGate, initializeTranscriptSession, CLAIM_STALE_MS, CLAIM_RECHECK_MS ${plugin ? `, ${plugin === "cline" ? "MycoClinePlugin" : "MycoPlugin"}` : ""} };`,
   )(
     fileSystem, fileSystem, { homedir: () => env.HOME }, path, createHash, randomUUID,

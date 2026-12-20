@@ -23,7 +23,7 @@
  * Every platform command runs through a {@link ServiceRunner}, so a caller can
  * exercise install and uninstall without handing a unit to the real platform.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from '@goondocks/myco-shared/child-process';
 import nodeFs from 'node:fs';
 const { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } = nodeFs;
 import path from 'node:path';

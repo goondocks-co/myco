@@ -312,6 +312,13 @@ describe('a withdrawn command', () => {
     expect(result.code).toBe(0);
   });
 
+  it('starts nothing for a caller that withdraws in the turn it asks', async () => {
+    const withdrawing = new AbortController();
+    const refusal = systemRunner().run(process.execPath, ['-e', '0'], { signal: withdrawing.signal }).catch((error: unknown) => error);
+    withdrawing.abort();
+    expect(await refusal).toMatchObject({ treeEnd: 'absent' });
+  });
+
   it('GATE: starts nothing for a caller that has already withdrawn', async () => {
     const root = mkdtempSync(join(tmpdir(), 'myco-runner-prewithdrawn-'));
     const marker = join(root, 'ran');
