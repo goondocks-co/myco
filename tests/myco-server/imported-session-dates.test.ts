@@ -210,6 +210,9 @@ describe('an imported session\'s dates, in any order', () => {
     await drain(r.env, r.sqlite);
 
     expect(state(r.sqlite)).toMatchObject({ ended_at: null, occurred_started_at: DERIVED_FIRST, occurred_ended_at: null });
+    // A live end makes the session a member's own, so the one imported date goes too.
+    await send(r.serverEnv, r.tokenId, 'session.end', LIVE_END, { endedAt: LIVE_END }, 'cli');
+    expect(state(r.sqlite)).toMatchObject({ ended_at: LIVE_END, occurred_started_at: null, occurred_ended_at: null });
   });
 
   it('presents the conversation once a later upload arrives, though an earlier pass reached the bytes it had', async () => {
@@ -229,6 +232,20 @@ describe('an imported session\'s dates, in any order', () => {
 });
 
 describe('an imported session a member goes on capturing live', () => {
+  it('drops an imported end that stands alone when the first piece of another transcript arrives live', async () => {
+    nextEvent = 100;
+    const reply = line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an answer' }] }, timestamp: new Date(DERIVED_LAST).toISOString() });
+    const r = await rig(reply);
+    await importFacts(r.serverEnv, r.tokenId);
+    await drain(r.env, r.sqlite);
+    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: DERIVED_LAST });
+
+    const blob = await sha256HexOf(new TextEncoder().encode(reply));
+    expect(await send(r.serverEnv, r.tokenId, 'transcript.segment', LIVE_START,
+      { transcriptId: `${TRANSCRIPT.slice(0, -1)}0`, baseOffset: 0, length: reply.length, blob, agent: 'claude-code' }, 'cli')).toMatchObject({ persisted: true, projected: true });
+    expect(state(r.sqlite)).toMatchObject({ occurred_ended_at: null });
+  });
+
   it('presents no overlay once a segment arrives on a live channel, with no hook start or end', async () => {
     nextEvent = 100;
     const r = await rig(conversation());

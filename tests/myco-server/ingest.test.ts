@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { ingestEvent } from './helpers/capture.js';
+import { ingestEvent, publishDocuments } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { ENVELOPE_FIELDS, PRODUCER_FIELDS } from '@myco-server-worker/ingest/envelope.js';
 import { envelope, memberPost, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';
@@ -60,8 +60,8 @@ describe('ingest', () => {
     expect(bytes(sqlite, 'mt_1')).toBe(150);
   });
 
-  it('charges a new prompt even if already queued and arms title tracking on the opened document', async () => {
-    const { db, sqlite, env } = sqliteEnv();
+  it('queues a prompt once: charged and tracked when it arrives, not due again for a second delivery, and never waking a held document', async () => {
+    const { db, sqlite, env, serverEnv } = sqliteEnv();
     const now = Date.now();
     const { token, tokenId } = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: ctx.machineId }, now);
     await ingestEvent(db, at(now - 1, { tokenId, bodyBytes: 20 }), envelope({ eventId: uuid(9), kind: 'session.start', payload: { agent: 'codex' } }));
@@ -71,6 +71,17 @@ describe('ingest', () => {
     expect(bytes(sqlite, tokenId)).toBe(20 + Buffer.byteLength(JSON.stringify(good)));
     expect(sqlite.query('SELECT title_tracking,updated_at FROM session_documents').get())
       .toEqual({ title_tracking: 1, updated_at: sqlite.query("SELECT received_at FROM events WHERE kind='prompt'").values()[0]![0] });
+
+    await publishDocuments(serverEnv, now, { calls: 500, deadline: now + 60_000, clock: () => now });
+    const queued = () => sqlite.query('SELECT due_at,(SELECT COUNT(*) FROM publish_queue) AS queued FROM session_documents').get();
+    expect(queued()).toEqual({ due_at: null, queued: 0 });
+    expect(await (await worker.fetch(memberPost(token, good), env)).json()).toMatchObject({ persisted: true, duplicate: true });
+    expect(await (await worker.fetch(memberPost(token, { ...good, payload: { promptId: uuid(2), text: 'another', origin: 'user' } }), env)).json()).toMatchObject({ persisted: false, code: 'event_id_conflict' });
+    expect(queued()).toEqual({ due_at: null, queued: 0 });
+
+    sqlite.run("UPDATE session_documents SET state='convert',due_at=?", [now + 60_000]);
+    await ingestEvent(db, at(now, { tokenId }), envelope({ eventId: uuid(8), payload: { promptId: uuid(7), text: 'a later one', origin: 'user' } }));
+    expect(queued()).toEqual({ due_at: now + 60_000, queued: 1 });
     sqlite.close();
   });
 
