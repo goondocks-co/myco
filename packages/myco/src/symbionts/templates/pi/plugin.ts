@@ -1404,15 +1404,53 @@ function initializeTranscriptSession(directory: string, agent: string, sessionId
   }
 }
 
+/** The host can report several text parts before it reports one end. */
+const openReplies = new Map<string, { submissionId?: string; promptId?: string; failed: boolean }>();
+const replyKey = (directory: string, agent: string, sessionId: string) => JSON.stringify([directory, agent, sessionId]);
+
+function captureTurnEnd(directory: string, agent: string, sessionId: string): void {
+  const key = replyKey(directory, agent, sessionId);
+  const reply = openReplies.get(key);
+  openReplies.delete(key);
+  if (!reply || reply.failed) return;
+  try {
+    captureTranscriptLine(directory, agent, sessionId, {
+      type: "turn_ended", sessionId, submissionId: reply.submissionId, promptId: reply.promptId, at: new Date().toISOString(),
+    });
+  } catch (error) {
+    noteOnce(`end-${key}`, `${agent} session ${sessionId}: cannot capture turn end (${(error as Error).message})`);
+  }
+}
+
 /** All plugin turn records require the same session initialization obligations. */
 function captureTranscriptLine(directory: string, agent: string, sessionId: string, record: Record<string, unknown>): CaptureStatus {
   const initialized = initializeTranscriptSession(directory, agent, sessionId);
   const status = initialized.status === "committed" ? appendTranscriptLine(directory, agent, sessionId, record) : initialized.status;
-  return status === "refused" ? retainPendingCapture(directory, agent, sessionId, record) : status;
+  const captured = status === "refused" ? retainPendingCapture(directory, agent, sessionId, record) : status;
+  if (record.type === "response") {
+    const key = replyKey(directory, agent, sessionId);
+    const prior = openReplies.get(key);
+    const submissionId = typeof record.submissionId === "string" ? record.submissionId : undefined;
+    const promptId = typeof record.promptId === "string" ? record.promptId : undefined;
+    openReplies.set(key, { submissionId, promptId, failed: captured !== "committed"
+      || (prior?.failed === true && prior.submissionId === submissionId && prior.promptId === promptId) });
+  }
+  return captured;
+}
+
+function captureTranscriptPrompt(directory: string, agent: string, sessionId: string, text: string, submission?: string, origin: "human" | "agent_dispatch" = "human"): CaptureResult {
+  const result = appendTranscriptPrompt(directory, agent, sessionId, text, submission, origin);
+  if (result.status === "committed") {
+    const key = replyKey(directory, agent, sessionId);
+    if (!openReplies.has(key) || openReplies.get(key)?.submissionId !== submission) {
+      openReplies.set(key, { submissionId: submission, promptId: result.answer?.promptId, failed: false });
+    }
+  }
+  return result;
 }
 
 /** Retain a prompt identity until its transcript append commits. */
-function captureTranscriptPrompt(directory: string, agent: string, sessionId: string, text: string, submission?: string, origin: "human" | "agent_dispatch" = "human"): CaptureResult {
+function appendTranscriptPrompt(directory: string, agent: string, sessionId: string, text: string, submission?: string, origin: "human" | "agent_dispatch" = "human"): CaptureResult {
   const record = { type: "prompt", sessionId, submissionId: submission, text, origin, at: new Date().toISOString() };
   const routingKey = routingKeyFor(directory);
   const initialized = initializeTranscriptSession(directory, agent, sessionId, routingKey);

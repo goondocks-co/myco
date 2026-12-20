@@ -74,6 +74,7 @@ describe('the OpenCode member plugin under opencode\'s plugin contract', () => {
       await event('message.part.updated', { part: { id: `prt_answer${turn}`, messageID: assistantID, sessionID, type: 'text', text: `answer ${turn}` } });
       await hooks['experimental.text.complete']?.({ sessionID, messageID: assistantID, partID: `prt_answer${turn}` }, { text: `answer ${turn}` });
       await event('session.idle', { sessionID });
+      await event('session.idle', { sessionID });
     }
 
     const transcript = path.join(home, 'member', 'transcripts', ROUTING_KEY, 'opencode', `${sessionID}.jsonl`);
@@ -84,9 +85,11 @@ describe('the OpenCode member plugin under opencode\'s plugin contract', () => {
       offset += Buffer.byteLength(line) + 1;
       return parsed;
     });
+    expect(lines.filter(({ value }) => value.type === 'turn_ended').map(({ value }) => value.submissionId))
+      .toEqual(['msg_user1', 'msg_user2']);
     for (const recordScheme of [LEGACY_RECORD_ID_SCHEME, DECLARED_RECORD_SCHEMES.opencode!]) {
       const events = await PARSERS.opencode!.parse({
-        lines, sessionId: sessionID, transcriptId: 'tx_opencode_contract', now: Date.now(),
+        lines, state: {}, sessionId: sessionID, transcriptId: 'tx_opencode_contract', now: Date.now(),
         scheme: DECLARED_SCHEMES.opencode!, recordScheme,
       });
       const turns = events
