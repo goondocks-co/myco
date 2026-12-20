@@ -36,7 +36,7 @@ export async function joinMember({ db, now }: { db: RelationalStore; now: number
     return { joined: false as const, code, reason };
   };
   const kind = enrollmentKind(key, source === 'device');
-  if (!kind) return refuseJoin('enrollment_unknown', 'enrollment key unknown');
+  if (!kind) return refuseJoin('enrollment_unknown', 'this server does not know this link or code: it may be incomplete, or an update may have ended it; ask an administrator for a new one');
   if (forProject && kind !== 'sandbox') return refuseJoin('enrollment_no_project', 'enrollment key no project');
   if (!forProject && kind === 'sandbox') return refuseJoin('enrollment_unknown', 'enrollment key signs in a sandbox only');
   const keyHash = await sha256Hex(MYCO_TOKENS[kind].digestInput(key));

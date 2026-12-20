@@ -214,7 +214,8 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
         const backlog = await drainEntryBacklog(entry, { mycoHome, fetch: fetchImpl, now, machineId, budget });
         const delivered = backlog.sessions.filter((s) => (s.events?.acked ?? 0) > 0 || (typeof s.transcripts === 'object' && s.transcripts.shipped > 0)).length;
         if (delivered > 0) out(`  Delivered ${delivered} session(s) captured in ${entry.root} while this machine could not reach the deployment.`);
-        if (backlog.endedBy !== 'done') err(`  Some capture in ${entry.root} is still waiting (${backlog.endedBy}); \`myco member drain\` retries it.`);
+        if (backlog.endedBy === 'retired') err(`  You are not in the Project ${entry.root} was connected to, so Myco stopped capturing there and keeps what it holds. Once an administrator adds you, it is sent by itself.`);
+        else if (backlog.endedBy !== 'done') err(`  Some capture in ${entry.root} is still waiting (${backlog.endedBy}); \`myco member drain\` retries it.`);
       } catch (error) {
         err(`  Could not deliver waiting capture in ${entry.root} (${(error as Error).message}); \`myco member drain\` retries it.`);
       }
