@@ -58,9 +58,12 @@ export type RawAnswer =
  */
 export type TimeoutPhase = 'headers' | 'body';
 
+/** A transcript segment the Deployment holds: where it starts, its length, and the key its bytes were sent under. */
+export interface HeldSegment { baseOffset: number; length: number; blob: string }
+
 export type Outcome =
   | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
-  | { class: 'reslice'; code: MemberCode; heldSize: number; lastOffset?: number }
+  | { class: 'reslice'; code: MemberCode; heldSize: number; lastOffset?: number; held?: HeldSegment[] }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
   | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; reason: string }
   | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean }
@@ -290,8 +293,14 @@ export class ServerClient {
     return classifyLinkAnswer(raw);
   }
 
+  /** What `postBlob` sends of some bytes, under the credentials held now. */
+  outgoing(mediaType: string, format: CaptureFormat = 'field'): (bytes: Uint8Array) => Uint8Array {
+    const mask = memberMask(this.opts.mycoHome, this.record.token);
+    return (bytes) => maskedBytes(bytes, mediaType, mask, format);
+  }
+
   async postBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget, format: CaptureFormat = 'field'): Promise<Outcome> {
-    const masked = maskedBytes(bytes, mediaType, memberMask(this.opts.mycoHome, this.record.token), format);
+    const masked = this.outgoing(mediaType, format)(bytes);
     const key = masked === bytes ? sha256 : blobKeyOf(masked);
     const result = await this.sendBlob(masked, key, mediaType, budget);
     return result.class === 'acked' && key !== sha256 ? { ...result, blobKey: key } : result;
@@ -377,6 +386,11 @@ function classifyCommon(raw: RawAnswer): Outcome | null {
   return { class: 'retry', status, detail: `http ${status}`, retryAfterMs: raw.retryAfterMs };
 }
 
+const isHeldSegment = (value: unknown): value is HeldSegment => {
+  const { baseOffset, length, blob } = (value ?? {}) as Record<string, unknown>;
+  return Number.isSafeInteger(baseOffset) && Number.isSafeInteger(length) && (length as number) > 0 && typeof blob === 'string';
+};
+
 /** A 200 on a persisted/stored route: acked, reslice, parked, or refused by code. */
 function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'persisted' | 'stored'): Outcome {
   const body = raw.json;
@@ -395,10 +409,11 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
   const code = memberCode(body.code);
   if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, reason: reasonOf(body) || 'unclassified refusal' };
   if (RESLICE_CODES.includes(code)) {
-    const transcript = body.transcript as { size?: unknown; lastOffset?: unknown } | undefined;
+    const transcript = body.transcript as { size?: unknown; lastOffset?: unknown; held?: unknown } | undefined;
     return {
       class: 'reslice', code, heldSize: typeof transcript?.size === 'number' ? transcript.size : 0,
       ...(typeof transcript?.lastOffset === 'number' && { lastOffset: transcript.lastOffset }),
+      ...(Array.isArray(transcript?.held) && transcript.held.every(isHeldSegment) && { held: transcript.held }),
     };
   }
   if (code === PARKED_CODE) return { class: 'parked', code, reason: reasonOf(body) };

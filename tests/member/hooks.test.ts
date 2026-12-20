@@ -860,6 +860,24 @@ describe('member hooks through the worker: an agent that replaces its transcript
     expect(await told()).toEqual([['new', 'old'], ['one', 'two']]);
   });
 
+  it.each([
+    ['carries on with one transcript when a session only grew', [...P, ...Q, ...R], [['end', 'new', 'old'], ['fin', 'one', 'two']]],
+    ['sends nothing when the file is the one held', [...P, ...Q], [['new', 'old'], ['one', 'two']]],
+    ['keeps an edited first line', [user('alt'), P[1]!, ...Q, ...R], [['alt', 'end', 'new', 'new', 'old'], ['fin', 'one', 'one', 'two', 'two']]],
+    ['keeps an edited line between the first and the last segment', [P[0]!, reply('alt'), ...Q, ...R], [['end', 'new', 'new', 'old', 'old'], ['alt', 'fin', 'one', 'two', 'two']]],
+    ['keeps an edited line of the last segment', [...P, Q[0]!, reply('alt'), ...R], [['end', 'new', 'new', 'old', 'old'], ['alt', 'fin', 'one', 'one', 'two']]],
+  ] as const)('after its state was lost, %s', async (_what, next, expected) => {
+    rewrite(tx, ...P);
+    await hook('stop');
+    rewrite(tx, ...P, ...Q);
+    await hook('stop');
+    forget();
+    rewrite(tx, ...next);
+    await hook('stop');
+    expect(held()).toContain(fs.statSync(tx).size);
+    expect(await told()).toEqual(expected.map((texts) => [...texts]));
+  });
+
   it('sends the end of a turn when the end of an older one is recorded after it', async () => {
     rewrite(tx, ...P, ...Q);
     await hook('stop', {}, { helpers: 'record' });

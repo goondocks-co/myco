@@ -39,9 +39,9 @@ import { prepareEventBody, settleUnstoredEventBody } from '../core/event-body.js
 import { uploadSettlement } from '../db/storage/object-lifecycle.js';
 import { eventBodyHeldRead, eventBodyStatements, type EventBody } from '../db/events/body.js';
 
-/** The held size and segment count of a transcript, answered on every outcome of a `transcript.segment`; on an overlap also where its last segment starts, which a member sends again to learn whether its file is the one held. */
+/** The held size and segment count of a transcript, answered on every outcome of a `transcript.segment`. On an overlap also the segments held from the offset sent, a page at a time, which a member compares with its own file, and where the last one starts, which a member that predates them sends again. */
 interface TranscriptExtra {
-  transcript?: { size: number; segmentCount: number; lastOffset?: number };
+  transcript?: { size: number; segmentCount: number; lastOffset?: number; held?: { baseOffset: number; length: number; blob: string }[] };
 }
 
 /** Stored (projected, or a duplicate), stored but not projected (a conflict with its stable `code`), or refused with its stable `code`: a refusal or a conflict without a `code` cannot be built. */
