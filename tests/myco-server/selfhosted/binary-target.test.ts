@@ -56,11 +56,7 @@ function vec0Path(): string {
   return join(manifest, '..', `vec0.${suffix}`);
 }
 
-/**
- * The SQLite library a released binary embeds, when this machine has built it.
- * The assertion that uses it stands down where it is not there rather than
- * passing vacuously somewhere it could not have run.
- */
+/** The SQLite library a released binary embeds, when this machine has built it; the test that opens it stands down where it is not there. */
 function carriedLibrary(): string | null {
   return builtSqlite(fileURLToPath(new URL('../../../', import.meta.url)), hostReleaseTarget()!.name)?.library ?? null;
 }

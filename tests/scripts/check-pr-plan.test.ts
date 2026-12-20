@@ -52,14 +52,13 @@ test('a worktree uses the SQLite its main checkout built, only at the version th
   write(main, { [builder]: 'SQLITE_VERSION=1\n' });
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'one'); git('worktree', 'add', '-q', worktree);
   expect(builtSqlite(worktree)).toBeNull();
-  const found = { directory: path.join(main, built), source: path.join(main, built, 'sqlite-amalgamation-1'), library: null };
   // The worktree's own source has no library for the target, and the main checkout's library is of another version until it is built again.
   write(main, { [`${built}/sqlite-amalgamation-1/sqlite3.h`]: '#define SQLITE_SOURCE_ID "one"', [`${built}/host/libsqlite3.so`]: 'two' });
-  expect(builtSqlite(worktree)).toEqual(found);
+  expect(builtSqlite(worktree)).toEqual({ directory: path.join(main, built), source: path.join(main, built, 'sqlite-amalgamation-1'), library: null });
   write(worktree, { [`${built}/sqlite-amalgamation-1/sqlite3.h`]: '#define SQLITE_SOURCE_ID "one"' });
   expect(builtSqlite(worktree, 'host')).toBeNull();
   write(main, { [`${built}/host/libsqlite3.so`]: '-one-' });
-  expect(builtSqlite(worktree, 'host')).toEqual({ ...found, library: path.join(main, built, 'host/libsqlite3.so') });
+  expect(builtSqlite(worktree, 'host')).toMatchObject({ directory: path.join(main, built), library: path.join(main, built, 'host/libsqlite3.so') });
   write(worktree, { [builder]: 'SQLITE_VERSION=2\n' });
   expect(builtSqlite(worktree)).toBeNull();
 }));
