@@ -1,5 +1,7 @@
 import { expect } from 'bun:test';
 import { MEMBER_ID, lit, type ParityScenario } from '../harness.ts';
+import { browser } from '../clients/identity.ts';
+import { settledRestore } from '../clients/restore.ts';
 
 /** The deployed native and Cloudflare stores expose the same retired schema boundary. */
 export const retiredSchema: ParityScenario = {
@@ -39,11 +41,9 @@ export const retiredSchema: ParityScenario = {
     ].map((row) => JSON.stringify(row)).join('\n') + '\n';
     try {
       for (const inserted of [1, 0]) {
-        const response = await fetch(`${target.url}/api/backups/restore-upload`, {
-          method: 'POST', headers: owner, body: JSON.stringify({ artifact }),
-        });
-        const body = await response.json() as { applied?: boolean; tables?: Record<string, { rows: number; inserted: number; skipped?: string }> };
-        expect({ status: response.status, applied: body.applied, inserted: body.tables?.projects?.inserted })
+        const { status, body } = await settledRestore<{ applied?: boolean; tables?: Record<string, { rows: number; inserted: number; skipped?: string }> }>(
+          (path, asked) => browser(target, path, owner, asked), '/api/backups/restore-upload', { artifact });
+        expect({ status, applied: body.applied, inserted: body.tables?.projects?.inserted })
           .toEqual({ status: 200, applied: true, inserted });
         for (const table of retired) expect(body.tables?.[table])
           .toEqual({ rows: 1, inserted: 0, skipped: 'retired' });

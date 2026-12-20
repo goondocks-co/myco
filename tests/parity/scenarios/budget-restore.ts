@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import type { ParityScenario } from '../harness.ts';
 import { owner, wake } from '../clients/requests.ts';
+import { settledRestore } from '../clients/restore.ts';
 import { selectOwner } from '../clients/identity.ts';
 import { budgetArtifact } from '../historical-storage/budget.ts';
 
@@ -10,7 +11,7 @@ export const budgetRestore: ParityScenario = {
   async run(target) {
     await selectOwner(target);
     const artifact = await budgetArtifact(target, target.deploymentId);
-    const restore = await owner(target, '/api/backups/restore-upload', { method: 'POST', body: JSON.stringify({ artifact }) });
+    const restore = await settledRestore((path, asked) => owner(target, path, { method: 'POST', body: JSON.stringify(asked) }), '/api/backups/restore-upload', { artifact });
     expect(restore).toMatchObject({ status: 200, body: { applied: true } });
     await wake(target);
     expect((await owner(target, '/api/status')).body).toMatchObject({ budget: { active: true, state: 'ready', automaticUsd: expect.closeTo(0.8), manualUsd: 0.2, unconfirmed: { count: 0, estimatedUsd: 0 } } });

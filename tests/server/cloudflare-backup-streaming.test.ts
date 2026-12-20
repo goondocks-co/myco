@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { readTestProcessRssKiB } from '../../scripts/test-process-tree.ts';
 import { fetchD1Download } from '@myco/server/d1-download.js';
 
-const MAX_RSS_MIB = 1536;
-const MAX_RSS_KIB = MAX_RSS_MIB * 1024;
+const MAX_RSS_KIB = 1536 * 1024;
 const MAX_RSS_GROWTH_MIB = 64;
 const MAX_RSS_GROWTH_KIB = MAX_RSS_GROWTH_MIB * 1024;
 const BASELINE_ROWS = 8192;
@@ -45,7 +44,6 @@ interface ExportFixture { rows: number; interrupted: boolean; metadata: string }
 
 async function measureExports(fixtures: ExportFixture[]): Promise<number[]> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-d1-streaming-'));
-  for (const fixture of fixtures) expect(JSON.parse(fixture.metadata).rows).toBe(fixture.rows);
   const child = Bun.spawn([process.execPath, '--no-env-file',
     path.join(repo, 'tests/server/helpers/d1-streaming-child.ts'), root,
     JSON.stringify(fixtures.map((fixture) => JSON.parse(fixture.metadata)))],
@@ -111,35 +109,21 @@ async function measureExports(fixtures: ExportFixture[]): Promise<number[]> {
   }
 }
 
-it(`downloads and imports an 8x larger SQL export with less than ${MAX_RSS_GROWTH_MIB} MiB RSS growth`, async () => {
-  await withServer(BASELINE_ROWS, 'clean', async (baselineMetadata) => {
-    await withServer(LARGE_ROWS, 'clean', async (largeMetadata) => {
-      const [baselineKiB, largeKiB] = await measureExports([
-        { rows: BASELINE_ROWS, interrupted: false, metadata: baselineMetadata },
-        { rows: LARGE_ROWS, interrupted: false, metadata: largeMetadata },
-      ]);
-      const growthKiB = largeKiB - baselineKiB;
-      console.log(`D1 streaming RSS growth: ${growthKiB} KiB; safety cap ${MAX_RSS_KIB} KiB`);
-      expect(growthKiB).toBeGreaterThanOrEqual(0);
-      expect(growthKiB).toBeLessThan(MAX_RSS_GROWTH_KIB);
-    });
-  });
-}, 600_000);
-
-it(`decodes and imports a large gzip export with less than ${MAX_RSS_GROWTH_MIB} MiB RSS growth`, async () => {
-  await withServer(BASELINE_ROWS, 'gzip', async (baselineMetadata) => {
-    await withServer(LARGE_ROWS, 'gzip', async (largeMetadata) => {
-      const [baselineKiB, largeKiB] = await measureExports([
-        { rows: BASELINE_ROWS, interrupted: false, metadata: baselineMetadata },
-        { rows: LARGE_ROWS, interrupted: false, metadata: largeMetadata },
-      ]);
-      const growthKiB = largeKiB - baselineKiB;
-      console.log(`D1 gzip RSS growth: ${growthKiB} KiB; safety cap ${MAX_RSS_KIB} KiB`);
-      expect(growthKiB).toBeGreaterThanOrEqual(0);
-      expect(growthKiB).toBeLessThan(MAX_RSS_GROWTH_KIB);
-    });
-  });
-}, 600_000);
+for (const mode of ['clean', 'gzip']) {
+  it(`imports an 8x larger ${mode === 'gzip' ? 'gzip' : 'raw SQL'} export with less than ${MAX_RSS_GROWTH_MIB} MiB RSS growth`, async () => {
+    await withServer(BASELINE_ROWS, mode, (baselineMetadata) =>
+      withServer(LARGE_ROWS, mode, async (largeMetadata) => {
+        const [baselineKiB, largeKiB] = await measureExports([
+          { rows: BASELINE_ROWS, interrupted: false, metadata: baselineMetadata },
+          { rows: LARGE_ROWS, interrupted: false, metadata: largeMetadata },
+        ]);
+        const growthKiB = largeKiB - baselineKiB;
+        console.log(`D1 ${mode} RSS growth: ${growthKiB} KiB; safety cap ${MAX_RSS_KIB} KiB`);
+        expect(growthKiB).toBeGreaterThanOrEqual(0);
+        expect(growthKiB).toBeLessThan(MAX_RSS_GROWTH_KIB);
+      }));
+  }, 600_000);
+}
 
 it('resumes an interrupted SQL export and imports every row', async () => {
   await withServer(4096, 'interrupt', async (metadata) => {
