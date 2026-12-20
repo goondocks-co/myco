@@ -184,7 +184,9 @@ export function localOriginPath(root: string): string | null {
 export function repositoryRemote(root: string, budget: GitQueryBudget = {}): string | null {
   let remote = gitAnswer(root, ['remote', 'get-url', 'origin'], budget);
   if (remote === null) {
-    const first = gitAnswer(root, ['remote'], budget)?.split('\n').find((name) => name.trim().length > 0);
+    // The configuration refuses where it names no remote. `git remote` prints nothing there, as a lost answer does.
+    const named = gitAnswer(root, ['config', '--name-only', '--get-regexp', '^remote\\..+\\.'], budget) !== null;
+    const first = named ? gitAnswer(root, ['remote'], budget)?.split('\n').find((name) => name.trim().length > 0) : undefined;
     if (first !== undefined) remote = gitAnswer(root, ['remote', 'get-url', first.trim()], budget);
   }
   return remote === null ? null : normalizeRemote(remote);

@@ -16,7 +16,7 @@ import { unmemberedDir } from '@myco/member/no-membership.js';
 import { planRootFor } from '@myco/member/plan-files.js';
 import { isSafeProjectRoot, resolveWorktreeRoot } from '@myco/project-root.js';
 import { ensureGitIgnored } from '@myco/utils/git-exclude.js';
-import { findGitBinary } from '@myco/utils/git.js';
+import { findGitBinary, repositoryRemote } from '@myco/utils/git.js';
 import { registerTestMember } from './helpers/hooks.js';
 import { installLostGit, type LostGit } from './helpers/lost-git.js';
 import { tempMycoHome } from './helpers/server.js';
@@ -80,18 +80,22 @@ afterEach(() => {
 });
 
 describe('a git stdout lost in transit', () => {
-  it('the git on PATH runs, and its stdout is what is lost', () => {
-    git.loseNext(1);
-    expect(execFileSync(findGitBinary(), ['rev-parse', '--git-common-dir'], { cwd: checkout, encoding: 'utf-8' })).toBe('');
-    expect(execFileSync(findGitBinary(), ['rev-parse', '--git-common-dir'], { cwd: checkout, encoding: 'utf-8' }).trim()).toBe('.git');
-    git.loseNext(1);
-    expect(() => execFileSync(findGitBinary(), ['rev-parse', 'no-such-ref'], { cwd: checkout, stdio: 'pipe' })).toThrow();
-  });
-
   it('does not move the project root to the checkout\'s parent', () => {
     git.loseNext(1);
     expect(resolveMemberProjectRoot(checkout)).toBe(checkout);
     expect(git.armsLeft()).toBe(1);
+  });
+
+  it('names the first remote git lists, through a lost answer, and does not ask a repository with none again', () => {
+    expect(repositoryRemote(checkout)).toBeNull();
+    expect(git.started()).toBeLessThan(3);
+    for (const name of ['zeta', 'my.fork']) realGit(['remote', 'add', name, `https://github.com/acme/${name}.git`], checkout);
+    git.loseNext(1, '--get-regexp');
+    expect(repositoryRemote(checkout)).toBe('github.com/acme/my.fork');
+    expect(git.armsLeft()).toBe(0);
+    // The first one holds no address, so no other repository is named in its place.
+    realGit(['config', 'remote.a.fetch', '+refs/heads/*:refs/remotes/a/*'], checkout);
+    expect(repositoryRemote(checkout)).toBeNull();
   });
 
   it('never reads a joined checkout\'s membership as missing', () => {

@@ -21,6 +21,8 @@ export interface LostGit {
   loseNext: (times: number, match?: string) => void;
   /** How many armed losses are still to come. */
   armsLeft: () => number;
+  /** How many times git was started. */
+  started: () => number;
   /** Put PATH back. */
   restore: () => void;
 }
@@ -28,10 +30,11 @@ export interface LostGit {
 export function installLostGit(): LostGit {
   const realGit = findGitBinary();
   const bin = removeWhenTestsEnd(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-lost-git-'))));
-  const armFile = path.join(bin, 'armed');
+  const armFile = path.join(bin, 'armed'), startedFile = path.join(bin, 'started');
   fs.writeFileSync(path.join(bin, 'git'), [
     '#!/bin/sh',
     `ARM='${armFile}'`,
+    `echo >> '${startedFile}'`,
     'if [ -s "$ARM" ]; then',
     '  n=$(cut -f1 "$ARM"); pat=$(cut -f2- "$ARM")',
     '  case " $* " in',
@@ -53,6 +56,7 @@ export function installLostGit(): LostGit {
       if (times > 0) fs.writeFileSync(armFile, `${times}\t${match}\n`); else fs.rmSync(armFile, { force: true });
     },
     armsLeft: () => (fs.existsSync(armFile) ? Number(fs.readFileSync(armFile, 'utf-8').split('\t')[0]) : 0),
+    started: () => (fs.existsSync(startedFile) ? fs.statSync(startedFile).size : 0),
     restore: () => {
       process.env.PATH = savedPath;
     },

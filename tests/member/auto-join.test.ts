@@ -16,14 +16,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  AUTO_JOIN_RETRY_MS, autoJoinDir, isLeft, JOIN_BUCKET, listJoinRequests, listPendingImports, queueImport, requestJoin, takeRepositoryLock, machineSalt, markLeft, markSweepDone, placeRepository, askedAbout, enclosingFolders, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, sweepDone,
+  writeAutoJoinState, AUTO_JOIN_RETRY_MS, autoJoinDir, isLeft, JOIN_BUCKET, listJoinRequests, listPendingImports, queueImport, requestJoin, takeRepositoryLock, machineSalt, markLeft, markSweepDone, placeRepository, askedAbout, enclosingFolders, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, sweepDone,
 } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { readMissingMembership, recordMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool } from '@myco/member/pending.js';
-import { readRegistryEntry, registryEntryPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { readRegistryEntry, registryEntryPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { unboundedBudget } from '@myco/member/budget.js';
@@ -48,6 +48,7 @@ import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
 import * as memberRepair from '@myco/cli/member-repair.js';
+import { installLostGit } from './helpers/lost-git.js';
 
 const SERVER_URL = 'https://member-test.invalid';
 const savedHome = process.env.MYCO_HOME;
@@ -578,6 +579,27 @@ describe('myco member auto-join', () => {
     expect((await runAutoJoin(['--root', dismissed], { mycoHome, fetch, stdout: () => {}, stderr: () => {} }))[0]).toEqual({ root: dismissed, result: 'outside_folders' });
     await joinPass(mycoHome, { fetch })(Date.now() + 60_000, { force: false });
     expect(requests.filter((r) => r.path === '/members/uncaptured/state').map((r) => JSON.parse(r.body!).rootKey)).toEqual([rootKeyFor(dismissed, mycoHome)]);
+  });
+
+  it('does not follow the origin of the repository around a waiting folder that is no longer one', async () => {
+    const around = repository(path.join(base, 'away'), 'around', '../source'), inner = repository(around, 'inner', null), source = repository(around, 'source', null);
+    for (const root of [inner, repository(path.join(base, 'away'), 'source', null)]) await join(['--root', root]);
+    writeRegistryEntry({ ...readDeploymentMembership(SERVER_URL, mycoHome)!, version: REGISTRY_VERSION, projectId: 'proj_1', root: source }, { mycoHome });
+    fs.rmSync(path.join(inner, '.git'), { recursive: true });
+    await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+    expect(readRegistryEntry(inner, mycoHome)).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')('reads and starts no more for each waiting repository in an idle pass however many wait', async () => {
+    const roots = Array.from({ length: 12 }, (_, n) => repository(path.join(base, 'away'), `waiting-${n}`, null));
+    for (const root of roots) writeAutoJoinState({ root, rootKey: rootKeyFor(root, mycoHome), label: path.basename(root), serverUrl: SERVER_URL,
+      outcome: 'outside_folders', reason: 'outside_folders', attemptAt: Date.now(), reportedAt: Date.now() }, mycoHome);
+    const git = installLostGit(), read = spyOn(fs, 'readFileSync');
+    try {
+      await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+      expect(read.mock.calls.filter(([file]) => String(file).startsWith(autoJoinDir(mycoHome))).length).toBeWithin(roots.length, roots.length * 12);
+    } finally { read.mockRestore(); git.restore(); }
+    expect(git.started()).toBeWithin(1, roots.length + 1);
   });
 
   it('holds a repository with no remote until it is connected from "Needs you", then joins and delivers what it held', async () => {
