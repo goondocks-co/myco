@@ -29,60 +29,37 @@ function scratch(prefix: string): string {
   return root;
 }
 
-function otherDigest(hint: string): string {
-  const last = hint.at(-1) === '0' ? '1' : '0';
-  return `${hint.slice(0, -1)}${last}`;
-}
-
 function fakeDeployment() {
   let digest = 'aaaaaaaaaaaaaaaa';
   let issued = '';
   let failNextCall = false;
   const seen: Array<{ method: string; hint: string | null }> = [];
   const server = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
+    port: 0, hostname: '127.0.0.1',
     async fetch(request) {
       if (new URL(request.url).pathname === '/health') return Response.json({ status: 'ok' });
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
-      const message = await request.json() as { jsonrpc: '2.0'; id?: number | string; method: string; params?: { name?: string; protocolVersion?: string } };
+      const message = await request.json() as { jsonrpc: '2.0'; id?: number | string; method: string; params?: { protocolVersion?: string } };
       const hint = request.headers.get(HINT);
       seen.push({ method: message.method, hint });
       if (request.headers.get('authorization') !== `Bearer ${TOKEN}`) return new Response(null, { status: 401 });
       if (message.id === undefined) return new Response(null, { status: 202 });
-      if (message.method === 'tools/call' && failNextCall) {
-        failNextCall = false;
-        return new Response('unavailable', { status: 503 });
-      }
+      if (message.method === 'tools/call' && failNextCall) { failNextCall = false; return new Response('unavailable', { status: 503 }); }
       if (message.method === 'initialize') {
         issued = `1.${crypto.randomUUID()}.${digest}`;
-        return Response.json({
-          jsonrpc: '2.0', id: message.id,
-          result: { protocolVersion: message.params?.protocolVersion ?? '2025-03-26', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'fake', version: '1' } },
-        }, { headers: { [HINT]: issued } });
+        return Response.json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params?.protocolVersion ?? '2025-03-26', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'fake', version: '1' } } }, { headers: { [HINT]: issued } });
       }
-      const result = message.method === 'tools/list'
-        ? { tools: [{ name: 'myco_plans', inputSchema: { type: 'object' } }] }
-        : { content: [{ type: 'text', text: 'listed' }], structuredContent: { result: { plans: [] } } };
+      const result = message.method === 'tools/list' ? { tools: [{ name: 'myco_plans', inputSchema: { type: 'object' } }] } : { content: [{ type: 'text', text: 'listed' }], structuredContent: { result: { plans: [] } } };
       const body = { jsonrpc: '2.0', id: message.id, result };
-      const accept = request.headers.get('accept') ?? '';
       const stale = hint !== null && hint.endsWith(`.${digest}`) === false && /^1\.[0-9a-f-]{36}\.[0-9a-f]{16}$/.test(hint);
-      if (message.method === 'tools/call' && stale && accept.includes('text/event-stream')) {
-        return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\nevent: message\ndata: ${JSON.stringify(body)}\n\n`, {
-          headers: { 'content-type': 'text/event-stream' },
-        });
+      if (message.method === 'tools/call' && stale && (request.headers.get('accept') ?? '').includes('text/event-stream')) {
+        return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\nevent: message\ndata: ${JSON.stringify(body)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
       }
       return Response.json(body);
     },
   });
   stops.push(() => server.stop(true));
-  return {
-    url: `http://127.0.0.1:${server.port}`,
-    seen,
-    change() { digest = 'bbbbbbbbbbbbbbbb'; },
-    dropNextCall() { failNextCall = true; },
-    issued: () => issued,
-  };
+  return { url: `http://127.0.0.1:${server.port}`, seen, change() { digest = 'bbbbbbbbbbbbbbbb'; }, dropNextCall() { failNextCall = true; }, issued: () => issued };
 }
 
 async function connect(args: string[], env: Record<string, string>, cwd: string, rootsList?: string[]) {
@@ -106,9 +83,7 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
   env.MYCO_NO_AUTO_SPAWN = '1';
   let args: string[];
   if (kind === 'plain') {
-    env[ENV_SERVER_URL] = fake.url;
-    env[ENV_MEMBER_TOKEN] = TOKEN;
-    env[ENV_PROJECT] = 'proj_1';
+    env[ENV_SERVER_URL] = fake.url; env[ENV_MEMBER_TOKEN] = TOKEN; env[ENV_PROJECT] = 'proj_1';
     args = [CLI, 'mcp', '--credential', 'env'];
   } else {
     writeRegistryEntry({ version: REGISTRY_VERSION, root: cwd, projectId: 'proj_1', serverUrl: fake.url, token: TOKEN, machineId: 'machine', joinedAt: 1, updatedAt: Date.now() }, { mycoHome: home });
@@ -122,10 +97,8 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
   const answered = await client.callTool({ name: 'myco_plans', arguments: { op: 'list' } });
   const deadline = Date.now() + 2_000;
   while (notices.length === 0 && Date.now() < deadline) await Bun.sleep(20);
-  expect((answered.structuredContent as { result: { plans: unknown[] } }).result.plans).toEqual([]);
-  expect(notices).toEqual(['changed']);
-  expect(fake.seen.filter((row) => row.method === 'tools/call').at(-1)?.hint).toBe(held);
-  expect(fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint)).toEqual(kind === 'roots' ? [null] : [null]);
+  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, hint: fake.seen.filter((row) => row.method === 'tools/call').at(-1)?.hint, inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
+    .toEqual({ plans: [], notices: ['changed'], hint: held, inits: [null] });
 }
 
 it.skipIf(process.platform === 'win32')('keeps the connection hint across a plain rebuild and delivers the notice with the result', async () => {

@@ -17,26 +17,23 @@ import { failingStatementCall } from './helpers/store-faults.js';
 const HINT = 'mcp-session-id';
 const SSE = 'application/json, text/event-stream';
 const INIT = { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'notice-test', version: '1' } };
+const LIST = { name: 'myco_plans', arguments: { op: 'list' } };
+type Env = ReturnType<typeof sqliteEnv>['env'];
 
 const rpc = (method: string, params?: unknown, id: number = 1) =>
   JSON.stringify({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) });
-
 const post = (token: string, body: string, extra: Record<string, string> = {}) =>
   new Request('https://s/mcp', { method: 'POST', headers: memberHeaders(token, extra), body });
-
 const grantPost = (key: string, body: string, extra: Record<string, string> = {}) =>
   new Request('https://s/mcp', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'cf-connecting-ip': '1.2.3.4', ...extra }, body });
-
-function otherDigest(hint: string): string {
-  const last = hint.at(-1) === '0' ? '1' : '0';
-  return `${hint.slice(0, -1)}${last}`;
-}
+const otherDigest = (hint: string) => `${hint.slice(0, -1)}${hint.at(-1) === '0' ? '1' : '0'}`;
+const jsonType = (res: Response) => res.headers.get('content-type')?.includes('application/json') === true;
 
 function sseMessages(text: string): unknown[] {
   return text.split('\n\n').filter((block) => block.trim() !== '').map((block) => {
     const data = block.split('\n').find((line) => line.startsWith('data: '));
     if (data === undefined) throw new Error(`event stream block has no data: ${block}`);
-    return JSON.parse(data.slice('data: '.length));
+    return JSON.parse(data.slice(6));
   });
 }
 
@@ -47,11 +44,9 @@ async function setup() {
   return { ...e, t1, t2 };
 }
 
-async function initialize(env: unknown, token: string, extra: Record<string, string> = {}) {
-  const response = await worker.fetch(post(token, rpc('initialize', INIT), extra), env);
-  const hint = response.headers.get(HINT);
-  const body = await response.json() as { result?: { capabilities?: { tools?: { listChanged?: boolean } } } };
-  return { response, hint, body };
+async function initialize(env: Env, token: string) {
+  const response = await worker.fetch(post(token, rpc('initialize', INIT)), env);
+  return { response, hint: response.headers.get(HINT)!, body: await response.json() as { result?: { capabilities?: { tools?: { listChanged?: boolean } } } } };
 }
 
 function catalogPrompts(sqlite: Database): void {
@@ -84,48 +79,36 @@ describe('POST /mcp tool-list notice', () => {
     const { env, t1 } = await setup();
     const first = await initialize(env, t1.token);
     const second = await initialize(env, t1.token);
-    expect(first.response.status).toBe(200);
-    expect(first.body.result?.capabilities?.tools?.listChanged).toBe(true);
-    expect(first.hint).toEqual(expect.any(String));
-    expect(second.hint).toEqual(expect.any(String));
-    expect(first.hint).not.toBe(second.hint);
-    expect(first.hint!.slice(-16)).toBe(second.hint!.slice(-16));
+    expect({ status: first.response.status, listChanged: first.body.result?.capabilities?.tools?.listChanged, distinct: first.hint !== second.hint, digest: first.hint.slice(-16) === second.hint.slice(-16) })
+      .toEqual({ status: 200, listChanged: true, distinct: true, digest: true });
   });
 
   it('answers a tool call whose hint names this server\'s tools as JSON, the same as a call with no hint', async () => {
     const { env, t1 } = await setup();
     const { hint } = await initialize(env, t1.token);
-    const plain = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE }), env);
-    const held = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE, [HINT]: hint! }), env);
-    expect(plain.headers.get('content-type')).toContain('application/json');
-    expect(held.headers.get('content-type')).toContain('application/json');
-    expect(await held.json()).toEqual(await plain.json());
+    const plain = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE }), env);
+    const held = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE, [HINT]: hint }), env);
+    expect({ plain: jsonType(plain), held: jsonType(held), same: await held.json() }).toEqual({ plain: true, held: true, same: await plain.json() });
   });
 
   it('puts the tool-list notice in front of a tool call whose hint names another digest, keeping the request id and the result', async () => {
     const { env, t1 } = await setup();
     const { hint } = await initialize(env, t1.token);
-    const today = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }, 7)), env);
-    const expected = await today.json();
-    const changed = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }, 7), { accept: SSE, [HINT]: otherDigest(hint!) }), env);
-    expect(changed.status).toBe(200);
-    expect(changed.headers.get('content-type')).toContain('text/event-stream');
-    expect(sseMessages(await changed.text())).toEqual([
-      { jsonrpc: '2.0', method: 'notifications/tools/list_changed' },
-      expected,
-    ]);
+    const expected = await (await worker.fetch(post(t1.token, rpc('tools/call', LIST, 7)), env)).json();
+    const changed = await worker.fetch(post(t1.token, rpc('tools/call', LIST, 7), { accept: SSE, [HINT]: otherDigest(hint) }), env);
+    expect({ status: changed.status, stream: changed.headers.get('content-type')?.includes('text/event-stream'), messages: sseMessages(await changed.text()) })
+      .toEqual({ status: 200, stream: true, messages: [{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, expected] });
   });
 
   it('puts the notice in front of a refused tool and of a tool this caller cannot call', async () => {
     const { env, t1 } = await setup();
-    const { hint } = await initialize(env, t1.token);
-    const stale = { accept: SSE, [HINT]: otherDigest(hint!) };
+    const stale = { accept: SSE, [HINT]: otherDigest((await initialize(env, t1.token)).hint) };
     const refusedToday = await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: { op: 'purge' } })), env)).json();
     const unknownToday = await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'not_a_tool', arguments: {} })), env)).json();
-    const refused = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: { op: 'purge' } }), stale), env);
-    const unknown = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'not_a_tool', arguments: {} }), stale), env);
-    expect(sseMessages(await refused.text())).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, refusedToday]);
-    expect(sseMessages(await unknown.text())).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, unknownToday]);
+    expect(sseMessages(await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: { op: 'purge' } }), stale), env)).text()))
+      .toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, refusedToday]);
+    expect(sseMessages(await (await worker.fetch(post(t1.token, rpc('tools/call', { name: 'not_a_tool', arguments: {} }), stale), env)).text()))
+      .toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, unknownToday]);
   });
 
   it('keeps a late storage failure as a retryable JSON answer even when the hint names another digest', async () => {
@@ -134,56 +117,40 @@ describe('POST /mcp tool-list notice', () => {
     const { hint } = await initialize(e.env, t1.token);
     const fault = failingStatementCall(e.db, 'sessionBrowse.start', 1, { error: () => new Error('storage is away') });
     e.env.MYCO_DB = fault.store;
-    const res = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: {} }), { accept: SSE, [HINT]: otherDigest(hint!) }), e.env);
-    expect(fault.failures()).toBeGreaterThan(0);
+    const res = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_sessions', arguments: {} }), { accept: SSE, [HINT]: otherDigest(hint) }), e.env);
     const body = await res.json() as { error?: { data?: { code?: string } } };
-    expect({ status: res.status, json: res.headers.get('content-type')?.includes('application/json') === true, retry: res.headers.get('retry-after') !== null, code: body.error?.data?.code })
-      .toEqual({ status: 503, json: true, retry: true, code: 'unavailable' });
+    expect({ failures: fault.failures() > 0, status: res.status, json: jsonType(res), retry: res.headers.get('retry-after') !== null, code: body.error?.data?.code })
+      .toEqual({ failures: true, status: 503, json: true, retry: true, code: 'unavailable' });
   });
 
   it('answers JSON when the client does not accept an event stream, including a missing, wildcard, or zero-quality Accept', async () => {
     const { env, t1 } = await setup();
-    const { hint } = await initialize(env, t1.token);
-    const stale = otherDigest(hint!);
-    const call = (accept?: string) => worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), {
-      [HINT]: stale, ...(accept === undefined ? {} : { accept }),
-    }), env);
+    const stale = otherDigest((await initialize(env, t1.token)).hint);
     for (const accept of [undefined, 'application/json', '*/*', 'text/event-stream;q=0', 'application/json, text/event-stream;q=0']) {
-      const res = await call(accept);
-      expect({ accept, status: res.status, type: res.headers.get('content-type')?.includes('application/json') }).toEqual({ accept, status: 200, type: true });
-      expect((await res.json() as { id: number }).id).toBe(1);
+      const res = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { [HINT]: stale, ...(accept === undefined ? {} : { accept }) }), env);
+      expect({ accept, status: res.status, json: jsonType(res), id: (await res.json() as { id: number }).id }).toEqual({ accept, status: 200, json: true, id: 1 });
     }
   });
 
   it('answers a batch, a missing hint and an unreadable hint as JSON even when the client accepts an event stream', async () => {
     const { env, t1 } = await setup();
-    const { hint } = await initialize(env, t1.token);
-    const batch = await worker.fetch(post(t1.token, `[${rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }, 1)},${rpc('tools/list', {}, 2)}]`, { accept: SSE, [HINT]: otherDigest(hint!) }), env);
-    const missing = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE }), env);
-    const unreadable = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE, [HINT]: 'not-a-hint' }), env);
-    expect(batch.headers.get('content-type')).toContain('application/json');
-    expect(Array.isArray(await batch.json())).toBe(true);
-    expect(missing.headers.get('content-type')).toContain('application/json');
-    expect((await missing.json() as { result: unknown }).result).toBeDefined();
-    expect(unreadable.headers.get('content-type')).toContain('application/json');
-    expect((await unreadable.json() as { result: unknown }).result).toBeDefined();
+    const stale = otherDigest((await initialize(env, t1.token)).hint);
+    const batch = await worker.fetch(post(t1.token, `[${rpc('tools/call', LIST, 1)},${rpc('tools/list', {}, 2)}]`, { accept: SSE, [HINT]: stale }), env);
+    const missing = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE }), env);
+    const unreadable = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE, [HINT]: 'not-a-hint' }), env);
+    expect({ batch: jsonType(batch) && Array.isArray(await batch.json()), missing: jsonType(missing) && (await missing.json() as { result: unknown }).result !== undefined, unreadable: jsonType(unreadable) && (await unreadable.json() as { result: unknown }).result !== undefined })
+      .toEqual({ batch: true, missing: true, unreadable: true });
   });
 
   it('does not treat the hint as a permission, a session, or a 404, and keeps the request\'s default Project', async () => {
     const { env, t1, t2 } = await setup();
     const first = await initialize(env, t1.token);
     const other = await initialize(env, t2.token);
-    const stolen = await worker.fetch(post(t2.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE, [HINT]: first.hint! }), env);
-    expect(stolen.status).toBe(200);
-    expect((await stolen.json() as { result: { structuredContent: { result: { plans: unknown[] } } } }).result.structuredContent.result.plans).toEqual([]);
-    const unnamed = await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), {
-      accept: SSE, [HINT]: otherDigest(first.hint!), [PROJECT_HEADER]: 'proj_1',
-    }), env);
-    expect(unnamed.status).toBe(200);
-    const messages = sseMessages(await unnamed.text()) as Array<{ result?: { structuredContent?: { result?: { plans?: unknown[] } } } }>;
-    expect(messages[1]?.result?.structuredContent?.result?.plans).toEqual([]);
-    const unknown = await worker.fetch(post(t1.token, rpc('tools/list'), { [HINT]: other.hint! }), env);
-    expect(unknown.status).toBe(200);
+    const stolen = await worker.fetch(post(t2.token, rpc('tools/call', LIST), { accept: SSE, [HINT]: first.hint }), env);
+    const unnamed = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE, [HINT]: otherDigest(first.hint), [PROJECT_HEADER]: 'proj_1' }), env);
+    const unknown = await worker.fetch(post(t1.token, rpc('tools/list'), { [HINT]: other.hint }), env);
+    expect({ stolen: stolen.status, plans: (await stolen.json() as { result: { structuredContent: { result: { plans: unknown[] } } } }).result.structuredContent.result.plans, unnamed: unnamed.status, kept: (sseMessages(await unnamed.text()) as Array<{ result?: { structuredContent?: { result?: { plans?: unknown[] } } } }>)[1]?.result?.structuredContent?.result?.plans, unknown: unknown.status })
+      .toEqual({ stolen: 200, plans: [], unnamed: 200, kept: [], unknown: 200 });
   });
 
   it('does not write the connection hint into request logs', async () => {
@@ -192,35 +159,28 @@ describe('POST /mcp tool-list notice', () => {
     const lines: string[] = [];
     const original = console.log;
     console.log = (line: unknown) => { lines.push(String(line)); };
-    try {
-      await worker.fetch(post(t1.token, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE, [HINT]: otherDigest(hint!) }), env);
-    } finally {
-      console.log = original;
-    }
-    expect(lines.join('\n')).not.toContain(hint!);
-    expect(lines.join('\n')).not.toContain(otherDigest(hint!));
+    try { await worker.fetch(post(t1.token, rpc('tools/call', LIST), { accept: SSE, [HINT]: otherDigest(hint) }), env); }
+    finally { console.log = original; }
+    expect({ held: lines.join('\n').includes(hint), other: lines.join('\n').includes(otherDigest(hint)) }).toEqual({ held: false, other: false });
   });
 
   it('gives a grant and a run their own initialize hint, and notices a later call whose hint names another digest', async () => {
     const member = await setup();
-    const memberHint = (await initialize(member.env, member.t1.token)).hint!;
+    const memberHint = (await initialize(member.env, member.t1.token)).hint;
     const grantEnv = sqliteEnv();
     await issueMemberToken(grantEnv.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const grant = await issueExternalGrant(grantEnv.db, { projectId: 'proj_1' }, 'review bot', 'mem_machine_1', Date.now());
     const grantInit = await worker.fetch(grantPost(grant.key, rpc('initialize', INIT)), grantEnv.env);
-    const grantHint = grantInit.headers.get(HINT);
-    expect(((await grantInit.json()) as { result: { capabilities: { tools: { listChanged: boolean } } } }).result.capabilities.tools.listChanged).toBe(true);
-    expect(grantHint!.slice(-16)).not.toBe(memberHint.slice(-16));
-    const grantCall = await worker.fetch(grantPost(grant.key, rpc('tools/call', { name: 'myco_plans', arguments: { op: 'list' } }), { accept: SSE, [HINT]: otherDigest(grantHint!) }), grantEnv.env);
-    expect(sseMessages(await grantCall.text())[0]).toEqual({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
-
+    const grantHint = grantInit.headers.get(HINT)!;
+    expect({ listChanged: ((await grantInit.json()) as { result: { capabilities: { tools: { listChanged: boolean } } } }).result.capabilities.tools.listChanged, other: grantHint.slice(-16) !== memberHint.slice(-16) }).toEqual({ listChanged: true, other: true });
+    expect(sseMessages(await (await worker.fetch(grantPost(grant.key, rpc('tools/call', LIST), { accept: SSE, [HINT]: otherDigest(grantHint) }), grantEnv.env)).text())[0])
+      .toEqual({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
     const run = await runSetup();
     const runInit = await worker.fetch(post(run.harness.token, rpc('initialize', INIT)), run.env);
-    const runHint = runInit.headers.get(HINT);
-    expect(((await runInit.json()) as { result: { capabilities: { tools: { listChanged: boolean } } } }).result.capabilities.tools.listChanged).toBe(true);
-    expect(runHint!.slice(-16)).not.toBe(memberHint.slice(-16));
-    const runToday = await (await worker.fetch(post(run.harness.token, rpc('tools/call', { name: 'myco_run_spores', arguments: { op: 'list', project: 'proj_1' } })), run.env)).json();
-    const runChanged = await worker.fetch(post(run.harness.token, rpc('tools/call', { name: 'myco_run_spores', arguments: { op: 'list', project: 'proj_1' } }), { accept: SSE, [HINT]: otherDigest(runHint!) }), run.env);
-    expect(sseMessages(await runChanged.text())).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, runToday]);
+    const runHint = runInit.headers.get(HINT)!;
+    const runCall = { name: 'myco_run_spores', arguments: { op: 'list', project: 'proj_1' } };
+    const runToday = await (await worker.fetch(post(run.harness.token, rpc('tools/call', runCall)), run.env)).json();
+    expect({ listChanged: ((await runInit.json()) as { result: { capabilities: { tools: { listChanged: boolean } } } }).result.capabilities.tools.listChanged, other: runHint.slice(-16) !== memberHint.slice(-16), messages: sseMessages(await (await worker.fetch(post(run.harness.token, rpc('tools/call', runCall), { accept: SSE, [HINT]: otherDigest(runHint) }), run.env)).text()) })
+      .toEqual({ listChanged: true, other: true, messages: [{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }, runToday] });
   });
 });
