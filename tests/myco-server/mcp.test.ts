@@ -596,7 +596,7 @@ describe('POST /mcp over an External Agent grant', () => {
   it('refuses conversation content to a grant and names the summary call it can make', async () => {
     const { grant, callAs } = await grantSetup();
     const answer = (await callAs(grant.key, 'myco_sessions', { op: 'get', id: 'session', prompt_id: 'prompt', collection: 'responses' })).result;
-    expect({ ok: answer.ok, next: String(answer.error).includes('Next call: myco_sessions {"op":"get","id":"session"} without prompt_id or collection') }).toEqual({ ok: false, next: true });
+    expect(answer).toMatchObject({ ok: false, error: expect.stringContaining('Next call: myco_sessions {"op":"get","id":"session"} without prompt_id or collection') });
   });
 
   it('refuses every write, every admin read, myco_agent, an op outside the enum and an empty op exactly as a tool that does not exist', async () => {

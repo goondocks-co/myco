@@ -13,6 +13,9 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { failingStatementCall } from './helpers/store-faults.js';
+import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
+import { listedOfferForKind } from '@myco-server-worker/mcp/server.js';
+import { digestOfOffer } from '@myco-server-worker/mcp/offer-hint.js';
 
 const HINT = 'mcp-session-id';
 const SSE = 'application/json, text/event-stream';
@@ -123,13 +126,28 @@ describe('POST /mcp tool-list notice', () => {
       .toEqual({ failures: true, status: 503, json: true, retry: true, code: 'unavailable' });
   });
 
-  it('answers JSON when the client does not accept an event stream, including a missing, wildcard, or zero-quality Accept', async () => {
+  it('answers JSON when the client does not accept an event stream, including a missing, wildcard, quoted, or zero-quality Accept', async () => {
     const { env, t1 } = await setup();
     const stale = otherDigest((await initialize(env, t1.token)).hint);
-    for (const accept of [undefined, 'application/json', '*/*', 'text/event-stream;q=0', 'application/json, text/event-stream;q=0']) {
+    for (const accept of [undefined, 'application/json', '*/*', 'text/event-stream;q=0', 'text/event-stream;q = 0', 'application/json, text/event-stream;q=0', 'application/json;profile="foo,text/event-stream,bar"']) {
       const res = await worker.fetch(post(t1.token, rpc('tools/call', LIST), { [HINT]: stale, ...(accept === undefined ? {} : { accept }) }), env);
       expect({ accept, status: res.status, json: jsonType(res), id: (await res.json() as { id: number }).id }).toEqual({ accept, status: 200, json: true, id: 1 });
     }
+  });
+
+  it('keeps an SDK refusal of the request itself as JSON even when the hint names another digest', async () => {
+    const { env, t1 } = await setup();
+    const stale = { accept: SSE, [HINT]: otherDigest((await initialize(env, t1.token)).hint) };
+    const refused = await worker.fetch(post(t1.token, rpc('tools/call', {}), stale), env);
+    const body = await refused.json() as { id: number; error?: { code?: number } };
+    expect({ status: refused.status, json: jsonType(refused), id: body.id, code: body.error?.code }).toEqual({ status: 200, json: true, id: 1, code: -32602 });
+  });
+
+  it('changes the member digest when only visibility changes and the raw definitions stay the same', async () => {
+    const raw = JSON.stringify(TOOL_DEFINITIONS);
+    const hidden = listedOfferForKind('member');
+    const served = listedOfferForKind('member', [['myco_cortex', 'notifications']]);
+    expect({ raw: JSON.stringify(TOOL_DEFINITIONS), changed: await digestOfOffer(hidden) !== await digestOfOffer(served) }).toEqual({ raw, changed: true });
   });
 
   it('answers a batch, a missing hint and an unreadable hint as JSON even when the client accepts an event stream', async () => {

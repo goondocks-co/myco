@@ -91,7 +91,7 @@
     "tests/mcp/deployment-parity.test.ts": 27655,
     "tests/mcp/deployment-upstream.test.ts": 12,
     "tests/mcp/no-legacy-runtime.test.ts": 2821,
-    "tests/mcp/stdio-bridge-notice.test.ts": 2000,
+    "tests/mcp/stdio-bridge-notice.test.ts": 11000,
     "tests/mcp/stdio-bridge.test.ts": 250,
     "tests/member/auto-join-lock-contention.test.ts": 13862,
     "tests/member/auto-join-lock.test.ts": 6892,

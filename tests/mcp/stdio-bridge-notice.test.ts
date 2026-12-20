@@ -32,7 +32,8 @@ function scratch(prefix: string): string {
 function fakeDeployment() {
   let digest = 'aaaaaaaaaaaaaaaa';
   let issued = '';
-  let failNextCall = false;
+  let failNextList = false;
+  let listedAfterNotice = false;
   const seen: Array<{ method: string; hint: string | null }> = [];
   const server = Bun.serve({
     port: 0, hostname: '127.0.0.1',
@@ -44,22 +45,32 @@ function fakeDeployment() {
       seen.push({ method: message.method, hint });
       if (request.headers.get('authorization') !== `Bearer ${TOKEN}`) return new Response(null, { status: 401 });
       if (message.id === undefined) return new Response(null, { status: 202 });
-      if (message.method === 'tools/call' && failNextCall) { failNextCall = false; return new Response('unavailable', { status: 503 }); }
       if (message.method === 'initialize') {
         issued = `1.${crypto.randomUUID()}.${digest}`;
         return Response.json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params?.protocolVersion ?? '2025-03-26', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'fake', version: '1' } } }, { headers: { [HINT]: issued } });
       }
+      if (message.method === 'tools/list' && failNextList) { failNextList = false; listedAfterNotice = true; return new Response('unavailable', { status: 503 }); }
+      if (message.method === 'tools/list') listedAfterNotice = true;
       const result = message.method === 'tools/list' ? { tools: [{ name: 'myco_plans', inputSchema: { type: 'object' } }] } : { content: [{ type: 'text', text: 'listed' }], structuredContent: { result: { plans: [] } } };
       const body = { jsonrpc: '2.0', id: message.id, result };
       const stale = hint !== null && hint.endsWith(`.${digest}`) === false && /^1\.[0-9a-f-]{36}\.[0-9a-f]{16}$/.test(hint);
       if (message.method === 'tools/call' && stale && (request.headers.get('accept') ?? '').includes('text/event-stream')) {
-        return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\nevent: message\ndata: ${JSON.stringify(body)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+        const encoder = new TextEncoder();
+        return new Response(new ReadableStream({
+          async start(controller) {
+            controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`));
+            const deadline = Date.now() + 5_000;
+            while (!listedAfterNotice && Date.now() < deadline) await Bun.sleep(20);
+            controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(body)}\n\n`));
+            controller.close();
+          },
+        }), { headers: { 'content-type': 'text/event-stream' } });
       }
       return Response.json(body);
     },
   });
   stops.push(() => server.stop(true));
-  return { url: `http://127.0.0.1:${server.port}`, seen, change() { digest = 'bbbbbbbbbbbbbbbb'; }, dropNextCall() { failNextCall = true; }, issued: () => issued };
+  return { url: `http://127.0.0.1:${server.port}`, seen, change() { digest = 'bbbbbbbbbbbbbbbb'; }, failRefresh() { failNextList = true; listedAfterNotice = false; }, issued: () => issued };
 }
 
 async function connect(args: string[], env: Record<string, string>, cwd: string, rootsList?: string[]) {
@@ -93,12 +104,15 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
   expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['myco_plans']);
   const held = fake.issued();
   fake.change();
-  fake.dropNextCall();
+  fake.failRefresh();
+  const order: string[] = [];
+  client.setNotificationHandler('notifications/tools/list_changed', async () => { notices.push('changed'); order.push('notice'); });
   const answered = await client.callTool({ name: 'myco_plans', arguments: { op: 'list' } });
+  order.push('result');
   const deadline = Date.now() + 2_000;
   while (notices.length === 0 && Date.now() < deadline) await Bun.sleep(20);
-  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, hint: fake.seen.filter((row) => row.method === 'tools/call').at(-1)?.hint, inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
-    .toEqual({ plans: [], notices: ['changed'], hint: held, inits: [null] });
+  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, order, calls: fake.seen.filter((row) => row.method === 'tools/call').length, hint: fake.seen.filter((row) => row.method === 'tools/call').at(-1)?.hint, inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
+    .toEqual({ plans: [], notices: ['changed'], order: ['notice', 'result'], calls: 1, hint: held, inits: [null] });
 }
 
 it.skipIf(process.platform === 'win32')('keeps the connection hint across a plain rebuild and delivers the notice with the result', async () => {

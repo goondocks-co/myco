@@ -68,7 +68,8 @@ export const handleMcp = protocolOperation(async (admission, { env, projectId, b
   // A storage fault inside a call is the Deployment's failure, answered by the
   // pipeline as retryable; the transport's own answer to the throw is discarded.
   let fault: unknown;
-  const server = createProtocolServer(protocolContext(env, admission, { projectId, now, clock }), String(SERVER_PROTOCOL), (err) => { fault = err; });
+  let enteredTool = false;
+  const server = createProtocolServer(protocolContext(env, admission, { projectId, now, clock }), String(SERVER_PROTOCOL), (err) => { fault = err; }, () => { enteredTool = true; });
   await server.connect(transport);
   try {
     const request = new Request('https://deployment/mcp', {
@@ -86,7 +87,7 @@ export const handleMcp = protocolOperation(async (admission, { env, projectId, b
     }
 
     const presented = readSessionHint(sessionHint);
-    if (method === 'tools/call' && presented.kind === 'readable' && acceptsEventStream(accept) && response.status === 200) {
+    if (enteredTool && method === 'tools/call' && presented.kind === 'readable' && acceptsEventStream(accept) && response.status === 200) {
       const current = (await offerDigests())[offerKind(admission.principal.kind)];
       if (presented.digest !== current) return noticeThenAnswer(response);
     }
