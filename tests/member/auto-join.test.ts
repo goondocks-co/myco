@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  AUTO_JOIN_RETRY_MS, autoJoinDir, isLeft, JOIN_BUCKET, listJoinRequests, listPendingImports, queueImport, requestJoin, takeRepositoryLock, machineSalt, markLeft, markSweepDone, placeRepository, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, sweepDone,
+  AUTO_JOIN_RETRY_MS, autoJoinDir, isLeft, JOIN_BUCKET, listJoinRequests, listPendingImports, queueImport, requestJoin, takeRepositoryLock, machineSalt, markLeft, markSweepDone, placeRepository, askedAbout, enclosingFolders, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, sweepDone,
 } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -36,6 +36,7 @@ import { helperLogPath, kickHelper, runHelper, type HelperPass } from '@myco/mem
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { defaultDeploymentPath } from '@myco/member/default-deployment.js';
 import { RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { autoJoinHold } from '@myco/member/auto-join-hook.js';
@@ -159,16 +160,29 @@ describe('where a repository stands', () => {
     expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, leaves)).toBe('eligible');
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, leaves)).toBe('outside_folders');
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, { ...leaves, connectRoots: { [rootKeyFor(outside, mycoHome)]: '' } })).toBe('connected');
-    // A folder never asked about, or a repository dismissed from "Needs you", is quiet; a captured folder still wins.
-    expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, { ...leaves, quietRoots: [base] })).toBe('quiet');
-    expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, { ...leaves, quietRoots: [base] })).toBe('eligible');
-    expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, { ...leaves, dismissedRoots: { [rootKeyFor(outside, mycoHome)]: 'gadget' } })).toBe('quiet');
-    expect(notCapturedNotice({ outcome: 'outside_folders', serverUrl: 'https://s', placement: 'quiet' }, [], null)).toBeNull();
+    // A folder never asked about, by its path or its key, or a dismissal, ends the question wherever the repository lies.
+    for (const root of [inside, outside]) {
+      const repo = { root, rootKey: rootKeyFor(root, mycoHome) }, none = { quietRoots: [], quietFolders: {}, dismissedRoots: {} };
+      const asked = (over: Partial<Parameters<typeof askedAbout>[1]>) => askedAbout(repo, { ...none, ...over }, mycoHome);
+      expect([asked({}), asked({ quietRoots: [path.join(base, 'else')] }), asked({ quietFolders: { [repo.rootKey]: 'itself' } })]).toEqual([true, true, true]);
+      expect([asked({ quietRoots: [base] }), asked({ quietFolders: { [rootKeyFor(base, mycoHome)]: 'base' } }), asked({ dismissedRoots: { [repo.rootKey]: 'x' } })]).toEqual([false, false, false]);
+    }
+    expect(notCapturedNotice({ outcome: 'outside_folders', serverUrl: 'https://s' }, { autoJoinRoots: [], asked: false }, null)).toBeNull();
     // `~/` names a folder under the home folder; a relative entry names none.
     expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, { autoJoinRoots: ['~/Repos', 'Repos'], connectRoots: {} }, { home: base })).toBe('eligible');
     expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, { autoJoinRoots: ['Repos'], connectRoots: {} }, { home: base })).toBe('outside_folders');
     // `~\` is the home folder too, as a Windows machine writes it, on every platform.
     expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, { autoJoinRoots: ['~\\Repos'], connectRoots: {} }, { home: base })).toBe('eligible');
+  });
+
+  it('names at most three folders around a repository, nearest first, below the home and every captured folder, each by one key however it is reached', () => {
+    const named = (root: string, captured: string[] = []) => enclosingFolders(root, captured, mycoHome, { home: base }).map(({ name }) => name);
+    const deep = repository(path.join(base, 'a', 'b', 'c', 'd'), 'deep', null);
+    expect([named(deep), named(repository(path.join(base, 'a'), 'near', null)), named(repository(base, 'top', null))]).toEqual([['d', 'c', 'b'], ['a'], []]);
+    expect([named(deep, [path.join(base, 'a', 'b')]), named(deep, ['~/a/b/c/d'])]).toEqual([['d', 'c'], []]);
+    fs.symlinkSync(path.join(base, 'a', 'b'), path.join(base, 'linked'));
+    expect(enclosingFolders(path.join(base, 'linked', 'c', 'd', 'deep'), [], mycoHome, { home: base })).toEqual(enclosingFolders(deep, [], mycoHome, { home: base }));
+    expect(enclosingFolders(deep, [], mycoHome, { home: base })[0]!.key).toBe(rootKeyFor(path.dirname(deep), mycoHome));
   });
 
   it('reads only the capture folders the one capture folder rule accepts, whatever the cache holds', () => {
@@ -534,7 +548,7 @@ describe('myco member auto-join', () => {
     };
     await joinPass(mycoHome, { fetch: older })(Date.now() + 60_000, { force: false });
     expect(uncaptured()).toHaveLength(1);
-    expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)).toMatchObject({ placement: 'quiet', detail: expect.stringContaining('state must be') });
+    expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)).toMatchObject({ asked: false, detail: expect.stringContaining('state must be') });
     expect((await join(['--root', root]))[0]).toEqual({ root, result: 'outside_folders' });
     expect(uncaptured()).toEqual([]);
     expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)).not.toHaveProperty('detail');
@@ -597,6 +611,43 @@ describe('myco member auto-join', () => {
     expect([held[0]! > 0, listPending({ mycoHome, now: Date.now() })[0]!.records >= held[0]!, uncaptured()]).toEqual([true, true, []]);
     await enterProjects(rig.env.db, `mem_${TEST_MACHINE_ID}`, 'proj_1');
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', projectId: 'proj_1' });
+  });
+
+  it.each(['no_remote', 'refused', 'archived', 'auto_create_off', 'no_project'] as const)('asks nothing of a captured folder never asked about where a repository does not join (%s), holds its work, and asks again once the folder is removed', async (reason) => {
+    const sql = (text: string, ...values: Array<string | number>) => rig.env.sqlite.run(text, values);
+    const scratch = path.join(base, 'Repos', 'scratch'), member = `mem_${TEST_MACHINE_ID}`;
+    const root = repository(scratch, 'widget', reason === 'no_remote' ? null : 'https://github.com/acme/widget.git');
+    const known = repository(scratch, 'known', 'https://github.com/acme/known.git');
+    sql("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/known','proj_1',1)");
+    await enterProjects(rig.env.db, member, 'proj_1');
+    if (reason === 'refused') sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO projects(project_id,name,created_at) SELECT 'proj_full_'||i,'full '||i,1 FROM n`, MAX_PROJECTS);
+    if (reason === 'archived' || reason === 'no_project') {
+      sql("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('proj_other','other',1,?)", ...(reason === 'archived' ? [1] : [null as never]));
+      sql("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_other',1)");
+    }
+    if (reason === 'auto_create_off') sql("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',1,'mem_admin')");
+    if (reason === 'archived') await enterProjects(rig.env.db, member, 'proj_other');
+    sql(`UPDATE members SET role='member' WHERE id=?`, member);
+    const prompt = async (session: string) => {
+      const started = await runHook('session-start', { session_id: session, hook_event_name: 'SessionStart', transcript_path: transcript(root, session), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+      const asked = await runHook('user-prompt-submit', { session_id: session, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+      return (started.stdout + asked.stdout).includes('is not capturing this repository yet');
+    };
+    const listed = reason === 'no_project' ? [] : ['widget'], missed: Awaited<ReturnType<typeof join>> = [{ root, result: 'missed', reason }];
+
+    expect(await join(['--root', root])).toEqual(missed);
+    expect([uncaptured().map((row) => row.label), await prompt('before')]).toEqual([listed, true]);
+
+    const [folder] = enclosingFolders(root, [path.join(base, 'Repos')], mycoHome);
+    sql(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES(?,'capture.quiet_folders',?,1,?)`, TEST_MACHINE_ID, JSON.stringify({ [folder!.key]: folder!.name }), member);
+    expect(await join(['--root', root])).toEqual(missed);
+    expect([folder!.name, uncaptured(), await prompt('during')]).toEqual(['scratch', [], false]);
+    expect(listPending({ mycoHome, now: Date.now() }).map((held) => [held.root, held.sessions])).toEqual([[root, 2]]);
+    expect((await join(['--root', known]))[0]).toMatchObject({ result: 'joined', projectId: 'proj_1' });
+
+    sql(`DELETE FROM machine_settings WHERE leaf='capture.quiet_folders'`);
+    expect(await join(['--root', root])).toEqual(missed);
+    expect([uncaptured().map((row) => row.label), await prompt('after')]).toEqual([listed, true]);
   });
 
   it('leaves a repository a join already connected as it stands, wherever it lies, and reports none of it', async () => {
@@ -745,8 +796,9 @@ describe('what a machine sends about a repository', () => {
     for (const r of [root, outside]) await runAutoJoin(['--root', r], { mycoHome, fetch: spy.fetch, stdout: () => {}, stderr: () => {} });
     const sent = spy.requests.filter((r) => r.path.startsWith('/members/projects/resolve') || r.path.startsWith('/members/uncaptured')).map((r) => JSON.parse(r.body!) as Record<string, unknown>);
     expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(sent.map((body) => body.folders)).toEqual([[], [{ key: rootKeyFor(path.join(base, 'elsewhere'), mycoHome), name: 'elsewhere' }]]);
     for (const body of sent) {
-      expect(Object.keys(body).every((k) => ['rootKey', 'label', 'remote', 'reason', 'state', 'held', 'sessions'].includes(k))).toBe(true);
+      expect(Object.keys(body).every((k) => ['rootKey', 'label', 'remote', 'reason', 'state', 'held', 'sessions', 'folders', 'asked'].includes(k))).toBe(true);
       const { rootKey, ...metadata } = body;
       expect(rootKey).toMatch(/^[0-9a-f]{32}$/);
       if (typeof body.remote === 'string') {

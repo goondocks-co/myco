@@ -8,7 +8,7 @@ import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, machineUpdateReport, machineUp
  * other member reaches. A machine receives its own set on its session start (`machineBlockFor`), and on nothing it
  * does not claim. A capture leaf at its default holds no row. An update request holds a value and its canonical id.
  */
-import { DISMISSED_ROOTS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, isMachineSettingsRevision, parseMachineSettingsRevision, resolveMachineSetting, type MachineSettingLeaf } from '@goondocks/myco-shared/member-protocol';
+import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, isMachineSettingsRevision, parseMachineSettingsRevision, resolveMachineSetting, type EnclosingFolder, type MachineSettingLeaf } from '@goondocks/myco-shared/member-protocol';
 import { DEPLOYMENT_TARGETS, type EffectiveSetting, type SettingSource } from '@goondocks/myco-shared/settings-contract';
 import { sha256Hex } from '../hash.js';
 import type { RelationalStore } from './adapters.js';
@@ -342,6 +342,21 @@ export function dismissMachineRoot(
     ? `this machine already holds ${limit} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one`
     : refused);
 }
+
+/** Never ask about any repository of a machine in one folder, known by its key and listed by its name. */
+export function quietMachineFolder(
+  db: RelationalStore, { machineId, folder, actor, now }: { machineId: string; folder: EnclosingFolder; actor: string; now: number }, alongside: Alongside = {},
+): Promise<RootsWrite> {
+  const limit = MACHINE_SETTING_SPECS[QUIET_FOLDERS_LEAF].maxItems;
+  return editMachineRoots(db, machineId, actor, now, [{ leaf: QUIET_FOLDERS_LEAF, edit: current => ({ ...current, [folder.key]: folder.name }) }], alongside,
+    (_edit, { refused, current }) => Object.keys(current ?? {}).length >= limit
+      ? `this machine already holds ${limit} folders Myco never asks about; remove some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{key}/restore and {"folder":true} for one`
+      : refused);
+}
+
+/** Ask again about the repositories in a folder chosen by its key. */
+export const restoreMachineFolder = (db: RelationalStore, machineId: string, key: string, actor: string, now: number, alongside: Alongside = {}): Promise<RootsWrite> =>
+  editMachineRoots(db, machineId, actor, now, [without(QUIET_FOLDERS_LEAF, key)], alongside);
 
 /** Ask again about a dismissed repository: a later report of it is listed. `optional` leaves a list that cannot be read as it is. */
 export const restoreMachineRoot = (

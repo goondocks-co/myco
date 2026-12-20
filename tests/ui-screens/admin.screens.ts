@@ -488,6 +488,9 @@ test.describe('People and machines and the admin pages, as a member', () => {
         await expect(captured.getByRole('list', { name: 'Folders it captures' })).toHaveText('~/Repos');
         await expect(captured.getByRole('textbox', { name: 'Folder to capture' })).toBeVisible();
         await expect(dialog.getByRole('region', { name: 'Extra plan folders' })).toBeVisible();
+        const unasked = dialog.getByRole('region', { name: 'Folders you chose in Needs you' });
+        await expect(unasked).toContainText('experiments');
+        await expect(unasked.getByRole('button', { name: 'Ask again about experiments' })).toBeVisible();
         const connections = dialog.getByRole('region', { name: 'Connected repositories' });
         await expect(connections).toContainText('1 repository was connected');
         await expect(connections.getByRole('button', { name: 'Remove entries that no longer apply' })).toBeVisible();

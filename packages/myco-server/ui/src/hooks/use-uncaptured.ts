@@ -31,12 +31,12 @@ export function useConnectUncaptured() {
   });
 }
 
-/** Stop asking about one of them, and with a folder, about every repository under it on that machine; the list is read again after. */
+/** Stop asking about one of them, or about every repository in a folder: one named by its path on that machine, or by the key of a folder around this one. The list and that machine's settings are read again after. */
 export function useDismissUncaptured() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ item, folder }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'>; folder?: string }) =>
-      postJson<DismissAnswer>(`/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/dismiss`, (folder === undefined ? {} : { folder }) satisfies DismissRequest),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['uncaptured'] }),
+    mutationFn: ({ item, ...folder }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'> } & DismissRequest) =>
+      postJson<DismissAnswer>(`/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/dismiss`, folder),
+    onSuccess: (_answer, { item }) => Promise.all([['uncaptured'], ['machine-settings', item.machineId]].map((queryKey) => client.invalidateQueries({ queryKey }))),
   });
 }

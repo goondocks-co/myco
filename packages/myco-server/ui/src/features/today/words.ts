@@ -406,6 +406,9 @@ const HARNESS_REPAIR_TITLE: Readonly<Record<Extract<AttentionItem, { kind: 'harn
 /** The viewer's own machine a repository sits on, by the name they gave it. */
 export const repositoryMachine = (item: Pick<UncapturedRootItem, 'machineName'>): string => item.machineName?.trim() || 'your machine';
 
+/** What a waiting repository is called: its folder name, with the folder it lies in where another one shares the name. */
+export const waitingName = (item: Pick<UncapturedRootItem, 'label' | 'within'>): string => item.within === null ? item.label : `${item.label} in ${item.within}`;
+
 const REASON_WORDS: Readonly<Record<UncapturedReason, (machine: string) => string>> = {
   outside_folders: (machine) => `It’s outside the folders ${machine} captures.`,
   no_remote: () => 'It has no git remote, so Myco can’t tell which project it belongs to.',
@@ -435,7 +438,7 @@ export interface RepositoryWords {
 export function repositoryWords(item: UncapturedRootItem, now: number): RepositoryWords {
   const machine = repositoryMachine(item);
   return {
-    title: `${item.label} isn’t being captured yet`,
+    title: `${waitingName(item)} isn’t being captured yet`,
     detail: REASON_WORDS[item.reason](machine),
     held: HELD_WORDS[item.held](machine),
     seen: `${count(item.misses, 'session')} on ${machine} so far, most recently ${agoWords(item.lastSeenAt, now)}.`,

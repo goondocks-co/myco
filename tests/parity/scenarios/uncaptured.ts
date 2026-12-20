@@ -5,7 +5,7 @@ import { browser, deviceMachine, person, stopMember } from '../clients/identity.
 /**
  * Repositories a machine joins by itself, or cannot (#1547), on both targets: a repository joins the project created
  * for it, and every clone of it the same project; one a machine cannot capture is listed on the dashboard to its own
- * member and to an administrator, and never to another member, who can neither read, connect nor dismiss it.
+ * member alone, with those in one folder as one, and no other member can read, connect or dismiss it.
  */
 export const uncaptured: ParityScenario = {
   name: 'auto-join: a repository joins one project for every clone, and a member reads and connects only their own',
@@ -64,6 +64,16 @@ export const uncaptured: ParityScenario = {
       expect((await dismiss(owner, { folder: '~/scratch' })).status).toBe(200);
       expect(await machine(mineHeaders, '/members/uncaptured', { rootKey: keyOf(4), label: 'mine', reason: 'outside_folders' })).toEqual({ persisted: false });
       expect(await listed(owner)).toEqual([]);
+
+      // Three in one folder are asked about as one, by a name its own member alone reads; one choice ends it for them and any made later.
+      const claude = { key: `f${now.toString(16)}`.padEnd(32, '0'), name: `claude-${now}` };
+      const inFolder = (n: number) => machine(mineHeaders, '/members/uncaptured', { rootKey: keyOf(n), label: `s${n}`, reason: 'outside_folders', folders: [claude] });
+      for (const n of [5, 6, 7]) expect(await inFolder(n)).toEqual({ persisted: true });
+      const groups = async (headers: Record<string, string>) => ((await (await fetch(`${target.url}/api/uncaptured`, { headers })).json()) as { groups: unknown[] }).groups;
+      expect(await groups(owner)).toContainEqual(expect.objectContaining({ machineId: MACHINE_ID, folder: claude, repositories: 3 }));
+      expect(JSON.stringify(await groups(asOther))).not.toContain(claude.name);
+      const never = await fetch(`${target.url}/api/uncaptured/${MACHINE_ID}/${keyOf(5)}/dismiss`, { method: 'POST', headers: owner, body: JSON.stringify({ folderKey: claude.key }) });
+      expect([never.status, await inFolder(8), await listed(owner)]).toEqual([200, { persisted: false }, []]);
     } finally {
       if (created !== null) expect((await browser(target, `/api/projects/${created}/archive`, target.ownerHeaders(), {})).status).toBe(200);
       if (otherMember !== null) await stopMember(target, otherMember);

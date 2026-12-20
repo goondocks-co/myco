@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { HELD_CAPTURE_TTL_DAYS, type HeldState, type UncapturedReason, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { ENCLOSING_FOLDERS_MAX, HELD_CAPTURE_TTL_DAYS, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal, type EnclosingFolder, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { resolveRepositoryProjectRoot, isSafeProjectRoot } from '../project-root.js';
 import { canonicalPath, canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
@@ -34,7 +34,7 @@ import { repositoryName, repositoryRemote } from '@myco/utils/git.js';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
-import { machineAutoJoinLeaves } from './machine-settings.js';
+import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import { isProjectId } from './constants.js';
 import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
@@ -157,11 +157,8 @@ export interface Repository {
   remote: string | null;
 }
 
-/**
- * Where a repository stands for auto-join on this machine: `quiet` lies outside the captured folders and either under
- * a folder the member never wants asked about, or dismissed from "Needs you".
- */
-export type Placement = 'eligible' | 'connected' | 'outside_folders' | 'quiet';
+/** Where a repository stands for joining on this machine. Whether its person is asked about it is `askedAbout`'s alone. */
+export type Placement = 'eligible' | 'connected' | 'outside_folders';
 
 /** What the last attempt for a repository came to. */
 export type AutoJoinOutcome = 'joined' | 'missed' | 'outside_folders' | 'unreachable';
@@ -189,7 +186,9 @@ export interface AutoJoinState {
   /** When this machine last reported the repository for "Needs you", and the hold it reported then. */
   reportedAt?: number;
   reportedHeld?: HeldState;
-  /** When the Deployment took this machine's word that the repository is never to be asked about (`state: quiet`). */
+  /** `false` where the settings the attempt read say its person is never asked about it. */
+  asked?: false;
+  /** When the Deployment took this machine's word that the repository is never to be asked about. */
   quietAt?: number;
   /** The last attempt suppressed a connection through a local origin. */
   quietOrigin?: true;
@@ -326,7 +325,7 @@ export function autoJoinIdentityIssues(mycoHome: string): Array<{ kind: 'opt-out
 }
 
 /** Saved connection choices follow proven aliases; an unattributed choice cannot become a default join. */
-export function autoJoinLeavesFor(rootKey: string, serverUrl: string, mycoHome: string): ReturnType<typeof machineAutoJoinLeaves> & { connectionRootKey: string | null } {
+export function autoJoinLeavesFor(rootKey: string, serverUrl: string, mycoHome: string): AutoJoinLeaves & { connectionRootKey: string | null } {
   const leaves = machineAutoJoinLeaves(serverUrl, mycoHome);
   const keys = compatibleRootKeys(rootKey, mycoHome).filter(key => Object.prototype.hasOwnProperty.call(leaves.connectRoots, key));
   const choices = [...new Set(keys.map(key => leaves.connectRoots[key]!))];
@@ -407,21 +406,61 @@ export function folderOf(entry: string, home: string): string | null {
   return path.isAbsolute(entry) ? entry : null;
 }
 
-/** Where a repository stands: told to connect, under a folder the machine captures, outside them, or never asked about. */
+/** Whether `root` lies in one of the folders a setting names. */
+function underAny(root: string, entries: readonly string[], home: string): boolean {
+  const at = real(root);
+  return entries.map((entry) => folderOf(entry, home)).some((folder) => folder !== null && within(at, real(folder)));
+}
+
+/**
+ * Where a repository stands for joining: told to connect, or a clone of a connected repository on this machine; under a
+ * folder the machine captures; or outside them. A dismissed repository does not follow its origin.
+ */
 export function placeRepository(
   repo: Pick<Repository, 'root' | 'rootKey'>,
-  leaves: { autoJoinRoots: readonly string[]; connectRoots: Readonly<Record<string, string>>; quietRoots?: readonly string[]; dismissedRoots?: Readonly<Record<string, string>> },
+  leaves: Pick<AutoJoinLeaves, 'autoJoinRoots' | 'connectRoots'> & Partial<Pick<AutoJoinLeaves, 'dismissedRoots'>>,
   opts: { home?: string; connectedOrigin?: boolean } = {},
 ): Placement {
-  if (Object.prototype.hasOwnProperty.call(leaves.connectRoots, repo.rootKey)) return 'connected';
+  if (Object.hasOwn(leaves.connectRoots, repo.rootKey)) return 'connected';
+  if (opts.connectedOrigin && !Object.hasOwn(leaves.dismissedRoots ?? {}, repo.rootKey)) return 'connected';
+  return underAny(repo.root, leaves.autoJoinRoots, opts.home ?? os.homedir()) ? 'eligible' : 'outside_folders';
+}
+
+/** Every folder around `root`, nearest first, in the spelling the disk holds. */
+function* foldersAround(root: string): Generator<string> {
+  for (let at = canonicalPath(root), parent = path.dirname(at); parent !== at; at = parent, parent = path.dirname(at)) yield parent;
+}
+
+const folderKeyFor = (folder: string, mycoHome: string): string => saltedRootKey(canonicalRootIdentity(folder), mycoHome);
+
+/**
+ * Whether the person is asked about a repository that did not join: never where they dismissed it, or where it lies in a
+ * folder they said never to ask about, by its path or by its key. Where it lies for joining makes no difference.
+ */
+export function askedAbout(
+  repo: Pick<Repository, 'root' | 'rootKey'>, leaves: Pick<AutoJoinLeaves, 'quietRoots' | 'quietFolders' | 'dismissedRoots'>, mycoHome: string, opts: { home?: string } = {},
+): boolean {
+  if (Object.hasOwn(leaves.dismissedRoots, repo.rootKey) || underAny(repo.root, leaves.quietRoots, opts.home ?? os.homedir())) return false;
+  if (Object.keys(leaves.quietFolders).length === 0) return true;
+  for (const folder of foldersAround(repo.root)) if (Object.hasOwn(leaves.quietFolders, folderKeyFor(folder, mycoHome))) return false;
+  return true;
+}
+
+/**
+ * The folders around a repository that "Needs you" may group it by, nearest first: none that is, or holds, the home
+ * folder or a folder the machine captures. A folder whose name no report may carry is left out.
+ */
+export function enclosingFolders(root: string, autoJoinRoots: readonly string[], mycoHome: string, opts: { home?: string } = {}): EnclosingFolder[] {
   const home = opts.home ?? os.homedir();
-  const at = real(repo.root);
-  const under = (entries: readonly string[]) => entries
-    .map((entry) => folderOf(entry, home))
-    .some((folder) => folder !== null && within(at, real(folder)));
-  if (!opts.connectedOrigin && under(leaves.autoJoinRoots)) return 'eligible';
-  if (under(leaves.quietRoots ?? []) || Object.prototype.hasOwnProperty.call(leaves.dismissedRoots ?? {}, repo.rootKey)) return 'quiet';
-  return opts.connectedOrigin ? 'connected' : 'outside_folders';
+  const bounds = [home, ...autoJoinRoots.flatMap((entry) => folderOf(entry, home) ?? [])].map((folder) => canonicalRootIdentity(folder));
+  const named: EnclosingFolder[] = [];
+  for (const folder of foldersAround(root)) {
+    const identity = canonicalRootIdentity(folder);
+    if (named.length === ENCLOSING_FOLDERS_MAX || bounds.some((bound) => within(bound, identity))) break;
+    const name = path.basename(folder);
+    if (repositoryLabelRefusal(name, REPOSITORY_LABEL_MAX) === null) named.push({ key: saltedRootKey(identity, mycoHome), name });
+  }
+  return named;
 }
 
 function readStateFile(file: string): AutoJoinState | null {
@@ -506,16 +545,16 @@ export function reportMaintenance(mycoHome: string): { states: AutoJoinState[]; 
 export const needsReportMaintenance = (state: AutoJoinState): boolean =>
   state.outcome !== 'joined' || state.originReportPending === true;
 
-/** A gone or silent folder, a joined local clone, or a quiet placement can withdraw an outstanding report. */
+/** A gone or silent folder, a joined local clone, or a repository no longer asked about can withdraw an outstanding report. */
 export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'withdrawn' | 'quiet' | null {
   if (!needsReportMaintenance(state)) return null;
   if (pathIsAbsent(state.root)) return 'withdrawn';
   if (fs.existsSync(state.root) && silentRepository(state.root, { mycoHome })) return 'withdrawn';
   if (state.originReportPending && readRegistryEntryResult(state.root, mycoHome).status === 'present') return 'withdrawn';
   if (state.outcome === 'joined') return null;
-  return state.quietAt === undefined && (state.reportedAt !== undefined || state.placement === 'quiet')
+  return state.quietAt === undefined && (state.reportedAt !== undefined || state.asked === false)
     && readRegistryEntryResult(state.root, mycoHome).status === 'missing'
-    && placeRepository(state, machineAutoJoinLeaves(state.serverUrl, mycoHome), { connectedOrigin: state.quietOrigin }) === 'quiet' ? 'quiet' : null;
+    && !askedAbout(state, machineAutoJoinLeaves(state.serverUrl, mycoHome), mycoHome) ? 'quiet' : null;
 }
 
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */
@@ -531,10 +570,10 @@ export function nextAttemptAfter(now: number, repeats: number): number {
   return now + Math.min(AUTO_JOIN_RETRY_MS * 2 ** Math.max(0, repeats - 1), AUTO_JOIN_RETRY_MAX_MS);
 }
 
-/** Whether the settings a hook holds now place a repository elsewhere than the last attempt found it. */
-export function settingsMoved(state: AutoJoinState | null, placement: Placement, connectTo: string | null): boolean {
+/** Whether the settings a hook holds now place a repository elsewhere than the last attempt found it, or answer otherwise whether its person is asked about it. */
+export function settingsMoved(state: AutoJoinState | null, { placement, connectTo, asked }: { placement: Placement; connectTo: string | null; asked: boolean }): boolean {
   if (state === null || state.outcome === 'joined' || state.placement === undefined) return false;
-  return state.placement !== placement || (state.connectTo ?? null) !== connectTo;
+  return state.placement !== placement || (state.connectTo ?? null) !== connectTo || (state.asked !== false) !== asked;
 }
 
 /**
@@ -564,15 +603,16 @@ export function markSweepDone(mycoHome: string, now: number): void {
  * otherwise. A repository left and then connected from "Needs you" is no longer left.
  */
 export function joinStanding(root: string, rootKey: string, serverUrl: string, mycoHome: string, now: number): {
-  standing: 'left' | 'due' | 'waiting' | 'busy'; leaves: ReturnType<typeof machineAutoJoinLeaves>; state: AutoJoinState | null;
+  standing: 'left' | 'due' | 'waiting' | 'busy'; leaves: AutoJoinLeaves; state: AutoJoinState | null; asked: boolean;
 } {
   const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
   const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, rootKey) ? leaves.connectRoots[rootKey]! : null;
   const state = readAutoJoinState(rootKey, mycoHome, serverUrl);
   const left = leftForConnection(rootKey, mycoHome, connectTo);
-  if (left !== 'ready') return { standing: left, leaves, state };
-  const moved = settingsMoved(state, placeRepository({ root, rootKey }, leaves, { connectedOrigin: state?.quietOrigin }), connectTo);
-  return { standing: moved || autoJoinDue(state, now) ? 'due' : 'waiting', leaves, state };
+  const asked = askedAbout({ root, rootKey }, leaves, mycoHome);
+  if (left !== 'ready') return { standing: left, leaves, state, asked };
+  const moved = settingsMoved(state, { placement: placeRepository({ root, rootKey }, leaves, { connectedOrigin: state?.quietOrigin }), connectTo, asked });
+  return { standing: moved || autoJoinDue(state, now) ? 'due' : 'waiting', leaves, state, asked };
 }
 
 /** A repository a hook asked the helper to try joining, when, and for which Deployment. */
@@ -722,14 +762,13 @@ const CONNECT_HINT = 'or run `myco member join` in it';
 
 /**
  * What the person is told about a repository that is not captured, as the last attempt found it, or null where there is
- * nothing to tell: a repository that joined, or one whose attempt could not reach the Deployment and is tried again.
- * What is held of it is said too: held for the TTL, or held no more, past the cap or with age.
+ * nothing to tell: a repository that joined, one they are never asked about, or one whose attempt could not reach the
+ * Deployment and is tried again. What is held of it is said too: held for the TTL, or held no more, past the cap or with age.
  */
 export function notCapturedNotice(
-  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail' | 'serverUrl' | 'placement'>, autoJoinRoots: readonly string[], end: Pick<HeldEnd, 'held'> | null,
+  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail' | 'serverUrl'>, { autoJoinRoots, asked }: { autoJoinRoots: readonly string[]; asked: boolean }, end: Pick<HeldEnd, 'held'> | null,
 ): string | null {
-  // The member asked never to be asked about it: nothing is said.
-  if (state.placement === 'quiet') return null;
+  if (!asked) return null;
   const where = `"Needs you" on ${state.serverUrl}`;
   const held = end?.held === 'full'
     ? `What your agents do here is no longer held: this machine held the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.`

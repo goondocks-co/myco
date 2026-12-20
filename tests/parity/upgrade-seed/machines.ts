@@ -48,7 +48,7 @@ export async function seedMachines(target: SeedTarget, stamp: number): Promise<M
   const listed = (await owner(target, '/api/status')).body.harnesses as Array<{ machineId: string }>;
   expect(listed.some((fact) => fact.machineId === machineId)).toBe(true);
   const uncaptured = await fetch(`${target.url}/members/uncaptured`, {
-    method: 'POST', headers: { ...headers(), 'content-type': 'application/json' }, body: JSON.stringify({ rootKey, label: 'scratch', reason: 'outside_folders' }),
+    method: 'POST', headers: { ...headers(), 'content-type': 'application/json' }, body: JSON.stringify({ rootKey, label: 'scratch', reason: 'outside_folders', folders: [{ key: rootKey, name: 'work' }] }),
   });
   expect(uncaptured.status).toBe(200);
   const machineSetting = await owner(target, `/api/machines/${machineId}/settings/${MACHINE_LEAF}`, { method: 'PUT', body: JSON.stringify({ value: ['docs/plans', 'notes'] }) });

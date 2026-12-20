@@ -1,3 +1,4 @@
+import type { EnclosingFolder } from '@goondocks/myco-shared/member-protocol';
 import { HARNESS_MEMBER_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects, Page } from '../../read/scope.js';
@@ -9,7 +10,8 @@ import { projectRemoteNameSql } from '../storage/project-remote-name.js';
 
 /**
  * The repositories machines in contact could not capture, as "Needs you" shows them: a member's own, whatever
- * their role, for only they can connect or dismiss one. A repository is named by its folder name.
+ * their role, for only they can connect or dismiss one. A repository is named by its folder name, and the folders
+ * around it by theirs, which no one else reads.
  */
 
 /** One repository a machine could not capture. */
@@ -24,22 +26,32 @@ export interface UncapturedRoot {
   held: string;
   firstSeenAt: number;
   lastSeenAt: number;
+  folders: readonly EnclosingFolder[];
 }
 
-interface UncapturedRow {
-  machine_id: string; root_key: string; member_id: string; member_label: string | null; label: string; remote: string | null;
-  reason: string; misses: number; held: string; first_seen_at: number; last_seen_at: number;
+/** What sorting waiting repositories into folders reads of each. */
+export type WaitingRoot = Pick<UncapturedRoot, 'machineId' | 'rootKey' | 'label' | 'held' | 'folders'>;
+
+interface WaitingRow { machine_id: string; root_key: string; label: string; held: string; folders: string | null }
+interface UncapturedRow extends WaitingRow {
+  member_id: string; member_label: string | null; remote: string | null;
+  reason: string; misses: number; first_seen_at: number; last_seen_at: number;
 }
 
-const toRoot = (row: UncapturedRow): UncapturedRoot => ({
+const toWaiting = (row: WaitingRow): WaitingRoot => ({
   machineId: row.machine_id,
   rootKey: row.root_key,
-  member: { id: row.member_id, label: row.member_id === HARNESS_MEMBER_ID ? 'Myco' : row.member_label },
   label: row.label,
+  held: row.held,
+  folders: row.folders === null ? [] : JSON.parse(row.folders) as EnclosingFolder[],
+});
+
+const toRoot = (row: UncapturedRow): UncapturedRoot => ({
+  ...toWaiting(row),
+  member: { id: row.member_id, label: row.member_id === HARNESS_MEMBER_ID ? 'Myco' : row.member_label },
   remote: row.remote,
   reason: row.reason,
   misses: Number(row.misses),
-  held: row.held,
   firstSeenAt: Number(row.first_seen_at),
   lastSeenAt: Number(row.last_seen_at),
 });
@@ -52,7 +64,7 @@ const REASON = `CASE WHEN u.reason='archived' AND NOT (
     OR ${seenArchived(`(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
       WHERE s.machine_id=u.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' AND j.key=u.root_key AND j.type='text')`)})
   THEN 'refused' ELSE u.reason END`;
-const COLUMNS = `u.machine_id, u.root_key, u.member_id, m.label AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at`;
+const COLUMNS = `u.machine_id, u.root_key, u.member_id, m.label AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at, u.folders`;
 const FROM = 'uncaptured_roots u CROSS JOIN members m ON m.id = u.member_id';
 /** The most repositories one page answers: the most recently missed, which are the ones still being worked in. */
 export const UNCAPTURED_PAGE_LIMIT = 100;
@@ -61,10 +73,14 @@ const after = (at: string, machine: string, root: string) => `(u.last_seen_at < 
 const ORDER = 'ORDER BY u.last_seen_at DESC, u.machine_id DESC, u.root_key DESC';
 
 /** Only machines in contact list theirs: a former machine never connects a repository it is told to. */
+const OWN = `u.member_id={member} AND ${machineInContactSql('u.machine_id', '{now}')}`;
 const own = (name: string, window: string) => admittedStatement<UncapturedRow>(`uncaptured.${name}`, `SELECT ${COLUMNS} FROM ${FROM}
-  WHERE u.member_id={member} AND ${machineInContactSql('u.machine_id', '{now}')} ${window} ${ORDER} LIMIT {limit}`, { archived: true });
+  WHERE ${OWN} ${window} ${ORDER} LIMIT {limit}`, { archived: true });
 const ownFirst = own('ownFirst', '');
 const ownAfter = own('ownAfter', `AND u.last_seen_at<={at} AND ${after('{at}', '{machine}', '{root}')}`);
+
+const ownWaiting = admittedStatement<WaitingRow>('uncaptured.ownWaiting', `SELECT u.machine_id, u.root_key, u.label, u.held, u.folders FROM uncaptured_roots u
+  WHERE ${OWN} ${ORDER}`, { archived: true });
 
 interface UncapturedKey { lastSeenAt: number; machineId: string; rootKey: string }
 
@@ -91,6 +107,10 @@ export function decodeUncapturedCursor(text: string): UncapturedKey | null {
 
 /** Whose repositories, and the Projects that member may be told of. */
 interface UncapturedReader { memberId: string; admitted: AdmittedProjects; now: number }
+
+/** Every repository a member's own machines in contact at `now` hold, as sorting them into folders needs it. */
+export const waitingRoots = async (db: RelationalStore, { memberId, admitted, now }: UncapturedReader): Promise<WaitingRoot[]> =>
+  (await rows(db, bindAdmitted(ownWaiting, admitted, { member: memberId, now }))).map(toWaiting);
 
 /** One page of the repositories a member's own machines in contact at `now` hold, the most recently missed first, ties held apart by machine and root so a page boundary never skips or repeats one. */
 export async function listUncaptured(db: RelationalStore, { memberId, admitted, now }: UncapturedReader, opts: { cursor?: string } = {}): Promise<Page<UncapturedRoot>> {

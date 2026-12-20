@@ -126,7 +126,7 @@ export function autoJoinHold(opts: {
     process.stderr.write(`myco: automatic connection for ${opts.root} is unavailable: ${error instanceof Error ? error.message : String(error)}${optOut.status === 'unavailable' ? '; ' + optOut.message : ''}\n`);
     return hold(null);
   }
-  const { standing, leaves, state } = current;
+  const { standing, leaves, state, asked } = current;
   if (standing === 'left') return LEFT_ALONE;
   // Repositories met before auto-join existed are swept once, by the helper's join bucket.
   if (!sweepDone(opts.mycoHome)) opts.later(join);
@@ -138,7 +138,7 @@ export function autoJoinHold(opts: {
   // Every repository that has not joined holds what its hooks capture, for the TTL or to the cap: connecting it, from
   // "Needs you" or with `myco member join`, delivers it.
   const capture = hold(null);
-  const text = state === null ? null : notCapturedNotice({ ...state, serverUrl }, leaves.autoJoinRoots, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
+  const text = state === null ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
   const notice = text !== null && hookTakesNotice(opts.hookName, opts.agent) && noticeOnce(opts.sessionId, opts.mycoHome, opts.now, serverUrl) ? text : null;
   return { ...capture, notice };
 }

@@ -21,7 +21,7 @@ import { ranOn } from '../../packages/myco-server/ui/src/features/work/words';
 import { cleanSessionText, sessionHeading, sessionHeadingText } from '../../packages/myco-server/ui/src/lib/session-text';
 import { memberDisplayName, memberLabel } from '../../packages/myco-server/ui/src/lib/member-name';
 import type {
-  AttentionAnswer, AttentionItem, CaptureRow, TodaySession, TodaySpore, UncapturedRootItem, WorkAnswer, WorkRun,
+  AttentionAnswer, AttentionItem, CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRootItem, WorkAnswer, WorkRun,
 } from '../../packages/myco-server/ui/src/features/today/wire';
 import { RAW_ID } from '../helpers/raw-ids';
 
@@ -119,9 +119,12 @@ const ATTENTION: AttentionAnswer = {
 /** A repository a member's machine is not capturing yet. */
 const repository = (over: Partial<UncapturedRootItem> = {}): UncapturedRootItem => ({
   machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: ADMIN.member.id, label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR,
+  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR, group: null, within: null,
   ...over,
 });
+/** Three of them in one folder of Ada's, and the folder they are asked about by. */
+const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, rootKey: 'e1', repositories: 3, losing: 0 };
+const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, rootKey: `e${index + 1}`, group: CLAUDE.folder.key, within: label === 's1' ? 'claude' : null }));
 
 /** Capture as Ada reads it: her own machine by its name, and Lin's, whose name is served to Lin alone, as Lin's. */
 const CAPTURE: CaptureRow[] = [
@@ -872,6 +875,47 @@ describe('Today', () => {
     }
     await waitFor(() => expect(document.querySelector('[data-repository]')).toBeNull());
     expect(bodies).toEqual([{ folder: 'scratch' }, { folder: '~/scratch' }]);
+  });
+
+  it('asks about a folder of repositories once, shows them when asked, and ends it with one choice', async () => {
+    screenWidth(1280);
+    const bodies: unknown[] = [];
+    let answer = { items: IN_CLAUDE, groups: [CLAUDE] }, refuse = true;
+    server({
+      ...day(),
+      '/api/uncaptured': () => Response.json(answer),
+      '/api/uncaptured/mt_studio_machine/e1/dismiss': (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        if (refuse) { refuse = false; return Response.json({ error: 'bad_request', reason: 'words the dashboard never matches' }, { status: 400 }); }
+        answer = { items: [], groups: [] };
+        return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'e1', folder: 'claude' });
+      },
+    });
+    mount('/');
+    const row = await present('[data-repository-folder]');
+    expect(row.textContent).toContain('3 repositories in claude');
+    expect(row.querySelector('[data-repository]')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
+    expect([...row.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent)).toEqual(['s1 in claude isn’t being captured yet', 's2 isn’t being captured yet', 's3 isn’t being captured yet']);
+    fireEvent.click(within(row).getByRole('button', { name: 'Never ask about this folder' }));
+    expect((await within(row).findByRole('alert')).textContent).toBe('This machine holds as many folders as it can. Remove one from its settings first.');
+    fireEvent.click(within(row).getByRole('button', { name: 'Never ask about this folder' }));
+    await waitFor(() => expect(document.querySelector('[data-repository-folder]')).toBeNull());
+    expect(bodies).toEqual([{ folderKey: 'f01de5' }, { folderKey: 'f01de5' }]);
+  });
+
+  it('counts a folder\'s repositories with the rest in one line, and reviews the folder beside each one alone', async () => {
+    screenWidth(1280);
+    server(day({ uncaptured: { items: [...IN_CLAUDE, repository()], groups: [{ ...CLAUDE, repositories: 120, losing: 2 }] } }));
+    mount('/');
+    const group = await present('[data-repositories]');
+    expect(group.textContent).toContain('121 repositories aren’t being captured yetWork in 2 of them isn’t being kept.');
+    fireEvent.click(within(group).getByRole('button', { name: 'Review' }));
+    const review = await screen.findByRole('dialog', { name: '121 repositories aren’t being captured yet' });
+    expect(review.querySelectorAll('[data-repository]')).toHaveLength(1);
+    fireEvent.click(within(review).getByRole('button', { name: 'Show them' }));
+    expect(review.querySelectorAll('[data-repository]')).toHaveLength(4);
+    expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('These are the 3 most recent. The machine’s page lists every one.');
   });
 
   it('tells a member when their repositories could not be read, on a wide screen and on a phone', async () => {

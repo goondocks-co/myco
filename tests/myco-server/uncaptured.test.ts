@@ -4,18 +4,28 @@
  *
  * A repository joins the project its remote names, or one created for it while the Deployment lets machines create
  * projects; racing resolves create one project; and a member reads and connects only their own machines' repositories.
+ *
+ * Those that lie in one folder are asked about by it: how they are sorted into folders, the one choice that ends the
+ * question for a folder, and who may read a folder's name, on the self-hosted store and on D1.
  */
 import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { waitingGroups } from '@myco-server-worker/core/waiting-folders.js';
+import type { WaitingRoot } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { pruneUncaptured, UNCAPTURED_RETENTION_MS } from '@myco-server-worker/db/sessions/uncaptured-reports.js';
 import { connectMachineRoot, disconnectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
-import { memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { memberHeaders, memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { schemaD1Root } from './helpers/schema-template.js';
+import { runnerCredential } from './helpers/worker-principal.js';
 import { MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
-import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, PRINCIPAL, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
+import { LINKED_SUB, MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, PRINCIPAL, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
 const KEY_A = 'a'.repeat(16);
 const KEY_B = 'b'.repeat(16);
@@ -365,4 +375,162 @@ describe('a repository a machine reported', () => {
     r.fixture.sqlite.run("INSERT INTO project_remotes (remote, project_id, first_seen_at) VALUES ('github.com/acme/kept', 'proj_1', 1)");
     expect([await told('proj_missing'), await told(''), await told('proj_2')]).toEqual(['no_project', 'proj_1', 'proj_2']);
   });
+});
+
+const keyOf = (n: number): string => n.toString(16).padStart(32, '0');
+const folder = (name: string) => ({ key: Buffer.from(name.padEnd(16, '.')).toString('hex'), name });
+
+describe('sorting waiting repositories into folders', () => {
+  const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, held: 'held', folders: folders.map(folder) });
+  const sorted = (roots: WaitingRoot[]) => waitingGroups(roots).map((group) => [group.folder.name, group.roots.length]);
+  const many = (count: number, from: number, ...folders: string[]) => Array.from({ length: count }, (_, i) => repo(from + i, ...folders));
+  it.each([
+    ['a tie goes to the nearest folder', many(3, 0, 'near', 'far', 'farther'), [['near', 3]]],
+    ['the fullest folder wins over one nearer', [...many(3, 0, 'near', 'far'), repo(9, 'far')], [['far', 4]]],
+    ['a nested folder whose repositories lie too deep to name the outer one stands beside it', [...many(4, 0, 'outer'), ...many(3, 10, 'inner', 'between', 'below')], [['outer', 4], ['inner', 3]]],
+    ['exactly three are a group and two are not', [...many(3, 0, 'three'), ...many(2, 10, 'two')], [['three', 3]]],
+    ['repositories that share nothing are no group', [repo(0, 'a'), repo(1, 'b'), repo(2), repo(3)], []],
+  ] as const)('%s, in any order', (_name, roots, groups) => {
+    const rows = [...roots] as WaitingRoot[];
+    for (let turn = 0; turn < rows.length; turn += 1) {
+      expect(sorted(rows)).toEqual(groups as never);
+      expect(sorted([...rows].reverse())).toEqual(groups as never);
+      rows.push(rows.shift()!);
+    }
+  });
+
+  it('never puts two machines\' repositories in one folder', () => {
+    expect(waitingGroups([...many(2, 0, 'same'), { ...repo(5, 'same'), machineId: 'n' }])).toEqual([]);
+  });
+});
+
+async function folderRig(target: 'self-hosted' | 'D1') {
+  const fixture = sqliteEnv();
+  const mf = target === 'self-hosted' ? null : new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }',
+    compatibilityDate: '2026-08-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
+  const db = mf === null ? fixture.db : await mf.getD1Database('DB') as unknown as RelationalStore;
+  const env = { ...fixture.env, ...OWNER_ENV, MYCO_DB: db }, now = Date.now();
+  for (const [{ id, label, role }, account, machine] of [[PRINCIPAL, LINKED_SUB, 'machine_1'], [MEMBER_PRINCIPAL, MEMBER_SUB, 'machine_2']] as const) {
+    await db.prepare('INSERT OR IGNORE INTO members(id,label,created_at,role) VALUES (?,?,0,?)').bind(id, label, role).run();
+    await db.prepare('UPDATE members SET role=?, github_id=? WHERE id=?').bind(role, account, id).run();
+    await db.prepare('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)').bind(machine, id, now).run();
+  }
+  await db.prepare("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES ('proj_1','one',1)").run();
+  const signIn = async (memberId: string, machineId: string) => (await issueMemberToken(db, { memberId, machineId }, now)).token;
+  const mine = await signIn(MEMBER_PRINCIPAL.id, 'machine_2');
+  const ask = async (request: Request) => { const res = await worker.fetch(request, env); return { status: res.status, body: await res.json() as Record<string, any> }; };
+  const machine = async (path: string, body: object) => (await ask(memberPost(mine, body, path))).body;
+  const browser = async (path: string, body?: object, sub = MEMBER_SUB) => ask(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', body: body && JSON.stringify(body),
+    headers: { cookie: await ownerCookie(db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' } }));
+  return {
+    db, now, ask, mine, signIn, machine, browser, close: async () => { await mf?.dispose(); fixture.sqlite.close(); },
+    report: (n: number, folders: object[], more: object = {}) => machine('/members/uncaptured', { rootKey: keyOf(n), label: `s${n}`, reason: 'outside_folders', folders, ...more }),
+    /** What waits, as the machine's own person reads it: each folder with its count, and each repository alone. */
+    waiting: async () => {
+      const { body } = await browser('/api/uncaptured');
+      return { groups: body.groups.map((g: any) => [g.folder.name, g.repositories, g.losing]), alone: body.items.filter((i: any) => i.group === null).map((i: any) => i.within === null ? i.label : `${i.label} in ${i.within}`).sort() };
+    },
+    choose: (n: number, body: object, sub?: string) => browser(`/api/uncaptured/machine_2/${keyOf(n)}/dismiss`, body, sub),
+  };
+}
+
+for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waiting repositories in one folder`, () => {
+  it('asks about forty as one, and one choice ends it for those there and any made later, until it is taken back', async () => {
+    const r = await folderRig(target), scratch = folder('claude'), around = [scratch, folder('work')];
+    try {
+      for (let n = 0; n < 40; n += 1) expect(await r.report(n, around, n === 7 ? { held: 'full' } : {})).toMatchObject({ persisted: true });
+      await r.report(50, [folder('desk')], { label: 's1' });
+      expect(await r.waiting()).toEqual({ groups: [['claude', 40, 1]], alone: ['s1 in desk'] });
+
+      expect((await r.choose(0, { folderKey: scratch.key }, LINKED_SUB)).status).toBe(404);
+      expect((await r.choose(0, { folderKey: folder('desk').key })).status).toBe(404);
+      expect((await r.choose(0, { folderKey: scratch.key, folder: '~/x' })).status).toBe(400);
+      expect((await r.waiting()).groups).toEqual([['claude', 40, 1]]);
+      expect(await r.choose(0, { folderKey: scratch.key })).toEqual({ status: 200, body: { dismissed: true, machineId: 'machine_2', rootKey: keyOf(0), folder: 'claude' } });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s1'] });
+      const leaf = async (name: string) => (await r.browser('/api/machines/machine_2/settings')).body.leaves.find((row: any) => row.leaf === name).value;
+      expect([await leaf('capture.quiet_folders'), await leaf('capture.dismissed_roots')]).toEqual([{ [scratch.key]: 'claude' }, {}]);
+
+      // A machine that has not heard of the choice yet reports one made since; a remote the Deployment can place still joins.
+      expect(await r.report(41, around)).toEqual({ persisted: false });
+      expect(await r.machine('/members/projects/resolve', { rootKey: keyOf(42), label: 's42', folders: around })).toMatchObject({ persisted: false, code: 'no_remote' });
+      expect(await r.machine('/members/projects/resolve', { rootKey: keyOf(43), label: 's43', remote: 'https://github.com/acme/s43', asked: false })).toMatchObject({ persisted: true });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s1'] });
+
+      expect((await r.browser(`/api/uncaptured/machine_2/${scratch.key}/restore`, { folder: true })).status).toBe(200);
+      expect([await leaf('capture.quiet_folders'), await r.report(41, around)]).toEqual([{}, { persisted: true }]);
+      expect((await r.waiting()).alone).toEqual(['s1', 's41']);
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('asks one by one again below three, and forgets one whose machine says it is not asked about', async () => {
+    const r = await folderRig(target), lab = [folder('lab')];
+    try {
+      for (let n = 0; n < 4; n += 1) await r.report(n, lab);
+      expect((await r.browser(`/api/uncaptured/machine_2/${keyOf(0)}/connect`, {})).status).toBe(200);
+      expect(await r.waiting()).toEqual({ groups: [['lab', 3, 0]], alone: [] });
+      expect(await r.machine('/members/projects/resolve', { rootKey: keyOf(1), label: 's1', asked: false })).toMatchObject({ persisted: false, code: 'no_remote' });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s2', 's3'] });
+      // A report that names no folder, as the previous release sends it, waits alone.
+      for (const n of [5, 6, 7]) await r.machine('/members/uncaptured', { rootKey: keyOf(n), label: `s${n}`, reason: 'outside_folders' });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s2', 's3', 's5', 's6', 's7'] });
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('counts a folder over every page, and refuses a folder past the most a machine holds', async () => {
+    const r = await folderRig(target), big = folder('big'), most = MACHINE_SETTING_SPECS['capture.quiet_folders'].maxItems;
+    try {
+      await r.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 129) INSERT INTO uncaptured_roots
+        (machine_id,root_key,member_id,label,reason,held,first_seen_at,last_seen_at,folders) SELECT 'machine_2',printf('%032x',i),?1,'s'||i,'no_remote','held',?2,?2-i,?3 FROM n`)
+        .bind(MEMBER_PRINCIPAL.id, r.now, JSON.stringify([big])).run();
+      const first = (await r.browser('/api/uncaptured')).body, next = (await r.browser(`/api/uncaptured?cursor=${encodeURIComponent(first.cursor)}`)).body;
+      expect([first.items.length, next.items.length, first.groups[0].repositories]).toEqual([100, 30, 130]);
+      expect(next.groups).toEqual(first.groups);
+      const full = Object.fromEntries(Array.from({ length: most }, (_, n) => [keyOf(n), `old-${n}`]));
+      await r.db.prepare("INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES ('machine_2','capture.quiet_folders',?,1,'test')").bind(JSON.stringify(full)).run();
+      const refused = await r.choose(0, { folderKey: big.key });
+      expect([refused.status, refused.body.reason]).toEqual([400, expect.stringMatching(new RegExp(`already holds ${most} folders .*/restore`))]);
+      expect((await r.waiting()).groups).toEqual([['big', 130, 0]]);
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('tells a folder\'s name to the person the machine belongs to, and to no other caller', async () => {
+    const r = await folderRig(target), named = folder('unmistakable');
+    try {
+      for (let n = 0; n < 3; n += 1) await r.report(n, [named], { label: 'same' });
+      await r.report(9, [folder('unmistakable-too')]);
+      await r.choose(9, { folderKey: folder('unmistakable-too').key });
+      const bound = await issueMemberToken(r.db, { memberId: MEMBER_PRINCIPAL.id, machineId: 'machine_box' }, r.now);
+      await r.db.prepare("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?").bind(bound.tokenId).run();
+      const reads = ['/api/uncaptured', '/api/uncaptured?cursor=x', '/api/machines', '/api/machines/machine_2/settings', '/api/attention', '/api/status'];
+      const toldOver = async (send: (path: string) => Promise<{ body: object }>, paths = reads) =>
+        (await Promise.all(paths.map(async (path) => JSON.stringify((await send(path)).body).includes('unmistakable') ? [path] : []))).flat();
+      const bearer = (token: string) => (path: string) => r.ask(path === '/members/settings' ? memberPost(token, {}, path) : new Request(`https://s${path}`, { headers: memberHeaders(token) }));
+      const machineReads = [...reads, '/members/settings'];
+      const asMember = async (role: string) => { await r.db.prepare('UPDATE members SET role=? WHERE id=?').bind(role, PRINCIPAL.id).run(); return toldOver((path) => r.browser(path, undefined, LINKED_SUB)); };
+      expect({
+        themselves: await toldOver((path) => r.browser(path)),
+        theirMachine: await toldOver(bearer(r.mine), machineReads),
+        administrator: await asMember('admin'),
+        member: await asMember('member'),
+        anothersMachine: await toldOver(bearer(await r.signIn(PRINCIPAL.id, 'machine_1')), machineReads),
+        sandbox: await toldOver(bearer(bound.token), machineReads),
+        runner: await toldOver(bearer((await runnerCredential(r.db, 'machine_2', r.now)).token), machineReads),
+        accessKey: await toldOver(bearer((await issueExternalGrant(r.db, { projectId: 'proj_1' }, 'bot', PRINCIPAL.id, r.now)).key), machineReads),
+      }).toEqual({ themselves: ['/api/uncaptured', '/api/machines/machine_2/settings'], theirMachine: ['/members/settings'], administrator: [], member: [], anothersMachine: [], sandbox: [], runner: [], accessKey: [] });
+    } finally { await r.close(); }
+  }, 60_000);
+});
+
+it('refuses a folder that is a path, carries a control character, is too long or is one too many, and records nothing', async () => {
+  const r = await folderRig('self-hosted');
+  try {
+    const ok = folder('ok');
+    for (const folders of [[{ ...ok, name: 'a/b' }], [{ ...ok, name: 'a\\b' }], [{ ...ok, name: 'a\nb' }], [{ ...ok, name: 'a\u0085b' }], [{ ...ok, name: 'x'.repeat(129) }], [{ ...ok, name: '' }], [{ ...ok, key: 'nope' }], [1, 2, 3, 4].map((n) => folder(`f${n}`)), 'claude']) {
+      for (const path of ['/members/uncaptured', '/members/projects/resolve']) {
+        expect({ folders, answer: await r.machine(path, { rootKey: keyOf(1), label: 's1', reason: 'no_remote', folders }) }).toMatchObject({ folders, answer: { persisted: false, code: 'invalid_field' } });
+      }
+    }
+    expect(await r.waiting()).toEqual({ groups: [], alone: [] });
+  } finally { await r.close(); }
 });

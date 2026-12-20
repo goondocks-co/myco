@@ -169,11 +169,30 @@ export interface UncapturedRootItem {
   held: HeldState;
   firstSeenAt: number;
   lastSeenAt: number;
+  /** The key of the folder it is asked about by, in `groups`; null for one asked about alone. */
+  group: string | null;
+  /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
+  within: string | null;
+}
+
+/** Three or more waiting repositories in one folder of a machine, asked about as one. */
+export interface UncapturedGroup {
+  machineId: string;
+  machineName: string | null;
+  /** The folder, by the key its machine gave it and its name, never a path. */
+  folder: { key: string; name: string };
+  /** One repository in it, which a dismissal of the folder names. */
+  rootKey: string;
+  /** How many wait in it, and in how many work is no longer kept, over every page. */
+  repositories: number;
+  losing: number;
 }
 
 /** `GET /api/uncaptured`. */
 export interface UncapturedAnswer {
   items: UncapturedRootItem[];
+  /** The folders that hold three or more of every repository that waits, the same on every page. */
+  groups: UncapturedGroup[];
   /** Passed back as `cursor` for the next page; null on the last. */
   cursor: string | null;
 }
@@ -192,9 +211,10 @@ export interface ConnectRefusal {
   reason: string;
 }
 
-/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder on that machine never to ask about. */
+/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder never to ask about, as its path on that machine, or as the key of one around the repository. */
 export interface DismissRequest {
   folder?: string;
+  folderKey?: string;
 }
 
 /** What the dismissal answers: the repository is no longer listed, and the folder rule, when given, is saved. */

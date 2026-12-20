@@ -21,13 +21,14 @@ const NOW = 1_800_000_000_000;
 const claimed = (memberId: string, machineId: string) => ({ memberId, machineId, admitted: { kind: 'unrestricted' as const }, now: NOW });
 const blockFor = (db: ServerEnv['db'], memberId: string, machineId: string) => machineBlockFor(db, claimed(memberId, machineId));
 /** The auto-join leaves a machine holds (#1547), at their defaults. */
-const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {} };
+const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} };
 const DEFAULT_ROWS = [
   { leaf: 'capture.prompt_file_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
   { leaf: 'capture.auto_join_roots', configured: false, value: ['~/Repos'], updatedAt: null, updatedBy: null },
   { leaf: 'capture.connect_roots', configured: false, value: {}, updatedAt: null, updatedBy: null },
   { leaf: 'capture.quiet_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
   { leaf: 'capture.dismissed_roots', configured: false, value: {}, updatedAt: null, updatedBy: null },
+  { leaf: 'capture.quiet_folders', configured: false, value: {}, updatedAt: null, updatedBy: null },
 ];
 
 function rig() {

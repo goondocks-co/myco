@@ -1,3 +1,4 @@
+import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { BUDGET_LEAF, BUDGET_DEFAULT_USD, BUDGET_MINIMUM_USD } from '../../core/budget-policy.js';
 import { EXTRACTION_TASK } from '../../core/task-catalogue.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -123,7 +124,7 @@ export const nextCurationProject = (db: RelationalStore, after: string): Promise
 
 const rootDocuments = read<[machine: string, member: string], { leaf: string | null; value: string | null }>({ name: 'settings.rootDocuments',
   sql: `SELECT s.leaf,s.value FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id
-    AND s.leaf IN ('${CONNECT_ROOTS_LEAF}','capture.dismissed_roots','capture.quiet_roots') WHERE c.machine_id=?1 AND c.member_id=?2` });
+    AND s.leaf IN ('${CONNECT_ROOTS_LEAF}','${DISMISSED_ROOTS_LEAF}','capture.quiet_roots','${QUIET_FOLDERS_LEAF}') WHERE c.machine_id=?1 AND c.member_id=?2` });
 /** Reads the leaves that place a machine's repositories: no row where the member does not claim the machine. */
 export const rootDocumentsRead = (machine: string, member: string) => rootDocuments.bind(machine, member);
 /** Their stored text by leaf, or null where the member does not claim the machine. */
