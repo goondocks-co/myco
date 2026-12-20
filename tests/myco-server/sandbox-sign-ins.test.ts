@@ -37,8 +37,11 @@ async function rig() {
     return (await post('/events', envelope({ eventId: crypto.randomUUID(), sessionId: `s_${machine}`, payload: { promptId: crypto.randomUUID(), text: 'hi', origin: 'user' } }), token, projectId)).body.persisted;
   };
   const list = async (token: string) => (await post('/members/projects/list', {}, token)).body.projects as { projectId: string }[] | undefined;
+  /** Connects one repository of the sandbox's machine to each Project, and reads what is left of that. */
+  const connect = () => sqlite.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES ('machine_box','capture.connect_roots','{"aaaaaaaaaaaaaaaa":"${IN}","bbbbbbbbbbbbbbbb":"${OTHER}"}',1,?)`, [OWNER]);
+  const connected = () => JSON.parse((sqlite.query("SELECT value FROM machine_settings WHERE leaf='capture.connect_roots'").get() as { value: string }).value) as unknown;
   for (const projectId of [IN, OTHER]) await enter(projectId);
-  return { ...e, post, code, spend, enter, leave, due, held, capture, list };
+  return { ...e, post, code, spend, enter, leave, due, held, capture, list, connect, connected };
 }
 
 describe('a sandbox code', () => {
@@ -93,7 +96,7 @@ describe('the end of a person’s standing in a Project', () => {
     const r = await rig(), sandbox = (await r.spend((await r.code()).key, true)).body, elsewhere = (await r.spend((await r.code(OTHER)).key, true, 'machine_else')).body;
     r.due(sandbox.tokenId);
     const banked = (await r.post('/tokens/refresh', {}, sandbox.token)).body, [unspent, kept] = [await r.code(), await r.code(OTHER)];
-    r.sqlite.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES ('machine_box','capture.connect_roots','{"aaaaaaaaaaaaaaaa":"${IN}","bbbbbbbbbbbbbbbb":"${OTHER}"}',1,?)`, [OWNER]);
+    r.connect();
     await r.leave(IN);
     await r.enter(IN);
     for (const ended of [sandbox, banked]) {
@@ -102,7 +105,7 @@ describe('the end of a person’s standing in a Project', () => {
       expect(await r.list(ended.token)).toBeUndefined();
     }
     expect((await r.spend(unspent.key, true)).body).toMatchObject({ joined: false, code: 'enrollment_revoked' });
-    expect(JSON.parse((r.sqlite.query("SELECT value FROM machine_settings WHERE leaf='capture.connect_roots'").get() as { value: string }).value)).toEqual({ bbbbbbbbbbbbbbbb: OTHER });
+    expect(r.connected()).toEqual({ bbbbbbbbbbbbbbbb: OTHER });
     expect(await r.capture(elsewhere, OTHER)).toBe(true);
     expect((await r.spend(kept.key, true, 'machine_else')).body.joined).toBe(true);
   });
@@ -113,10 +116,15 @@ describe('the end of a person’s standing in a Project', () => {
     await r.leave(OTHER);
     const [inside, outside] = [(await r.spend((await r.code()).key, true)).body, (await r.spend((await r.code(OTHER)).key, true, 'machine_else')).body];
     expect(await r.capture(outside, OTHER)).toBe(true);
+    const unspent = await r.code(OTHER);
+    r.connect();
     await changeMemberRole(r.db, OWNER, SPONSOR, 'member', '1', NOW);
+    expect(r.connected()).toEqual({ aaaaaaaaaaaaaaaa: IN });
     expect([r.held(inside.tokenId), r.held(outside.tokenId)]).toMatchObject([{ ended: 0 }, { ended: 1 }]);
     expect(await r.capture(inside)).toBe(true);
     expect(await r.capture(outside, OTHER)).not.toBe(true);
+    await r.enter(OTHER);
+    expect((await r.spend(unspent.key, true)).body.code).toBe('enrollment_revoked');
   });
 
   it('is asked at every request, whatever took it', async () => {
