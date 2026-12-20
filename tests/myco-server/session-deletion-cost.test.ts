@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { advanceSessionDeletions, acceptSessionDeletion, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { advanceRereads, requestReread } from '@myco-server-worker/db/documents/reread.js';
+import { queueFixtureEvents } from './helpers/fixtures.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root } from './helpers/schema-template.js';
 
@@ -16,6 +17,7 @@ async function seed(db: D1Database, session: string, events: number): Promise<vo
   await db.prepare(`${seq(1, events)} INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
     SELECT 'proj_1',?||'-e'||i,?,'t',CASE WHEN i%4=0 THEN 'session.end' ELSE 'prompt' END,
       'cli',json_object('promptId','p'||i,'text','x','origin','user'),'h',1,1 FROM n`).bind(session, session).run();
+  await db.prepare(queueFixtureEvents("project_id='proj_1' AND session_id=?")).bind(session).run();
   await db.prepare(`${seq(1, events)} INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,first_received_at,last_received_at,token_id,prompt_identity_scheme)
     SELECT 'proj_1',?||'-t'||i,?,'m','codex',1,0,0,'t','offset-v1' FROM n WHERE i<=64`).bind(session, session).run();
 }

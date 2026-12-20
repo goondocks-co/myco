@@ -2,7 +2,11 @@
  * An upload, and capture writes whose admissions are switched on by what the event names (an uploaded blob, a continued row, a referenced
  * prompt, a delivery's prompt scheme) cost D1 the same as the Project's history grows, each with the decision it is served under.
  */
-import { expect, it } from 'bun:test';
+import worker from '@myco-server-worker/index.js';
+import { definedStatements } from '@myco-server-worker/db/kernel/statement.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { reply, tx, user } from './helpers/document-publication.js';
+import { expect, it, setSystemTime } from 'bun:test';
 import { HOOK_NAMED_SCHEMES } from '@goondocks/myco-shared/prompt-identity';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { handleBlobUpload } from '@myco-server-worker/api/blobs.js';
@@ -11,8 +15,8 @@ import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { type IngestResult } from '@myco-server-worker/ingest/events.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { uploadBlob } from './helpers/capture.js';
-import { memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
+import { uploadBlob, publishDocuments } from './helpers/capture.js';
+import { envelope, memberPost, sqliteEnv, uuid, memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const PROJECT = 'proj_capture_cost';
@@ -89,3 +93,65 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
     warm: true,
   }));
 }, 180_000);
+
+it('bounds compiled work for the complete member commits of a second prompt without a start and a later live segment', async () => {
+  const now = 1_800_000_000_000;
+  const f = sqliteEnv();
+  const { db, sqlite, executed } = f;
+  setSystemTime(new Date(now));
+  try {
+    const { token, tokenId } = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
+    console.log(sqlite.query(`SELECT sqlite_version() AS sqlite, value AS schema, (SELECT foreign_keys FROM pragma_foreign_keys) AS foreign_keys,
+      EXISTS(SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1') AS analyzed FROM schema_meta WHERE key='version'`).get());
+    const names = new Map([...definedStatements()].map(([name, text]) => [text, name]));
+    const measure = (kind: string, sql: string[], ceiling?: number) => {
+      let total = 0, largest = 0, detail = '';
+      for (const text of sql) {
+        const statement = sqlite.prepare(`EXPLAIN ${text}`);
+        try {
+          const program = statement.all() as { addr: number; p4: string | null }[];
+          total += program.length;
+          if (program.length <= largest) continue;
+          largest = program.length;
+          const starts = program.flatMap(({ addr, p4 }, i) => addr === 0 && p4?.startsWith('-- TRIGGER ') ? [{ i, p4 }] : []);
+          const trigger = starts.map(({ i, p4 }, n) => ({ name: p4, size: (starts[n + 1]?.i ?? largest) - i })).sort((a, b) => b.size - a.size)[0];
+          detail = `${names.get(text) ?? text.slice(0, 80)} (${largest}), ${trigger?.name ?? 'no trigger'} (${trigger?.size ?? 0})`;
+        } finally { statement.finalize(); }
+      }
+      const report = `${kind} compiled ${total} instructions, largest ${detail}`;
+      console.log(report);
+      if (ceiling !== undefined) expect(total, report).toBeLessThanOrEqual(ceiling);
+    };
+    const send = async (id: number, kind: string, payload: unknown, ceiling?: number) => {
+      const eventId = uuid(id);
+      const held = () => sqlite.query('SELECT 1 FROM events WHERE event_id=?').get(eventId);
+      let batch: string[] | undefined;
+      f.env.MYCO_DB = { ...db, batch: async (...args: Parameters<typeof db.batch>) => {
+        const from = executed.length;
+        const result = await db.batch(...args);
+        if (!batch && held()) batch = executed.slice(from);
+        return result;
+      } };
+      const res = await worker.fetch(memberPost(token, envelope({ eventId, kind, payload, createdAt: now })), f.env);
+      expect(await res.json()).toMatchObject({ persisted: true, projected: true });
+      expect(held()).toBeTruthy();
+      if (!batch?.length) throw new Error(`No observed commit for ${kind}`);
+      if (ceiling !== undefined) measure(kind, batch, ceiling);
+    };
+    const segment = async (id: number, text: string, baseOffset: number, ceiling?: number) => {
+      const blob = await uploadBlob(f.serverEnv, { projectId: 'proj_1', tokenId, now }, text);
+      await send(id, 'transcript.segment', { transcriptId: tx, agent: 'codex', blob, length: text.length, baseOffset,
+        ...(baseOffset ? { headHash: 'a'.repeat(64) } : {}) }, ceiling);
+    };
+    await send(10, 'prompt', { promptId: uuid(70), origin: 'user', text: 'first' });
+    await send(11, 'prompt', envelope().payload, 30_000);
+    const first = user(uuid(2), 'hi');
+    await segment(12, first, 0);
+    await segment(13, reply('done'), first.length, 23_000);
+    expect(sqlite.query('SELECT head_hash FROM transcripts').get()).toEqual({ head_hash: 'a'.repeat(64) });
+    executed.length = 0;
+    const published = await publishDocuments(f.serverEnv, now, { calls: 500, deadline: now + 60_000, clock: () => now });
+    expect(published.changed).toBeGreaterThan(0);
+    measure('publisher', executed);
+  } finally { setSystemTime(); sqlite.close(); }
+});

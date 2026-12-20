@@ -154,6 +154,15 @@ describe('an imported session\'s dates, in any order', () => {
     });
   });
 
+  it('restores missing presentation dates on a live system prompt when an import owns the start', async () => {
+    const r = await rig(conversation());
+    await importFacts(r.serverEnv, r.tokenId);
+    await drain(r.env, r.sqlite);
+    r.sqlite.run('UPDATE sessions SET occurred_started_at=NULL,occurred_ended_at=NULL');
+    expect(await send(r.serverEnv, r.tokenId, 'prompt', NOW, { promptId: uuid(900), text: 'context', origin: 'system' }, 'cli')).toMatchObject({ persisted: true });
+    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: DERIVED_FIRST, occurred_ended_at: DERIVED_LAST });
+  });
+
   it('reaches one state whichever order a live end and a live start arrive in around the parse', async () => {
     const results = [];
     for (const order of orderings(['parse', 'liveEnd', 'liveStart'] as const)) results.push({ order: order.join('>'), state: await settle(order) });

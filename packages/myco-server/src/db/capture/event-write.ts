@@ -1,5 +1,8 @@
 /** The statements beside a captured event's raw insert: its byte charge, its session receipt, and the reads that decide the answer. */
-import { assertion, read, refusalCode, refused, write, type Bound } from '../index.js';
+import { TRANSCRIPT_PARSE_ADAPTER } from '../../constants.js';
+import { unchangedDates, unchangedEnd } from '../documents/lifecycle.js';
+import { DOCUMENT_EVENT_KINDS } from '../document-tables.js';
+import { assertion, read, refusalCode, refused, write, type BindValue, type Bound } from '../index.js';
 import { LIVE_CAPTURE_FIELDS, liveEvidenceAdvances, liveEvidenceMax } from './live.js';
 
 /** The raw row this request wrote, named by its nonce: a duplicate or a conflict another request wrote never matches. */
@@ -9,6 +12,20 @@ export const storedByThisRequest = (project: string, event: string, nonce: strin
 const charge = write<[bytes: number, token: string]>({ name: 'capture.chargeBytes', sql:
   'UPDATE member_credentials SET bytes_written = bytes_written + (?1 * changes()) WHERE id = ?2' });
 const uncharged = read<[], { uncharged: number }>({ name: 'capture.uncharged', sql: 'SELECT 1 AS uncharged' });
+
+const queueInsert = `INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id)
+  SELECT project_id,session_id,CASE kind WHEN 'prompt' THEN 0 ELSE 1 END,created_at,event_id
+  FROM events WHERE project_id=?1 AND event_id=?2 AND session_id IS NOT NULL`;
+const queueCapture = write<[project: BindValue, event: BindValue, nonce: string]>({ name: 'capture.queueEvent', sql:
+  `${queueInsert} AND ingest_nonce=?3 ON CONFLICT DO NOTHING` });
+/** The restore count reads changes(): a new event with a surviving queue entry counts once and keeps its retry state. */
+const queueRestore = write<[project: BindValue, event: BindValue]>({ name: 'restore.queueEvent', sql:
+  `${queueInsert} AND changes()=1 ON CONFLICT DO UPDATE SET event_id=excluded.event_id` });
+
+export function queueDocumentEvent(project: BindValue, event: BindValue, kind: unknown, adapter: unknown, nonce: string | null): Bound[] {
+  if (adapter === TRANSCRIPT_PARSE_ADAPTER || typeof kind !== 'string' || !DOCUMENT_EVENT_KINDS.includes(kind)) return [];
+  return [nonce === null ? queueRestore.bind(project, event) : queueCapture.bind(project, event, nonce)];
+}
 
 type Receipt = [project: string, session: string, machine: string, token: string, first: number, last: number, agent: string | null, event: string, nonce: string, liveAt: number | null, liveStartAt: number | null, activityAt: number | null];
 const RECEIPT_ROW = `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, last_live_received_at, last_trust_start_at, latest_activity_at)
@@ -33,25 +50,21 @@ const deploymentContact = write<Contact>({ name: 'capture.deploymentContact', sq
     FROM (SELECT ?5 AS last_live_received_at, NULL AS last_trust_start_at) AS excluded
     WHERE ${existing} AND (${advances})` });
 
-export const noPresentedDates = 's.occurred_started_at IS NULL AND s.occurred_ended_at IS NULL';
-export const noSessionEnd = 's.ended_at IS NULL AND s.ended_by IS NULL AND f.end_at IS NULL';
-export const liveSources = 'f.live_sources=1';
-
 const captureShapeChanged = refusalCode('capture_shape_changed');
-const existingSession = assertion<[project: string, session: string, dates: number, needsLive: number, turn: number, transcript: string | null]>({
+const existingSession = assertion<[project: string, session: string, dates: number, establishesLive: number, turn: number, transcript: string | null]>({
   name: 'capture.existingSession', refusal: captureShapeChanged,
   when: `EXISTS (SELECT 1 FROM sessions s LEFT JOIN session_lifecycle_facts f
       ON f.project_id=s.project_id AND f.session_id=s.session_id
     WHERE s.project_id=?1 AND s.session_id=?2
-      AND (?3=0 OR (${noPresentedDates} AND (?4=0 OR ${liveSources})))
-      AND (?5=0 OR (${noSessionEnd})))
+      AND (?3=0 OR ${unchangedDates('?4')})
+      AND (?5=0 OR ${unchangedEnd('s')}))
     AND (?6 IS NULL OR EXISTS (SELECT 1 FROM transcripts WHERE project_id=?1 AND transcript_id=?6 AND imported_at IS NULL))`,
 });
 
 interface SessionOmissions { dates: boolean; turn: boolean }
 
 export function sessionGuard(project: string, session: string, omit: SessionOmissions & { establishesLive?: boolean; transcript?: string | null }) {
-  return existingSession.bind(project, session, Number(omit.dates), Number(!omit.establishesLive), Number(omit.turn), omit.transcript ?? null);
+  return existingSession.bind(project, session, Number(omit.dates), Number(omit.establishesLive === true), Number(omit.turn), omit.transcript ?? null);
 }
 
 /** Only a refused session guard proves that the short batch wrote nothing and the full batch can run. */

@@ -76,6 +76,7 @@ import {
 } from '../db/storage/release-queue.js';
 import { assertArchivedContentClosure, assertBundleObjectClosure, assertCaptureClosure, relationalSnapshot, RelationalSnapshotTooLargeError } from './relational-snapshot.js';
 import { verifyBundleArtifact, type BundleEntryIdentity } from './archive-bundle.js';
+import { queueDocumentEvent } from '../db/capture/event-write.js';
 import { archivedEventRestore } from '../db/events/archived-event-restore.js';
 import { clearDeletedParentsStatement } from '../db/sessions/tombstones.js';
 import { restoreExtractionAck } from '../db/learning/extraction-ack-restore.js';
@@ -1201,7 +1202,8 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
         const key = [row.project_id, row.session_id, row.created_at, row.event_id] as [BindValue, BindValue, BindValue, BindValue];
         const job = context.pace?.job();
         const observation = job === undefined ? readRestorePublication.bind(...key) : recordRestorePublication.bind(...key, job.id);
-        const applied = await commitNamed(db, { references, insert, observation, closure });
+        const queue = queueDocumentEvent(key[0], key[3], row.kind, row.producer_adapter, null);
+        const applied = await commitNamed(db, { references, insert, queue, observation, closure });
         inserted += applied.insert.results.length;
         const observed = applied.observation.results[0];
         if (observed !== undefined) outcome.publicationRequeued = (outcome.publicationRequeued ?? 0) + observed.queued;

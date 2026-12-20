@@ -1,7 +1,7 @@
 import { DocumentFailure } from '../../core/document-errors.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
-import { noPresentedDates, noSessionEnd, liveSources } from '../capture/event-write.js';
+import { unchangedDates, unchangedEnd } from './lifecycle.js';
 import { publicationPolicy } from './publication-policy.js';
 import { dependencyTranslationPending } from './dependencies.js';
 import { documentTurnEdgesSql, type DocumentTurnEdges } from './turn-edges.js';
@@ -33,7 +33,7 @@ const TRANSCRIPT_PRIORITY = "CASE t.role WHEN 'subagent' THEN 1 ELSE 0 END";
 const policy = publicationPolicy('t.prompt_identity_scheme', 't.agent');
 const control = read<[string, string], DocumentRow>({ name: 'publication.control', sql: `SELECT d.generation,d.next_chunk,d.published_revision,d.first_prompt,d.open_turn_key,d.prompts,s.created_by_token_id token_id,
   ${documentTurnEdgesSql('d')},
-  (${noPresentedDates} AND ${liveSources}) IS TRUE AS dates_unchanged, (${noSessionEnd}) AS end_unchanged,
+  ${unchangedDates('0')} IS TRUE AS dates_unchanged, ${unchangedEnd('s')} AS end_unchanged,
   d.publication_input_revision,d.publication_after,d.publication_scan_due,d.publication_wake,s.ended_at,s.working_since,s.last_turn_end_at,s.launch_parent_session_id
   FROM session_documents d JOIN sessions s ON s.project_id=d.project_id AND s.session_id=d.session_id
   LEFT JOIN session_lifecycle_facts f ON f.project_id=s.project_id AND f.session_id=s.session_id

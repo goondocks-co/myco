@@ -28,7 +28,7 @@ import { memberAdmitted, membersAdmittedAmong } from '@myco-server-worker/db/raw
 import worker from '@myco-server-worker/index.js';
 import { registerBlob } from './helpers/d1.js';
 import { OWNER_ENV, asOwner, asOwnerPost } from './helpers/owner.js';
-import { count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { insertFixtureEvents, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { drainSessionDeletions } from './helpers/session-deletion.js';
 
 const NOW = BLOB_RESERVATION_TTL_MS + 1_000_000;
@@ -140,7 +140,7 @@ describe('the deletion job', () => {
   it('removes every derived row of the session, keeps the tombstone and spores, and leaves a neighbouring session whole', async () => {
     const e = await rig();
     const events = DELETION_PAGE * 3;
-    e.sqlite.run(`WITH RECURSIVE batch(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM batch WHERE i<?)
+    insertFixtureEvents(e.sqlite, `WITH RECURSIVE batch(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM batch WHERE i<?)
       INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
       SELECT ?, 'bulk-e'||i, ?, ?, CASE WHEN i%4=0 THEN 'session.end' ELSE 'prompt' END,
         'cli', json_object('promptId','bulk-p'||i,'origin','user','text','hello'), 'hash', ?+(i>?), ? FROM batch`,

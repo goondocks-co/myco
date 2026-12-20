@@ -31,7 +31,7 @@ import { titlingParamsOf } from '@myco-server-worker/core/titling-params.js';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { dispatchTask, prepareDispatch } from '@myco-server-worker/core/harness.js';
-import { publishFixture, sqliteEnv, withHarness } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, sqliteEnv, withHarness } from './helpers/fixtures.js';
 import { failingStatement } from './helpers/store-faults.js';
 
 const NOW = 1_700_000_000_000;
@@ -55,9 +55,9 @@ function harness(opts: { bound?: boolean; refuse?: boolean } = {}) {
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, branch, started_at, ended_at)
                   VALUES (?, ?, 'm1', 'tok_1', ?, ?, ?, ?, ?, ?)`, [over.project ?? 'proj_1', id, NOW - 10_000, NOW, over.agent ?? 'claude-code', over.branch ?? 'main', NOW - 10_000, over.endedAt === undefined ? NOW : over.endedAt]);
   const prompt = (session: string, id: string, text: string | null, at: number, origin = 'user') =>
-    e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,? AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [session, id, `e_${id}`, text, origin, `h_${id}`, at, at, at]);
+    insertFixtureEvents(e.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,? AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [session, id, `e_${id}`, text, origin, `h_${id}`, at, at, at]);
   const response = (session: string, promptId: string, id: string, text: string | null, at: number) =>
-    e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'response','cli',json_object('responseId',response_id,'promptId',prompt_id,'text',text),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS response_id,? AS prompt_id,? AS event_id,? AS text,? AS content_hash,? AS created_at,'tok_1' AS token_id,? AS received_at)`, [session, id, promptId, `e_${id}`, text, `h_${id}`, at, at]);
+    insertFixtureEvents(e.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'response','cli',json_object('responseId',response_id,'promptId',prompt_id,'text',text),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS response_id,? AS prompt_id,? AS event_id,? AS text,? AS content_hash,? AS created_at,'tok_1' AS token_id,? AS received_at)`, [session, id, promptId, `e_${id}`, text, `h_${id}`, at, at]);
   const row = (id: string) => e.sqlite.query(`SELECT title, summary, titled_at, titled_by FROM sessions WHERE session_id = ?`).get(id) as { title: string | null; summary: string | null; titled_at: number | null; titled_by: string | null };
   const RUN_COLUMNS = `id, status, task, run_context, dispatch_spec, held_by, dispatched_by, agent_id, provider, model, error`;
   type RunRow = { id: string; status: string; task: string; run_context: string | null; dispatch_spec: string | null; held_by: string | null; dispatched_by: string | null; agent_id: string; provider: string | null; model: string | null; error: string | null };
@@ -687,10 +687,10 @@ describe('direct session titles', () => {
 
   it.each([['Read docs/task.md and do it.', 'docs/task.md'], ['Read @docs/task.md.', 'docs/task.md'], ['Fix the Makefile', 'Makefile']])('uses captured reads for %s, with head, tail and closing replies', async (opening, file) => {
     const h = direct(async () => ({ text: JSON.stringify(answer), usage: null }), opening);
-    h.sqlite.run("INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) VALUES('proj_1','read-task','direct','tok_1','tool.use','cli',?,'hash',?,?)",
+    insertFixtureEvents(h.sqlite, "INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) VALUES('proj_1','read-task','direct','tok_1','tool.use','cli',?,'hash',?,?)",
       [JSON.stringify({ toolCallId: 'read-task', promptId: 'opening', toolName: 'Read', input: { file_path: `/work/${file}` }, output: 'Build direct session titles with bounded calls.', success: true }), NOW - 7900, NOW - 7900]);
     for (const [id, toolName, input] of [['shell', 'Bash', { command: 'env | head' }], ['unrelated', 'Read', { file_path: '/work/docs/other-task.md' }]] as const) {
-      h.sqlite.run("INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) VALUES('proj_1',?,'direct','tok_1','tool.use','cli',?,'hash',?,?)",
+      insertFixtureEvents(h.sqlite, "INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) VALUES('proj_1',?,'direct','tok_1','tool.use','cli',?,'hash',?,?)",
         [id, JSON.stringify({ toolCallId: id, promptId: 'opening', toolName, input, output: 'DO NOT SEND UNRELATED OUTPUT', success: true }), NOW - 7950, NOW - 7950]);
     }
     for (let i = 0; i < 14; i++) {

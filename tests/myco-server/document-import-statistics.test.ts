@@ -128,6 +128,7 @@ test('an import reports the publication work it re-queued and the history it lef
   ).bind('project', 'queue').all<{ event_id: string; failure: string | null; retry_at: number; retry_cause: string | null }>();
   await stores(async (db, name) => {
     await captureDocumentSession(db, 'project', 'queue');
+    await captureDocumentSession(db, 'project', 'parsed', { parsedMaterial: true, idOffset: 100 });
     await db.prepare('DELETE FROM publish_queue WHERE project_id=? AND event_id=?').bind('project', u(2)).run();
     await db.prepare("UPDATE publish_queue SET failure='unreadable' WHERE project_id=? AND event_id=?").bind('project', u(3)).run();
     await db.prepare('UPDATE publish_queue SET retry_at=?,retry_cause=? WHERE project_id=? AND event_id=?')
@@ -138,7 +139,9 @@ test('an import reports the publication work it re-queued and the history it lef
   });
   await stores(async (db, name) => {
     const options = { text: exports.get(name)!, allowForeignLineage: true, now };
+    await db.prepare("INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id) VALUES('project','queue',0,1000,?)").bind(u(2)).run();
     const first = await restoreThroughJob(db, options);
+    expect(await db.prepare("SELECT event_id FROM publish_queue WHERE session_id='parsed'").first(), name).toBeNull();
     const { results: queued } = await publication(db);
     expect(queued, name).toEqual([u(2), u(3), u(4), u(5)].map(event_id => ({ event_id, failure: null, retry_at: 0, retry_cause: null })));
     expect(first, name).toMatchObject({ publicationRequeued: queued.length, publicationNote: expect.stringContaining('Earlier publication failure and retry history is not carried.') });

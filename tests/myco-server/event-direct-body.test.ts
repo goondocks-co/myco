@@ -116,7 +116,7 @@ describe('direct object-store intake of an event payload', () => {
       const t = await member(e);
       const db = e.env.MYCO_DB;
       for (let at = 1; at <= total; at++) {
-        const event = { eventId: uuid(100 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(200 + at)) };
+        const event = { sessionId: `failure-${at}`, eventId: uuid(100 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(200 + at)) };
         e.env.MYCO_DB = failingAt(db, at, 'before').store;
         const failed = await post(e, t.token, event);
         e.env.MYCO_DB = db;
@@ -139,13 +139,14 @@ describe('direct object-store intake of an event payload', () => {
       for (const when of ['before', 'after'] as const) for (let at = 1; at <= total; at++) {
         const payload = promptOf(EVENT_INLINE_PAYLOAD_BYTES + at + (when === 'after' ? total : 0), uuid(300 + at));
         const eventId = uuid(when === 'after' ? 500 + at : 400 + at);
+        const event = { eventId, sessionId: `crash-${when}-${at}`, payload };
         e.env.MYCO_DB = dying(db, at, when).store;
-        await post(e, t.token, { eventId, payload });
+        await post(e, t.token, event);
         e.env.MYCO_DB = db;
         await drainObjectReleases(e.serverEnv, Date.now() + BLOB_RESERVATION_TTL_MS + 1);
         if (held(e, eventId) > 0) expect({ at, when, content: await eventContent(e.serverEnv, 'proj_1', eventId) }).toEqual({ at, when, content: JSON.stringify(payload) });
         expect({ at, when, left: unregistered(e), reservations: count(e, 'blob_reservations') }).toEqual({ at, when, left: [], reservations: 0 });
-        expect({ at, when, retry: await json(await post(e, t.token, { eventId, payload })) }).toEqual({ at, when, retry: expect.objectContaining({ persisted: true }) });
+        expect({ at, when, retry: await json(await post(e, t.token, event)) }).toEqual({ at, when, retry: expect.objectContaining({ persisted: true }) });
       }
     } finally { e.sqlite.close(); }
   });
@@ -161,7 +162,7 @@ describe('direct object-store intake of an event payload', () => {
       const t = await member(e);
       const db = e.env.MYCO_DB;
       for (let at = 1; at <= total; at++) {
-        const event = { eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
+        const event = { sessionId: `authority-${at}`, eventId: uuid(600 + at), payload: promptOf(EVENT_INLINE_PAYLOAD_BYTES + at, uuid(700 + at)) };
         let reserved = false;
         e.env.MYCO_DB = changingAt(db, at, () => {
           reserved = count(e, 'blob_reservations') > 0 && held(e, event.eventId) === 0;

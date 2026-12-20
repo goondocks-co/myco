@@ -1,4 +1,4 @@
-import { publishFixture } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture } from './helpers/fixtures.js';
 /**
  * The sessions a run read (`run_reads`), and what the dashboard reads off them.
  *
@@ -40,7 +40,7 @@ async function setup() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'myco-agent', 'built-in', 1, ?)`, [NOW]);
   const session = (id: string, project = 'proj_1') => e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, title)
     VALUES (?, ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?, ?)`, [project, id, NOW - 10_000, NOW, NOW - 10_000, NOW, `Title of ${id}`]);
-  const prompt = (id: string, sessionId: string) => e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,'user' AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [sessionId, id, `e_${id}`, `body of ${id}`, `h_${id}`, NOW, NOW, NOW]);
+  const prompt = (id: string, sessionId: string) => insertFixtureEvents(e.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,'user' AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [sessionId, id, `e_${id}`, `body of ${id}`, `h_${id}`, NOW, NOW, NOW]);
   const spore = (id: string, sessionId: string | null, author: string, project = 'proj_1', at = NOW) => e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, session_id, observation_type, status, content, agent_line, author, created_at)
     VALUES (?, ?, 'myco-agent', ?, 'gotcha', 'active', 'body', ?, ?, ?)`, [project, id, sessionId, `line of ${id}`, author, at]);
   session('sess_1');

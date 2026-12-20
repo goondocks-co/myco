@@ -4,7 +4,7 @@ import { CAPTURE_TEXT, MASKED_TEXT, SERVER_VALUE } from '../helpers/secret-corpu
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
-import { publishFixture } from './helpers/fixtures.js';
+import { queueFixtureEvents, publishFixture } from './helpers/fixtures.js';
 import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
 /**
  * `POST /mcp` through the deployed entry: the member tool surface as a client
@@ -1209,7 +1209,7 @@ describe('POST /mcp over a run credential', () => {
     const f = await runSetup();
     const { harness, dispatch, call, sqlite, serve } = f;
     sqlite.run('DELETE FROM session_prompts');
-    sqlite.run("INSERT OR IGNORE INTO publish_queue(project_id,session_id,event_id,rank,created_at) SELECT project_id,session_id,event_id,0,created_at FROM events WHERE kind='prompt'");
+    sqlite.run(queueFixtureEvents("kind='prompt'"));
     await publishFixture(f);
     await dispatch(harness, 'run_1', 'title-summary');
     sqlite.run(`UPDATE agent_runs SET run_context = ? WHERE id = 'run_1'`, [JSON.stringify({ session_id: 'sess_1', mode: 'claim', timeoutSeconds: 300 })]);

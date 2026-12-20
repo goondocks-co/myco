@@ -12,7 +12,7 @@ import { endSession } from '@myco-server-worker/core/session-end.js';
 import { ingestEvent } from './helpers/capture.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { publishFixture, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 
 /** A little before the request clock the route reads, so seeded turns are older than the end it writes. */
 const NOW = Date.now() - 600_000;
@@ -34,7 +34,7 @@ describe('ending a session as a person', () => {
   it('ends an open session once through ingest, requesting a title and moving no receipt; a repeat is a no-op', async () => {
     const r = await rig();
     r.session('s1');
-    r.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s1' AS session_id,'p1' AS prompt_id,'e1' AS event_id,'first turn' AS text,'user' AS origin,'h1' AS content_hash,? AS created_at,? AS updated_at,? AS token_id,? AS received_at)`, [NOW - 8_000, NOW - 8_000, r.tokenId, NOW - 8_000]);
+    insertFixtureEvents(r.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s1' AS session_id,'p1' AS prompt_id,'e1' AS event_id,'first turn' AS text,'user' AS origin,'h1' AS content_hash,? AS created_at,? AS updated_at,? AS token_id,? AS received_at)`, [NOW - 8_000, NOW - 8_000, r.tokenId, NOW - 8_000]);
     await publishFixture(r);
     const first = await r.post('s1');
     expect(first.status).toBe(200);
