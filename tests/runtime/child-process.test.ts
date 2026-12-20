@@ -14,6 +14,7 @@ it('passes the program, its arguments, options and callback on in every shape th
   expect(spawnSync(me, { ...text, input: '' }).status).toBe(0);
   expect(typeof spawnSync(me, undefined, text).stdout).toBe('string');
   expect(await new Promise(done => execFile(me, say, (_error, stdout) => done(stdout.trim())))).toBe('none');
+  expect(await new Promise(done => execFile(me, say, null, (_error, stdout) => done(String(stdout).trim())))).toBe('none');
   expect(await new Promise(done => execFile(me, say, { env }, (_error, stdout) => done(String(stdout).trim())))).toBe('given');
   expect(await new Promise(done => spawn(me, ['-e', 'process.exit(7)']).on('close', done))).toBe(7);
 });

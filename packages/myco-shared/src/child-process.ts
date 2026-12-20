@@ -20,7 +20,9 @@ function hideWindow(): boolean {
   try {
     const { dlopen, ptr } = createRequire(import.meta.url)('bun:ffi');
     const { symbols } = dlopen('kernel32.dll', { GetConsoleProcessList: { args: ['ptr', 'u32'], returns: 'u32' } });
-    return hide = symbols.GetConsoleProcessList(ptr(new Uint32Array(1)), 1) === 0;
+    // Held in a local across the call: Windows writes into it.
+    const processes = new Uint32Array(1);
+    return hide = symbols.GetConsoleProcessList(ptr(processes), 1) === 0;
   } catch {
     return hide = true;
   }
@@ -29,10 +31,9 @@ function hideWindow(): boolean {
 /** The same call with the window decided: the options follow the program and its optional list of arguments. */
 function windowless<N extends 'spawn' | 'spawnSync' | 'execFile' | 'execFileSync'>(name: N): typeof child[N] {
   return ((program: string, ...rest: unknown[]) => {
-    const at = Array.isArray(rest[0]) || (rest[0] === undefined && rest.length > 1) ? 1 : 0;
-    const given = rest[at];
-    const isOptions = typeof given === 'object' && given !== null;
-    rest.splice(at, isOptions || given === undefined ? 1 : 0, { windowsHide: hideWindow(), ...(isOptions ? given : {}) });
+    const at = Array.isArray(rest[0]) || (rest[0] == null && rest.length > 1) ? 1 : 0;
+    const given = typeof rest[at] === 'function' ? undefined : rest[at] as child.SpawnOptions | null | undefined;
+    rest.splice(at, typeof rest[at] === 'function' ? 0 : 1, { ...given, windowsHide: given?.windowsHide || hideWindow() });
     return (child[name] as unknown as (...args: unknown[]) => unknown)(program, ...rest);
   }) as unknown as typeof child[N];
 }
