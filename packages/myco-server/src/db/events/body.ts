@@ -3,14 +3,16 @@ import { assertion, first, read, write, refusalCode, type Bound } from '../index
 import { objectJournalSql } from '../storage/object-journal.js';
 
 /**
- * An event's payload held whole in the object store, registered in the commit that stores the event: the event row,
- * the content registration and its proof land together or none do. A proof names the body for its event, and holds its
- * object for as long as the event stands.
+ * A body the server holds for an event in the object store, registered in the commit that stores the event: the event
+ * row, the content registration and its proof land together or none do. A proof names the body for its event, and holds
+ * its object for as long as the event stands.
  */
 export const eventBodyUnregistered = refusalCode('event_body_unregistered');
 
-/** The content of one event's payload, verified in the store before the event commits. */
+/** The content of one event's body, verified in the store before the event commits. */
 export interface EventBody {
+  /** The event's own payload, or the masked copy of a document the event names. */
+  source: { kind: 'event' | 'document'; id: string };
   projectId: string; eventId: string; sessionId: string; tokenId: string; envelopeHash: string; nonce: string;
   key: string; size: number; generation: string | null;
   /** Held only when this request stored the object: the reservation that owns it and its object name. */
@@ -23,15 +25,17 @@ type Stored = [project: string, event: string, nonce: string];
 
 const journalSuperseded = write<[...Stored, physical: string, now: number, key: string]>({ name: 'events.journalSupersededBody', sql:
   objectJournalSql(`SELECT ?4,'upload',?5 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blobs WHERE project_id=?1 AND key=?6)`) });
-const register = write<[...Stored, key: string, size: number, token: string, now: number, generation: string | null]>({ name: 'events.registerBody', sql:
+/** A body whose authority was lost registers nothing, and the proof below refuses the commit. */
+const register = write<[...Stored, key: string, size: number, token: string, now: number, reservation: string]>({ name: 'events.registerBody', sql:
   `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-    SELECT ?1,?4,?5,'application/json',?6,?7,?8 WHERE ${STORED} ON CONFLICT(project_id,key) DO NOTHING` });
-const proof = write<[...Stored, key: string, envelopeHash: string, session: string, size: number, now: number]>({ name: 'events.proveBody', sql:
+    SELECT ?1,?4,?5,'application/json',?6,?7,?8 WHERE ${STORED} AND EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?8)
+    ON CONFLICT(project_id,key) DO NOTHING` });
+const proof = write<[...Stored, key: string, envelopeHash: string, session: string, size: number, now: number, kind: string, source: string]>({ name: 'events.proveBody', sql:
   `INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
-    SELECT ?1,?4,b.generation,'event',?2,?2,?5,?6,?4,?7,?8,1 FROM blobs b WHERE b.project_id=?1 AND b.key=?4 AND b.size=?7 AND ${STORED}
+    SELECT ?1,?4,b.generation,?9,?10,?2,?5,?6,?4,?7,?8,1 FROM blobs b WHERE b.project_id=?1 AND b.key=?4 AND b.size=?7 AND ${STORED}
     ON CONFLICT DO NOTHING` });
-const provenStored = assertion<[...Stored, key: string, size: number]>({ name: 'events.bodyProvenWhenStored', refusal: eventBodyUnregistered,
-  when: `NOT ${STORED} OR EXISTS(SELECT 1 FROM registered_content_proofs WHERE project_id=?1 AND source_kind='event' AND source_id=?2 AND key=?4 AND digest=?4 AND size=?5 AND durable=1)` });
+const provenStored = assertion<[...Stored, key: string, size: number, kind: string, source: string]>({ name: 'events.bodyProvenWhenStored', refusal: eventBodyUnregistered,
+  when: `NOT ${STORED} OR EXISTS(SELECT 1 FROM registered_content_proofs WHERE project_id=?1 AND source_kind=?6 AND source_id=?7 AND key=?4 AND digest=?4 AND size=?5 AND durable=1)` });
 const consumeAuthority = write<[...Stored, reservation: string]>({ name: 'events.consumeBodyAuthority', sql:
   `DELETE FROM blob_reservations WHERE reservation_id=?4 AND ${STORED}` });
 const clearIntent = write<[...Stored, physical: string]>({ name: 'events.clearBodyIntent', sql:
@@ -40,7 +44,7 @@ const clearIntent = write<[...Stored, physical: string]>({ name: 'events.clearBo
 /** The statements after the raw insert that settle a verified body: every one takes effect only when this request stored the event. */
 export function eventBodyStatements(body: EventBody, now: number): Bound[] {
   const held: Stored = [body.projectId, body.eventId, body.nonce];
-  const { key, size, upload } = body;
+  const { key, size, upload, source } = body;
   const uploaded = upload === undefined ? [] : [
     journalSuperseded.bind(...held, upload.physical, now, key),
     register.bind(...held, key, size, body.tokenId, now, upload.reservation),
@@ -50,8 +54,8 @@ export function eventBodyStatements(body: EventBody, now: number): Bound[] {
     clearIntent.bind(...held, upload.physical),
   ];
   return [...uploaded,
-    proof.bind(...held, key, body.envelopeHash, body.sessionId, size, now),
-    provenStored.bind(...held, key, size),
+    proof.bind(...held, key, body.envelopeHash, body.sessionId, size, now, source.kind, source.id),
+    provenStored.bind(...held, key, size, source.kind, source.id),
     ...settled];
 }
 

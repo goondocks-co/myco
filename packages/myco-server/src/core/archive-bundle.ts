@@ -56,7 +56,7 @@ export function projectedBundleMetadata(items:readonly BundleItem[]):number {
 
 /** A bundle contains one session and one immutable uploader evidence class. */
 export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>, items: BundleItem[], now: number,
-  measured?: Array<{digest:string;preview:string}>,memberTokenId?:string,finishDigest?:(tail:Uint8Array<ArrayBuffer>)=>string): Promise<PreparedBundle> {
+  measured?: Array<{digest:string;preview:string}>,finishDigest?:(tail:Uint8Array<ArrayBuffer>)=>string): Promise<PreparedBundle> {
   const first=items[0];
   if(first===undefined||items.length>ARCHIVE_BUNDLE_ENTRIES) throw new JobFailure('content_bundle_page_invalid');
   if(items.some(item=>item.row.project_id!==first.row.project_id||item.row.session_id!==first.row.session_id
@@ -106,7 +106,7 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
     } finally {try{await reader.cancel();}finally{reader.releaseLock();hash.clean();}}
   }
   const source:DerivedContentSource={projectId:header.projectId,sessionId:header.sessionId,tokenId:header.tokenId,
-    eventId:first.row.event_id,envelopeHash:first.row.envelope_hash,sourceKind:'bundle',resourceId:digest,memberTokenId};
+    eventId:first.row.event_id,envelopeHash:first.row.envelope_hash,sourceKind:'bundle',resourceId:digest};
   const preparationId=crypto.randomUUID();
   await recordArchivePreparation(env.db,preparationId,source.projectId,digest,now+BLOB_RESERVATION_TTL_MS);
   try {

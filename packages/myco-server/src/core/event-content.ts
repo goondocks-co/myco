@@ -107,7 +107,7 @@ export async function measureSource(stream: () => ReadableStream<Uint8Array>, ex
 /** A durable exact body and a durable inventory receipt precede any relational clear. */
 async function prepareMeasuredArchive(env: Pick<ContentStore,'db'|'blobs'>, kind: SourceKind, row: ContentRow,
   measured: {digest:string;preview:string}, now: number,finishDigest?:(tail:Uint8Array<ArrayBuffer>)=>string): Promise<PreparedArchive & { preview: string }> {
-  const bundle=await prepareArchiveBundle(env,[{kind,row}],now,[measured],undefined,finishDigest);
+  const bundle=await prepareArchiveBundle(env,[{kind,row}],now,[measured],finishDigest);
   return {source:bundle.source,body:bundle.body,receipt:bundle.receipt,bundle,preview:measured.preview};
 }
 
