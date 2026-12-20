@@ -7,7 +7,7 @@ if (process.argv[2] === 'service-run') {
   try {
     (await import('../runtime/service-run.js')).enterService(process.argv.slice(3));
   } catch (error) {
-    console.error('myco: ' + String(error));
+    process.stderr.write('myco: ' + String(error) + '\n');
     process.exit(1);
   }
 }

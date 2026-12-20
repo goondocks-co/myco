@@ -4,7 +4,7 @@ import { expect, it } from 'bun:test';
 import { run } from '@myco/cli/server.js';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { installService, servicePaths, serviceOutput } from '@myco/server/service.js';
+import { installService, stopService, servicePaths, serviceOutput } from '@myco/server/service.js';
 import { updateLocalService } from '@myco/server/local-update.js';
 import { LocalVolume } from '@myco/server/local-volume.js';
 import { startLocalService } from '@myco/server/local-lifecycle.js';
@@ -102,8 +102,8 @@ it('reports a completed schema update and an unanswered service without suggesti
   expect(failure.message).not.toContain('artifact');
 });
 
-it('restores the Windows task after a refused start and adopts the direct server action on retry', async () => {
-  const f = fixture();
+it('restores the same Windows program after migration and resumes an interrupted task change on retry', async () => {
+  const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
   const name = f.spec.unit.unitName;
   const paths = servicePaths(f.spec, 'win32');
   fs.mkdirSync(paths.logDir, { recursive: true });
@@ -123,7 +123,10 @@ it('restores the Windows task after a refused start and adopts the direct server
   await expect(updateLocalService(f.home, deps)).rejects.toThrow('previous task is answering again');
   expect(registered()).toMatchObject({ legacy: true, home: f.home });
   expect(readWindowsAction(fs.readFileSync(paths.unitFile, 'utf8'))?.legacy).toBe(true);
+  stopService(f.spec, { ...deps.service, saveTask: () => {} });
+  expect(registered()).toBeNull();
   await updateLocalService(f.home, deps);
+  expect(fs.existsSync(paths.unitFile + '.previous')).toBe(false);
   expect(registered()).toMatchObject({ legacy: false, role: 'server', binaryPath: f.spec.binaryPath });
   expect(f.platform.running.has(name)).toBe(true);
 });

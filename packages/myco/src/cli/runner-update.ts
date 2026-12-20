@@ -49,6 +49,8 @@ export function runnerUpdater(serverUrl: string, deps: RunnerUpdateCliDeps, log:
   return createRunnerUpdateController({
     serverUrl, home, binaryPath: target.binaryPath, currentVersion,
     serviceSpec: workerServiceSpec(target, []), platform: deps.platform, log,
+    taskRunner: running && !foreground && !unavailable ? deps.runner : undefined,
+    runningService: running && !foreground && !unavailable,
     deps: { ...deps.update, ...(foreground || unavailable ? { serviceInstalled: () => false } : {}), ...(deps.now === undefined ? {} : { now: deps.now }) },
   });
 }
@@ -126,7 +128,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     const transaction = readRunnerUpdateState(home).transaction;
     const target = queued ?? (checked ? checked.latestVersion ?? checked.currentVersion
       : transaction?.toVersion ?? status.lastResult?.toVersion ?? status.currentVersion);
-    const channel = checked?.channel ?? selection.channel ?? transaction?.installMarker.channel ?? status.channel ?? 'unavailable';
+    const channel = checked?.channel ?? selection.channel ?? transaction?.installMarker?.channel ?? status.channel ?? 'unavailable';
     out(`Myco: from ${status.currentVersion} to ${target} on channel ${channel} (${suffix}).`);
   };
   if (checkOnly) {

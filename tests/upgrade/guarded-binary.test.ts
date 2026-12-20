@@ -402,6 +402,24 @@ for (const phase of ['placement', 'stage placement', 'swap', 'post-check'] as co
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
 });
 
+it.skipIf(process.platform === 'win32')('refuses a manual Windows downgrade that would strand service tasks', async () => {
+  const older = '2.0.0-alpha.1';
+  deps.platform = 'win32';
+  deps.targetTriple = () => 'windows-x64';
+  deps.fetchReleases = async () => [{ tag_name: 'myco/v' + older, prerelease: true, assets: [
+    { name: 'myco-windows-x64.exe', browser_download_url: 'fixture' },
+    { name: 'SHA256SUMS', browser_download_url: 'sums' },
+  ] }];
+  fs.writeFileSync(path.join(stage, 'myco.exe'), '#!/bin/sh\necho ' + older + '\n');
+  fs.chmodSync(path.join(stage, 'myco.exe'), 0o755);
+  deps.placeBinary = placeExecutable;
+  deps.probeVersion = file => file === live ? from : older;
+  expect(await updateBinary('manual', { targetVersion: older }, deps)).toMatchObject({
+    kind: 'failed', reason: expect.stringContaining('service-run'),
+  });
+  expect(fs.readFileSync(live, 'utf8')).toBe(from);
+});
+
 it('allows only an explicit manual retry and clears both failed-version records after adoption', async () => {
   const slot = versionDir(home, process.platform, to, deps.localAppData);
   fs.mkdirSync(slot, { recursive: true });

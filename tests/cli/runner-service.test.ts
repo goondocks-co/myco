@@ -15,10 +15,13 @@ import { deploymentKeyFor } from '@myco/member/registry.js';
 import { sweepWorkerServices } from '@myco/cli/worker-service.js';
 import { installWorkerService, listWorkerUnits, workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
+import { runRunnerUpdateHelper } from '@myco/runner/update-helper.js';
+import { installService, serviceOutput, servicePaths } from '@myco/server/service.js';
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { runnerUpdater } from '@myco/cli/runner-update.js';
 import { publishAdoptedMarker } from '@myco/install/adoption.js';
 import { writeInstallMarker, versionBinaryPath } from '@myco/install/managed-binary.js';
-import { workerLockPath, workerHolder } from '@myco/runner/instance.js';
+import { holdWorkerInstance, workerLockPath, workerHolder } from '@myco/runner/instance.js';
 import { readRunnerUpdateState, runnerUpdateStatePath, withRunnerUpdateState } from '@myco/runner/update.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -420,6 +423,41 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).toContain('codex: preview unavailable (');
     expect(output.join('\n')).toContain('runner service installed and started');
     expect(errors).toEqual([]);
+  });
+
+  it('queues a live Windows task change until the idle handoff and preserves the runner program', async () => {
+    await enroll();
+    const scoped = { ...deps('win32'), version: '2.0.0', ownDeploymentUrls: async () => [] };
+    const spec = workerServiceSpec({ ...scoped, serverUrl: SERVER, executor: 'runner' }, []);
+    const name = spec.unit.unitName;
+    const file = servicePaths(spec, 'win32').unitFile;
+    const program = '#!/bin/sh\nif [ "$1" = service-run ]; then echo service-run; else echo 2.0.0; fi\n';
+    fs.mkdirSync(path.dirname(spec.binaryPath), { recursive: true });
+    fs.writeFileSync(spec.binaryPath, program, { mode: 0o755 });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command>' +
+      '<Arguments>/c "set "PATH=/tools;%PATH%" &amp;&amp; set "MYCO_HOME=' + mycoHome + '" &amp;&amp; "' + spec.binaryPath +
+      '" runner run --server ' + SERVER + ' &gt;&gt; /logs/out 2&gt;&gt; /logs/err"</Arguments></Exec></Actions></Task>');
+    platform.runner('schtasks', ['/Create', '/TN', name, '/XML', file]);
+    platform.runner('schtasks', ['/Run', '/TN', name]);
+    const task = () => readWindowsAction(serviceOutput(platform.runner('schtasks', ['/Query', '/TN', name, '/XML'])));
+    const lock = holdWorkerInstance(scoped.lockDir, [SERVER], 'dep-one');
+    if (!lock.held) throw new Error('runner lock unavailable');
+    try {
+      expect(await run(['install', '--server', SERVER], scoped)).toBe(true);
+      expect(output.join('\n')).toContain('between runs');
+      expect(task()?.legacy).toBe(true);
+      expect(platform.running.has(name)).toBe(true);
+      const updater = runnerUpdater(SERVER, { ...scoped, update: {
+        installGuardian: guardian => installService(guardian, scoped),
+      } }, scoped.stdout, true);
+      expect(await updater.idle()).toBe('restart');
+    } finally { lock.release(); }
+    await runRunnerUpdateHelper(runnerUpdateStatePath(mycoHome), { runner: scoped.runner, presence: () => 'absent', now: scoped.now });
+    expect(task()).toMatchObject({ legacy: false, role: 'runner', binaryPath: spec.binaryPath, folders: expect.arrayContaining(['/tools']) });
+    expect(platform.running.has(name)).toBe(true);
+    expect(readRunnerUpdateState(mycoHome).transaction).toBeUndefined();
+    expect(readRunnerUpdateState(mycoHome).guardian).toBeDefined();
   });
 
   it('preflights the inherited PATH that the Windows service command expands', async () => {

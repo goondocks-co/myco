@@ -1,11 +1,12 @@
 import { servicePath, windowsFolders } from '../runtime/service-arguments.js';
-import { stopService } from '../server/service.js';
+import { legacyRunnerTask, stopService } from '../server/service.js';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import path from 'node:path';
 import { listDeploymentMemberships } from '@myco/member/registry.js';
 import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, removeRunnerRecord, runnerDir, withRunnerLock } from '../runner/runner-registry.js';
-import { unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
+import { queueRunnerTaskRefresh } from '../runner/update.js';
+import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import type { Outcome } from '../member/transport.js';
 import { rotateRunnerCredential } from '../runner/runner-rotation.js';
@@ -209,6 +210,17 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
           const contact = current.removed === true ? null : await contactRunner(url, current.token, {}, deps.fetch);
           const removal = contact?.class === 'unauthorized' ? contact.runnerRemoved : undefined;
           if (current.removed === true || removal !== undefined) { fail(runnerRemovalWords(url, removal?.at)); return null; }
+          const spec = workerServiceSpec(target, harnessDirs);
+          if (legacyRunnerTask(spec, { platform: target.platform, ...options })) {
+            const instance = holdWorkerInstance(deps.lockDir ?? workerLockDir(target.home), aliases, current.deploymentId);
+            if (!instance.held) {
+              queueRunnerTaskRefresh(mycoHome, url);
+              out(url + ': Windows task change queued. The runner will restart between runs.');
+              return 'queued' as const;
+            }
+            try { return installWorkerService(target, harnessDirs, options); }
+            finally { instance.release(); }
+          }
           if (contactStalled(current.lastContactAt, (deps.now ?? Date.now)()) && workerServiceStatus(target, options).running) {
             out(`${url}: restarting stalled runner service.`);
             stopService(workerServiceSpec(target, []), { platform: target.platform, ...options });
@@ -219,6 +231,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         if (!installing.held) { ok = fail(`${url}: another process is changing the runner registration. Try again shortly.`); continue; }
         const installed = installing.value;
         if (installed === null) { ok = false; continue; }
+        if (installed === 'queued') continue;
         const state = workerServiceStatus(target, options);
         if (!installed.loaded || !state.installed || !state.loaded || !state.running) {
           ok = fail(`the runner service is written but is not running (${state.detail ?? installed.detail ?? 'check its logs'}); run \`myco runner doctor --server ${url}\``); continue;

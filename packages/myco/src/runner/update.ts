@@ -13,10 +13,10 @@ import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { readInstallMarker, versionBinaryPath, versionsDir, type InstallMarker } from '../install/managed-binary.js';
 import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSourceAdoptionAllowed, validateSourceIntent } from '../install/adoption.js';
 import { validInstallMarker } from '../install/marker-reader.js';
-import { placeExecutable, type ProgramProbe } from '../install/place-binary.js';
+import { placeExecutable, readyExecutable, type ProgramProbe } from '../install/place-binary.js';
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
 import { assetName, githubHeaders, mycoReleasesApiUrl, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
-import { installService, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
+import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -52,7 +52,7 @@ export interface RunnerLocalArtifactInput { binaryPath: string; version: string;
 export interface RunnerLocalCandidate extends RunnerLocalArtifactInput { kind: 'local'; sha256: string; slot: string; platform: NodeJS.Platform }
 export interface RunnerUpdateRequest extends RunnerUpdateSelection { id: string; requestedAt: number; clearBlock?: boolean }
 type QueuedRunnerUpdate = RunnerUpdateRequest & { manual?: true; localCandidate?: RunnerLocalCandidate };
-interface RunnerUpdateTransaction {
+type RunnerUpdateTransaction = ({ taskOnly: true; installMarker?: never } | { taskOnly?: never; installMarker: InstallMarker }) & {
   id: string;
   serverUrl: string;
   fromVersion: string;
@@ -63,7 +63,6 @@ interface RunnerUpdateTransaction {
   localAppData?: string;
   serviceSpec: ServiceSpec;
   previousTask?: WindowsTaskBackup;
-  installMarker: InstallMarker;
   localCandidate?: RunnerLocalCandidate;
   ownerPid: number;
   startedAt: number;
@@ -103,11 +102,12 @@ interface RunnerUpdateState {
   cleanupFailures?: number;
   nextCleanupAt?: number;
   cleanupReason?: string;
+  taskRefresh?: string[];
   requests?: Record<string, QueuedRunnerUpdate>;
   lastResults?: Record<string, RunnerUpdateReceipt>;
   transaction?: RunnerUpdateTransaction;
   guardian?: ServiceSpec;
-  cleanup?: { failedVersion?: string; currentVersion: string; previousVersion?: string; platform: NodeJS.Platform; localAppData?: string;
+  cleanup?: { taskOnly?: true; failedVersion?: string; currentVersion: string; previousVersion?: string; platform: NodeJS.Platform; localAppData?: string;
     serverUrl?: string; fromVersion?: string; toVersion?: string; attemptId?: string; localCandidate?: RunnerLocalCandidate };
 }
 
@@ -119,16 +119,25 @@ export function runnerUpdateHealthReady(tx: RunnerUpdateTransaction, at: number)
     && ((finite(tx.completedClaimAt) && tx.completedClaimAt >= tx.contactAt)
       || (tx.firstClaimAt === undefined && at - tx.contactAt >= RUNNER_UPDATE_PROBATION_MS))));
 }
+function finishTaskRefresh(state: RunnerUpdateState, tx: RunnerUpdateTransaction): void {
+  state.cleanup = { taskOnly: true, platform: tx.platform, currentVersion: tx.fromVersion };
+  delete state.transaction;
+}
+
 export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUpdateReceipt['result'], reason: string | undefined, at: number): boolean {
   return withState(tx.home, state => {
     if (state.transaction?.id !== tx.id) return false;
-    if (result === 'updated' && !runnerUpdateHealthReady(state.transaction, at)) {
+    if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) {
       throw new Error('runner update health changed before completion');
     }
-    (state.lastResults ??= {})[tx.serverUrl] = {
+    if (!tx.taskOnly || result !== 'updated') (state.lastResults ??= {})[tx.serverUrl] = {
       ...(tx.requestId ? { requestId: tx.requestId } : {}), ...(tx.attemptId ? { attemptId: tx.attemptId } : {}),
       fromVersion: tx.fromVersion, toVersion: tx.toVersion, result, ...(reason ? { reason } : {}), at,
     };
+    if (tx.taskOnly) {
+      finishTaskRefresh(state, tx);
+      return true;
+    }
     if (result === 'rolled_back') blockRunnerUpdateVersion(state, tx.toVersion, reason ?? 'updated runner failed health', at);
     state.cleanup = {
       currentVersion: result === 'updated' ? tx.toVersion : tx.fromVersion,
@@ -149,6 +158,8 @@ export interface RunnerUpdateOptions {
   binaryPath: string;
   currentVersion: string;
   serviceSpec: ServiceSpec;
+  runningService?: boolean;
+  taskRunner?: ServiceRunner;
   platform?: NodeJS.Platform;
   localAppData?: string;
   log: (line: string) => void;
@@ -265,6 +276,7 @@ function decodeState(home: string): RunnerUpdateState {
     || (state.releaseChannel !== undefined && !RELEASE_CHANNELS.includes(state.releaseChannel))
     || (state.retiredCandidates !== undefined && (!Array.isArray(state.retiredCandidates)
       || state.retiredCandidates.some(candidate => !validLocalCandidate(candidate, home, candidate?.platform))))
+    || (state.taskRefresh !== undefined && (!Array.isArray(state.taskRefresh) || state.taskRefresh.some(url => typeof url !== 'string')))
     || (state.runtimeCapabilities !== undefined && !entriesMatch(state.runtimeCapabilities, entry =>
       Number.isSafeInteger(entry.pid) && typeof entry.pid === 'number' && entry.pid > 0
       && finite(entry.lockStartedAt) && entry.lockStartedAt > 0 && entry.localArtifacts === true))
@@ -286,9 +298,11 @@ function decodeState(home: string): RunnerUpdateState {
       !Number.isFinite(tx.startedAt) || tx.serviceSpec?.binaryPath !== tx.binaryPath ||
       (tx.previousTask !== undefined && (typeof tx.previousTask?.xml !== 'string'
         || (tx.previousTask.fileBase64 !== undefined && typeof tx.previousTask.fileBase64 !== 'string'))) ||
-      !validInstallMarker(tx.installMarker)
+      (tx.taskOnly === undefined ? !validInstallMarker(tx.installMarker)
+        : tx.taskOnly !== true || tx.platform !== 'win32' || tx.fromVersion !== tx.toVersion || tx.phase !== 'waiting' || tx.localCandidate !== undefined)
       || (tx.localCandidate !== undefined && (!validLocalCandidate(tx.localCandidate, home, tx.platform) || tx.localCandidate.version !== tx.toVersion)))) ||
-    (cleanup !== undefined && ((cleanup.failedVersion !== undefined && !semver.valid(cleanup.failedVersion)) || !semver.valid(cleanup.currentVersion)
+    (cleanup !== undefined && ((cleanup.taskOnly !== undefined && (cleanup.taskOnly !== true || cleanup.platform !== 'win32' || cleanup.failedVersion || cleanup.localCandidate))
+      || (cleanup.failedVersion !== undefined && !semver.valid(cleanup.failedVersion)) || !semver.valid(cleanup.currentVersion)
       || cleanup.failedVersion === cleanup.currentVersion || typeof cleanup.platform !== 'string'
       || (cleanup.localAppData !== undefined && typeof cleanup.localAppData !== 'string')
       || (cleanup.previousVersion !== undefined && !semver.valid(cleanup.previousVersion))
@@ -332,6 +346,13 @@ function writeState(home: string, state: RunnerUpdateState, publisher = atomicWr
   if (state.transaction?.failureReason !== undefined) state.transaction.failureReason = sanitizeRunnerUpdateReason(state.transaction.failureReason);
   publisher(file, `${JSON.stringify(state)}\n`, { mode: 0o600, durable: true });
 }
+export function queueRunnerTaskRefresh(home: string, serverUrl: string): void {
+  withState(home, state => {
+    if (state.metadataFailure) throw new Error(state.metadataFailure.reason);
+    if (!state.taskRefresh?.includes(serverUrl)) (state.taskRefresh ??= []).push(serverUrl);
+  });
+}
+
 function withState<T>(home: string, change: (state: RunnerUpdateState) => T, publisher = atomicWriteFileSync): T {
   const dir = path.dirname(statePath(home));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -358,10 +379,8 @@ export function strictRunnerReleaseProbe(file: string, version: string, platform
     if (signed.status !== 0) return { runs: false, detail: `macOS code signature verification failed: ${signed.error?.message ?? signed.stderr?.trim() ?? signed.status}` };
   }
   if (platform === 'win32') {
-    const check = spawnSync(file, ['service-run', '--check'], { cwd: path.dirname(file), encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-    if (check.status !== 0 || check.stdout.trim() !== 'service-run') {
-      return { runs: false, detail: 'The selected program cannot start Windows service tasks. Choose a release with service-run support.' };
-    }
+    const check = readyExecutable(file, platform);
+    if (!check.runs) return check;
   }
   return runnerCurrentReleaseProbe(file, version, platform);
 }
@@ -468,18 +487,20 @@ export function cleanupRunnerUpdateGuardian(home: string, platform: NodeJS.Platf
   fs.rmSync(runnerUpdateGuardianBinary(home, platform), { force: true });
   if (cleanup === undefined) return 'complete';
   if (state.guardian !== undefined) return 'deferred';
-  const root = versionsDir(home, cleanup.platform, cleanup.localAppData);
-  let failedDir: string | undefined;
-  if (cleanup.failedVersion !== undefined) {
-    failedDir = path.dirname(versionBinaryPath(home, cleanup.platform, cleanup.failedVersion, cleanup.localAppData));
-    if (path.dirname(failedDir) !== root || path.basename(failedDir) !== cleanup.failedVersion) throw new Error('invalid runner update cleanup slot');
-    fs.rmSync(failedDir, { recursive: true, force: true });
+  if (!cleanup.taskOnly) {
+    const root = versionsDir(home, cleanup.platform, cleanup.localAppData);
+    let failedDir: string | undefined;
+    if (cleanup.failedVersion !== undefined) {
+      failedDir = path.dirname(versionBinaryPath(home, cleanup.platform, cleanup.failedVersion, cleanup.localAppData));
+      if (path.dirname(failedDir) !== root || path.basename(failedDir) !== cleanup.failedVersion) throw new Error('invalid runner update cleanup slot');
+      fs.rmSync(failedDir, { recursive: true, force: true });
+    }
+    if (cleanup.localCandidate) removeLocalCandidate(home, decodeState(home), cleanup.localCandidate, 'cleanup');
+    (deps.prune ?? pruneVersions)(home, cleanup.platform, 2, cleanup.currentVersion, cleanup.previousVersion, cleanup.localAppData);
+    const retained = fs.existsSync(root) ? fs.readdirSync(root).filter(version =>
+      semver.valid(version) !== null && fs.statSync(path.join(root, version)).isDirectory()) : [];
+    if ((failedDir !== undefined && fs.existsSync(failedDir)) || retained.length > 2) throw new Error('runner update version cleanup is incomplete');
   }
-  if (cleanup.localCandidate) removeLocalCandidate(home, decodeState(home), cleanup.localCandidate, 'cleanup');
-  (deps.prune ?? pruneVersions)(home, cleanup.platform, 2, cleanup.currentVersion, cleanup.previousVersion, cleanup.localAppData);
-  const retained = fs.existsSync(root) ? fs.readdirSync(root).filter(version =>
-    semver.valid(version) !== null && fs.statSync(path.join(root, version)).isDirectory()) : [];
-  if ((failedDir !== undefined && fs.existsSync(failedDir)) || retained.length > 2) throw new Error('runner update version cleanup is incomplete');
   withState(home, next => { if (next.transaction === undefined && next.guardian === undefined) { delete next.cleanup; delete next.cleanupReason; delete next.nextCleanupAt; next.cleanupFailures = 0; } });
   return 'complete';
   } finally { held.lock.release(); }
@@ -631,7 +652,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     delete state.attempts;
   };
   const ownsTransaction = (tx: RunnerUpdateTransaction | undefined): tx is RunnerUpdateTransaction =>
-    tx !== undefined && tx.serverUrl === serverUrl && tx.toVersion === currentVersion && tx.binaryPath === binaryPath;
+    tx !== undefined && !tx.taskOnly && tx.serverUrl === serverUrl && tx.toVersion === currentVersion && tx.binaryPath === binaryPath;
   const schedule = (state: RunnerUpdateState, at: number, request?: RunnerUpdateRequest): void => {
     const pending = state.requests?.[serverUrl];
     state.nextCheckAt = pending && pending.id !== request?.id ? 0 : at;
@@ -775,6 +796,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (state.transaction?.id !== tx.id || state.transaction.phase !== 'waiting') return false;
         (state.lastResults ??= {})[tx.serverUrl] = { fromVersion: tx.fromVersion, toVersion: tx.toVersion, result: 'failed', reason,
           at: now(), ...(tx.requestId ? { requestId: tx.requestId } : {}), ...(tx.attemptId ? { attemptId: tx.attemptId } : {}) };
+        if (tx.taskOnly) {
+          finishTaskRefresh(state, tx);
+          return true;
+        }
         if (retainedVersion === tx.fromVersion) blockRunnerUpdateVersion(state, tx.toVersion, reason, now());
         state.cleanup = { failedVersion: tx.toVersion, currentVersion: retainedVersion, platform: tx.platform,
           ...(retainedVersion === tx.fromVersion ? {} : { previousVersion: tx.fromVersion }),
@@ -867,7 +892,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         }
       }
       recoverGuardian(tx);
-      return ['placing', 'rollback'].includes(tx.phase) ? 'hold' : currentVersion === tx.toVersion ? 'continue' : 'hold';
+      return tx.taskOnly || ['placing', 'rollback'].includes(tx.phase) ? 'hold' : currentVersion === tx.toVersion ? 'continue' : 'hold';
     }
     const installation = acquireInstallationLease(home, { command: 'myco runner update installation' });
     if (!installation.acquired) return 'continue';
@@ -877,6 +902,42 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (admitted.transaction || admitted.metadataFailure) return 'continue';
     recoverInterruptedBinaryPublication(home, binaryPath, platform);
     if (!cleanupGuardian(true)) return 'continue';
+    const launch = async (tx: RunnerUpdateTransaction): Promise<'continue' | 'restart'> => {
+      const guardian = runnerUpdateGuardianSpec(tx);
+      changeState(next => { if (next.transaction || next.guardian || next.cleanup) throw new Error('runner update already in progress');
+        next.transaction = tx; if (handoff !== 'caller') next.guardian = guardian;
+        if (tx.taskOnly) next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl);
+        if (tx.requestId && next.requests?.[serverUrl]?.id === tx.requestId) delete next.requests[serverUrl];
+      });
+      installation.release();
+      installationReleased = true;
+      if (handoff === 'caller') return 'restart';
+      try {
+        const installedGuardian = (deps.installGuardian ?? ((spec, targetPlatform) => installService(spec, { platform: targetPlatform })))(guardian, platform);
+        if (!installedGuardian.loaded || !installedGuardian.running) throw new Error(installedGuardian.detail ?? 'update guardian is not running');
+        await deps.spawnHelper?.(guardian.binaryPath, statePath(home));
+      } catch (error) { abandon(tx, 'update guardian start failed: ' + sanitizeRunnerUpdateReason(String(error))); return 'continue'; }
+      log(tx.taskOnly ? 'Windows task change ready for idle restart' : 'runner update ' + currentVersion + ' → ' + tx.toVersion + ' staged; handing service to the trusted update helper');
+      return 'restart';
+    };
+    const prepareGuardian = (version: string, localCandidate?: RunnerLocalCandidate): void => {
+      const guardianPath = runnerUpdateGuardianBinary(home, platform);
+      const source = platform === 'win32' ? undefined : localCandidate;
+      placeExecutable(source?.binaryPath ?? binaryPath, guardianPath, { platform, ready: file => source
+        ? probeRunnerLocalCandidate(source, file, () => (deps.probe ?? strictRunnerReleaseProbe)(file, version, platform))
+        : runnerCurrentReleaseProbe(file, currentVersion, platform) });
+    };
+    if (platform === 'win32' && options.runningService && admitted.taskRefresh?.includes(serverUrl)) {
+      if (legacyRunnerTask(options.serviceSpec, { platform, runner: options.taskRunner })) {
+        prepareGuardian(currentVersion);
+        return await launch({
+          id: crypto.randomUUID(), taskOnly: true, serverUrl, fromVersion: currentVersion, toVersion: currentVersion,
+          binaryPath, home, platform, serviceSpec: options.serviceSpec, ownerPid: process.pid, startedAt: now(),
+          deadlineAt: now() + TX_DEADLINE_MS, phase: 'waiting',
+        });
+      }
+      changeState(next => { next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl); });
+    }
     const request = state.requests?.[serverUrl];
     if (now() < state.nextCheckAt) return 'continue';
     const recordedChannel = channel();
@@ -996,17 +1057,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const live = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!live.runs) { refuse('installed runner changed before handoff: ' + live.detail); return 'continue'; }
       const previous = versionBinaryPath(home, platform, currentVersion, options.localAppData);
-      const guardianPath = runnerUpdateGuardianBinary(home, platform);
       fs.mkdirSync(path.dirname(previous), { recursive: true });
-      fs.mkdirSync(path.dirname(guardianPath), { recursive: true });
       try {
         placeExecutable(binaryPath, previous, { platform, ready: file => runnerCurrentReleaseProbe(file, currentVersion, platform) });
-        const guardianSource = localCandidate?.binaryPath ?? (platform === 'win32'
-          ? versionBinaryPath(home, platform, version, options.localAppData) : binaryPath);
-        placeExecutable(guardianSource, guardianPath, { platform, ready: file => {
-          if (!localCandidate) return platform === 'win32' ? probe(file, version, platform) : runnerCurrentReleaseProbe(file, currentVersion, platform);
-          return probeRunnerLocalCandidate(localCandidate, file, () => probe(file, version, platform));
-        } });
+        prepareGuardian(version, localCandidate);
       } catch (error) { refuse('trusted current binary backup failed: ' + String(error)); return 'continue'; }
       const tx: RunnerUpdateTransaction = {
         id: crypto.randomUUID(), attemptId: attempt.id, serverUrl, fromVersion: currentVersion, toVersion: version,
@@ -1014,21 +1068,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         serviceSpec: options.serviceSpec, ...(localCandidate ? { localCandidate } : {}), installMarker: readInstallMarker(home, true)!, ownerPid: process.pid, startedAt: now(),
         deadlineAt: now() + TX_DEADLINE_MS, recoveryAttempts: 0, ...(request ? { requestId: request.id } : {}), phase: 'waiting',
       };
-      const guardian = runnerUpdateGuardianSpec(tx);
-      changeState(next => { if (next.transaction || next.guardian || next.cleanup) throw new Error('runner update already in progress');
-        next.transaction = tx; if (handoff !== 'caller') next.guardian = guardian;
-        if (request && next.requests?.[serverUrl]?.id === request.id) delete next.requests[serverUrl];
-      });
-      installation.release();
-      installationReleased = true;
-      if (handoff === 'caller') return 'restart';
-      try {
-        const installedGuardian = (deps.installGuardian ?? ((spec, targetPlatform) => installService(spec, { platform: targetPlatform })))(guardian, platform);
-        if (!installedGuardian.loaded || !installedGuardian.running) throw new Error(installedGuardian.detail ?? 'update guardian is not running');
-        await deps.spawnHelper?.(guardian.binaryPath, statePath(home));
-      } catch (error) { abandon(tx, 'update guardian start failed: ' + sanitizeRunnerUpdateReason(String(error))); return 'continue'; }
-      log('runner update ' + currentVersion + ' → ' + version + ' staged; handing service to the trusted update helper');
-      return 'restart';
+      return await launch(tx);
     } finally { held.lock.release(); if (!installationReleased) cleanupGuardian(true); }
     } finally { if (!installationReleased) installation.release(); }
   };

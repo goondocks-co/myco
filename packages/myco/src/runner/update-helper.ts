@@ -133,6 +133,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const rollbackActive = (): void => active('rollback');
   const restore = async (reason: string, result: 'rolled_back' | 'failed'): Promise<void> => {
     if (!await holdInstallation(true)) return;
+    if (tx.taskOnly) throw new Error('A Windows task change cannot replace a runner binary');
     stop(tx.serviceSpec, tx.platform);
     if (!stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop for rollback');
     const ready = currentProbe(previous, tx.fromVersion, tx.platform);
@@ -184,7 +185,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
           assertRunnerLocalCandidate(tx.localCandidate);
         }
       } catch (error) { throw new AdoptionRefusal(error instanceof Error ? error.message : String(error)); }
-      const ready = probe(target, tx.toVersion, tx.platform);
+      const ready = probe(tx.taskOnly ? tx.binaryPath : target, tx.toVersion, tx.platform);
       if (!ready.runs) throw new AdoptionRefusal(ready.detail);
       active('waiting');
       stop(tx.serviceSpec, tx.platform, backup => {
@@ -196,6 +197,12 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       });
       if (!stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop');
       active('waiting');
+      if (tx.taskOnly) {
+        const outcome = restart('upgrade');
+        if (!outcome.running) throw new Error(outcome.detail ?? 'runner task did not restart');
+        finishRunnerUpdate(tx, 'updated', undefined, now());
+        return;
+      }
       withRunnerUpdateState(tx.home, next => {
         assertPhase(next.transaction, 'waiting');
         next.transaction!.phase = 'placing';

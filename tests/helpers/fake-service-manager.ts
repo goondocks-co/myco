@@ -20,7 +20,7 @@ export function recordingPlatform(): RecordingPlatform {
   const starts: string[] = [];
   const nameOf = (arg: string): string => path.basename(arg).replace(/\.(plist|service)$/, '');
   const start = (name: string): void => { starts.push(name); if (!dies.has(name)) running.add(name); };
-  const drop = (name: string): void => { loaded.delete(name); running.delete(name); };
+  const drop = (name: string): void => { loaded.delete(name); running.delete(name); xml.delete(name); };
   const runner: ServiceRunner = (command, args): CommandResult => {
     const line = [command, ...args].join(' ');
     commands.push(line);

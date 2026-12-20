@@ -565,10 +565,18 @@ interface WindowsSnapshot {
   registered?: string;
 }
 
+function taskRefusal(spec: ServiceSpec, reason: string): Error {
+  const name = spec.unit.unitName;
+  const file = servicePaths(spec, 'win32').unitFile;
+  return new Error('Windows service mutation refused for ' + name + ': ' + reason + '. Nothing changed. ' +
+    'Compare schtasks /Query /TN "' + name + '" /XML with "' + file + '". ' +
+    'Only if you own the task, run schtasks /Delete /TN "' + name + '" /F, move the saved file aside and reinstall the service.');
+}
+
 function ownedTask(spec: ServiceSpec, xml: string): WindowsAction {
   const action = readWindowsAction(xml);
   if (!action || JSON.stringify(action.args) !== JSON.stringify(spec.unit.args)) {
-    throw new Error('Windows service mutation refused: owning home is unknown or task arguments differ. Nothing changed.');
+    throw taskRefusal(spec, 'owning home is unknown or task arguments differ');
   }
   const expected = spec.env.MYCO_HOME ?? path.join(spec.home, '.myco');
   if (canonicalHomePath(action.home) !== canonicalHomePath(expected)) {
@@ -592,9 +600,35 @@ function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions): WindowsSna
   }
   const registered = serviceOutput(query);
   const active = ownedTask(spec, registered);
-  if (saved && saved.binaryPath !== active.binaryPath) throw new Error('Windows task program differs from its saved unit. Nothing changed.');
+  if (saved && saved.binaryPath !== active.binaryPath) throw taskRefusal(spec, 'Windows task program differs from its saved unit');
   return { file, bytes, registered };
 }
+
+export const legacyRunnerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): boolean => {
+  if ((options.platform ?? process.platform) !== 'win32' || !snapshot.registered) return false;
+  const action = ownedTask(spec, snapshot.registered);
+  return action.role === 'runner' && action.legacy;
+});
+
+const previousTaskFile = (spec: ServiceSpec) => servicePaths(spec, 'win32').unitFile + '.previous';
+
+export const interruptedServerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): WindowsTaskBackup | undefined => {
+  if ((options.platform ?? process.platform) !== 'win32' || snapshot.registered || !existsSync(previousTaskFile(spec))) return;
+  const bytes = readFileSync(previousTaskFile(spec));
+  const xml = serviceOutput({ stdoutBytes: bytes });
+  ownedTask(spec, xml);
+  return { xml, fileBase64: bytes.toString('base64') };
+});
+
+export function sameTaskProgram(spec: ServiceSpec, backup: WindowsTaskBackup): boolean {
+  return ownedTask(spec, backup.xml).binaryPath === spec.binaryPath;
+}
+
+export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): void => {
+  if ((options.platform ?? process.platform) !== 'win32') return;
+  if (!snapshot.registered) throw taskRefusal(spec, 'the restarted task is no longer registered');
+  rmSync(previousTaskFile(spec), { force: true });
+});
 
 function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
   const result = runner(command!, args);
@@ -610,7 +644,10 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: st
   const expected = ownedTask(spec, xml);
   const running = previous.registered !== undefined && statusOfService(spec, { ...options, inspectMissing: true }).running;
   if (options.keepRunning && running && previous.file && previous.registered &&
-    [previous.file, previous.registered].every(source => ownedTask(spec, source).binaryPath === expected.binaryPath)) {
+    [previous.file, previous.registered].every(source => {
+      const saved = ownedTask(spec, source);
+      return saved.binaryPath === expected.binaryPath && saved.legacy === expected.legacy;
+    })) {
     return { unitFile, loaded: true, running: true, changed: false };
   }
   mkdirSync(path.dirname(unitFile), { recursive: true });
@@ -732,7 +769,7 @@ export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceO
       const task = ownedTask(spec, xml);
       if (task.role === 'runner' && task.binaryPath !== spec.binaryPath) throw new Error('Windows runner program changed before update');
       if (task.role === 'server') {
-        atomicWriteFileSync(paths.unitFile + '.previous', previous.bytes ?? taskBytes(xml), { durable: true, mode: 0o600 });
+        atomicWriteFileSync(previousTaskFile(spec), previous.bytes ?? taskBytes(xml), { durable: true, mode: 0o600 });
       }
       options.saveTask({ xml, fileBase64: previous.bytes?.toString('base64') });
     }
@@ -743,6 +780,10 @@ export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceO
     }
   } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
+
+function directTask(spec: ServiceSpec, task: WindowsAction): string {
+  return renderWindowsTask({ ...spec, pathEnv: servicePathEnv(spec.binaryPath, spec.home, 'win32', task.folders) });
+}
 
 /** Start a service whose unit is already written. */
 export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { task?: WindowsTaskRestart }, previous): ServiceOutcome => {
@@ -758,11 +799,16 @@ export const startService = serviceMutation((spec: ServiceSpec, options: Service
       ownedTask(spec, serviceOutput({ stdoutBytes: publication }));
       return registerWindowsTask(spec, options, backup.xml, previous, publication);
     }
-    const pathEnv = servicePathEnv(spec.binaryPath, spec.home, platform, task.folders);
-    return registerWindowsTask(spec, options, renderWindowsTask({ ...spec, pathEnv }), previous);
+    return registerWindowsTask(spec, options, directTask(spec, task), previous);
   }
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
-  if (platform === 'win32') return registerWindowsTask(spec, { ...options, keepRunning: true }, previous.file!, previous);
+  if (platform === 'win32') {
+    const task = ownedTask(spec, previous.file!);
+    const xml = task.legacy && task.role === 'server' && task.binaryPath === spec.binaryPath
+      ? directTask(spec, task)
+      : previous.file!;
+    return registerWindowsTask(spec, { ...options, keepRunning: true }, xml, previous);
+  }
   const before = statusOfService(spec, options);
   if (before.loaded && before.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
   for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).load) runner(command!, args);
@@ -781,6 +827,8 @@ export const uninstallService = serviceMutation((spec: ServiceSpec, options: Ser
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
+  const retirePrevious = platform === 'win32' && spec.unit.label === SERVER_UNIT.label && existsSync(previousTaskFile(spec));
+  if (retirePrevious) ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(previousTaskFile(spec)) }));
   const before = statusOfService(spec, { ...options, inspectMissing: true });
   for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
   const state = statusOfService(spec, { ...options, inspectMissing: true });
@@ -788,6 +836,7 @@ export const uninstallService = serviceMutation((spec: ServiceSpec, options: Ser
     throw new ServiceStopFailed(`service ${spec.unit.unitName} could not be stopped; its unit was retained (${state.detail ?? 'still held by the service manager'})`);
   }
   const removed = existsSync(paths.unitFile) || before.loaded || before.running;
+  if (retirePrevious) rmSync(previousTaskFile(spec));
   rmSync(paths.unitFile, { force: true });
   return { unitFile: paths.unitFile, removed };
 });

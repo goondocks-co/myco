@@ -11,7 +11,7 @@ import { defaultRunnerName, runnerRemovalWords, runnerServerUrl } from '@myco/cl
 import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, runRunnerService, type RunnerServiceDeps } from '@myco/cli/runner-service.js';
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
-import { servicePaths } from '@myco/server/service.js';
+import { legacyRunnerTask, servicePaths } from '@myco/server/service.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
@@ -671,8 +671,9 @@ const STEPS: readonly SetupStep[] = [
       const unitFile = servicePaths(workerServiceSpec(target, []), target.platform).unitFile;
       let startedAt = Math.max(before.installed ? fs.statSync(unitFile).mtimeMs : Infinity,
         before.serving && before.serving.startedAt > 0 ? before.serving.startedAt * 1000 : (ctx.deps.now ?? Date.now)());
-      if (!before.running || !before.loaded || !before.installed) {
-        startedAt = (ctx.deps.now ?? Date.now)();
+      const needsStart = !before.running || !before.loaded || !before.installed;
+      if (needsStart || legacyRunnerTask(workerServiceSpec(target, []), { platform: target.platform, runner: deps.runner })) {
+        if (needsStart) startedAt = (ctx.deps.now ?? Date.now)();
         if (!await (ctx.deps.service ?? runRunnerService)('install', ['--server', url], deps)) throw new Error('Runner enrollment is kept; fix the service failure, then run myco setup again.');
       }
       ctx.out('Waiting for the runner’s first check-in…');

@@ -8,6 +8,10 @@ import { dlopen, ptr } from 'bun:ffi';
 import { spawn, spawnSync } from '@goondocks/myco-shared/child-process';
 import { defaultSpec, installService, platformRunner, serviceOutput, servicePaths, uninstallService } from '@myco/server/service.js';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
+import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
+import { runnerProgramVersion } from '@myco/runner/program.js';
+import { createRunnerUpdateController, readRunnerUpdateState } from '@myco/runner/update.js';
+import { writeInstallMarker, versionBinaryPath } from '@myco/install/managed-binary.js';
 import { executorLog } from '@myco/runtime/service-arguments.js';
 
 const { symbols: api } = dlopen('kernel32.dll', {
@@ -30,11 +34,18 @@ async function fixture() {
   process.stdout.write('service stream output\n');
   console.error('service console error');
   process.stderr.write('service stream error\n');
-  if (fs.existsSync(path.join(home, 'crash'))) {
+  const mode = path.join(home, 'fault');
+  const fault = fs.existsSync(mode) ? fs.readFileSync(mode, 'utf8') : '';
+  if (fault === 'uncaught') setImmediate(() => { throw new Error('uncaught service error'); });
+  if (fault === 'rejection') void Promise.reject(new Error('unhandled service rejection'));
+  if (fault === 'uncaught' || fault === 'rejection') return sleep(30_000);
+  if (fault === 'crash') {
     const STATUS_ACCESS_VIOLATION = -1073741819;
     api.RaiseException(STATUS_ACCESS_VIOLATION, 0, 0, 0n);
     throw new Error('native exception returned');
   }
+  await pipedHook(fs.readFileSync(path.join(home, 'program'), 'utf8'), home);
+  console.log('detached hook replied');
   const child = spawn(process.execPath, ['wait'], { stdio: 'ignore' });
   fs.writeFileSync(path.join(home, 'pids'), JSON.stringify([process.pid, child.pid]));
   await sleep(120_000);
@@ -44,22 +55,57 @@ async function terminal(exe: string, home: string) {
   const attached = new Uint32Array(128);
   const count = () => api.GetConsoleProcessList(ptr(attached), attached.length);
   if (!count()) assert.ok(api.AllocConsole());
-  const env = { ...process.env, HOME: home, USERPROFILE: home, MYCO_HOME: home, LOCALAPPDATA: home };
+  const env = isolatedEnv(home);
   const version = spawnSync(exe, ['--version'], { cwd: home, env, encoding: 'utf8' });
   assert.equal(version.status, 0, version.stderr);
   assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+  assert.equal(spawnSync(exe, ['--version'], { cwd: home, env, stdio: 'inherit' }).status, 0);
+  await pipedHook(exe, home, pid => attached.subarray(0, count()).includes(pid));
+}
+
+const isolatedEnv = (home: string) => ({ ...process.env, HOME: home, USERPROFILE: home, MYCO_HOME: home, LOCALAPPDATA: home });
+
+async function pipedHook(exe: string, home: string, attached?: (pid: number) => boolean) {
+  const env = isolatedEnv(home);
   const hook = spawn(exe, ['hook', 'pre-tool-use', '--symbiont', 'copilot', '--credential', 'registry'], { cwd: home, env, stdio: 'pipe' });
   let out = '', err = '';
   hook.stdout.on('data', chunk => { out += chunk; });
   hook.stderr.on('data', chunk => { err += chunk; });
   const closed = new Promise(resolve => hook.once('close', resolve));
   try {
-    await until(() => attached.subarray(0, count()).includes(hook.pid!), 'hook did not share the terminal');
+    if (attached) await until(() => attached(hook.pid!), 'hook did not share the terminal');
     hook.stdin.end('{');
     assert.equal(await closed, 0);
     assert.deepEqual(JSON.parse(out), {});
     assert.match(err, /valid JSON/);
   } finally { if (hook.exitCode === null) hook.kill(); }
+}
+
+const current = '2.0.0-alpha.1';
+
+async function checkGuardian(spec: ReturnType<typeof defaultSpec>, serverUrl: string, candidate: string) {
+  const { home, binaryPath } = spec;
+  const next = '2.0.0-alpha.2';
+  writeInstallMarker(home, { channel: 'alpha', source: 'curl', bin: binaryPath });
+  const updater = createRunnerUpdateController({
+    home, binaryPath, serverUrl, currentVersion: current, localAppData: home, serviceSpec: spec, log: console.log,
+    deps: {
+      fetch: Object.assign(async () => Response.json([{ tag_name: 'myco/v' + next, prerelease: true, assets: [
+        { name: assetName(resolveTargetTriple()), browser_download_url: 'https://example.invalid/program' },
+        { name: 'SHA256SUMS', browser_download_url: 'https://example.invalid/sums' },
+      ] }]), { preconnect() {} }),
+      stage: async () => {
+        const staged = versionBinaryPath(home, 'win32', next, home);
+        fs.mkdirSync(path.dirname(staged), { recursive: true });
+        fs.copyFileSync(candidate, staged);
+        return { version: next, versionDir: path.dirname(staged) };
+      },
+      installGuardian: () => ({ loaded: true, running: true, unitFile: 'fixture', changed: true }),
+    },
+  });
+  updater.queueManual();
+  assert.equal(await updater.idle(), 'restart', updater.statusPayload().lastResult?.reason);
+  assert.equal(runnerProgramVersion(readRunnerUpdateState(home).guardian!.binaryPath), current);
 }
 
 async function contract() {
@@ -81,8 +127,12 @@ async function contract() {
   };
   try {
     await terminal(exe, home);
-    const refused = spawnSync(exe, ['service-run', '--home', home, '--', ...spec.unit.args], { cwd: home });
-    assert.equal(refused.status, 1, 'a missing log directory must refuse the start');
+    const missing = fs.mkdtempSync(path.join(home, 'missing-logs-'));
+    const refuse = () => spawnSync(exe, ['service-run', '--home', missing, '--', ...spec.unit.args], { cwd: missing, env: isolatedEnv(missing) });
+    assert.equal(refuse().status, 1, 'a missing log directory must refuse the start');
+    fs.mkdirSync(path.join(missing, 'logs', path.basename(paths.outLog)), { recursive: true });
+    assert.equal(refuse().status, 1);
+    assert.match(read(path.join(missing, 'logs', path.basename(paths.errLog))), /Cannot redirect stdout/);
     launch();
     await until(() => read(paths.errLog).includes('not registered'), 'built runner did not report its refusal');
     assert.match(read(paths.outLog), /runner starting .*console detached/);
@@ -92,6 +142,7 @@ async function contract() {
 
     spec.binaryPath = path.join(home, 'myco.exe');
     fs.copyFileSync(process.execPath, spec.binaryPath);
+    fs.writeFileSync(path.join(home, 'program'), exe);
     launch();
     const file = path.join(home, 'pids');
     await until(() => read(file).length > 0, 'service did not start its child');
@@ -103,9 +154,19 @@ async function contract() {
     assert.ok(pids.every(alive));
     assert.equal(platformRunner('schtasks', ['/End', '/TN', task]).status, 0);
     await until(() => !pids.some(alive), 'task left processes running');
-    fs.writeFileSync(path.join(home, 'crash'), '');
+    assert.match(read(paths.outLog), /detached hook replied/);
+    await checkGuardian(spec, url, exe);
+    const fault = path.join(home, 'fault');
+    for (const [mode, diagnostic] of [['uncaught', 'uncaught service error'], ['rejection', 'unhandled service rejection']] as const) {
+      const offset = read(paths.errLog).length;
+      fs.writeFileSync(fault, mode);
+      launch();
+      await until(() => read(paths.errLog).slice(offset).includes(diagnostic), diagnostic + ' missing from error log');
+    }
+    const offset = read(paths.errLog).length;
+    fs.writeFileSync(fault, 'crash');
     launch();
-    await until(() => /panic|segmentation fault|access violation/i.test(read(paths.errLog)), 'native crash report missing');
+    await until(() => /panic|segmentation fault|access violation/i.test(read(paths.errLog).slice(offset)), 'native crash report missing');
     assert.match(read(paths.outLog), /console detached[\s\S]*service console output\s+service stream output/);
     assert.match(read(paths.errLog), /not registered[\s\S]*service console error\s+service stream error/);
   } finally {
@@ -114,6 +175,7 @@ async function contract() {
   }
 }
 
-if (process.argv[2] === 'wait') await sleep(120_000);
+if (process.argv[2] === '--version') console.log(current);
+else if (process.argv[2] === 'wait') await sleep(120_000);
 else if (process.argv[2] === 'runner') await fixture();
 else await contract();

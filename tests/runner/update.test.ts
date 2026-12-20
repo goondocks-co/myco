@@ -555,6 +555,7 @@ async function healthyLocal(f: ReturnType<typeof localFixture>) {
     stop: () => { running = false; }, stopped: () => !running,
     start: () => {
       const tx = readRunnerUpdateState(f.home).transaction!;
+      if (tx.taskOnly) throw new Error('expected a binary replacement');
       expect(JSON.parse(fs.readFileSync(path.join(f.home, 'install.json'), 'utf8'))).toMatchObject({
         source: tx.localCandidate ? 'checkout' : tx.installMarker.source === 'npm' ? 'npm' : 'curl',
         version: tx.toVersion, binary_sha256: digest(f.binaryPath),

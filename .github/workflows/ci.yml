@@ -176,7 +176,7 @@ jobs:
         if: matrix.measure_elsewhere
         run: |
           contract=packages/myco-${{ matrix.target }}/bin/service-contract.exe
-          bun build --compile --target=bun-${{ matrix.target }} scripts/windows-service-contract.ts --outfile "$contract"
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --splitting --minify --target=bun-${{ matrix.target }} scripts/windows-service-contract.ts --outfile "$contract"
           node --input-type=module -e "import { patchWindowsExecutable } from './packages/myco/scripts/windows-manifest.mjs'; patchWindowsExecutable(process.argv[1])" "$contract"
       - name: Hand the Windows binary to its runner
         if: matrix.measure_elsewhere
