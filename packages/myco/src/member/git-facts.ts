@@ -108,14 +108,18 @@ const askWithin = (budget: GitQueryBudget) => (args: string[], cwd: string): str
 
 /** Repository naming shares the hook's enrichment allowance and preserves delivery time. */
 export function sessionRepositoryName(cwd: string, budget: HookBudget, now: number = Date.now()): string {
-  return keptRepositoryName(cwd, enrichmentBudget(budget, now));
+  const allowance = enrichmentBudget(budget, now);
+  return keptRepositoryName(cwd, allowance, () => repositoryName(cwd, { ...allowance, commonDir: null, remote: null }));
 }
 
-/** `repositoryName`, with the common directory from the kept verdict: git is asked for it only where that cannot say. */
-export function keptRepositoryName(cwd: string, options: GitQueryBudget & { remote?: string | null } = {}): string {
+/**
+ * `repositoryName`, with the common directory from the kept verdict: git is asked for it only where that cannot say,
+ * which includes a folder with no `.git` above it, since it may be a bare repository.
+ */
+export function keptRepositoryName(cwd: string, options: GitQueryBudget & { remote?: string | null }, none = () => repositoryName(cwd, options)): string {
   const verdict = repoVerdict(cwd, process.env, { askGit: askWithin(options) });
   if (verdict === UNUSUAL) return repositoryName(cwd, options);
-  if (verdict === null) return repositoryName(cwd, { remote: null, ...options, commonDir: null });
+  if (verdict === null) return none();
   const commonDir = verdict.from === 'files' ? fs.realpathSync(verdict.layout.commonDir) : verdict.commonDir;
   return repositoryName(cwd, { ...options, commonDir });
 }

@@ -11,12 +11,12 @@ import { STORED_SIGN_IN_HINT, type RunnerSignInSource, type HarnessSignInFailure
  * A probe never prints a credential. It answers whether one is present.
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
-import { findProgram } from '../utils/find-program.js';
+import { findProgram, findProgramAsync } from '../utils/find-program.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
 import { spawnOwnedGroup, type OwnedProcess } from './process-group.js';
-import { runnerRequest } from './request.js';
+import { runnerRequest, runnerRequestSignal } from './request.js';
 import type { ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import type { CodexInstallationContext, CodexInstallationVerdict } from '@myco/runner/drivers/codex.js';
 
@@ -242,7 +242,7 @@ async function knownVersion(at: string, ask: boolean): Promise<string | undefine
 export async function detectHarnessesAsync(only?: readonly string[], signal?: AbortSignal, mode: DetectionMode = READ_CREDENTIAL_BYTES): Promise<DetectedHarness[]> {
   const wanted = only === undefined || only.length === 0 ? null : new Set(only);
   return Promise.all(HARNESSES.filter((harness) => wanted === null || wanted.has(harness.id)).map(async (harness) => {
-    const at = signal?.aborted === true ? null : locate(harness.binary);
+    const at = await findProgramAsync(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
     const installed = at !== null;
     if (!installed) return { id: harness.id, installed, authenticated: false };
     const own = harness.notVersion === undefined ? true : probeCommand(harness.binary, ['--version'], signal).then((printed) => isOwnProgram(harness, printed));
