@@ -2,17 +2,17 @@ import fs from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import type { Database } from 'bun:sqlite';
+import { builtSqlite } from '../../../scripts/built-sqlite.ts';
 
 export interface MeterStatement {sql:string;params:unknown[]}
 /** SQLite loop visits are read from the actual prepared statement with scanstatus enabled. */
 export function sqliteBudgetMeter() {
   const dir=fs.mkdtempSync(join(tmpdir(),'budget-meter-'));
-  const vendor=resolve(import.meta.dir,'../../../packages/myco/vendor-src/libsqlite3');
-  const source=fs.readdirSync(vendor).find(name=>name.startsWith('sqlite-amalgamation-'));
+  const source=builtSqlite(resolve(import.meta.dir,'../../..'))?.source;
   if(source===undefined)throw new Error('Build the repository native SQLite before measuring budget reads');
   const executable=join(dir,'meter');
-  const build=Bun.spawnSync(['cc','-O0','-DSQLITE_ENABLE_STMT_SCANSTATUS','-DSQLITE_ENABLE_FTS5','-I',join(vendor,source),
-    join(import.meta.dir,'budget-meter.c'),join(vendor,source,'sqlite3.c'),'-lm','-lpthread','-ldl','-o',executable],{stdout:'pipe',stderr:'pipe'});
+  const build=Bun.spawnSync(['cc','-O0','-DSQLITE_ENABLE_STMT_SCANSTATUS','-DSQLITE_ENABLE_FTS5','-I',source,
+    join(import.meta.dir,'budget-meter.c'),join(source,'sqlite3.c'),'-lm','-lpthread','-ldl','-o',executable],{stdout:'pipe',stderr:'pipe'});
   if(build.exitCode!==0)throw new Error(new TextDecoder().decode(build.stderr));
   return {
     reads(db:Database,entries:MeterStatement | readonly MeterStatement[]):number {
