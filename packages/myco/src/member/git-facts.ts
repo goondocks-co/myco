@@ -108,13 +108,20 @@ const askWithin = (budget: GitQueryBudget) => (args: string[], cwd: string): str
 
 /** Repository naming shares the hook's enrichment allowance and preserves delivery time. */
 export function sessionRepositoryName(cwd: string, budget: HookBudget, now: number = Date.now()): string {
-  const queryBudget = enrichmentBudget(budget, now);
-  const askGit = askWithin(queryBudget);
-  const verdict = repoVerdict(cwd, process.env, { askGit });
-  if (verdict === UNUSUAL) return repositoryName(cwd, queryBudget);
-  if (verdict === null) return repositoryName(cwd, { ...queryBudget, commonDir: null, remote: null });
+  const allowance = enrichmentBudget(budget, now);
+  return keptRepositoryName(cwd, allowance, () => repositoryName(cwd, { ...allowance, commonDir: null, remote: null }));
+}
+
+/**
+ * `repositoryName`, with the common directory from the kept verdict: git is asked for it only where that cannot say,
+ * which includes a folder with no `.git` above it, since it may be a bare repository.
+ */
+export function keptRepositoryName(cwd: string, options: GitQueryBudget & { remote?: string | null }, none = () => repositoryName(cwd, options)): string {
+  const verdict = repoVerdict(cwd, process.env, { askGit: askWithin(options) });
+  if (verdict === UNUSUAL) return repositoryName(cwd, options);
+  if (verdict === null) return none();
   const commonDir = verdict.from === 'files' ? fs.realpathSync(verdict.layout.commonDir) : verdict.commonDir;
-  return repositoryName(cwd, { ...queryBudget, commonDir });
+  return repositoryName(cwd, { ...options, commonDir });
 }
 
 /** Read HEAD at the boundary. Only unusual repository discovery needs a Git process here. */

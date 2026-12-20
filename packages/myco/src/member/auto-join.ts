@@ -30,7 +30,8 @@ import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../util
 export { temporaryFolders } from '../utils/temporary-folders.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
-import { repositoryName, repositoryRemote } from '@myco/utils/git.js';
+import { repositoryRemote } from '@myco/utils/git.js';
+import { keptRepositoryName } from './git-facts.js';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
@@ -354,7 +355,7 @@ const lockPath = (rootKey: string, mycoHome: string): string => path.join(autoJo
 export function repositoryAt(root: string, mycoHome: string): Repository {
   const resolved = resolveRepositoryProjectRoot(root) ?? path.resolve(root);
   const remote = repositoryRemote(resolved);
-  return { root: resolved, rootKey: rootKeyFor(resolved, mycoHome), label: repositoryName(resolved, { remote }), remote };
+  return { root: resolved, rootKey: rootKeyFor(resolved, mycoHome), label: keptRepositoryName(resolved, { remote }), remote };
 }
 
 /** `target` with its links read, where it can be; as given where it cannot. */

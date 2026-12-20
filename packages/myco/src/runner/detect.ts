@@ -11,11 +11,12 @@ import { STORED_SIGN_IN_HINT, type RunnerSignInSource, type HarnessSignInFailure
  * A probe never prints a credential. It answers whether one is present.
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
+import { findProgram, findProgramAsync } from '../utils/find-program.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
 import { spawnOwnedGroup, type OwnedProcess } from './process-group.js';
-import { runnerRequest } from './request.js';
+import { runnerRequest, runnerRequestSignal } from './request.js';
 import type { ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import type { CodexInstallationContext, CodexInstallationVerdict } from '@myco/runner/drivers/codex.js';
 
@@ -55,13 +56,7 @@ export const HARNESS_LOGIN_RECHECK_MS = 5 * 60_000;
 
 /** Where this harness's binary is, or null when the machine has none. */
 export function locate(binary: string, env: NodeJS.ProcessEnv = probeEnv()): string | null {
-  try {
-    const found = execFileSync(process.platform === 'win32' ? 'where' : 'which', [binary], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env });
-    const first = found.split('\n')[0]?.trim() ?? '';
-    return first.length > 0 ? first : null;
-  } catch {
-    return null;
-  }
+  return findProgram(binary, env);
 }
 
 /** A file that exists and holds at least one of the keys a login writes. An empty file is a logged-out file. */
@@ -140,7 +135,7 @@ export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexI
   return { harnesses, codex: codexInstallationVerdict(installed, ctx) };
 }
 
-/** A bounded local probe; output is read only for binary lookup and is never logged. */
+/** A bounded local probe; its output is never logged. */
 function probeCommand(binary: string, args: readonly string[], signal?: AbortSignal, env = probeEnv()): Promise<string | null> {
   if (signal?.aborted === true) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -247,9 +242,8 @@ async function knownVersion(at: string, ask: boolean): Promise<string | undefine
 export async function detectHarnessesAsync(only?: readonly string[], signal?: AbortSignal, mode: DetectionMode = READ_CREDENTIAL_BYTES): Promise<DetectedHarness[]> {
   const wanted = only === undefined || only.length === 0 ? null : new Set(only);
   return Promise.all(HARNESSES.filter((harness) => wanted === null || wanted.has(harness.id)).map(async (harness) => {
-    const found = await probeCommand(process.platform === 'win32' ? 'where' : 'which', [harness.binary], signal);
-    const at = found?.split('\n')[0]?.trim() ?? '';
-    const installed = at.length > 0;
+    const at = await findProgramAsync(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
+    const installed = at !== null;
     if (!installed) return { id: harness.id, installed, authenticated: false };
     const own = harness.notVersion === undefined ? true : probeCommand(harness.binary, ['--version'], signal).then((printed) => isOwnProgram(harness, printed));
     const version = knownVersion(at, mode.versions === true);

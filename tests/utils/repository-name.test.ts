@@ -61,7 +61,7 @@ describe('repository display name', () => {
     git(linked, 'push', '-q', 'origin', 'HEAD');
     fs.rmSync(linked, { recursive: true, force: true });
     git(main, 'worktree', 'add', '-q', linked);
-    expect(repositoryName(linked)).toBe('whisker-sites');
+    expect([repositoryName(linked), repositoryAt(main, path.join(base, 'home')).label]).toEqual(['whisker-sites', 'whisker-sites']);
   });
 
   it('uses core.worktree for separate metadata and memoizes names within an import', () => {
