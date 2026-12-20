@@ -60,6 +60,13 @@ describe('runner harness detection', () => {
     expect(credentialFile(harnessById('codex')!, { HOME: process.env.HOME })).toBe(path.join(process.env.HOME!, '.codex', 'auth.json'));
   });
 
+  it.each([['2026.09.28-64d2043', true], ['grok 2.0.25 (d45bc0d81417) [unified]', false]] as const)('takes the program of Cursor’s name that prints %s for Cursor: %p', async (version, own) => {
+    fs.writeFileSync(path.join(root, 'cursor-agent'), `#!/bin/sh\n[ "$1" = --version ] && echo '${version}'\nexit 0\n`, { mode: 0o755 });
+    process.env.PATH = `${root}:/usr/bin:/bin`;
+    const expected = [{ id: 'cursor', installed: own, authenticated: own }];
+    expect([detectHarnesses(['cursor']), await detectHarnessesAsync(['cursor'])]).toEqual([expected, expected]);
+  });
+
   it('decides a login from metadata alone: a credential file whose bytes cannot be read still counts', async () => {
     const credential = stageLogin();
     fs.chmodSync(credential, OWNER_NO_ACCESS);

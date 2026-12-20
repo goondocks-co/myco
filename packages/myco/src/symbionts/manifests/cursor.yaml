@@ -178,6 +178,9 @@ runner:
   # How a worker runs it.
   worker:
     binary: cursor-agent
+    # Grok Build installs itself under this name too. It does not read a run's Cursor configuration, so a run could not be
+    # held to its grant there.
+    notVersion: '^grok\b'
     signInHint:
       default: "Run cursor-agent login on this runner."
     launch: { kind: subcommand, args: [acp] }

@@ -131,6 +131,8 @@ export interface Harness {
   /** Retry a first login failure before any tool call after a passing readiness check. */
   retryFirstLoginMissing?: boolean;
   binary: string;
+  /** A pattern of what `--version` prints where the binary of this name is another agent's program. */
+  notVersion?: string;
   /** Machine variables excluded from both login probes and launches. */
   omitInherited?: readonly string[];
   launch: LaunchShape;
