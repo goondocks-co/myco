@@ -38,13 +38,15 @@ export interface RequestFailure {
   error?: string;
 }
 
-/** Captures failing responses without consuming the scenario's response or replaying its request. */
+/** Keeps each request on its target, and captures failing responses without consuming the scenario's response or replaying its request. */
 export async function withParityRequests(targets: ParityTarget[], run: () => Promise<void>): Promise<void> {
   const original = globalThis.fetch;
   const byOrigin = new Map(targets.map(target => [new URL(target.url).origin, target]));
   globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const target = byOrigin.get(url.origin);
+    // A followed redirect would hand the scenario another server's answer: sign-in redirects to GitHub.
+    if (target !== undefined) init = { redirect: 'manual', ...init };
     if (target?.requestFailure === undefined) return original(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const [key, value] of Object.entries(target.transportHeaders ?? {})) headers.set(key, value);

@@ -151,15 +151,14 @@ async function sweepForeignRoutes(from: ParityTarget, to: ParityTarget, authorit
       : [from.memberHeaders()];
     for (const presented of headers) {
       const response = await request(to, route.method, path, presented);
+      await response.body?.cancel();
       presentations += 1;
       if (route.auth === 'public' || route.auth === 'auth' || route.auth === 'enroll') {
         if (presented === headers[0]) publicRoutes += 1;
         expect(response.status, `${route.method} ${route.path} must not fail internally`).toBeLessThan(500);
-        await response.body?.cancel();
         continue;
       }
       expect(response.status, `${from.deploymentId} -> ${to.deploymentId}: ${route.method} ${route.path}`).toBe(401);
-      await response.body?.cancel();
       if (presented === headers[0]) guarded += 1;
     }
   }

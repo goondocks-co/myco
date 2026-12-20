@@ -112,7 +112,7 @@ describe('non-Bun test command temp boundary', () => {
         const fs = require('node:fs'), path = require('node:path');
         const file = path.join(process.env.TMPDIR, 'locked.tmp');
         fs.writeFileSync(file, 'lock probe');
-        fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(file));
+        fs.writeFileSync(${JSON.stringify(ready + '.part')}, JSON.stringify(file)); fs.renameSync(${JSON.stringify(ready + '.part')}, ${JSON.stringify(ready)});
         const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(held)})) clearInterval(timer); }, 20);
       `;
       const args = ['scripts/run-test-command.ts', 'node', '-e', script];
@@ -210,7 +210,7 @@ describe('non-Bun test command temp boundary', () => {
     const script = `
       const cp = require('node:child_process');
       const child = cp.spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});process.send("ready");setInterval(()=>{},1000)'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-      child.once('message', () => require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify([process.pid, child.pid])));
+      child.once('message', () => { const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(ready + '.part')}, JSON.stringify([process.pid, child.pid])); fs.renameSync(${JSON.stringify(ready + '.part')}, ${JSON.stringify(ready)}); });
       setInterval(()=>{},1000);
     `;
     const wrapper = spawn('node', ['scripts/run-test-command.ts', 'node', '-e', script], {
@@ -302,7 +302,7 @@ describe('non-Bun test command temp boundary', () => {
       const child = cp.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
       import(${JSON.stringify(module)}).then(({ registerTestProcess }) => {
         registerTestProcess(child);
-        fs.writeFileSync(${JSON.stringify(ready)}, String(child.pid));
+        fs.writeFileSync(${JSON.stringify(ready + '.part')}, String(child.pid)); fs.renameSync(${JSON.stringify(ready + '.part')}, ${JSON.stringify(ready)});
         child.unref();
       });
     `;
