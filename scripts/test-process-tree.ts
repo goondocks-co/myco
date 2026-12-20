@@ -101,22 +101,28 @@ function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'command' 
   return result.stdout.trim();
 }
 
-/** RSS measurements use KiB; Darwin Bun's resourceUsage high-water mark uses bytes. */
-export function rssKiB(value: number, unit: 'bytes' | 'KiB'): number {
-  return unit === 'bytes' ? value / 1024 : value;
-}
-
 export function readTestPeakRssKiB(): number {
-  const peak = process.resourceUsage().maxRSS;
-  const bytes = process.platform === 'darwin' && process.versions.bun
-    && peak >= process.memoryUsage().rss / 2;
-  return rssKiB(peak, bytes ? 'bytes' : 'KiB');
+  if (process.platform !== 'darwin' || !process.versions.bun) return process.resourceUsage().maxRSS;
+
+  // Darwin Bun reports physical footprint. The test monitor samples resident pages.
+  const { dlopen, ptr }: typeof import('bun:ffi') = import.meta.require('bun:ffi');
+  const libc = dlopen('libSystem.dylib', { getrusage: { args: ['i32', 'ptr'], returns: 'i32' } });
+  try {
+    // Darwin LP64 rusage has two timevals followed by 14 longs, starting with ru_maxrss in bytes.
+    const RUSAGE_SELF = 0;
+    const MAX_RSS_INDEX = 4;
+    const usage = new BigInt64Array(MAX_RSS_INDEX + 14);
+    if (libc.symbols.getrusage(RUSAGE_SELF, ptr(usage)) !== 0) throw new Error('Cannot read test process peak RSS');
+    return Number(usage[MAX_RSS_INDEX]) / 1024;
+  } finally {
+    libc.close();
+  }
 }
 
 export function readTestProcessRssKiB(pid: number): number {
   const rss = Number(processSample(pid, 'rss'));
   if (!Number.isFinite(rss) || rss < 0) throw new Error('Invalid test RSS sample');
-  return rssKiB(rss, 'KiB');
+  return rss;
 }
 
 export function readTestProcessGroupId(pid: number): number {
