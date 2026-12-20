@@ -189,7 +189,7 @@ async function v2ClaimKeys(lines: readonly ParsedLine[], sessionId: string): Pro
   return keys;
 }
 
-const TURN_END_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
+const TURN_END_REASONS = new Set(['end_turn', 'stop_sequence', 'refusal']);
 
 export const claudeCodeParser: TranscriptParser = {
   agent: 'claude-code',

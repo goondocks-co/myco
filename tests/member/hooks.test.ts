@@ -747,6 +747,7 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect(memberKinds().filter(k => k === 'session.start')).toHaveLength(1);
   expect(rig.rows("events WHERE kind='turn'")).toBe(1);
   expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Read more', 'Try again']);
+  expect(await texts('reply')).toEqual(['Checked', 'Failed']);
   await parseAll(TRANSCRIPT_IDLE_MS);
   expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Checked', 'Failed']);
   const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1');

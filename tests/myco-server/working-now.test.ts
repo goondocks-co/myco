@@ -16,10 +16,8 @@ import { handlePromptContext } from '@myco-server-worker/api/recall.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { turnStartedAt } from '@myco-server-worker/ingest/turns.js';
-import {
-  sessions_WORKING_CAP_MS as WORKING_CAP_MS,
-} from '@myco-server-worker/read/catalog/sessions.js';
-import { MAX_CLOCK_SKEW_MS } from '@myco-server-worker/constants.js';
+import { sessions_WORKING_CAP_MS as WORKING_CAP_MS } from '@myco-server-worker/read/catalog/sessions.js';
+import { MAX_CLOCK_SKEW_MS, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { blobPost, envelope, publishFixtureDocuments, readFixtureRecords, memberHeaders, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { FEATURES_HEADER, featuresNamed, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -85,8 +83,8 @@ async function rig(agent = 'claude-code') {
       token, turnEnd ? { [TURN_END_HEADER]: '1' } : {});
   };
   const workingRow = (sessionId: string) => e.sqlite.query(`SELECT working_since, last_turn_end_at FROM sessions WHERE project_id = 'proj_1' AND session_id = ?`).get(sessionId);
-  async function replies() {
-    await publishFixtureDocuments(e.serverEnv);
+  async function replies(at = Date.now()) {
+    await publishFixtureDocuments(e.serverEnv, at);
     return (await readFixtureRecords(e.serverEnv, 'proj_1', 'sess_1')).filter(row => row.k === 'reply').map(row => row.text).sort();
   }
   return { e, now, replies, token, other: other.token, event, prompt, workingSince, get, segment, workingRow };
@@ -184,12 +182,10 @@ describe('a session working now', () => {
     }
     const r = await rig();
     // A member clock far ahead or far behind opens nothing: the session reads as Live through its receipts alone.
-    await r.prompt('sess_1', promptIdAt(Date.now() + 2 * MAX_CLOCK_SKEW_MS));
-    expect(r.workingSince('sess_1')).toBeNull();
-    await r.prompt('sess_1', promptIdAt(Date.now() - 2 * 24 * 60 * 60_000));
-    expect(r.workingSince('sess_1')).toBeNull();
-    await r.prompt('sess_1', 'not-a-uuid');
-    expect(r.workingSince('sess_1')).toBeNull();
+    for (const id of [promptIdAt(Date.now() + 2 * MAX_CLOCK_SKEW_MS), promptIdAt(Date.now() - 2 * 24 * 60 * 60_000), 'not-a-uuid']) {
+      await r.prompt('sess_1', id);
+      expect(r.workingSince('sess_1')).toBeNull();
+    }
   });
 
   it('closes a turn by its own session\'s turn-end transcript alone: another pass shipping a segment, of this session or another, closes nothing', async () => {
@@ -214,12 +210,21 @@ describe('a session working now', () => {
 
   const assistant = (text: string, stop_reason?: string, id = text) =>
     JSON.stringify({ type: 'assistant', uuid: text, message: { id, stop_reason, content: [{ type: 'text', text }] } }) + '\n';
+  it('publishes a markerless child reply when the session end settles', async () => {
+    const r = await rig();
+    await r.segment('sess_1', r.now, false, 'cli', assistant('done'), 'child');
+    const endedAt = Date.now();
+    await r.event({ kind: 'session.end', sessionId: 'sess_1', createdAt: endedAt, payload: { endedAt } });
+    expect(await r.replies()).toEqual([]);
+    expect(await r.replies(endedAt + SESSION_END_SETTLE_MS)).toEqual(['done']);
+  });
+
   for (const agent of ['claude-code', 'grok-build']) it(`${agent} children finish independently across a parent turn end`, async () => {
     const r = await rig(agent);
     const send = (child: string, text: string, reason?: string) => r.segment('sess_1', r.now, false, 'cli',
       agent === 'claude-code' ? assistant(text, reason) : JSON.stringify({ role: 'assistant', message: { content: text } }) + '\n'
         + (reason ? JSON.stringify({ type: 'turn_ended', status: reason }) + '\n' : ''), child);
-    await send('first', 'A');
+    await send('first', 'A', agent === 'claude-code' ? 'max_tokens' : undefined);
     await send('second', 'C');
     expect(await r.replies()).toEqual([]);
     await r.segment('sess_1', r.now + 30_000, true);
@@ -228,11 +233,11 @@ describe('a session working now', () => {
     expect(await r.replies()).toEqual(['A\n\nB']);
     await send('first', 'continued', 'stop_sequence');
     expect(await r.replies()).toEqual(['A\n\nB', 'continued']);
-    await send('second', 'D', 'max_tokens');
+    await send('second', 'D', 'end_turn');
     expect(await r.replies()).toEqual(['A\n\nB', 'C\n\nD', 'continued']);
   });
 
-  it('leaves a turn open while the parse reads its transcript: a reply the turn is still writing, shipped by another pass, ends nothing', async () => {
+  it('holds a tool-use reply and joins the closing message across parse windows', async () => {
     const r = await rig();
     const at = r.now - 60_000;
     await r.prompt('sess_1', promptIdAt(at));
@@ -252,7 +257,7 @@ describe('a session working now', () => {
     expect((checkpoint.mycoParserState as {reply:{parts:{text:string}[]}}).reply.parts[0]!.text).toBe('Running the loop now.');
     expect(r.workingSince('sess_1')).toBe(at);
     await r.segment('sess_1', at + 20_000, false, 'cli',
-      assistant('one', 'refusal', 'same') + assistant('two', 'refusal', 'same') + assistant('next', 'end_turn'));
+      assistant('one', 'refusal', 'same') + assistant('two', 'refusal', 'same').padStart(70_000) + assistant('next', 'end_turn'));
     expect(await r.replies()).toEqual(['Running the loop now.\n\none\n\ntwo', 'next']);
   });
 
