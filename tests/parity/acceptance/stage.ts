@@ -42,12 +42,18 @@ export const joiningWalk = (walk: Walk, name: string, works: boolean, taken: (st
 /** Reads whose ranking or window the server keeps, which a second reader who never read before asks for as well. */
 const KEPT = new Set(['myco_search', 'myco_cortex prompt_preview', 'POST /context/prompt', 'POST /context/session']);
 
+const HOUR = 3_600_000;
+/** The longest the three recordings of a walk take. They share one hour of the clock, as a read of the last hours moves when it turns. */
+const RECORDINGS_MS = 120_000;
+
 /**
  * Every read, as everyone, before and after the other Projects arrive; then about those Projects by name. The removed member
  * reads the active one while they are in it, and sends every cursor it gave them once they are not.
  */
 export async function walkReads({ walker, own, arrive }: Stage, everyone: readonly Persona[], again?: Persona): Promise<Others> {
   const { target, at, cases } = walker, removed = everyone.find(({ name }) => name === 'removed member')!;
+  const left = HOUR - Date.now() % HOUR;
+  if (left < RECORDINGS_MS) await Bun.sleep(left);
   await renew(target, at);
   const first = await record(walker, everyone, own), second = await record(walker, everyone, own);
   const others = await arrive({ count: 7, curated: true }), { active, archived } = others;
