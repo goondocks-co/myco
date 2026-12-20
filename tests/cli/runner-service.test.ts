@@ -19,7 +19,8 @@ import { runnerUpdater } from '@myco/cli/runner-update.js';
 import { publishAdoptedMarker } from '@myco/install/adoption.js';
 import { writeInstallMarker, versionBinaryPath } from '@myco/install/managed-binary.js';
 import { workerLockPath, workerHolder } from '@myco/runner/instance.js';
-import { readRunnerUpdateState, withRunnerUpdateState } from '@myco/runner/update.js';
+import { readRunnerUpdateState, runnerUpdateStatePath, withRunnerUpdateState } from '@myco/runner/update.js';
+import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { STUB_PROFILE, stubProfileHarness } from '../helpers/stub-profile-harness.js';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
@@ -55,6 +56,12 @@ const deps = (os_: 'darwin' | 'linux' | 'win32' = 'darwin') => ({
   lockDir: path.join(root, 'locks'), harnessDirs: () => ['/fixture/harness/bin'], detect: () => [{ id: 'codex', installed: true, authenticated: true }],
   fetch: contact(), now: () => 1000, stdout: (line: string) => output.push(line), stderr: (line: string) => errors.push(line),
 });
+/** An installed runner service whose program is `script`. */
+const installRunner = (scoped: ReturnType<typeof deps>, script: string): void => {
+  fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
+  fs.writeFileSync(scoped.binaryPath, script, { mode: 0o755 });
+  installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+};
 
 describe('explicit runner service opt-in', () => {
   it('records lease contact during a run that spans the stalled threshold', async () => {
@@ -92,9 +99,7 @@ describe('explicit runner service opt-in', () => {
   for (const os_ of ['darwin', 'linux'] as const) it(`install restarts a stalled service and preserves a runner within its lease on ${os_}`, async () => {
     await enroll();
     const scoped = deps(os_);
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, 'fixture', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+    installRunner(scoped, 'fixture');
     await recordRunnerContact(SERVER, { runnerId: 'runner-one', deploymentId: 'dep-one' }, 1, mycoHome);
     platform.commands.length = 0;
     expect(await run(['install', '--server', SERVER], { ...scoped, now: () => 90_001 })).toBe(true);
@@ -111,9 +116,7 @@ describe('explicit runner service opt-in', () => {
   it('reports stale contact, a live release download and fresh service contact', async () => {
     await enroll();
     const scoped = deps('linux');
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\necho 2.0.0-alpha.1\n', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.1\n');
     await recordRunnerContact(SERVER, { runnerId: 'runner-one', deploymentId: 'dep-one' }, 1, mycoHome);
     const status = { ...scoped, now: () => 180_000, version: '2.0.0-alpha.1' };
     expect(await run(['status', '--server', SERVER], status)).toBe(true);
@@ -157,9 +160,7 @@ describe('explicit runner service opt-in', () => {
   for (const os_ of ['darwin', 'linux', 'win32'] as const) it(`stops a busy service, checks under the instance lock, and starts it for update --now on ${os_}`, async () => {
     await enroll();
     const scoped = deps(os_);
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\necho 2.0.0-alpha.1\n', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.1\n');
     writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
     const held = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture runner' });
     if (!held.acquired) throw new Error('fixture lock unavailable');
@@ -190,9 +191,7 @@ describe('explicit runner service opt-in', () => {
   it('applies update --now before returning and restarts after verification failure', async () => {
     await enroll();
     const scoped = deps('linux');
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\necho 2.0.0-alpha.1\n', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.1\n');
     writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
     const candidate = '#!/bin/sh\necho 2.0.0-alpha.2\n';
     const asset = 'myco-linux-arm64';
@@ -262,9 +261,7 @@ describe('explicit runner service opt-in', () => {
   for (const supported of [undefined, false, true]) it(`source adoption ${supported ? 'queues for a capable' : supported === false ? 'refuses a stale capability from a' : 'refuses an older'} busy runner`, async () => {
     await enroll();
     const scoped = deps('linux');
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\necho 2.0.0-alpha.2\n', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.2\n');
     writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
     const candidate = path.join(root, 'candidate');
     fs.writeFileSync(candidate, 'source candidate');
@@ -295,29 +292,51 @@ describe('explicit runner service opt-in', () => {
     } finally { aliasHeld.lock.release(); held.lock.release(); }
   });
 
-  it('announces queued source replacement while the installed runner is busy', async () => {
+  for (const source of [true, false]) it(source ? 'announces queued source replacement while the installed runner is busy' : 'queues nothing behind a busy runner that already has the newest release, queues whatever is unsure, and names no member step', async () => {
     await enroll();
     await member();
     const scoped = deps('linux');
-    fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
-    fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\necho 0.0.0-dev+fixture.b1\n', { mode: 0o755 });
-    installWorkerService({ ...scoped, serverUrl: SERVER, executor: 'runner' }, [], { runner: platform.runner });
-    publishAdoptedMarker(mycoHome, scoped.binaryPath, '0.0.0-dev+fixture.b1',
-      { kind: 'checkout', checkout: root, commit: 'a'.repeat(40) });
+    const version = source ? '0.0.0-dev+fixture.b1' : '2.0.0-alpha.2';
+    installRunner(scoped, `#!/bin/sh\necho ${version}\n`);
+    publishAdoptedMarker(mycoHome, scoped.binaryPath, version,
+      source ? { kind: 'checkout', checkout: root, commit: 'a'.repeat(40) } : { kind: 'release' });
     const before = fs.readFileSync(scoped.binaryPath);
     const held = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture busy runner' });
     if (!held.acquired) throw new Error('fixture runner lock unavailable');
     const print = spyOn(console, 'log').mockImplementation((line: unknown) => output.push(String(line)));
+    let answer = (): Response => Response.json([]);
+    const update = (...args: string[]) => updateMachine(args, { home: mycoHome, currentVersion: version,
+      runnerRecords: () => [readRunnerRecord(SERVER, mycoHome)!], runnerServiceInstalled: () => true, isMemberHome: () => source,
+      runRunner: (args, cliDeps) => run(args, { ...scoped, ...cliDeps, update: { fetch: globalFetchDouble(async () => answer()) }, ownDeploymentUrls: async () => [SERVER] }),
+      refreshMember: async () => { throw new Error('pending runner update refreshed member setup'); },
+    });
+    const queued = () => readRunnerUpdateState(mycoHome).requests?.[SERVER];
     try {
-      await updateMachine([], { home: mycoHome, currentVersion: '0.0.0-dev+fixture.b1',
-        runnerRecords: () => [readRunnerRecord(SERVER, mycoHome)!], runnerServiceInstalled: () => true, isMemberHome: () => true,
-        runRunner: (args, cliDeps) => run(args, { ...scoped, ...cliDeps, ownDeploymentUrls: async () => [SERVER] }),
-        refreshMember: async () => { throw new Error('pending runner update refreshed member setup'); },
-      });
+      await update();
+      expect(fs.readFileSync(scoped.binaryPath)).toEqual(before);
+      if (!source) {
+        expect(output.join('\n')).toMatch(/from 2\.0\.0-alpha\.2 to 2\.0\.0-alpha\.2 on channel \S+ \(already current\)/);
+        expect(output.at(-1)).toBe('Agents refreshed: no (this home is not a member machine).');
+        expect(queued()).toBeUndefined();
+        const newer = () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: 'https://fixture.invalid/' + name })) }]);
+        const unanswered = () => { throw new Error('offline'); };
+        // A request that already waits is replaced, never left to install what the person has since turned down.
+        answer = newer; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
+        answer = () => Response.json([]); await update(); expect(queued()?.manual).toBe(true); expect(queued()?.channel).toBeUndefined();
+        for (const [reply, args, spoil] of [
+          [unanswered, [], () => {}],
+          [newer, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
+          [() => Response.json([]), [], () => expect(readRunnerUpdateState(mycoHome).metadataFailure).toBeDefined()],
+          [newer, ['--channel', 'alpha'], () => fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\nexit 1\n')],
+        ] as const) {
+          withRunnerUpdateState(mycoHome, state => { delete state.requests; });
+          spoil(); answer = reply; await update(...args); expect(queued()?.manual).toBe(true);
+        }
+        return;
+      }
       expect(output).toContain('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
       expect(output.join('\n')).toContain('Myco: from 0.0.0-dev+fixture.b1 to the newest release on channel');
-      expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]?.manual).toBe(true);
-      expect(fs.readFileSync(scoped.binaryPath)).toEqual(before);
+      expect(queued()?.manual).toBe(true);
     } finally { print.mockRestore(); held.lock.release(); }
   });
 

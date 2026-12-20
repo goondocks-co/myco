@@ -4,6 +4,7 @@ import { recordUpdateCheck } from '../upgrade/check-cache.js';
 import { getPluginVersion } from '../version.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import semver from 'semver';
 import { resolveMycoHome } from '../paths/home.js';
 import { holdWorkerInstance, workerHolder, workerLockDir } from '../runner/instance.js';
 import { isLiveRunner, readRunnerRecord } from '../runner/runner-registry.js';
@@ -94,6 +95,23 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   }
 }
 
+/**
+ * Whether the newest release is the one installed, so a busy runner has nothing to wait for. Anything unsure is not a
+ * yes and is queued: a check or record that cannot be read, a record still to be repaired, a program whose version is
+ * unknown, and a request already waiting, which only a new one replaces.
+ */
+async function alreadyCurrent(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void): Promise<boolean> {
+  try {
+    const { currentVersion } = update.statusPayload();
+    const state = readRunnerUpdateState(home);
+    if (semver.valid(currentVersion) === null || state.metadataFailure !== undefined || state.requests?.[serverUrl] !== undefined) return false;
+    if (selection.targetVersion !== undefined) return selection.targetVersion === currentVersion;
+    out('Runner is busy; checking whether a newer release exists.');
+    const found = await update.check(selection);
+    return found.channel !== null && (found.latestVersion === null || found.latestVersion === currentVersion);
+  } catch { return false; }
+}
+
 async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate = false): Promise<boolean> {
   const out = deps.stdout ?? console.log;
   const home = deps.mycoHome ?? resolveMycoHome();
@@ -143,6 +161,10 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         out('Source adoption was not queued because the active runner has not confirmed support. Wait for it to become idle, or stop it through its normal controls, then retry this source install.');
         return false;
       }
+    }
+    if (!deps.sourceArtifact && !leavingSource && await alreadyCurrent(serverUrl, home, update, selection, out)) {
+      summary('already current', undefined, update.statusPayload().currentVersion);
+      return true;
     }
     queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
