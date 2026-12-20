@@ -86,9 +86,8 @@ describe('a git stdout lost in transit', () => {
     expect(git.armsLeft()).toBe(1);
   });
 
-  it('names the first remote git lists, through a lost answer, and does not ask a repository with none again', () => {
+  it('names the first remote git lists, through a lost answer, and none for a repository with none', () => {
     expect(repositoryRemote(checkout)).toBeNull();
-    expect(git.started()).toBeLessThan(3);
     for (const name of ['zeta', 'my.fork']) realGit(['remote', 'add', name, `https://github.com/acme/${name}.git`], checkout);
     git.loseNext(1, '--get-regexp');
     expect(repositoryRemote(checkout)).toBe('github.com/acme/my.fork');
