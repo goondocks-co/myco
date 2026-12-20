@@ -1,12 +1,12 @@
-import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { HELD_CAPTURE_TTL_DAYS, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { connectRefusal } from '@goondocks/myco-shared/vocabulary';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { ActionLink, Button, Dialog, DialogContent, DialogFooter, HealthDot, Input, Select } from '../../design';
 import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-uncaptured';
 import { ApiError } from '../../lib/api';
 import { PROJECTS_PATH } from '../../routes/nav';
-import type { ConnectRefusalCode, UncapturedRootItem } from './wire';
-import { count, repositoryMachine, repositoryWords } from './words';
+import type { ConnectRefusalCode, UncapturedAnswer, UncapturedGroup, UncapturedRootItem } from './wire';
+import { count, repositoryMachine, repositoryWords, waitingName } from './words';
 
 const TONE_LABEL = { warn: 'Not captured yet', bad: 'Work there isn’t being kept' } as const;
 
@@ -22,7 +22,7 @@ export interface ConnectTarget {
 /** What a viewer is told once a repository is connected: its machine picks it up at the next agent session there. */
 export function connectedWords(item: UncapturedRootItem): string {
   const machine = repositoryMachine(item);
-  return `${item.label} is connected. ${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there.`;
+  return `${waitingName(item)} is connected. ${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there.`;
 }
 
 /** The words for each refusal the server names by its code. */
@@ -62,7 +62,7 @@ export function RepositoryItem({ item, now, admin, onConnect }: {
         <p className="t-meta text-faint">{words.seen}</p>
         {archived
           ? admin && <ActionLink to={PROJECTS_PATH}>Open Projects →</ActionLink>
-          : <div><Button size="sm" onClick={() => onConnect(item)}>Connect {item.label}</Button></div>}
+          : <div><Button size="sm" onClick={() => onConnect(item)}>Connect {waitingName(item)}</Button></div>}
         <DismissControls item={item} machine={repositoryMachine(item)} />
       </div>
     </li>
@@ -84,7 +84,7 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
   const dismiss = useDismissUncaptured();
   const [asking, setAsking] = useState(false);
   const [folder, setFolder] = useState('');
-  const field = `never-ask-${item.machineId}-${item.rootKey}`;
+  const field = useId();
   return (
     <div className="flex flex-col gap-s2" data-dismiss="">
       <div className="flex flex-wrap gap-s2">
@@ -95,7 +95,7 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
         <form className="flex flex-col gap-s2" onSubmit={(event) => { event.preventDefault(); if (folder.trim() !== '') dismiss.mutate({ item, folder: folder.trim() }); }}>
           <label htmlFor={field} className="t-small font-medium text-ink">Never ask about anything under this folder</label>
           <Input id={field} value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="~/scratch" autoComplete="off" spellCheck={false} />
-          <p className="t-small text-muted">The folder as it is on {machine}, starting with ~/ or /. {item.label} and every other repository under it stop being asked about.</p>
+          <p className="t-small text-muted">The folder as it is on {machine}, starting with ~/ or /. Myco stops asking about {item.label} and every other repository under it. In a folder it captures, one that can join a project by itself still does.</p>
           <div><Button type="submit" size="sm" pending={dismiss.isPending && asking} disabled={folder.trim() === ''}>Never ask</Button></div>
         </form>
       )}
@@ -104,8 +104,13 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
   );
 }
 
-/** Whether any of `items` has a machine that stopped keeping what its agents do there. */
-export const losingWork = (items: readonly UncapturedRootItem[]): boolean => items.some((item) => item.held !== 'held');
+/** What waits, as the viewer is asked about it: the folders that hold many, and each repository, which names those that hold it. */
+export type Waiting = Pick<UncapturedAnswer, 'items' | 'groups'>;
+/** The same, with how many wait in all and in how many work is no longer kept. */
+export type AllWaiting = Pick<UncapturedAnswer, 'items' | 'groups' | 'waiting'>;
+
+/** The repositories asked about one by one. */
+export const loneRepositories = ({ items }: Waiting): UncapturedRootItem[] => items.filter((item) => item.groups.length === 0);
 
 /** How many of a group's repositories are losing work, as a sentence, or nothing when none is. */
 function losingWords(losing: number, of: number): string {
@@ -115,30 +120,85 @@ function losingWords(losing: number, of: number): string {
 }
 
 /** The title "Needs you" gives two or more repositories Myco isn't capturing yet, as one line. */
-export const repositoriesTitle = (items: readonly UncapturedRootItem[]): string => `${count(items.length, 'repository', 'repositories')} aren’t being captured yet`;
+export const repositoriesTitle = ({ waiting }: AllWaiting): string => `${count(waiting.repositories, 'repository', 'repositories')} aren’t being captured yet`;
+
+/** The title of a folder that holds many waiting repositories, with the folder around it where another one asked about shares its name. */
+export const folderTitle = (group: UncapturedGroup): string => `${count(group.repositories, 'repository', 'repositories')} in ${waitingName({ label: group.folder.name, within: group.within })}`;
+
+/** A refused choice of a folder in words, by what the server answered, never by its own words. */
+function folderRefusalWords(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return 'The repositories waiting there have changed. Refresh and try again.';
+  if (error instanceof ApiError && error.status === 400) return 'This machine holds as many folders as it can. Remove one from its settings first.';
+  return 'Myco couldn’t save that just now. Try again.';
+}
+
+/**
+ * The waiting repositories in one folder, as one thing that needs the viewer: never ask about the folder, which ends it
+ * for every one there now and later, or show them to act on each.
+ */
+export function FolderGroup({ group, items, now, admin, onConnect }: {
+  group: UncapturedGroup; items: readonly UncapturedRootItem[]; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+}) {
+  const dismiss = useDismissUncaptured();
+  const [open, setOpen] = useState(false);
+  const title = useId();
+  const tone = group.losing > 0 ? 'bad' : 'warn';
+  const machine = repositoryMachine(group);
+  return (
+    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone} data-repository-folder="">
+      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
+      <div className="flex min-w-0 flex-1 flex-col gap-s2">
+        <p id={title} className="t-body font-medium text-ink break-words">{folderTitle(group)}</p>
+        <p className="t-small text-muted">{losingWords(group.losing, group.repositories)}None of them is being captured yet on {machine}. Work there is held for {HELD_CAPTURE_TTL_DAYS} days and then discarded, whether or not Myco asks. To undo “Never ask”, choose Change folders on the machine’s page. In a folder it captures, one that can join a project by itself still does.</p>
+        <div className="flex flex-wrap gap-s2">
+          <Button size="sm" aria-describedby={title} pending={dismiss.isPending} onClick={() => dismiss.mutate({ item: group, folderKey: group.folder.key })}>Never ask about this folder</Button>
+          <Button size="sm" variant="ghost" aria-describedby={title} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide them' : 'Show them'}</Button>
+        </div>
+        {dismiss.error !== null && <p role="alert" className="t-small text-bad">{folderRefusalWords(dismiss.error)}</p>}
+        {open && <>
+          <ul className="flex flex-col gap-s3" aria-labelledby={title}>
+            {items.map((item) => <RepositoryItem key={item.rootKey} item={item} now={now} admin={admin} onConnect={onConnect} />)}
+          </ul>
+          {items.length < group.repositories && <p className="t-small text-muted">{items.length === 0 ? 'These are older than the ones listed here.' : `These are the ${items.length} most recent.`} The machine’s page lists every one.</p>}
+        </>}
+      </div>
+    </li>
+  );
+}
+
+/** Every waiting repository as the viewer is asked about it: each folder that holds many, then each of the rest. */
+export function WaitingItems({ waiting, now, admin, onConnect }: { waiting: Waiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void }) {
+  return <>
+    {waiting.groups.map((group) => (
+      <FolderGroup key={`${group.machineId}:${group.folder.key}`} group={group} items={waiting.items.filter((item) => item.machineId === group.machineId && item.groups.includes(group.folder.key))}
+        now={now} admin={admin} onConnect={onConnect} />
+    ))}
+    {loneRepositories(waiting).map((item) => <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} admin={admin} onConnect={onConnect} />)}
+  </>;
+}
 
 /**
  * Two or more repositories Myco isn't capturing yet, as one thing that needs the viewer: how many, whether any machine
  * has stopped keeping work, and a Review that lists each with its way to connect or dismiss it.
  */
-export function RepositoryGroup({ items, now, admin, onConnect }: {
-  items: readonly UncapturedRootItem[]; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+export function RepositoryGroup({ waiting, now, admin, onConnect }: {
+  waiting: AllWaiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const tone = losingWork(items) ? 'bad' : 'warn';
-  const losing = items.filter((item) => item.held !== 'held').length;
+  const { repositories, losing } = waiting.waiting;
+  const tone = losing > 0 ? 'bad' : 'warn';
   return (
     <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone} data-repositories="">
       <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
       <div className="flex min-w-0 flex-1 flex-col gap-s1">
-        <p className="t-body font-medium text-ink">{repositoriesTitle(items)}</p>
-        <p className="t-small text-muted">{losingWords(losing, items.length)}Connect each to a project, or dismiss the ones Myco shouldn’t ask about.</p>
+        <p className="t-body font-medium text-ink">{repositoriesTitle(waiting)}</p>
+        <p className="t-small text-muted">{losingWords(losing, repositories)}Connect each to a project, or dismiss the ones Myco shouldn’t ask about.</p>
         <div><Button size="sm" onClick={() => setOpen(true)}>Review</Button></div>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent title={repositoriesTitle(items)} description="Connect each to a project, or dismiss it. A folder you never want asked about covers every repository under it.">
+        <DialogContent title={repositoriesTitle(waiting)} description="Connect each to a project, or dismiss it. A folder you never want asked about covers every repository under it.">
           <ul className="flex flex-col gap-s3" aria-label="Repositories not captured yet">
-            {items.map((item) => <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} admin={admin} onConnect={(picked) => { setOpen(false); onConnect(picked); }} />)}
+            <WaitingItems waiting={waiting} now={now} admin={admin} onConnect={(picked) => { setOpen(false); onConnect(picked); }} />
           </ul>
         </DialogContent>
       </Dialog>
@@ -184,7 +244,7 @@ function ConnectBody({ item, projects, onClose, onConnected }: {
     connect.mutate({ item, projectId: choice === MYCO_CHOOSES ? null : choice }, { onSuccess: () => { onConnected(item); onClose(); } });
   };
   return (
-    <DialogContent title={`Connect ${item.label}`} description={`${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there, and sends any work it has been holding back for it.`}>
+    <DialogContent title={`Connect ${waitingName(item)}`} description={`${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there, and sends any work it has been holding back for it.`}>
       <form className="flex flex-col gap-s3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <div className="flex flex-col gap-s2">
           <span className="t-body font-medium text-ink">Project</span>

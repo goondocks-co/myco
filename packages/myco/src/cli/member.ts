@@ -1477,10 +1477,10 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   for (const held of pendingImportHolds(mycoHome).filter(held => mine(held.root))) out(held.message);
   for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root))) {
     const why = state.outcome === 'outside_folders'
-      ? `${state.placement === 'quiet' ? 'under a folder never asked about, or dismissed' : 'outside the folders this machine captures'}${state.detail ? ` — ${state.detail}` : ''}`
+      ? `outside the folders this machine captures${state.detail ? ` — ${state.detail}` : ''}`
       : state.outcome === 'unreachable' ? `the Deployment could not be reached (${state.detail ?? 'no answer'}); tried again at the next hook`
       : `${state.reason ?? 'refused'}${state.detail ? ` — ${state.detail}` : ''}`;
-    out(`not joined: ${state.root} — ${why} (last tried ${when(state.attemptAt)})`);
+    out(`not joined: ${state.root} — ${why}${state.asked === false ? '; under a folder never asked about, or dismissed' : ''} (last tried ${when(state.attemptAt)})`);
   }
   for (const pending of listPending({ mycoHome, now }).filter((p) => mine(p.root))) {
     out(`pending:    ${pending.root} (${pending.serverUrl ?? 'destination unassigned'}) — ${pending.records} event(s) in ${pending.sessions} session(s) waiting to join since ${when(pending.createdAt)}; ${pending.assignedTo ? `assigned copy retained for ${pending.assignedTo.serverUrl}/${pending.assignedTo.projectId}` : pending.serverUrl === undefined ? `held until explicitly assigned with --root-key ${pending.rootKey} or discarded` : `discarded after ${when(pending.createdAt + PENDING_TTL_MS)}`}`);

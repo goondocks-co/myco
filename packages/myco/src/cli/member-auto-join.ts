@@ -8,7 +8,8 @@ import { retirement } from '../member/routing.js';
  * For one repository it:
  * 1. asks the Deployment for this machine's settings first, so a repository just connected from "Needs you", or a
  *    folder just added, counts from this attempt;
- * 2. reports a repository outside the folders the machine captures, at most once a day, for "Needs you";
+ * 2. reports a repository outside the folders the machine captures, at most once a day, for "Needs you", unless its
+ *    person is never asked about it;
  * 3. for any other, asks the Deployment which project the repository joins, by its remote, and records the answer;
  * 4. on a join, writes the repository's connection, moves its pending capture into the project's spool and delivers
  *    it, then brings the repository's past sessions as `myco member join` does: at once when run by hand, and a step
@@ -25,7 +26,7 @@ import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { resolveMycoHome } from '../paths/home.js';
 import {
-  clearJoinRequest, clearPendingImport, dropJoinRequest, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, queueImport,
+  clearJoinRequest, clearPendingImport, dropJoinRequest, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
   autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
@@ -198,7 +199,8 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const leaves = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
   const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, repo.rootKey) ? leaves.connectRoots[repo.rootKey]! : null;
   const candidate = connectTo === null ? localOrigin ?? connectedOrigin(repo.root, mycoHome) : null;
-  const placement = placeRepository(repo, leaves, { connectedOrigin: candidate !== null });
+  const asked = askedAbout(repo, leaves, mycoHome);
+  const placement = placeRepository(repo, leaves, { origin: candidate === null ? undefined : { asked } });
   const origin = placement === 'connected' ? candidate : null;
   // Ordinary leave markers accept a new dashboard connection; logout markers require an explicit local join.
   const left = leftForConnection(repo.rootKey, mycoHome, connectTo);
@@ -211,34 +213,38 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const held: HeldState = readHeldEnd(repo.rootKey, mycoHome, membership.serverUrl)?.held ?? 'held';
   const sessions = unreportedSessions(repo.rootKey, mycoHome, membership.serverUrl);
   // The remote leaves as its canonical name, credentials and port already gone, in a form every Deployment reads.
-  const named = { rootKey: repo.rootKey, label: repo.label, ...(repo.remote === null ? {} : { remote: `https://${repo.remote}` }), held, sessions };
+  const named = { rootKey: repo.rootKey, label: repo.label, ...(repo.remote === null ? {} : { remote: `https://${repo.remote}` }), held, sessions,
+    ...(asked ? { folders: enclosingFolders(repo.root, leaves.autoJoinRoots, mycoHome) } : { asked: false }) };
+
+  const acknowledged = previous?.asked === false ? previous.quietAt : undefined;
 
   /**
    * Record a miss, backing the next attempt off while the same miss repeats under the same settings: twice the wait
    * each time, to the cap. A new reason, or settings that place the repository elsewhere, start the wait over.
    */
-  const recordMiss = (state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail'> & { reportedAt?: number; reportedHeld?: HeldState }): void => {
+  const recordMiss = (state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail'> & { reportedAt?: number; reportedHeld?: HeldState; quietAt?: number }): void => {
     const same = previous !== null && previous.outcome === state.outcome && previous.reason === state.reason
-      && previous.placement === placement && (previous.connectTo ?? null) === connectTo;
+      && !settingsMoved(previous, { placement, connectTo, asked });
     const repeats = same ? (previous!.repeats ?? 1) + 1 : 1;
     writeAutoJoinState({
       root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl: membership.serverUrl, attemptAt: now(),
-      nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, placement, connectTo, quietOrigin: candidate !== null && placement === 'quiet' ? true : undefined,
-      reportedAt: previous?.reportedAt, reportedHeld: previous?.reportedHeld, ...state,
+      nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, placement, connectTo, quietOrigin: candidate !== null && placement !== 'connected' ? true : undefined,
+      reportedAt: previous?.reportedAt, reportedHeld: previous?.reportedHeld,
+      // Asked about or not, and, where not, since when the Deployment knows.
+      ...(asked ? {} : { asked, quietAt: acknowledged }), ...state,
     }, mycoHome);
   };
 
-  if (placement === 'quiet') {
+  if (placement === 'outside_folders' && !asked) {
     // Never asked about: the Deployment forgets any report of it once it takes that, and nothing more is said.
-    const acknowledged = previous?.placement === 'quiet' ? previous.quietAt : undefined;
     const refusal = acknowledged !== undefined ? null : await withdrawReport(client, repo.rootKey, 'quiet');
     recordMiss({ outcome: 'outside_folders', reason: 'outside_folders',
-      ...(acknowledged !== undefined ? { quietAt: acknowledged } : refusal === null ? { quietAt: now() } : { detail: refusal }) });
+      ...(acknowledged !== undefined ? {} : refusal === null ? { quietAt: now() } : { detail: refusal }) });
     return { root, result: 'outside_folders', ...(refusal === null ? {} : { reason: refusal }) };
   }
   if (placement === 'outside_folders') {
-    // Reported once a day, and whenever there is something new to say: sessions that met it, or a change in its hold.
-    const due = previous?.reportedAt === undefined || now() - previous.reportedAt >= UNCAPTURED_REPORT_INTERVAL_MS
+    // Reported once a day, and whenever there is something new to say: sessions that met it, a change in its hold, or that it is asked about again.
+    const due = previous?.reportedAt === undefined || previous.asked === false || now() - previous.reportedAt >= UNCAPTURED_REPORT_INTERVAL_MS
       || sessions > 0 || previous.reportedHeld !== held;
     const reported = due ? await client.post(REPORT_UNCAPTURED_PATH, { ...named, reason: MACHINE_UNCAPTURED_REASONS[0] }) : null;
     if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
@@ -258,7 +264,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     const elsewhere = answer.error.code === 'no_project' && answer.error.message === REPOSITORY_HELD;
     if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
     recordMiss(reason !== undefined
-      ? { outcome: 'missed', reason, detail: answer.error.message, reportedAt: now(), reportedHeld: held }
+      ? { outcome: 'missed', reason, detail: answer.error.message, ...(asked ? { reportedAt: now(), reportedHeld: held } : { quietAt: now() }) }
       : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message });
     return { root, result: reason !== undefined || elsewhere ? 'missed' : 'unreachable', reason: reason ?? answer.error.code };
   }
@@ -274,7 +280,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       const source = readRegistryEntryResult(origin.root, mycoHome);
       if (source.status !== 'present' || source.entry.projectId !== projectId || source.entry.serverUrl !== serverUrl) return { status: 'unavailable' as const };
       const current = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
-      if (current.connectionRootKey !== null || placeRepository(repo, current, { connectedOrigin: true }) === 'quiet') {
+      if (current.connectionRootKey !== null || placeRepository(repo, current, { origin: { asked: askedAbout(repo, current, mycoHome) } }) !== 'connected') {
         return { status: 'unavailable' as const };
       }
     }
@@ -434,7 +440,8 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
               else forgetUncapturedReport(current, mycoHome);
             }
           } else {
-            writeAutoJoinState({ ...current, placement: 'quiet', detail: refusal ?? undefined, ...(refusal === null ? { quietAt: run.now() } : {}) }, mycoHome);
+            // A miss keeps the Deployment's own words for why; a repository outside the folders has only this to say.
+            writeAutoJoinState({ ...current, asked: false, ...(current.outcome === 'outside_folders' ? { detail: refusal ?? undefined } : {}), ...(refusal === null ? { quietAt: run.now() } : {}) }, mycoHome);
           }
           if (refusal !== null) err(`auto-join ${state.root}: ${refusal}`);
         } finally { lock.release(); }

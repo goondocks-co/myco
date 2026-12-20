@@ -97,7 +97,7 @@ async function expectCapture(page: Page, viewport: ViewportName, role: 'admin' |
 async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member'): Promise<void> {
   const group = within.locator('[data-repositories]');
   await expect(group).toHaveAttribute('data-needs-you-item', role === 'admin' ? 'warn' : 'bad');
-  await expect(group).toContainText(role === 'admin' ? '2 repositories aren’t being captured yet' : '4 repositories aren’t being captured yet');
+  await expect(group).toContainText(role === 'admin' ? '2 repositories aren’t being captured yet' : '7 repositories aren’t being captured yet');
   if (role === 'member') await expect(group).toContainText('Work in 2 of them isn’t being kept.');
   await expect(group).not.toContainText(role === 'admin' ? 'gadget' : 'field-notes');
   await group.getByRole('button', { name: 'Review' }).click();
@@ -122,6 +122,13 @@ async function expectOwnersRepositories(review: Locator): Promise<void> {
 
 async function expectMembersRepositories(review: Locator): Promise<void> {
   const rows = review.locator('[data-repository]');
+  // Three in one folder are one item, which opens to each.
+  const folder = review.locator('[data-repository-folder]');
+  await expect(folder).toContainText('3 repositories in claude');
+  await expect(folder.getByRole('button', { name: 'Never ask about this folder' })).toBeVisible();
+  await folder.getByRole('button', { name: 'Show them' }).click();
+  await expect(rows).toHaveCount(7);
+  await expect(folder.locator('[data-repository]').first()).toContainText('s1 isn’t being captured yet');
   // An archived project holds old-site: nothing connects it until an admin restores the project.
   const oldSite = rows.filter({ hasText: 'old-site isn’t being captured yet' });
   await expect(oldSite).toContainText('The project it belongs to is archived. An admin can restore it from Projects.');

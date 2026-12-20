@@ -52,7 +52,7 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
     cases: [
       { name: 'report, hold and forget a repository', run: async (db, { scale }) => {
         const key = keyOf(scale);
-        await commit(db, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: key, label: 'widget', remote: null, reason: 'no_remote', held: 'held', sessions: 1, now: NOW }));
+        await commit(db, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: key, label: 'widget', remote: null, reason: 'no_remote', held: 'held', sessions: 1, folders: [], now: NOW }));
         await commit(db, heldUncaptured('machine_1', key, 'full'));
         await commit(db, clearUncaptured('machine_1', key));
       } },
@@ -74,7 +74,7 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
       },
       { name: 'connect a reported repository', run: async (db, { scale, store }) => {
         await store.prepare("DELETE FROM machine_settings WHERE machine_id='machine_1'").run();
-        await commit(store, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: keyOf(scale), label: 'widget', remote: `github.com/acme/found-${scale + 1}`, reason: 'outside_folders', held: 'held', sessions: 1, now: NOW }));
+        await commit(store, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: keyOf(scale), label: 'widget', remote: `github.com/acme/found-${scale + 1}`, reason: 'outside_folders', held: 'held', sessions: 1, folders: [], now: NOW }));
         expect(await serve(db, handleConnectUncaptured, { projectId: 'proj_0' }, keyOf(scale))).toMatchObject({ connected: true, projectId: 'proj_0' });
       } },
     ],

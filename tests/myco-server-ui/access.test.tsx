@@ -355,6 +355,25 @@ describe('machines', () => {
     expect(within(captured).getByText('None: every repository waits in Needs you until it’s connected.')).toBeTruthy();
   });
 
+  it('lists the folders never asked about by name, and asks again about one', async () => {
+    const posts: unknown[] = [];
+    let folders: Record<string, string> = { f01de5: 'claude' };
+    accessServer({ member: [credential({ id: 'mt_1aaaaaaaaaaaa', lineageRoot: 'mt_1aaaaaaaaaaaa' })] }, {
+      '/api/machines/ada_5a2d54af/settings': () => Response.json({ machineId: 'ada_5a2d54af', leaves: [
+        { leaf: 'capture.quiet_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
+        { leaf: 'capture.quiet_folders', configured: true, value: folders, updatedAt: null, updatedBy: null },
+      ] }),
+      '/api/uncaptured/ada_5a2d54af/f01de5/restore': (init) => { posts.push(JSON.parse(String(init?.body))); folders = {}; return Response.json({ restored: true, machineId: 'ada_5a2d54af', rootKey: 'f01de5' }); },
+    });
+    mount(ADA_MACHINE);
+    fireEvent.click(await screen.findByRole('button', { name: MACHINE_SETTINGS_CONTROLS.action }));
+    const chosen = await screen.findByRole('region', { name: 'Folders you chose in Needs you' });
+    expect(chosen.textContent).toContain('claude');
+    fireEvent.click(within(chosen).getByRole('button', { name: /^Ask again/ }));
+    await waitFor(() => expect(chosen.textContent).toContain('None: you haven’t chosen a folder there.'));
+    expect([posts, screen.getByLabelText('Folder never to ask about') !== null]).toEqual([[{ folder: true }], true]);
+  });
+
   it('shows effective folders, pending machine values and a neutral repair for unusable stored entries', async () => {
     const puts: unknown[] = [];
     let cleared = false;

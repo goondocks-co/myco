@@ -11,11 +11,13 @@ import { emptyBody } from '../auth/members.js';
 import { credentialOperation, credentialSummary, joinProjectOperation, remoteLookupOperation, repositoryOperation } from '../auth/operation-handler.js';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import {
+  enclosingFoldersRefusal,
+  type EnclosingFolder,
   HELD_STATES,
   type HeldState,
   isProjectId,
   MAX_REMOTE_CHARS,
-  normalizeRemote, REPOSITORY_HELD,
+  normalizeRemote, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
 } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { RepositoryState } from '../core/repository-placement.js';
@@ -57,32 +59,30 @@ export const handleCreateMemberProject = joinProjectOperation(({ fields: { name,
   }
 });
 
-/** The longest folder name a repository is reported under. */
-const LABEL_MAX = 128;
-/** A folder name: no path separator and no control character. */
-const LABEL = /^[^/\\\p{Cc}]{1,128}$/u;
-
-/** A repository as a member's machine names it: its key, its folder name, and its remote where it has one. */
 /** The most sessions one report counts. */
 const SESSIONS_MAX = 10_000;
 
 /**
  * A repository as a member's machine names it: its key, its folder name, and its remote where it has one; and, from a
- * machine that says so, what it holds of the repository's capture and how many sessions met it after its last report.
- * A machine that says neither holds the capture and counts one session.
+ * machine that says so, the folders around it, what it holds of the repository's capture and how many sessions met it
+ * after its last report. A machine that says none of these names no folder, holds the capture and counts one session.
  */
-function repositoryOf(body: Readonly<Record<string, unknown>>): { rootKey: string; label: string; remote: string | null; held: HeldState; sessions: number } | string {
+function repositoryOf(body: Readonly<Record<string, unknown>>): { rootKey: string; label: string; remote: string | null; held: HeldState; sessions: number; folders: EnclosingFolder[] } | string {
   const rootKey = typeof body.rootKey === 'string' ? body.rootKey : '';
   if (!ROOT_KEY.test(rootKey)) return 'rootKey must be a repository key';
   const label = typeof body.label === 'string' ? body.label.trim() : '';
-  if (label.length === 0 || label.length > LABEL_MAX || !LABEL.test(label)) return `label must be a folder name of at most ${LABEL_MAX} characters`;
+  if (repositoryLabelRefusal(label, REPOSITORY_LABEL_MAX) !== null) return `label must be a folder name of at most ${REPOSITORY_LABEL_MAX} characters`;
   const misnamed = remoteRefusal(body.remote);
   if (misnamed !== null) return misnamed;
   const held = body.held ?? 'held';
   if (!(HELD_STATES as readonly unknown[]).includes(held)) return 'held must be held, full or expired';
   const sessions = body.sessions ?? 1;
   if (typeof sessions !== 'number' || !Number.isInteger(sessions) || sessions < 0 || sessions > SESSIONS_MAX) return `sessions must be a whole number from 0 to ${SESSIONS_MAX}`;
-  return { rootKey, label, remote: typeof body.remote === 'string' ? body.remote : null, held: held as HeldState, sessions };
+  const folders = body.folders ?? [];
+  const misplaced = enclosingFoldersRefusal(folders);
+  if (misplaced !== null) return `folders must be the folders around the repository, nearest first: ${misplaced}`;
+  return { rootKey, label, remote: typeof body.remote === 'string' ? body.remote : null, held: held as HeldState, sessions,
+    folders: (folders as EnclosingFolder[]).map(({ key, name }) => ({ key, name })) };
 }
 
 /** What `POST /members/projects/resolve` answers. */
@@ -107,19 +107,21 @@ function missedReason(missed: UncapturedReason, of: 'told' | 'holder' | null): s
 }
 
 /**
- * `POST /members/projects/resolve` with `{ rootKey, label, remote?, projectId? }`: the project a repository on the
+ * `POST /members/projects/resolve` with `{ rootKey, label, remote?, projectId?, folders?, asked? }`: the project a repository on the
  * member's machine joins. It joins the project named, or else what the machine is told to connect it to, and its remote
  * is bound there while no project holds it. Any other joins the project its remote names, or one created for it under its
  * folder name while this Deployment lets machines create projects. A repository with no remote joins only by name. A
  * remote held by a project the member is not in joins nothing and is not reported. A repository that joins is no longer reported; one that cannot is
- * reported for "Needs you", with why.
+ * reported for "Needs you", with why. With `asked: false` it joins all the same, and where it cannot it is not reported,
+ * and an earlier report of it is forgotten: its machine says it lies where its person is never asked.
  */
 export const handleResolveMemberProject = repositoryOperation('resolve', ({ fields }) => {
   const repository = repositoryOf(fields);
   if (typeof repository === 'string') return invalid(repository);
   if (fields.projectId !== undefined && (typeof fields.projectId !== 'string' || !isProjectId(fields.projectId))) return invalid('projectId must be a project id');
-  const { label, held, sessions } = repository;
-  return { label, held, sessions };
+  if (fields.asked !== undefined && typeof fields.asked !== 'boolean') return invalid('asked must be true or false');
+  const { label, held, sessions, folders } = repository;
+  return { label, held, sessions, folders, asked: fields.asked !== false };
 }, result => {
   if ('projectId' in result) return ok({ persisted: true, projectId: result.projectId, name: result.name, created: result.created } satisfies RepositoryAnswer);
   if ('missed' in result) return ok({ persisted: false, code: result.missed, reason: missedReason(result.missed, result.of) } satisfies RepositoryAnswer);
@@ -128,7 +130,7 @@ export const handleResolveMemberProject = repositoryOperation('resolve', ({ fiel
 });
 
 /**
- * `POST /members/uncaptured` with `{ rootKey, label, remote?, reason }`: a repository the member's machine met and will
+ * `POST /members/uncaptured` with `{ rootKey, label, remote?, folders?, reason }`: a repository the member's machine met and will
  * not join on its own, for "Needs you": outside the folders it captures, or with no remote.
  */
 export const handleReportUncaptured = credentialOperation('reportRepository', body => {

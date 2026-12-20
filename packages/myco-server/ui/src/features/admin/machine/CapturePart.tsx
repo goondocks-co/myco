@@ -8,7 +8,7 @@ import { useStatus } from '../../../hooks/use-status';
 import { fetchJson } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { live } from '../../../lib/live';
-import { ConnectDialog, connectedWords, RepositoryItem } from '../../today/Repositories';
+import { ConnectDialog, connectedWords, WaitingItems } from '../../today/Repositories';
 import type { UncapturedAnswer, UncapturedRootItem } from '../../today/wire';
 import { harnessHealthWords } from '../../today/words';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
@@ -31,7 +31,8 @@ function useWaitingOn(machineId: string, own: boolean) {
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
   useEffect(() => { if (own && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [own, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   const items = useMemo(() => (query.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
-  return { query, items, complete: query.isSuccess && !hasNextPage };
+  const groups = useMemo(() => (query.data?.pages.at(-1)?.groups ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
+  return { query, items, groups, complete: query.isSuccess && !hasNextPage };
 }
 
 /**
@@ -148,7 +149,7 @@ function Folders({ claim, viewerId }: { claim: Machine; viewerId: string | null 
           {own && waiting.query.error != null && <ErrorState error={waiting.query.error} onRetry={() => void (waiting.query.isFetchNextPageError ? waiting.query.fetchNextPage() : waiting.query.refetch())} />}
           {waiting.items.length > 0 && (
             <ul className="mt-s2 flex flex-col gap-s3" aria-label="Waiting outside its folders">
-              {waiting.items.map((item) => <RepositoryItem key={item.rootKey} item={item} now={Date.now()} admin={admin} onConnect={(picked) => { setConnected(null); setConnecting(picked); }} />)}
+              <WaitingItems waiting={waiting} now={Date.now()} admin={admin} onConnect={(picked) => { setConnected(null); setConnecting(picked); }} />
             </ul>
           )}
         </>}

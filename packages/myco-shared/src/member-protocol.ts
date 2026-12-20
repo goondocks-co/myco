@@ -175,19 +175,27 @@ export function isMachineSettingsRevision(value: unknown): value is string {
 }
 
 
+/** The longest folder name a machine sends, for a repository or for a folder around it. */
+export const REPOSITORY_LABEL_MAX = 128;
+
 /** The settings this machine's hooks consume, with their common defaults and bounds. */
 export const MACHINE_SETTING_SPECS = {
   'capture.plan_dirs': { type: 'path-list', maxItems: 16, maxChars: 256, default: [] as string[] },
   'capture.prompt_file_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'prompt-files', default: [] as string[] },
   'capture.auto_join_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'capture', default: ['~/Repos'] },
   'capture.connect_roots': { type: 'root-map', maxItems: 256, default: {} as Record<string, string>, serverWritten: true },
-  /** Folders whose repositories this machine never asks about: none is reported to "Needs you" or named to an agent. */
+  /**
+   * Folders whose repositories this machine never asks about: one that does not join on its own is neither listed in
+   * "Needs you" nor named to an agent, inside a captured folder too. There, one that can join still does.
+   */
   'capture.quiet_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'capture', default: [] as string[] },
   /**
    * The repositories dismissed from "Needs you", by key, each with its folder name so its member can find it to ask
    * again: the Deployment no longer lists them, whatever the machine reports.
    */
-  'capture.dismissed_roots': { type: 'root-labels', maxItems: 1024, maxChars: 128, default: {} as Record<string, string>, serverWritten: true },
+  'capture.dismissed_roots': { type: 'root-labels', maxItems: 1024, maxChars: REPOSITORY_LABEL_MAX, default: {} as Record<string, string>, serverWritten: true },
+  /** Folders chosen in "Needs you" as never to be asked about, by the key the machine gave each, with its name and that of the folder around it: they count as `capture.quiet_roots` do. */
+  'capture.quiet_folders': { type: 'root-labels', maxItems: 256, maxChars: REPOSITORY_LABEL_MAX, default: {} as Record<string, string>, serverWritten: true },
 } as const;
 export type MachineSettingLeaf = keyof typeof MACHINE_SETTING_SPECS;
 
@@ -195,11 +203,31 @@ export type MachineSettingLeaf = keyof typeof MACHINE_SETTING_SPECS;
 export function repositoryLabelRefusal(label: unknown, maxChars: number): string | null {
   if (typeof label !== 'string' || label.trim() === '') return 'expected the repository\'s folder name';
   if (label.length > maxChars) return `expected a folder name of at most ${maxChars} characters`;
-  return /[\u0000-\u001F\u007F/\\]/.test(label) ? 'expected a folder name, not a path' : null;
+  return /[\p{Cc}/\\]/u.test(label) ? 'expected a folder name, not a path' : null;
+}
+
+/** A folder around a repository: its key, made as a repository's own is, and its name, never its path. */
+export interface EnclosingFolder { key: string; name: string }
+/** The most folders a machine names around one repository, nearest first. */
+export const ENCLOSING_FOLDERS_MAX = 3;
+
+/** Why `value` is not the list of folders around a repository, or null when it is one. */
+export function enclosingFoldersRefusal(value: unknown): string | null {
+  if (!Array.isArray(value)) return 'expected a list of folders';
+  if (value.length > ENCLOSING_FOLDERS_MAX) return `expected at most ${ENCLOSING_FOLDERS_MAX} folders, got ${value.length}`;
+  for (const folder of value as unknown[]) {
+    const { key, name } = (typeof folder === 'object' && folder !== null ? folder : {}) as Partial<EnclosingFolder>;
+    if (typeof key !== 'string' || !ROOT_KEY_PATTERN.test(key)) return 'expected each folder by its key';
+    const refusal = repositoryLabelRefusal(name, REPOSITORY_LABEL_MAX);
+    if (refusal !== null) return refusal;
+  }
+  return null;
 }
 
 /** The machine leaf that holds the repositories dismissed from "Needs you". */
 export const DISMISSED_ROOTS_LEAF = 'capture.dismissed_roots';
+/** The machine leaf that holds the folders chosen in "Needs you" as never to be asked about. */
+export const QUIET_FOLDERS_LEAF = 'capture.quiet_folders';
 
 /** What a hook can use from a stored machine setting; rejected entries remain stored on the Deployment. */
 export function resolveMachineSetting(leaf: MachineSettingLeaf, value: unknown): { effective: unknown; refusal: string | null } {
@@ -485,12 +513,14 @@ export const REPORT_UNCAPTURED_PATH = '/members/uncaptured';
  * Where a machine says what became of a repository it reported: `{ rootKey, state }`. `connected` forgets the report
  * (a `myco member join` connected it); `left` forgets it and stops the machine being told to connect it (`myco member
  * leave` opted it out); `quiet` forgets it, as it lies under a folder the machine never asks about
-(`capture.quiet_roots`) or dismissed, and is accepted (`persisted: true`, `changed` saying whether a report was
-waiting) even when none was; `withdrawn` does the same for a missing folder or a locally connected clone;
+ * (`capture.quiet_roots`, `capture.quiet_folders`) or is dismissed, and is accepted (`persisted: true`, `changed` saying
+ * whether a report was waiting) even when none was; `withdrawn` does the same for a missing folder or a locally connected clone;
  * `full` and `expired` record that the machine stopped holding its capture.
  *
  * Every report and resolve also carries `held` (what the machine holds of the repository's capture now) and
- * `sessions` (how many sessions met it after the machine last reported it).
+ * `sessions` (how many sessions met it after the machine last reported it), and `folders` (`EnclosingFolder[]`, the
+ * folders around it, nearest first). A resolve that carries `asked: false` is of a repository its person is never asked
+ * about: it joins as any other does, and one that cannot is not listed, whatever kept it from joining.
  */
 export const UNCAPTURED_STATE_PATH = '/members/uncaptured/state';
 /** What a machine holds for a repository it could not capture: its capture, held; held no more past the cap; or discarded with age. */

@@ -213,7 +213,8 @@ const PLANS: Array<{ project: ProjectKey; session: number; status: (typeof PLAN_
 
 /**
  * Repositories a machine is not capturing yet, as each machine reports one: Ada's outside her capture folders and still
- * held; Lin's without a remote, held past its cap; and another of Lin's whose held work passed its age. Each is reported
+ * held; Lin's without a remote, held past its cap; another of Lin's whose held work passed its age; and three more of
+ * Lin's in one folder. Each is reported
  * through the machine's own credential and seen `seenAgo` minutes before now.
  */
 export const WAITING_REPOSITORIES = [
@@ -221,7 +222,8 @@ export const WAITING_REPOSITORIES = [
   { machine: 'studio', rootKey: '07182930a4b5c6d7', label: 'scratch-pad', remote: null, reason: 'no_remote', held: 'held', sessions: 1, seenAgo: 4 * 60, firstAgo: 2 * 24 * 60 },
   { machine: 'buildbox', rootKey: 'b2c3d4e5f6071829', label: 'field-notes', remote: null, reason: 'no_remote', held: 'full', sessions: 2, seenAgo: 6 * 60, firstAgo: 9 * 24 * 60 },
   { machine: 'buildbox', rootKey: 'c3d4e5f60718293a', label: 'sketches', remote: 'gitlab.com/lin/sketches', reason: 'outside_folders', held: 'expired', sessions: 1, seenAgo: 2 * 24 * 60, firstAgo: 12 * 24 * 60 },
-] as const satisfies ReadonlyArray<{ machine: MachineKey; rootKey: string; label: string; remote: string | null; reason: string; held: string; sessions: number; seenAgo: number; firstAgo: number }>;
+  ...[1, 2, 3].map((n) => ({ machine: 'buildbox' as const, rootKey: `d4e5f60718293a${n}0`, label: `s${n}`, remote: null, reason: 'no_remote', held: 'held', sessions: 1, seenAgo: 7 * 60 + n, firstAgo: 24 * 60, folder: 'claude' })),
+] as const satisfies ReadonlyArray<{ machine: MachineKey; rootKey: string; label: string; remote: string | null; reason: string; held: string; sessions: number; seenAgo: number; firstAgo: number; folder?: string }>;
 
 /**
  * Repositories the server itself turns away as Lin's machine asks which project each joins: a clone of a repository
@@ -483,6 +485,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
       body: JSON.stringify({
         rootKey: repository.rootKey, label: repository.label, ...(repository.remote === null ? {} : { remote: `https://${repository.remote}` }),
         reason: repository.reason, held: repository.held, sessions: repository.sessions,
+        ...('folder' in repository ? { folders: [{ key: 'c1a0de5c1a0de500', name: repository.folder }] } : {}),
       }),
     });
     const body = await expectOk(res, `report ${repository.label}`);
@@ -550,7 +553,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
 /** The search the fixture's Ollama models are partitioned under. */
 const OLLAMA_KEY = (model: string) => JSON.stringify(['ollama', model, 'http://localhost:11434/api/embed']);
 
-/** Stored values from an older release, alongside the settings the fixture's current consumers use. */
+/** Stored values from an older release, alongside the settings the fixture's current consumers use, and a folder Lin chose never to be asked about. */
 function seedUnappliedSettings(databasePath: string, now: number): void {
   const sqlite = new Database(databasePath);
   try {
@@ -560,6 +563,8 @@ function seedUnappliedSettings(databasePath: string, now: number): void {
       .run(JSON.stringify({ schedule: { maxRunsPerDay: 3 } }));
     sqlite.query(`INSERT INTO machine_settings(machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, ?, ?)` )
       .run(MACHINE_IDS.buildbox, JSON.stringify({ ['a'.repeat(64)]: PROJECTS[0].projectId, stale: 7 }), now, READER.id);
+    sqlite.query(`INSERT INTO machine_settings(machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.quiet_folders', ?, ?, ?)` )
+      .run(MACHINE_IDS.buildbox, JSON.stringify({ ['b'.repeat(32)]: 'experiments' }), now, READER.id);
   } finally { sqlite.close(); }
 }
 

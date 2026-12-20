@@ -3,12 +3,12 @@
  * "Needs you" still asks. A decision reads every fact an operation acts on, each under its own name, in one batch; the
  * commit that acts on them asserts them again, so a fact that moved in between changes nothing and answers a conflict.
  */
-import type { HeldState, UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import type { EnclosingFolder, HeldState, UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { captureFolderRefusal, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
 import { commit, commitNamed, refused, type Bound } from '../db/index.js';
 import { isPlacing } from '../db/identity/placement-guard.js';
-import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
-import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
+import { clearUncaptured, clearUncapturedUnder, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
+import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL, waitingRoots } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
 import { capturingRead, creationStillAllowed } from '../db/storage/projects.js';
 import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
@@ -16,7 +16,8 @@ import { ownMachineNames } from '../read/capture.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
-import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
+import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
+import { folderAround, sharedNames, waitingGroups } from './waiting-folders.js';
 import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
@@ -26,7 +27,7 @@ export interface Placement {
   /** The remote a machine names as it asks. */
   readonly remote: string | null;
   /** What this machine reported of the repository for this member, or null where it reported nothing. */
-  readonly reported: Readonly<{ label: string; remote: string | null }> | null;
+  readonly reported: Readonly<{ label: string; remote: string | null; folders: readonly EnclosingFolder[] }> | null;
   /** The Project a request named, or else the one the machine is told to join, before anyone asks who may reach it. */
   readonly named: string | null;
   /** What the machine is told to join: a Project, `''` for whichever its remote names, or null where it is told nothing. */
@@ -53,8 +54,8 @@ export interface PlacementActor extends Creator {
 /** A machine reporting over its own credential. */
 interface Reporter extends Member { machineId: string }
 
-/** A repository as its machine names it: its folder name, what the machine holds of its capture, and the sessions that met it since. */
-interface Sighting { label: string; held: HeldState; sessions: number }
+/** A repository as its machine names it: its folder name and the folders around it, what the machine holds of its capture, and the sessions that met it since. */
+interface Sighting { label: string; held: HeldState; sessions: number; folders: readonly EnclosingFolder[] }
 
 type Conflict = { refused: 'conflict'; detail?: undefined };
 
@@ -67,14 +68,15 @@ async function unlessMoved<Result>(run: () => Promise<Result>): Promise<Result |
   }
 }
 
-/** The Project a machine's repository joins. One that joins is no longer reported. One that cannot is, with why. */
-async function resolve({ placed, connectLater, bound, ...creator }: PlacementActor, { label, held, sessions }: Sighting) {
+/** The Project a machine's repository joins. One that joins is no longer reported. One that cannot is, with why, unless its machine says its person is never asked about it. */
+async function resolve({ placed, connectLater, bound, ...creator }: PlacementActor, { asked, ...sighting }: Sighting & { asked: boolean }) {
   const { db, memberId, now } = creator;
+  const { label } = sighting;
   const { machineId, rootKey, remote, named, requested, told, entry, documents, holder } = placed;
   const guards: Bound[] = [stillTold(machineId, rootKey, entry)];
   const writes: Bound[] = [clearUncaptured(machineId, rootKey)];
   const miss = async (missed: UncapturedReason, of: 'told' | 'holder' | null = null) => {
-    await commit(db, ...guards, recordUncaptured({ machineId, memberId, rootKey, label, remote, reason: missed, held, sessions, now }));
+    await commit(db, ...guards, ...(asked ? [recordUncaptured({ machineId, memberId, rootKey, remote, reason: missed, now, ...sighting })] : writes));
     return { missed, of };
   };
   if (named === null && told === null && remote === null) return miss('no_remote');
@@ -163,17 +165,29 @@ async function dismiss({ db, memberId, now, placed }: PlacementActor, { folder }
   return { machineId, rootKey, folder: kept };
 }
 
-/** Asks again about a dismissed repository, so its machine's next report lists it. */
-async function restore({ db, memberId, now, placed: { machineId, rootKey, documents } }: PlacementActor) {
-  const written = await restoreMachineRoot(db, machineId, rootKey, memberId, now, { documents });
+/** Never asks about the repositories in one folder around this one. Every one of them leaves the list with the choice, and nothing is captured or discarded. */
+async function quiet({ db, memberId, now, placed }: PlacementActor, folderKey: string) {
+  const { machineId, rootKey, reported, documents } = placed;
+  const folder = reported?.folders.find(({ key }) => key === folderKey);
+  if (!reported || !folder) return { refused: 'absent' as const };
+  const written = await quietMachineFolder(db, { machineId, folder, within: folderAround(reported.folders, folder.key), label: reported.label, actor: memberId, now },
+    { documents, guards: [stillReported(machineId, rootKey, memberId, reported.remote)], writes: [clearUncapturedUnder(machineId, folder.key)] });
+  if (!written.applied) return { refused: written.reason, detail: written.detail };
+  emit({ kind: 'repository_dismissed', machineId, actor: memberId });
+  return { machineId, rootKey, folder: folder.name };
+}
+
+/** Asks again about a dismissed repository, or with `folder` about those in the folder the key names, so its machine's next report lists it. */
+async function restore({ db, memberId, now, placed: { machineId, rootKey, documents } }: PlacementActor, { folder }: { folder: boolean }) {
+  const written = await (folder ? restoreMachineFolder : restoreMachineRoot)(db, machineId, rootKey, memberId, now, { documents });
   return written.applied ? { machineId, rootKey, restored: written.changed } : { refused: written.reason, detail: written.detail };
 }
 
 /** What a member does with one repository a decision placed. Each acts on that repository, machine and Project alone. */
 export const placementOperations = {
-  resolve: (actor: PlacementActor, input: Sighting) => unlessMoved(() => resolve(actor, input)),
+  resolve: (actor: PlacementActor, input: Sighting & { asked: boolean }) => unlessMoved(() => resolve(actor, input)),
   connect: (actor: PlacementActor, input: { unreadable: boolean }) => unlessMoved(() => connect(actor, input)),
-  dismiss: (actor: PlacementActor, input: { folder: unknown }) => unlessMoved(() => dismiss(actor, input)),
+  dismiss: (actor: PlacementActor, input: { folder: unknown } | { folderKey: string }) => unlessMoved(() => 'folderKey' in input ? quiet(actor, input.folderKey) : dismiss(actor, input)),
   restore,
 };
 
@@ -200,9 +214,16 @@ export const repositoryReports = {
   },
 };
 
-/** One page of the repositories the machines in scope could not capture, with the viewer's own machines named. */
+/**
+ * One page of the repositories the machines in scope could not capture, with the viewer's own machines named, and the
+ * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them; a
+ * first page that holds them all needs no second read.
+ */
 export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor }: { cursor?: string }) {
   if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
   const page = await listUncaptured(db, { memberId, admitted, now }, { cursor });
-  return { ...page, names: await ownMachineNames(db, memberId, now, [...new Set(page.rows.map(row => row.machineId))]) };
+  const waiting = cursor === undefined && page.cursor === null ? page.rows : await waitingRoots(db, { memberId, admitted, now });
+  const groups = waitingGroups(waiting);
+  const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups].map(row => row.machineId))]);
+  return { ...page, waiting, groups, shared: { repositories: sharedNames(waiting.map(root => root.label)), folders: sharedNames(groups.map(group => group.folder.name)) }, names };
 }

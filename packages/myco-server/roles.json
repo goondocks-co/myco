@@ -188,6 +188,7 @@
         "db/schema-vNEXT-repository-disconnects.ts",
         "db/schema-vNEXT-membership-marks.ts",
         "db/schema-vNEXT-membership-switch.ts",
+        "db/schema-vNEXT-waiting-folders.ts",
         "db/schema-vNEXT-retire-telemetry-indexes.ts",
         "db/schema-vNEXT-retire-telemetry-reports.ts",
         "db/schema-vNEXT-retire-worker-contact-phase.ts",

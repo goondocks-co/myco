@@ -1,4 +1,4 @@
-import { resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
+import { resolveMachineSetting, type EnclosingFolder } from '@goondocks/myco-shared/member-protocol';
 import { parseJsonObject } from '../api/scope.js';
 import type { Placement } from '../core/repository-placement.js';
 import type { AuthorizationSnapshot } from '../db/auth/authorization.js';
@@ -22,7 +22,8 @@ export function placementOf(snapshot: AuthorizationSnapshot, { root, selection, 
     machineId, rootKey, documents, told, mayCreate,
     remote: selection?.directive ? selection.remote ?? null : null,
     entry: typeof stored === 'string' ? stored : null,
-    reported: reported && Object.freeze({ label: reported.label, remote: reported.remote }),
+    reported: reported && Object.freeze({ label: reported.label, remote: reported.remote,
+      folders: reported.folders === null ? [] : JSON.parse(reported.folders) as EnclosingFolder[] }),
     holder: remoteHolder === null ? null : admitted(remoteHolder) ?? { projectId: null, archived: false },
     requested: requested === null ? null : admitted(requested),
     named: requested,

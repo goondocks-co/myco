@@ -34,26 +34,56 @@ export interface UncapturedRootItem {
   held: HeldState;
   firstSeenAt: number;
   lastSeenAt: number;
+  /** The keys of the folders in `groups` that hold it; none for one asked about alone. */
+  groups: string[];
+  /** The name of its nearest folder, where another waiting repository has the same name; null otherwise. */
+  within: string | null;
+}
+
+/** Three or more waiting repositories in one folder of a machine, asked about as one. */
+export interface UncapturedGroup {
+  machineId: string;
+  machineName: string | null;
+  /** The folder, by the key its machine gave it and its name, never a path. */
+  folder: { key: string; name: string };
+  /** The name of the folder around it, where another in `groups` has the same name; null otherwise. */
+  within: string | null;
+  /** One repository in it, which a dismissal of the folder names. */
+  rootKey: string;
+  /** How many wait in it, which are those a dismissal of it clears, and in how many work is no longer kept, over every page. */
+  repositories: number;
+  losing: number;
 }
 
 /** `GET /api/uncaptured`. */
 export interface UncapturedAnswer {
   items: UncapturedRootItem[];
+  /** The folders that hold three or more of every repository that waits, the same on every page. */
+  groups: UncapturedGroup[];
+  /** How many repositories wait, each counted once, and in how many work is no longer kept, over every page. */
+  waiting: { repositories: number; losing: number };
   /** Passed back as `cursor` for the next page; null on the last. */
   cursor: string | null;
 }
 
 /**
- * `GET /api/uncaptured`: the repositories machines could not capture, the most recently missed first. An administrator
- * reads every machine's, any other member their own machines' alone.
+ * `GET /api/uncaptured`: the repositories the caller's own machines could not capture, the most recently missed first,
+ * and the folders that hold many of them. No one, an administrator neither, reads another member's.
  */
 export const handleListUncaptured = ownResource('uncaptured', ({ searchParams }) => ({ cursor: searchParams.get('cursor') ?? undefined }), result => {
   if (result.refused !== undefined) return badRequest(result.refused);
+  const losing = (roots: readonly { held: string }[]): number => roots.filter(root => root.held !== 'held').length;
+  const held = result.groups.map(group => ({ ...group, holds: new Set(group.roots.map(root => root.rootKey)) }));
   const items = result.rows.map((row): UncapturedRootItem => ({
     machineId: row.machineId, machineName: result.names.get(row.machineId) ?? null, member: row.member, rootKey: row.rootKey, label: row.label,
     remote: row.remote, reason: isUncapturedReason(row.reason) ? row.reason : 'refused', misses: row.misses, held: isHeldState(row.held) ? row.held : 'held', firstSeenAt: row.firstSeenAt, lastSeenAt: row.lastSeenAt,
+    groups: held.filter(group => group.machineId === row.machineId && group.holds.has(row.rootKey)).map(group => group.folder.key),
+    within: result.shared.repositories.has(row.label) ? row.folders[0]?.name ?? null : null,
   }));
-  return ok({ items, cursor: result.cursor } satisfies UncapturedAnswer);
+  const groups = result.groups.map(({ machineId, folder, within, rootKey, roots }): UncapturedGroup => ({
+    machineId, machineName: result.names.get(machineId) ?? null, folder, within: result.shared.folders.has(folder.name) ? within : null, rootKey, repositories: roots.length, losing: losing(roots),
+  }));
+  return ok({ items, groups, waiting: { repositories: result.waiting.length, losing: losing(result.waiting) }, cursor: result.cursor } satisfies UncapturedAnswer);
 });
 
 /** What the connect takes: the project to join, or none for the one the remote names, or one created for it. */
@@ -101,12 +131,13 @@ export const handleConnectUncaptured = repositoryOperation('connect', ({ fields:
   }
 });
 
-/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder on that machine never to ask about again. */
+/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder never to ask about again, as its path on that machine, or as the key of one around the repository. */
 export interface DismissRequest {
   folder?: string;
+  folderKey?: string;
 }
 
-/** What the dismissal answers: the repository is no longer listed, and the folder rule, when one was given, is saved. */
+/** What the dismissal answers: the repository is no longer listed, and the folder rule, when one was given, is saved. `folder` is the path given, or the name of the folder a key named. */
 export interface DismissAnswer {
   dismissed: true;
   machineId: string;
@@ -117,9 +148,13 @@ export interface DismissAnswer {
 /**
  * Stop asking about a repository: it leaves "Needs you" and a later report of it is not listed. With `{ folder }`, the
  * machine also never asks about any repository under that folder; it stops reporting each at its next attempt there.
- * Only the member the machine belongs to may, as for connecting it. Nothing is captured or discarded.
+ * With `{ folderKey }`, the key of a folder around this repository, every repository waiting in that folder leaves with
+ * the choice, and this one is not dismissed by itself. Only the member the machine belongs to may, as for connecting it. Nothing is captured or discarded.
  */
-export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields: { folder } }) => ({ folder: folder === undefined ? null : folder }), (result, { machineId, rootKey }) => {
+export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields: { folder, folderKey } }) => {
+  if (folderKey === undefined) return { folder: folder === undefined ? null : folder };
+  return typeof folderKey === 'string' && folder === undefined ? { folderKey } : badRequest('Nothing was dismissed: name one folder, by its path as folder or by its key as folderKey. Next call: the same request with one of them.');
+}, (result, { machineId, rootKey }) => {
   if (result.refused === undefined) return ok({ dismissed: true, ...result } satisfies DismissAnswer);
   const example = `POST /api/uncaptured/${machineId}/${rootKey}/dismiss with {"folder":"~/scratch"}, or with {} to dismiss this repository alone`;
   if (result.refused === 'absent') return notFound();
@@ -130,9 +165,10 @@ export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields:
 
 /**
  * `POST /api/uncaptured/{machineId}/{rootKey}/restore`: ask again about a dismissed repository, so its machine's next
- * report lists it. Only the member the machine belongs to may; another member's machine answers as an unknown one does.
+ * report lists it. With `{ folder: true }` the key is of a folder chosen never to be asked about, and the repositories in
+ * it are asked about again. Only the member the machine belongs to may; another member's machine answers as an unknown one does.
  */
-export const handleRestoreUncaptured = repositoryOperation('restore', () => undefined, (result, { machineId, rootKey }) => {
+export const handleRestoreUncaptured = repositoryOperation('restore', ({ fields: { folder } }) => ({ folder: folder === true }), (result, { machineId, rootKey }) => {
   if (result.refused === undefined) return ok({ restored: result.restored, machineId, rootKey });
   if (result.refused === 'absent') return notFound();
   const again = `Next call: repeat POST /api/uncaptured/${machineId}/${rootKey}/restore.`;

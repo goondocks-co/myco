@@ -11,7 +11,7 @@ import { commitNamed, read, type Bound } from '../index.js';
 
 export interface MemberAuthorityRow { id: string; label: string | null; github_id: string | null; role_revision: string; membership_revision: string; owner_revision: string; role: string; revoked_at: number | null; owner: string | null }
 /** A repository a machine reported for its member, and the Project its remote names now. */
-interface ReportedRoot { label: string; remote: string | null; holder: string | null }
+interface ReportedRoot { label: string; remote: string | null; folders: string | null; holder: string | null }
 interface CredentialAuthorityRow { member_id: string; owner: string | null }
 interface MachineClaimRow { machine_id: string; member_id: string; owner: string | null }
 
@@ -31,7 +31,7 @@ const liveGrant = read<[grant: string, now: number], { project_id: string }>({
   name: 'authz.liveGrant', sql: 'SELECT project_id FROM external_grants WHERE id=?1 AND revoked_at IS NULL AND expires_at>?2',
 });
 const reportedRoot = read<[machine: string, root: string, member: string], ReportedRoot>({
-  name: 'authz.reportedRoot', sql: `SELECT u.label,u.remote,r.project_id AS holder FROM uncaptured_roots u
+  name: 'authz.reportedRoot', sql: `SELECT u.label,u.remote,u.folders,r.project_id AS holder FROM uncaptured_roots u
     LEFT JOIN project_remotes r ON r.remote=${projectRemoteNameSql('u.remote')} WHERE u.machine_id=?1 AND u.root_key=?2 AND u.member_id=?3`,
 });
 const credential = read<[token: string], CredentialAuthorityRow>({

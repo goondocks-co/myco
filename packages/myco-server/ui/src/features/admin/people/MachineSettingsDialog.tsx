@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, planFolderRefusal, promptFileRootRefusal } from '@goondocks/myco-shared/member-protocol';
+import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, HELD_CAPTURE_TTL_DAYS, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { Button, Dialog, DialogContent, DialogFooter, IconButton, Input } from '../../../design';
 import { ApiError, fetchJson, postJson, putJson } from '../../../lib/api';
 import type { EffectiveSetting } from '@goondocks/myco-shared/settings-contract';
@@ -64,8 +64,8 @@ const FIELDS: readonly FolderField[] = [
   {
     leaf: 'capture.quiet_roots',
     title: 'Folders Myco never asks about',
-    note: 'A repository in one of these folders is never listed in Needs you or named to your agents. What they do there is still kept for a while, so connecting it later loses nothing. A folder it captures wins over one here.',
-    none: 'None: every repository it doesn’t capture is listed in Needs you.',
+    note: `A repository in one of these folders is never listed in Needs you or named to your agents. What they do there is held for ${HELD_CAPTURE_TTL_DAYS} days and then discarded, so connecting one later keeps only those days. In a folder it captures, a repository that can join a project by itself still does.`,
+    none: 'None here. Every repository it doesn’t capture is listed in Needs you, unless you chose its folder there.',
     addLabel: 'Folder never to ask about',
     placeholder: '~/scratch',
     refusal: captureFolderRefusal,
@@ -143,18 +143,34 @@ function FolderList({ field, stored, folders, refusedSave, onChange, onClear }: 
   );
 }
 
-/** The repositories dismissed from Needs you on this machine, each by its folder name, with a way to be asked again. */
-function Dismissed({ machineId, leaf }: { machineId: string; leaf: MachineLeaf }) {
+/** What the viewer chose in Needs you never to be asked about, by name: single repositories, and whole folders. */
+const CHOICES = [
+  {
+    leaf: QUIET_FOLDERS_LEAF, folder: true,
+    title: 'Folders you chose in Needs you',
+    none: 'None: you haven’t chosen a folder there.',
+    note: 'Myco never asks about a repository in one of these, as for the folders above. Ask again to see those there the next time an agent works in one.',
+  },
+  {
+    leaf: DISMISSED_ROOTS_LEAF, folder: false,
+    title: 'Repositories Myco doesn’t ask about',
+    none: 'None: you haven’t dismissed any repository from Needs you.',
+    note: 'Dismissed from Needs you. Ask again to see one there the next time an agent works in it.',
+  },
+] as const;
+
+/** One of those lists on this machine, each entry with a way to be asked again. */
+function Unasked({ machineId, leaf, choice }: { machineId: string; leaf: MachineLeaf; choice: typeof CHOICES[number] }) {
   const client = useQueryClient();
   const restore = useMutation({
-    mutationFn: (rootKey: string) => postJson(`/api/uncaptured/${encodeURIComponent(machineId)}/${encodeURIComponent(rootKey)}/restore`, {}),
+    mutationFn: (key: string) => postJson(`/api/uncaptured/${encodeURIComponent(machineId)}/${encodeURIComponent(key)}/restore`, choice.folder ? { folder: true } : {}),
     onSettled: () => client.invalidateQueries({ queryKey: ['machine-settings', machineId] }),
   });
   const entries = Object.entries((leaf.nextEffective ?? leaf.value ?? {}) as Record<string, string>).sort(([, a], [, b]) => a.localeCompare(b));
   return (
-    <section aria-label="Repositories Myco doesn’t ask about" className="flex flex-col gap-s2" data-machine-leaf={leaf.leaf}>
-      <span className="t-body font-medium text-ink">Repositories Myco doesn’t ask about</span>
-      <p className="t-small text-muted">{entries.length === 0 ? 'None: you haven’t dismissed any repository from Needs you.' : 'Dismissed from Needs you. Ask again to see one there the next time an agent works in it.'}</p>
+    <section aria-label={choice.title} className="flex flex-col gap-s2" data-machine-leaf={leaf.leaf}>
+      <span className="t-body font-medium text-ink">{choice.title}</span>
+      <p className="t-small text-muted">{entries.length === 0 ? choice.none : choice.note}</p>
       {entries.length > 0 && <ul className="flex flex-col gap-s1">
         {entries.map(([rootKey, label]) => (
           <li key={rootKey} className="flex items-center justify-between gap-s3 t-body text-ink">
@@ -212,7 +228,6 @@ function SettingsBody({ machine, onClose }: { machine: { id: string; name: strin
     onSettled: () => client.invalidateQueries({ queryKey: ['machine-settings', machine.id] }),
   });
   const connections = settings.data?.leaves.find((leaf) => leaf.leaf === 'capture.connect_roots');
-  const dismissed = settings.data?.leaves.find((leaf) => leaf.leaf === DISMISSED_ROOTS_LEAF);
   const connectedCount = Object.keys((connections?.nextEffective ?? connections?.effective ?? connections?.value ?? {}) as object).length;
   const cachedCount = Object.keys((connections?.effective ?? connections?.appliedValue ?? {}) as object).length;
 
@@ -241,7 +256,10 @@ function SettingsBody({ machine, onClose }: { machine: { id: string; name: strin
             {connections.application !== 'unreported' && connections.appliedValue !== undefined && <StoredValue summary="What it uses now" value={connections.effective ?? connections.appliedValue} />}
             {(connections.nextSource ?? connections.source) === 'invalid' && <Button variant="ghost" pending={clear.isPending} onClick={() => clear.mutate(connections.leaf)}>Remove entries that no longer apply</Button>}
           </section>}
-          {dismissed && <Dismissed machineId={machine.id} leaf={dismissed} />}
+          {CHOICES.map((choice) => {
+            const held = settings.data?.leaves.find((leaf) => leaf.leaf === choice.leaf);
+            return held && <Unasked key={choice.leaf} machineId={machine.id} leaf={held} choice={choice} />;
+          })}
           {clear.error && <p role="alert" className="t-small text-bad">Not cleared: {refusalWords(clear.error)}</p>}
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>Close</Button>
