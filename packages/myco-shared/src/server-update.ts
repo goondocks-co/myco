@@ -115,6 +115,18 @@ export function renderOperatorSql({ sql, values }: OperatorSql): string {
   });
 }
 
+/** One snapshot includes the policy even before a machine binds, and any open admission during recovery. */
+export function operatorSnapshotSql(): OperatorSql {
+  return {
+    sql: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
+      o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
+      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor
+      FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
+      LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
+    values: [],
+  };
+}
+
 export function bindOperatorSql(binding: OperatorBinding, now: number): OperatorSql {
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
   return {
@@ -141,6 +153,13 @@ const insert = 'INSERT INTO server_update_requests(id,protocol,release,channel,r
 export const personRequestSql = `${insert}
   SELECT ?6,${SERVER_UPDATE_PROTOCOL},?7,?8,?9,?10,${revision},'pending' FROM server_operator
   WHERE ${operator} AND ${policy} AND ${idle} RETURNING id`;
+
+export function personRequest(held: Observation, target: UpdateTarget, id: string, now: number, actor: string) {
+  return {
+    sql: personRequestSql,
+    values: [...identity(held), held.configuredChannel, id, target.release, target.channel, now, actor] as const,
+  } satisfies OperatorSql;
+}
 
 export function observeReleaseSql(held: Observation, release: string, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);

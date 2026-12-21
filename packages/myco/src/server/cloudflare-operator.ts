@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { HOSTED_UPDATE_SQL } from '@goondocks/myco-server/hosted';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
-import { renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import { operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
   WranglerNotReady, assertWranglerPresent, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
   runCloudflareCommand, wranglerJson, type DeploymentRecord,
@@ -15,7 +14,7 @@ import type { CommandRunner } from './runner.js';
 const channel = z.enum(RELEASE_CHANNELS).nullable();
 const text = z.string().min(1).nullable();
 const snapshot = z.tuple([z.object({
-  machineId: text, memberId: text, fingerprint: text, servingVersion: text, servingRelease: text,
+  machineId: text, memberId: text, fingerprint: text, generation: text, servingVersion: text, servingRelease: text,
   configuredChannel: channel, newestRelease: text, revision: z.number().int(), automatic: z.number().int(),
   id: text, attempt: text, predecessor: text, protocol: z.number().int().nullable(),
   state: z.enum(['pending', 'accepted']).nullable(), release: text, channel,
@@ -70,15 +69,15 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   if (!databases.some(db => db.name === target.databaseName && db.uuid === target.database)) {
     throw new OperatorRefusal('The recorded database name and id do not match Cloudflare. Check myco server status.');
   }
-  const rows = (sql: string) => queryCloudflareDatabase({ ...database, sql, timeoutMs: D1_STATEMENT_TIMEOUT_MS });
+  const rows = (command: OperatorSql) => queryCloudflareDatabase({ ...database, sql: renderOperatorSql(command), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
   return {
     database, target, traffic,
-    read: async () => snapshot.parse(await rows(HOSTED_UPDATE_SQL))[0],
+    read: async () => snapshot.parse(await rows(operatorSnapshotSql()))[0],
     async write(command: OperatorSql | null) {
-      if (!command) return false;
-      return z.array(z.object({ id: z.union([z.string(), z.number()]) })).max(1)
-        .parse(await rows(renderOperatorSql(command))).length === 1;
+      if (!command) return undefined;
+      return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)
+        .parse(await rows(command))[0];
     },
     async live() {
       const servingVersion = await traffic();
