@@ -1,6 +1,7 @@
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { helperPass } from '@myco/member/helper-pass.js';
 import { PROMPT_CONTEXT_INLINE_CAP_MS, PROMPT_CONTEXT_TOOL_CAP_MS } from '@myco/member/prompt-context.js';
+import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { publishFixture, readFixtureRecords } from '../myco-server/helpers/fixtures.js';
 /**
  * Prompt recall belongs to its submission; session blocks remain cached for later session hooks.
@@ -700,7 +701,7 @@ it('the member helper ships a final retained plugin turn without another plugin 
   await subject.MycoClinePlugin.hooks.afterModel({ snapshot, assistantMessage: { id: 'reply-1', content: [{ type: 'text', text: 'final reply' }] } });
   expect(wakes).toHaveLength(2);
   await runHook('stop', wakes.at(-1)!, { helpers: 'run', fetch: rig.fetch, symbiont: 'cline' });
-  await publishFixture(rig.env);
+  await publishFixture(rig.env, Date.now() + TRANSCRIPT_IDLE_MS);
   expect((await readFixtureRecords(rig.env.serverEnv, 'proj_1', 'final-inbox')).filter(row => row.k === 'prompt' || row.k === 'reply').map(row => row.text))
     .toEqual(['final prompt', 'final reply']);
 });

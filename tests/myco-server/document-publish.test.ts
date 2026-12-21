@@ -96,7 +96,8 @@ test('a transcript publishes after a failed pass, its closed turn takes a late r
 test.each(['as it arrived', 'only once it was quiet', 'as the rest arrived'])('a reply before a half-written record closes after ten quiet minutes, read %s, and the rest is read once', async (read) => {
   await withDocumentStores(async (db, name) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN, idle = at + TRANSCRIPT_IDLE_MS;
-    const whole = user('turn-1', 'question') + reply('answer') + user('turn-2', 'next'), half = whole.lastIndexOf('\n', whole.length - 2) + 21;
+    const first = user('turn-1', 'question') + reply('answer');
+    const whole = first + user('turn-2', 'next'), half = first.length + 20;
     const env = await captureDocumentTranscript(db, blobs, 'session', tx, whole.slice(0, half), at, 0, 'codex');
     if (read !== 'only once it was quiet') {
       await publishDocuments(env, idle - 1, limits());
@@ -116,7 +117,7 @@ test.each(['as it arrived', 'only once it was quiet', 'as the rest arrived'])('a
     await publishDocuments(env, idle, limits());
     expect(blobs.get, name).toBe(get);
     expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 1, due_at: during ? 0 : null });
-    expect(await one(db, 'SELECT published_offset,segment_lines,state FROM transcript_publication'), name).toEqual({ published_offset: half - 20, segment_lines: 4, state: 'awaiting' });
+    expect(await one(db, 'SELECT published_offset,segment_lines,state FROM transcript_publication'), name).toEqual({ published_offset: first.length, segment_lines: 3, state: 'awaiting' });
 
     if (!during) await arrive(idle + MIN);
     for (const later of [idle + MIN, idle + MIN + TRANSCRIPT_IDLE_MS]) await publishDocuments(env, later, limits());

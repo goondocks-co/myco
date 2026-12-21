@@ -1,5 +1,5 @@
 import { retireProject, resumeRetirement } from './project-gone.js';
-import { maskedBytes, memberMask } from './capture-mask.js';
+import { boundedCapture, maskedBytes, memberMask } from './capture-mask.js';
 import { settlePromptRecall } from './prompt-context.js';
 /**
  * The member spool: a write-ahead `EventBuffer` per session under
@@ -13,7 +13,7 @@ import { settlePromptRecall } from './prompt-context.js';
  * (`_memberProtocol`, `_blobSource`) that never reach the wire; blob bytes are
  * never spooled — the drain re-reads them from the staged source.
  */
-import { planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
+import { GIT_AT_TURN_END_FEATURE, planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -27,8 +27,8 @@ import {
   MEMBER_FILE_MODE, MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, REFUSAL_RETRY_MAX_MS, REFUSAL_SUBJECT, refusalPermanent,
   REFUSED_LOG_MAX_BYTES, UNCLASSIFIED_REFUSAL_HOLD_HOURS, UNCLASSIFIED_REFUSAL_HOLD_MS, type MemberCode,
 } from './constants.js';
-import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, observedGitChanges, type GitObservation } from './git-facts.js';
-import type { BlobSource, BlobStager, MemberEnvelope, OutboundEvent } from './envelope.js';
+import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGitChanges, pendingGitChanges } from './git-facts.js';
+import { BOUNDS, type BlobSource, type BlobStager, type MemberEnvelope, type OutboundEvent } from './envelope.js';
 import { rejoinHint } from './delivery-notice.js';
 import {
   bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retryWaiting, sessionStatePath, updateSessionState,
@@ -70,7 +70,7 @@ export const JOURNAL_VERSION = 2;
 export type SessionEvents = readonly OutboundEvent[] | ((state: SessionState) => readonly OutboundEvent[]);
 
 export interface SpoolRecord extends MemberEnvelope {
-  _gitObservation?: GitObservation;
+  _gitObservation?: OutboundEvent['gitObservation'];
   _memberProtocol: number;
   _blobSource?: BlobSource;
   _journal?: number;
@@ -313,20 +313,57 @@ export class MemberSpool {
     });
   }
 
+  /** A drain consumes the pending marker before sending, including on an unacknowledged attempt. */
+  observeEnd(end: MemberEnvelope, cwd: string, budget: HookBudget, now: () => number, serverUrl: string): void {
+    if (end.kind !== 'session.end' && !(end.kind === 'turn' && end.payload.phase === 'end')) return;
+    const advertised = featureAdvertised(this.routing ?? { serverUrl, projectId: '' }, this.mycoHome, GIT_AT_TURN_END_FEATURE);
+    if (!advertised && end.kind !== 'session.end') return;
+    const { sessionId, eventId, createdAt } = end;
+    const { headSha, branch, gitObservation } = endGitHead(cwd, budget, now);
+    if (!headSha) return;
+    let dirty: boolean | undefined;
+    if (!this.routing && gitObservation) {
+      try { dirty = pendingGitChanges(gitObservation, headSha, budget, now()); }
+      catch (error) { stderr(`Git status unavailable: ${(error as Error).message}`); }
+    }
+    const lease = this.acquireDrainLease(sessionId);
+    if (!lease.acquired) return;
+    try {
+      const file = this.spoolFile(sessionId);
+      withFileLockSync(bufferLockPath(this.dir, sessionId), () => {
+        if (pathIsAbsent(file)) return;
+        const lines = fs.readFileSync(file, 'utf8').split('\n').filter(line => line.trim() !== '');
+        const highWater = readSessionStateUnlocked(this.dir, sessionId).highWater;
+        let index = lines.length - 1;
+        while (index >= highWater && parseSpoolLines(lines[index])[0]?.eventId !== eventId) index--;
+        if (index < highWater) return;
+        const held = parseSpoolLines(lines[index])[0];
+        if (!held || held.sessionId !== sessionId || held.createdAt !== createdAt
+          || held.kind !== end.kind || held._gitObservation !== 'pending') return;
+        held.payload.headSha = headSha;
+        // A detached HEAD is the empty branch, kept so the server records no branch rather than the session's first one.
+        if (advertised && branch !== undefined) held.payload.branch = branch === '' ? '' : boundedCapture(this.mycoHome, branch, BOUNDS.branch);
+        if (dirty !== undefined) held.payload.dirty = dirty;
+        held._gitObservation = this.routing ? gitObservation : undefined;
+        lines[index] = memberMask(this.mycoHome)(JSON.stringify(held));
+        writePrivateFileAtomic(file, lines.join('\n') + '\n');
+      });
+    } finally { lease.lock.release(); }
+  }
+
   /** Freeze pending observations before their first send. Only the newest boundary can describe the worktree now. */
   private async sealGitObservations(sessionId: string, records: Array<SpoolRecord | null>, highWater: number, budget: HookBudget, opts: DrainOptions): Promise<void> {
     const pending = records.flatMap((record, index) => index >= highWater && record?._gitObservation !== undefined ? [{ index, record }] : []);
     const newest = pending.at(-1);
     if (newest === undefined) return;
     const { record } = newest;
-    const at = typeof record.payload.endedAt === 'number' ? record.payload.endedAt : record.createdAt;
     const head = record.payload.headSha;
     let dirty: boolean | undefined;
     try {
-      if (typeof head === 'string') {
+      if (typeof head === 'string' && record._gitObservation !== 'pending') {
         const sessionEnd = typeof record.payload.endedAt === 'number';
         const inlineCap = opts.inlineGit === true ? (sessionEnd ? GIT_ENRICHMENT_CAP_MS : INLINE_GIT_STATUS_CAP_MS) : null;
-        dirty = await observedGitChanges(record._gitObservation!, head, at, budget, inlineCap, (opts.now ?? Date.now)());
+        dirty = await observedGitChanges(record._gitObservation!, head, budget, inlineCap, (opts.now ?? Date.now)());
       }
     } catch (error) {
       stderr(`Git status unavailable: ${(error as Error).message}`);
@@ -496,10 +533,14 @@ export class MemberSpool {
     }
   }
 
+  private acquireDrainLease(sessionId: string) {
+    ensurePrivateFile(this.leasePath(sessionId));
+    return LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+  }
+
   /** Run `fn` holding the session's drain lease; null, without running it, when another process holds the lease. */
   async withSessionLease<T>(sessionId: string, fn: () => Promise<T>): Promise<T | null> {
-    ensurePrivateFile(this.leasePath(sessionId));
-    const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+    const lease = this.acquireDrainLease(sessionId);
     if (!lease.acquired) return null;
     try {
       return await fn();
@@ -738,8 +779,7 @@ export class MemberSpool {
     if (!this.shouldDial(now(), opts.force)) return { ...result, skipped: 'latched', remaining: this.depth(sessionId) };
     const wait = readSessionState(this.dir, sessionId).eventRetry;
     if (opts.honourRetry === true && wait?.localPayload !== true && retryWaiting(wait, now())) return { ...result, skipped: 'deferred', remaining: this.depth(sessionId) };
-    ensurePrivateFile(this.leasePath(sessionId));
-    const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member drain' });
+    const lease = this.acquireDrainLease(sessionId);
     if (!lease.acquired) return { ...result, skipped: 'lease', remaining: this.depth(sessionId) };
 
     try {

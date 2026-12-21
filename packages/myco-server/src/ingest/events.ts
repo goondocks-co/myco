@@ -72,8 +72,6 @@ export interface IngestContext {
   now: number;
   /** The member's send clock; absent on requests from older members. */
   sentAt?: number;
-  /** Whether the event is a member's turn-end hook shipping its own session's transcript (`TURN_END_HEADER`). */
-  turnEnd?: boolean;
   writeOrigin?: WriteOrigin;
   /** The member acting through a server-origin write, where a projection records who acted; absent for a member's own capture and for derived events. */ actor?: string;
 }
@@ -336,7 +334,7 @@ async function planPreparedWrite(env: CaptureEnv, ctx: IngestContext, body: unkn
   const bodyReads = eventBody === undefined ? [] : [eventBodyHeldRead(eventBody)];
   // Beside the projections in the batch, outside the evidence a conflict is read from.
   // A turn's end moves the session's last turn end and closes its open turn, unless the turn started after it.
-  const turnEnd = endsTurn(e, ctx.turnEnd === true, p)
+  const turnEnd = endsTurn(e, p)
     ? [endTurn({ projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, endedAt: e.createdAt, nonce: write.nonce })]
     : [];
   // A turn start opens the session's turn at its own instant, after the receipt has opened the session row it names.

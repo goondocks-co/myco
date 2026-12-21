@@ -453,6 +453,7 @@ it('retains plugin turns durably while a writer identity cannot be verified and 
   const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: '/repo' } };
   await subject.MycoClinePlugin.hooks.beforeModel({ messages: [{ id: 'held', role: 'user', content: 'held prompt' }] }, ctx);
   await subject.MycoClinePlugin.hooks.afterModel({ content: 'held reply\n' + CAPTURE_SAMPLE }, ctx);
+  await subject.MycoClinePlugin.hooks.afterRun({}, ctx);
   expect(fs.existsSync(r.transcript)).toBe(false);
   expect(fs.readdirSync(`${r.claim}.pending`).length).toBeGreaterThan(0);
   fs.writeFileSync(r.claim, 'legacy-instance 1', { mode: 0o600 });
@@ -477,6 +478,9 @@ it('retains plugin turns durably while a writer identity cannot be verified and 
   for (let i = 0; i < 2; i++) await replacement.MycoClinePlugin.hooks.afterTool({ name: 'read' }, ctx);
   const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   expect(captureLeaks(JSON.stringify(rows))).toEqual([]);
+  expect(rows.slice(1, 4).map(row => [row.type, row.submissionId])).toEqual([
+    ['prompt', 'message:held'], ['response', 'message:held'], ['turn_ended', 'message:held'],
+  ]);
   expect(rows.filter(row => row.type === 'prompt' || row.type === 'response').map(row => row.text)).toEqual(['held prompt', expect.stringContaining('held reply'), 'late prompt']);
   expect((await parse(fs.readFileSync(r.transcript, 'utf8'), 'cline')).prompts).toEqual([{ text: 'held prompt' }, { text: 'late prompt' }]);
 });
@@ -658,6 +662,30 @@ it('a prompt without a submission key cannot reuse a different failed prompt ans
   ]);
 });
 
+it('a repeated Cline end retries a failed marker and stops after it commits', async () => {
+  const r = rig('cline');
+  let fail = true;
+  const subject = snippetModule(r.env, [], [], undefined, ROUTING_KEY, () => NOW, {
+    ...fs,
+    appendFileSync(file, data, ...options) {
+      if (fail && String(data).includes('"type":"turn_ended"')) {
+        fail = false;
+        throw Object.assign(new Error('temporary full disk'), { code: 'ENOSPC' });
+      }
+      fs.appendFileSync(file, data, ...options);
+    },
+  }, () => 0, 'cline');
+  const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: '/repo' } };
+  const { hooks } = subject.MycoClinePlugin;
+  await hooks.beforeModel({ messages: [{ id: 'm', role: 'user', content: 'question' }] }, ctx);
+  await hooks.afterModel({ content: 'answer' }, ctx);
+  await hooks.afterRun({}, ctx);
+  await hooks.afterRun({}, ctx);
+  await hooks.afterRun({}, ctx);
+  const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(rows.filter(row => row.type === 'turn_ended').map(row => row.submissionId)).toEqual(['message:m']);
+});
+
 it('a surviving producer retains new callbacks after a partial inbox write', async () => {
   const r = rig('cline');
   fs.mkdirSync(path.dirname(r.claim), { recursive: true });
@@ -679,11 +707,13 @@ it('a surviving producer retains new callbacks after a partial inbox write', asy
   const snapshot = { conversationId: 'conv_pending' };
   await subject.MycoClinePlugin.hooks.afterModel({ snapshot, assistantMessage: { id: 'torn', content: [{ type: 'text', text: 'torn' }] } });
   await subject.MycoClinePlugin.hooks.afterModel({ snapshot, assistantMessage: { id: 'next', content: [{ type: 'text', text: 'complete' }] } });
+  await subject.MycoClinePlugin.hooks.afterRun({ snapshot });
   fs.unlinkSync(r.claim);
   const resumed = r.load();
   expect(resumed.initializeTranscriptSession('/repo', 'cline', 'resumed').status).toBe('committed');
   const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   expect(rows.filter(row => row.type === 'response').map(row => row.text)).toEqual(['complete']);
+  expect(rows.some(row => row.type === 'turn_ended')).toBe(false);
   expect(notes.join('\n')).toContain('partial write');
 });
 
@@ -717,6 +747,7 @@ it('Cline keeps one session across run ids and a replacement plugin host', async
       await subject.MycoClinePlugin.hooks.onEvent({ type: 'run-started', snapshot });
       await subject.MycoClinePlugin.hooks.beforeModel({ snapshot, request: { messages: [{ id: `message-${i}`, role: 'user', content: [{ type: 'text', text: `prompt ${i}` }] }] } });
       await subject.MycoClinePlugin.hooks.afterModel({ snapshot, assistantMessage: { id: `reply-${i}`, content: [{ type: 'text', text: `reply ${i}` }] } });
+      if (conversationId === 'conv_second') subject.runMycoHook('/repo', 'cline', 'resumed', 'session-end', { conversationId: 'resumed' });
       await subject.MycoClinePlugin.hooks.afterRun({ snapshot });
     }
     const root = path.dirname(r.transcript);
@@ -725,6 +756,7 @@ it('Cline keeps one session across run ids and a replacement plugin host', async
     expect(new Set(rows.filter(row => row.type === 'session').map(row => row.sessionId))).toEqual(new Set(['resumed']));
     expect(rows.filter(row => row.type === 'prompt').map(row => row.text)).toEqual(['prompt 0', 'prompt 1', 'prompt 2']);
     expect(rows.filter(row => row.type === 'response').map(row => row.text)).toEqual(['reply 0', 'reply 1', 'reply 2']);
+    expect(rows.filter(row => row.type === 'turn_ended').map(row => row.submissionId)).toEqual(['message:message-0', 'message:message-2']);
     expect(rows.every(row => row.sessionId === 'resumed')).toBe(true);
   } finally { fs.rmSync(r.home, { recursive: true, force: true }); }
 });
@@ -776,6 +808,10 @@ it('Cline teammates keep tasks and prompt ownership outside the lead session', a
     expect(childPrompt.origin).toBe('agent_dispatch');
     expect(childRows.filter(row => row.type === 'response' || row.type === 'tool').map(row => row.promptId)).toEqual([childPrompt.promptId, childPrompt.promptId]);
     expect(prompts).toBe(1);
+    for (const transcript of [rows, childRows]) {
+      expect(transcript.slice(1).map(row => row.type)).toEqual(['prompt', 'response', 'tool', 'turn_ended']);
+      expect(transcript.at(-1).submissionId).toBe(transcript[1].submissionId);
+    }
     expect(stops).toEqual(['resumed-agent-teammate', 'resumed']);
   } finally { fs.rmSync(r.home, { recursive: true, force: true }); }
 });

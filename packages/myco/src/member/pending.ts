@@ -411,9 +411,12 @@ function appendJoined(repo: { root: string; rootKey: string; serverUrl?: string 
  */
 export function appendPending(
   repo: { root: string; rootKey: string; serverUrl?: string }, sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined,
-  opts: { mycoHome: string; now: number },
+  opts: { mycoHome: string; now: number; afterAppend?: (destination: MemberSpool) => void },
 ): 'pending' | 'project' | 'full' {
-  const write = (spool: MemberSpool) => spool.appendAndRecord(sessionId, events, record, opts.now);
+  const write = (spool: MemberSpool) => {
+    spool.appendAndRecord(sessionId, events, record, opts.now);
+    opts.afterAppend?.(spool);
+  };
   if (appendJoined(repo, opts, write)) return 'project';
   return withPendingLock(repo.rootKey, opts.mycoHome, () => {
     if (appendJoined(repo, opts, write)) return 'project';
@@ -423,7 +426,7 @@ export function appendPending(
       recordHeldEnd(repo, 'full', opts.mycoHome, opts.now);
       return 'full';
     }
-    spool.appendAndRecord(sessionId, events, record, opts.now);
+    write(spool);
     return 'pending';
   });
 }

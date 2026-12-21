@@ -8,7 +8,7 @@ import { formatBytes } from '../../lib/format';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../hooks/use-me';
 import { promptPreview } from './Turn';
-import { count, setAsideSentence } from './words';
+import { count, INCOMPLETE_REPLY_NOTICE, setAsideSentence } from './words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 /** The parts of the raw data a link can open to, by the `raw` parameter. */
@@ -58,8 +58,9 @@ function RawPart({ id, title, scrollTo, children }: { id: RawSection; title: str
 }
 
 /** What a session's record can tell you, in the reader's terms rather than the parser's. */
-export function readState(t: Pick<TranscriptRecord, 'parseError' | 'parsedOffset' | 'size' | 'fidelity'>): string {
+export function readState(t: Pick<TranscriptRecord, 'replyUnfinished' | 'parseError' | 'parsedOffset' | 'size' | 'fidelity'>): string {
   if (t.parseError !== null) return 'Could not be read in full';
+  if (t.replyUnfinished) return INCOMPLETE_REPLY_NOTICE;
   if (t.parsedOffset < t.size) return 'Still being read';
   if (t.fidelity !== null && t.fidelity !== 'full') return 'Read; this format may leave out some tool results';
   return 'Read';

@@ -20,6 +20,7 @@ import {
 } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
+import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { readMissingMembership, recordMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool } from '@myco/member/pending.js';
@@ -35,7 +36,7 @@ import { helperPass } from '@myco/cli/member-helper.js';
 import { helperLogPath, kickHelper, runHelper, type HelperPass } from '@myco/member/helper.js';
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { defaultDeploymentPath } from '@myco/member/default-deployment.js';
-import { RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { GIT_AT_TURN_END_FEATURE, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
@@ -760,6 +761,10 @@ describe('held capture reaches the project however the repository is connected',
 
   it('a whole claude-code session held before the join ships its transcript once it joins, and the parse reads its turn', async () => {
     const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    cacheDeploymentFeatures(SERVER_URL, [GIT_AT_TURN_END_FEATURE], mycoHome);
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'held', '--allow-empty'], { cwd: root });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(root, 'pending.txt'), 'pending');
     const file = tx(root, 'sess-t', [
       { type: 'user', cwd: root, promptId: 'p1', uuid: 'u1', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'held prompt' } },
       { type: 'assistant', uuid: 'a1', timestamp: '2026-01-01T00:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: 'held reply' }], stop_reason: 'end_turn' } },
@@ -769,8 +774,12 @@ describe('held capture reaches the project however the repository is connected',
       await runHook(hook, raw(name), { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     }
     expect(kindsOf('sess-t')).toEqual([]);
+    execFileSync('git', ['add', 'pending.txt'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'after'], { cwd: root });
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
     expect(kindsOf('sess-t')).toEqual(expect.arrayContaining(['session.start', 'session.end', 'transcript.segment']));
+    expect(rig.env.sqlite.query("SELECT capture_point, head_sha, is_dirty FROM knowledge_git_provenance WHERE session_id='sess-t' AND capture_point IN ('turn_end','session_end') ORDER BY capture_point").all())
+      .toEqual([{ capture_point: 'session_end', head_sha: head, is_dirty: 1 }, { capture_point: 'turn_end', head_sha: head, is_dirty: 1 }]);
     await publishFixtureDocuments(rig.env.serverEnv, Date.now());
     expect(rig.env.sqlite.query(`SELECT preview AS text FROM session_prompts WHERE session_id = 'sess-t'`).all()).toEqual([{ text: 'held prompt' }]);
   });

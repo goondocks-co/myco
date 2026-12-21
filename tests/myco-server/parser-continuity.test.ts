@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { codexParser } from '@myco-server-worker/ingest/parsers/codex.js';
+import { withParserContinuation } from '@myco-server-worker/ingest/parsers/incremental.js';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { READ_BEFORE_PIN } from '@myco-server-worker/ingest/prompt-scheme.js';
 import { DECLARED_RECORD_SCHEMES } from '@myco-server-worker/ingest/record-scheme.js';
@@ -118,6 +120,19 @@ describe('incremental parser continuation', () => {
       });
     }
   }
+
+  it('resumes past a consumed Codex completion and separates a promptless task exactly once', async () => {
+    const task = (type: string, turn_id: string) => ({ type: 'event_msg', payload: { type, turn_id } });
+    const lines = linesOf([task('task_started', 'a'), ...records.codex.slice(0, 3), task('task_complete', 'a'),
+      task('task_started', 'b'), ...records.codex.slice(3, 5), task('turn_aborted', 'b')]);
+    const input = { transcriptId: 'tx_saved', recordScheme: DECLARED_RECORD_SCHEMES.codex!, sessionId: 's1', scheme: 'codex-turn-v1' as const, now: NOW };
+    const state: ParserState = {};
+    const before = await withParserContinuation({ ...codexParser, endsTurn: undefined }).parse({ ...input, lines: lines.slice(0, 5), state });
+    const openPromptId = String(before.find(e => e.kind === 'prompt')!.payload.promptId);
+    const after = await PARSERS.codex.parse({ ...input, lines: lines.slice(5), state: JSON.parse(JSON.stringify(state)), openPromptId });
+    expect(after.filter(e => e.kind === 'response').map(e => e.payload.text)).toEqual(['<proposed_plan># First</proposed_plan>', '<proposed_plan># Second</proposed_plan>']);
+    expect([...before, ...after]).toEqual(await PARSERS.codex.parse({ ...input, lines, state: {} }));
+  });
 
   it('codex under its turn key: whole and every split name each prompt by its turn, its opener and its acceptance order alike', async () => {
     const parser = PARSERS.codex;

@@ -31,7 +31,7 @@ import { EVENT_TYPE_KEY, SessionEventList, useSessionEventFilters, type SessionE
 import { SessionOutcomes } from './Outcomes';
 import { ACTIVITY_FILTER_KEYS, SessionActivity } from './Activity';
 import { SessionFamilyTab, StartedByLine } from './Family';
-import { agentName, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
+import { agentName, INCOMPLETE_REPLY_NOTICE, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
 
 const TABS = ['conversation', 'activity', 'outcomes', 'spores', 'plans', 'files', 'family'] as const;
 type Tab = (typeof TABS)[number];
@@ -203,6 +203,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             <TabsTrigger value="family">Family</TabsTrigger>
           </TabsList>
         )}
+        {tab === 'conversation' && session.replyUnfinished && <p role="status" className="t-small text-muted">{INCOMPLETE_REPLY_NOTICE}</p>}
         {panel}
       </Tabs>
       {aboutOpen && <SessionAbout open onClose={() => setAbout(false)} answer={answer} projectId={projectId} projectName={name} now={now} live={live} rawSection={rawSection} />}

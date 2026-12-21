@@ -1,16 +1,13 @@
 import { captureTranscriptPrompts, transcriptPromptBackfill } from '../member/transcript-prompts.js';
 import fs from 'node:fs';
 import { getMachineId } from '../machine-id.js';
-import { GIT_AT_TURN_END_FEATURE } from '@goondocks/myco-shared/member-protocol';
-import { captureEndGit, runMemberHook, type HookMainOptions, type HookOutcome, type HookRun, type OptionalHookCapture } from '../member/capture.js';
-import { responseEvent, type OutboundEvent } from '../member/envelope.js';
+import { runMemberHook, type HookMainOptions, type HookOutcome, type HookRun } from '../member/capture.js';
+import { responseEvent, turnEvent, type OutboundEvent } from '../member/envelope.js';
 import { planBackstop, planFilesWritten, planRootFor, planWritesInLines } from '../member/plan-files.js';
 import { readSessionState, type SessionState, type TranscriptPointer } from '../member/session-state.js';
 import {
   deriveTranscriptCapture, pointerReplaced, siblingTranscripts, transcriptPointerFor, unreadTranscriptLines, type DerivedCapture,
 } from '../member/transcript.js';
-import { featureAdvertised } from '../member/context-cache.js';
-import { turnEvent } from '../member/envelope.js';
 import { transcriptWritesTurnRows } from './turn-rows.js';
 
 export type StopPhase = 'response' | 'transcript';
@@ -147,39 +144,24 @@ function transcriptSize(file: string): number {
   try { return fs.statSync(file).size; } catch { return 0; }
 }
 
-/** The turn's end, stamped now. */
-function turnEnded(run: HookRun, captureGit: boolean): OptionalHookCapture {
-  const promptId = readSessionState(run.spool.dir, run.sessionId).promptId;
-  const at = run.now();
-  let git: ReturnType<typeof captureEndGit> = {};
-  if (captureGit && featureAdvertised(run.credential, run.mycoHome, GIT_AT_TURN_END_FEATURE)) {
-    try { git = captureEndGit(run); }
-    catch (error) { process.stderr.write(`[myco] stop Git observation skipped: ${(error as Error).message}\n`); }
-  }
-  const { gitObservation, ...facts } = git;
-  return { events: [{ ...turnEvent({ ...run.ctx, now: () => at }, { phase: 'end', promptId, ...facts }), gitObservation }] };
-}
-
 export async function main(opts: HookMainOptions = {}) {
-  await runMemberHook('stop', opts, (run) => {
+  await runMemberHook('stop', opts, (run, at) => {
     const phases = new Set(parsePhasesArg(run.argv));
     const events: OutboundEvent[] = [];
     const transcript = phases.has('transcript') ? transcriptPhase(run) : undefined;
-    // The transcript already holds this reply for a symbiont that keeps one,
-    // and the parse derives it; shipping here would write the turn twice.
-    if (phases.has('response') && !transcriptWritesTurnRows(run.agent)) {
-      const hookText = typeof run.input.lastResponse === 'string' ? run.input.lastResponse.trim() : '';
-      const text = hookText || transcript?.lastAssistantText?.trim() || '';
-      if (text) {
-        const promptId = readSessionState(run.spool.dir, run.sessionId).promptId;
-        events.push(responseEvent(run.ctx, { text, promptId }));
+    if (phases.has('response')) {
+      const ctx = { ...run.ctx, now: () => at };
+      const promptId = readSessionState(run.spool.dir, run.sessionId).promptId;
+      if (!transcriptWritesTurnRows(run.agent)) {
+        const text = run.input.lastResponse?.trim() || transcript?.lastAssistantText?.trim();
+        if (text) events.push(responseEvent(ctx, { text, promptId }));
       }
+      events.push({ ...turnEvent(ctx, { phase: 'end', promptId }), gitObservation: 'pending' });
     }
     if (transcript) events.push(...transcript.events);
     return {
       events,
       record: transcript?.record,
-      optional: () => turnEnded(run, phases.has('response')),
       transcriptAt: transcript?.stoodAt,
       ends: 'turn-end',
     };

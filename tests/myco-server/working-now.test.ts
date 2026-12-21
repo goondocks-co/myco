@@ -1,3 +1,4 @@
+import { assertSessionMaterialReady, SessionMaterialPendingError } from '@myco-server-worker/db/sessions/material.js';
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 /**
  * A session working now (#1531): a turn opens when its prompt asks the Deployment for context and closes when the
@@ -20,7 +21,7 @@ import { sessions_WORKING_CAP_MS as WORKING_CAP_MS } from '@myco-server-worker/r
 import { MAX_CLOCK_SKEW_MS, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { blobPost, envelope, publishFixtureDocuments, readFixtureRecords, memberHeaders, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
-import { FEATURES_HEADER, featuresNamed, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { FEATURES_HEADER, featuresNamed } from '@goondocks/myco-shared/member-protocol';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { askAsMachine } from './helpers/capture.js';
 import { changingAtStatement, failingStatement, hangingStatement } from './helpers/store-faults.js';
@@ -47,8 +48,8 @@ async function rig(agent = 'claude-code') {
   const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
   const other = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
   let next = 100;
-  const event = async (over: Record<string, unknown>, as = token, headers: Record<string, string> = {}) => {
-    const res = await worker.fetch(memberPost(as, envelope({ eventId: uuid(next += 1), ...over }), '/events', headers), e.env, e.deferred);
+  const event = async (over: Record<string, unknown>, as = token) => {
+    const res = await worker.fetch(memberPost(as, envelope({ eventId: uuid(next += 1), ...over }), '/events'), e.env, e.deferred);
     await e.deferred.settle();
     return (await res.json()) as Record<string, unknown>;
   };
@@ -70,17 +71,15 @@ async function rig(agent = 'claude-code') {
   // A session the member registered, and a prompt of it a response can answer.
   await event({ kind: 'session.start', sessionId: 'sess_1', createdAt: now - 120_000, payload: { agent, startedAt: now - 120_000 } });
   await event({ sessionId: 'sess_1', createdAt: now - 110_000, payload: { promptId: uuid(2), text: 'hi', origin: 'user' } });
-  /** A transcript segment of `sessionId`: sent by its own turn-end hook when `turnEnd`, and by any other pass when not. */
   const offsets = new Map<string, number>();
-  const segment = async (sessionId: string, createdAt: number, turnEnd: boolean, channel = 'cli', text?: string, child?: string) => {
+  const segment = async (sessionId: string, createdAt: number, channel = 'cli', text?: string, child?: string, source = child ?? sessionId) => {
     const bytes = utf8(text ?? `{"at":${createdAt},"session":"${sessionId}"}\n`);
-    const transcriptId = `tx_${(await sha256HexOf(utf8(child ?? sessionId))).slice(0, 32)}`;
+    const transcriptId = `tx_${(await sha256HexOf(utf8(source))).slice(0, 32)}`;
     const baseOffset = offsets.get(transcriptId) ?? 0;
     offsets.set(transcriptId, baseOffset + bytes.byteLength);
     const key = await sha256HexOf(bytes);
     await worker.fetch(blobPost(token, key, bytes), e.env, e.deferred);
-    return event({ kind: 'transcript.segment', sessionId, createdAt, channel, payload: { transcriptId, agent, role: child ? 'subagent' : 'primary', baseOffset, length: bytes.byteLength, blob: key } },
-      token, turnEnd ? { [TURN_END_HEADER]: '1' } : {});
+    return event({ kind: 'transcript.segment', sessionId, createdAt, channel, payload: { transcriptId, agent, role: child ? 'subagent' : 'primary', baseOffset, length: bytes.byteLength, blob: key } });
   };
   const workingRow = (sessionId: string) => e.sqlite.query(`SELECT working_since, last_turn_end_at FROM sessions WHERE project_id = 'proj_1' AND session_id = ?`).get(sessionId);
   async function replies(at = Date.now()) {
@@ -188,31 +187,107 @@ describe('a session working now', () => {
     }
   });
 
-  it('closes a turn by its own session\'s turn-end transcript alone: another pass shipping a segment, of this session or another, closes nothing', async () => {
+  it('keeps working when a live or imported transcript segment arrives', async () => {
     const r = await rig();
-    await r.event({ kind: 'session.start', sessionId: 'sess_2', createdAt: r.now - 120_000, payload: { agent: 'claude-code', startedAt: r.now - 120_000 } });
-    const a = r.now - 60_000;
-    await r.prompt('sess_1', promptIdAt(a));
-    await r.prompt('sess_2', promptIdAt(r.now - 50_000));
-    // Session 2's Stop ships its own transcript as its turn end, and walks session 1's backlog: that segment is shipped now.
-    await r.segment('sess_2', r.now - 20_000, true);
-    await r.segment('sess_1', r.now - 20_000, false);
-    expect(r.workingSince('sess_1')).toBe(a);
-    expect(r.workingSince('sess_2')).toBeNull();
-    // A drain or an import of session 1's transcript closes nothing either.
-    await r.segment('sess_1', r.now - 10_000, false);
-    await r.segment('sess_1', r.now - 5_000, true, 'import');
-    expect(r.workingSince('sess_1')).toBe(a);
-    // Session 1's own turn end does.
-    await r.segment('sess_1', r.now - 1_000, true);
-    expect(r.workingSince('sess_1')).toBeNull();
+    const at = r.now - 60_000;
+    await r.prompt('sess_1', promptIdAt(at));
+    await r.segment('sess_1', r.now - 20_000);
+    await r.segment('sess_1', r.now - 5_000, 'import');
+    expect(r.workingSince('sess_1')).toBe(at);
   });
 
   const assistant = (text: string, stop_reason?: string, id = text) =>
     JSON.stringify({ type: 'assistant', uuid: text, message: { id, stop_reason, content: [{ type: 'text', text }] } }) + '\n';
+  const task = (type: string, turn_id = 'one') => ({ type: 'event_msg', payload: { type, turn_id } });
+  const item = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
+  const pi = (content: unknown, stopReason?: string) => ({ type: 'message', message: { role: 'assistant', content, stopReason } });
+  const copilot = (content: string, toolRequests?: unknown[]) => ({ type: 'assistant.message', id: 'msg-' + content, data: { content, originatingMessageId: 'u', toolRequests } });
+  const step = { type: 'assistant.turn_end' };
+  const cursor = (role: string, content: string) => ({ role, message: { content } });
+  const plugin = (type: string, text?: string, submissionId = 'one') => ({ v: 1, type, text, submissionId });
+  const cases: [string, unknown[], unknown[]][] = [
+    ['codex', [task('task_started'), item('user', 'ask'), item('assistant', 'A'), task('task_complete', 'other'), task('task_started')], [item('assistant', 'B'), task('task_complete')]],
+    ['pi', [{ type: 'message', message: { role: 'user', content: 'ask' } }, pi('A', 'error'), pi('', 'stop'),
+      pi('retry'), pi('partial', 'length'), pi('again', 'unknown'),
+      pi([{ type: 'text', text: 'looking' }, { type: 'toolCall', id: 't', name: 'read' }], 'stop')], [pi('B', 'stop')]],
+    ['copilot', [{ type: 'user.message', data: { content: 'ask', messageId: 'u' } },
+      copilot('A', [{ toolCallId: 't', name: 'read' }]), step, copilot(''), step], [copilot('B'), step]],
+    ['claude-code', [{ type: 'user', uuid: 'user', promptId: 'p', message: { content: 'ask' } }, JSON.parse(assistant('A'))], [JSON.parse(assistant('B', 'end_turn'))]],
+  ];
+  for (const agent of ['cursor', 'grok-build']) cases.push([agent, [cursor('user', 'ask'), cursor('assistant', 'A')], [cursor('assistant', 'B'), { type: 'turn_ended' }]]);
+  for (const agent of ['cline', 'opencode']) cases.push([agent, [plugin('prompt', 'ask'), plugin('response', 'A'), plugin('turn_ended', undefined, 'other')], [plugin('response', 'B'), plugin('turn_ended')]]);
+  for (const [agent, first, last] of cases) it(`${agent} publishes one reply whether the member end arrives first or last`, async () => {
+    for (const early of [true, false]) {
+      const r = await rig(agent);
+      const send = (lines: unknown[]) => r.segment('sess_1', r.now, 'cli', lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+      const end = () => r.event({ kind: 'turn', createdAt: r.now + 30_000, payload: { phase: 'end' } });
+      await send(first);
+      if (early) await end();
+      expect(await r.replies()).toEqual([]);
+      if (agent === 'pi') {
+        expect((await r.get('/api/projects/proj_1/sessions/sess_1')).session.replyUnfinished).toBe(true);
+        await expect(assertSessionMaterialReady(r.e.db, 'proj_1', 'sess_1')).rejects.toThrow(SessionMaterialPendingError);
+      }
+      await send(last);
+      const expected = agent === 'pi' ? 'A\n\nretry\n\npartial\n\nagain\n\nlooking\n\nB' : 'A\n\nB';
+      expect(await r.replies()).toEqual([expected]);
+      if (!early) {
+        await end();
+        expect(await r.replies()).toEqual([expected]);
+      }
+      if (agent === 'pi') await assertSessionMaterialReady(r.e.db, 'proj_1', 'sess_1');
+    }
+  });
+
+  const copilotEnd = { type: 'assistant.turn_end', data: { turnId: 'one' } };
+  for (const [label, intervening] of [
+    ['a child end', { ...copilotEnd, agentId: 'child' }],
+    ['another turn', { ...copilotEnd, data: { turnId: 'other' } }],
+    ['metadata', { type: 'session.usage_info', data: {} }],
+    ['a rejected origin', { ...copilotEnd, data: { turnId: 'one', originatingMessageId: 'elsewhere' } }],
+  ] as const) it(`Copilot retains the owning turn across ${label}`, async () => {
+    const r = await rig('copilot');
+    const send = (...rows: unknown[]) => r.segment('sess_1', r.now, 'cli', rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const start = { type: 'assistant.turn_start', data: { turnId: 'one' } };
+    await send(start, ...('agentId' in intervening ? [{ ...start, agentId: intervening.agentId }] : []), copilot('answer'), intervening);
+    expect(await r.replies()).toEqual([]);
+    await send(copilotEnd);
+    expect(await r.replies()).toEqual(['answer']);
+  });
+
+  it('Copilot does not let a child message and its end close the primary reply', async () => {
+    const r = await rig('copilot');
+    const send = (...rows: unknown[]) => r.segment('sess_1', r.now, 'cli', rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const child = { agentId: 'child', data: { turnId: 'c' } };
+    await send({ type: 'assistant.turn_start', data: { turnId: 'one' } }, copilot('answer'), { type: 'assistant.turn_start', ...child }, { ...copilot('aside'), agentId: 'child' }, { ...copilotEnd, ...child });
+    expect(await r.replies()).toEqual([]);
+    await send(copilotEnd);
+    expect(await r.replies()).toHaveLength(1);
+  });
+
+  it('only publishes a replaceable Antigravity snapshot on a member end', async () => {
+    const prompt = '{"step_index":0,"type":"USER_INPUT","content":"ask"}\n';
+    const part = (step_index: number, content: string) => JSON.stringify({ step_index, type: 'PLANNER_RESPONSE', content }) + '\n';
+    for (const mode of ['stable', 'no prompt', 'legacy', 'replacement']) {
+      const r = await rig('antigravity');
+      const send = (text: string, source?: string) => r.segment('sess_1', r.now, 'cli', text, undefined, source);
+      if (mode === 'legacy') {
+        await send(prompt);
+        await r.replies();
+        r.e.sqlite.run("UPDATE transcript_publication SET record_scheme='legacy-session-v1'");
+      }
+      if (mode === 'replacement') await send('{"type":"GENERIC"}\n', 'previous');
+      await r.event({ kind: 'turn', createdAt: r.now - 1_000, payload: { phase: 'end' } });
+      await send((mode === 'legacy' || mode === 'no prompt' ? '' : prompt) + part(1, 'A'));
+      expect(await r.replies(), mode).toEqual(mode === 'stable' ? ['A'] : []);
+      await send(part(2, 'B'));
+      expect(await r.replies(r.now + 11 * 60_000), mode).toEqual(['B']);
+    }
+  });
+
   it('publishes a markerless child reply when the session end settles', async () => {
     const r = await rig();
-    await r.segment('sess_1', r.now, false, 'cli', assistant('done'), 'child');
+    await r.segment('sess_1', r.now, 'cli', assistant('done'), 'child');
     expect(await r.replies()).toEqual([]);
     const endedAt = Date.now();
     await r.event({ kind: 'session.end', sessionId: 'sess_1', createdAt: endedAt, payload: { endedAt } });
@@ -222,13 +297,13 @@ describe('a session working now', () => {
 
   for (const agent of ['claude-code', 'grok-build']) it(`${agent} children finish independently across a parent turn end`, async () => {
     const r = await rig(agent);
-    const send = (child: string, text: string, reason?: string) => r.segment('sess_1', r.now, false, 'cli',
+    const send = (child: string, text: string, reason?: string) => r.segment('sess_1', r.now, 'cli',
       agent === 'claude-code' ? assistant(text, reason) : JSON.stringify({ role: 'assistant', message: { content: text } }) + '\n'
         + (reason ? JSON.stringify({ type: 'turn_ended', status: reason }) + '\n' : ''), child);
     await send('first', 'A', agent === 'claude-code' ? 'max_tokens' : undefined);
     await send('second', 'C');
     expect(await r.replies()).toEqual([]);
-    await r.segment('sess_1', r.now + 30_000, true);
+    await r.event({ kind: 'turn', createdAt: r.now + 30_000, payload: { phase: 'end' } });
     expect(await r.replies()).toEqual([]);
     await send('first', 'B', 'end_turn');
     expect(await r.replies()).toEqual(['A\n\nB']);
@@ -248,7 +323,7 @@ describe('a session working now', () => {
       { type: 'user', uuid: 'u1', promptId: 'p1', sessionId: 'sess_1', timestamp: iso(at), message: { role: 'user', content: 'run the long loop' } },
       { type: 'assistant', uuid: 'a1', sessionId: 'sess_1', timestamp: iso(at + 5_000), message: { role: 'assistant', content: [{ type: 'text', text: 'Running the loop now.' }, { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 150' } }], stop_reason: 'tool_use' } },
     ];
-    await r.segment('sess_1', at + 10_000, false, 'cli', lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    await r.segment('sess_1', at + 10_000, 'cli', lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
     for (let pass = 0; pass < 5; pass += 1) if ((await publishFixtureDocuments(r.e.serverEnv, Date.now())).changed === 0) break;
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = 'sess_1' AND kind='response'`).get()).toEqual({ n: 0 });
     const transcript = r.e.sqlite.query<{transcript_id:string},[]>('SELECT transcript_id FROM transcripts').get()!;
@@ -257,7 +332,7 @@ describe('a session working now', () => {
     const checkpoint = chunks.flatMap(chunk=>[...chunk.states]).find(([id])=>id===transcript.transcript_id)![1];
     expect((checkpoint.mycoParserState as {reply:{parts:{text:string}[]}}).reply.parts[0]!.text).toBe('Running the loop now.');
     expect(r.workingSince('sess_1')).toBe(at);
-    await r.segment('sess_1', at + 20_000, false, 'cli',
+    await r.segment('sess_1', at + 20_000, 'cli',
       assistant('one', 'refusal', 'same') + assistant('foreign', 'end_turn').replace('{', '{"sessionId":"sess_2",') + assistant('two', 'refusal', 'same').padStart(70_000) + assistant('next', 'end_turn'));
     expect(await r.replies()).toEqual(['Running the loop now.\n\none\n\ntwo', 'next']);
   });

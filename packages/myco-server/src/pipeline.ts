@@ -23,7 +23,6 @@ import { ContextTimings, withContextServerTiming } from './core/context-timing.j
 import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
 import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
-import { TURN_END_HEADER } from './ingest/turns.js';
 import { stampRequest, automaticRequest } from './core/activity.js';
 import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type Route, type Shape } from './routes.js';
 import { activateSuccessor, authenticateServerMemberToken, releasedRunCredential, detectLineageReplay, LINEAGE_REPLAY_REVOKER, MEMBER_LINEAGE_IDLE_MS, LINEAGE_REPLAYED_CODE, MEMBER_TOKEN_PATTERN, revokedForReplay, revokeMemberLineage, type ExpiryAdmission, type MemberAuth } from './auth/tokens.js';
@@ -697,7 +696,7 @@ export function createServer(deps: ServerDeps) {
       if (admission instanceof Response) return admission;
       if (speaksProtocol(route)) return await spoken(route, admission, env, body.text, now, request, projectId);
       const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
-        { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
+        { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt) } });
       return await memberMachineSettings(request, env, auth, admission, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);

@@ -52,7 +52,8 @@ export interface BlobSource {
 
 /** One event ready for the spool: the wire envelope plus its blob source, when the payload references one. */
 export interface OutboundEvent {
-  gitObservation?: import('./git-facts.js').GitObservation;
+  /** Only the appending hook can supply HEAD. Delivery seals an unobserved end bare. */
+  gitObservation?: 'pending' | import('./git-facts.js').GitObservation;
   envelope: MemberEnvelope;
   blobSource?: BlobSource;
 }

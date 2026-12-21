@@ -21,6 +21,7 @@ export interface TranscriptRow {
   parsedAt: number | null;
   fidelity: string | null;
   /** The classifier of the failure that stopped this transcript's parse, or null while it is healthy. */
+  replyUnfinished?: boolean;
   parseError: string | null;
   parseFailedAt: number | null;
   parseWarning?: ParseDiagnostic;
@@ -98,6 +99,7 @@ function toTranscript(row: TranscriptPageRow): TranscriptRow {
     parsedOffset: row.parsed_offset ?? 0,
     parsedAt: row.parsed_at,
     fidelity: row.fidelity,
+    ...(row.reply_unfinished === 1 ? { replyUnfinished: true } : {}),
     parseError: row.parse_error,
     parseFailedAt: row.parse_failed_at,
     ...(row.parse_warning === null ? {} : { parseWarning: parseDiagnostic(JSON.parse(row.parse_warning)) }),

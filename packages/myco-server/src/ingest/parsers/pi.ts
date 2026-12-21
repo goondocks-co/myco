@@ -58,6 +58,11 @@ export const piParser: TranscriptParser = {
   schemes: ['offset-v1', 'offset-v2'],
   planTags: [],
 
+  endsTurn({ type, message }) {
+    return type === 'message' && isBlock(message) && message.role === 'assistant' && message.stopReason === 'stop'
+      && textOf(message.content).trim() !== '' && !blocksOf(message.content).some(block => block.type === 'toolCall');
+  },
+
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const events: DerivedEvent[] = [];
     const continuation = parserContinuation(input);

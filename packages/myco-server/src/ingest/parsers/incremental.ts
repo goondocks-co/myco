@@ -1,5 +1,5 @@
 import { DocumentFailure } from '../../core/document-errors.js';
-import { unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
+import { datedAt, unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
   type DerivedEvent, type TranscriptParser, type ParserState, type ReplyPart } from './index.js';
 import { LEGACY_RECORD_ID_SCHEME, isReplySource, RecordSourceInvalid } from '@goondocks/myco-shared/record-identity';
 import { MAX_BLOB_BYTES } from '../../constants.js';
@@ -63,6 +63,8 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
           state.reply.chars += REPLY_SEPARATOR.length;
           state.reply.bytes += textBytes(REPLY_SEPARATOR);
         }
+        if (event.submissionId !== undefined) state.reply.submissionId = event.submissionId;
+        else delete state.reply.submissionId;
         state.reply.parts.push(kept);
         state.reply.chars += kept.text.length;
         state.reply.bytes += textBytes(kept.text);
@@ -71,6 +73,7 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
         const ending = state.reply?.endingMessageId;
         const messageId = parser.messageId?.(line.value, input.sessionId);
         if (ending !== undefined && messageId !== undefined && messageId !== ending) await flushReply();
+        const endsTurn = parser.endsTurn?.(line.value, input.sessionId, state);
         const derived = await parser.parse({ ...input, now:input.view?line.receivedAt??input.now:input.now, terminal: undefined, state, transcriptMeta, lines: [line], openPromptId, claims });
         for (const event of derived) {
           if (event.kind === 'prompt' && event.opensTurn === false) {
@@ -86,10 +89,14 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
             await flushReply();
             openPromptId = event.payload.promptId;
           }
-          if (event.kind === 'response') await appendReply(event);
-          else events.push(event);
+          if (event.kind === 'response') {
+            await appendReply(event);
+            if (parser.replyAggregation === 'last' && state.reply && datedAt(line.value[parser.lineTimeField ?? 'timestamp'], input.now) === null) {
+              state.reply.undatedSnapshot = true;
+            }
+          } else events.push(event);
         }
-        if (state.reply !== undefined && parser.endsTurn?.(line.value, input.sessionId)) {
+        if (state.reply !== undefined && endsTurn) {
           if (messageId === undefined) await flushReply();
           else state.reply.endingMessageId = messageId;
         }

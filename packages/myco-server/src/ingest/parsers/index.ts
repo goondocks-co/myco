@@ -130,7 +130,10 @@ export interface ParserState {
   pluginPrompts?: Record<string, string>;
   pending?: Record<string, PendingCall>;
   findings?: {kind:'key_reuse';recordId:string;offset:number}[];
-  reply?: { endingMessageId?: string; parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
+  copilotTurnId?: string;
+  copilotChildTurn?: { turnId: string; agentId: string };
+  copilotMessage?: { origin?: string; turnId?: string; agentId?: string };
+  reply?: { undatedSnapshot?: true; submissionId?: string; endingMessageId?: string; parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };
   planPosition?: number;
   legacyReplies?: { until: number; remaining?: string; promptId?: string };
   /** The Codex turn the cursor stands in under `codex-turn-v1`, and whether its opener has been named. */
@@ -247,6 +250,7 @@ export interface DerivedEvent {
   callOffset?: number;
   outcomeOrigin?: 'synthetic' | 'reported';
   kind: string;
+  submissionId?: string;
   payload: Payload;
   createdAt: number;
   offset: number;
@@ -263,7 +267,7 @@ export interface TranscriptParser {
   /** A format whose prose snapshots replace earlier narration within the same turn. */
   replyAggregation?: 'last';
   /** A vendor record that explicitly closes the assistant turn. */
-  endsTurn?(value: Record<string, unknown>, sessionId: string): boolean;
+  endsTurn?(value: Record<string, unknown>, sessionId: string, before: Readonly<ParserState>): boolean;
   /** The message a record of this session is part of: its records share a single assistant stop, whatever stands between them. */
   messageId?(value: Record<string, unknown>, sessionId: string): string | undefined;
   /** Metadata from the beginning of the recording, retained across parse windows. */
@@ -320,7 +324,7 @@ export const claudeRecordIdFor = async (sessionId:string,record:ClaudeRecordKey,
 export const promptIdAtOffset = async (namespace:OffsetPromptNamespace,sessionId:string,offset:number,view?:Pick<ParserInput,'transcriptId'|'scheme'>&IdentityInput):Promise<string> =>
   promptIdentity(view,view?.scheme==='offset-v2'?{scheme:'offset-v2',namespace,sessionId,transcriptId:view.transcriptId,offset}:{scheme:'offset-v1',namespace,sessionId,offset});
 /** The instant a line's own time field carries, never ahead of the server's clock; null for a line that carries none. */
-function datedAt(raw: unknown, now: number): number | null {
+export function datedAt(raw: unknown, now: number): number | null {
   if (typeof raw !== 'string') return null;
   const parsed = Date.parse(raw);
   return Number.isNaN(parsed) || parsed < 0 ? null : Math.min(parsed, now);

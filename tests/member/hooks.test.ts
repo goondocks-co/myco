@@ -100,6 +100,17 @@ const memberKinds = () => (rig.env.sqlite.query(`SELECT kind FROM events WHERE p
 const captured = () => (rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE kind <> 'turn'`).get() as { n: number }).n;
 const texts = async (kind:'prompt'|'reply') => (await readFixtureRecords(rig.env.serverEnv,'proj_1')).filter(row=>row.k===kind).map(row=>String(row.text)).sort();
 
+it('keeps hook entry time and observes Git after three seconds of capture', async () => {
+  cacheDeploymentFeatures('https://member-test.invalid', [...MEMBER_FEATURES], mycoHome);
+  const entered = Date.now() - 3_000;
+  let first = true;
+  const now = () => { if (!first) return Date.now(); first = false; return entered; };
+  const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  await runHook('stop', { session_id: session, cwd: process.cwd(), hook_event_name: 'Stop' }, { helpers: 'run', fetch: fetchSpy.fetch, now });
+  const ends = fetchSpy.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'turn');
+  expect(ends).toEqual([expect.objectContaining({ createdAt: entered, payload: { phase: 'end', headSha, branch: expect.any(String), dirty: false } })]);
+});
+
 it('places a worker by its last observed turn after its worktree is removed', async () => {
   const repo = process.cwd();
   const worktree = path.join(mycoHome, 'worker');
@@ -166,7 +177,7 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
     expect(sessionRow.origin_path).toBe('/work/repo');
     expect(sessionRow.ended_at).toBeGreaterThan(0);
 
-    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'session.end', 'session.end']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'session.end']);
     expect(rig.env.sqlite.query("SELECT COUNT(*) AS n FROM knowledge_git_provenance WHERE session_id = ? AND capture_point = 'session_end'").get(session)).toEqual({ n: 1 });
     assertNoRetired();
     expect(new Set(dialled())).toEqual(new Set(['/events', '/context/prompt', '/context/session', ...dialled().filter((p) => p.startsWith('/blobs/'))]));
@@ -565,6 +576,7 @@ describe('member hooks through the worker: codex', () => {
     // A rollout opens each turn with its `turn_context`, which a transcript pinned to Codex's turn key names prompts by.
     const [header, ...rest] = fs.readFileSync(path.join(FIXTURES, 'codex-parse-basic.jsonl'), 'utf8').split('\n');
     fs.writeFileSync(tx, [header, JSON.stringify({ type: 'turn_context', timestamp: '2026-09-01T10:00:00Z', payload: { turn_id: 'turn-1' } }), ...rest].join('\n'));
+    fs.appendFileSync(tx, '\n{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}\n');
     await run('session-start', { hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/repo' }, undefined, 'codex');
     const ups = await run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', transcript_path: tx, prompt: 'summarise the ingest path', cwd: '/repo' }, undefined, 'codex');
     expect(ups.stdout).toContain(`Session:: \`${session}\``);
@@ -618,7 +630,7 @@ it('captures one Grok Build session across load and shutdown, with each result o
   expect(memberKinds().filter(k => k === 'session.start')).toHaveLength(1);
   expect(rig.rows("events WHERE kind='turn'")).toBe(1);
   expect(await texts('prompt')).toEqual(['Check the fixture', 'Read it', 'Read more', 'Try again']);
-  expect(await texts('reply')).toEqual(['Checked', 'Failed']);
+  expect(await texts('reply')).toEqual(['Checked']);
   await parseAll(TRANSCRIPT_IDLE_MS);
   expect(await texts('reply')).toEqual(['Checked', 'Checked', 'Checked', 'Failed']);
   const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
@@ -649,7 +661,7 @@ describe('member hooks through the worker: an agent that replaces its transcript
     runHook(name, { session_id: session, transcript_path: tx, ...raw }, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'grok-build', ...opts });
   const tool = (raw: Record<string, unknown> = {}) => hook('post-tool-use', { tool_name: 'read_file', tool_use_id: crypto.randomUUID(), tool_response: 'contents', ...raw });
   const held = (role = 'primary') => (rig.env.sqlite.query('SELECT size FROM transcripts WHERE role=? ORDER BY first_received_at, size').all(role) as Array<{ size: number }>).map((row) => row.size);
-  const told = async (elapsed = 0) => { await parseAll(elapsed); return [await texts('prompt'), await texts('reply')]; };
+  const told = async (elapsed = TRANSCRIPT_IDLE_MS) => { await parseAll(elapsed); return [await texts('prompt'), await texts('reply')]; };
   const forget = () => fs.rmSync(sessionStatePath(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session));
   const P = [user('old'), reply('one')];
 
@@ -669,7 +681,7 @@ describe('member hooks through the worker: an agent that replaces its transcript
     rewrite(tx, user('First'), reply('Looking', 'call-1', 'call-2'), reply('Answer'), user('Second'), reply('Done'));
     await hook('stop');
     expect([held(), held('subagent')]).toEqual([[fs.statSync(tx).size], [fs.statSync(child).size]]);
-    expect(await told()).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer']]);
+    expect(await told(0)).toEqual([['First', 'Read it', 'Second'], ['Looking\n\nAnswer']]);
     expect(await told(TRANSCRIPT_IDLE_MS)).toEqual([['First', 'Read it', 'Second'], ['Done', 'Looking\n\nAnswer', 'Reading\n\nThe heading']]);
   });
 
@@ -835,7 +847,7 @@ describe('member hooks through the worker: cursor', () => {
       { prompt_id: promptId, output_preview: '["contents"]' }, { prompt_id: promptId, error_message: 'exit 1' },
     ]);
     await cursor('session-end', { hook_event_name: 'sessionEnd' });
-    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use', 'tool.failure', 'session.end', 'session.end']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use', 'tool.failure', 'session.end']);
     assertNoRetired();
   });
   it('a session whose first hook is a tool use ships its transcript in that delivery pass, which names its agent', async () => {
@@ -861,11 +873,23 @@ describe('member hooks through the worker: hook-source agents', () => {
 
   it('windsurf --phases: the response phase emits only the response, the transcript phase only the transcript work', async () => {
     const tx = transcript([{ type: 'user', message: { role: 'user', content: 'x' } }]);
+    const prompt = (text: string) => runHook('user-prompt-submit', { trajectory_id: session, tool_info: { user_prompt: text } },
+      { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'windsurf' });
+    await prompt('first');
     const raw = { trajectory_id: session, tool_info: { transcript_path: tx, response: 'resp' } };
-    await runHook('stop', raw, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'windsurf', argv: ['--phases', 'response'] });
+    const at = Date.now();
+    let clock = at;
+    await runHook('stop', raw, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'windsurf', argv: ['--phases', 'response'], now: () => clock++ });
     expect(rig.rows("events WHERE kind='response'")).toBe(1);
     expect(rig.rows('transcript_segments')).toBe(0);
+    const events = () => fetchSpy.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!));
+    const ends = () => events().filter(e => e.kind === 'turn' && e.payload.phase === 'end');
+    expect(ends().map(e => e.createdAt)).toEqual([at]);
+    expect(events().find(e => e.kind === 'response').createdAt).toBe(at);
+    await prompt('second');
     await runHook('stop', raw, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'windsurf', argv: ['--phases', 'transcript'] });
+    expect(ends()).toHaveLength(1);
+    expect(rig.env.sqlite.query('SELECT working_since FROM sessions WHERE session_id=?').get(session)).toEqual({ working_since: expect.any(Number) });
     expect(rig.rows("events WHERE kind='response'")).toBe(1);
     expect(rig.rows('transcript_segments')).toBe(1);
   });

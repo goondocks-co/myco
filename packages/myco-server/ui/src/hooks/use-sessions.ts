@@ -18,6 +18,7 @@ export interface SessionRow {
   lastActiveAt: number;
   /** Committed document changes after capture was received; absent on older Deployments. */
   publishedRevision?: number;
+  replyUnfinished?: boolean;
   agent: string | null;
   branch: string | null;
   startedAt: number | null;
@@ -191,6 +192,7 @@ export interface TranscriptRecord {
   parsedOffset: number;
   parsedAt: number | null;
   fidelity: string | null;
+  replyUnfinished?: boolean;
   parseError: string | null;
   parseFailedAt: number | null;
   parseWarning?: { branch: string; offset: number };

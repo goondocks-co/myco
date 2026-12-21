@@ -12,6 +12,8 @@ import { clockWords } from '@goondocks/myco-shared/time-words';
 
 export { agentName, count, memberName, sinceWords, sporeLine, sporeTypeWord, whenWithTime } from '../today/words';
 
+export const INCOMPLETE_REPLY_NOTICE = 'The latest reply appears here once it is complete.';
+
 /** The filter keys the table holds in the URL, in the order the bar shows them. */
 export const SESSION_FILTER_KEYS = ['agent', 'member', 'state', 'window'] as const;
 

@@ -18,7 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { MEMBER_LINEAGE_IDLE_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import {  } from '@myco-server-worker/ingest/parse.js';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { findGitBinary } from '@myco/utils/git.js';
+import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
+import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { agentOfSession, drainBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
@@ -98,6 +101,30 @@ const secondHolder = (rig: MemberRig) => ({
 });
 const liveRows = (rig: MemberRig): number =>
   (rig.env.sqlite.query('SELECT COUNT(*) AS n FROM member_credentials WHERE revoked_at IS NULL').get() as { n: number }).n;
+
+it.skipIf(process.platform === 'win32')('the next pass delivers the receipt and bare end when Stop dies reading HEAD', async () => {
+  const rig = await memberRig();
+  const cwd = path.join(mycoHome, 'checkout');
+  const git = findGitBinary();
+  execFileSync(git, ['init', '-q', cwd]);
+  const route = { projectId: PROJECT, serverUrl: SERVER_URL };
+  registerTestMember({ ...route, mycoHome, root: cwd, token: rig.token, tokenId: rig.tokenId, expiresAt: rig.expiresAt });
+  cacheDeploymentFeatures(SERVER_URL, ['turn', 'git-at-turn-end'], mycoHome);
+  const sessionId = 'cut-short';
+  const tx = transcript(sessionId, 'saved');
+  const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/hook-process.ts'), 'stop', '--symbiont', 'claude-code', '--credential', 'registry'], {
+    cwd, input: JSON.stringify({ session_id: sessionId, cwd, transcript_path: tx, hook_event_name: 'Stop' }),
+    env: { ...process.env, GIT_DISCOVERY_ACROSS_FILESYSTEM: '0', MYCO_TEST_REAL_GIT: git, MYCO_TEST_KILL_ON_HEAD: '1',
+      MYCO_TEST_GIT_PROBE: path.join(mycoHome, 'probe'), MYCO_TEST_KICK_LOG: path.join(mycoHome, 'kicks'), MYCO_TEST_REFUSE_FETCH: '1' },
+  });
+  expect(child.signal).toBe('SIGKILL');
+  const spool = new MemberSpool(route, { mycoHome });
+  expect(readSessionState(spool.dir, sessionId).transcript?.parsedSize).toBe(fs.statSync(tx).size);
+  const sent = recordingFetch(rig.fetch);
+  await runHelperVerb(['--project', PROJECT, '--server', SERVER_URL, '--home', mycoHome], { fetch: sent.fetch, lingerMs: 0, keepStderr: true });
+  expect(segmentsOf(rig, sessionId)).toBe(1);
+  expect(sent.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'turn').map(e => e.payload)).toEqual([{ phase: 'end' }]);
+});
 
 describe('a credential used from two places', () => {
   it('thief first: the owner\'s next hook, refused, rotates with the head the thief moved past — which revokes the whole lineage, the thief\'s successor included — and says why', async () => {

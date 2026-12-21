@@ -11,7 +11,7 @@ import { parserFor } from './parsers/registry.js';
 
 import { declaredScheme } from './prompt-scheme.js';
 
-import { isRecordIdScheme, RecordIdentityError, ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
+import { LEGACY_RECORD_ID_SCHEME, isRecordIdScheme, RecordIdentityError, ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
 
 import { type PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 
@@ -277,7 +277,9 @@ export function terminalRule(target: ParseTarget, now: number, limits: PassLimit
         return 'session_end';
     if ((target.lastReceivedAt ?? now) <= now - TRANSCRIPT_IDLE_MS)
         return 'idle';
-    return target.turnEnded ? 'turn_end' : undefined;
+    // Only a prompt-keyed snapshot in one transcript can be advanced by later bytes.
+    return target.turnEnded && target.openPromptId && target.recordScheme !== LEGACY_RECORD_ID_SCHEME
+        && parserFor(target.agent)?.replyAggregation === 'last' ? 'turn_end' : undefined;
 }
 
 interface PassReport {
