@@ -1,4 +1,4 @@
-import { retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
+import { retiredChoiceHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
 import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/configured-provider.js';
 import { BUDGET_LEAF } from './budget-policy.js';
@@ -149,7 +149,7 @@ const workers: SettingPolicy = {
   leaves: ['worker.harness', 'worker.harness_fallback'],
   async resolve(env) {
     const { preferred, fallback } = await workerPreference(env);
-    const retirement = retiredRunnerHoldWords(preferred);
+    const retirement = retiredChoiceHoldWords(preferred, fallback);
     return {
       'worker.harness': retirement !== null ? { effective: preferred, state: 'inactive', reason: retirement }
         : { effective: preferred, ...(preferred === null ? { reason: 'Myco uses the first agent this machine is signed in to.' } : {}) },

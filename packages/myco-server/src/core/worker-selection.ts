@@ -18,7 +18,7 @@ import { capabilitiesRequiredBy, REQUIRED_REPOSITORY_TASKS } from '@goondocks/my
 import { CAPABILITY_HOLDS, credentialHoldReason, credentialUnavailable, profileUnsupported, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { PROFILE_HARNESSES, HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
-import { retiredRunnerHarness, retiredRunnerHold, type RetiredRunnerHold, runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { retiredChoiceHold, retiredRunnerHarness, type RetiredRunnerHold, runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { RunnerSecretAvailability } from '../db/settings/runner-secret-health.js';
 import { fixedTaskHarness, PROFILE_SETTING_LEAVES, profileSetting, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';
@@ -104,9 +104,7 @@ export function harnessPreference(byLeaf: ReadonlyMap<string, string>, task: str
   const chosen = pin ?? preferred;
   // A fixed task runs its own harness, so a retired choice it ignores does not hold it. With nothing chosen, a
   // fallback order of retired agents only still narrows the choice: it holds rather than widening to any agent.
-  const retiredHold = RUNTIME_SERVED_TASKS.includes(task) || fixed !== null ? null
-    : chosen !== null ? retiredRunnerHold(chosen)
-    : fallback.length > 0 && fallback.every(retiredRunnerHarness) ? retiredRunnerHold(fallback[0]) : null;
+  const retiredHold = RUNTIME_SERVED_TASKS.includes(task) || fixed !== null ? null : retiredChoiceHold(chosen, fallback);
   return { preferred, fallback, override: fixed ?? pin, retiredHold };
 }
 

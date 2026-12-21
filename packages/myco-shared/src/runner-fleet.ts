@@ -1,5 +1,5 @@
 import { RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
-export { isRetiredRunnerHold, retiredRunnerHarness, retiredRunnerHarnessNotice, retiredRunnerHarnessNotices, retiredRunnerHold, retiredRunnerHoldWords, type RetiredRunnerHold } from './retired-runner-harnesses.js';
+export { isRetiredRunnerHold, retiredChoiceHold, retiredChoiceHoldWords, retiredRunnerHarness, retiredRunnerHarnessNotice, retiredRunnerHarnessNotices, retiredRunnerHold, retiredRunnerHoldWords, type RetiredRunnerHold } from './retired-runner-harnesses.js';
 import type { StoredKeyFailure } from './run-diagnostic.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { secretSlotLabel, type SecretSlotName } from './secret-slots.js';

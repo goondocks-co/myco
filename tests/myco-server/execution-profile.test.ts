@@ -1,3 +1,4 @@
+import { effectiveSettings } from '@myco-server-worker/core/settings-policies.js';
 import { queuedWaits } from '@myco-server-worker/db/runs/queue.js';
 import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -119,6 +120,7 @@ describe('task execution profiles', () => {
     r.queue('fallback_only');
     expect(await r.claim()).toMatchObject({ claimed: false });
     expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'retired_runner:cursor' });
+    expect((await effectiveSettings(r.serverEnv)).get('worker.harness')).toMatchObject({ state: 'inactive', reason: 'Cursor is no longer a runner: choose another agent.' });
   });
 
   it('holds on a retired choice only where the task would use it', () => {

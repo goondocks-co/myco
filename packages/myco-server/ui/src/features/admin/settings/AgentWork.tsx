@@ -2,7 +2,7 @@ import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { agentHasStoredKey, isRunnerCredentialChoice, retiredRunnerHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
+import { agentHasStoredKey, isRunnerCredentialChoice, retiredChoiceHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ErrorState, Select } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
@@ -72,9 +72,10 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
   const [error, setError] = useState<string | null>(null);
   const stored = rows.get('worker.harness')?.effective;
   const preferred = typeof stored === 'string' && stored !== '' ? stored : null;
-  const retirement = retiredRunnerHoldWords(preferred);
   const fallback = rows.get('worker.harness_fallback')?.effective;
-  const next = (Array.isArray(fallback) ? fallback : []).filter((item): item is string => typeof item === 'string' && item !== preferred);
+  const order = (Array.isArray(fallback) ? fallback : []).filter((item): item is string => typeof item === 'string' && item !== '');
+  const retirement = retiredChoiceHoldWords(preferred, order);
+  const next = order.filter((item) => item !== preferred);
   const offered = (payers.data?.agents ?? []).map((entry) => entry.agent);
   const today = payers.data?.today ?? [];
   const options = [
