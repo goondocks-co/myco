@@ -6,7 +6,7 @@
  * A claim is taken only at the schema and lineage the update was planned for, while no runner holds a live lease and no
  * export start is reserved, and is released only by its owner at the schema the operation reached.
  */
-import { REQUEST_SCHEMA, type Identity } from '@goondocks/myco-shared/server-update';
+import { reconcileServingSql, REQUEST_SCHEMA, type Identity } from '@goondocks/myco-shared/server-update';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { abortSql, refusalCode, refused } from '../kernel/refusal.js';
@@ -90,13 +90,28 @@ export function exportReservedBy(attempt: string): 'operator' | 'producer' | 'un
 /** Clears export starts a finished operator backup left reserved, or null at a schema that has no operator holds. */
 export const settleLapsedExportsSql = (fromSchema: number): string | null => fromSchema >= OPERATOR_HOLD_SCHEMA ? exportStartSql.releaseLapsedOperator : null;
 
+type ClaimRelease = { owner: string; schema: number; deploymentId: string };
+
 /** Releases `owner`'s claim at the schema its operation reached. */
-export const releaseClaimSql = ({ owner, schema, deploymentId, published }: { published?: Identity; owner: string; schema: number; deploymentId: string }): string =>
+const release = ({ owner, schema, deploymentId, published }: ClaimRelease & { published?: Identity }): string =>
   `DELETE FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}' AND ${ownedBy(owner)}
 AND ${STAMP} = ${literal(String(schema))} AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
 ${published ? `AND EXISTS (SELECT 1 FROM server_operator WHERE fingerprint=${literal(published.fingerprint)} AND generation=${literal(published.generation)}
   AND serving_version=${literal(published.servingVersion)} AND serving_release=${literal(published.servingRelease)})` : ''}
 RETURNING key,value`;
+
+export const releaseClaimSql = (claim: ClaimRelease) => release(claim);
+
+/** A failed release must roll back identity publication in the same provider transaction. */
+export function publishServingBatch(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>,
+  claim: ClaimRelease) {
+  const { sql, values } = reconcileServingSql(held, live, claim.owner);
+  return [
+    { sql, params: values },
+    { sql: release({ ...claim, published: { ...held, ...live } }), params: [] },
+    { sql: `SELECT CASE WHEN ${CLAIM} IS NULL THEN 1 ELSE ${abortSql(CLAIM_NO_LONGER_HELD)} END AS released`, params: [] },
+  ];
+}
 
 /** `sql` behind the assertion that `owner` still holds the claim: the whole request stops where it does not. */
 export const claimedSql = (owner: string, sql: string): string =>

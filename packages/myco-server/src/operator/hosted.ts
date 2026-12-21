@@ -3,7 +3,7 @@ export { PLACEMENT_OPERATION, UNPLACED_SQL } from '../db/identity/placement-guar
 export { budgetCompletionMessage, budgetMigration } from '../db/meta/budget-activation.js';
 export { HOSTED_STAMP_SQL, HOSTED_TABLES_SQL } from '../db/meta/deployment.js';
 export {
-  MAINTENANCE_STATE_SQL, claimBlockersSql, claimLost, claimedSql, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql,
+  MAINTENANCE_STATE_SQL, claimBlockersSql, claimLost, claimedSql, exportReservedBy, maintenanceClaimOf, publishServingBatch, releaseClaimSql, settleLapsedExportsSql,
   takeClaimSql,
 } from '../db/meta/maintenance-claim.js';
 export {
