@@ -59,13 +59,13 @@ it('measures commands and multi-step work, refusing overruns and preserving chil
 
 function aptFixture() {
   const action = parse(fs.readFileSync('.github/actions/apt-cache/action.yml', 'utf8'));
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'apt-cache-contract-'));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'apt-update-cache-contract-'));
   const archives = path.join(scratch, 'apt-archives/recipe');
   const bin = path.join(scratch, 'bin');
   fs.mkdirSync(archives, { recursive: true });
   fs.mkdirSync(bin);
   const calls = path.join(scratch, 'calls');
-  fs.writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nif [ "$1" = tee ]; then cat >/dev/null; fi\n');
+  fs.writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CALLS"\nif [ "$1" = tee ]; then cat >/dev/null; fi\n');
   fs.chmodSync(path.join(bin, 'sudo'), 0o755);
   const hit = action.runs.steps.find((step: { if?: string }) => step.if === "steps.archives.outputs.cache-hit == 'true'");
   const miss = action.runs.steps.find((step: { if?: string }) => step.if === "steps.archives.outputs.cache-hit != 'true'");
@@ -83,9 +83,10 @@ it('installs cached apt archives offline and keeps the miss recipe separate', ()
     fs.writeFileSync(path.join(archives, 'complete'), '');
     fs.writeFileSync(path.join(archives, 'dependency.deb'), 'fake deb');
     expect(run(hit.run).status).toBe(0);
-    const offlineCalls = fs.readFileSync(calls, 'utf8');
-    expect(offlineCalls).toContain(`apt-get -o Dir::Cache::archives=${archives} install --yes --no-download`);
-    expect(offlineCalls).toContain('dependency.deb');
+    const offlineCalls = fs.readFileSync(calls, 'utf8').split('\0');
+    expect(offlineCalls).toEqual(expect.arrayContaining([
+      'apt-get', '-o', `Dir::Cache::archives=${archives}`, 'install', '--yes', '--no-download', path.join(archives, 'dependency.deb'),
+    ]));
     expect(offlineCalls).not.toContain('update');
     const cache = action.runs.steps.find((step: { uses?: string }) => step.uses === 'actions/cache@v6');
     expect(cache.with.key).toContain('steps.image.outputs.key');
