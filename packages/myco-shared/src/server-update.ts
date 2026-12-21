@@ -231,3 +231,14 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
       now, outcome.result === 'updated' ? outcome.successor : null, held.generation],
   };
 }
+
+/** A confirmed rollback or source deployment changes traffic outside a release request. */
+export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>): OperatorSql {
+  if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
+  return {
+    sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
+      WHERE ${operator} AND ${unfenced} AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
+      RETURNING id`,
+    values: [...identity(held), live.servingVersion, live.servingRelease],
+  };
+}
