@@ -1,3 +1,4 @@
+import { retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
 import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/configured-provider.js';
 import { BUDGET_LEAF } from './budget-policy.js';
@@ -23,7 +24,7 @@ import { STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
 import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import type { ServerEnv } from './adapters.js';
 import {
-  DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, executionProfileLeafDefault, heldPartitions, leafRuleViolation,
+  DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, executionProfileLeafDefault, heldPartitions, leafRuleViolation, storedLeafRuleViolation,
   settingsRevisions, settingsSnapshot, settingsWriter, storedEmbedding, storedSettings, switchUnderWay, taskOverridesResolution, type LeafRecord,
 } from './settings.js';
 import {
@@ -148,8 +149,10 @@ const workers: SettingPolicy = {
   leaves: ['worker.harness', 'worker.harness_fallback'],
   async resolve(env) {
     const { preferred, fallback } = await workerPreference(env);
+    const retirement = retiredRunnerHoldWords(preferred);
     return {
-      'worker.harness': { effective: preferred, ...(preferred === null ? { reason: 'Myco uses the first agent this machine is signed in to.' } : {}) },
+      'worker.harness': retirement !== null ? { effective: preferred, state: 'inactive', reason: retirement }
+        : { effective: preferred, ...(preferred === null ? { reason: 'Myco uses the first agent this machine is signed in to.' } : {}) },
       'worker.harness_fallback': { effective: fallback },
     };
   },
@@ -441,7 +444,7 @@ export async function effectiveSettings(env: SettingsEnv): Promise<Map<string, E
         out.set(leaf, { ...base, source: answer.source ?? 'default', state: answer.state ?? 'active', reason: answer.reason ?? null });
         continue;
       }
-      const violation = held === undefined ? null : held.malformed ? 'The stored value does not read' : leafRuleViolation(DEPLOYMENT_LEAF_SPECS[leaf]!, held.value);
+      const violation = held === undefined ? null : held.malformed ? 'The stored value does not read' : storedLeafRuleViolation(DEPLOYMENT_LEAF_SPECS[leaf]!, held.value);
       if (violation !== null) {
         const sentence = violation.charAt(0).toUpperCase() + violation.slice(1);
         out.set(leaf, { ...base, source: 'invalid', state: 'invalid', reason: `${sentence}. ${answer.meanwhile ?? 'The default applies'} until it is corrected or reset.${answer.reason === undefined || answer.reason === null ? '' : ` ${answer.reason}`}` });

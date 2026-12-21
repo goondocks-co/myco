@@ -1,4 +1,3 @@
-import { retiredRunnerHarness } from './retired-runner-harnesses.js';
 import type { FallbackRetry } from './runs.js';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import type { HarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
@@ -19,7 +18,7 @@ import { capabilitiesRequiredBy, REQUIRED_REPOSITORY_TASKS } from '@goondocks/my
 import { CAPABILITY_HOLDS, credentialHoldReason, credentialUnavailable, profileUnsupported, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { PROFILE_HARNESSES, HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
-import { runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { retiredRunnerHarness, retiredRunnerHold, type RetiredRunnerHold, runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { RunnerSecretAvailability } from '../db/settings/runner-secret-health.js';
 import { fixedTaskHarness, PROFILE_SETTING_LEAVES, profileSetting, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';
@@ -87,24 +86,39 @@ const str = (value: unknown): string | null => (typeof value === 'string' && val
  * another vendor on another vendor's key.
  */
 export function chooseHarness(preferred: string | null, fallback: readonly string[], override: string | null, offered: readonly OfferedHarness[]): string | null {
-  const ready = offered.filter((h) => h.authenticated).map((h) => h.id);
-  const wanted = [override ?? preferred, ...fallback].filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const choice = override ?? preferred;
+  if (retiredRunnerHarness(choice)) return null;
+  const ready = offered.filter((h) => h.authenticated && !retiredRunnerHarness(h.id)).map((h) => h.id);
+  const wanted = [choice, ...fallback].filter((id): id is string => typeof id === 'string' && id.length > 0);
   if (wanted.length === 0) return ready[0] ?? null;
   for (const id of wanted) if (ready.includes(id)) return id;
   return null;
 }
 
-export function harnessPreference(byLeaf: ReadonlyMap<string, string>, task: string): { preferred: string | null; fallback: string[]; override: string | null } {
+export function harnessPreference(byLeaf: ReadonlyMap<string, string>, task: string): { preferred: string | null; fallback: string[]; override: string | null; retiredHold: RetiredRunnerHold | null } {
   const fallbackLeaf = parseLeaf(byLeaf.get('worker.harness_fallback'));
+  const preferred = str(parseLeaf(byLeaf.get('worker.harness')));
+  const pin = str(taskOverride(byLeaf, task).harness);
+  const fixed = fixedTaskHarness(task);
+  const configured = fixed === null ? pin ?? preferred : preferred;
   return {
-    preferred: str(parseLeaf(byLeaf.get('worker.harness'))),
+    preferred,
     fallback: Array.isArray(fallbackLeaf) ? fallbackLeaf.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [],
-    override: fixedTaskHarness(task) ?? str(taskOverride(byLeaf, task).harness),
+    override: fixed ?? pin,
+    retiredHold: RUNTIME_SERVED_TASKS.includes(task) ? null : retiredRunnerHold(pin) ?? retiredRunnerHold(configured),
   };
 }
 
+/** A hold decided by stored selections before checking any runner’s offers. */
+export function taskExecutionHold(task: string, settings: ReadonlyMap<string, string>): string | null {
+  return harnessPreference(settings, task).retiredHold ?? taskTierRefusal(task, settings);
+}
+
 /** The leaves a claim resolves its worker, profile and credential through. */
-export const CLAIM_SETTING_LEAVES: readonly string[] = ['worker.harness', 'worker.harness_fallback', 'agent.tasks', ...PROFILE_SETTING_LEAVES];
+const HARNESS_CHOICE_LEAVES = ['worker.harness', 'worker.harness_fallback', 'agent.tasks'] as const;
+export const CLAIM_SETTING_LEAVES: readonly string[] = [...HARNESS_CHOICE_LEAVES, ...PROFILE_SETTING_LEAVES];
+
+export const harnessChoiceSettings = (db: ServerEnv['db']): Promise<Map<string, string>> => settingTexts(db, HARNESS_CHOICE_LEAVES);
 
 /** The leaves a claim resolves its worker, profile and credential through, as they stand now. */
 export function claimSettings(env: Pick<ServerEnv, 'db'>): Promise<Map<string, string>> {
@@ -155,7 +169,8 @@ export const availableLogin = (available: (harness: string, fallback?: boolean) 
 /** Resolve a task against one worker's offers in preference order. */
 export async function selectExecution<L>(task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, login: LoginStep<L>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): Promise<{ selected: Selected<L> | null; reason: string | null }> {
   const preference = harnessPreference(settings, task);
-  let remaining = offers.filter(({ id }) => !retiredRunnerHarness(id));
+  if (preference.retiredHold !== null) return { selected: null, reason: preference.retiredHold };
+  let remaining = [...offers];
   let reason: string | null = null;
   for (;;) {
     const harness = chooseHarness(preference.preferred, preference.fallback, preference.override, remaining.map(offer => ({ ...offer, authenticated: runnerAgentLoginReady(offer, choices) })));
@@ -205,8 +220,8 @@ type ReportLogin<L> = (report: FleetReport) => LoginStep<L>;
  * the task's capabilities, or the ordinary wait for a worker when none refused.
  */
 export async function fleetSelection<L>(task: string, reports: readonly FleetReport[], settings: ReadonlyMap<string, string>, login: ReportLogin<L>): Promise<{ selected: Selected<L> | null; holder: string }> {
-  const tierRefusal = taskTierRefusal(task, settings);
-  if (tierRefusal !== null) return { selected: null, holder: tierRefusal };
+  const hold = taskExecutionHold(task, settings);
+  if (hold !== null) return { selected: null, holder: hold };
   const required = capabilitiesRequiredBy(task);
   const reasons: string[] = [];
   for (const report of reports) {
@@ -232,8 +247,8 @@ export interface PreviewExecution { harness: string; profile: ExecutionProfile; 
  * now.
  */
 export async function previewSelection(task: string, reports: readonly PreviewReport[], settings: ReadonlyMap<string, string>, login: ReportLogin<true>): Promise<{ executions: PreviewExecution[]; heldBy: string | null }> {
-  const tierRefusal = taskTierRefusal(task, settings);
-  if (tierRefusal !== null) return { executions: [], heldBy: tierRefusal };
+  const hold = taskExecutionHold(task, settings);
+  if (hold !== null) return { executions: [], heldBy: hold };
   if (reports.length === 0) return { executions: [], heldBy: 'worker' };
   const required = capabilitiesRequiredBy(task);
   const able = reports.filter((report) => required.every((capability) => report.capabilities.includes(capability)));

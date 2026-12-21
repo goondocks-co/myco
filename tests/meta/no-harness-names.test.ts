@@ -44,7 +44,7 @@ const REGISTRIES: readonly RegExp[] = [
   /^packages\/myco\/src\/symbionts\/(registry|detect|manifest-schema)\.ts$/,
   /^packages\/myco\/src\/runner\/drivers\//,
   /^packages\/myco-server\/src\/ingest\/parsers\//,
-  /^packages\/myco-server\/src\/core\/retired-runner-harnesses\.ts$/,
+  /^packages\/myco-shared\/src\/retired-runner-harnesses\.ts$/,
   /\.generated\.ts$/,
   /^packages\/myco-server\/src\/db\/schema-v90\.ts$/,
 ];

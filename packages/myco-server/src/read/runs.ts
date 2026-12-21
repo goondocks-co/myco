@@ -1,6 +1,8 @@
 import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { visibleRunHolder } from '@goondocks/myco-shared/run-holds';
+import { isRetiredRunnerHold, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
+import { harnessChoiceSettings, harnessPreference } from '../core/worker-selection.js';
 import { parseRepositoryFailure, parseHarnessStop, LATE_HARNESS_ERROR_NOTE, type HarnessStop } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { heldPartition } from '../core/embedding/policy.js';
@@ -65,6 +67,7 @@ interface RunListRow {
   heldBy: string | null;
   /** Why a queued run waits, its holder's code, and the instant it began waiting; null for any other run. */
   waitReason: string | null;
+  waitReasonNote?: string;
   waitingSince: number | null;
   /** How many runs of this task wait in this Project, this one included; null for any other run, and while the queue is measured. */
   taskQueued: number | null;
@@ -256,10 +259,21 @@ function workerOf(row: Record<string, unknown>, ownNames: ReadonlyMap<string, st
   };
 }
 
-/** A queued run's wait, read beside its row and merged in; every other run has none. */
+/** A queued run's current harness choice can hold it even before a runner polls. */
+async function currentQueuedWaits(db: RelationalStore, scope: ProjectKey, ids: readonly string[]): Promise<Map<string, QueuedWait>> {
+  if (ids.length === 0) return new Map();
+  const [waits, choices] = await Promise.all([queuedWaits(db, scope, ids), harnessChoiceSettings(db)]);
+  for (const wait of waits.values()) {
+    const { retiredHold } = harnessPreference(choices, wait.task);
+    wait.reason = retiredHold ?? (isRetiredRunnerHold(wait.reason) ? 'worker' : wait.reason);
+  }
+  return waits;
+}
+
 const waitFields = (wait: QueuedWait | undefined) => ({ wait_reason: wait?.reason ?? null, waiting_since: wait?.since ?? null, task_queued: wait?.taskQueued ?? null });
 
 function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, string>, includeSignIn = false): RunListRow {
+  const waitReason = visibleRunHolder(text(row.wait_reason), includeSignIn);
   // Terminal runs have no current worker lease.
   const ended = terminalRun(row.status);
   const payment = recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason, row.runner_secret_slot);
@@ -289,7 +303,8 @@ function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, s
     failed: flag(row.failed),
     queuedAt: num(row.queued_at),
     heldBy: visibleRunHolder(text(row.held_by), includeSignIn),
-    waitReason: visibleRunHolder(text(row.wait_reason), includeSignIn),
+    ...(isRetiredRunnerHold(waitReason) ? { waitReasonNote: QUEUE_REASON_WORDS[waitReason] } : {}),
+    waitReason,
     waitingSince: num(row.waiting_since),
     taskQueued: num(row.task_queued),
     harness: text(row.harness),
@@ -384,7 +399,7 @@ export async function listRuns(db: RelationalStore, scope: ProjectKey, nowMs: nu
   const listed = page(results, limit, (r) => ({ createdAt: (windowed ? num(r.completed_at) : null) ?? num(r.queued_at) ?? num(r.started_at) ?? 0, id: r.id as string }));
   const ids = listed.rows.map((r) => r.id as string);
   const queued = listed.rows.filter((r) => r.status === runStatus.key.queued).map((r) => r.id as string);
-  const waits = queued.length === 0 ? new Map<string, QueuedWait>() : await queuedWaits(db, scope, queued);
+  const waits = await currentQueuedWaits(db, scope, queued);
   const outcome = runOutcomeCounts(scope, ids);
   const [counts, ownNames] = await Promise.all([readSet(db, ...outcome.statements), ownMachineNames(db, viewerId, nowMs)]);
   const outcomes = outcome.read(counts);
@@ -546,7 +561,7 @@ export async function getRunSteps(db: RelationalStore, scope: ProjectKey, runId:
 export async function getRunDetail(db: RelationalStore, scope: ProjectKey, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
   const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId, nowMs)]);
   if (row === null) return null;
-  const waits = row.status === runStatus.key.queued ? await queuedWaits(db, scope, [runId]) : null;
+  const waits = row.status === runStatus.key.queued ? await currentQueuedWaits(db, scope, [runId]) : null;
   const run = await getRun(db, scope, runId);
   const [callPage, currentMap, attempts, servedPrompts] = await Promise.all([
     runToolCallPage(db, scope, runId, calls),

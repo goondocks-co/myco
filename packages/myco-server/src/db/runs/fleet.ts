@@ -6,7 +6,7 @@ import { credentialHoldReason, credentialHoldSlot } from '@goondocks/myco-shared
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import type { ServerEnv } from '../../core/adapters.js';
 import { readWorkerFleet, fleetReports, type WorkerFleetRow } from '../../core/worker-contacts.js';
-import { availableLogin, claimSettings, previewSelection } from '../../core/worker-selection.js';
+import { availableLogin, claimSettings, harnessPreference, previewSelection } from '../../core/worker-selection.js';
 import { harnessKeyState, type RunnerKeyState } from '../../core/secrets.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
@@ -41,6 +41,8 @@ export async function fleetTaskReason(env: ServerEnv, task: string, fleet: reado
 
 async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly WorkerFleetRow[], settings: ReadonlyMap<string, string>,
   limits: DispatchLimits, load: DispatchLoad, selection: ReturnType<typeof fleetSelectionContext>): Promise<Omit<FleetQueue['reasons'][number], 'count'>> {
+  const { retiredHold } = harnessPreference(settings, task);
+  if (retiredHold !== null) return { reason: retiredHold };
   const ceiling = heldBy(load, limits);
   if (ceiling !== null) return { reason: ceiling === 'queue_building' ? 'queue_building' : 'dispatch_ceiling' };
   const idle = await previewFleet(env, task, fleet, settings, false, selection);

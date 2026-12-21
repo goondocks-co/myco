@@ -12,7 +12,7 @@ import { fleetRows, removedRunnerRows, type RunnerFleetRow } from '../db/runners
 import type { AdmittedProjects } from '../read/scope.js';
 import { heldRun, runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
-import { retiredRunnerHarness, retiredRunnerHarnessNotices } from './retired-runner-harnesses.js';
+import { retiredRunnerHarness, retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { agentVersionOf } from './worker-selection.js';
 import { isRunnerUpdateText, RUNNER_UPDATE_RESULTS } from '@goondocks/myco-shared/runner-update';
 import semver from 'semver';

@@ -1,3 +1,5 @@
+import { RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
+export { isRetiredRunnerHold, retiredRunnerHarness, retiredRunnerHarnessNotice, retiredRunnerHarnessNotices, retiredRunnerHold, retiredRunnerHoldWords, type RetiredRunnerHold } from './retired-runner-harnesses.js';
 import type { StoredKeyFailure } from './run-diagnostic.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { secretSlotLabel, type SecretSlotName } from './secret-slots.js';
@@ -162,7 +164,7 @@ export function storedKeyFailureWords(failure: RunnerFallbackReason, slot?: Secr
   return `${storedKeyFailureTitle(failure, slot)}. ${outcome} ${remedy}${runEnded ? ' Start a new run when ready.' : ''}`;
 }
 
-export type QueueReason = StoredKeyFailure | 'capacity' | 'no_runner' | 'model_profile' | 'credential_unavailable' | 'settling' | 'dispatch_ceiling' | 'not_signed_in' | 'updating' | 'paused' | 'registration' | 'ready' | 'unavailable' | 'admission_building' | 'queue_building';
+export type QueueReason = RetiredRunnerHold | StoredKeyFailure | 'capacity' | 'no_runner' | 'model_profile' | 'credential_unavailable' | 'settling' | 'dispatch_ceiling' | 'not_signed_in' | 'updating' | 'paused' | 'registration' | 'ready' | 'unavailable' | 'admission_building' | 'queue_building';
 export interface FleetQueue {
   state?: 'building';
   observedAt: number; count: number | null; oldestAt: number | null;
@@ -181,6 +183,7 @@ export function runnerDisplay(row: Pick<RunnerFleetRecord, 'state' | 'busy' | 'l
 }
 
 export const QUEUE_REASON_WORDS: Readonly<Record<QueueReason, string>> = {
+  ...RETIRED_RUNNER_HOLD_WORDS,
   out_of_credit: storedKeyFailureWords('out_of_credit'),
   invalid_key: storedKeyFailureWords('invalid_key'),
   capacity: 'Waiting for capacity.',

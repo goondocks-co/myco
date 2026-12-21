@@ -11,7 +11,7 @@ import { embeddingSwitchStatus, passedOverForHealth } from './embedding/switch.j
 import { fleetTotals, pageRunners, type FleetPage } from './fleet-page.js';
 import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
-import { retiredRunnerHarnessNotices } from './retired-runner-harnesses.js';
+import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { parseOffers, readRemovedRunners } from './worker-contacts.js';
 
 /** The member a dashboard summary answers, as the decision admitted them, and the Projects it may name to them. */
