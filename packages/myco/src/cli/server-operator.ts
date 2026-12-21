@@ -75,7 +75,7 @@ export async function setupOperator(home: string, ask: Ask | undefined, deps: Se
   if (kind === 'local') {
     const local = { ...deps.local, native: deps.local?.native ?? carriedNative(), fetchImpl: (deps.fetch as typeof fetch | undefined) ?? deps.local?.fetchImpl };
     const releases = () => fetchMycoReleases(deps.github?.fetchImpl);
-    return operateServer({ ...optionsFor(home, { local, report: deps.stdout ?? console.log }, deps.fetch), ask, releases }, ask ? 'setup' : 'manual');
+    return operateServer({ ...optionsFor(home, { local, report: deps.stdout ?? console.log }, deps.fetch), ask, releases }, 'setup');
   }
   const record = peekDeploymentRecord(home);
   if (!ask && !fs.existsSync(operatorState('cloudflare').attemptFile.file(home)) && !record?.updateReceipts?.some(unsettledRequest)) return;
