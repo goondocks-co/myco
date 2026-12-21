@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '@myco/cli/server.js';
+import { cloudflareUpdateLines, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { cloudflareCredentialSource, deploymentRecordPath, readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { THIN_LEARNING_ADMISSION_SQL } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -541,10 +542,20 @@ Private debug: ${PRIVATE_TOKEN}`;
 
   it('does not claim a schema update when the live schema already matches', async () => {
     schema = SERVER_SCHEMA_VERSION;
-    const text = await drive('update');
+    const updated = await updateCloudflareDeployment({ accountId: ACCOUNT, runner, fetchImpl: fetchD1 });
+    const text = cloudflareUpdateLines(updated.summary).join('\n');
     expect(text).toContain('Schema: unchanged');
     expect(text).toContain('Worker: applied');
     expect(text).toContain('No new recovery bookmark recorded');
     expect(count('d1 migrations')).toBe(0);
+  });
+
+  it('requires a verified login before an unbound machine updates a request-capable server', async () => {
+    schema = SERVER_SCHEMA_VERSION;
+    const text = await drive('update');
+    expect(text).toContain('Sign in to Cloudflare on this machine');
+    expect(worker).toBe(RECORDED);
+    expect(readDeploymentRecord()?.schemaUpdates).toBeUndefined();
+    expect(exitCode).toBe(1);
   });
 });

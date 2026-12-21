@@ -451,7 +451,21 @@ export function cloudflareUpdateLines(summary: CloudflareUpdateSummary): string[
   return lines;
 }
 
-export const updateCloudflareDeployment = lifecycleOperation('update', async (options: LifecycleOptions, held): Promise<{ versionId: string | null; summary: CloudflareUpdateSummary }> => {
+const REQUEST_SCHEMA = 909;
+
+/** An unbound hand-run may install the request tables or finish the receipt that installs them. */
+export function bootstrapCloudflareUpdates(options: LifecycleOptions) {
+  return update({ ...options, bootstrapOnly: true });
+}
+
+export async function updateCloudflareDeployment(options: LifecycleOptions) {
+  const result = await update({ ...options, bootstrapOnly: false });
+  if (!result) throw new Error('Missing Cloudflare update result.');
+  return result;
+}
+
+const update = lifecycleOperation('update', async (options: LifecycleOptions & { bootstrapOnly: boolean }, held):
+  Promise<{ versionId: string | null; summary: CloudflareUpdateSummary } | null> => {
   const summary: CloudflareUpdateSummary = {
     releaseBefore: undefined, releaseTarget: getPluginVersion(), schemaBefore: null, schemaTarget: SERVER_SCHEMA_VERSION,
     schema: 'not attempted', worker: 'not attempted', upload: 'not attempted', record: 'not updated', resources: [], recordPath: deploymentRecordPath(options.mycoHome),
@@ -488,6 +502,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     const admission = options.admission;
     if (admission && receipt && receipt.owner !== admission.attempt) throw new Error('Another attempt owns the open update receipt.');
     const checked = await observeCloudflareMaintenance(database, 'update');
+    if (options.bootstrapOnly && checked.schema >= REQUEST_SCHEMA && (receipt?.start ?? REQUEST_SCHEMA) >= REQUEST_SCHEMA) return null;
     const unplaced = checked.schema === SERVER_SCHEMA_VERSION && await peopleUnplaced(database);
     const persist = (next: DeploymentRecord) => {
       writeDeploymentRecord(next, options.mycoHome);

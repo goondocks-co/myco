@@ -6,9 +6,8 @@ import {
 import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
 import { readDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
-import { operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
-import { readCloudflareMaintenance } from '../server/cloudflare-maintenance.js';
-import { updateCloudflareDeployment, cloudflareUpdateLines } from '../server/cloudflare-lifecycle.js';
+import { operatorTarget, unattendedRunner, type OperatorDatabase } from '../server/cloudflare-operator.js';
+import { bootstrapCloudflareUpdates, cloudflareUpdateLines } from '../server/cloudflare-lifecycle.js';
 import { openCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { systemRunner } from '../server/runner.js';
@@ -21,7 +20,6 @@ import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type Git
 import { observation, preflight, type OperatorOptions } from './server-program.js';
 import { attemptFile, bindingFile, operatorHome, operatorProgram, requireTarget, type Journal, type Binding } from './operator-state.js';
 
-const REQUEST_SCHEMA = 909;
 const SERVER_PROGRAM_TIMEOUT_MS = 2 * 60 * 60_000;
 type Opportunity = 'setup' | 'manual' | 'daily' | 'contact' | 'hint' | 'recover';
 type Options = OperatorOptions & {
@@ -142,13 +140,22 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
     if (!binding?.automaticPickup) return null;
     if (mode === 'contact' && (await options.settings(binding.origin)).serverUpdatePending !== true) return null;
   }
-  const db = await preflight(record, options);
-  if (mode === 'manual' && !binding && ((openCloudflareUpdate(record)?.start ?? REQUEST_SCHEMA) < REQUEST_SCHEMA || (await readCloudflareMaintenance(db.database)).schema < REQUEST_SCHEMA)) {
-    const updated = await outsideRunnerUpdate(home, () => updateCloudflareDeployment(db.database));
-    for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
-    if (options.ask && await consent(options.ask)) await bind(db, options, true);
-    return null;
+  if (mode === 'manual' && !binding) {
+    const updated = await outsideRunnerUpdate(home, () => bootstrapCloudflareUpdates({
+      ...options, runner: unattendedRunner(options.runner),
+    }));
+    if (updated) {
+      for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
+      options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
+      if (options.ask && await consent(options.ask)) {
+        const current = readDeploymentRecord(home);
+        if (!current) throw new Error('Missing the updated deployment record.');
+        await bind(await preflight(current, options), options, true);
+      }
+      return null;
+    }
   }
+  const db = await preflight(record, options);
   if (openCloudflareUpdate(record)) throw new Error('Recovery needed. Check myco server status for the retained receipt.');
   binding ??= await bind(db, options, mode === 'setup');
   if (!binding || mode === 'setup') return null;

@@ -207,7 +207,7 @@ it('resumes create after a CPU refusal and carries the account fact through crea
   writeDeploymentRecord({ ...readDeploymentRecord(home)!, versionId: null }, home);
   const said: string[] = [], limits: boolean[] = [];
   let paid = false;
-  const fake = runner({ 'd1 execute': { stdout: JSON.stringify([{ results: [{ value: String(SERVER_SCHEMA_VERSION) }], success: true }]) } });
+  let fake = runner({ 'd1 execute': { stdout: JSON.stringify([{ results: [{ value: String(SERVER_SCHEMA_VERSION) }], success: true }]) } });
   const provider: CommandRunner = { async run(command, args, runOptions) {
     if (args[2] === 'deploy' || (args[2] === 'versions' && args[3] === 'upload')) {
       const hasLimit = 'limits' in Bun.TOML.parse(readFileSync(join(runOptions!.cwd!, DEPLOY_CONFIG_NAME), 'utf8'));
@@ -235,6 +235,8 @@ it('resumes create after a CPU refusal and carries the account fact through crea
     expect(retry.exited).toBe(false);
     expect(retry.printed).toContain('still refuses');
     paid = true;
+    // First hand-run update on a database that still needs the request tables.
+    fake = runner();
     expect((await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider)).exited).toBe(false);
   } finally {
     if (previousHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = previousHome;

@@ -86,11 +86,11 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           Inspect one page of rebuild metadata.
                                           --account-id selects the hosted account.
   update --target local                   Apply the schema carried by this binary to the stopped volume.
-  update --target cloudflare [--cpu-limit] Move the Worker to the version this binary carries. It
-                                          preserves attached workers. Bounded embedding work uses
-                                          persisted progress to recover from interruption.
+  update --target cloudflare [--cpu-limit] Resume an interrupted update or install the requested release.
+                                          With no request, check the server's release channel.
+                                          Older servers first install support for update requests.
                                           A schema update waits for live runner leases and holds writes.
-                                          --cpu-limit retries the configured CPU allowance now.
+                                          --cpu-limit retries the CPU allowance on a new deployment.
   rollback --target cloudflare [--version <id>] [--message <text>]
                                           Return the Worker to an earlier version. Defaults to the
                                           version observed serving before the latest admitted update attempt.

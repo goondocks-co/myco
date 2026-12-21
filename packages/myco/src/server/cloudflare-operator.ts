@@ -34,17 +34,19 @@ export function operatorTarget(record: DeploymentRecord) {
 
 export class OperatorRefusal extends Error {}
 
-export async function operatorDatabase(record: DeploymentRecord, options: LifecycleOptions) {
-  const target = operatorTarget(record);
-  if (target.account !== options.accountId) throw new Error('Use the account recorded for this server.');
-  const configDir = ensureCommandDir(options.mycoHome);
-  const raw = options.runner ?? cloudflareRunner();
-  const unattended: CommandRunner = { run(command, args, run) {
+export function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
+  return { run(command, args, run) {
     if (run?.stdio) throw new Error('Server updates require a noninteractive command.');
     return raw.run(command, args, { timeoutMs: D1_STATEMENT_TIMEOUT_MS, ...run,
       env: { ...(run?.env ?? process.env), CI: 'true', BROWSER: 'none', WRANGLER_SEND_METRICS: 'false' } });
   } };
-  const runner = await assertWranglerPresent(unattended, configDir, options.mycoHome).catch((cause: unknown) => {
+}
+
+export async function operatorDatabase(record: DeploymentRecord, options: LifecycleOptions) {
+  const target = operatorTarget(record);
+  if (target.account !== options.accountId) throw new Error('Use the account recorded for this server.');
+  const configDir = ensureCommandDir(options.mycoHome);
+  const runner = await assertWranglerPresent(unattendedRunner(options.runner), configDir, options.mycoHome).catch((cause: unknown) => {
     if (!(cause instanceof WranglerNotReady)) throw cause;
     throw new OperatorRefusal('Wrangler unavailable. Check Node and run myco setup --create cloudflare.', { cause });
   });
