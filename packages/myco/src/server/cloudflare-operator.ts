@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
-  WranglerNotReady, assertWranglerPresent, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
+  WranglerNotReady, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
   runCloudflareCommand, wranglerJson, type DeploymentRecord,
 } from './cloudflare.js';
 import { cloudflareVersionEvidence, soleCloudflareVersion } from './cloudflare-version-evidence.js';
@@ -19,9 +19,6 @@ const snapshot = z.tuple([z.object({
   id: text, attempt: text, predecessor: text, protocol: z.number().int().nullable(),
   state: z.enum(['pending', 'accepted']).nullable(), release: text, channel,
 })]);
-const login = z.object({
-  loggedIn: z.literal(true), accounts: z.array(z.object({ id: z.string() })), tokenPermissions: z.array(z.string()).nullish(),
-});
 
 export function operatorTarget(record: DeploymentRecord) {
   if (!record.url || !record.databaseId || new URL(record.url).protocol !== 'https:') {
@@ -33,7 +30,7 @@ export function operatorTarget(record: DeploymentRecord) {
 
 export class OperatorRefusal extends Error {}
 
-export function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
+function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
   return { run(command, args, run) {
     if (run?.stdio) throw new Error('Server updates require a noninteractive command.');
     return raw.run(command, args, { timeoutMs: D1_STATEMENT_TIMEOUT_MS, ...run,
@@ -45,19 +42,22 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   const target = operatorTarget(record);
   if (target.account !== options.accountId) throw new Error('Use the account recorded for this server.');
   const configDir = ensureCommandDir(options.mycoHome);
-  const runner = await assertWranglerPresent(unattendedRunner(options.runner), configDir, options.mycoHome).catch((cause: unknown) => {
+  const tool = await resolveWrangler({ runner: unattendedRunner(options.runner), cwd: configDir, mycoHome: options.mycoHome }).catch((cause: unknown) => {
     if (!(cause instanceof WranglerNotReady)) throw cause;
     throw new OperatorRefusal('Wrangler unavailable. Check Node and run myco setup --create cloudflare.', { cause });
   });
-  const database = { ...options, configDir, runner, databaseName: record.databaseName };
-  const who = await runner.run('npx', ['--no-install', 'wrangler', 'whoami', '--json'],
-    { cwd: configDir, timeoutMs: OPERATOR_AUTH_TIMEOUT_MS });
-  const identity = login.safeParse(wranglerJson(who.stdout));
-  if (who.code !== 0 || !identity.success) throw new OperatorRefusal('Sign in to Cloudflare on this machine with wrangler login.');
-  if (!identity.data.accounts.some(account => account.id === target.account)) {
+  const database = { ...options, configDir, runner: tool.runner, databaseName: record.databaseName };
+  const signIn = 'Sign in to Cloudflare on this machine with wrangler login.';
+  const identity = await wranglerIdentity(tool, { cwd: configDir, timeoutMs: OPERATOR_AUTH_TIMEOUT_MS })
+    .catch((cause: unknown) => {
+      if (!(cause instanceof WranglerNotReady)) throw cause;
+      throw new OperatorRefusal(signIn, { cause });
+    });
+  if (!identity?.loggedIn || !identity.accounts) throw new OperatorRefusal(signIn);
+  if (!identity.accounts.some(account => account.id === target.account)) {
     throw new OperatorRefusal('Wrong Cloudflare account. Sign in with access to the recorded account.');
   }
-  const permissions = identity.data.tokenPermissions;
+  const permissions = z.array(z.string()).safeParse(identity.tokenPermissions).data;
   for (const [scope, name] of [['workers_scripts:write', 'Workers'], ['d1:write', 'D1'], ['workers:write', 'Workers storage']] as const) {
     if (!permissions?.includes(scope)) throw new OperatorRefusal(`This login cannot prove permission to edit ${name}. Renew the login with ${scope}.`);
   }

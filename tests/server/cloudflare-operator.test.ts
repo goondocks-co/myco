@@ -7,10 +7,14 @@ import {
   bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
+import { createRunnerUpdateController } from '@myco/runner/update.js';
+import { workerServiceSpec } from '@myco/runner/service.js';
+import { writeInstallMarker } from '@myco/install/managed-binary.js';
+import { kickOperator, operatorCommand } from '@myco/cli/server-operator.js';
+import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { operateServer } from '@myco/upgrade/server-operator.js';
-import { attemptFile, bindingFile } from '@myco/upgrade/operator-state.js';
+import { attemptFile, bindingFile, operatorProgram, operatorNotice } from '@myco/upgrade/operator-state.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
@@ -35,7 +39,7 @@ echo '${JSON.stringify(identity)}'
 `, { mode: 0o755 });
   };
   const script = `#!/bin/sh
-exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-program.ts')}" "${root}" "$@"
+exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-program.ts')}" "${root}" "$0" "$@"
 `;
   const asset = assetName(resolveTargetTriple());
   const sum = createHash('sha256').update(script).digest('hex') + '  ' + asset;
@@ -68,8 +72,8 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
     const binding = bindingFile.read(a.mycoHome)!;
     bindingFile.write(b.mycoHome, binding);
     const observed = () => db.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
-    const request = (id: string) => db.run(renderOperatorSql(personRequest(observed(),
-      { release, channel: 'stable' }, id, Date.now(), binding.memberId)));
+    const request = (id: string, version = release) => db.run(renderOperatorSql(personRequest(observed(),
+      { release: version, channel: 'stable' }, id, Date.now(), binding.memberId)));
     db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
     request('ask');
     const results = () => db.query('SELECT state,result,release,attempt FROM server_update_requests').all();
@@ -88,7 +92,10 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
     expect(results()).toEqual([expect.objectContaining({ result: 'updated', state: 'settled', release })]);
     expect(fs.readFileSync(file('switched'), 'utf8')).toBe('activated');
     expect(attemptFile.read(owner.mycoHome)).toBeNull();
-    await operateServer({ ...owner, releases: async () => (await owner.releases()).slice(0, 1) }, 'manual');
+    const home = owner.mycoHome;
+    expect(fs.existsSync(operatorProgram(home, release))).toBe(false);
+    const offline = { ...owner, binary: { ...owner.binary, download: async () => { throw new Error('offline'); } } };
+    await operateServer({ ...offline, releases: async () => (await owner.releases()).slice(0, 1) }, 'manual');
     await operateServer(owner, 'daily');
     expect(db.query('SELECT newest_release FROM server_operator').get()).toEqual({ newest_release: '2.1.0' });
     expect(results()).toEqual([expect.objectContaining({ result: 'updated' }), expect.objectContaining({ result: 'no_update' })]);
@@ -97,9 +104,58 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
     await expect(operateServer(owner, 'hint')).rejects.toThrow('unsupported_protocol');
     expect(db.query("SELECT result,reason FROM server_update_requests WHERE id='future'").get())
       .toEqual({ result: 'refused', reason: 'unsupported_protocol' });
-    db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed() }, Date.now())));
+    request('held', '2.1.0');
+    db.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim','{}')");
+    await expect(operateServer(owner, 'hint')).rejects.toThrow('admission refused');
+    const staged = attemptFile.read(home)!;
+    await expect(operateServer(offline, 'recover')).rejects.toThrow('admission refused');
+    expect(attemptFile.read(home)?.attempt).toBe(staged.attempt);
+    expect(fs.existsSync(staged.program!)).toBe(true);
+
+    const launches: string[] = [];
+    const tick = () => kickOperator(home, 'recover', undefined, (_cmd, args) => {
+      launches.push(args[2]!);
+      return { started: true, pid: process.pid };
+    });
+    tick();
+    tick();
+    expect(launches).toEqual(['recover']);
+    attemptFile.write(home, { ...staged, digest: 'mismatch' });
+    await expect(operatorCommand(['recover', home])).rejects.toThrow('original verified');
+    tick();
+    expect(launches).toEqual(['recover']);
+    attemptFile.write(home, staged);
+
+    const binaryPath = file('runner-binary');
+    fs.writeFileSync(binaryPath, '#!/bin/sh\necho 2.1.0\n', { mode: 0o755 });
+    writeInstallMarker(home, { channel: 'stable', source: 'curl', bin: binaryPath });
+    const runner = createRunnerUpdateController({ home, binaryPath, serverUrl: origin, currentVersion: '2.1.0', log: () => {},
+      serviceSpec: workerServiceSpec({ home, binaryPath, mycoHome: home, serverUrl: origin }, []),
+      deps: { serviceInstalled: () => true, fetch: Object.assign(async () => Response.json([]), { preconnect() {} }) } });
+    runner.queueManual();
+    await runner.idle();
+    expect(runner.statusPayload().lastResult).toBeUndefined();
+    db.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+    db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed(), machineId: 'other' }, Date.now())));
+    const before = results();
+    await operateServer(offline, 'recover');
+    expect(attemptFile.read(home)).toBeNull();
+    expect(results()).toEqual(before);
+    expect(fs.readFileSync(file('switched'), 'utf8')).toBe('activated');
+    expect(fs.existsSync(staged.program!)).toBe(false);
+    await runner.idle();
+    expect(runner.statusPayload().lastResult?.result).toBe('no_update');
     await expect(operateServer(owner, 'manual')).rejects.toThrow('Another machine');
-    expect(attemptFile.read(owner.mycoHome)).toBeNull();
+
+    attemptFile.write(home, staged);
+    writeDeploymentRecord({ ...readDeploymentRecord(home)!, workerName: 'replacement' }, home);
+    await operateServer({ ...owner, runner: { run: async () => { throw new Error('unexpected provider call'); } } }, 'recover');
+    expect(attemptFile.read(home)).toBeNull();
+    fs.writeFileSync(attemptFile.file(home), JSON.stringify({ ...staged, v: 99 }));
+    tick();
+    tick();
+    expect(launches).toEqual(['recover']);
+    expect(operatorNotice.read(home)?.message).toContain('recovery_needed');
   } finally {
     setPluginVersion(previous);
     db.close();

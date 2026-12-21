@@ -72,7 +72,7 @@ export function provider(root: string, home: string, db: Database) {
 if (import.meta.main) {
   const root = process.argv[2]!;
   const db = new Database(path.join(root, 'database'));
-  setPluginVersion(release);
+  setPluginVersion(path.basename(path.dirname(process.argv[3]!)));
   await runServerProgram(provider(root, process.env.MYCO_HOME!, db), process.argv.at(-1)!);
   db.close();
 }

@@ -1,4 +1,4 @@
-import { attemptFile } from '../upgrade/operator-state.js';
+import { readAttempt } from '../upgrade/operator-state.js';
 import { runnerRequest, runnerRequestSignal, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -989,7 +989,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (!held.acquired) return 'continue';
     try {
       const active = decodeState(home);
-      if (attemptFile.read(home) || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
+      if (readAttempt(home, 'runner') || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!current.runs) {
         changeState(next => {

@@ -1,3 +1,4 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { Database } from 'bun:sqlite';
@@ -103,6 +104,27 @@ describe('new owner journeys (a) and (b)', () => {
     expect(lines.join('\n')).toContain('you can transfer the app later in GitHub');
     expect(lines.join('\n')).toContain('Next: install the App on setup-owner (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=900000000001');
     expect(peekDeploymentRecord(home)?.url).toBe(address);
+  });
+
+  it('finishes setup with a binding next step when the operator login expires', async () => {
+    const server = ownerDeployment(root, home, 'cloudflare');
+    closers.push(server.close);
+    const deps = { ...base(), ...server.deps, sleep: async () => {}, ask: async (question: string) => {
+      if (question.startsWith('Should this machine keep')) server.signOutWrangler();
+      return 'yes';
+    } };
+    expect(await run(['--create', 'cloudflare', '--account-id', ACCOUNT, '--yes', '--new', 'Operator', '--no-agents', '--no-runner'], deps)).toBe(0);
+    expect(await run([], deps)).toBe(0);
+    expect(errors.at(-1)).toContain('This machine was not bound as the operator: Sign in to Cloudflare');
+    expect(errors.at(-1)).toContain('Run myco server update --target cloudflare to bind it.');
+    expect(peekDeploymentRecord(home)?.url).toBe(HOSTED_URL);
+    expect(await run([], { ...deps, ask: async () => 'yes', fetch: globalFetchDouble(async (url, init) =>
+      String(init?.body).includes('enableServerUpdates')
+        ? Response.json({ persisted: false, code: 'stale_revision', reason: 'The setting changed.' })
+        : server.fetchImpl(url, init)) })).toBe(0);
+    expect(errors.at(-1)).toContain('This machine is bound and can pick up requests.');
+    expect(errors.at(-1)).toContain('stale_revision');
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 0 });
   });
 
   it('requires creation consent despite saved answers, and re-asks for a changed app plan even with --yes', async () => {

@@ -4,6 +4,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { resolveMycoHome } from '../paths/home.js';
 
+export class CloudflareOperationBusy extends Error {}
+
 const owners = new AsyncLocalStorage<{ path: string; active: boolean }>();
 
 /** Serialize hosted operator changes, including nested record and staging writes. */
@@ -18,7 +20,7 @@ export function withCloudflareOperation<T>(mycoHome: string | undefined, operati
   const entry = fs.lstatSync(lockPath, { throwIfNoEntry: false });
   if (entry !== undefined && !entry.isFile()) throw new Error('Cloudflare operator lock must be a regular file');
   const held = LifecycleLock.acquire(lockPath, { command: 'myco server cloudflare operation' });
-  if (!held.acquired) throw new Error('Cloudflare Deployment is in use by another operator command');
+  if (!held.acquired) throw new CloudflareOperationBusy('Cloudflare Deployment is in use by another operator command');
   const owner = { path: lockPath, active: true };
   const release = () => { owner.active = false; held.lock.release(); };
   try {

@@ -63,7 +63,9 @@ const runner: CommandRunner = fakeWranglerRunner({
     }
     let stdout = '';
     if (text === '--version') stdout = '4.126.0';
-    else if (text === 'whoami --json') stdout = 'OAuth fixture';
+    else if (text === 'whoami --json') stdout = JSON.stringify({ loggedIn: true, accounts: [{ id: ACCOUNT, name: 'fixture' }],
+      tokenPermissions: ['workers_scripts:write', 'workers:write', 'd1:write', 'workers_routes:write'] });
+    else if (text === 'd1 list --json') stdout = JSON.stringify([{ name: 'myco-server', uuid: RECORDED }]);
     else if(text==='auth token --json')stdout=JSON.stringify({type:'api_token',token:PRIVATE_TOKEN});
     else if (text.startsWith('secret list')) stdout = '[]';
     else if (text.startsWith('deployments list')) stdout = currentVerb === 'update' && schema < SERVER_SCHEMA_VERSION ? '' : `Version ID: ${worker}`;
@@ -309,7 +311,7 @@ Private debug: ${PRIVATE_TOKEN}`;
       expect(text).toContain(`Bookmark ${BOOKMARK} recorded in`);
       expect(count('vectorize list')).toBe(1);
       expect(count('d1 migrations')).toBe(0);
-      expect(count('whoami')).toBe(0);
+      expect(count('whoami')).toBe(1);
       expect(readDeploymentRecord()?.schemaUpdates?.at(-1)?.appliedAt).toBeUndefined();
       expect(exitCode).toBe(1);
     });
@@ -550,8 +552,9 @@ Private debug: ${PRIVATE_TOKEN}`;
     expect(count('d1 migrations')).toBe(0);
   });
 
-  it('requires a verified login before an unbound machine updates a request-capable server', async () => {
-    schema = SERVER_SCHEMA_VERSION;
+  it('requires a verified login before an unbound machine bootstraps server updates', async () => {
+    failure = 'whoami';
+    failureMessage = 'not logged in';
     const text = await drive('update');
     expect(text).toContain('Sign in to Cloudflare on this machine');
     expect(worker).toBe(RECORDED);

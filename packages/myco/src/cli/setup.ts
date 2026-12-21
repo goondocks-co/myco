@@ -300,7 +300,13 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     saveSetupFile(home, file);
     await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
     if (file.answers.role === 'create' && file.answers.target === 'cloudflare' && !options.yes) {
-      await (await import('./server-operator.js')).setupOperator(home, ask, deps);
+      const { setupOperator, ConsentRefused } = await import('./server-operator.js');
+      try { await setupOperator(home, ask, deps); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        err(error instanceof ConsentRefused ? message :
+          `This machine was not bound as the operator: ${message.replace(/\.$/, '')}. Run myco server update --target cloudflare to bind it.`);
+      }
     }
     return 0;
   } catch (error) {

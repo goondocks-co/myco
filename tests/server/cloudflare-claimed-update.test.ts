@@ -1,3 +1,5 @@
+import { operateServer } from '@myco/upgrade/server-operator.js';
+import { bindingFile } from '@myco/upgrade/operator-state.js';
 import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -56,7 +58,10 @@ function rig() {
   const eventRows = (source = db) => source.query('SELECT event_id FROM events').values().flat();
   const runner = fakeWranglerRunner({ async run(_command, args, runOptions) {
     const [product, action] = args.slice(2);
-    if (product === '--version' || product === 'whoami') return okay();
+    if (product === '--version') return okay();
+    if (product === 'whoami') return json({ loggedIn: true, accounts: [{ name: 'fixture', id: ACCOUNT }],
+      tokenPermissions: ['workers_scripts:write', 'workers:write', 'd1:write', 'workers_routes:write'] });
+    if (product === 'd1' && action === 'list') return json([{ name: 'fixture', uuid: OLD }]);
     if (product === 'd1' && action === 'execute') {
       const sql = args[args.indexOf('--command') + 1]!;
       try {
@@ -261,7 +266,10 @@ it('resumes a lost claim and bookmark answer, a partial migration, and a lost ac
     const status = await cloudflareDeploymentStatus(f.options);
     expect(status?.maintenance).toContain('This machine owns the maintenance claim');
     expect(JSON.stringify(status)).not.toContain(JSON.parse(f.claim()!).owner);
-    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration connection lost');
+    bindingFile.write(f.home, { target: 'cloudflare', origin: 'https://fixture.invalid', worker: 'fixture',
+      account: ACCOUNT, database: OLD, databaseName: 'fixture', automaticPickup: true,
+      fingerprint: 'bound', generation: 'current', machineId: 'here', memberId: 'owner' });
+    await expect(operateServer({ ...f.options, settings: async () => ({}) }, 'manual')).rejects.toThrow('migration connection lost');
     expect(f.schema()).toBe(START + 1);
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('activation reply lost');
     expect(f.claim()).toBeDefined();
