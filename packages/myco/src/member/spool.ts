@@ -341,7 +341,8 @@ export class MemberSpool {
         if (!held || held.sessionId !== sessionId || held.createdAt !== createdAt
           || held.kind !== end.kind || held._gitObservation !== 'pending') return;
         held.payload.headSha = headSha;
-        if (advertised && branch) held.payload.branch = boundedCapture(this.mycoHome, branch, BOUNDS.branch);
+        // A detached HEAD is the empty branch, kept so the server records no branch rather than the session's first one.
+        if (advertised && branch !== undefined) held.payload.branch = branch === '' ? '' : boundedCapture(this.mycoHome, branch, BOUNDS.branch);
         if (dirty !== undefined) held.payload.dirty = dirty;
         held._gitObservation = this.routing ? gitObservation : undefined;
         lines[index] = memberMask(this.mycoHome)(JSON.stringify(held));

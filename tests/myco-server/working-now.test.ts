@@ -255,6 +255,16 @@ describe('a session working now', () => {
     expect(await r.replies()).toEqual(['answer']);
   });
 
+  it('Copilot does not let a child message and its end close the primary reply', async () => {
+    const r = await rig('copilot');
+    const send = (...rows: unknown[]) => r.segment('sess_1', r.now, 'cli', rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const child = { agentId: 'child', data: { turnId: 'c' } };
+    await send({ type: 'assistant.turn_start', data: { turnId: 'one' } }, copilot('answer'), { type: 'assistant.turn_start', ...child }, { ...copilot('aside'), agentId: 'child' }, { ...copilotEnd, ...child });
+    expect(await r.replies()).toEqual([]);
+    await send(copilotEnd);
+    expect(await r.replies()).toHaveLength(1);
+  });
+
   it('only publishes a replaceable Antigravity snapshot on a member end', async () => {
     const prompt = '{"step_index":0,"type":"USER_INPUT","content":"ask"}\n';
     const part = (step_index: number, content: string) => JSON.stringify({ step_index, type: 'PLANNER_RESPONSE', content }) + '\n';
