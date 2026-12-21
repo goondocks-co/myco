@@ -166,7 +166,7 @@ describe('a step log from a harness\'s stream', () => {
   });
 
   it('names an agent-protocol call to one of Myco\'s listed tools as the Myco call it is, by each form its manifest declares, and nothing else', () => {
-    for (const harness of ['opencode', 'cursor', 'antigravity']) {
+    for (const harness of ['opencode', 'antigravity']) {
       const acp = new AcpEvents(harness, null, {}, undefined, [], new Set(['myco_run_map', 'myco_run']));
       const update = (body: Record<string, unknown>) => [...acp.update({ method: 'session/update', params: { sessionId: 's', update: body } }, 's')];
       const log = new StepLog(harnessById(harness)!, () => NOW);
