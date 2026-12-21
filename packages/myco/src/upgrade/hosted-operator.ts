@@ -1,4 +1,4 @@
-import { pruneOperatorPrograms } from '../runtime/operator-state.js';
+import { operatorState } from '../runtime/operator-state.js';
 import type { HostedOptions, Operator } from './operator-target.js';
 import { beginCloudflareUpdate } from '../server/cloudflare-claimed-update.js';
 import { migrationRefused } from '../server/cloudflare-schema.js';
@@ -44,7 +44,7 @@ export function hostedOperator(options: HostedOptions): Operator {
       evidence.push(reopened);
     },
     owns: receipt => evidence.find(r => r.owner === receipt.owner)?.databaseId === target.database,
-    prune: () => pruneOperatorPrograms(home),
+    prune: () => operatorState('cloudflare').pruneOperatorPrograms(home),
     retire(owners) {
       const latest = readDeploymentRecord(home);
       if (!latest) throw new Error('Missing Cloudflare deployment record.');

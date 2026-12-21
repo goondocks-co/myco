@@ -28,7 +28,7 @@ export function operatorTarget(record: DeploymentRecord) {
     worker: record.workerName, database: record.databaseId, databaseName: record.databaseName };
 }
 
-export class OperatorRefusal extends Error { readonly paused: boolean = false; }
+export class OperatorRefusal extends Error {}
 
 function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
   return { run(command, args, run) {

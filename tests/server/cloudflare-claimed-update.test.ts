@@ -1,5 +1,5 @@
 import { operateServer } from '@myco/upgrade/server-operator.js';
-import { bindingFile } from '@myco/runtime/operator-state.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -23,6 +23,8 @@ import { heldBefore, issueMemberToken } from '../myco-server/helpers/member-toke
 import { sqliteD1 } from '../myco-server/helpers/d1.js';
 import { d1Api } from './helpers/d1-api.js';
 import { fakeWranglerRunner, operatorIdentity } from './helpers/wrangler.js';
+
+const { bindingFile } = operatorState('cloudflare');
 
 const START = TARGET - 2;
 const OLD = '11111111-2222-4333-8444-555555555555';

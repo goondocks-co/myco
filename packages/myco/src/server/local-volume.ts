@@ -104,13 +104,13 @@ export class LocalVolume {
   }
 
   /** Exclude backups before stopping a service, through the completion of its update. */
-  async updating<Accepted, T>(admit: () => Accepted, update: (accepted: Accepted) => Promise<T>): Promise<T> {
+  async updating<Accepted, T>(admit: () => Accepted | Promise<Accepted>, update: (accepted: Accepted) => Promise<T>): Promise<T> {
     const admission = this.lease('exclusive', BACKUP_ADMISSION_LOCK,
       'native update refused before stopping: a backup or volume read is active; wait for it to finish, then run myco server update --target local');
     try {
       const volume = this.lease('shared');
       let accepted: Accepted;
-      try { accepted = admit(); } finally { volume.release(); }
+      try { accepted = await admit(); } finally { volume.release(); }
       return await update(accepted);
     } finally { admission.release(); }
   }

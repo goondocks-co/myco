@@ -29,16 +29,16 @@ export function kickOperator(home: string, reason: Kick, serverUrl?: string, spa
 }
 
 function localAttemptId(home: string, kind: Target) {
-  const { readAttempt, readBootstrap } = operatorState(kind);
-  return readAttempt(home)?.attempt ?? (kind === 'local' ? readBootstrap(home)?.digest :
+  const { readAttempt } = operatorState(kind);
+  return readAttempt(home)?.attempt ?? (kind === 'local' ? undefined :
     peekDeploymentRecord(home)?.updateReceipts?.find(unsettledRequest)?.owner);
 }
 
 export function kickTarget(home: string, kind: Target, reason: Kick, serverUrl?: string, spawn: DetachedSpawn = spawnDetached) {
-  const { command, attemptFile, bindingFile, bootstrapFile, operatorHome, operatorKick, operatorRecovery, recoveryBlocked } = operatorState(kind);
+  const { command, attemptFile, bindingFile, operatorHome, operatorKick, operatorRecovery, recoveryBlocked } = operatorState(kind);
   try {
     const recorded = kind === 'cloudflare' && fs.existsSync(peekDeploymentRecordPath(home));
-    if (!recorded && ![attemptFile, bindingFile, bootstrapFile].some(file => fs.existsSync(file.file(home)))) return;
+    if (!recorded && ![attemptFile, bindingFile].some(file => fs.existsSync(file.file(home)))) return;
     const reserved = withOperatorLock(home, kind, () => {
       if (recoveryBlocked(home)) return;
       const attempt = localAttemptId(home, kind);

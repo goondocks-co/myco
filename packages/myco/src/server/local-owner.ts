@@ -21,7 +21,7 @@ export async function setupLocalOwner(paths: LocalDeploymentPaths, native: Nativ
       throw new Error('configure native sign-in with `myco server github-app --target local` before owner setup');
     }
     const link = await withNativeStore(paths.databasePath, { mode: 'transaction', native },
-      db => setupFirstOwner(db, Date.now(), 'native schema must match this binary before owner setup'));
+      db => setupFirstOwner(db, Date.now(), 'native schema must match this binary before owner setup. Run myco server update --target local'));
     return { memberId: link.memberId, url: `${origin}/link#${link.key}`, expiresAt: link.expiresAt };
   });
 }

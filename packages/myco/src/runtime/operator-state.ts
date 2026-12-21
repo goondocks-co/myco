@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { servingName } from '@goondocks/myco-shared/server-update';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { releaseKey } from '../../scripts/release-policy.mjs';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -89,11 +88,10 @@ export function operatorState(kind: Target) {
     serverProgramPath(home, kind, version);
 
   const operatorRecovery = recoverySchedule(operatorHome);
-  const operatorNotice = localFile('operator-notice.json', z.object({ message: word, blocked: word.optional(), paused: z.boolean().optional() }), operatorHome);
+  const operatorNotice = localFile('operator-notice.json', z.object({ message: word, blocked: word.optional() }), operatorHome);
   const operatorKick = localFile('operator-kick.json', z.object({
     time: z.number(), pid: z.number().int().positive(), failed: z.boolean().optional(),
   }), operatorHome);
-  const bootstrapFile = localFile('initial-update.json', local.extend({ owner: word, release: servingName, digest: word, beforeSchema: z.number().int().nonnegative() }), operatorHome);
   const bindingFile = localFile('operator.json', binding, operatorHome);
   const attemptFile = localFile('attempt.json', journal, operatorHome);
 
@@ -107,32 +105,29 @@ export function operatorState(kind: Target) {
 
   function recoveryBlocked(home: string) {
     const notice = operatorNotice.read(home);
-    if (notice?.paused) return true;
-    return !!notice?.blocked && [attemptFile, bootstrapFile].some(file => fs.existsSync(file.file(home)) &&
-      notice.blocked === journalDigest(file.file(home)));
+    return !!notice?.blocked && fs.existsSync(attemptFile.file(home)) && notice.blocked === journalDigest(attemptFile.file(home));
   }
 
   const journalDigest = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
   /** Keep unreadable evidence for a compatible program. */
-  function readJournal<T>(file: { read(home: string): T; file(home: string): string }, home: string, mode: 'operator' | 'status'): T {
-    try { return file.read(home); }
+  function readAttempt(home: string, mode: 'operator' | 'status' = 'operator') {
+    const file = attemptFile.file(home);
+    try { return attemptFile.read(home); }
     catch (error) {
-      const message = `recovery_needed. This Myco version cannot read the server update journal ${path.basename(file.file(home))}. Install the version that wrote it and run myco server update --target ${kind}.`;
+      const message = `recovery_needed. This Myco version cannot read the server update journal ${path.basename(file)}. Install the version that wrote it and run myco server update --target ${kind}.`;
       if (mode === 'operator' && !recoveryBlocked(home)) {
-        const blocked = error instanceof SyntaxError || error instanceof z.ZodError ? journalDigest(file.file(home)) : undefined;
+        const blocked = error instanceof SyntaxError || error instanceof z.ZodError ? journalDigest(file) : undefined;
         operatorNotice.write(home, { message, blocked });
         operatorLog(home, message);
       }
       throw new UnreadableJournal(message, { cause: error });
     }
   }
-  const readAttempt = (home: string, mode: 'operator' | 'status' = 'operator') => readJournal(attemptFile, home, mode);
-  const readBootstrap = (home: string, mode: 'operator' | 'status' = 'operator') => readJournal(bootstrapFile, home, mode);
 
   /** The operator owns a separate version tree. Call under the target's operation lock. */
   function pruneOperatorPrograms(home: string, selected?: string, installed?: () => string | undefined) {
-    if (kind === 'local' && (fs.existsSync(bootstrapFile.file(home)) || fs.existsSync(attemptFile.file(home)))) return;
+    if (kind === 'local' && fs.existsSync(attemptFile.file(home))) return;
     const root = operatorHome(home);
     const versions = versionsDir(root, process.platform, root);
     if (!fs.lstatSync(versions, { throwIfNoEntry: false })?.isDirectory()) return;
@@ -145,11 +140,9 @@ export function operatorState(kind: Target) {
     }
   }
   const command = ['server', '__operator', ...(kind === 'local' ? ['local'] : [])];
-  return { command, kind, operatorRecovery, operatorHome, operatorProgram, bootstrapFile, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
-    recoveryBlocked, readAttempt, readBootstrap, pruneOperatorPrograms };
+  return { command, kind, operatorRecovery, operatorHome, operatorProgram, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
+    recoveryBlocked, readAttempt, pruneOperatorPrograms };
 }
 
-export const { operatorRecovery, pruneOperatorPrograms, operatorKick, bindingFile, attemptFile, operatorProgram, operatorNotice, readAttempt } = operatorState('cloudflare');
-
-export const attemptPresent = (home: string) => [attemptFile, operatorState('local').attemptFile, operatorState('local').bootstrapFile]
-  .some(file => fs.lstatSync(file.file(home), { throwIfNoEntry: false }) !== undefined);
+export const attemptPresent = (home: string) => (['cloudflare', 'local'] as const)
+  .some(kind => fs.lstatSync(operatorState(kind).attemptFile.file(home), { throwIfNoEntry: false }) !== undefined);

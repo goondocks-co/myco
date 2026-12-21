@@ -17,7 +17,7 @@ export async function operatorAction<T>(options: OperatorOptions, run: (operator
   return withOperatorLock(home, kind, async () => {
     try { return await run(operatorFor(options)); }
     catch (error) {
-      if (error instanceof OperatorRefusal) operatorNotice.write(home, { message: error.message, paused: error.paused });
+      if (error instanceof OperatorRefusal) operatorNotice.write(home, { message: error.message });
       throw error;
     }
   });
@@ -68,7 +68,8 @@ export function matchesBinding(row: Snapshot, binding: Binding) {
 }
 
 type Settlement =
-  | { stop: false; binding: Binding | null; db?: Database; legacy?: boolean }
+  | { stop: false; binding: Binding | null; db?: Database; replaced?: never }
+  | { stop: false; binding: Binding | null; db: Database; replaced: 'volume' | 'service' }
   | { stop: true; job?: Journal; versionId?: string };
 
 async function admit(home: string, db: Database, job: Journal, configuredChannel: Snapshot['configuredChannel']) {
@@ -100,7 +101,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   }
   const hasEvidence = !!job || evidence.length > 0;
   const special = mode === 'rollback' || mode === 'source';
-  if (!hasEvidence && !special && !binding && !open && !operator.initial) return { stop: false, binding };
+  if (!hasEvidence && !special && !binding && !open && !operator.allowScript) return { stop: false, binding };
   if (!hasEvidence && !open && mode === 'contact') {
     if (!binding?.automaticPickup) return { stop: true };
     try {
@@ -114,6 +115,18 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   const legacy = !await db.tracked();
   const row = legacy ? null : await db.read();
   const accepted = row?.state === 'accepted';
+  const retire = async (write: Database['write']) => {
+    if (accepted) {
+      const { id, attempt, generation } = row;
+      if (!id || !attempt || !generation || !await write(reportServerUpdateSql({ id, attempt, generation },
+        { result: 'abandoned', reason: 'abandoned' }, Date.now()))) throw new Error('Update abandonment unconfirmed. Run myco server status.');
+      options.report?.(`Server update ${row.release}: abandoned`);
+    }
+    operatorRecovery.clear(home);
+    if (job) attemptFile.clear(home);
+  };
+  const replaced = mode === 'manual' && await db.manual?.(row, binding, retire);
+  if (replaced) return { stop: false, db, binding, replaced };
   if (accepted) operator.reopen?.(row);
   const stale = evidence.filter(r => !accepted || (r.generation && r.generation !== row.generation));
   const retained = evidence.filter(r => !stale.includes(r));
@@ -133,12 +146,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
         !await confirm(options.ask, `This home has no record of the update on machine ${row.machineId}. If it is no longer running, abandon it and start again?`, 'an interactive terminal')) {
       throw acceptedUpdate(db, row);
     }
-    const held = { id: row.id, attempt: row.attempt, generation: binding.generation };
-    if (!await db.write(reportServerUpdateSql(held, { result: 'abandoned', reason: 'abandoned' }, Date.now()))) {
-      throw new Error('Update abandonment unconfirmed. Run myco server status.');
-    }
-    operatorRecovery.clear(home);
-    options.report?.(`Server update ${row.release}: abandoned`);
+    await retire(db.write);
     return { stop: false, db, binding };
   }
   if (!accepted && !admitting) {
@@ -146,12 +154,9 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     if (binding && row && matchesBinding(row, binding) && (mode === 'source' || mode === 'recover' || mode === 'setup')) {
       await observation(db, binding, row);
     }
-    if (mode === 'manual' && !options.ask && row?.fingerprint && !binding) {
-      throw new Error('Run myco server update on the bound machine or bind this machine at a terminal.');
-    }
     const resumed = await db.resume?.(mode, row);
     if (mode === 'rollback' && binding && row?.fingerprint) await observation(db, binding);
-    return resumed ? { stop: true, ...resumed } : { stop: false, db, legacy, binding: legacy ? null : binding };
+    return resumed ? { stop: true, ...resumed } : { stop: false, db, binding: legacy ? null : binding };
   }
   if (!row || !binding || (job && !matchesBinding(row, job))) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');

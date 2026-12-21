@@ -28,7 +28,7 @@ async function bind(operator: Operator, db: Database, options: OperatorOptions, 
   const home = options.mycoHome;
   const { bindingFile } = stateFor(options);
   const membership = readDeploymentMembership(db.target.origin, home);
-  if (!membership?.memberId) throw new Error('Sign in to this server with myco login before binding its operator.');
+  if (!membership?.memberId) throw new Error(`Sign in to this server with myco login ${db.target.origin} before binding its operator.`);
   const { machineId, memberId } = membership;
   let row = await db.read();
   if (row.state === 'accepted') throw acceptedUpdate(db, row);
@@ -126,10 +126,22 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
   const settled = await settleAttempt(operator, options, mode);
   if (settled.stop) return settled.job;
   let { binding } = settled;
-  const initial = await operator.initial?.(mode, binding, settled.legacy);
-  if (initial) {
-    if (initial.bind) await bind(operator, await preflight(operator, options), options, false);
-    return initial.launch;
+  if (settled.replaced) {
+    if (settled.replaced === 'volume') return null;
+    const db = settled.db;
+    const later = `To bind later, run myco login ${db.target.origin} and myco server update --target ${db.target.target} at a terminal.`;
+    try {
+      const row = await db.read();
+      if (binding && matchesBinding(row, binding)) await observation(db, binding, row);
+      else if (readDeploymentMembership(db.target.origin, home)?.memberId) {
+        await options.settings(db.target.origin);
+        await bind(operator, db, options, false);
+      }
+      else options.report?.(later);
+    } catch (error) {
+      (options.report ?? console.warn)(`Server started. ${String(error)} ${later}`);
+    }
+    return null;
   }
   if (mode === 'recover') return null;
   if (mode === 'setup' && (!options.ask || (!binding && !await consent(options.ask)))) return null;
@@ -146,8 +158,7 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
   }
   if (binding && options.ask && (mode === 'setup' || mode === 'manual')) {
     const row = await db.read();
-    const signedIn = readDeploymentMembership(binding.origin, home);
-    const changed = signedIn && (signedIn.machineId !== binding.machineId || signedIn.memberId !== binding.memberId);
+    const changed = operator.memberChanged?.(binding);
     if (!matchesBinding(row, binding) || !binding.automaticPickup || changed) {
       if (await consent(options.ask)) binding = await bind(operator, db, options, true);
       else if (mode === 'setup') return null;
@@ -172,8 +183,7 @@ async function launch(options: OperatorOptions, job: Launch) {
   const home = options.mycoHome;
   const { operatorHome, command } = stateFor(options);
   if (!job.program) throw new Error('Missing server update program.');
-  const action = job.attempt ? ['apply', home, job.attempt] : ['recover', home];
-  const result = await systemRunner().run(job.program, [...command, ...action],
+  const result = await systemRunner().run(job.program, [...command, 'apply', home, job.attempt],
     { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
   try { await operatorAction(options, async operator => operator.prune()); }
   catch (error) { console.error('Could not clean up staged server programs:', error); }

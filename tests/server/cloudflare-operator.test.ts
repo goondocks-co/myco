@@ -13,7 +13,8 @@ import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
 import { outsideRunnerUpdate } from '@myco/runner/update.js';
-import { createHostedServer, kickOperator, operatorCommand } from '@myco/cli/server-operator.js';
+import { kickOperator } from '@myco/upgrade/operator-kick.js';
+import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
 import { operatorFor } from '@myco/upgrade/operator-target.js';
@@ -21,7 +22,7 @@ import { rollbackServer, settleAttempt } from '@myco/upgrade/server-program.js';
 import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { deploySource, operateServer } from '@myco/upgrade/server-operator.js';
-import { attemptFile, operatorRecovery, bindingFile, operatorProgram, operatorNotice, operatorKick } from '@myco/runtime/operator-state.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
@@ -32,6 +33,8 @@ import { envelope, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fi
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { budgetD1Database } from './helpers/budget-d1.js';
 import { account, candidate, old, origin, provider, release } from './helpers/operator-program.js';
+
+const { attemptFile, operatorRecovery, bindingFile, operatorProgram, operatorNotice, operatorKick } = operatorState('cloudflare');
 
 function fixtureOptions(root: string, home: string, db: Database) {
   const script = `#!/bin/sh

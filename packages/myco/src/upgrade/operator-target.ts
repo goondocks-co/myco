@@ -21,7 +21,7 @@ export type HostedOptions = CommonOptions & LifecycleOptions & { versionId?: str
 export type NativeOptions = CommonOptions & { local: LocalPrepareDeps; report?: (line: string) => void; cpuLimit?: never };
 export type OperatorOptions = HostedOptions | NativeOptions;
 export type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
-export type Launch = Pick<Journal, 'program' | 'attempt'> | { program: string; attempt: null };
+export type Launch = Pick<Journal, 'program' | 'attempt'>;
 export type Evidence = {
   owner: string; requestId?: string; generation?: string; release: string; predecessor: string;
   candidate?: string; cpuLimit?: boolean; stage: string;
@@ -33,6 +33,7 @@ export type Change = {
 export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {
   target: OperatorTarget;
   recovery: string;
+  manual?: (row: Snapshot | null, binding: Binding | null, retire: (write: OperatorDatabase['write']) => Promise<void>) => Promise<'volume' | 'service' | undefined>;
   resume?: (mode: Mode, row: Snapshot | null) => Promise<{ versionId?: string } | undefined>;
   source?: () => Promise<void>;
   bootstrap?: () => Promise<boolean>;
@@ -50,8 +51,8 @@ export type Operator = {
   owns?: (receipt: Evidence) => boolean;
   retire?: (owners: string[]) => void;
   connect: () => Promise<Database>;
-  initial?: (mode: Mode, binding: Binding | null, legacy?: boolean) => Promise<{ launch?: Launch; bind?: boolean } | undefined>;
   allowScript?: boolean;
+  memberChanged?: (binding: Binding) => boolean;
   prune: () => void;
 };
 

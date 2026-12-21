@@ -1,4 +1,4 @@
-import { bindingFile, operatorKick, operatorRecovery } from '@myco/runtime/operator-state.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
@@ -32,6 +32,8 @@ import { main as sessionStart } from '@myco/hooks/session-start.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
+
+const { bindingFile, operatorKick, operatorRecovery } = operatorState('cloudflare');
 
 const SERVER = 'https://fixture.invalid';
 const FROM = '2.0.0-alpha.2';

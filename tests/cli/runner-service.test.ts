@@ -1,4 +1,4 @@
-import { bindingFile } from '@myco/runtime/operator-state.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -29,6 +29,8 @@ import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-
 import { STUB_PROFILE, stubProfileHarness } from '../helpers/stub-profile-harness.js';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+
+const { bindingFile } = operatorState('cloudflare');
 
 const SERVER = 'https://runner.example';
 const TOKEN = `mycorun_${'r'.repeat(43)}`;

@@ -5,32 +5,42 @@ import { z } from 'zod';
 import { servingRelease, servingName } from '@goondocks/myco-shared/server-update';
 import { getMachineId } from '../machine-id.js';
 import { placeExecutable, readyExecutable } from '../install/place-binary.js';
-import { serverProgramPath } from '../paths/server-program.js';
+import { serverProgramPath, serverProgramRoot } from '../paths/server-program.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { getPluginVersion } from '../version.js';
-import { assertInstalledBinary, defaultSpec, platformRunner, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
-import { peekLocalPaths } from './local.js';
+import { assertInstalledBinary, defaultSpec, POWERSHELL_READ_TIMEOUT_MS, platformRunner, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
+import { compareReleaseVersions } from '../../scripts/release-policy.mjs';
 
 const pin = z.object({ release: servingName, owner: z.string().min(1) });
-const pinFile = (home: string) => path.join(peekLocalPaths(home).root, 'program.json');
+const pinFile = (home: string) => path.join(serverProgramRoot(home, 'local'), 'program.json');
 const OWNER_TIMEOUT_MS = 2_000;
 
 export function localOwner(home: string) {
   let user: string | number | undefined = process.geteuid?.();
   if (process.platform === 'win32') {
     const result = platformRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'], { timeoutMs: OWNER_TIMEOUT_MS });
+      '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'], { timeoutMs: POWERSHELL_READ_TIMEOUT_MS });
     user = result.status === 0 ? result.stdout?.trim() : undefined;
   }
   if (user === undefined || user === '') throw new Error('Cannot identify the current service account.');
   return JSON.stringify([getMachineId(home), user]);
 }
 
-export function localProgram(home: string) {
+export function inspectLocalProgram(home: string) {
   const file = pinFile(home);
   if (!fs.existsSync(file)) return null;
-  const saved = pin.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
-  return { ...saved, program: serverProgramPath(home, 'local', saved.release) };
+  try {
+    const saved = pin.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+    return { ...saved, program: serverProgramPath(home, 'local', saved.release) };
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof z.ZodError) return 'damaged' as const;
+    throw error;
+  }
+}
+
+export function localProgram(home: string) {
+  const selected = inspectLocalProgram(home);
+  return selected === 'damaged' ? null : selected;
 }
 
 export function selectLocalProgram(home: string, release: string | null) {
@@ -39,19 +49,29 @@ export function selectLocalProgram(home: string, release: string | null) {
   atomicWriteFileSync(pinFile(home), JSON.stringify(saved), { mode: 0o600, durable: true });
 }
 
-export function plannedLocalProgram(home: string) {
-  const current = localProgram(home);
-  const release = current?.release ?? servingRelease(getPluginVersion());
-  return { release, program: serverProgramPath(home, 'local', release), installed: current !== null };
+export function plannedLocalProgram(home: string, requested?: string) {
+  const current = inspectLocalProgram(home);
+  if (!requested && current === 'damaged') throw new Error('Damaged program.json. Run myco server update --target local.');
+  const selected = current === 'damaged' ? null : current;
+  const release = requested ?? selected?.release ?? servingRelease(getPluginVersion());
+  return { release, program: serverProgramPath(home, 'local', release), installed: selected?.release === release };
 }
 
-/** A fresh installation owns a copy. Reinstalling keeps the selected release. */
-export function firstProgram(spec: ServiceSpec, service: ServiceOptions = {}, source = spec.binaryPath) {
+export function machineRelease(home: string) {
+  const selected = localProgram(home);
+  const release = servingRelease(getPluginVersion());
+  if (selected && selected.release !== 'source' && (release === 'source' || compareReleaseVersions(release, selected.release) < 0)) {
+    throw new Error(`This server already uses ${selected.release}. Please run myco update first, then myco server update --target local.`);
+  }
+  return release;
+}
+
+export function ensureLocalProgram(spec: ServiceSpec, service: ServiceOptions = {}, source = spec.binaryPath, requested?: string) {
   const platform = service.platform ?? process.platform;
   const home = spec.env.MYCO_HOME!;
-  const { release, program, installed } = plannedLocalProgram(home);
+  const { release, program, installed } = plannedLocalProgram(home, requested);
   if (!installed || !fs.statSync(program, { throwIfNoEntry: false })?.isFile()) {
-    if (release !== servingRelease(getPluginVersion())) throw new Error('Restore the selected server release with myco server install --target local.');
+    if (release !== servingRelease(getPluginVersion())) throw new Error('Restore the selected server release with myco server update --target local.');
     assertInstalledBinary(source, platform);
     const run = service.runner;
     placeExecutable(source, program, { ready: file => readyExecutable(file, platform, run && ((cmd, args) => {
@@ -68,13 +88,12 @@ export function ownsService(spec: ServiceSpec, pid: number, service: ServiceOpti
   if (!state.installed || state.pid !== pid) return false;
   if (process.pid === pid) return true;
   const run = service.runner ?? platformRunner;
-  const timeoutMs = OWNER_TIMEOUT_MS;
   if ((service.platform ?? process.platform) === 'win32') {
     const probe = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`], { timeoutMs });
+      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`], { timeoutMs: POWERSHELL_READ_TIMEOUT_MS });
     return probe.status === 0 && probe.stdout?.trim() === 'True';
   }
-  const probe = run('ps', ['-p', String(pid), '-o', 'uid='], { timeoutMs });
+  const probe = run('ps', ['-p', String(pid), '-o', 'uid='], { timeoutMs: OWNER_TIMEOUT_MS });
   return probe.status === 0 && probe.stdout?.trim() === String(process.geteuid?.());
 }
 

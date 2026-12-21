@@ -25,6 +25,7 @@ import { LocalVolume, volumeIdentity, type VolumeIdentity, type VolumeStartup } 
 import { LocalArtifacts } from './local-artifacts.js';
 import {
   assertRecordServable,
+  guardPinnedMigration,
   readLocalRecord,
   readLocalSecrets,
   resolveLocalPaths,
@@ -107,6 +108,7 @@ function identityOf(paths: LocalDeploymentPaths, native: NativeSqlite | undefine
 export const placedStartup = (paths: LocalDeploymentPaths, native: NativeSqlite | undefined): Pick<VolumeStartup<LocalStart>, 'pending' | 'startup'> => ({
   pending: () => nativeNeedsUpdate(paths.databasePath, native),
   startup: async () => {
+    guardPinnedMigration(paths, native);
     mkdirSync(paths.blobDir, { recursive: true, mode: 0o700 });
     await migrateAndPlace(paths.databasePath, native);
   },

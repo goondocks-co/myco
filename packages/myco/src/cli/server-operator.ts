@@ -23,7 +23,6 @@ import { resolveMycoHome } from '../paths/home.js';
 
 export { ConsentRefused } from '../upgrade/server-operator.js';
 
-export { kickOperator } from '../upgrade/operator-kick.js';
 
 export function loginRecovery(home: string, origin: string) {
   const record = peekDeploymentRecord(home);
@@ -123,13 +122,12 @@ export async function operatorCommand(args: string[]) {
 }
 
 export function localAttempt(home: string, kind: Target = 'cloudflare') {
-  const { readAttempt, recoveryBlocked, operatorNotice, readBootstrap } = operatorState(kind);
+  const { readAttempt, recoveryBlocked, operatorNotice } = operatorState(kind);
   const notice = operatorNotice.read(home);
   if (notice) console.log('  Server update: ' + notice.message);
   if (notice?.blocked && recoveryBlocked(home)) return;
   let job;
   try {
-    if (kind === 'local' && readBootstrap(home, 'status')) console.log('  Initial server update interrupted. Run myco server update --target local.');
     job = readAttempt(home, 'status');
   } catch (error) {
     if (!(error instanceof UnreadableJournal)) throw error;

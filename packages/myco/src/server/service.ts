@@ -231,6 +231,7 @@ function windowsTaskHome(spec: ServiceSpec, source: string): string | null {
   return task && JSON.stringify(task.args) === JSON.stringify(spec.unit.args) ? task.home : null;
 }
 
+export const POWERSHELL_READ_TIMEOUT_MS = 15_000;
 const SERVICE_OWNERSHIP_READ_TIMEOUT_MS = 2_000;
 
 function homeCommand(home: string, platform: NodeJS.Platform): string {
@@ -614,7 +615,7 @@ function windowsRegistration(spec: ServiceSpec, runner: ServiceRunner): { regist
       "if ($_.Exception.GetBaseException().HResult -ne " + HRESULT_FILE_NOT_FOUND + ") { throw }; 'absent'; exit 0 }",
     '[int]$task.State',
   ].join('; ');
-  const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
+  const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: POWERSHELL_READ_TIMEOUT_MS });
   if (result.error || result.status !== 0) throw taskReadFailure(spec, result);
   const state = serviceOutput(result).trim();
   if (query.status !== 0) {
@@ -670,18 +671,6 @@ export const legacyRunnerTask = serviceMutation((spec: ServiceSpec, options: Ser
 });
 
 const previousTaskFile = (spec: ServiceSpec) => servicePaths(spec, 'win32').unitFile + '.previous';
-
-export const interruptedServerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): WindowsTaskBackup | undefined => {
-  if ((options.platform ?? process.platform) !== 'win32' || snapshot.registered || !existsSync(previousTaskFile(spec))) return;
-  const bytes = readFileSync(previousTaskFile(spec));
-  const xml = serviceOutput({ stdoutBytes: bytes });
-  ownedTask(spec, xml);
-  return { xml, fileBase64: bytes.toString('base64') };
-});
-
-export function sameTaskProgram(spec: ServiceSpec, backup: WindowsTaskBackup): boolean {
-  return ownedTask(spec, backup.xml).binaryPath === spec.binaryPath;
-}
 
 export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): void => {
   if ((options.platform ?? process.platform) !== 'win32') return;
@@ -978,7 +967,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
   const paths = servicePaths(spec, platform);
   const installed = existsSync(paths.unitFile);
   if (!installed && options.inspectMissing !== true) return { installed, loaded: false, running: false, detail: 'no service unit is installed' };
-  const ask = (probe: readonly string[]): CommandResult => runner(probe[0]!, probe.slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
+  const ask = (probe: readonly string[]): CommandResult => runner(probe[0]!, probe.slice(1), { timeoutMs: probe[0] === 'powershell.exe' ? POWERSHELL_READ_TIMEOUT_MS : SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
   let loaded: CommandResult;
   let running: boolean;
   let pid: number | undefined;

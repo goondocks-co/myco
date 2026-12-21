@@ -1,5 +1,5 @@
 import { restoreServerRelease } from '../upgrade/server-release.js';
-import { localProgram } from '../server/local-program.js';
+import { inspectLocalProgram } from '../server/local-program.js';
 import { createHostedServer, localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
@@ -86,7 +86,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           With --target cloudflare: the record and the deployed version.
                                           Inspect one page of rebuild metadata.
                                           --account-id selects the hosted account.
-  update --target local                   Apply the schema carried by this binary to the stopped volume.
+  update --target local                   Update the local server, or restart it with this machine’s program if down.
   update --target cloudflare [--cpu-limit] Resume an interrupted update or install the requested release.
                                           With no request, check the server's release channel.
                                           Older servers first install support for update requests.
@@ -387,8 +387,8 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         console.log(`  Directory:  ${paths.root}`);
         console.log(`  Address:    ${record.origin ?? `http://127.0.0.1:${record.port}`}`);
         console.log(`  Service:    ${service.loaded ? 'running at login' : service.detail ?? 'not installed'}`);
-        const pin = localProgram(resolveMycoHome());
-        console.log('  Program:    ' + (pin ? pin.release + ' (own copy)' : 'follows this machine’s binary. Run myco server update --target local.'));
+        const pin = inspectLocalProgram(resolveMycoHome());
+        console.log('  Program:    ' + (pin === 'damaged' ? 'damaged program.json. Run myco server update --target local.' : pin ? pin.release + ' (own copy)' : 'follows this machine’s binary. Run myco server update --target local.'));
         console.log(await hookPlacementStatusLine(() => localUnplacedContextRecords(paths, carriedNative())));
         console.log(await operatorBudgetLine(()=>localBudgetStatus(paths,carriedNative())));
         await reportOperatorHold(localRecoveryHold(paths, carriedNative()));

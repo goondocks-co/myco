@@ -236,7 +236,7 @@ With `--new-signin`, only the original wrapping key is required when keeping sto
 
 ## Update and recover an update
 
-Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. Subsequent updates select the newest eligible release on the server’s channel. Updating the machine with `myco update` leaves the service on its selected version.
+Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. Once the service answers and this machine can bind, updates select the newest eligible release on the server’s channel. Updating the machine with `myco update` leaves the service on its selected version.
 
 For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
@@ -268,13 +268,13 @@ A database restore discards writes after its bookmark and does not restore R2 ob
 
 ### Recover a self-hosted update
 
-Run `myco server status --target local` in the service’s Myco home. Resume an interrupted update there with `myco server update --target local`. If the service is answering but your sign-in ended, run `myco login ADDRESS` and repeat the update. If the service needs reinstalling, `myco server install --target local` keeps the selected release and starts it. Startup also finishes an interrupted placement of people.
+Run `myco server update --target local` as the service owner in its Myco home. If the service is down, its copy is missing, or nobody can bind yet, the command uses this machine’s program and abandons any accepted request it replaces. If the program is too old or fails to start, run `myco update` for a fixed release and repeat the server update. Reinstalling keeps the selected version.
 
-A restored database can show an accepted update that already finished. With the matching binding but no journal, the update command at a terminal offers to abandon the request and start again. Confirm only after checking that the original update has stopped.
+For a lost operator, retire the old service and stop its update processes. Keep a verified backup and set aside any journal from another volume. If necessary, run `myco server uninstall --target local` as the old owner and `myco server install --target local` as the new one. Run the update, then `myco login ADDRESS` and repeat the update at a terminal to bind.
 
-If the old home, account or machine is gone, or a restored copy holds a foreign maintenance claim, recover offline.
+Only a foreign maintenance claim requires offline repair.
 
-1. Retire the old operator and stop all update processes. Run `myco server uninstall --target local` to stop a registered service and keep its data. If the old account is gone, have the host administrator retire its service. Keep a verified backup. Work only on the stopped destination, in the **Directory** printed by status. Keep any journal belonging to a different volume or machine with the backup, outside the destination directory.
+1. Stop the service and all updates. Keep a verified backup. Work in the **Directory** from `myco server status --target local`.
 2. Open `sqlite3 myco.sqlite` in that directory. Check the schema and claim before changing anything. Use a release that supports this schema. For a partially migrated database, restore a compatible backup to a fresh home first.
 
    ```sql
@@ -287,14 +287,7 @@ If the old home, account or machine is gone, or a restored copy holds a foreign 
    DELETE FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.operation')='update' AND json_extract(value,'$.owner')='OWNER' AND (SELECT value FROM schema_meta WHERE key='version')='SCHEMA' RETURNING key;
    ```
 
-4. On a database with update requests, inspect the accepted row. If its operator is gone, substitute that attempt below to abandon it. Exit SQLite.
-
-   ```sql
-   SELECT id,attempt,release FROM server_update_requests WHERE state='accepted';
-   UPDATE server_update_requests SET state='settled',result='abandoned',reason='abandoned',next_step='Start again.',reported_at=unixepoch()*1000 WHERE state='accepted' AND attempt='ATTEMPT' RETURNING id;
-   ```
-
-5. As the new service user, run `myco server install --target local`, `myco login ADDRESS` and `myco server update --target local` at a terminal. Confirm the new binding. The operator checks the running release and corrects a stale observation.
+4. Exit SQLite and run `myco server update --target local`.
 
 ### Release a hosted maintenance claim by hand
 

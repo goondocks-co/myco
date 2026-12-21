@@ -12,7 +12,7 @@ import { type LocalChange, updateLocalService } from './local-update.js';
 
 export const LOCAL_UPDATE_RECOVERY = 'See “Recover a self-hosted update” in docs/self-hosting.md.';
 
-class ServiceRefusal extends OperatorRefusal { override readonly paused = true; }
+class ServiceRefusal extends OperatorRefusal {}
 
 export function localTarget(home: string, deps: LocalPrepareDeps) {
   const paths = peekLocalPaths(home);
@@ -35,26 +35,29 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
   const check = () => {
     if (JSON.stringify(target) !== JSON.stringify(localTarget(home, deps))) throw new Error('The local Deployment changed.');
   };
-  const rows = (command: OperatorSql) => volume.reading(async () => {
+  const execute = async (command: OperatorSql) => {
     check();
     return withNativeStore(paths.databasePath, { mode: 'write', native: deps.native }, db => operatorRows(db, command));
-  });
+  };
+  const rows = (command: OperatorSql) => volume.reading(() => execute(command));
   const loopback = `http://127.0.0.1:${readLocalRecord(paths).port}`;
   const access = operatorAccess(rows, target.origin, deps.fetchImpl);
   const listener = operatorAccess(rows, loopback, deps.fetchImpl);
-  const requirePin = () => {
+  const ownedPin = () => {
     const selected = localProgram(home);
-    if (!selected || !fs.existsSync(selected.program)) throw new ServiceRefusal('The server program is missing. Run myco server install --target local.');
-    if (selected.owner !== localOwner(home)) throw new ServiceRefusal('The service belongs to another account or machine. Run myco server update --target local as its owner. ' + LOCAL_UPDATE_RECOVERY);
-    return selected;
+    if (selected && selected.owner !== localOwner(home)) throw new ServiceRefusal('The service belongs to another account or machine. Run myco server update --target local as its owner. ' + LOCAL_UPDATE_RECOVERY);
+    return selected && fs.existsSync(selected.program) ? selected : null;
+  };
+  const requirePin = () => {
+    if (!ownedPin()) throw new ServiceRefusal('The server program is missing. Run myco server update --target local.');
   };
   const service = () => {
     check();
     const spec = localServiceSpec(home, deps);
     const holder = liveServeHolder(paths.root);
-    if (!holder) throw new ServiceRefusal('The service is not running. Run myco server install --target local.');
+    if (!holder) throw new Error('The service is not running. Run myco server update --target local.');
     if (!ownsService(spec, holder.pid, deps.service)) {
-      throw new ServiceRefusal('This process is running in a terminal or under another account. Stop it and run myco server install --target local as the service owner.');
+      throw new ServiceRefusal('This process is running in a terminal or under another account. Stop it and run myco server update --target local as the service owner.');
     }
     assertServiceTargetHome(spec, deps.service);
     return spec;
@@ -63,11 +66,11 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
     requirePin();
     service();
     const health = await listener.release();
-    if (!health) throw new ServiceRefusal('The local service did not name its release. Run myco server status --target local.');
+    if (!health) throw new Error('The local service did not name its release. Run myco server update --target local.');
     const release = servingRelease(health);
     return { servingVersion: release, servingRelease: release };
   };
-  const resumed = async (release: string, program: string, predecessor?: string) => {
+  const resumed = async (release: string, program: string, predecessor: string) => {
     if (!liveServeHolder(paths.root)) return false;
     const spec = service();
     const serving = await listener.release();
@@ -76,11 +79,28 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
       if ((deps.service?.platform ?? process.platform) === 'win32') completeServerTaskUpdate(spec, deps.service);
       return true;
     }
-    if (predecessor && serving !== predecessor) throw new Error('Unexpected local service release.');
+    if (serving !== predecessor) throw new Error('Unexpected local service release.');
     return false;
   };
   return {
-    ...access, target, live, resumed,
+    ...access, target, live,
+    async available() {
+      const pin = ownedPin();
+      if (!liveServeHolder(paths.root)) return false;
+      service();
+      if (!pin) return false;
+      try { return !!await listener.release(); }
+      catch (error) {
+        deps.log?.('Local health check failed: ' + String(error));
+        return false;
+      }
+    },
+    replace(retire: (write: typeof access.write) => Promise<void>) {
+      return updateLocalService(home, deps, undefined, () => {
+        check();
+        return retire(operatorAccess(execute, target.origin).write);
+      });
+    },
     refusal: (error: unknown) => error instanceof ServiceRefusal ? 'manual_update' as const : undefined,
     schema: () => stampedSchemaVersion(paths.databasePath, deps.native),
     async deploy(change: LocalChange, predecessor: string) {
