@@ -3,6 +3,9 @@ import { expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, SERVER_UPDATE_PROTOCOL, type Observation,
+} from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
@@ -62,14 +65,19 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
     fs.writeFileSync(file('expired'), '');
     await operateServer(a, 'setup');
     expect(fs.existsSync(file('expired'))).toBe(false);
-    bindingFile.write(b.mycoHome, bindingFile.read(a.mycoHome)!);
+    const binding = bindingFile.read(a.mycoHome)!;
+    bindingFile.write(b.mycoHome, binding);
+    const observed = () => db.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
+    const request = (id: string) => db.run(renderOperatorSql(personRequest(observed(),
+      { release, channel: 'stable' }, id, Date.now(), binding.memberId)));
     db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
-    db.run("INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,state) VALUES('ask',1,?,'stable',0,'operator','pending')", [release]);
+    request('ask');
     const results = () => db.query('SELECT state,result,release,attempt FROM server_update_requests').all();
     for (const phase of ['claimed', 'migrating', 'lost']) fs.writeFileSync(file(phase), '');
     const race = await Promise.allSettled([a, b, a].map(o => operateServer(o, 'contact')));
     const owner = [a, b].find(o => attemptFile.read(o.mycoHome)?.attempt === (results()[0] as { attempt: string }).attempt);
     if (!owner) throw new Error(JSON.stringify(race.map(r => r.status === 'rejected' ? String(r.reason) : 'ok')));
+    expect(attemptFile.read(owner.mycoHome)?.generation).toBe(observed().generation);
     const held = results();
     expect(held).toEqual([expect.objectContaining({ state: 'accepted', release })]);
     for (const next of ['daily', 'recover'] as const) {
@@ -84,6 +92,14 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
     await operateServer(owner, 'daily');
     expect(db.query('SELECT newest_release FROM server_operator').get()).toEqual({ newest_release: '2.1.0' });
     expect(results()).toEqual([expect.objectContaining({ result: 'updated' }), expect.objectContaining({ result: 'no_update' })]);
+    request('future');
+    db.run("UPDATE server_update_requests SET protocol=? WHERE id='future'", [SERVER_UPDATE_PROTOCOL + 1]);
+    await expect(operateServer(owner, 'hint')).rejects.toThrow('unsupported_protocol');
+    expect(db.query("SELECT result,reason FROM server_update_requests WHERE id='future'").get())
+      .toEqual({ result: 'refused', reason: 'unsupported_protocol' });
+    db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed() }, Date.now())));
+    await expect(operateServer(owner, 'manual')).rejects.toThrow('Another machine');
+    expect(attemptFile.read(owner.mycoHome)).toBeNull();
   } finally {
     setPluginVersion(previous);
     db.close();

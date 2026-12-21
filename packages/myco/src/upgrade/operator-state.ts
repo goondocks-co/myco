@@ -12,7 +12,7 @@ const target = z.object({
   target: z.literal('cloudflare'), origin: word, account: word, database: word, databaseName: word, worker: word,
 });
 const binding = target.extend({
-  fingerprint: word, memberId: word, machineId: word, automaticPickup: z.boolean(),
+  fingerprint: word, generation: word, memberId: word, machineId: word, automaticPickup: z.boolean(),
   checked: z.number().optional(),
 });
 const journal = binding.extend({

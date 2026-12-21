@@ -28,10 +28,10 @@ export async function observation(db: OperatorDatabase, binding: Binding) {
   requireTarget(binding, db.target);
   const row = await db.read();
   if (!row.servingVersion || !row.servingRelease || row.fingerprint !== binding.fingerprint ||
-    row.machineId !== binding.machineId || row.memberId !== binding.memberId) {
+    row.generation !== binding.generation || row.machineId !== binding.machineId || row.memberId !== binding.memberId) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');
   }
-  return { ...row, fingerprint: binding.fingerprint, servingVersion: row.servingVersion, servingRelease: row.servingRelease };
+  return { ...row, generation: row.generation, fingerprint: row.fingerprint, servingVersion: row.servingVersion, servingRelease: row.servingRelease };
 }
 
 async function apply(options: OperatorOptions, job: Journal, db: OperatorDatabase) {
@@ -105,10 +105,11 @@ export async function runServerProgram(options: OperatorOptions, attempt: string
   const home = options.mycoHome;
   await withCloudflareOperation(home, async () => {
     const job = attemptFile.read(home);
+    const binding = bindingFile.read(home);
     const record = readDeploymentRecord(home);
     if (!job || !record || attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
         job.release !== getPluginVersion() || job.program !== operatorProgram(home, job.release) ||
-        bindingFile.read(home)?.fingerprint !== job.fingerprint) throw new Error('Wrong server update program, binding or protocol.');
+        binding?.fingerprint !== job.fingerprint || binding.generation !== job.generation) throw new Error('Wrong server update program, binding or protocol.');
     requireTarget(job, operatorTarget(record));
     await outsideRunnerUpdate(home, async () => apply(options, job, await preflight(record, options)));
   });

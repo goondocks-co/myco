@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequestSql,
+  SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest,
   refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason, type ServerChannel,
 } from '@goondocks/myco-shared/server-update';
 import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
@@ -47,8 +47,10 @@ async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
   await db.confirm(live.servingRelease);
   const proof = randomUUID();
   const fingerprint = createHash('sha256').update(JSON.stringify([proof, automatic ? row.revision : null])).digest('hex');
-  const binding = { ...db.target, machineId, memberId, fingerprint, automaticPickup: !!pickup };
-  if (!await db.write(bindOperatorSql({ ...binding, ...live }, Date.now()))) throw new Error('A server update is already active.');
+  const receipt = await db.write(bindOperatorSql({ machineId, memberId, fingerprint, ...live }, Date.now()));
+  if (!receipt) throw new Error('A server update is already active.');
+  if (!receipt.generation) throw new Error('The server did not confirm the operator generation.');
+  const binding = { ...db.target, machineId, memberId, fingerprint, generation: receipt.generation, automaticPickup: !!pickup };
   bindingFile.write(home, binding);
   if (automatic) {
     const result = await options.settings(binding.origin, { enableServerUpdates: proof, revision: row.revision });
@@ -86,8 +88,8 @@ async function prepare(db: OperatorDatabase, binding: Binding, options: Options,
     if (mode === 'manual') {
       const eligible = updateEligibility(latest.targetVersion, row.servingRelease, channel);
       if (eligible !== 'newer' && eligible !== 'equal') throw new Error('No eligible release. Check the server channel.');
-      if (!await db.write({ sql: personRequestSql, values: [row.fingerprint, row.servingVersion, row.servingRelease,
-        row.configuredChannel, randomUUID(), latest.targetVersion, channel, Date.now(), binding.memberId] })) {
+      const target = { release: latest.targetVersion, channel };
+      if (!await db.write(personRequest(row, target, randomUUID(), Date.now(), binding.memberId))) {
         throw new Error('Another server update is pending. Check the server page.');
       }
     } else {
@@ -98,7 +100,7 @@ async function prepare(db: OperatorDatabase, binding: Binding, options: Options,
   }
   if (!row.id || !row.release || !row.channel || row.state !== 'pending') return null;
   if (row.servingVersion !== live.servingVersion || row.servingRelease !== live.servingRelease) throw new Error('The server changed during discovery.');
-  const held = { ...live, fingerprint: binding.fingerprint, id: row.id, attempt: randomUUID() };
+  const held = { ...live, fingerprint: row.fingerprint, generation: row.generation, id: row.id, attempt: randomUUID() };
   const refuse = async (reason: UpdateReason): Promise<never> => {
     if (!await db.write(refuseServerUpdateSql(held, reason, Date.now()))) throw new Error('The pending update changed.');
     throw new Error('Server update refused: ' + reason);
