@@ -71,9 +71,11 @@ export function programRuns(file: string, run: CommandRun = platformRun): Progra
 export function readyExecutable(file: string, platform: NodeJS.Platform = process.platform, run: CommandRun = platformRun): ProgramProbe {
   if (platform === 'win32') {
     const result = run(file, ['service-run', '--check']);
+    if (result.error) return { runs: false, error: result.error, detail: 'Cannot launch ' + file + ' (' + result.error.message +
+      '). Check access to the program and retry the update.' };
     const why = failed(result);
     return why === null && result.output?.trim() === 'service-run' ? { runs: true }
-      : { runs: false, detail: 'The selected program cannot start Windows service tasks' +
+      : { runs: false, detail: 'The selected program ' + file + ' cannot start Windows service tasks' +
           (why ? ' (' + why + ')' : '') + '. Choose a release with service-run support.' };
   }
   const signature = platform === 'darwin' ? run('codesign', ['--verify', '--strict', file]) : undefined;

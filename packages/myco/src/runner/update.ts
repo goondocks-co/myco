@@ -92,7 +92,7 @@ interface RunnerUpdateState {
   etag?: string;
   releaseChannel?: ReleaseChannel;
   retiredCandidates?: RunnerLocalCandidate[];
-  runtimeCapabilities?: Record<string, { pid: number; lockStartedAt: number; localArtifacts: true }>;
+  runtimeCapabilities?: Record<string, { pid: number; lockStartedAt: number; localArtifacts: true; taskRefresh?: true }>;
   failures: number;
   failedVersions?: string[];
   blockedVersions?: Record<string, { until: number; reason: string }>;
@@ -279,7 +279,8 @@ function decodeState(home: string): RunnerUpdateState {
     || (state.taskRefresh !== undefined && (!Array.isArray(state.taskRefresh) || state.taskRefresh.some(url => typeof url !== 'string')))
     || (state.runtimeCapabilities !== undefined && !entriesMatch(state.runtimeCapabilities, entry =>
       Number.isSafeInteger(entry.pid) && typeof entry.pid === 'number' && entry.pid > 0
-      && finite(entry.lockStartedAt) && entry.lockStartedAt > 0 && entry.localArtifacts === true))
+      && finite(entry.lockStartedAt) && entry.lockStartedAt > 0 && entry.localArtifacts === true
+      && (entry.taskRefresh === undefined || entry.taskRefresh === true)))
     || (state.attempts !== undefined && !entriesMatch(state.attempts, entry => typeof entry.id === 'string' && finite(entry.failures) && finite(entry.nextRetryAt)))
     || (state.blockedVersions !== undefined && !entriesMatch(state.blockedVersions, entry => finite(entry.until) && typeof entry.reason === 'string'))
     || (state.cleanupFailures !== undefined && !finite(state.cleanupFailures))
@@ -727,9 +728,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       throw new Error('runner update capability requires this process to hold the runner instance lock');
     }
     const previous = read().runtimeCapabilities?.[serverUrl];
-    if (previous?.pid === holder.pid && previous.lockStartedAt === holder.startedAt) return;
+    const taskRefresh = platform === 'win32' && options.runningService === true;
+    if (previous?.pid === holder.pid && previous.lockStartedAt === holder.startedAt && !!previous.taskRefresh === taskRefresh) return;
     changeState(state => {
-      (state.runtimeCapabilities ??= {})[serverUrl] = { pid: holder.pid, lockStartedAt: holder.startedAt, localArtifacts: true };
+      (state.runtimeCapabilities ??= {})[serverUrl] = { pid: holder.pid, lockStartedAt: holder.startedAt, localArtifacts: true,
+        ...(taskRefresh ? { taskRefresh: true } : {}) };
     });
   };
   const queueManual = (selection: RunnerUpdateSelection = {}): void => {
@@ -925,11 +928,24 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const source = platform === 'win32' ? undefined : localCandidate;
       placeExecutable(source?.binaryPath ?? binaryPath, guardianPath, { platform, ready: file => source
         ? probeRunnerLocalCandidate(source, file, () => (deps.probe ?? strictRunnerReleaseProbe)(file, version, platform))
-        : runnerCurrentReleaseProbe(file, currentVersion, platform) });
+        : (platform === 'win32' ? strictRunnerReleaseProbe : runnerCurrentReleaseProbe)(file, currentVersion, platform) });
     };
     if (platform === 'win32' && options.runningService && admitted.taskRefresh?.includes(serverUrl)) {
-      if (legacyRunnerTask(options.serviceSpec, { platform, runner: options.taskRunner })) {
-        prepareGuardian(currentVersion);
+      let refresh = false;
+      try {
+        refresh = legacyRunnerTask(options.serviceSpec, { platform, runner: options.taskRunner });
+        if (refresh) prepareGuardian(currentVersion);
+      } catch (error) {
+        const reason = sanitizeRunnerUpdateReason('Windows task change refused. Resolve the error and retry myco runner install --server ' +
+          serverUrl + ': ' + String(error));
+        changeState(next => {
+          next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl);
+          report(next, 'refused', currentVersion, reason);
+        });
+        log(reason);
+        return 'continue';
+      }
+      if (refresh) {
         return await launch({
           id: crypto.randomUUID(), taskOnly: true, serverUrl, fromVersion: currentVersion, toVersion: currentVersion,
           binaryPath, home, platform, serviceSpec: options.serviceSpec, ownerPid: process.pid, startedAt: now(),

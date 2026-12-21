@@ -1,4 +1,5 @@
 /** Runner update commands share the supervisor's release and binary handoff capability. */
+import { readyExecutable } from '../install/place-binary.js';
 import { readInstallMarker } from '@myco/install/marker-reader.js';
 import { recordUpdateCheck } from '../upgrade/check-cache.js';
 import { getPluginVersion } from '../version.js';
@@ -55,6 +56,13 @@ export function runnerUpdater(serverUrl: string, deps: RunnerUpdateCliDeps, log:
   });
 }
 
+export function activeRunnerSupports(home: string, serverUrl: string, lockDir: string, pid: number | undefined, feature: 'localArtifacts' | 'taskRefresh'): boolean {
+  const capability = readRunnerUpdateState(home).runtimeCapabilities?.[serverUrl];
+  const holder = workerHolder(lockDir, serverUrl);
+  return holder !== null && holder.pid === pid && capability?.[feature] === true
+    && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
+}
+
 /** Check immediately, or queue the same idle operation the running supervisor executes. */
 export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection = {}, immediate = false): Promise<boolean> {
   if (!immediate) return updateRunnerIdle(serverUrl, checkOnly, deps, selection);
@@ -66,6 +74,11 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const options = { platform: target.platform, runner: deps.runner };
   if (!workerServiceStatus(target, options).installed) throw new Error('runner service is not installed; run myco runner install first');
   const out = deps.stdout ?? console.log;
+  if ((target.platform ?? process.platform) === 'win32') {
+    const ready = readyExecutable(target.binaryPath, 'win32');
+    if (!ready.runs) throw new Error('Immediate update refused before stopping the runner. ' + ready.detail +
+      ' Run myco runner update --server ' + serverUrl + ' from the installed runner release.');
+  }
   const restart = (): void => {
     out('Starting runner service.');
     const started = startService(spec, options);
@@ -158,10 +171,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   };
   if (!instance.held) {
     if (deps.sourceArtifact) {
-      const capability = readRunnerUpdateState(home).runtimeCapabilities?.[serverUrl];
-      const holder = workerHolder(lockDir, serverUrl);
-      if (holder === null || holder.pid !== instance.holder?.pid || capability?.localArtifacts !== true
-        || capability.pid !== holder.pid || capability.lockStartedAt !== holder.startedAt) {
+      if (!activeRunnerSupports(home, serverUrl, lockDir, instance.holder?.pid, 'localArtifacts')) {
         out('Source adoption was not queued because the active runner has not confirmed support. Wait for it to become idle, or stop it through its normal controls, then retry this source install.');
         return false;
       }

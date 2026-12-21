@@ -67,6 +67,9 @@ describe('whether a program runs here', () => {
     const probe = (output: string) => readyExecutable('C:\\myco.exe', 'win32', () => ({ status: 0, output }));
     expect(probe('unknown command')).toMatchObject({ runs: false, detail: expect.stringContaining('service-run') });
     expect(probe('service-run\r\n')).toEqual({ runs: true });
+    const error = Object.assign(new Error('access denied'), { code: 'EPERM' });
+    const denied = readyExecutable('C:\\myco.exe', 'win32', () => ({ status: null, error }));
+    expect(denied.runs || denied.error).toBe(error);
   });
 
   it('runs a real program, and says why one does not run', () => {

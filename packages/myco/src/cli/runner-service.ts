@@ -18,7 +18,7 @@ import { ServicePathUnsupported, ServicePlatformUnsupported, ServiceStopFailed }
 import { binaryRefusal, executorServiceTarget, describeWorkerService, executionDeploymentUrls, workerServiceWords, type WorkerServiceDeps } from './worker-service.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
 import { parseFlags } from './flags.js';
-import { runnerUpdater, type RunnerUpdateCliDeps } from './runner-update.js';
+import { activeRunnerSupports, runnerUpdater, type RunnerUpdateCliDeps } from './runner-update.js';
 
 export type RunnerServiceDeps = RunnerCliDeps & WorkerServiceDeps & { silentAbsentUninstall?: boolean; renew?: boolean; detect?: NonNullable<Parameters<typeof runnerHarnessPreflight>[2]>['detect'] };
 const STALLED_CONTACT_MS = 2 * 60_000;
@@ -212,8 +212,14 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
           if (current.removed === true || removal !== undefined) { fail(runnerRemovalWords(url, removal?.at)); return null; }
           const spec = workerServiceSpec(target, harnessDirs);
           if (legacyRunnerTask(spec, { platform: target.platform, ...options })) {
-            const instance = holdWorkerInstance(deps.lockDir ?? workerLockDir(target.home), aliases, current.deploymentId);
+            const lockDir = deps.lockDir ?? workerLockDir(target.home);
+            const instance = holdWorkerInstance(lockDir, aliases, current.deploymentId);
             if (!instance.held) {
+              if (!activeRunnerSupports(mycoHome, url, lockDir, instance.holder?.pid, 'taskRefresh')) {
+                fail(url + ': Windows task change refused. Runner PID ' + (instance.holder?.pid ?? 'unknown') +
+                  ' has not confirmed support. Update the installed runner, wait for its first idle check, then retry myco runner install --server ' + url + '.');
+                return null;
+              }
               queueRunnerTaskRefresh(mycoHome, url);
               out(url + ': Windows task change queued. The runner will restart between runs.');
               return 'queued' as const;

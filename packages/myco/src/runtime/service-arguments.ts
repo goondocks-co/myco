@@ -30,6 +30,8 @@ export interface ServiceAction {
 
 export const literalPath = (value: string) => path.win32.isAbsolute(value) && !/[%"\0\r\n]/.test(value);
 
+export const serviceFolder = (folder: string) => literalPath(folder) && !folder.includes(';');
+
 /** The only units allowed to select service logs and enter the CLI. */
 export function serviceArguments(words: string[]): ServiceAction | null {
   const [option, home] = words;
@@ -38,7 +40,7 @@ export function serviceArguments(words: string[]): ServiceAction | null {
   let index = 2;
   while (words[index] === '--path') {
     const folder = words[index + 1];
-    if (!folder || !literalPath(folder) || folder.includes(';')) return null;
+    if (!folder || !serviceFolder(folder)) return null;
     folders.push(folder);
     index += 2;
   }
@@ -53,8 +55,9 @@ export function serviceArguments(words: string[]): ServiceAction | null {
   }
   const role = args[0];
   const url = args.at(-1);
-  if (!url || args.at(-2) !== '--server' || !/^https?:\/\//.test(url) || !URL.canParse(url) || new URL(url).origin !== url) return null;
-  if ((role === 'runner' && args.length === 4 && args[1] === 'run') || (role === 'worker' && args.length === 3)) {
+  if (!url || /["\0\r\n]/.test(url) || args.at(-2) !== '--server' || !/^https?:\/\//.test(url) || !URL.canParse(url)) return null;
+  if ((role === 'runner' && args.length === 4 && args[1] === 'run' && new URL(url).origin === url)
+    || (role === 'worker' && args.length === 3 && !url.endsWith('/'))) {
     return { ...base, role, logName: executorLog(role, url) };
   }
   return null;

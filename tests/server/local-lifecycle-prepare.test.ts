@@ -53,7 +53,7 @@ describe('prepare native lifecycle', () => {
       const state = await inspectLocal(f.home, { ...f.deps, service: { platform, runner: (command, args) => {
         calls.push(command);
         if (command === 'schtasks' && args.includes('/XML')) return { status: 0, stdout: renderUnit(spec, unit, platform) };
-        return { status: 0, stdout: command === 'powershell.exe' && args.at(-1)?.includes('Get-ScheduledTask') ? 'Running' : String(process.pid) };
+        return { status: 0, stdout: command === 'powershell.exe' && args.at(-1)?.includes('$task.State') ? '4' : String(process.pid) };
       } } });
       expect(state.serving).toMatchObject({ mode: 'service', pid: process.pid });
       expect(calls).toContain(platform === 'win32' ? 'powershell.exe' : 'systemctl');

@@ -183,7 +183,6 @@ describe('installing and removing the worker service', () => {
     expect(installWorkerService(target({ platform: 'win32' }), ['/new/bin'], { runner: rec.runner }).changed).toBe(false);
     rec.running.clear();
     expect(statusOfService(spec, { platform: 'win32', runner: rec.runner })).toMatchObject({ loaded: true, running: false });
-    expect(rec.commands.some((line) => line.includes(`(Get-ScheduledTask -TaskName '${spec.unit.unitName}').State`))).toBe(true);
   });
 
   it('starts an enabled unit whose process failed, and does not call it running', () => {

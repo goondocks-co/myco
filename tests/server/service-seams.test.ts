@@ -1,4 +1,4 @@
-import { readWindowsAction } from '@myco/runtime/windows-task.js';
+import { readWindowsAction, writeWindowsAction } from '@myco/runtime/windows-task.js';
 import { describe, expect, it } from 'bun:test';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -87,7 +87,56 @@ it('recognizes a command-processor service only with unambiguous ownership', () 
   const assignment = 'set "MYCO_HOME=C:\\Users\\Zoë &amp; Co" &amp;&amp; ';
   expect(readWindowsAction(task(assignment))).toMatchObject({ home: 'C:\\Users\\Zoë & Co', role: 'server', legacy: true });
   expect(readWindowsAction(task(''))).toBeNull();
-  expect(readWindowsAction(task(assignment.repeat(2)))).toBeNull();
+  const home = 'C:\\Users\\owner\\.myco';
+  expect(readWindowsAction(task(''), home)).toMatchObject({ home, role: 'server' });
+  expect(readWindowsAction(task(assignment.repeat(2)), home)).toBeNull();
+  expect(readWindowsAction(task('').replace('server run --target local', 'runner run --server https://host'), home)).toBeNull();
+});
+
+it('identifies the rejected Windows service input and how to correct it', () => {
+  expect(() => writeWindowsAction('/bin/myco', '/home', '/bin;%PATH%', ['runner', 'run', '--server', 'https://host/path'])).toThrow(/host\/path.*origin/i);
+  expect(() => servicePathEnv('/bin/myco', '/home', 'win32', ['/bad;tools'])).toThrow(/bad;tools.*retry/i);
+});
+
+it('keeps a live task when registration or state cannot be read', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-state-'));
+  const owner = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
+  const manager = recordingPlatform();
+  try {
+    installService(owner, { platform: 'win32', runner: manager.runner });
+    for (const denyQuery of [false, true]) {
+      expect(() => stopService(owner, { platform: 'win32', runner: (command, args) =>
+        (denyQuery && args[0] === '/Query') || command === 'powershell.exe' ? { status: 5 } : manager.runner(command, args),
+      })).toThrow(/myco-server.*5.*schtasks \/Query/);
+      expect(manager.running.has(owner.unit.unitName)).toBe(true);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('resumes an interrupted server program change only for the staged registration', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-change-'));
+  const manager = recordingPlatform();
+  const options = { platform: 'win32' as const, runner: manager.runner };
+  const owner = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
+  const next = { ...owner, binaryPath: path.join(root, 'next', 'myco.exe') };
+  const saved = path.join(root, 'interrupted');
+  try {
+    const { unitFile } = installService(owner, options);
+    stopService(owner, { ...options, saveTask: () => {} });
+    const folder = path.dirname(unitFile);
+    installService(next, { ...options, runner: (command, args) => {
+      const answer = manager.runner(command, args);
+      if (args[0] === '/Create') fs.cpSync(folder, saved, { recursive: true, filter: file => !file.endsWith('.lock') });
+      return answer;
+    } });
+    manager.running.clear();
+    const oldUnit = fs.readFileSync(path.join(saved, path.basename(unitFile)));
+    fs.writeFileSync(unitFile, oldUnit);
+    expect(() => startService(next, options)).toThrow('program differs');
+    fs.cpSync(saved, folder, { recursive: true });
+    expect(startService(next, options).running).toBe(true);
+    expect(readWindowsAction(fs.readFileSync(unitFile, 'utf16le'))?.binaryPath).toBe(next.binaryPath);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 it('retains the installed task and running registration when Windows refuses a replacement', () => {

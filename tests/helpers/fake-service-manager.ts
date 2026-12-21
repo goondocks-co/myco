@@ -48,8 +48,8 @@ export function recordingPlatform(): RecordingPlatform {
     else if (line.startsWith('schtasks /Query') && args.includes('/XML')) return { stdoutBytes: xml.get(args[args.indexOf('/TN') + 1]!), status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('schtasks /Query')) return { status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('powershell.exe')) {
-      const task = /-TaskName '([^']+)'/.exec(line)?.[1] ?? '';
-      return { status: 0, stdout: running.has(task) ? 'Running\r\n' : 'Ready\r\n' };
+      const task = /GetTask\('([^']+)'\)/.exec(line)?.[1] ?? '';
+      return { status: 0, stdout: !loaded.has(task) ? 'absent' : running.has(task) ? '4' : '3' };
     }
     return { status: 0 };
   };
