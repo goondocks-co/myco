@@ -1,0 +1,428 @@
+import { acceptServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, reportServerUpdateSql,
+  REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation } from '@goondocks/myco-shared/server-update';
+import { resolveMachineIdPath } from '@myco/paths/home.js';
+import { localTarget } from '@myco/server/local-operator.js';
+import { createLocalDeployment, DEFAULT_LOCAL_RECORD } from '@myco/server/local.js';
+import { operatorFor } from '@myco/upgrade/operator-target.js';
+import { runServerProgram, settleAttempt } from '@myco/upgrade/server-program.js';
+import os from 'node:os';
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { run as login } from '@myco/cli/login.js';
+import { localAttempt } from '@myco/cli/server-operator.js';
+import { withOperatorLock } from '@myco/runtime/operator-lock.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
+import { LocalVolume } from '@myco/server/local-volume.js';
+import { kickOperator } from '@myco/upgrade/operator-kick.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { expect, it, spyOn } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { stampedSchemaVersion } from '@goondocks/myco-server/native';
+import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
+import { serverUpdates } from '@myco-server-worker/core/server-updates.js';
+import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { startLocalService } from '@myco/server/local-lifecycle.js';
+import { localProgram, managedLocalService, ownsService } from '@myco/server/local-program.js';
+import { defaultSpec, installedServiceProgram, installService, uninstallService, interruptedServerTask, pauseForServerUpdate, serviceOutput, stopService } from '@myco/server/service.js';
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
+import { operateServer } from '@myco/upgrade/server-operator.js';
+import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
+import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
+import { getPluginVersion, setPluginVersion } from '@myco/version.js';
+import { fixture, installLocalLifecycle } from './fixtures/local-lifecycle.js';
+
+installLocalLifecycle();
+const { bindingFile, operatorNotice, bootstrapFile, operatorProgram } = operatorState('local');
+const origin = 'http://127.0.0.1:8787';
+const script = `#!/bin/sh
+exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/local-operator-program.ts')}" "$0" "$@"
+`;
+
+
+it.skipIf(process.platform === 'win32')('the service keeps its program through machine replacement and resumes one requested migration after a kill', async () => {
+  const f = fixture();
+  const release = '2.0.1';
+  const original = getPluginVersion();
+  const local = { ...f.deps, service: { platform: 'win32' as const, runner: f.platform.runner },
+    fetchImpl: Object.assign(async () => Response.json({ ok: true, release: '2.0.0' }), { preconnect() {} }) };
+  using sqlite = new Database(f.paths.databasePath);
+  try {
+    setPluginVersion('2.0.0');
+    fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\necho 2.0.0\n');
+    await startLocalService(f.spec, origin, local, 'install');
+    const asset = assetName(resolveTargetTriple());
+    const sum = createHash('sha256').update(script).digest('hex') + '  ' + asset;
+    const options = { mycoHome: f.home, local, ask: async (q: string) => q.startsWith('Should') ? 'y' : 'n',
+      setAutomatic: async (url: string, answer: { automatic?: false }) => { expect([url, answer.automatic]).toEqual([origin, false]); },
+      settings: async () => ({}), releases: async () => [{ tag_name: 'myco/v' + release, prerelease: false,
+        assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }],
+      binary: { ...DEFAULT_BINARY_UPDATE_DEPS, ready: () => ({ runs: true as const }),
+        download: async (url: string, dest: string) => {
+          f.platform.dispose();
+          f.platform.running.clear();
+          f.platform.loaded.clear();
+          fs.writeFileSync(dest, url.endsWith(asset) ? script : sum);
+        } } };
+    writeDeploymentMembership({ serverUrl: origin, machineId: 'operator', memberId: 'admin', token: 'A'.repeat(43),
+      joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
+    const renamed = spyOn(os, 'hostname').mockReturnValue('different-network');
+    try {
+      await operateServer(options, 'setup');
+      expect(bindingFile.read(f.home)?.automaticPickup).toBe(true);
+    } finally { renamed.mockRestore(); }
+    sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
+    setPluginVersion('2.1.0');
+    fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\necho 2.1.0\n');
+    await startLocalService(f.spec, origin, local, 'install');
+    const task = serviceOutput(f.platform.runner('schtasks', ['/Query', '/TN', f.spec.unit.unitName, '/XML']));
+    expect(spawnSync(readWindowsAction(task)!.binaryPath, ['--version'], { encoding: 'utf8', timeout: 5000 }).stdout.trim()).toBe('2.0.0');
+    const schema = () => stampedSchemaVersion(f.paths.databasePath, local.native);
+    expect(schema()).toBe(SERVER_SCHEMA_VERSION - 1);
+    const results = () => sqlite.query('SELECT state,result,release,attempt FROM server_update_requests').all();
+    const hold = Promise.withResolvers<void>();
+    const handRun = withOperatorLock(f.home, 'local', () => hold.promise);
+    const starts: string[] = [];
+    try {
+      kickOperator(f.home, 'daily', undefined, cmd => { starts.push(cmd); return { started: true, pid: process.pid }; });
+      expect(starts).toEqual([]);
+    } finally { hold.resolve(); await handRun; }
+    await new LocalVolume(f.paths).reading(async () => {
+      await expect(operateServer(options, 'manual')).rejects.toThrow('refused before stopping');
+      expect(results()).toMatchObject([{ state: 'accepted', result: null }]);
+    });
+    fs.writeFileSync(path.join(f.home, 'service-state'), 'blocked');
+    await expect(operateServer(options, 'recover')).rejects.toThrow('previous service is answering again');
+    expect(results()).toMatchObject([{ state: 'settled', result: 'failed' }]);
+    expect(localProgram(f.home)?.release).toBe('2.0.0');
+    installService(defaultSpec(localProgram(f.home)!.program, f.root, 'win32', f.home), local.service);
+    await operateServer(options, 'recover');
+    expect(results()).toHaveLength(1);
+    fs.writeFileSync(path.join(f.home, 'service-state'), 'old');
+    await expect(operateServer(options, 'manual')).rejects.toThrow('interrupted');
+    const [failed, held] = results();
+    expect(held).toMatchObject({ state: 'accepted', release, result: null });
+    expect(schema()).toBe(SERVER_SCHEMA_VERSION - 1);
+    await expect(operateServer(options, 'recover')).rejects.toThrow('did not confirm');
+    expect(schema()).toBe(SERVER_SCHEMA_VERSION);
+    expect(results()).toEqual([failed, { ...held as object, result: 'recovery_needed' }]);
+    const launches: string[] = [];
+    kickOperator(f.home, 'recover', undefined, cmd => { launches.push(cmd); return { started: false }; });
+    expect(launches).toEqual([]);
+    stopService(f.spec, { ...local.service, saveTask: () => {} });
+    expect(interruptedServerTask(f.spec, local.service)).toBeDefined();
+    await operateServer(options, 'recover');
+    expect(interruptedServerTask(f.spec, local.service)).toBeUndefined();
+    expect(results()).toEqual([failed, { ...held as object, state: 'settled', result: 'updated' }]);
+  } finally { setPluginVersion(original); }
+}, 60_000);
+
+it('a server outside the operator account explains and refuses unattended updates', async () => {
+  const f = fixture();
+  using sqlite = new Database(f.paths.databasePath);
+  installService(f.spec, f.deps.service);
+  const pid = process.pid + 1;
+  const canUpdateServer = () => ownsService(f.spec, pid, { platform: 'darwin', runner: (command, args) => {
+    if (command === 'ps') return { status: 0, stdout: String((process.geteuid?.() ?? 0) + 1) };
+    const probe = f.platform.runner(command, args);
+    return { ...probe, stdout: probe.stdout?.replace(String(process.pid), String(pid)) };
+  } });
+  const env = serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer });
+  const admin = { env, memberId: 'admin', now: Date.now() };
+  const nextStep = 'Update this server with myco server update on its machine.';
+  expect((await serverUpdates.serverUpdate(admin)).manualUpdate).toBe(nextStep);
+  expect(await serverUpdates.requestUpdate(admin, { release: '2.1.0', channel: 'stable' })).toMatchObject({ cause: 'manual_update', nextStep });
+  expect((await serverUpdates.serverUpdate(admin)).lastRequest).toBeNull();
+});
+
+it.skipIf(process.platform === 'win32')('a first hand-run update resumes its own copy after a stop and machine replacement', async () => {
+  const f = fixture(true, 'myco', { through: REQUEST_SCHEMA - 1 });
+  const service = { platform: 'win32' as const, runner: f.platform.runner };
+  fs.writeFileSync(f.spec.binaryPath, script);
+  installService(f.spec, service);
+  const manual = { mycoHome: f.home, local: { ...f.deps, service }, settings: async () => ({}) };
+  const refused = { ...service, runner: (cmd: string, args: readonly string[]) =>
+    args[0] === 'service-run' ? { status: 1 } : f.platform.runner(cmd, args) };
+  await expect(operateServer({ ...manual, local: { ...manual.local, service: refused } }, 'manual')).rejects.toThrow('service-run');
+  await new LocalVolume(f.paths).reading(async () => {
+    await expect(operateServer(manual, 'manual')).rejects.toThrow('refused before stopping');
+  });
+  expect(f.platform.running.has(f.spec.unit.unitName)).toBe(true);
+  expect(fs.existsSync(operatorProgram(f.home, 'source'))).toBe(false);
+  f.platform.dispose();
+  f.platform.loaded.clear();
+  f.platform.running.clear();
+  const child = spawnSync(f.spec.binaryPath, ['initial'], {
+    env: { ...process.env, MYCO_HOME: f.home }, timeout: 15_000, encoding: 'utf8',
+  });
+  expect(child.signal).toBe('SIGKILL');
+  fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\nexit 1\n');
+  const launches: string[][] = [];
+  kickOperator(f.home, 'daily', undefined, (_, args) => { launches.push([...args]); return { started: true, pid: process.pid }; });
+  expect(launches[0]?.slice(-4, -2)).toEqual(['local', 'recover']);
+  const options = { mycoHome: f.home, local: { ...f.deps, service }, settings: async () => ({}) };
+  await operateServer(options, 'recover');
+  expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(f.home, '2.0.0'));
+  expect(localProgram(f.home)?.release).toBe('2.0.0');
+  expect(stampedSchemaVersion(f.paths.databasePath, f.deps.native)).toBe(SERVER_SCHEMA_VERSION);
+  expect(bootstrapFile.read(f.home)).toBeNull();
+  fs.writeFileSync(bootstrapFile.file(f.home), '{');
+  const lines: string[] = [];
+  const output = spyOn(console, 'log').mockImplementation(line => lines.push(line));
+  try { localAttempt(f.home, 'local'); } finally { output.mockRestore(); }
+  expect(lines.join(' ')).toContain('recovery_needed');
+  await expect(operateServer(options, 'recover')).rejects.toThrow('initial-update.json');
+  expect(fs.existsSync(operatorProgram(f.home, '2.0.0'))).toBe(true);
+}, 30_000);
+
+it.skipIf(process.platform === 'win32')('resumes the first copy from each durable service transition', async () => {
+  for (const point of ['intent', 'switch', 'migrated', 'running']) {
+    const f = fixture();
+    const service = { platform: 'win32' as const, runner: f.platform.runner };
+    fs.writeFileSync(f.spec.binaryPath, script);
+    installService(f.spec, service);
+    f.platform.dispose();
+    f.platform.loaded.clear();
+    f.platform.running.clear();
+    fs.writeFileSync(path.join(f.home, 'service-state'), 'interrupt-' + point);
+    const child = spawnSync(f.spec.binaryPath, ['initial'], {
+      env: { ...process.env, MYCO_HOME: f.home }, timeout: 15_000, encoding: 'utf8',
+    });
+    expect(child.signal).toBe('SIGKILL');
+    expect(bootstrapFile.read(f.home)?.release).toBe('2.0.0');
+    fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\nexit 1\n');
+    await operateServer({ mycoHome: f.home, local: { ...f.deps, service }, settings: async () => ({}) }, 'recover');
+    expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(f.home, '2.0.0'));
+    expect(bootstrapFile.read(f.home)).toBeNull();
+  }
+}, 60_000);
+
+for (const platform of ['darwin', 'linux', 'win32'] as const) {
+  it.skipIf(process.platform === 'win32')(`${platform} boots the new program if login interrupts the update after stop`, async () => {
+    const f = fixture();
+    const original = getPluginVersion();
+    const deps = { ...f.deps, service: { ...f.deps.service, platform } };
+    const login = () => {
+      const name = platform === 'darwin' ? f.spec.unit.label : f.spec.unit.unitName;
+      if (!f.platform.enabled.has(name)) return 'disabled';
+      const program = installedServiceProgram(f.spec, deps.service)!;
+      return spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 5000 }).stdout.trim();
+    };
+    try {
+      setPluginVersion('2.0.0');
+      fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\necho 2.0.0\n');
+      await startLocalService(f.spec, origin, deps, 'install');
+      expect(installedServiceProgram(f.spec, deps.service)).toBe(operatorProgram(f.home, '2.0.0'));
+      fs.writeFileSync(f.spec.binaryPath, '#!/bin/sh\necho 2.0.1\n');
+      setPluginVersion('2.0.1');
+      await startLocalService(f.spec, origin, deps, 'install');
+      expect(login()).toBe('2.0.0');
+      const next = operatorProgram(f.home, '2.0.1');
+      fs.mkdirSync(path.dirname(next), { recursive: true });
+      fs.copyFileSync(f.spec.binaryPath, next);
+      pauseForServerUpdate(defaultSpec(next, f.root, platform, f.home), { ...deps.service, published: () => {} });
+      expect(f.platform.running.size).toBe(0);
+      expect(login()).toBe('2.0.1');
+    } finally { setPluginVersion(original); }
+  });
+}
+
+it('a script binds without pickup, repairs a lost program and refuses pending work when the service is down', async () => {
+  const f = fixture();
+  const original = getPluginVersion();
+  const release = '2.0.0';
+  const asset = assetName(resolveTargetTriple());
+  const local = { ...f.deps, fetchImpl: Object.assign(async () => Response.json({ ok: true, release }), { preconnect() {} }) };
+  const options = { mycoHome: f.home, local, settings: async () => ({}),
+    releases: async () => [{ tag_name: 'myco/v' + release, prerelease: false,
+      assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }] };
+  using sqlite = new Database(f.paths.databasePath);
+  try {
+    setPluginVersion(release);
+    writeDeploymentMembership({ serverUrl: origin, machineId: 'operator', memberId: 'admin', token: 'A'.repeat(43),
+      joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
+    await startLocalService(f.spec, origin, local, 'install');
+    const selected = localProgram(f.home)!;
+    fs.rmSync(selected.program);
+    expect(await managedLocalService(f.home, selected.program, local.service)).toBe(false);
+    await operateServer(options, 'manual');
+    expect(bindingFile.read(f.home)?.automaticPickup).toBe(false);
+    expect(fs.existsSync(selected.program)).toBe(true);
+    const env = serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer: () => true });
+    const admin = { env, memberId: 'admin', now: Date.now() };
+    expect((await serverUpdates.serverUpdate(admin)).lastRequest?.result).toBe('no_update');
+    await serverUpdates.requestUpdate(admin, { release: '2.0.1', channel: 'stable' });
+    f.platform.running.clear();
+    f.platform.dispose();
+    await expect(operateServer(options, 'manual')).rejects.toThrow('myco server install --target local');
+    expect((await serverUpdates.serverUpdate(admin)).lastRequest).toMatchObject({ result: 'refused', reason: 'manual_update' });
+    expect(operatorNotice.read(f.home)?.paused).toBe(true);
+    bindingFile.write(f.home, { ...bindingFile.read(f.home)!, automaticPickup: true });
+    let started = false;
+    kickOperator(f.home, 'daily', undefined, () => { started = true; return { started, pid: process.pid }; });
+    expect(started).toBe(false);
+    bindingFile.clear(f.home);
+    await expect(operateServer(options, 'manual')).rejects.toThrow('bound machine');
+  } finally { setPluginVersion(original); }
+});
+
+it.skipIf(process.platform === 'win32')('settles native requests from the volume through interruption, lost evidence and changed owners', async () => {
+  const original = getPluginVersion(), old = '2.0.0', release = '2.0.1';
+  const { attemptFile } = operatorState('local');
+  const asset = assetName(resolveTargetTriple());
+  const digest = createHash('sha256').update(script).digest('hex');
+  try {
+    setPluginVersion(old);
+    for (const phase of ['pending', 'missing', 'different attempt', 'another generation', 'changed target', 'rebound',
+      'reserve', 'intent', 'switch', 'stop', 'migrated', 'running', 'published', 'reported', 'restored']) {
+      const f = fixture();
+      using sqlite = new Database(f.paths.databasePath);
+      const local = { ...f.deps, service: { platform: 'win32' as const, runner: f.platform.runner },
+        fetchImpl: Object.assign(async () => Response.json({ ok: true, release: localProgram(f.home)!.release }), { preconnect() {} }) };
+      const options = { mycoHome: f.home, local, settings: async () => ({}),
+        releases: async () => [{ tag_name: 'myco/v' + release, prerelease: false,
+          assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }],
+        binary: { ...DEFAULT_BINARY_UPDATE_DEPS, ready: () => ({ runs: true as const }),
+          download: async (url: string, dest: string) => fs.writeFileSync(dest, url.endsWith(asset) ? script : digest + '  ' + asset) } };
+      await startLocalService(f.spec, origin, local, 'install');
+      const owner = { ...localTarget(f.home, local), fingerprint: 'bound', memberId: 'owner', machineId: 'here',
+        servingVersion: old, servingRelease: old, automaticPickup: true };
+      const bind = () => sqlite.run(renderOperatorSql(bindOperatorSql(owner, Date.now(), row().generation ? row() : null)));
+      const row = () => sqlite.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
+      bind();
+      const binding = { ...owner, generation: row().generation };
+      bindingFile.write(f.home, binding);
+      const id = 'request', attempt = randomUUID(), channel = 'stable';
+      const program = operatorProgram(f.home, release);
+      fs.mkdirSync(path.dirname(program), { recursive: true });
+      fs.writeFileSync(program, script, { mode: 0o755 });
+      const job = { ...binding, id, attempt, channel, release, program, digest, v: 1, protocol: SERVER_UPDATE_PROTOCOL } as const;
+      if (phase !== 'missing') attemptFile.write(f.home, phase === 'changed target' ? { ...job, deployment: 'elsewhere' } : job);
+      if (phase === 'another generation') bind();
+      if (phase === 'published') sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'owner')");
+      sqlite.run(renderOperatorSql(personRequest(row(), { release, channel }, id, Date.now(), owner.memberId)));
+      const results = () => sqlite.query('SELECT state,attempt,result,successor FROM server_update_requests').all();
+      const recover = () => operateServer(options, 'recover');
+      if (['different attempt', 'another generation', 'missing', 'rebound', 'restored'].includes(phase)) {
+        sqlite.run(renderOperatorSql(acceptServerUpdateSql({ ...job, ...row(),
+          attempt: phase === 'different attempt' ? randomUUID() : attempt }, Date.now())!));
+        if (phase === 'rebound') {
+          sqlite.run(renderOperatorSql(reportServerUpdateSql(job, { result: 'abandoned', reason: 'abandoned' }, Date.now())));
+          bind();
+          await recover();
+          expect(attemptFile.read(f.home)).toBeNull();
+          expect(results()).toMatchObject([{ result: 'abandoned' }]);
+          continue;
+        }
+        if (phase === 'restored') {
+          attemptFile.write(f.home, { ...job, restart: true, beforeSchema: SERVER_SCHEMA_VERSION, failed: true });
+          await recover();
+          expect(results()).toMatchObject([{ result: 'failed', attempt }]);
+          continue;
+        }
+      }
+      if (['different attempt', 'another generation', 'changed target'].includes(phase)) {
+        await expect(recover()).rejects.toThrow(phase === 'changed target' ? 'no longer matches' : 'Machine here');
+        expect(!!attemptFile.read(f.home)).toBe(phase !== 'another generation');
+        expect(row().servingRelease).toBe(old);
+        continue;
+      }
+      const detach = () => {
+        f.platform.dispose();
+        f.platform.running.clear();
+        f.platform.loaded.clear();
+      };
+      detach();
+      const state = path.join(f.home, 'service-state');
+      fs.writeFileSync(state, 'live');
+      if (!['pending', 'missing', 'reported'].includes(phase)) {
+        if (phase === 'migrated') sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
+        fs.writeFileSync(state, 'interrupt-' + phase);
+        await expect(recover()).rejects.toThrow('interrupted');
+        expect(results()).toMatchObject([{ state: 'accepted', attempt, result: null }]);
+        expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
+        expect(row().servingRelease).toBe(old);
+        expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow('accepted request');
+      }
+      if (phase === 'missing') {
+        const fresh = fixture();
+        fs.writeFileSync(fresh.paths.databasePath, sqlite.serialize());
+        const restored = { ...options, mycoHome: fresh.home, local: { ...fresh.deps,
+          fetchImpl: Object.assign(async () => Response.json({ ok: true, release: old }), { preconnect() {} }) },
+          ask: async () => 'yes', setAutomatic: async () => {} };
+        using copy = new Database(fresh.paths.databasePath);
+        copy.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim',?)", [JSON.stringify({ owner: attempt, operation: 'update', claimed_at: 0 })]);
+        await expect(operateServer(restored, 'manual')).rejects.toThrow('Recover a self-hosted update');
+        copy.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+        await expect(operateServer(restored, 'manual')).rejects.toThrow('Machine here');
+        expect(localProgram(fresh.home)).toBeNull();
+        copy.run(renderOperatorSql(reportServerUpdateSql(job, { result: 'abandoned', reason: 'abandoned' }, Date.now())));
+        writeDeploymentMembership({ serverUrl: origin, machineId: 'new', memberId: 'admin', token: 'A'.repeat(43),
+          joinedAt: 1, updatedAt: 1 }, { mycoHome: fresh.home });
+        await startLocalService(fresh.spec, origin, restored.local, 'install');
+        await operateServer({ ...restored, releases: async () => (await options.releases()).map(r => ({ ...r, tag_name: 'myco/v' + old })) }, 'manual');
+        expect(bindingFile.read(fresh.home)?.machineId).toBe('new');
+        expect(copy.query('SELECT machine_id FROM server_operator').get()).toEqual({ machine_id: 'new' });
+        await expect(recover()).rejects.toThrow('myco server update --target local');
+        expect(attemptFile.read(f.home)).toBeNull();
+        expect(results()).toMatchObject([{ state: 'accepted', attempt }]);
+        fs.writeFileSync(resolveMachineIdPath(f.home), 'replacement');
+        await expect(startLocalService(f.spec, origin, local, 'install')).rejects.toThrow('uninstall');
+        uninstallService(f.spec, local.service);
+        await startLocalService(f.spec, origin, local, 'install');
+        const interactive = { ...options, ask: async () => 'yes', setAutomatic: async () => {},
+          releases: async () => (await options.releases()).map(r => ({ ...r, tag_name: 'myco/v' + old })) };
+        await operateServer(interactive, 'manual');
+        expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'no_update' }]);
+        continue;
+      }
+      if (phase === 'published') {
+        await startLocalService(f.spec, origin, local, 'install');
+        setPluginVersion(release);
+        try {
+          await expect(runServerProgram({ ...options, settings: async () => { throw new Error('unauthorized'); } }, attempt))
+            .rejects.toThrow('myco login');
+          expect(results()).toMatchObject([{ state: 'accepted', result: 'recovery_needed' }]);
+          const answers = [
+            { device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 5 },
+            { joined: true, memberId: 'owner', token: MYCO_TOKENS.member.format('a'.repeat(43)), tokenId: 'mt_device',
+              expiresAt: Date.now() + 100000, role: 'admin', projectId: null },
+          ];
+          expect(await login([origin, '--no-agents'], { mycoHome: f.home, machineId: 'here', cwd: f.root,
+            sleep: async () => {}, stdout: () => {}, fetch: Object.assign(async () => Response.json(answers.shift() ?? {}), { preconnect() {} }) })).toBe(true);
+          await runServerProgram(options, attempt);
+          const older = { ...local, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: old }), { preconnect() {} }) };
+          await operateServer({ ...options, local: older }, 'daily');
+          expect(row().servingRelease).toBe(old);
+          expect(results()).toHaveLength(1);
+          await operateServer(options, 'recover');
+        } finally { setPluginVersion(old); detach(); }
+      } else await recover();
+      if (phase === 'reported') {
+        for (const mode of ['source', 'rollback'] as const) {
+          await expect(withOperatorLock(f.home, 'local', () => settleAttempt(operatorFor(options), options, mode)))
+            .rejects.toThrow('does not support');
+        }
+        attemptFile.write(f.home, job);
+        await startLocalService(f.spec, origin, local, 'install');
+        await recover();
+        detach();
+      }
+      expect(row().servingRelease).toBe(release);
+      expect(results()).toEqual([{ state: 'settled', attempt, result: 'updated', successor: release }]);
+      expect(attemptFile.read(f.home)).toBeNull();
+      if (phase === 'reported') {
+        for (const step of ['directory', 'secrets', 'schema', 'record']) {
+          expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths, reached => {
+            if (reached === step) throw new Error('interrupted');
+          })).toThrow('interrupted');
+          expect(createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths).applied).toBe(0);
+          expect(row().servingRelease).toBe(release);
+          expect(results()).toMatchObject([{ attempt, result: 'updated' }]);
+        }
+      }
+    }
+  } finally { setPluginVersion(original); }
+}, 60_000);

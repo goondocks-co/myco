@@ -1,0 +1,64 @@
+import type { Ask } from '../setup/prompt.js';
+import type { UpdateReason } from '@goondocks/myco-shared/server-update';
+import type { RunOptions } from '../server/runner.js';
+import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
+import type { LocalPrepareDeps } from '../server/local-lifecycle.js';
+import type { OperatorDatabase } from '../server/cloudflare-operator.js';
+import { operatorState, type Binding, type Journal, type OperatorTarget } from '../runtime/operator-state.js';
+import type { ReleaseOptions } from './server-release.js';
+import { hostedOperator } from './hosted-operator.js';
+import { nativeOperator } from './native-operator.js';
+
+export type Opportunity = 'setup' | 'manual' | 'daily' | 'contact' | 'hint' | 'recover';
+export type Mode = Opportunity | 'source' | 'rollback' | 'apply';
+type CommonOptions = ReleaseOptions & {
+  ask?: Ask;
+  terminal?: RunOptions['output'];
+  settings: (origin: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  setAutomatic?: (origin: string, body: { proof: string; revision: number; automatic?: false }) => Promise<void>;
+};
+export type HostedOptions = CommonOptions & LifecycleOptions & { versionId?: string; message?: string; local?: never };
+export type NativeOptions = CommonOptions & { local: LocalPrepareDeps; report?: (line: string) => void; cpuLimit?: never };
+export type OperatorOptions = HostedOptions | NativeOptions;
+export type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
+export type Launch = Pick<Journal, 'program' | 'attempt'> | { program: string; attempt: null };
+export type Evidence = {
+  owner: string; requestId?: string; generation?: string; release: string; predecessor: string;
+  candidate?: string; cpuLimit?: boolean; stage: string;
+};
+export type Change = {
+  held: Binding & Pick<Journal, 'attempt' | 'id' | 'servingVersion' | 'servingRelease' | 'release' | 'cpuLimit'>;
+  job: Journal | null; receipt?: Evidence; equal: boolean; rollback: boolean;
+};
+export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {
+  target: OperatorTarget;
+  recovery: string;
+  resume?: (mode: Mode, row: Snapshot | null) => Promise<{ versionId?: string } | undefined>;
+  source?: () => Promise<void>;
+  bootstrap?: () => Promise<boolean>;
+  activate: (change: Change) => Promise<string | undefined>;
+  unchanged: (attempt: string, error?: unknown) => Promise<boolean>;
+  beforeChange?: (error: unknown) => boolean;
+  notice?: (error: unknown) => string | undefined;
+  refusal?: (error: unknown) => UpdateReason | undefined;
+};
+export type Operator = {
+  target: OperatorTarget;
+  open?: boolean;
+  evidence?: Evidence[];
+  reopen?: (row: Snapshot) => void;
+  owns?: (receipt: Evidence) => boolean;
+  retire?: (owners: string[]) => void;
+  connect: () => Promise<Database>;
+  initial?: (mode: Mode, binding: Binding | null, legacy?: boolean) => Promise<{ launch?: Launch; bind?: boolean } | undefined>;
+  allowScript?: boolean;
+  prune: () => void;
+};
+
+export function operatorFor(options: OperatorOptions): Operator {
+  return options.local ? nativeOperator(options) : hostedOperator(options);
+}
+
+export function stateFor(options: OperatorOptions) {
+  return operatorState(options.local ? 'local' : 'cloudflare');
+}

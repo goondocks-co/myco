@@ -1,0 +1,99 @@
+import fs from 'node:fs';
+import { maintenanceClaimOf, PLACEMENT_OPERATION } from '@goondocks/myco-server/hosted';
+import { operatorRows, volumeMetaValue, withNativeStore, stampedSchemaVersion } from '@goondocks/myco-server/native';
+import { servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import { operatorAccess, OperatorRefusal } from './cloudflare-operator.js';
+import { assertRecordServable, localDeploymentId, peekLocalPaths, readLocalRecord } from './local.js';
+import { localOwner, localProgram, ownsService, selectLocalProgram } from './local-program.js';
+import { liveServeHolder, localServiceSpec, type LocalPrepareDeps } from './local-lifecycle.js';
+import { LocalVolume } from './local-volume.js';
+import { assertServiceTargetHome, completeServerTaskUpdate, installedServiceProgram } from './service.js';
+import { type LocalChange, updateLocalService } from './local-update.js';
+
+export const LOCAL_UPDATE_RECOVERY = 'See “Recover a self-hosted update” in docs/self-hosting.md.';
+
+class ServiceRefusal extends OperatorRefusal { override readonly paused = true; }
+
+export function localTarget(home: string, deps: LocalPrepareDeps) {
+  const paths = peekLocalPaths(home);
+  const record = readLocalRecord(paths);
+  assertRecordServable(record);
+  const deployment = localDeploymentId(paths, deps.native);
+  if (!deployment) throw new ServiceRefusal('Missing local Deployment identity.');
+  const origin = new URL(record.origin ?? `http://127.0.0.1:${record.port}`).origin;
+  return { target: 'local' as const, origin, volume: fs.realpathSync(paths.root), deployment };
+}
+
+export function localDatabase(home: string, deps: LocalPrepareDeps) {
+  const paths = peekLocalPaths(home);
+  const target = localTarget(home, deps);
+  const volume = new LocalVolume(paths);
+  const claim = volumeMetaValue(paths.databasePath, 'maintenance_claim', deps.native);
+  if (claim && maintenanceClaimOf(claim)?.operation !== PLACEMENT_OPERATION) {
+    throw new ServiceRefusal('This volume holds a maintenance claim. Run myco server status --target local. ' + LOCAL_UPDATE_RECOVERY);
+  }
+  const check = () => {
+    if (JSON.stringify(target) !== JSON.stringify(localTarget(home, deps))) throw new Error('The local Deployment changed.');
+  };
+  const rows = (command: OperatorSql) => volume.reading(async () => {
+    check();
+    return withNativeStore(paths.databasePath, { mode: 'write', native: deps.native }, db => operatorRows(db, command));
+  });
+  const loopback = `http://127.0.0.1:${readLocalRecord(paths).port}`;
+  const access = operatorAccess(rows, target.origin, deps.fetchImpl);
+  const listener = operatorAccess(rows, loopback, deps.fetchImpl);
+  const requirePin = () => {
+    const selected = localProgram(home);
+    if (!selected || !fs.existsSync(selected.program)) throw new ServiceRefusal('The server program is missing. Run myco server install --target local.');
+    if (selected.owner !== localOwner(home)) throw new ServiceRefusal('The service belongs to another account or machine. Run myco server update --target local as its owner. ' + LOCAL_UPDATE_RECOVERY);
+    return selected;
+  };
+  const service = () => {
+    check();
+    const spec = localServiceSpec(home, deps);
+    const holder = liveServeHolder(paths.root);
+    if (!holder) throw new ServiceRefusal('The service is not running. Run myco server install --target local.');
+    if (!ownsService(spec, holder.pid, deps.service)) {
+      throw new ServiceRefusal('This process is running in a terminal or under another account. Stop it and run myco server install --target local as the service owner.');
+    }
+    assertServiceTargetHome(spec, deps.service);
+    return spec;
+  };
+  const live = async () => {
+    requirePin();
+    service();
+    const health = await listener.release();
+    if (!health) throw new ServiceRefusal('The local service did not name its release. Run myco server status --target local.');
+    const release = servingRelease(health);
+    return { servingVersion: release, servingRelease: release };
+  };
+  const resumed = async (release: string, program: string, predecessor?: string) => {
+    if (!liveServeHolder(paths.root)) return false;
+    const spec = service();
+    const serving = await listener.release();
+    if (serving === release && installedServiceProgram(spec, deps.service) === program) {
+      selectLocalProgram(home, release);
+      if ((deps.service?.platform ?? process.platform) === 'win32') completeServerTaskUpdate(spec, deps.service);
+      return true;
+    }
+    if (predecessor && serving !== predecessor) throw new Error('Unexpected local service release.');
+    return false;
+  };
+  return {
+    ...access, target, live, resumed,
+    refusal: (error: unknown) => error instanceof ServiceRefusal ? 'manual_update' as const : undefined,
+    schema: () => stampedSchemaVersion(paths.databasePath, deps.native),
+    async deploy(change: LocalChange, predecessor: string) {
+      check();
+      requirePin();
+      if (change.restart && await resumed(change.release, change.program, predecessor)) return change.release;
+      if (!change.restart && (await live()).servingRelease !== predecessor) {
+        throw new Error('Unexpected local service release.');
+      }
+      await updateLocalService(home, deps, { ...change, predecessor, beforeStop(schema) { check(); change.beforeStop(schema); } });
+      service();
+      await listener.confirm(change.release);
+      return change.release;
+    },
+  };
+}

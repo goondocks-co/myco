@@ -1,3 +1,5 @@
+import { restoreServerRelease } from '../upgrade/server-release.js';
+import { localProgram } from '../server/local-program.js';
 import { createHostedServer, localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
@@ -35,7 +37,6 @@ import {
 } from '../server/local.js';
 import { withLocalDiagnosticStore,withCloudflareDiagnosticStore,localUnplacedContextRecords, cloudflareUnplacedContextRecords, hookPlacementStatusLine } from '../server/hook-placement-status.js';
 import { localServiceSpec, startLocalService, type LocalLifecycleDeps } from '../server/local-lifecycle.js';
-import { updateLocalService } from '../server/local-update.js';
 import { keptArtifacts } from '../server/local-artifacts.js';
 import { carriedNative, carriedNativeIfAny, runLocalDeployment } from '../server/local-run.js';
 import { requireNativeDeps } from '../runtime/native-deps.js';
@@ -362,7 +363,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       if (command === 'install') {
         const spec = localSpec();
         const record = readLocalRecord(paths);
-        const outcome = await startLocalService(spec, `http://127.0.0.1:${record.port}`, { ...deps.local, log: console.log }, 'install');
+        const outcome = await startLocalService(spec, `http://127.0.0.1:${record.port}`, { ...deps.local, restoreProgram: release => restoreServerRelease(resolveMycoHome(), release), log: console.log }, 'install');
         console.log('Deployment installed and running.');
         console.log(`  Unit:       ${outcome.unitFile}`);
         console.log(`  Logs:       ${servicePaths(spec, deps.local?.service?.platform).outLog}`);
@@ -380,11 +381,14 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       if (command === 'status') {
         if (!localDeploymentPresent(paths)) { console.log('No Deployment on this machine. `myco server create --target local` provisions one.'); return; }
         const record = readLocalRecord(paths);
+        localAttempt(resolveMycoHome(), 'local');
         const service = statusOfService(localSpec(), deps.local?.service);
         console.log('\nDeployment');
         console.log(`  Directory:  ${paths.root}`);
         console.log(`  Address:    ${record.origin ?? `http://127.0.0.1:${record.port}`}`);
         console.log(`  Service:    ${service.loaded ? 'running at login' : service.detail ?? 'not installed'}`);
+        const pin = localProgram(resolveMycoHome());
+        console.log('  Program:    ' + (pin ? pin.release + ' (own copy)' : 'follows this machine’s binary. Run myco server update --target local.'));
         console.log(await hookPlacementStatusLine(() => localUnplacedContextRecords(paths, carriedNative())));
         console.log(await operatorBudgetLine(()=>localBudgetStatus(paths,carriedNative())));
         await reportOperatorHold(localRecoveryHold(paths, carriedNative()));
@@ -393,8 +397,8 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       }
 
       if (command === 'update') {
-        const applied = await updateLocalService(resolveMycoHome(), { ...deps.local, native: carriedNative(), log: console.log });
-        console.log(applied === 0 ? 'Deployment already current.' : `Deployment updated; ${applied} schema step${applied === 1 ? '' : 's'} applied.`);
+        if (flags.has('source-commit')) fail('--source-commit requires --target cloudflare.');
+        await manualUpdate({ local: { ...deps.local, native: carriedNative(), log: console.log }, report: console.log });
         return;
       }
 

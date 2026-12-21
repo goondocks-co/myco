@@ -28,7 +28,7 @@ export function operatorTarget(record: DeploymentRecord) {
     worker: record.workerName, database: record.databaseId, databaseName: record.databaseName };
 }
 
-export class OperatorRefusal extends Error {}
+export class OperatorRefusal extends Error { readonly paused: boolean = false; }
 
 function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
   return { run(command, args, run) {
@@ -71,34 +71,42 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   }
   const rows = (command: OperatorSql) => queryCloudflareDatabase({ ...database, sql: renderOperatorSql(command), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
-  const health = async (timeoutMs: number) => {
-    const response = await (options.fetchImpl ?? fetch)(target.origin + '/health',
-      { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
-    return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
-  };
+  const access = operatorAccess(rows, target.origin, options.fetchImpl, { retry: options.readRetry });
   return {
     database, target, traffic,
-    tracked: async () => z.array(z.unknown()).parse(await rows(requestTablesSql())).length > 0,
-    read: () => readOperator(database),
-    async write(command: OperatorSql | null) {
-      if (!command) return undefined;
-      return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)
-        .parse(await rows(command))[0];
-    },
+    ...access,
     async live() {
       const servingVersion = await traffic();
       if (!servingVersion) throw new Error('The server needs one Worker at 100% of traffic.');
       const evidence = await cloudflareVersionEvidence(database, record, servingVersion);
       if (evidence) return { servingVersion, servingRelease: servingRelease(evidence.release) };
       // A secret change makes a Worker version without Myco's message. The code still names its release.
-      const release = await health(OPERATOR_AUTH_TIMEOUT_MS);
+      const release = await access.release();
       if (!release) throw new Error('The server address did not name the serving release.');
       return { servingVersion, servingRelease: servingRelease(release) };
     },
-    async confirm(release: string) {
-      const healthy = await readCloudflarePropagation({
-        retry: options.readRetry,
-        read: async timeoutMs => await health(timeoutMs) === release,
+  };
+}
+
+export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>, origin: string, fetchImpl = fetch, propagation?: { retry?: LifecycleOptions['readRetry'] }) {
+  const release = async (timeoutMs = OPERATOR_AUTH_TIMEOUT_MS) => {
+    const response = await fetchImpl(origin + '/health',
+      { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
+  };
+  return {
+    release,
+    tracked: async () => z.array(z.unknown()).parse(await rows(requestTablesSql())).length > 0,
+    read: async () => snapshot.parse(await rows(operatorSnapshotSql()))[0],
+    async write(command: OperatorSql | null) {
+      if (!command) return undefined;
+      return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)
+        .parse(await rows(command))[0];
+    },
+    async confirm(expected: string) {
+      const read = async (timeoutMs?: number) => await release(timeoutMs) === expected;
+      const healthy = !propagation ? await read() : await readCloudflarePropagation({
+        retry: propagation.retry, read,
         confirmed: value => value,
         retryError: () => true,
       });

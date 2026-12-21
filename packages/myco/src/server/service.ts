@@ -24,7 +24,7 @@ import { readWindowsAction, writeWindowsAction, type WindowsAction } from '../ru
 import { logFiles, SERVER_ARGS } from '../runtime/service-arguments.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import nodeFs from 'node:fs';
-const { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } = nodeFs;
+const { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } = nodeFs;
 import path from 'node:path';
 import { commandArgument, commandLine, systemdEnvironment, systemdWords } from '@goondocks/myco-shared/shell-command';
 import { homedir } from 'node:os';
@@ -614,7 +614,7 @@ function windowsRegistration(spec: ServiceSpec, runner: ServiceRunner): { regist
       "if ($_.Exception.GetBaseException().HResult -ne " + HRESULT_FILE_NOT_FOUND + ") { throw }; 'absent'; exit 0 }",
     '[int]$task.State',
   ].join('; ');
-  const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
   if (result.error || result.status !== 0) throw taskReadFailure(spec, result);
   const state = serviceOutput(result).trim();
   if (query.status !== 0) {
@@ -698,7 +698,7 @@ function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): Comma
 const taskPublication = (unitFile: string) => unitFile + '.publishing';
 const taskBytes = (xml: string) => Buffer.from('\uFEFF' + xml, 'utf16le');
 
-function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: string, previous: WindowsSnapshot, publication = taskBytes(xml)): ServiceOutcome {
+function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publishOnly?: boolean }, xml: string, previous: WindowsSnapshot, publication = taskBytes(xml)): ServiceOutcome {
   const runner = options.runner ?? platformRunner;
   const { unitFile, logDir } = servicePaths(spec, 'win32');
   const expected = ownedTask(spec, xml);
@@ -726,13 +726,17 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: st
       const pending = { previous: previous.file, next: serviceOutput({ stdoutBytes: publication }) };
       atomicWriteFileSync(journal, JSON.stringify(pending), { mode: 0o600, durable: true });
     }
-    if (running) { checkedTask(runner, commands.end); ended = true; }
+    if (running && !options.publishOnly) { checkedTask(runner, commands.end); ended = true; }
     create(xml);
     replaced = true;
     const registered = serviceAction(spec, serviceOutput(checkedTask(runner, commands.query)));
     if (JSON.stringify(expected) !== JSON.stringify(registered)) throw new Error('Task Scheduler registered a different action');
     atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
     published = true;
+    if (options.publishOnly) {
+      rmSync(journal, { force: true });
+      return { unitFile, loaded: true, running: !!running, changed: true };
+    }
     checkedTask(runner, commands.run);
     started = true;
     const state = statusOfService(spec, { ...options, inspectMissing: true });
@@ -797,7 +801,7 @@ export interface InstallOptions extends ServiceOptions {
  * Write the unit and hand it to the platform, which starts it, or restarts it
  * where it was already running.
  */
-export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions, previous): ServiceOutcome => {
+function publishService(spec: ServiceSpec, options: InstallOptions & { publishOnly?: boolean }, previous: WindowsSnapshot): ServiceOutcome {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   assertInstalledBinary(spec.binaryPath, platform);
@@ -810,8 +814,9 @@ export const installService = serviceMutation((spec: ServiceSpec, options: Insta
   }
   mkdirSync(path.dirname(paths.unitFile), { recursive: true });
   mkdirSync(paths.logDir, { recursive: true });
-  writeFileSync(paths.unitFile, unit, { mode: 0o600 });
+  atomicWriteFileSync(paths.unitFile, unit, { mode: 0o600, durable: true });
 
+  if (options.publishOnly) return { unitFile: paths.unitFile, loaded: true, running: false, changed: true };
   const { load } = lifecycleCommands(spec.unit, paths, platform);
   for (const [command, ...args] of load) {
     const result = runner(command!, args);
@@ -823,7 +828,44 @@ export const installService = serviceMutation((spec: ServiceSpec, options: Insta
   }
   const verify = statusOfService(spec, options);
   return { unitFile: paths.unitFile, loaded: verify.loaded, running: verify.running, changed: true, ...(verify.detail === undefined ? {} : { detail: verify.detail }) };
+}
+
+export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions, previous) =>
+  publishService(spec, options, previous));
+
+/** Publish the boot action before stopping this instance. Keep login startup enabled. */
+export const pauseForServerUpdate = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { published: () => void }, previous) => {
+  const platform = options.platform ?? process.platform;
+  const published = publishService(spec, { ...options, publishOnly: true }, previous);
+  if (!published.loaded) throw new Error(published.detail ?? 'Could not publish the server program.');
+  options.published();
+  const runner = options.runner ?? platformRunner;
+  if (platform === 'win32') {
+    if (previous.running) checkedTask(runner, windowsCommands(spec.unit).end);
+  } else if (platform === 'linux') {
+    runner('systemctl', ['--user', 'stop', spec.unit.unitName + '.service']);
+  } else {
+    runner('launchctl', ['unload', published.unitFile]);
+  }
 });
+
+/** The program selected for the next login. An unreadable unit cannot authorize pruning. */
+export function installedServiceProgram(spec: ServiceSpec, options: ServiceOptions = {}) {
+  const platform = options.platform ?? process.platform;
+  const file = servicePaths(spec, platform).unitFile;
+  if (platform === 'win32') {
+    const state = windowsSnapshot(spec, options);
+    const source = state.registered ?? state.file;
+    return source && ownedTask(spec, source).binaryPath;
+  }
+  if (!existsSync(file)) return undefined;
+  const source = readFileSync(file, 'utf8');
+  const program = platform === 'linux'
+    ? systemdWords(/^ExecStart=(.*)$/m.exec(source)?.[1] ?? '')?.[0]
+    : xmlUnescape(/<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(source)?.[1] ?? '');
+  if (!program) throw new Error('Cannot identify the installed service program.');
+  return program;
+}
 
 /** Stop the running service without removing its unit, for an operator acting on the volume underneath it. */
 export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { saveTask?: (backup: WindowsTaskBackup) => void }, previous): void => {
@@ -936,7 +978,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
   const paths = servicePaths(spec, platform);
   const installed = existsSync(paths.unitFile);
   if (!installed && options.inspectMissing !== true) return { installed, loaded: false, running: false, detail: 'no service unit is installed' };
-  const ask = (probe: readonly string[]): CommandResult => runner(probe[0]!, probe.slice(1));
+  const ask = (probe: readonly string[]): CommandResult => runner(probe[0]!, probe.slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
   let loaded: CommandResult;
   let running: boolean;
   let pid: number | undefined;

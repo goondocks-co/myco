@@ -113,8 +113,8 @@ export function resolveGitHubUser(run: GhRunner = defaultGhRunner): string {
  *
  * @returns the machine ID string
  */
-export function getMachineId(): string {
-  const cachePath = resolveMachineIdPath();
+export function getMachineId(home?: string): string {
+  const cachePath = resolveMachineIdPath(home);
   // The path above is resolved on every call. A hit returns the id without reading machine_id.
   if (cachedMachineId?.path === cachePath) return cachedMachineId.id;
 

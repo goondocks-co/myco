@@ -298,16 +298,15 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     }
     if (file.answers.role === 'create') file.answers.root ??= statusRepository(deps.cwd ?? process.cwd());
     saveSetupFile(home, file);
-    const operator = file.answers.role === 'create' && file.answers.target === 'cloudflare'
-      ? await import('./server-operator.js') : undefined;
-    await operator?.setupOperator(home, undefined, deps);
+    const operator = file.answers.role === 'create' ? await import('./server-operator.js') : undefined;
+    if (file.answers.target === 'cloudflare') await operator?.setupOperator(home, undefined, deps, 'cloudflare');
     await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
-    if (operator && !options.yes) {
-      try { await operator.setupOperator(home, ask, deps); }
+    if (operator && ((file.answers.target === 'cloudflare' && !options.yes) || (file.answers.target === 'local' && file.answers.serve === 'service'))) {
+      try { await operator.setupOperator(home, options.yes ? undefined : ask, deps, file.answers.target); }
       catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        err(error instanceof operator.ConsentRefused ? message :
-          `This machine was not bound as the operator: ${message.replace(/\.$/, '')}. Run myco server update --target cloudflare to bind it.`);
+        err(error instanceof operator.ConsentRefused || (options.yes && file.answers.target === 'local') ? message :
+          `This machine was not bound as the operator: ${message.replace(/\.$/, '')}. Run myco server update --target ${file.answers.target} to bind it.`);
       }
     }
     return 0;

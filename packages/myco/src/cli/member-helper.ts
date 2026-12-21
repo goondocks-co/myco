@@ -1,4 +1,4 @@
-import { kickOperator } from './server-operator.js';
+import { kickOperator } from '../upgrade/operator-kick.js';
 import { protocolUpdatePending } from '../member/protocol-update.js';
 /**
  * `myco member helper (--project <id> | --join) --home <MYCO_HOME> [--after-failure]`: the member helper's own process

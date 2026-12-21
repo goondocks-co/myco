@@ -915,6 +915,7 @@
     "tests/server/local-lifecycle-inspection.test.ts": 103863,
     "tests/server/local-lifecycle-prepare.test.ts": 19841,
     "tests/server/local-lifecycle-preserve.test.ts": 32280,
+    "tests/server/local-operator.test.ts": 24500,
     "tests/server/local-owner.test.ts": 58779,
     "tests/server/local-recovery-choices.test.ts": 125292,
     "tests/server/local-recovery.test.ts": 173493,

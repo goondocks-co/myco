@@ -5,7 +5,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, readSet, write } from '../index.js';
 
 type Receipt = { id: string };
-const request = write<ReturnType<typeof personRequest>['values'], Receipt>({
+export const request = write<ReturnType<typeof personRequest>['values'], Receipt>({
   name: 'serverUpdates.request', sql: personRequestSql,
 });
 const cancel = write<[id: string, now: number, actor: string], Receipt>({

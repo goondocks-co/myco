@@ -11,7 +11,7 @@ import { defaultRunnerName, runnerRemovalWords, runnerServerUrl } from '@myco/cl
 import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, runRunnerService, type RunnerServiceDeps } from '@myco/cli/runner-service.js';
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
-import { legacyRunnerTask, servicePaths } from '@myco/server/service.js';
+import { legacyRunnerTask, SERVER_UNIT, servicePaths } from '@myco/server/service.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
@@ -20,7 +20,8 @@ import { planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { cloudflareOwnerLinked, setupCloudflareOwner } from '@myco/server/cloudflare-owner.js';
 import { registerGitHubApp, defaultAppName, hasPendingSignIn, observeRepositoryAccess, type RegisterOptions, type SignInTarget } from '@myco/server/github-app.js';
 import { DEFAULT_LOCAL_PORT, peekLocalPaths, readLocalRecord } from '@myco/server/local.js';
-import { prepareLocal, recoverLocalOwnerLink, localServiceSpec, LOCAL_SCHEMA_BEHIND, type LocalPrepareDeps, type LocalPreparePlan } from '@myco/server/local-lifecycle.js';
+import { plannedLocalProgram } from '@myco/server/local-program.js';
+import { prepareLocal, recoverLocalOwnerLink, LOCAL_SCHEMA_BEHIND, type LocalPrepareDeps, type LocalPreparePlan } from '@myco/server/local-lifecycle.js';
 import { localOwnerLinked, waitForOwnerLink, type LocalOwnerLink } from '@myco/server/local-owner.js';
 import { carriedNative } from '@myco/server/local-run.js';
 import { requireNativeDeps } from '@myco/runtime/native-deps.js';
@@ -473,9 +474,8 @@ const CREATE_STEPS: readonly SetupStep[] = [
       if (fact(ctx, 'deployment.owner')?.state !== 'complete') await consent(ctx, 'owner', { url: answers.url }, 'Next you become its owner. Open your private owner link? It works once and expires in 15 minutes.');
       if (answers.serve === 'service') {
         if (process.platform === 'win32') ctx.out(WINDOWS_SERVICE_NOTE);
-        const deps = localDeps(ctx);
-        const spec = localServiceSpec(ctx.home, deps);
-        await consent(ctx, 'local.service', { unit: spec.unit.label, binary: spec.binaryPath, home: ctx.home, url: answers.url }, 'Install and start your Myco whenever you log in?');
+        const { program } = plannedLocalProgram(ctx.home);
+        await consent(ctx, 'local.service', { unit: SERVER_UNIT.label, binary: program, home: ctx.home, url: answers.url }, 'Install and start your Myco whenever you log in?');
       }
       const plan = localPlan(ctx, signin);
       if (fact(ctx, 'deployment.owner')?.detail === 'pending-link') plan.owner = 'skip';

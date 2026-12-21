@@ -1,6 +1,6 @@
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import {
-  serverChannel, updateEligibility, type ServerChannel, type UpdateConflict, type UpdateTarget, type ServerUpdateState,
+  SERVER_UPDATE_STEPS, serverChannel, updateEligibility, type ServerChannel, type UpdateConflict, type UpdateTarget, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
 import { cancelServerUpdate, observeOperator, readServerUpdates, requestServerUpdate, updateHint } from '../db/server-updates/requests.js';
@@ -29,9 +29,14 @@ export const serverUpdates = {
       if (eligibility !== 'newer' && eligibility !== 'equal') state.newestRelease = null;
     }
     return { release: SERVER_RELEASE, ...policy,
+      ...(env.canUpdateServer?.() === false ? { manualUpdate: SERVER_UPDATE_STEPS.manual_update } : {}),
       policyRevision: (await settingsRevisions(snapshot))[SERVER_AUTOMATIC] ?? 0, ...state };
   },
   async requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget) {
+    if (env.canUpdateServer?.() === false) {
+      return { ...conflict('manual_update', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel),
+        nextStep: SERVER_UPDATE_STEPS.manual_update };
+    }
     const held = await observeOperator(env.db);
     if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);
     const serving = held.servingRelease;

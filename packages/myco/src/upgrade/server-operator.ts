@@ -3,50 +3,37 @@ import {
   SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest,
   refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason,
 } from '@goondocks/myco-shared/server-update';
-import { D1_STATEMENT_TIMEOUT_MS, VECTOR_FILTER_WAIT_MS, OPERATOR_NETWORK_RETRY_BUDGET_MS, readDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
-import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { binarySha256 } from '../install/adoption.js';
 import { readInstallMarker } from '../install/marker-reader.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
-import { observedIdentity, type OperatorDatabase } from '../server/cloudflare-operator.js';
-import { CLAIM_WAIT_MS } from '../server/cloudflare-maintenance.js';
-import { WORKER_UPDATE_RETRY_MS } from '../server/cloudflare-worker-update.js';
-import { D1_UPDATE_CEILING_MS } from '../server/cloudflare-migration-pacing.js';
-import { bootstrapCloudflareUpdates, cloudflareUpdateLines, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { systemRunner } from '../server/runner.js';
 import { readDeploymentMembership } from '../member/registry.js';
-import { AUTOMATIC_UPDATE_INTERVAL_MS } from '../member/automatic-update-state.js';
 import { confirm, type Ask } from '../setup/prompt.js';
 import { fetchMycoReleases } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
 import { resolve, stage } from './server-release.js';
-import { acceptedUpdate, matchesBinding, observation, preflight, settleAttempt, type OperatorOptions, type Opportunity } from './server-program.js';
-import { attemptFile, bindingFile, operatorHome, pruneOperatorPrograms, type Journal, type Binding } from '../runtime/operator-state.js';
-
-const SETTLEMENT_MS = 10 * D1_STATEMENT_TIMEOUT_MS;
-const PREFLIGHT_AND_ACTIVATION_MS = 2 * OPERATOR_NETWORK_RETRY_BUDGET_MS;
-export const SERVER_PROGRAM_TIMEOUT_MS = PREFLIGHT_AND_ACTIVATION_MS + VECTOR_FILTER_WAIT_MS + CLAIM_WAIT_MS
-  + D1_UPDATE_CEILING_MS + WORKER_UPDATE_RETRY_MS + SETTLEMENT_MS;
-
-export function discoveryDue(binding: Binding, now = Date.now()) {
-  return !binding.checked || now < binding.checked || now - binding.checked >= AUTOMATIC_UPDATE_INTERVAL_MS;
-}
+import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
+import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
+import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
+import type { Binding } from '../runtime/operator-state.js';
+import { observedIdentity } from '../server/cloudflare-operator.js';
 
 const consent = (ask: Ask) => confirm(ask, 'Should this machine keep the server up to date?', 'an interactive terminal');
 
 export class ConsentRefused extends Error {}
 
-async function bind(db: OperatorDatabase, options: OperatorOptions, setup: boolean) {
+async function bind(operator: Operator, db: Database, options: OperatorOptions, setup: boolean) {
   const home = options.mycoHome;
+  const { bindingFile } = stateFor(options);
   const membership = readDeploymentMembership(db.target.origin, home);
   if (!membership?.memberId) throw new Error('Sign in to this server with myco login before binding its operator.');
   const { machineId, memberId } = membership;
   let row = await db.read();
-  if (row.state === 'accepted') throw acceptedUpdate(row);
+  if (row.state === 'accepted') throw acceptedUpdate(db, row);
   const pickup = setup || (options.ask && await consent(options.ask));
-  if (!pickup && (row.fingerprint || !options.ask)) {
+  if (!pickup && (row.fingerprint || (!options.ask && !operator.allowScript))) {
     throw new Error('Run myco server update on the bound machine or bind this machine at a terminal.');
   }
   const automatic = pickup && options.ask && await confirm(options.ask,
@@ -63,7 +50,7 @@ async function bind(db: OperatorDatabase, options: OperatorOptions, setup: boole
   let receipt = await writeBinding();
   if (!receipt) {
     row = await db.read();
-    if (row.state === 'accepted') throw acceptedUpdate(row);
+    if (row.state === 'accepted') throw acceptedUpdate(db, row);
     if (!pickup && row.fingerprint) throw new Error('Another machine holds this server.');
     receipt = await writeBinding();
   }
@@ -84,8 +71,9 @@ async function bind(db: OperatorDatabase, options: OperatorOptions, setup: boole
   return binding;
 }
 
-async function prepare(db: OperatorDatabase, binding: Binding, options: OperatorOptions, mode: Opportunity) {
+async function prepare(operator: Operator, db: Database, binding: Binding, options: OperatorOptions, mode: Opportunity) {
   const home = options.mycoHome;
+  const { bindingFile, attemptFile } = stateFor(options);
   let row = await observation(db, binding);
   const live = { servingVersion: row.servingVersion, servingRelease: row.servingRelease };
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
@@ -127,74 +115,74 @@ async function prepare(db: OperatorDatabase, binding: Binding, options: Operator
   if (eligibility === 'equal' && !options.cpuLimit) {
     const job = { ...attempt, program: null, digest: null };
     attemptFile.write(home, job);
-    await outsideRunnerUpdate(home, () => settleAttempt(readDeploymentRecord(home)!, options, 'apply', db));
+    await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply', db));
     return null;
   }
   return stage(options, attempt, releases, refuse);
 }
 
-async function start(record: DeploymentRecord, options: OperatorOptions, mode: Opportunity) {
+async function start(operator: Operator, options: OperatorOptions, mode: Opportunity) {
   const home = options.mycoHome;
-  const settled = await settleAttempt(record, options, mode);
+  const settled = await settleAttempt(operator, options, mode);
   if (settled.stop) return settled.job;
   let { binding } = settled;
+  const initial = await operator.initial?.(mode, binding, settled.legacy);
+  if (initial) {
+    if (initial.bind) await bind(operator, await preflight(operator, options), options, false);
+    return initial.launch;
+  }
   if (mode === 'recover') return null;
   if (mode === 'setup' && (!options.ask || (!binding && !await consent(options.ask)))) return null;
   if (mode !== 'manual' && mode !== 'setup') {
     if (!binding?.automaticPickup) return null;
   }
-  const db = settled.db ?? await preflight(record, options);
-  if (mode === 'manual' && !binding) {
-    const updated = await outsideRunnerUpdate(home, () => bootstrapCloudflareUpdates(db.database));
-    if (updated) {
-      for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
-      options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
-      if (options.ask && await consent(options.ask)) {
-        const current = readDeploymentRecord(home);
-        if (!current) throw new Error('Missing the updated deployment record.');
-        await bind(await preflight(current, options), options, true);
-      }
-      return null;
+  const db = settled.db ?? await preflight(operator, options);
+  if (mode === 'manual' && !binding && db.bootstrap && await outsideRunnerUpdate(home, db.bootstrap)) {
+    if (options.ask && await consent(options.ask)) {
+      const current = operatorFor(options);
+      await bind(current, await preflight(current, options), options, true);
     }
+    return null;
   }
   if (binding && options.ask && (mode === 'setup' || mode === 'manual')) {
     const row = await db.read();
-    if (!matchesBinding(row, binding) || !binding.automaticPickup) {
-      if (await consent(options.ask)) binding = await bind(db, options, true);
+    const signedIn = readDeploymentMembership(binding.origin, home);
+    const changed = signedIn && (signedIn.machineId !== binding.machineId || signedIn.memberId !== binding.memberId);
+    if (!matchesBinding(row, binding) || !binding.automaticPickup || changed) {
+      if (await consent(options.ask)) binding = await bind(operator, db, options, true);
       else if (mode === 'setup') return null;
-      else if (!matchesBinding(row, binding)) throw new Error('Another machine holds this server.');
+      else if (!matchesBinding(row, binding) || changed) throw new Error('Another machine holds this server. Run myco server update at a terminal to bind this machine.');
     }
   }
-  binding ??= await bind(db, options, mode === 'setup');
+  binding ??= await bind(operator, db, options, mode === 'setup');
   if (!binding || mode === 'setup') return null;
-  return prepare(db, binding, options, mode);
+  return prepare(operator, db, binding, options, mode);
 }
 
 export async function operateServer(options: OperatorOptions, mode: Opportunity) {
-  const home = options.mycoHome;
-  const job = await withCloudflareOperation(home, async () => {
-    const record = readDeploymentRecord(home);
-    if (!record) throw new Error('Missing Cloudflare deployment record.');
-    const next = await start(record, options, mode);
-    if (!next) pruneOperatorPrograms(home);
+  const job = await operatorAction(options, async operator => {
+    const next = await start(operator, options, mode);
+    if (!next) operator.prune();
     return next;
   });
   if (job) await launch(options, job);
 }
 
-async function launch(options: OperatorOptions, job: Journal) {
+async function launch(options: OperatorOptions, job: Launch) {
   const home = options.mycoHome;
+  const { operatorHome, command } = stateFor(options);
   if (!job.program) throw new Error('Missing server update program.');
-  const result = await systemRunner().run(job.program, ['server', '__operator', 'apply', home, job.attempt],
+  const action = job.attempt ? ['apply', home, job.attempt] : ['recover', home];
+  const result = await systemRunner().run(job.program, [...command, ...action],
     { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
-  try { withCloudflareOperation(home, () => pruneOperatorPrograms(home)); }
+  try { await operatorAction(options, async operator => operator.prune()); }
   catch (error) { console.error('Could not clean up staged server programs:', error); }
   if (result.stdout) options.report?.(result.stdout.trim());
   if (result.code !== 0) throw new Error(result.stderr.trim() || 'Server update interrupted. Check myco server status.');
 }
 
 /** Only the installed checkout that the owner verified may deploy its embedded Worker. */
-export async function deploySource(options: OperatorOptions, commit: string) {
+export async function deploySource(options: HostedOptions, commit: string) {
   const home = options.mycoHome;
   const marker = readInstallMarker(home, true);
   if (process.env.CI || process.platform !== 'darwin' || marker?.source !== 'checkout' || marker.commit !== commit ||
@@ -202,15 +190,12 @@ export async function deploySource(options: OperatorOptions, commit: string) {
       !isRunningExecutable(marker.bin) || binarySha256(marker.bin) !== marker.binary_sha256.toLowerCase()) {
     throw new Error('Source deployment requires the verified installation from make source-deploy.');
   }
-  const pending = await withCloudflareOperation(home, () => outsideRunnerUpdate(home, async () => {
-    const record = readDeploymentRecord(home);
-    if (!record) throw new Error('Missing Cloudflare deployment record.');
-    const settled = await settleAttempt(record, options, 'source');
+  const pending = await operatorAction(options, operator => outsideRunnerUpdate(home, async () => {
+    const settled = await settleAttempt(operator, options, 'source');
     if (settled.stop) return settled;
-    const db = settled.db ?? await preflight(record, options);
-    const result = await updateCloudflareDeployment({ ...db.database, sourceDeploy: true });
-    for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
-    if (!result.versionId) throw new Error('Missing source deployment version.');
+    const db = settled.db ?? await preflight(operator, options);
+    if (!db.source) throw new Error('Source deployment unavailable.');
+    await db.source();
     if (settled.binding) await observation(db, settled.binding);
   }));
   if (pending) {

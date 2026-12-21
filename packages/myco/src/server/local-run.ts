@@ -11,6 +11,8 @@
  * extension the per-target entry embedded, and the dashboard travels as a
  * generated module. A Deployment started this way locates nothing on the host.
  */
+import path from 'node:path';
+import { managedLocalService } from './local-program.js';
 import nodeFs from 'node:fs';
 const { mkdirSync } = nodeFs;
 import {
@@ -136,7 +138,9 @@ export async function runLocalDeployment(paths = resolveLocalPaths()): Promise<L
       // This Deployment produces its own recovery artifacts, in child processes it owns: the capability is handed
       // in from here, where paths and processes are this package's business, and stopped with the Deployment.
       const artifacts = new LocalArtifacts({ paths, native, report: (line) => console.error(line) });
+      const managed = await managedLocalService(path.dirname(path.dirname(paths.root)));
       const started = await startDeployment({ ...options, recovery: artifacts,
+        canUpdateServer: () => managed,
         beforeStop: () => artifacts.stop() });
       // A settled attempt asks for a wake, so the hold deferring deletion on this volume is settled at the next
       // tick rather than the next hour. The wake is the Deployment's own and exists only once it is up.

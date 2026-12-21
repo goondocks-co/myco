@@ -5,6 +5,7 @@ import type { CommandResult, ServiceRunner } from '@myco/server/service.js';
 export interface RecordingPlatform {
   runner: ServiceRunner;
   commands: string[];
+  enabled: Set<string>;
   loaded: Set<string>;
   running: Set<string>;
   dies: Set<string>;
@@ -14,6 +15,7 @@ export interface RecordingPlatform {
 export function recordingPlatform(): RecordingPlatform {
   const xml = new Map<string, Uint8Array>();
   const commands: string[] = [];
+  const enabled = new Set<string>();
   const loaded = new Set<string>();
   const running = new Set<string>();
   const dies = new Set<string>();
@@ -25,6 +27,12 @@ export function recordingPlatform(): RecordingPlatform {
     const line = [command, ...args].join(' ');
     commands.push(line);
     const name = nameOf(args.at(-1) ?? '');
+    if (args[0] === 'service-run' && args[1] === '--check') return { status: 0, stdout: 'service-run' };
+    if (line.startsWith('systemctl --user show') && args.includes('--property=MainPID')) {
+      return { status: 0, stdout: running.has(nameOf(args[2]!)) ? '4242' : '0' };
+    }
+    if (line.startsWith('launchctl load -w') || line.startsWith('systemctl --user enable')) enabled.add(name);
+    if (line.startsWith('launchctl unload -w') || line.startsWith('systemctl --user disable')) enabled.delete(name);
     if (line.startsWith('launchctl load')) { loaded.add(name); start(name); }
     else if (line.startsWith('launchctl unload') || line.startsWith('launchctl remove')) drop(name);
     else if (line.startsWith('launchctl print')) return { status: loaded.has(name) ? 0 : 113 };
@@ -40,11 +48,16 @@ export function recordingPlatform(): RecordingPlatform {
     else if (line.startsWith('schtasks /Create')) {
       const task = args[args.indexOf('/TN') + 1]!;
       xml.set(task, fs.readFileSync(args[args.indexOf('/XML') + 1]!));
+      enabled.add(task);
       loaded.add(task);
     }
     else if (line.startsWith('schtasks /End')) running.delete(args[args.indexOf('/TN') + 1]!);
     else if (line.startsWith('schtasks /Run')) start(args[args.indexOf('/TN') + 1]!);
-    else if (line.startsWith('schtasks /Delete')) drop(args[args.indexOf('/TN') + 1]!);
+    else if (line.startsWith('schtasks /Delete')) {
+      const task = args[args.indexOf('/TN') + 1]!;
+      enabled.delete(task);
+      drop(task);
+    }
     else if (line.startsWith('schtasks /Query') && args.includes('/XML')) return { stdoutBytes: xml.get(args[args.indexOf('/TN') + 1]!), status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('schtasks /Query')) return { status: loaded.has(args[args.indexOf('/TN') + 1]!) ? 0 : 1 };
     else if (line.startsWith('powershell.exe')) {
@@ -53,5 +66,5 @@ export function recordingPlatform(): RecordingPlatform {
     }
     return { status: 0 };
   };
-  return { runner, commands, loaded, running, dies, starts };
+  return { runner, commands, enabled, loaded, running, dies, starts };
 }

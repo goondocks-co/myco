@@ -8,6 +8,7 @@ export const SERVER_UPDATE_PROTOCOL = 1;
 export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
 export const SERVER_UPDATE_RESULTS = ['updated', 'no_update', 'refused', 'failed', 'recovery_needed', 'abandoned'] as const;
 export const SERVER_UPDATE_STEPS = {
+  manual_update: 'Update this server with myco server update on its machine.',
   invalid_release: 'Choose a published release.',
   older_release: 'Choose the serving release or a newer one.',
   wrong_channel: 'Choose a release on the server’s channel.',
@@ -51,7 +52,8 @@ export function updateEligibility(release: string, serving: string, channel: Ser
 }
 export type UpdateConflict = {
   error: 'update_conflict';
-  cause: Exclude<ReturnType<typeof updateEligibility>, 'equal' | 'newer'> | 'no_operator' | 'request_open' |
+  nextStep?: string;
+  cause: 'manual_update' | Exclude<ReturnType<typeof updateEligibility>, 'equal' | 'newer'> | 'no_operator' | 'request_open' |
     'serving_mismatch' | 'not_pending' | 'observation_changed';
   serving: string; requested: string; channel: ServerChannel;
 };
@@ -78,7 +80,7 @@ function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
     nextStep: z.nullable(word(Object.values(SERVER_UPDATE_STEPS))), reportedAt: optionalTime,
   });
   return object({
-    release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
+    manualUpdate: z.optional(text), release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
     newestRelease: z.nullable(releaseName), lastRequest: z.nullable(request),
     operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName) })),
   });
@@ -118,17 +120,13 @@ export function renderOperatorSql({ sql, values }: OperatorSql): string {
 
 /** One row when the live database records update requests, none before it does. */
 export function requestTablesSql(): OperatorSql {
-  return { sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'", values: [] };
+  return { sql: operatorStatements.tables, values: [] };
 }
 
 /** One snapshot includes the policy even before a machine binds, and any open admission during recovery. */
 export function operatorSnapshotSql(): OperatorSql {
   return {
-    sql: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
-      o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
-      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor
-      FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
-      LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
+    sql: operatorStatements.snapshot,
     values: [],
   };
 }
@@ -137,15 +135,11 @@ export function bindOperatorSql(binding: OperatorBinding, now: number, prior: Id
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
   const values = [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease];
   if (prior) return {
-    sql: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,
-      serving_version=?9,serving_release=?10,generation=lower(hex(randomblob(16)))
-      WHERE ${operator} AND ${unfenced} AND ${unaccepted} RETURNING id,generation`,
+    sql: operatorStatements.rebind,
     values: [...identity(prior), ...values],
   };
   return {
-    sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
-      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND ${unaccepted}
-      ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
+    sql: operatorStatements.bind,
     values,
   };
 }
@@ -181,8 +175,7 @@ export function observeReleaseSql(held: Observation, release: string, now: numbe
   if (held.newestRelease && updateEligibility(held.newestRelease, held.servingRelease, channel) === 'newer'
     && compareReleaseVersions(release, held.newestRelease) < 0) return null;
   return {
-    sql: `UPDATE server_operator SET newest_release=?7,last_seen_at=max(coalesce(last_seen_at,0),?8)
-      WHERE ${discovery} RETURNING id`, values: [...observed(held), release, now],
+    sql: operatorStatements.observe, values: [...observed(held), release, now],
   };
 }
 
@@ -192,11 +185,7 @@ export function automaticRequestSql(held: Observation, id: string, now: number):
   if (held.servingRelease === 'source' || !held.newestRelease ||
     updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
   return {
-    sql: `${insert}
-      SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
-      WHERE ${discovery} AND ${automatic} AND ${idle}
-      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.state='settled'
-        FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
+    sql: operatorStatements.automatic,
     values: [...observed(held), id, channel, now],
   };
 }
@@ -208,10 +197,7 @@ export function acceptServerUpdateSql(held: UpdateAttempt & UpdateTarget & Pick<
   const eligibility = updateEligibility(held.release, held.servingRelease, channel);
   if (channel !== held.channel || (eligibility !== 'newer' && eligibility !== 'equal')) return null;
   return {
-    sql: `UPDATE server_update_requests SET state='accepted',attempt=?7,predecessor=?2,accepted_at=?8
-      WHERE ${pending} AND protocol=${SERVER_UPDATE_PROTOCOL} AND server_update_requests.release=?9 AND server_update_requests.channel=?10
-      AND ${unfenced} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator} AND ${policy})
-      AND (requested_by IS NOT NULL OR ${automatic}) RETURNING id`,
+    sql: operatorStatements.accept,
     values: [...identity(held), held.configuredChannel, held.id, held.attempt, now, held.release, held.channel],
   };
 }
@@ -224,9 +210,7 @@ function explanation(reason: UpdateReason) {
 /** An operator can decline an ineligible request before taking ownership, even during maintenance. */
 export function refuseServerUpdateSql(held: UpdateAttempt, reason: UpdateReason, now: number): OperatorSql {
   return {
-    sql: `UPDATE server_update_requests SET state='settled',attempt=?5,predecessor=?2,reported_at=?7,
-        result='refused',reason=?8,next_step=?9
-      WHERE ${pending} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator}) RETURNING id`,
+    sql: operatorStatements.refuse,
     values: [...identity(held), held.attempt, held.id, now, ...explanation(reason)],
   };
 }
@@ -235,13 +219,7 @@ export function refuseServerUpdateSql(held: UpdateAttempt, reason: UpdateReason,
 export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt' | 'generation'>, outcome: UpdateResult, now: number): OperatorSql {
   const success = outcome.result === 'updated' || outcome.result === 'no_update';
   return {
-    sql: `UPDATE server_update_requests SET result=?3,reason=?4,next_step=?5,reported_at=?6,
-        state=CASE WHEN ?3='recovery_needed' THEN 'accepted' ELSE 'settled' END, successor=?7
-      WHERE id=?1 AND state='accepted' AND attempt=?2 AND (?3<>'updated' OR length(?7)>0)
-        AND EXISTS (SELECT 1 FROM server_operator WHERE generation=?8)
-        AND (?3 NOT IN ('updated','no_update') OR ${unfenced})
-        AND (?3<>'no_update' OR release=(SELECT serving_release FROM server_operator))
-        AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
+    sql: operatorStatements.report,
     values: [held.id, held.attempt, outcome.result, ...(!success ? explanation(outcome.reason) : [null, null]),
       now, outcome.result === 'updated' ? outcome.successor : null, held.generation],
   };
@@ -251,9 +229,47 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
 export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>): OperatorSql {
   if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
   return {
-    sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
-      WHERE ${operator} AND ${unaccepted}
-      RETURNING id`,
+    sql: operatorStatements.reconcile,
     values: [...identity(held), live.servingVersion, live.servingRelease],
   };
 }
+
+export const operatorStatements = {
+  request: personRequestSql,
+  tables: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'",
+  snapshot: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
+      o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
+      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor
+      FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
+      LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
+  rebind: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,
+      serving_version=?9,serving_release=?10,generation=lower(hex(randomblob(16)))
+      WHERE ${operator} AND ${unfenced} AND ${unaccepted} RETURNING id,generation`,
+  bind: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
+      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND ${unaccepted}
+      ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
+  observe: `UPDATE server_operator SET newest_release=?7,last_seen_at=max(coalesce(last_seen_at,0),?8)
+      WHERE ${discovery} RETURNING id`,
+  automatic: `${insert}
+      SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
+      WHERE ${discovery} AND ${automatic} AND ${idle}
+      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.state='settled'
+        FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
+  accept: `UPDATE server_update_requests SET state='accepted',attempt=?7,predecessor=?2,accepted_at=?8
+      WHERE ${pending} AND protocol=${SERVER_UPDATE_PROTOCOL} AND server_update_requests.release=?9 AND server_update_requests.channel=?10
+      AND ${unfenced} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator} AND ${policy})
+      AND (requested_by IS NOT NULL OR ${automatic}) RETURNING id`,
+  refuse: `UPDATE server_update_requests SET state='settled',attempt=?5,predecessor=?2,reported_at=?7,
+        result='refused',reason=?8,next_step=?9
+      WHERE ${pending} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator}) RETURNING id`,
+  report: `UPDATE server_update_requests SET result=?3,reason=?4,next_step=?5,reported_at=?6,
+        state=CASE WHEN ?3='recovery_needed' THEN 'accepted' ELSE 'settled' END, successor=?7
+      WHERE id=?1 AND state='accepted' AND attempt=?2 AND (?3<>'updated' OR length(?7)>0)
+        AND EXISTS (SELECT 1 FROM server_operator WHERE generation=?8)
+        AND (?3 NOT IN ('updated','no_update') OR ${unfenced})
+        AND (?3<>'no_update' OR release=(SELECT serving_release FROM server_operator))
+        AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
+  reconcile: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
+      WHERE ${operator} AND ${unaccepted}
+      RETURNING id`,
+} as const;

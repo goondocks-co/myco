@@ -49,6 +49,7 @@ export interface BunServerConfig extends OwnerBindings {
    * in rather than this file building it: naming a filesystem path or spawning is the host's business.
    */
   recovery?: ServerEnv['recovery'];
+  canUpdateServer?: ServerEnv['canUpdateServer'];
 }
 
 /**
@@ -117,6 +118,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
     releaseRetention: 'journal-due',
     ...(config.harnessLaunch === undefined ? {} : { harnessLaunch: config.harnessLaunch }),
     ...(config.recovery === undefined ? {} : { recovery: config.recovery }),
+    canUpdateServer: config.canUpdateServer,
     ...(config.sqlite === undefined || config.sqlite === null ? {} : { storeMaintenance: sqliteStoreMaintenance(config.sqlite) }),
     ...(config.harnessTasks === undefined ? {} : { harnessTasks: config.harnessTasks }),
     ...(config.origin === undefined || config.origin === '' ? {} : { origin: config.origin }),
