@@ -152,7 +152,9 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const folder = path.resolve(parsed.root ?? deps.cwd ?? process.cwd());
   const chosen = deps.mycoHome === undefined ? memberHomeFor(folder) : null;
   const mycoHome = deps.mycoHome ?? chosen!.home;
-  (await import('./server-operator.js')).kickOperator(mycoHome, 'recover');
+  const { kickOperator, recoveringServer } = await import('./server-operator.js');
+  kickOperator(mycoHome, 'recover');
+  if (recoveringServer(mycoHome, address.origin)) return fail('A server update is recovering. Try again when it finishes.');
   const machineId = deps.machineId ?? getMachineId();
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
   const exchange = 'key' in code

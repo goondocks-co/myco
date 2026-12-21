@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
-import { reconcileServingSql, operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import { type Identity, operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
   WranglerNotReady, cloudflareCredentialSource, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
-  runCloudflareCommand, wranglerJson, type DeploymentRecord,
+  runCloudflareCommand, wranglerJson, type DeploymentRecord, type CloudflareOptions,
 } from './cloudflare.js';
 import { cloudflareVersionEvidence, soleCloudflareVersion } from './cloudflare-version-evidence.js';
 import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflarePropagation } from './cloudflare-read.js';
@@ -71,7 +71,7 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
   return {
     database, target, traffic,
-    read: async () => snapshot.parse(await rows(operatorSnapshotSql()))[0],
+    read: () => readOperator(database),
     async write(command: OperatorSql | null) {
       if (!command) return undefined;
       return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)
@@ -101,10 +101,13 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
 }
 export type OperatorDatabase = Awaited<ReturnType<typeof operatorDatabase>>;
 
-export async function reconcileServing(db: OperatorDatabase, held: Awaited<ReturnType<OperatorDatabase['read']>>, version: string, claimOwner?: string) {
-  if (!held.fingerprint || !held.generation || !held.servingRelease || !held.servingVersion) throw new Error('Missing operator identity.');
-  const live = await db.live();
-  if (live.servingVersion !== version || !await db.write(reconcileServingSql({
-    fingerprint: held.fingerprint, generation: held.generation, servingRelease: held.servingRelease, servingVersion: held.servingVersion,
-  }, live, claimOwner))) throw new Error('Could not confirm the new serving identity. Check myco server status.');
+export async function readOperator(database: CloudflareOptions & { databaseName: string }) {
+  return snapshot.parse(await queryCloudflareDatabase({ ...database, sql: renderOperatorSql(operatorSnapshotSql()), timeoutMs: D1_STATEMENT_TIMEOUT_MS }))[0];
+}
+
+export function observedIdentity(row: Awaited<ReturnType<typeof readOperator>>): Identity | null {
+  const { fingerprint, generation, servingVersion, servingRelease } = row;
+  if (!fingerprint) return null;
+  if (!generation || !servingVersion || !servingRelease) throw new Error('Missing operator identity.');
+  return { fingerprint, generation, servingVersion, servingRelease };
 }

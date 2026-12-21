@@ -131,7 +131,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         };
         await check();
         if (!contacted) {
-          kickOperator(mycoHome, 'contact', serverUrl, deps.spawn);
+          kickOperator(mycoHome, 'helper', serverUrl, deps.spawn);
           contacted = true;
         }
         try {

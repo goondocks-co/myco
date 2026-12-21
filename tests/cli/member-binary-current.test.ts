@@ -1,4 +1,4 @@
-import { bindingFile, operatorKick } from '@myco/runtime/operator-state.js';
+import { bindingFile, operatorKick, operatorRecovery } from '@myco/runtime/operator-state.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
@@ -115,6 +115,9 @@ it('retries due server discovery after the member check is already current', asy
   operatorKick.write(home, { time: 0, pid: process.pid, failed: true });
   clock++;
   await run();
+  expect(kicks).toEqual(['daily']);
+  operatorRecovery.clear(home);
+  await run();
   expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(checked);
   expect(kicks).toEqual(['daily', 'daily']);
 });
@@ -125,7 +128,7 @@ it('checks again in the same helper pass when the server requires a newer protoc
   const client = new ServerClient({ serverUrl: SERVER, token: 'A'.repeat(43) },
     async () => Response.json({ error: 'protocol_version_unsupported' }, { status: 409 }), { mycoHome: home });
   await pass({ binaryUpdateDeps: binaryDeps, pass: async () => {
-    await client.request('POST', '/members/settings', { scope: 'deployment', body: '{}', budget: unboundedBudget() });
+    await client.refresh(unboundedBudget());
   } });
   expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(clock);
   const last = clock;

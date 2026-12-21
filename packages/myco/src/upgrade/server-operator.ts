@@ -9,7 +9,7 @@ import { binarySha256 } from '../install/adoption.js';
 import { readInstallMarker } from '../install/marker-reader.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
-import { reconcileServing, type OperatorDatabase } from '../server/cloudflare-operator.js';
+import type { OperatorDatabase } from '../server/cloudflare-operator.js';
 import { CLAIM_WAIT_MS } from '../server/cloudflare-maintenance.js';
 import { WORKER_UPDATE_RETRY_MS } from '../server/cloudflare-worker-update.js';
 import { D1_UPDATE_CEILING_MS } from '../server/cloudflare-migration-pacing.js';
@@ -135,7 +135,6 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
   if (mode === 'setup' && (!options.ask || (!binding && !await consent(options.ask)))) return null;
   if (mode !== 'manual' && mode !== 'setup') {
     if (!binding?.automaticPickup) return null;
-    if (mode === 'contact' && (await options.settings(binding.origin)).serverUpdatePending !== true) return null;
   }
   const db = settled.db ?? await preflight(record, options);
   if (mode === 'manual' && !binding) {
@@ -180,7 +179,7 @@ async function launch(options: OperatorOptions, job: Journal) {
   const home = options.mycoHome;
   if (!job.program) throw new Error('Missing server update program.');
   const result = await systemRunner().run(job.program, ['server', '__operator', 'apply', home, job.attempt],
-    { cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+    { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
   try { withCloudflareOperation(home, () => pruneOperatorPrograms(home)); }
   catch (error) { console.error('Could not clean up staged server programs:', error); }
   if (result.stdout) options.report?.(result.stdout.trim());
@@ -201,12 +200,8 @@ export async function deploySource(options: OperatorOptions, commit: string) {
     if (!record) throw new Error('Missing Cloudflare deployment record.');
     const settled = await settleAttempt(record, options, 'source');
     if (settled.stop) return settled;
-    const { binding } = settled;
     const db = settled.db ?? await preflight(record, options);
-    const row = binding && await observation(db, binding);
-    const result = await updateCloudflareDeployment({ ...db.database, publishSource: async (version, owner) => {
-      if (row) await reconcileServing(db, row, version, owner);
-    } });
+    const result = await updateCloudflareDeployment({ ...db.database, sourceDeploy: true });
     for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
     if (!result.versionId) throw new Error('Missing source deployment version.');
   }));

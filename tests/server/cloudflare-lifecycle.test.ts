@@ -71,7 +71,11 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
     calls.push({ args: [...args], input: opts?.input, cwd: opts?.cwd, cwdOnDisk: opts?.cwd === undefined ? null : existsSync(opts.cwd) });
     const flat = args.join(' ');
     if(flat.includes('d1 execute')) {
-      const answer=budgetD1Reply(budgetDb,args[args.indexOf('--command')+1] ?? '');
+      const sql = args[args.indexOf('--command')+1] ?? '';
+      if (/server_operator|server_update_requests|recovery_export_start/.test(sql) || /^(INSERT INTO|DELETE FROM) schema_meta/.test(sql)) {
+        return { code: 0, stdout: d1Rows(budgetDb.query(sql).all()), stderr: '' };
+      }
+      const answer=budgetD1Reply(budgetDb,sql);
       if(answer!==undefined)return answer;
     }
     if (flat.includes('d1 execute') && flat.includes('sqlite_master')) {
@@ -85,7 +89,7 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
         ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1)
         : JSON.parse(answer.stdout)[0].results[0]?.value;
       const claim = budgetDb.query('SELECT value FROM schema_meta WHERE key = ?').get(MAINTENANCE_CLAIM_KEY) as { value: string } | null;
-      return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null }]), stderr: '' };
+      return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null, deploymentId: (budgetDb.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string }).value }]), stderr: '' };
     }
     if (flat.includes('r2 bucket create')) {
       const name = args[args.indexOf('create') + 1]!;

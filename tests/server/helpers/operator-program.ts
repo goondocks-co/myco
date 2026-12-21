@@ -29,6 +29,9 @@ export function provider(root: string, home: string, db: Database) {
   const answer = (value: unknown) => ({ code: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' });
   const command: CommandRunner = { async run(_cmd, args, options) {
     const [product, action] = args.slice(2);
+    if (fs.existsSync(file('denied')) && product === fs.readFileSync(file('denied'), 'utf8')) {
+      return { code: 1, stdout: '', stderr: 'permission denied' };
+    }
     if (product === 'whoami') return systemRunner().run('wrangler', ['whoami'], {
       ...options, env: { ...options?.env, PATH: root }, cwd: root,
     });
@@ -52,9 +55,14 @@ export function provider(root: string, home: string, db: Database) {
       fs.unlinkSync(file('triggers'));
       return { code: 1, stdout: '', stderr: 'trigger changes refused' };
     }
-    if (product === 'rollback') fs.unlinkSync(file('probe'));
+    if (product === 'secrets-store') return answer('List request returned no secrets');
+    if (product === 'secret') return answer([{ name: 'SESSION_SECRET' }]);
+    if (product === 'rollback') {
+      if (fs.existsSync(file('probe'))) fs.unlinkSync(file('probe'));
+      else fs.appendFileSync(file('switched'), 'activated');
+    }
     if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
-      'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: active() === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
+      'workers/message': 'Myco Worker ' + JSON.stringify({ release: args[4] === candidate ? release : version(), writeFence: true, schema: args[4] === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
     } });
     if (product === 'versions' && action === 'upload' && fs.existsSync(file('upload'))) {
       return { code: 1, stdout: '', stderr: 'bundle too large' };
@@ -68,7 +76,7 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'vectorize' && action === 'get') return answer({ config: { dimensions: 1536, metric: 'cosine' } });
     if (product === 'vectorize' && action === 'list-metadata-index') return answer(VECTOR_METADATA_FIELDS.map(propertyName =>
       ({ propertyName, indexType: propertyName === 'created_at' ? 'number' : 'string' })));
-    if (product === 'vectorize' || product === 'secret') return answer([]);
+    if (product === 'vectorize') return answer([]);
     return answer('');
   } };
   return { mycoHome: home, accountId: account, runner: fakeWranglerRunner(command), placement: d1Api(() => db).operator,
@@ -96,6 +104,6 @@ if (import.meta.main) {
   const db = new Database(path.join(root, 'database'));
   db.run('PRAGMA busy_timeout=5000');
   setPluginVersion(path.basename(path.dirname(process.argv[3]!)));
-  await runServerProgram(provider(root, process.env.MYCO_HOME!, db), process.argv.at(-1)!);
+  await runServerProgram({ ...provider(root, process.env.MYCO_HOME!, db), report: console.log }, process.argv.at(-1)!);
   db.close();
 }
