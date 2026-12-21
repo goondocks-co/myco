@@ -1,4 +1,6 @@
 import { retiredChoiceHoldWords } from '@goondocks/myco-shared/runner-fleet';
+import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
+import { serverUpdatePolicy } from './server-updates.js';
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
 import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/configured-provider.js';
 import { BUDGET_LEAF } from './budget-policy.js';
@@ -410,6 +412,10 @@ const taskOverrides: SettingPolicy = {
 export const SETTING_POLICIES: readonly SettingPolicy[] = [
   { id:'budget', owners:['core/settings.ts'], leaves:[BUDGET_LEAF], async resolve(env) {
     return { [BUDGET_LEAF]:{effective:await dailyBudget(env.db)} };
+  } },
+  { id: 'server-updates', owners: ['core/server-updates.ts'], leaves: [SERVER_AUTOMATIC, SERVER_CHANNEL], async resolve(env) {
+    const policy = await serverUpdatePolicy(env.db);
+    return { [SERVER_AUTOMATIC]: { effective: policy.automatic }, [SERVER_CHANNEL]: { effective: policy.channel } };
   } },
   scheduling, titling, limits, workers, context, codeMap, releases, records, backups, maintenance, storage, capture, singleTurn, embedding, executionProfiles, taskOverrides,
 ];

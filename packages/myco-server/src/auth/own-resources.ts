@@ -1,3 +1,4 @@
+import { memberUpdateHint } from '../core/server-updates.js';
 import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { deploymentSettings } from '../core/deployment-settings.js';
@@ -107,13 +108,14 @@ export const credentialOperations = {
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
    * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
    */
-  async settings({ env, exchange, admin }: CredentialActor) {
+  async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor) {
     const machine = await exchange.settings();
-    if (!admin) return { machine };
+    const hint = machine === null ? {} : await memberUpdateHint(env.db, { machineId, memberId }, now);
+    if (!admin) return { machine, deployment: undefined, ...hint };
     const deployment = await deploymentSettings(env, true).catch((error: unknown) => {
       emit({ kind: 'member_settings_unreadable', error_class: classify(error) });
       return { leaves: [], taskTiers: [], embedding: null, quickJobs: null, unreadable: true };
     });
-    return { machine, deployment };
+    return { machine, deployment, ...hint };
   },
 };

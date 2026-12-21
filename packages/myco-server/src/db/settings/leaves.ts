@@ -1,3 +1,4 @@
+import { retireAutomatic } from '../server-updates/requests.js';
 import { CURATION_DAILY_LIMIT_SETTING } from '@goondocks/myco-shared/settings-contract';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedSettingsChange } from '../../core/settings.js';
@@ -10,7 +11,7 @@ import {
 import { assertion, commit, read, readSet, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { handQuietPolicy } from '../learning/quiet-policy.js';
-import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '../../constants.js';
+import { SERVER_AUTOMATIC, SERVER_CHANNEL, TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '../../constants.js';
 
 export interface SettingState {
   leaf: string;
@@ -100,6 +101,9 @@ export async function persistSettings(db: RelationalStore, change: AdmittedSetti
     if (change.capability) statements.push(capabilityPut.bind(change.project!, part.leaf, part.value === true ? 1 : 0, change.now, change.actor));
     else if (change.project !== undefined) statements.push(projectPut.bind(change.project, part.leaf, JSON.stringify(part.value), change.now, change.actor));
     else {
+      // Compare the configured channel before the same batch replaces or removes it.
+      if (part.leaf === SERVER_CHANNEL || (part.leaf === SERVER_AUTOMATIC && part.value !== true))
+        statements.push(retireAutomatic(change.now, change.actor, part.leaf === SERVER_CHANNEL ? { channel: part.value } : 'disable'));
       if (part.value === undefined) statements.push(remove.bind(part.leaf), reset.bind(part.leaf, change.now, change.actor));
       else statements.push(put.bind(part.leaf, JSON.stringify(part.value), change.now, change.actor, crypto.randomUUID()));
       if (part.leaf === IDLE_CLOSE_LEAF) {

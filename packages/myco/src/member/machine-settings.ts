@@ -1,3 +1,4 @@
+import { getPluginVersion } from '../version.js';
 /**
  * The settings a Deployment holds for this machine (#1393), as this machine caches them: one file per Deployment,
  * beside its membership, written whenever the Deployment answers them (session start, `/members/settings`) and read
@@ -224,7 +225,7 @@ export function machineSettingsHeaders(serverUrl: string, mycoHome: string): Rec
 }
 
 function machineHeaders(serverUrl: string, mycoHome: string, order: MachineAnswerOrder, block: ReturnType<typeof machineBlockOf>): Record<string, string> {
-  const state = machineUpdateState(serverUrl, mycoHome);
+  const state = { ...machineUpdateState(serverUrl, mycoHome), release: getPluginVersion() };
   const key = JSON.stringify(state);
   if (order.report?.state !== key || !validOrder(order.report.order) || order.report.order > order.issued) order.report = { state: key, order: nextMachineAnswerOrder(order) };
   const cachedOrder = String(block?.cachedOrder ?? order.received);

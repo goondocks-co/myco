@@ -34,6 +34,7 @@
       "@goondocks/myco-shared/storage-terms": ["../myco-shared/src/storage-terms.ts"],
       "@goondocks/myco-shared/report-order": ["../myco-shared/src/report-order.ts"],
       "@goondocks/myco-shared/runner-update": ["../myco-shared/src/runner-update.ts"],
+      "@goondocks/myco-shared/server-update": ["../myco-shared/src/server-update.ts"],
       "@goondocks/myco-shared/raw-claims": ["../myco-shared/src/raw-claims.ts"],
       "@myco/*": ["./src/*"],
       "@goondocks/myco-shared/json": ["../myco-shared/src/json.ts"],

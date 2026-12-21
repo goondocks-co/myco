@@ -1,3 +1,4 @@
+import { serverUpdatePolicy } from '@myco-server-worker/core/server-updates.js';
 import { configuredCompletionProvider } from '@myco-server-worker/core/completion/configured-provider.js';
 import { afterAll } from 'bun:test';
 import { mkdtempSync, rmSync } from '../../support/fenced-fs.mjs';
@@ -355,6 +356,8 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
   'capture.auto_create_projects': {
     consumer: at('db/storage/projects.ts', projectCreationAllowed), value: () => false, invalid: () => 0, observe: (r) => first(r.env.db, projectCreationAllowed(MEMBER_PRINCIPAL.id)),
   },
+  'server.update.automatic': { value: () => true, invalid: () => 0, observe: async r => (await serverUpdatePolicy(r.env.db)).automatic },
+  'server.update.channel': { value: () => 'beta', invalid: () => 'other', observe: async r => (await serverUpdatePolicy(r.env.db)).channel },
   'import.spores_enabled': { value: () => true, invalid: () => 0, observe: r => sporeImportEnabled(r.env.db) },
   'import.enabled': { consumer: at('core/import-policy.ts', importPolicy), value: () => false, invalid: () => 0, observe: importPlan },
   'import.window_days': { consumer: at('core/import-policy.ts', importPolicy), value: () => 7, invalid: () => 2.5, observe: importPlan },

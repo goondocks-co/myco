@@ -933,6 +933,9 @@ Disposition here is about the **data class**, and separately about **migration**
 | `runner_metadata_audit` | NEW | Core, W | Blk | From schema step 81, immutable attributed rename and replacement-registration receipts keyed by runner revision; retained in portable backups | #1594, #1144 |
 | `runner_signin_audit` | NEW | Core, W | Blk | From schema step 88, immutable attributed changes to each runner’s per-agent sign-in choice, keyed by runner revision; retained in portable backups | #1486 |
 | `legacy_worker_audit` | NEW | Core, W | Blk | From schema step 81, immutable attributed receipts from when offline legacy contacts could be forgotten one by one; the route is retired and the table stays as the audit trail in portable backups | #1594, #1144 |
+| `server_operator` | NEW | Core | Blk | Local operator binding and serving identity for this Deployment. | #2787 |
+| `server_operator_changes` | NEW | Core | Blk | Target-local history of operator rebindings. | #2787 |
+| `server_update_requests` | NEW | Core | Blk | Local requests, attempts and results for the bound target. | #2787 |
 | `runner_update_requests` | NEW | Core, W | Blk | From schema step 80, transient per-runner requests to check the latest release in its installed channel; excluded from portable backups and cleared by replacement and fork recovery | #1594, #1144 |
 | `runner_update_reports` | NEW | Core, W | Blk | From schema step 80, the runner-reported installed channel, version, last check and outcome; excluded from portable backups and dropped on recovery | #1594, #1144 |
 | `runner_update_audit` | NEW | Core, W | Blk | From schema step 80, immutable attributed update request and outcome receipts; retained in portable backups | #1594, #1144 |
@@ -1158,6 +1161,8 @@ Four blocks hold dynamic children the schema cannot enumerate — `agent.tasks`,
 | `maintenance.auto_optimize_interval_hours` | REPLACE | Deployment | Core | Schedule for the above: 1–720 hours, counted from the last run's start | #1276 |
 | `maintenance.auto_integrity_check` | REPLACE | Deployment | Core | Turns `database-integrity-check` on, with the same unset, invalid and upgrade behavior as `maintenance.auto_optimize` | #1276 |
 | `maintenance.auto_integrity_check_interval_hours` | REPLACE | Deployment | Core | Schedule for the above: 1–8760 hours, counted from the last run's start | #1276 |
+| `server.update.automatic` | NEW | Deployment | Core | Off by default. The operator requests newer releases at the recorded policy revision. | #2787 |
+| `server.update.channel` | NEW | Deployment | Core | Defaults to the serving release channel, or stable for source builds. | #2787 |
 | `update.automatic` | KEEP | Member | M | The machine's page shows the machine’s last reported automatic-update preference and delivers requested changes through `machine_settings`; `myco update --automatic on\|off` uses the same local writer | #1170 |
 | `update.channel` | REPLACE | Member | M | The machine's page shows the machine’s last reported channel and holds a requested change in `machine_settings` until that machine applies and reports it; the updater reads the persisted preference before its install marker; `myco config set update.channel` changes it locally | #1170 |
 | `skills.enabled` | DROP | — | — | Skills ship with Myco; no generated-skill lifecycle or admission gate. Generated-skill tables and routes retire in schema step 86 (#1170). | settings audit |

@@ -8,7 +8,7 @@ describe('health route', () => {
   it('answers 200 with ok:true', async () => {
     const res = await handleRequest(new Request('https://s/health'), {} as any);
     expect(res.status).toBe(200);
-    expect(await jsonBody(res)).toEqual({ ok: true });
+    expect(await jsonBody(res)).toEqual({ ok: true, release: 'source' });
   });
 
   it('keeps the other Health reads available when the KPI query fails', async () => {

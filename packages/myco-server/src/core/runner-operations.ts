@@ -1,3 +1,4 @@
+import { updateHint } from '../db/server-updates/requests.js';
 import type { ModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import type { RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { readRunner, rotateRunnerCredential, runnerWindowOpensAt } from '../auth/runners.js';
@@ -57,6 +58,7 @@ export const runnerOperations = {
       receipt,
       runner: { id: runner.id, name: runner.name, state: runner.state, deploymentId },
       credential: { id: credentialId, expiresAt, refreshAfter: runnerWindowOpensAt(expiresAt) },
+      ...await updateHint(db, { runnerId }, now),
       updateRequest: await readRunnerUpdateRequest(db, runnerId),
     };
   },

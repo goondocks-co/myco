@@ -58,6 +58,7 @@ const createIndex = pattern(`^CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+
 const createTrigger = pattern(
   `^CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${IDENTIFIER})\\s+(?:BEFORE|AFTER|INSTEAD\\s+OF)\\s+(?:INSERT|DELETE|UPDATE(?:\\s+OF\\s+${IDENTIFIER}(?:\\s*,\\s*${IDENTIFIER})*)?)\\s+ON\\s+${QUALIFIED}\\s`,
 );
+const createView = pattern(`^CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${QUALIFIED}\\s+AS\\s+SELECT\\b`);
 const alterTable = pattern(`^ALTER\\s+TABLE\\s+${QUALIFIED}(?:\\s+RENAME\\s+TO\\s+(${IDENTIFIER}))?`);
 const writeRows = pattern(
   `^(?:WITH\\b[\\s\\S]*?\\)\\s*)?(?:(?:INSERT|REPLACE)(?:\\s+OR\\s+\\w+)?\\s+INTO|UPDATE(?:\\s+OR\\s+\\w+)?|DELETE\\s+FROM)\\s+${QUALIFIED}`,
@@ -122,6 +123,13 @@ function ownershipViolations(steps: readonly SchemaStep[]): string[] {
       if (object) {
         objectTables.set(name(object[1]!), name(object[2]!));
         reach(name(object[2]!), name(object[1]!));
+        continue;
+      }
+      const view = createView.exec(sql);
+      if (view) {
+        const sources = [...sql.matchAll(new RegExp(`\\b(?:FROM|JOIN)\\s+${QUALIFIED}(?=\\s|[);]|$)`, 'gi'))];
+        if (checked && !sources.length) errors.push(`step ${step.version}: unrecognized view sources: ${sql}`);
+        for (const source of sources) reach(name(source[1]!), name(view[1]!));
         continue;
       }
       if (/^CREATE\b/i.test(sql)) {
