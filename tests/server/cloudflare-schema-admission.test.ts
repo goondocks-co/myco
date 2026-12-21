@@ -54,12 +54,13 @@ for (const [failure, overrides] of [
 });
 
 it('GATE: no-schema updates deploy without requesting a bookmark or applying migrations', async () => {
-  await fixture({ schema: String(SERVER_SCHEMA_VERSION), bookmarkExit: 1 }, async ({ home, update, create, calls }) => {
+  await fixture({ schema: String(SERVER_SCHEMA_VERSION), liveSchema: true, bookmarkExit: 1 }, async ({ home, update, create, calls }) => {
     await update();
     await create();
     expect(calls().some(({ args }) => args.includes('time-travel') || args.includes('migrations'))).toBe(false);
-    expect(calls().some(({ args }) => args[0] === 'deploy')).toBe(true);
-    expect(readDeploymentRecord(home)!.schemaUpdates).toBeUndefined();
+    const record = readDeploymentRecord(home)!;
+    expect(record.updateReceipts?.at(-1)).toMatchObject({ operation: 'create', stage: 'completed', candidate: record.versionId });
+    expect(record.schemaUpdates).toBeUndefined();
   });
 }, 60_000);
 

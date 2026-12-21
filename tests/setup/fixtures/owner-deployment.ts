@@ -92,6 +92,7 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
     if (flat.startsWith('secret list --name')) return answer(JSON.stringify(Object.keys(secrets).map(name => ({ name }))));
     if (flat.startsWith('secret put ')) { secrets[args[3]] = options!.input!; return answer(); }
     if (flat.startsWith('secret bulk --name')) { Object.assign(secrets, JSON.parse(options!.input!)); return answer(); }
+    if (flat.startsWith('deployments list ')) return answer(deployments.length ? `Version ID: ${VERSION}` : '');
     if (flat.startsWith('deployments status ')) return answer(JSON.stringify({ versions: [{ version_id: VERSION, percentage: 100 }] }));
     if (flat.startsWith('versions view ')) return answer(JSON.stringify({ id: VERSION, annotations: { 'workers/message': cloudflareVersionMessage() } }));
     if (flat.startsWith('deploy -c ')) {
