@@ -12,6 +12,7 @@ import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt,
 export type OperatorOptions = LifecycleOptions & {
   mycoHome: string;
   settings: (origin: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  enableAutomatic?: (origin: string, body: { proof: string; revision: number }) => Promise<void>;
 };
 
 export async function preflight(record: NonNullable<ReturnType<typeof readDeploymentRecord>>, options: OperatorOptions) {

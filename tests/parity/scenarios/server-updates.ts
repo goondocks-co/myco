@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { takeClaimSql, releaseClaimSql } from '@goondocks/myco-server/hosted';
-import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER, SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
 import { expect } from 'bun:test';
 import {
   acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, refuseServerUpdateSql,
@@ -168,12 +168,12 @@ export const hint: ParityScenario = {
     const operator = await deviceMachine(target, target.ownerHeaders());
     const other = await person(target, '72007');
     const member = await deviceMachine(target, other.session);
-    const enable = { enableServerUpdates: crypto.randomUUID(), revision: 0 };
-    const fingerprint = createHash('sha256').update(JSON.stringify([enable.enableServerUpdates, enable.revision])).digest('hex');
+    const enable = { proof: crypto.randomUUID(), revision: 0 };
+    const fingerprint = createHash('sha256').update(JSON.stringify([enable.proof, enable.revision])).digest('hex');
     const { read, request, bind, execute } = await setup(target, { ...binding, fingerprint, machineId: member.machineId, memberId: member.memberId });
-    const consent = (token: string, proof = enable.enableServerUpdates) =>
-      client(target, '/members/settings', { ...enable, enableServerUpdates: proof }, token);
-    expect((await consent(member.token)).body).toMatchObject({ persisted: false, code: 'unauthorized' });
+    const consent = (token: string, proof = enable.proof) =>
+      client(target, SERVER_UPDATE_CONSENT_PATH, { ...enable, proof }, token);
+    expect((await consent(member.token)).body).toMatchObject({ persisted: false, code: 'not_admin' });
     expect((await read()).automatic).toBe(false);
     expect((await consent(operator.token)).body.persisted).toBe(false);
     const bound = { ...binding, fingerprint, machineId: operator.machineId, memberId: operator.memberId };
@@ -197,6 +197,7 @@ export const hint: ParityScenario = {
     const pending = await request();
     await bind(binding);
     expect((await read()).lastRequest).toMatchObject({ id: pending.body.id, state: 'cancelled' });
+    expect((await client(target, SERVER_UPDATE_CONSENT_PATH, { proof: enable.proof, revision: 1 }, operator.token)).body).toMatchObject({ persisted: false, code: 'unauthorized' });
     const stale = { ...observed, ...ask, id: (await request()).body.id, attempt: 'former' };
     expect(await execute(observeReleaseSql(observed, ask.release, Date.now()))).toEqual([]);
     expect(await execute(acceptServerUpdateSql(stale, Date.now()))).toEqual([]);

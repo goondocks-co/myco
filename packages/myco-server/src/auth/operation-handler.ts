@@ -817,6 +817,7 @@ const presentedPolicies = {
   settleRepository: dashboardPolicies.machineReport,
   reportHarnesses: dashboardPolicies.machineReport,
   settings: dashboardPolicies.memberSettings,
+  enableServerUpdates: dashboardPolicies.memberServerUpdates,
 } as const satisfies Record<CredentialOperation, MemberDeclaration>;
 
 const presentedOperations: { readonly [N in CredentialOperation]: (actor: CredentialActor, input: CredentialInput<N>) => Promise<CredentialResult<N>> } = credentialOperations;

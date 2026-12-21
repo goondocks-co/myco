@@ -109,22 +109,24 @@ export const credentialOperations = {
     repositoryReports.settle({ db: env.db, memberId, machineId, now }, settled),
   reportHarnesses: ({ env, machineId, now }: CredentialActor, report: Parameters<typeof recordProvisionedHarnessReport>[2]) => recordProvisionedHarnessReport(env.db, machineId, report, now),
   /**
+   * Setup's consent to automatic server updates: the operator machine that just bound itself, held by an administrator,
+   * proves the bind with the proof whose digest it stored, and the setting is written at the revision that proof names.
+   * The route is declared as a settings administration, so a member who is not an administrator is refused before this runs.
+   */
+  async enableServerUpdates({ env, exchange, admin, machineId, memberId, now }: CredentialActor, enable: { proof: string; revision: number }) {
+    const machine = await exchange.settings();
+    const fingerprint = await sha256Hex(JSON.stringify([enable.proof, enable.revision]));
+    if (!admin || !machine || !await operatorSetup(env.db, machineId, memberId, fingerprint)) return { refused: 'unauthorized' } as const;
+    const result = await deploymentOperations.setLeaf({ env, memberId, now, scope: null },
+      { leaf: SERVER_AUTOMATIC, value: true, revision: enable.revision });
+    return result.applied ? { enabled: true } as const : { refused: result.refusal.reason } as const;
+  },
+  /**
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
    * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
    */
-  async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor,
-    enable: { proof: string; revision: number } | undefined) {
+  async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor) {
     const machine = await exchange.settings();
-    if (enable) {
-      const fingerprint = await sha256Hex(JSON.stringify([enable.proof, enable.revision]));
-      if (!admin || !machine || !await operatorSetup(env.db, machineId, memberId, fingerprint)) {
-        return { refused: 'unauthorized' } as const;
-      }
-      const result = await deploymentOperations.setLeaf({ env, memberId, now, scope: null },
-        { leaf: SERVER_AUTOMATIC, value: true, revision: enable.revision });
-      if (!result.applied) return { refused: result.refusal.reason } as const;
-      return { enabled: true } as const;
-    }
     const hint = machine === null ? {} : await memberUpdateHint(env.db, { machineId, memberId }, now);
     if (!admin) return { machine, deployment: undefined, ...hint };
     const deployment = await deploymentSettings(env, true).catch((error: unknown) => {

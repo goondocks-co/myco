@@ -56,8 +56,8 @@ async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
   bindingFile.write(home, binding);
   if (automatic) {
     try {
-      const result = await options.settings(binding.origin, { enableServerUpdates: proof, revision: row.revision });
-      if (result.enabled !== true) throw new Error('The server did not confirm automatic updates.');
+      if (!options.enableAutomatic) throw new Error('This program cannot ask the server to turn automatic updates on.');
+      await options.enableAutomatic(binding.origin, { proof, revision: row.revision });
     } catch (error) {
       throw new ConsentRefused(`This machine is bound and can pick up requests. Automatic server updates were not confirmed. ${error instanceof Error ? error.message : String(error)} Check the server update setting.`, { cause: error });
     }

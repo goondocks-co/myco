@@ -123,6 +123,7 @@ export const dashboardPolicies = {
   machineSettingsRead: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.read', 'machine'),
   machineReport: httpPolicy({ kind: 'own' }, 'machine-settings', 'capture', 'machine'),
   memberSettings: httpPolicy({ kind: 'own' }, 'settings', 'read', 'deployment'),
+  memberServerUpdates: httpPolicy({ kind: 'own' }, 'settings', 'admin', 'deployment'),
   directory: httpPolicy({ kind: 'server' }, 'directory', 'read', 'deployment'),
   ownership: httpPolicy({ kind: 'server' }, 'member', 'admin.read', 'deployment'),
   ownerActs: httpPolicy({ kind: 'server' }, 'member', 'owner', 'deployment'),

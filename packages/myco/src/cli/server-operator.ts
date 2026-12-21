@@ -10,6 +10,7 @@ import { runServerProgram } from '../upgrade/server-program.js';
 import { attemptFile, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../upgrade/operator-state.js';
 import { recordStartingJob, spawnDetached, type DetachedSpawn } from '../runtime/spawn-detached.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
+import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
 import { SETTINGS_READ_PATH } from './member-config.js';
 import { resolveMycoHome } from '../paths/home.js';
 
@@ -75,6 +76,12 @@ function optionsFor(home: string, options: LifecycleOptions, fetchImpl?: MemberV
     if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
     if (result.value.persisted !== true) throw new Error('The server did not confirm the authenticated settings request.');
     return result.value;
+  }, async enableAutomatic(origin: string, body: { proof: string; revision: number }) {
+    const client = await openDeploymentRequests('registry', { mycoHome: home, fetch: fetchImpl ?? options.fetchImpl }, origin);
+    if (!client.ok) throw new Error(client.error.message);
+    const result = await client.value.post(SERVER_UPDATE_CONSENT_PATH, body);
+    if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
+    if (result.value.enabled !== true) throw new Error('The server did not confirm automatic updates.');
   } };
 }
 
