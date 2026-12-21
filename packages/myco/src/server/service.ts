@@ -604,7 +604,9 @@ function taskReadFailure(spec: ServiceSpec, result: CommandResult, detail?: stri
 }
 
 /** Only GetTask's file-not-found result proves absence. Connection and state errors must reach the caller. */
-function windowsState(spec: ServiceSpec, runner: ServiceRunner): 'absent' | 'stopped' | 'running' {
+function windowsRegistration(spec: ServiceSpec, runner: ServiceRunner): { registered: string; running: boolean } | undefined {
+  const query = runner('schtasks', ownershipProbe(spec, 'win32').slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
+  if (query.error || query.status === null) throw taskReadFailure(spec, query);
   const script = [
     "$ErrorActionPreference = 'Stop'", '$scheduler = New-Object -ComObject Schedule.Service', '$scheduler.Connect()',
     "$folder = $scheduler.GetFolder('\\')",
@@ -615,12 +617,16 @@ function windowsState(spec: ServiceSpec, runner: ServiceRunner): 'absent' | 'sto
   const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
   if (result.error || result.status !== 0) throw taskReadFailure(spec, result);
   const state = serviceOutput(result).trim();
+  if (query.status !== 0) {
+    if (state === 'absent') return undefined;
+    throw taskReadFailure(spec, query);
+  }
   switch (state) {
-    case 'absent': return 'absent';
-    case TASK_RUNNING: return 'running';
+    case 'absent': throw taskReadFailure(spec, query, 'Registration disappeared during inspection');
     case TASK_QUEUED: throw taskReadFailure(spec, result, 'Task queued. Wait for it to start');
+    case TASK_RUNNING:
     case TASK_DISABLED:
-    case TASK_READY: return 'stopped';
+    case TASK_READY: return { registered: serviceOutput(query), running: state === TASK_RUNNING };
     default: throw taskReadFailure(spec, result, 'Unconfirmed task state ' + JSON.stringify(state));
   }
 }
@@ -631,16 +637,9 @@ function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions, locked = fa
   const bytes = existsSync(unitFile) ? readFileSync(unitFile) : undefined;
   const file = bytes && serviceOutput({ stdoutBytes: bytes });
   const saved = file === undefined ? undefined : ownedTask(spec, file);
-  const runner = options.runner ?? platformRunner;
-  const query = runner('schtasks', ownershipProbe(spec, 'win32').slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
-  if (query.error || query.status === null) throw taskReadFailure(spec, query);
-  const state = windowsState(spec, runner);
-  if (query.status !== 0) {
-    if (state !== 'absent') throw taskReadFailure(spec, query);
-    return { file, bytes };
-  }
-  if (state === 'absent') throw taskReadFailure(spec, query, 'Registration disappeared during inspection');
-  const registered = serviceOutput(query);
+  const registration = windowsRegistration(spec, options.runner ?? platformRunner);
+  if (!registration) return { file, bytes };
+  const { registered } = registration;
   const active = ownedTask(spec, registered);
   if (saved && saved.binaryPath !== active.binaryPath) {
     const journal = taskPublication(unitFile);
@@ -659,9 +658,9 @@ function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions, locked = fa
       atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
       rmSync(journal);
     }
-    return { file: pending.next, bytes: publication, registered, running: state === 'running' };
+    return { file: pending.next, bytes: publication, ...registration };
   }
-  return { file, bytes, registered, running: state === 'running' };
+  return { file, bytes, ...registration };
 }
 
 export const legacyRunnerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): boolean => {
@@ -955,10 +954,10 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
       if (reportedPid.status === 0 && Number.isInteger(value) && value > 0) pid = value;
     }
   } else {
-    const state = windowsState(spec, runner);
-    if (state === 'absent') return { installed, loaded: false, running: false, detail: UNIT_NOT_HELD };
+    const registration = windowsRegistration(spec, runner);
+    if (!registration) return { installed, loaded: false, running: false, detail: UNIT_NOT_HELD };
     loaded = { status: 0 };
-    running = state === 'running';
+    running = registration.running;
     if (running && options.includePid) {
       const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
       const program = installed ? ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(paths.unitFile) })).binaryPath : spec.binaryPath;
