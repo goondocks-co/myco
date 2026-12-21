@@ -92,7 +92,7 @@ export function Shell() {
       )}
       overlay={(
         <SearchPanel
-          key={`${scope?.projectId ?? ''}/${current === undefined ? '' : 'scoped'}`}
+          key={inPath ?? ''}
           open={searchOpen}
           onOpenChange={setSearchOpen}
           project={scope === undefined ? null : { projectId: scope.projectId, name: scope.name }}
