@@ -372,7 +372,7 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 }
 
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
-const administratorReads = { storage: serverAdministration.storage, decisionState: settingsOperations.decisionState };
+const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState };
 type AdministratorRead = keyof typeof administratorReads;
 
 /** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */

@@ -4,6 +4,7 @@ import { ADMITTED_RETIREMENT_STEPS, RETIRE_TELEMETRY_INDEXES_STEP } from './sche
 import { MEMBERSHIP_MARKS_STEP } from './schema-steps-membership-marks.js';
 import { MEMBERSHIP_SWITCH_STEP } from './schema-steps-membership-switch.js';
 import { RETIRED_RUNNER_HARNESSES_STEP } from './schema-steps-retired-runner-harnesses.js';
+import { SERVER_UPDATES_STEP } from './schema-steps-server-updates.js';
 import { EVENT_QUEUE_STEP } from './schema-steps-event-queue.js';
 import { WAITING_FOLDERS_STEP } from './schema-steps-waiting-folders.js';
 import { TELEMETRY_SCOPE_STEPS } from './schema-steps-telemetry-scope.js';
@@ -2528,6 +2529,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(WAITING_FOLDERS_STEP),
   stamp(EVENT_QUEUE_STEP),
   stamp(RETIRED_RUNNER_HARNESSES_STEP),
+  stamp(SERVER_UPDATES_STEP),
 ];
 
 /** Every statement of every step, in application order. */

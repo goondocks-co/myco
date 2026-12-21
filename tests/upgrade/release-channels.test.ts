@@ -1,3 +1,4 @@
+import { renderOperatorSql, reportServerUpdateSql, updateEligibility } from '@goondocks/myco-shared/server-update';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { RELEASE_CHANNELS as INSTALL_CHANNELS } from '@myco/constants/update.js';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
@@ -42,6 +43,28 @@ const mixed = [
 const table: Array<[ReleaseChannel, string]> = [['stable', '2.0.0'], ['beta', '2.0.1-beta.10'], ['alpha', '2.1.0-alpha.10']];
 
 describe('one channel policy for install and update', () => {
+  it('admits the installer’s published phases on each server channel and orders them against the serving build', () => {
+    const phases = ['2.0.0-alpha.10', '2.0.0-beta.1', '2.0.0-rc.1', '2.0.0'];
+    const expected = { alpha: [true, true, false, true], beta: [false, true, false, true], stable: [false, false, false, true] };
+    for (const channel of RELEASE_CHANNELS) {
+      expect(phases.map(version => selectChannelRelease([release(version)], channel) !== null)).toEqual(expected[channel]);
+      expect(phases.map(version => updateEligibility(version, '2.0.0-alpha.9', channel) === 'newer')).toEqual(expected[channel]);
+    }
+    expect(updateEligibility('2.0.0', '2.0.0', 'stable')).toBe('equal');
+    expect(updateEligibility('2.0.0', '2.0.0-rc.1', 'beta')).toBe('newer');
+    expect(updateEligibility('2.0.0-beta.2', '2.0.0-beta.10', 'beta')).toBe('older_release');
+    for (const serving of ['source', '0.0.0+abc', '0.0.0-dev+build'])
+      expect(updateEligibility('2.0.0', serving, 'stable')).toBe('newer');
+    for (const version of ['1.9.9', '02.0.0', '2.0.0-alpha.01', '2.0.0-alpha.9007199254740992', '0.0.0-dev', 'source'])
+      expect(updateEligibility(version, 'source', 'alpha')).toBe('invalid_release');
+  });
+
+  it('rejects operator values that cannot be sent as a single literal command', () => {
+    const report = reportServerUpdateSql({ id: 'pending', attempt: 'owner', generation: 'binding' }, { result: 'failed', reason: 'update_failed' }, 1);
+    for (const values of [[], ['bad\0id', ...report.values.slice(1)], [1.5, ...report.values.slice(1)]])
+      expect(() => renderOperatorSql({ ...report, values })).toThrow('Invalid operator SQL value');
+  });
+
   it('offers the same channels to installers, members and the dashboard', () => {
     expect(RELEASE_CHANNELS).toEqual(INSTALL_CHANNELS);
   });

@@ -1,3 +1,4 @@
+import { serverUpdateContract } from '@goondocks/myco-shared/server-update';
 /**
  * Every (tool, op) the Deployment answers, and every one it names as not yet
  * served. Keyed by `SERVED_TOOLS`, and held complete against each tool's op
@@ -81,6 +82,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       canopy_map: reads(handleCortexCanopyMap, ['member']),
       prompt_preview: reads(handleCortexPromptPreview, ['member']),
       projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
+      server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
       decision_models: summary('decisionState', decisionContract),
       ...notServed('myco_cortex'),

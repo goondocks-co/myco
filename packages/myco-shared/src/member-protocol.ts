@@ -122,7 +122,7 @@ export type MachineUpdateLeaf = 'update.automatic' | 'update.channel';
 export const MACHINE_UPDATE_LEAVES: readonly MachineUpdateLeaf[] = ['update.automatic', 'update.channel'];
 export interface MachineUpdateRequest { id: string; value: boolean | string; savedAt?: number }
 export type MachineUpdateRequests = Partial<Record<MachineUpdateLeaf, MachineUpdateRequest>>;
-export interface MachineUpdateReport { order: number; values: Partial<Record<MachineUpdateLeaf, boolean | string>>; requests: MachineUpdateRequests }
+export interface MachineUpdateReport { release?: string; order: number; values: Partial<Record<MachineUpdateLeaf, boolean | string>>; requests: MachineUpdateRequests }
 export interface MachineSettingsBlock {
   /** The Deployment still holds this revision's confirmed capture values. */
   cacheConfirmed?: true;
@@ -143,17 +143,6 @@ export function machineUpdateRequests(value: unknown): MachineUpdateRequests {
     const { id, value: requested, savedAt } = request as Record<string, unknown>;
     return typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id) && validMachineUpdateValue(leaf, requested) ? [[leaf, { id, value: requested, ...(typeof savedAt === 'number' && Number.isSafeInteger(savedAt) && savedAt >= 0 ? { savedAt } : {}) }]] : [];
   }));
-}
-
-export function machineUpdateReport(value: unknown): MachineUpdateReport | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const report = value as Record<string, unknown>;
-  if (typeof report.order !== 'number' || !Number.isSafeInteger(report.order) || report.order < 0 || typeof report.values !== 'object' || report.values === null) return null;
-  const values = Object.fromEntries(MACHINE_UPDATE_LEAVES.flatMap(leaf => {
-    const actual = (report.values as Record<string, unknown>)[leaf];
-    return validMachineUpdateValue(leaf, actual) ? [[leaf, actual]] : [];
-  }));
-  return { order: report.order, values, requests: machineUpdateRequests(report.requests) };
 }
 
 /** A machine revision binds its stored counter to the SHA-256 of the resolved leaves. */

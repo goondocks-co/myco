@@ -1,3 +1,4 @@
+import { SERVER_RELEASE } from './server-release.js';
 import { unreadableSecrets } from './capture-mask.js';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { readDocumentStatus } from '../db/documents/status.js';
@@ -104,7 +105,7 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
   return {
     database: await databaseReadStatus(env.db, env.platform?.classifyError), readFailures,
     ...(admin ? { budget, learning: learning ?? null, documents: documents ?? null } : {}),
-    schema: schemaCheck(metadata?.version ?? null), target, capabilities,
+    release: SERVER_RELEASE, schema: schemaCheck(metadata?.version ?? null), target, capabilities,
     ...(admin ? {
       workers: workerFacts ?? { available: false, observedAt: now, workersBusy: null, runsQueued: null, recentWithinMs: CONTACT_RECENT_MS, fleet: null },
       transcriptBacklog: transcriptBacklog ?? null,
@@ -152,7 +153,7 @@ export async function readCredentialStatus(env: ServerEnv, { tokenId, deployment
     deploymentId,
     administrator: admin,
     target: deploymentTarget(env),
-    schema: schemaCheck(await schemaVersion(env.db)),
+    release: SERVER_RELEASE, schema: schemaCheck(await schemaVersion(env.db)),
     ...(admin ? { stored: stored === null ? { state: 'unavailable', reason: 'no saved access key matches this token' } satisfies ByteFact : bytes(stored) } : {}),
     retention: { transcripts: await transcriptRetentionFact(env.db) },
     ...(admin ? { storage: await storageFacts(env) } : {}),

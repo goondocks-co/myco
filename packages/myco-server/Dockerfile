@@ -38,11 +38,14 @@ COPY --from=deps /build/node_modules ./node_modules
 COPY packages/myco-shared/package.json ./packages/myco-shared/package.json
 COPY packages/myco-shared/src ./packages/myco-shared/src
 COPY packages/myco-shared/scripts/build.mjs ./packages/myco-shared/scripts/build.mjs
-COPY packages/myco-server/src ./src
+COPY package.json ./package.json
+COPY packages/myco-server/src ./packages/myco-server/src
 
 RUN bun packages/myco-shared/scripts/build.mjs
 
-RUN bun build src/platform/bun/server-main.ts \
+ARG MYCO_VERSION
+RUN bun -e 'if (process.env.MYCO_VERSION) await Bun.write("package.json", JSON.stringify({ version: process.env.MYCO_VERSION }))'
+RUN bun build packages/myco-server/src/platform/bun/server-main.ts \
       --target=bun \
       --external=sqlite-vec \
       --outfile=/build/server.js

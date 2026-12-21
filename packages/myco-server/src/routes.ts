@@ -1,3 +1,5 @@
+import { SERVER_RELEASE } from './core/server-release.js';
+import { handleServerUpdate, handleRequestServerUpdate, handleCancelServerUpdate } from './api/server-updates.js';
 import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
 import { TELEMETRY_BODY_BYTES } from './core/telemetry-policy.js';
 import { handleSessionInvocations } from './api/telemetry-invocations.js';
@@ -125,7 +127,8 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: Exclude<SessionAuthority, 'account'>; raw?: RawResource['kind']; maxBodyBytes?: number; handler: SessionOperation }
   | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'account'; unconfiguredSignIn?: 'json' | 'browser'; handler: AccountOperation });
 
-const health = publicOperation(() => Response.json({ ok: true }));
+const health = publicOperation(() => Response.json({ ok: true, release: SERVER_RELEASE },
+  { headers: { 'cache-control': 'no-store' } }));
 
 type ProjectPath = `${string}{projectId}${string}`;
 export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path'; parameter?: never } } }
@@ -250,6 +253,9 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleOwnership.declaration, method: 'POST', path: '/api/ownership', auth: 'session', authority: 'admin', handler: handleOwnership },
   { authorization: handleMe.declaration, method: 'GET', path: '/auth/me', auth: 'session', authority: 'account', unconfiguredSignIn: 'json', handler: handleMe },
   { authorization: handleLink.declaration, method: 'POST', path: '/auth/link', auth: 'session', authority: 'account', handler: handleLink },
+  { authorization: handleServerUpdate.declaration, method: 'GET', path: '/api/server/update', auth: 'session', authority: 'admin', handler: handleServerUpdate },
+  { authorization: handleRequestServerUpdate.declaration, method: 'POST', path: '/api/server/update', auth: 'session', authority: 'admin', handler: handleRequestServerUpdate },
+  { authorization: handleCancelServerUpdate.declaration, method: 'POST', path: '/api/server/update/cancel', auth: 'session', authority: 'admin', handler: handleCancelServerUpdate },
   { authorization: handleStatus.declaration, method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
   { authorization: handleDiagnostics.declaration, method: 'GET', path: '/api/diagnostics', auth: 'session', authority: 'admin', handler: handleDiagnostics },
   { authorization: handleProjects.declaration, method: 'GET', path: '/api/projects', auth: 'session', authority: 'member', handler: handleProjects },

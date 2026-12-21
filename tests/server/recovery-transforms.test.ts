@@ -46,6 +46,8 @@ for (const [store, boot] of [['native', bootSelfhosted], ['hosted', bootCloudfla
           transform.modes.includes(mode) && (transform.stores?.includes(store) ?? true) && (transform.when !== 'rebuildEmbeddings' || rebuildEmbeddings),
         )).map(({ table }) => table).sort();
         expect(changed, mode).toEqual(declared);
+        for (const table of ['server_operator', 'server_operator_changes', 'server_update_requests'])
+          expect(tableRows(copy, table), mode).toEqual([]);
         expect(copy.query("SELECT key FROM schema_meta WHERE key IN ('maintenance_claim', 'recovery_export_start')").all(), mode).toEqual([]);
       });
     } finally {

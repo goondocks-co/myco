@@ -1,4 +1,5 @@
 import { retiredRunnerHarness, retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
+import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { storagePlan, type settingsRefusal } from '@goondocks/myco-shared/vocabulary';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
@@ -11,7 +12,7 @@ import { DEFAULT_OFF_CAPABILITIES, enabledCapabilitiesRead, projectWorkEnabled, 
 import type { EmbeddingSwitch } from './embedding/switch-store.js';
 import type { RelationalStore } from './adapters.js';
 import { folderRule, repositoryLabelRefusal, PROJECT_ID_PATTERN, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
-import { INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
+import { SERVER_AUTOMATIC, SERVER_CHANNEL, INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
 import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, effortRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
 import { TASK_SCHEDULE } from './jobs.js';
@@ -75,6 +76,7 @@ export type LeafSpec =
   | { readonly type: 'quick-jobs-provider' }
   /** A hosted plan, as the administrator states it (`storagePlan`); refused on a server of another type than `target`. */
   | { readonly type: 'storage-plan'; readonly target: DeploymentTarget }
+  | { readonly type: 'release-channel' }
   | { readonly type: 'boolean' }
   | { readonly type: 'number'; readonly min: number; readonly default: number }
   | { readonly type: 'integer'; readonly min: number; readonly max: number; readonly nullable?: true; readonly default?: number | null }
@@ -147,6 +149,8 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   // #1148 — bounded import. `enabled` is also an admission on the write path;
   // the window and the per-harness cap are applied where a whole pass is
   // visible, which one event is not.
+  [SERVER_AUTOMATIC]: BOOLEAN_SPEC,
+  [SERVER_CHANNEL]: { type: 'release-channel' },
   'import.enabled': BOOLEAN_SPEC,
   'import.spores_enabled': BOOLEAN_SPEC,
   'import.max_sessions_per_harness': { type: 'integer', min: 1, max: IMPORT_MAX_SESSIONS_MAX },
@@ -442,6 +446,7 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
     return quickJobsProvider(value) !== null ? null : `expected a provider Myco bundles for quick jobs: ${QUICK_JOBS_PROVIDERS.map((provider) => provider.id).join(', ')}`;
   }
   if (spec.type === 'storage-plan') return storagePlan.has(value) ? null : `expected a plan: ${storagePlan.values.join(' or ')}`;
+  if (spec.type === 'release-channel') return RELEASE_CHANNELS.some(name => name === value) ? null : `expected ${RELEASE_CHANNELS.join(', ')}`;
   if (spec.type === 'boolean') return typeof value === 'boolean' ? null : 'expected on or off';
   if (spec.type === 'number') return typeof value === 'number' && Number.isFinite(value) && value>=spec.min ? null : `expected a finite number of at least ${spec.min}`;
   if (spec.type === 'integer') {

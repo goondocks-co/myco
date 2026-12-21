@@ -1,5 +1,6 @@
+import { servingName } from '@goondocks/myco-shared/server-update';
 import type { machineWriteRefusal } from '@goondocks/myco-shared/vocabulary';
-import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, machineUpdateReport, machineUpdateRequests, validMachineUpdateValue, type MachineUpdateReport, type MachineUpdateLeaf, type MachineSettingsBlock } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, machineUpdateRequests, validMachineUpdateValue, type MachineUpdateReport, type MachineUpdateLeaf, type MachineSettingsBlock } from '@goondocks/myco-shared/member-protocol';
 /**
  * Settings one machine holds: one set per machine identity, edited on the dashboard and read by that machine (#1393).
  *
@@ -20,6 +21,18 @@ import {
   type ClaimedMachine, type LeafEdit, type MachineSettingRow,
 } from '../db/settings/machines.js';
 import { CONNECT_ROOTS_LEAF } from '../db/settings/admission.js';
+
+export function machineUpdateReport(value: unknown): MachineUpdateReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const report = value as Record<string, unknown>;
+  if (typeof report.order !== 'number' || !Number.isSafeInteger(report.order) || report.order < 0 || typeof report.values !== 'object' || report.values === null) return null;
+  const values = Object.fromEntries(MACHINE_UPDATE_LEAVES.flatMap(leaf => {
+    const actual = (report.values as Record<string, unknown>)[leaf];
+    return validMachineUpdateValue(leaf, actual) ? [[leaf, actual]] : [];
+  }));
+  const release = servingName.safeParse(report.release).data;
+  return { order: report.order, ...(release === undefined ? {} : { release }), values, requests: machineUpdateRequests(report.requests) };
+}
 
 /** The folders whose repositories the machine never asks about: the member's own setting, which the machine applies. */
 const QUIET_ROOTS_LEAF = 'capture.quiet_roots';

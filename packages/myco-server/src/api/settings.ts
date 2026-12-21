@@ -59,7 +59,7 @@ export const handleSettings = deploymentSummary('settings', () => undefined, set
  * string, leaves without its userinfo, query and fragment.
  */
 export const handleMemberSettings = credentialOperation('settings', emptyBody,
-  ({ machine, deployment }) => ok({ persisted: true, ...deployment, ...(machine === null ? {} : { machine }) }));
+  ({ machine, deployment, ...hint }) => ok({ persisted: true, ...hint, ...deployment, ...(machine === null ? {} : { machine }) }));
 
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */
 function expectedSettingRevision(text: string): number | null {

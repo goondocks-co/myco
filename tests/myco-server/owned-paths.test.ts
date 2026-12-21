@@ -140,7 +140,7 @@ describe('the paths the server owns, read the same way on both targets', () => {
       const api = await request('/sessions/ses_1', 'application/json');
       expect({ type: api.headers.get('content-type')?.split(';')[0], shell: (await api.text()) === SHELL }).toEqual({ type: 'application/json', shell: false });
       const route = await request('/health', 'text/html');
-      expect(await route.json()).toEqual({ ok: true });
+      expect(await route.json()).toMatchObject({ ok: true });
     });
   }
 

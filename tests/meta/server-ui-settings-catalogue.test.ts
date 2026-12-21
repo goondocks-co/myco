@@ -1,12 +1,8 @@
-/**
- * The dashboard's settings catalogue and the server's Deployment leaf list are
- * one set. A leaf added on one side without the other fails here by name: the
- * server would accept a value the dashboard cannot edit, or the dashboard would
- * offer a control the server refuses as not its tier.
- */
+/** Every Deployment leaf editable from Settings has exactly one field in its catalogue. */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '@myco-server-worker/constants.js';
 import { DEPLOYMENT_LEAVES, RETIRED_LEAVES } from '@myco-server-worker/core/settings.js';
 import { LEAF_FIELDS, LEAF_GROUPS } from '../../packages/myco-server/ui/src/features/admin/settings/catalogue.js';
 import { isRetired } from '../../packages/myco-server/ui/src/features/admin/settings/retired.js';
@@ -16,7 +12,8 @@ const served = (leaf: string) => ({ leaf, configured: false, value: null, update
 /** The settings the page offers, by the flags the server sends: the page holds no retired list of its own. */
 const LIVE_FIELDS = LEAF_FIELDS.filter((f) => !isRetired(f, served(f.leaf)));
 const LEGACY_RAW_RETENTION_LEAF = 'retention.transcripts';
-const EDITABLE_LEAVES = DEPLOYMENT_LEAVES.filter((leaf) => !RETIRED_LEAVES.has(leaf) && leaf !== LEGACY_RAW_RETENTION_LEAF);
+const OUTSIDE_SETTINGS = new Set([LEGACY_RAW_RETENTION_LEAF, SERVER_AUTOMATIC, SERVER_CHANNEL]);
+const EDITABLE_LEAVES = DEPLOYMENT_LEAVES.filter((leaf) => !RETIRED_LEAVES.has(leaf) && !OUTSIDE_SETTINGS.has(leaf));
 
 function walkSources(root: string): string[] {
   if (statSync(root).isFile()) return [root];

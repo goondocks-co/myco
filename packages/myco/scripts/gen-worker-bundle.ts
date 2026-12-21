@@ -44,6 +44,7 @@ const INPUTS = [
   path.join(WORKER_DIR, 'wrangler.toml'),
   path.join(REPO_ROOT, 'packages', 'myco-shared', 'src'),
   path.join(REPO_ROOT, 'packages', 'myco-shared', 'dist'),
+  path.join(REPO_ROOT, 'package.json'),
   path.join(REPO_ROOT, 'package-lock.json'),
   path.join(HERE, 'gen-worker-bundle.ts'),
 ];

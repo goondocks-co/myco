@@ -719,6 +719,7 @@
     "tests/myco-server/semantic-hydration.test.ts": 24879,
     "tests/myco-server/serial-gate.test.ts": 3,
     "tests/myco-server/server-reconciliation.test.ts": 2571,
+    "tests/myco-server/server-update-compatibility.test.ts": 279,
     "tests/myco-server/session-artifacts.test.ts": 1657,
     "tests/myco-server/session-browse-statistics.test.ts": 12610,
     "tests/myco-server/session-commit-capture.test.ts": 432,
@@ -1030,6 +1031,10 @@
     "tests/utils/windows-atomic-replace.test.ts": 3
   },
   "parity": {
+    "server updates: only one verified attempt can accept and settle outside maintenance": 25000,
+    "server updates: the bound operator can decline stale requests and refuse during maintenance": 25000,
+    "server updates: discovery advances and automatic retries need a new policy or a person": 25000,
+    "server updates: only the bound machine gets a hint and rebind cancels pending work": 25000,
     "session activity: request clocks distinguish live work from late capture while older members retain receipt-time liveness": 1000,
     "OpenTelemetry: ingest-only key, immutable retry, reports as detail, revocation": 2000,
     "github app: sign-in beside the App, and admin-only setup status": 1000,

@@ -83,7 +83,7 @@ export const ROUTE_ASKS: Reads = {
 /** A page shorter than any world's notes, so each such list is followed over several. */
 const PAGE = 7;
 /** Reads a tool answers to its Project and operation alone. */
-const BARE = ['myco_cortex instructions', 'myco_cortex canopy_map', 'myco_cortex projects_activity', 'myco_cortex storage', 'myco_cortex decision_models', 'myco_run_sessions material', 'myco_run_map get'];
+const BARE = ['myco_cortex instructions', 'myco_cortex canopy_map', 'myco_cortex projects_activity', 'myco_cortex storage', 'myco_cortex server_update', 'myco_cortex decision_models', 'myco_run_sessions material', 'myco_run_map get'];
 /** What each tool read is asked with, beside its Project and operation. */
 export const TOOL_ASKS: Reads = {
   ...Object.fromEntries(BARE.map(name => [name, () => [{}]])),

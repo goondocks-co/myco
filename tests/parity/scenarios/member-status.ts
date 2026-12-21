@@ -41,11 +41,12 @@ export const memberStatus: ParityScenario = {
     const res = await read('{}');
     expect(res.status).toBe(200);
     const health = (await res.json()) as {
-      deploymentId: string; persisted: boolean; administrator: boolean; target: string | null; schema: unknown;
+      deploymentId: string; persisted: boolean; administrator: boolean; target: string | null; release: string; schema: unknown;
       stored: unknown; retention: unknown;
       storage: Array<Measurement & { measuredAt: number | null }>;
     };
-    expect(Object.keys(health).sort()).toEqual(['administrator', 'deploymentId', 'persisted', 'retention', 'schema', 'storage', 'stored', 'target']);
+    expect(Object.keys(health).sort()).toEqual(['administrator', 'deploymentId', 'persisted', 'release', 'retention', 'schema', 'storage', 'stored', 'target']);
+    expect(health.release).toBe('source');
     expect(health.persisted).toBe(true);
     expect(health.administrator).toBe(true);
     expect(health.deploymentId).toBe(target.deploymentId);

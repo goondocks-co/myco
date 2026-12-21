@@ -1,0 +1,20 @@
+import type { RELEASE_CHANNELS } from './member-protocol.js';
+type ReleaseChannel = typeof RELEASE_CHANNELS[number];
+type ReleaseKey = { phase: string; key: number[] };
+export declare const RELEASE_POLICY: {
+  versionPattern: string;
+  developmentPattern: string;
+  phases: Record<string, number>;
+  channels: Record<ReleaseChannel, readonly string[]>;
+  order: readonly string[];
+  minimumMajor: number;
+  rejectDrafts: boolean;
+  rejectFlaggedStable: boolean;
+  requireCompleteAssets: boolean;
+  neverDowngrade: boolean;
+  maximumComponent: number;
+};
+export declare function isDevelopmentVersion(version: string): boolean;
+export declare function releaseKey(version: string): ReleaseKey | null;
+export declare function compareReleaseKeys(left: ReleaseKey, right: ReleaseKey): number;
+export declare function compareReleaseVersions(a: string, b: string): number;

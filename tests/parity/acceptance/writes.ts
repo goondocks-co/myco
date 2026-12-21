@@ -1,3 +1,4 @@
+import { bindOperatorSql, renderOperatorSql } from '@goondocks/myco-shared/server-update';
 import { expect } from 'bun:test';
 import { CURATION_DAILY_LIMIT_LEAF } from '@myco-server-worker/core/settings.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -165,6 +166,12 @@ const NO_RECOVERY = /this server cannot make automatic backups|recovery_configur
 const reason = 'The walk is done with it.', LINE = 'When a walk writes, say what it wrote.', SIGN_IN = { agent: 'claude-code', choice: 'stored-first' };
 
 /** Routes and operations that make the same request, each with what it needs. */
+const update = { channel: 'stable', release: '2.0.1' };
+async function bindOperator({ target, now }: Asked): Promise<Needed> {
+  await target.sql(renderOperatorSql(bindOperatorSql({ machineId: 'operator', memberId: MEMBER_ID, fingerprint: 'binding', servingVersion: '2.0.0', servingRelease: '2.0.0' }, now)));
+  return {};
+}
+
 const alike = (names: readonly string[], write: Writing = {}): Record<string, Writing> => Object.fromEntries(names.map(name => [name, write]));
 
 const GIVEN: Record<string, Writing> = {
@@ -199,6 +206,12 @@ const GIVEN: Record<string, Writing> = {
   'POST /auth/runner/poll': coded(applying, 'device_code', '/api/device/approve-runner'),
   'POST /runners/contact': ofItself(runner),
   'POST /runners/rotate': ofItself(runner, () => ({ candidate: runnerBearer() })),
+  'POST /api/server/update': { needs: bindOperator, ask: () => ({ body: update }),
+    undo: ({ target }, _, answer) => posted(target, '/api/server/update/cancel', answer.pages[0]) },
+  'POST /api/server/update/cancel': { needs: async asked => {
+    await bindOperator(asked);
+    return { id: (await browser(asked.target, '/api/server/update', asked.target.ownerHeaders(), update)).body.id };
+  }, ask: (_, { id }) => ({ body: { id } }) },
   'POST /api/runners/sign-in': { ask: () => ({ body: SIGN_IN }) },
   'POST /api/runners/{runnerId}/sign-in': { needs: runner, ask: (_, path) => ({ path, body: SIGN_IN }) },
   'POST /api/runners/{runnerId}/update': { needs: async asked => {

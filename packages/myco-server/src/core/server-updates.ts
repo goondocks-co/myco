@@ -1,0 +1,56 @@
+import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
+import {
+  serverChannel, updateEligibility, type ServerChannel, type UpdateConflict, type UpdateTarget, type ServerUpdateState,
+} from '@goondocks/myco-shared/server-update';
+import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
+import { cancelServerUpdate, observeOperator, readServerUpdates, requestServerUpdate, updateHint } from '../db/server-updates/requests.js';
+import type { RelationalStore } from './adapters.js';
+import type { ServerAdministrator } from './server-administration.js';
+import { SERVER_RELEASE } from './server-release.js';
+import { settingsRevisions, settingsSnapshot, settingTexts } from './settings.js';
+
+export async function serverUpdatePolicy(db: RelationalStore) {
+  const values = await settingTexts(db, [SERVER_AUTOMATIC, SERVER_CHANNEL]);
+  const configured = RELEASE_CHANNELS.find(name => values.get(SERVER_CHANNEL) === JSON.stringify(name));
+  return { automatic: values.get(SERVER_AUTOMATIC) === 'true', channel: serverChannel(SERVER_RELEASE, configured ?? null) };
+}
+
+function conflict(cause: UpdateConflict['cause'], serving: string, requested: string, channel: ServerChannel): UpdateConflict {
+  return { error: 'update_conflict', cause, serving, requested, channel };
+}
+
+export const serverUpdates = {
+  async serverUpdate({ env }: ServerAdministrator): Promise<ServerUpdateState> {
+    const snapshot = await settingsSnapshot(env.db);
+    const policy = await serverUpdatePolicy(snapshot);
+    const state = await readServerUpdates(env.db);
+    if (state.newestRelease) {
+      const eligibility = updateEligibility(state.newestRelease, SERVER_RELEASE, policy.channel);
+      if (eligibility !== 'newer' && eligibility !== 'equal') state.newestRelease = null;
+    }
+    return { release: SERVER_RELEASE, ...policy,
+      policyRevision: (await settingsRevisions(snapshot))[SERVER_AUTOMATIC] ?? 0, ...state };
+  },
+  async requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget) {
+    const held = await observeOperator(env.db);
+    if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);
+    const serving = held.servingRelease;
+    const channel = serverChannel(serving, held.configuredChannel);
+    const refuse = (cause: UpdateConflict['cause']) => conflict(cause, serving, target.release, channel);
+    if (SERVER_RELEASE !== 'source' && serving !== SERVER_RELEASE) return refuse('serving_mismatch');
+    if (target.channel !== channel) return refuse('wrong_channel');
+    const eligibility = updateEligibility(target.release, serving, channel);
+    if (eligibility !== 'newer' && eligibility !== 'equal') return refuse(eligibility);
+    const receipt = await requestServerUpdate(env.db, memberId, now, target, held);
+    if (receipt) return receipt;
+    const state = (await readServerUpdates(env.db)).lastRequest?.state;
+    return refuse(state === 'pending' || state === 'accepted' ? 'request_open' : 'observation_changed');
+  },
+  async cancelUpdate({ env, memberId, now }: ServerAdministrator, id: string) {
+    return await cancelServerUpdate(env.db, memberId, now, id)
+      ?? conflict('not_pending', SERVER_RELEASE, id, (await serverUpdatePolicy(env.db)).channel);
+  },
+};
+
+export const memberUpdateHint = (db: RelationalStore, machine: { machineId: string; memberId: string }, now: number) =>
+  updateHint(db, machine, now);

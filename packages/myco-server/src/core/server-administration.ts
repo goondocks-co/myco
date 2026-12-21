@@ -1,3 +1,4 @@
+import { serverUpdates } from './server-updates.js';
 import type { CleanupOmissionCursor } from '../db/storage/cleanup.js';
 import { rereadJob } from '../db/documents/reread.js';
 import { upsertAgent, type AgentIdentity } from '../db/runs/state.js';
@@ -24,6 +25,7 @@ export interface MaintenanceAdministrator extends ServerAdministrator { maintena
 
 /** What an administrator asks of the server itself. Each hands off to the one owner the clock's jobs and other pages use. */
 export const serverAdministration = {
+  ...serverUpdates,
   /** The same tick a target's own timer delivers, asked for by a person. */
   async wake({ env, memberId, now }: ServerAdministrator) {
     const report = await runTick(env, now);
