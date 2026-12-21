@@ -24,6 +24,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { serve } from '../../entry/bun.js';
+import { operatorSnapshotSql, requestTablesSql } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '../../constants.js';
 import { ownerLinkState, type OwnerLinkState } from '../../core/first-owner.js';
 import { storedDeploymentId, storedSchemaVersion } from '../../db/meta/deployment.js';
@@ -201,11 +202,15 @@ export function bootstrapDatabase(databasePath: string, native?: NativeSqlite): 
   if (!databasePath) throw new StartupError('bootstrap requires a database path on its mounted volume');
   configureSqliteLibrary(native);
   const sqlite = new Database(databasePath, { create: true });
-  sqlite.close();
+  try {
+    if (sqlite.query(requestTablesSql().sql).get() && sqlite.query<{ state: string }, []>(operatorSnapshotSql().sql).get()?.state === 'accepted') {
+      throw new StartupError('Finish the accepted request with myco server update --target local before creating this Deployment again.');
+    }
+  } finally { sqlite.close(); }
   return migrateOnly(databasePath, native);
 }
 
-export type VolumeMetaKey = 'deployment_id' | 'version';
+export type VolumeMetaKey = 'deployment_id' | 'version' | 'maintenance_claim';
 
 /**
  * A `schema_meta` value of the volume `databasePath` holds, read without changing it: the ledger a start reads before it
@@ -277,6 +282,7 @@ export interface DeploymentOptions extends TrustedProxyConfig {
   native?: NativeSqlite;
   /** This Deployment's own recovery producer, where the host process gives it one. */
   recovery?: ServerEnv['recovery'];
+  canUpdateServer?: ServerEnv['canUpdateServer'];
   origin?: string;
   fleet?: number;
   SECRET_WRAP_KEY?: string;
@@ -381,6 +387,7 @@ export async function startDeployment(options: DeploymentOptions): Promise<Start
     ...(options.uiAssets === undefined ? {} : { uiAssets: options.uiAssets }),
     ...(options.native === undefined ? {} : { native: options.native }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
+    canUpdateServer: options.canUpdateServer ?? (() => false),
     ...(harnessLaunch === undefined ? {} : { harnessLaunch }),
     harnessTasks: options.harnessTasks ?? runtime?.tasks,
     origin: options.origin,

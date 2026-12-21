@@ -282,6 +282,8 @@ export interface JobBudget {
  * one target's binding shape.
  */
 export interface ServerEnv extends ObjectReleaseStore {
+  /** Whether this process belongs to the native operator’s managed service. */
+  canUpdateServer?: () => boolean;
   /** Who answers quick jobs now: a model, a held choice, or null where a runner's agent answers. */
   completionProvider?: () => Promise<import('./completion/provider.js').QuickJobsCompletion>;
   /** Asks the decision model this platform includes; absent where it includes none. A failure is a `DecisionUnavailable`. */

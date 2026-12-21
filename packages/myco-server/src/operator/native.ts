@@ -9,3 +9,4 @@ export {
   volumeMetaValue, type DeploymentOptions, type StartedDeployment, type VolumeMetaKey,
 } from '../platform/bun/server-main.js';
 export type { StaticAssets } from '../platform/bun/static.js';
+export { operatorRows } from '../db/server-updates/operator.js';

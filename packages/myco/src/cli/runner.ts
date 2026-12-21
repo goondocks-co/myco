@@ -1,4 +1,4 @@
-import { kickOperator } from './server-operator.js';
+import { kickOperator } from '../upgrade/operator-kick.js';
 /**
  * `myco runner` — register this machine as a runner of a Deployment and drive
  * the Deployment's queued runs on its harnesses.

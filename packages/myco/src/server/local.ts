@@ -18,11 +18,14 @@
 import nodeFs from 'node:fs';
 const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } = nodeFs;
 import path from 'node:path';
+import { serverProgramRoot } from '../paths/server-program.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { ensureServerLayout } from './layout.js';
 import { LocalVolume } from './local-volume.js';
-import { bootstrapDatabase, migrateAndPlace, volumeMetaValue, type NativeSqlite } from '@goondocks/myco-server/native';
-import { RECOVERY_CREDENTIAL_NAMES, fromBase64, WRAPPING_KEY_BYTES, MIN_SESSION_SECRET_LENGTH } from '@goondocks/myco-server/contract';
+import { isRunningExecutable } from '../runtime/binary-resolution.js';
+import { inspectLocalProgram } from './local-program.js';
+import { stampedSchemaVersion, bootstrapDatabase, migrateAndPlace, volumeMetaValue, type NativeSqlite } from '@goondocks/myco-server/native';
+import { SERVER_SCHEMA_VERSION, RECOVERY_CREDENTIAL_NAMES, fromBase64, WRAPPING_KEY_BYTES, MIN_SESSION_SECRET_LENGTH } from '@goondocks/myco-server/contract';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 
 /** What a locally-run Deployment is, as its settings file holds it. */
@@ -69,7 +72,7 @@ export function resolveLocalPaths(mycoHome = resolveMycoHome()): LocalDeployment
 
 /** Resolve native paths without migrating the layout or creating files. */
 export function peekLocalPaths(mycoHome = resolveMycoHome()): LocalDeploymentPaths {
-  const root = path.join(mycoHome, 'server', 'local');
+  const root = serverProgramRoot(mycoHome, 'local');
   return {
     root,
     recordFile: path.join(root, 'server.json'),
@@ -288,6 +291,15 @@ export function removeLocalDeployment(paths = resolveLocalPaths()): void {
   new LocalVolume(paths).exclusive(() => rmSync(paths.root, { recursive: true, force: true }));
 }
 
+/** Only the selected service program may finish a migration on startup. */
+export function guardPinnedMigration(paths: LocalDeploymentPaths, native?: NativeSqlite) {
+  const selected = inspectLocalProgram(path.dirname(path.dirname(paths.root)));
+  if (!selected || (selected !== 'damaged' && isRunningExecutable(selected.program))) return;
+  if (existsSync(paths.databasePath) && stampedSchemaVersion(paths.databasePath, native) < SERVER_SCHEMA_VERSION) {
+    throw new Error('This migration would leave the selected server program behind. Run myco server update --target local.');
+  }
+}
+
 /** Provision configuration, credentials and schema while the volume is exclusively held. */
 export type LocalCreateStep = 'directory' | 'secrets' | 'schema' | 'record';
 
@@ -300,6 +312,7 @@ export function createLocalDeployment(
     if (existsSync(paths.recordFile) && !existsSync(paths.databasePath)) throw new Error(LOCAL_DATABASE_MISSING);
     if (!existsSync(paths.databasePath) && existsSync(paths.blobDir) && readdirSync(paths.blobDir).length > 0) throw new Error(localBlobsWithoutDatabase(paths));
     mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+    guardPinnedMigration(paths, native);
     onProgress?.('directory');
     const generated = ensureSecrets(paths);
     onProgress?.('secrets');

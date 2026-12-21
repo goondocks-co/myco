@@ -78,6 +78,7 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/server/local-lifecycle-inspection.test.ts',
   'tests/server/local-lifecycle-prepare.test.ts',
   'tests/server/local-lifecycle-preserve.test.ts',
+  'tests/server/local-operator.test.ts',
   'tests/server/local-recovery.test.ts',
   'tests/server/local-recovery-choices.test.ts',
   'tests/server/recovery-bundle.test.ts',

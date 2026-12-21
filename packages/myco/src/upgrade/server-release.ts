@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import type { ServerChannel, UpdateReason } from '@goondocks/myco-shared/server-update';
+import { serverChannel, type ServerChannel, type UpdateReason } from '@goondocks/myco-shared/server-update';
 import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
-import { attemptFile, operatorHome, operatorProgram, type Journal } from '../runtime/operator-state.js';
+import { operatorState, type Journal } from '../runtime/operator-state.js';
 import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from './apply-binary.js';
 import { fetchMycoReleases } from './release-resolver.js';
 import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type GitHubRelease } from './release-assets.js';
@@ -19,9 +19,21 @@ export function resolve(releases: GitHubRelease[], channel: ServerChannel, exact
   return release && resolveAssetRefs(release, triple);
 }
 
-export async function stage(options: ReleaseOptions, attempt: Omit<Journal, 'program' | 'digest' | 'v'>,
+type Unstaged<T = Journal> = T extends Journal ? Omit<T, 'program' | 'digest' | 'v'> : never;
+
+export async function stage(options: ReleaseOptions, attempt: Unstaged,
   releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
   const home = options.mycoHome;
+  const { attemptFile } = operatorState(attempt.target);
+  const { program, digest } = await stageRelease(home, attempt, options, releases, refuse);
+  const job: Journal = { ...attempt, v: 1, program, digest };
+  attemptFile.write(home, job);
+  return job;
+}
+
+async function stageRelease(home: string, attempt: Pick<Journal, 'target' | 'channel' | 'release'>,
+  options: Pick<ReleaseOptions, 'releases' | 'binary'>, releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
+  const { operatorHome, operatorProgram } = operatorState(attempt.target);
   const refs = resolve(releases ?? await (options.releases ?? fetchMycoReleases)(), attempt.channel, attempt.release);
   if (!refs || refs.targetVersion !== attempt.release) {
     if (refuse) return refuse('unavailable');
@@ -36,13 +48,15 @@ export async function stage(options: ReleaseOptions, attempt: Omit<Journal, 'pro
     throw new Error(staged.error);
   }
   const program = operatorProgram(home, attempt.release);
-  const job: Journal = { ...attempt, v: 1, program, digest: await binary.computeSha256(program) };
-  attemptFile.write(home, job);
-  return job;
+  return { program, digest: await binary.computeSha256(program) };
+}
+
+export function restoreServerRelease(home: string, release: string, options: Pick<ReleaseOptions, 'releases' | 'binary'> = {}) {
+  return stageRelease(home, { release, channel: serverChannel(release, null), target: 'local' }, options);
 }
 
 export async function verifiedProgram(options: ReleaseOptions, job: Journal) {
-  const program = operatorProgram(options.mycoHome, job.release);
+  const program = operatorState(job.target).operatorProgram(options.mycoHome, job.release);
   return job.program === program && existsSync(program) &&
     job.digest === await (options.binary ?? DEFAULT_BINARY_UPDATE_DEPS).computeSha256(program);
 }

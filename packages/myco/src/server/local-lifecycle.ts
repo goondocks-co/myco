@@ -1,3 +1,7 @@
+import { getPluginVersion } from '../version.js';
+import { servingRelease } from '@goondocks/myco-shared/server-update';
+import { ensureLocalProgram, localOwner, localProgram, selectLocalProgram } from './local-program.js';
+import { withOperatorLock } from '../runtime/operator-lock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
@@ -11,7 +15,7 @@ import { readLockHolder } from '@myco/utils/lifecycle-lock.js';
 import { createLocalDeployment, localSecretNames, localStorageKeysReady, LOCAL_STORAGE_KEYS_MISSING, LOCAL_DATABASE_MISSING, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalRecord, assertRecordServable } from './local.js';
 import { setupLocalOwner, type LocalOwnerLink } from './local-owner.js';
 import { hasPendingSignIn, registerGitHubApp, type RegisterOptions } from './github-app.js';
-import { assertUnquotablePath, assertServiceTargetHome, defaultSpec, installService, startService, stopService, statusOfService, servicePaths, UNIT_NOT_HELD, type ServiceOptions, type ServiceSpec, type WindowsTaskRestart } from './service.js';
+import { assertUnquotablePath, assertServiceTargetHome, defaultSpec, installService, startService, stopService, statusOfService, servicePaths, UNIT_NOT_HELD, type ServiceOptions, type ServiceSpec } from './service.js';
 
 export interface LocalInspection {
   url?: string;
@@ -31,6 +35,7 @@ export interface LocalLifecycleDeps {
   native?: NativeSqlite;
   service?: ServiceOptions;
   binaryPath?: string;
+  restoreProgram?: (release: string) => Promise<unknown>;
   userHome?: string;
   fetchImpl?: typeof fetch;
   /** File-only observations omit health checks. */
@@ -44,7 +49,7 @@ export interface LocalLifecycleDeps {
 }
 
 export function localServiceSpec(home: string, deps: LocalLifecycleDeps): ServiceSpec {
-  return defaultSpec(deps.binaryPath ?? process.execPath, deps.userHome ?? homedir(), deps.service?.platform ?? process.platform, home);
+  return defaultSpec(localProgram(home)?.program ?? deps.binaryPath ?? process.execPath, deps.userHome ?? homedir(), deps.service?.platform ?? process.platform, home);
 }
 
 function cause(error: unknown): string {
@@ -164,16 +169,33 @@ async function waitForHealth(url: string, spec: ServiceSpec, terminal: boolean, 
     const holder = liveServeHolder(peekLocalPaths(spec.env.MYCO_HOME!).root);
     if (answered && holder !== null && (terminal || holder.pid === statusOfService(spec, { ...deps.service, includePid: true, holderPid: holder.pid }).pid)) return;
     if (!terminal && now() >= deadline) {
-      throw new Error(`Your Myco did not answer at ${url}; data was kept. Check ${servicePaths(spec, deps.service?.platform).errLog}; run myco server status --target local, then myco server install --target local`);
+      throw new Error(`Your Myco did not answer at ${url}; data was kept. Check ${servicePaths(spec, deps.service?.platform).errLog}; run myco server status --target local, then myco server update --target local`);
     }
     await pause(deps, HEALTH_POLL_MS);
   }
 }
 
 /** Start the native service and prove that its process holds the answering volume. */
-export async function startLocalService(spec: ServiceSpec, url: string, deps: LocalLifecycleDeps = {}, action: 'install' | 'start' = 'start', task?: WindowsTaskRestart) {
-  const outcome = action === 'install' ? installService(spec, deps.service) : startService(spec, { ...deps.service, task });
-  if (!outcome.loaded) throw new Error(`native service was not registered: ${outcome.detail ?? 'platform refused'}. Run myco server install --target local; check ${servicePaths(spec, deps.service?.platform).errLog}`);
+export async function startLocalService(spec: ServiceSpec, url: string, deps: LocalLifecycleDeps = {}, action: 'install' | 'replace' | 'start' = 'start') {
+  const home = spec.env.MYCO_HOME!;
+  const outcome = action === 'install' ? await withOperatorLock(home, 'local', async () => {
+    assertServiceTargetHome(spec, deps.service);
+    const pin = localProgram(home);
+    if (pin && pin.owner !== localOwner(home)) {
+      const status = statusOfService(spec, { ...deps.service, inspectMissing: true });
+      if (status.installed || status.running || status.loaded || liveServeHolder(peekLocalPaths(home).root)) {
+        throw new Error('The service has another owner. Stop it with myco server uninstall --target local as that user before installing it here.');
+      }
+    }
+    if (pin && !fs.existsSync(pin.program) && pin.release !== servingRelease(getPluginVersion())) {
+      try { await deps.restoreProgram?.(pin.release); }
+      catch (cause) { throw new Error(String(cause) + '. Run myco server update --target local.', { cause }); }
+    }
+    const initial = ensureLocalProgram(spec, deps.service, pin ? deps.binaryPath ?? process.execPath : spec.binaryPath);
+    selectLocalProgram(home, initial.release);
+    return installService(initial.spec, deps.service);
+  }) : action === 'replace' ? installService(spec, deps.service) : startService(spec, deps.service);
+  if (!outcome.loaded) throw new Error(`native service was not registered: ${outcome.detail ?? 'platform refused'}. Run myco server update --target local; check ${servicePaths(spec, deps.service?.platform).errLog}`);
   deps.log?.('Deployment service registered; waiting for its listener.');
   await waitForHealth(url, spec, false, deps);
   return outcome;
@@ -236,7 +258,7 @@ export async function prepareLocal(home: string, plan: LocalPreparePlan, deps: L
       const shouldServe = workFailed ? restoreService : service;
       if (shouldServe) {
         const current = statusOfService(spec, deps.service);
-        await startLocalService(spec, url, deps, workFailed || current.installed ? 'start' : 'install');
+        await startLocalService(spec, url, deps, workFailed || current.running || (current.installed && localProgram(home)) ? 'start' : 'install');
       } else if (!workFailed) deps.log?.(deps.terminalInstruction ?? 'In another terminal, run: myco server run --target local');
       if (!workFailed && !shouldServe) await waitForHealth(url, spec, true, deps);
     } catch (error) {
@@ -260,7 +282,7 @@ export async function recoverLocalOwnerLink(home: string, plan: LocalPreparePlan
     terminalInstruction: 'Start it again: myco server run --target local' });
 }
 
-function liveServeHolder(root: string) {
+export function liveServeHolder(root: string) {
   const holder = readLockHolder(`${root}.serve.lock`);
   if (holder === null || !Number.isSafeInteger(holder.pid) || holder.pid < 1 || !isProcessAlive(holder.pid)) return null;
   const birth = processStartedAt(holder.pid);

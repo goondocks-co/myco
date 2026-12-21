@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getPluginVersion, setPluginVersion } from '@myco/version.js';
+import { assetName, mycoReleasesApiUrl, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { cloudflareVersionMessage } from '@myco/server/cloudflare-version-evidence.js';
 import type { SetupDeps } from '@myco/setup/steps.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
@@ -50,6 +52,9 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
   let handler: BunHandler | undefined;
   let cookie: string | undefined;
   const paths = peekLocalPaths(home);
+  const original = getPluginVersion();
+  const release = '2.0.0';
+  if (target === 'local') setPluginVersion(release);
   const binaryPath = path.join(root, 'bin', 'myco');
   const spec = defaultSpec(binaryPath, root, 'darwin', home);
   const platform = nativeServicePlatform(paths, spec);
@@ -145,6 +150,7 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
     const route = new URL(request.url).pathname;
     calls.push(route);
     const response = await handle(request);
+    if (target === 'local' && route === '/health' && response.ok) return Response.json({ ...await response.json() as object, release });
     if (route === '/auth/device/start' && response.ok) {
       const grant = await response.clone().json() as { user_code: string };
       const approved = await handle(new Request(`${url}/api/device/approve`, { method: 'POST', headers: { origin: url, cookie: await ownerSession(), 'content-type': 'application/json' }, body: JSON.stringify({ user_code: grant.user_code }) }));
@@ -171,10 +177,15 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
     get conversions() { return conversions; },
     signOutWrangler: () => { signedIn = false; answer(); },
     deps: {
-      fetch: fetchImpl, openUrl, github: { fetchImpl: asFetch(async (input, init) => new URL(new Request(input, init).url).origin === url ? fetchImpl(input, init) : registrationFetch(input, init)) },
+      fetch: fetchImpl, openUrl, github: { fetchImpl: asFetch(async (input, init) => {
+        const address = new Request(input, init).url;
+        if (address === mycoReleasesApiUrl()) return Response.json([{ tag_name: 'myco/v' + release, prerelease: false,
+          assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: url + '/' + name })) }]);
+        return new URL(address).origin === url ? fetchImpl(input, init) : registrationFetch(input, init);
+      }) },
       cloudflare: { runner, fetch: operatorFetch },
       local: { native, userHome: root, binaryPath, service: { platform: 'darwin' as const, runner: platform.runner } },
     } satisfies SetupDeps,
-    close: async () => { platform.dispose(); await handler?.close(); sqlite.close(); },
+    close: async () => { if (target === 'local') setPluginVersion(original); platform.dispose(); await handler?.close(); sqlite.close(); },
   };
 }

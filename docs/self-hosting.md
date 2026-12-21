@@ -236,12 +236,7 @@ With `--new-signin`, only the original wrapping key is required when keeping sto
 
 ## Update and recover an update
 
-For a local server, update the operator machine's binary first, then deploy the server it carries:
-
-```bash
-myco update
-myco server update --target local
-```
+Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. Once the service answers and this machine can bind, updates select the newest eligible release on the server’s channel. Updating the machine with `myco update` leaves the service on its selected version.
 
 For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
@@ -270,6 +265,29 @@ myco server rollback --target cloudflare
 ```
 
 A database restore discards writes after its bookmark and does not restore R2 objects. Hosted object deletion retains released bytes for at least 30 days; this cannot recover objects deleted before the retention policy was installed. The hold is 30 days regardless of the Cloudflare plan. See [hosted stored-data retention and database recovery](architecture/hosted-rewind.md) for what remains inconsistent after a database-only restore. Keep the restore output, including its undo bookmark. A complete recovery artifact is separate and may not exist for a hosted Deployment; verify which artifacts you hold and their coverage before choosing full recovery into fresh resources.
+
+### Recover a self-hosted update
+
+Run `myco server update --target local` as the service owner in its Myco home. If the service is down, its copy is missing, or nobody can bind yet, the command uses this machine’s program and abandons any accepted request it replaces. If the program is too old or fails to start, run `myco update` for a fixed release and repeat the server update. Reinstalling keeps the selected version.
+
+For a lost operator, retire the old service and stop its update processes. Keep a verified backup and set aside any journal from another volume. If necessary, run `myco server uninstall --target local` as the old owner and `myco server install --target local` as the new one. Run the update, then `myco login ADDRESS` and repeat the update at a terminal to bind.
+
+Only a foreign maintenance claim requires offline repair.
+
+1. Stop the service and all updates. Keep a verified backup. Work in the **Directory** from `myco server status --target local`.
+2. Open `sqlite3 myco.sqlite` in that directory. Check the schema and claim before changing anything. Use a release that supports this schema. For a partially migrated database, restore a compatible backup to a fresh home first.
+
+   ```sql
+   SELECT key,value FROM schema_meta WHERE key IN ('version','maintenance_claim');
+   ```
+
+3. For an abandoned update claim only, substitute its owner and the checked schema below. Leave a `placement` claim for startup. If the claim is unfamiliar or the expected row is missing, stop and verify the copy.
+
+   ```sql
+   DELETE FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.operation')='update' AND json_extract(value,'$.owner')='OWNER' AND (SELECT value FROM schema_meta WHERE key='version')='SCHEMA' RETURNING key;
+   ```
+
+4. Exit SQLite and run `myco server update --target local`.
 
 ### Release a hosted maintenance claim by hand
 

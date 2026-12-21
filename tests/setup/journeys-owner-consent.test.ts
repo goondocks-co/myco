@@ -1,4 +1,4 @@
-import { bindingFile } from '@myco/runtime/operator-state.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
@@ -56,6 +56,8 @@ import { planCutover, runCutover, run as cutoverRun } from '@myco/cli/cutover.js
 import { readCutoverState } from '@myco/member/legacy-migration.js';
 import { legacyHistoryCompletionGroups, readLegacyVault } from '@myco/member/legacy-import.js';
 import { URL, fakeFetch, freshJourney, snapshot, holdRunnerLock as bindRunnerLock } from './fixtures/journey-harness.js';
+
+const { bindingFile } = operatorState('cloudflare');
 
 let root: string;
 let home: string;

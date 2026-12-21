@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { LifecycleLock, type LockHandle } from '@myco/utils/lifecycle-lock.js';
 import type { LocalDeploymentPaths } from '@myco/server/local.js';
 import type { ServiceSpec } from '@myco/server/service.js';
@@ -5,6 +7,8 @@ import { recordingPlatform } from './fake-service-manager.js';
 
 /** A fake native service that holds the same volume leases as a serving process. */
 export function nativeServicePlatform(paths: LocalDeploymentPaths, spec: ServiceSpec) {
+  fs.mkdirSync(path.dirname(spec.binaryPath), { recursive: true });
+  if (!fs.existsSync(spec.binaryPath)) fs.writeFileSync(spec.binaryPath, 'fixture', { mode: 0o755 });
   const platform = recordingPlatform();
   let serving: LockHandle | null = null;
   let volume: LockHandle | null = null;

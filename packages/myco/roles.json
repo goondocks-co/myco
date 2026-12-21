@@ -109,6 +109,7 @@
     "platform": {
       "files": [
         "install/marker-reader.ts",
+        "install/place-binary.ts",
         "paths/service-units.ts",
         "paths/service.ts",
         "runtime/**",

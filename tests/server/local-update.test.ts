@@ -95,14 +95,14 @@ it('reports a completed schema update and an unanswered service without suggesti
     now: () => clock, sleep: async ms => { clock += ms; },
     fetchImpl: Object.assign(async () => new Response('', { status: 503 }), { preconnect() {} }),
   }).catch(error => error);
-  expect(failure.message).toContain(`schema updated to ${SERVER_SCHEMA_VERSION}; the service did not answer`);
+  expect(failure.message).toContain('schema advanced');
   expect(failure.message).toContain(servicePaths(f.spec, 'darwin').errLog);
-  expect(failure.message).toContain('myco server status --target local, then myco server install --target local');
+  expect(failure.message).toContain('myco update, then run myco server update --target local');
   expect(failure.message).not.toContain('restore');
   expect(failure.message).not.toContain('artifact');
 });
 
-it('restores the same Windows program after migration and resumes an interrupted task change on retry', async () => {
+it('keeps the selected Windows program after migration and resumes an interrupted task change on retry', async () => {
   const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
   const name = f.spec.unit.unitName;
   const paths = servicePaths(f.spec, 'win32');
@@ -120,13 +120,13 @@ it('restores the same Windows program after migration and resumes an interrupted
     if (refuse && args[0] === '/Run') { refuse = false; return { status: 1 }; }
     return f.platform.runner(command, args);
   } } };
-  await expect(updateLocalService(f.home, deps)).rejects.toThrow('previous task is answering again');
-  expect(registered()).toMatchObject({ legacy: true, home: f.home });
-  expect(readWindowsAction(fs.readFileSync(paths.unitFile, 'utf8'))?.legacy).toBe(true);
+  await expect(updateLocalService(f.home, deps)).rejects.toThrow('schema advanced');
+  const selected = registered();
+  expect(selected).toMatchObject({ legacy: false, role: 'server' });
   stopService(f.spec, { ...deps.service, saveTask: () => {} });
   expect(registered()).toBeNull();
   await updateLocalService(f.home, deps);
   expect(fs.existsSync(paths.unitFile + '.previous')).toBe(false);
-  expect(registered()).toMatchObject({ legacy: false, role: 'server', binaryPath: f.spec.binaryPath });
+  expect(registered()).toEqual(selected);
   expect(f.platform.running.has(name)).toBe(true);
 });
