@@ -108,7 +108,7 @@ function RunnerCard({ runner, storedUsable, captureContinues }: { runner: Runner
           control={<Switch id={switchId} aria-label={`${runner.name} runs Myco’s work`} checked={on} disabled={!admin || toggle.isPending} onCheckedChange={(checked) => toggle.mutate(checked)} />}
         />
         <PaymentRow runner={runner} payers={payers.data} payersRead={{ admin, isError: payers.isError, error: payers.error, retry: () => void payers.refetch() }} storedUsable={storedUsable} />
-        {(runner.fallbackNotices?.length ?? 0) + failures.length + signIn.length > 0 && (
+        {(runner.fallbackNotices?.length ?? 0) + failures.length + signIn.length + (runner.retiredHarnessNotices?.length ?? 0) > 0 && (
           <div className="flex flex-col gap-s2 px-s4 py-s4" data-runner-notices="">
             {runner.fallbackNotices?.map(({ agent, reason, slot, since }) => (
               <p key={agent} role={reason === 'out_of_credit' ? 'status' : 'alert'} className={reason === 'out_of_credit' ? 't-small text-ink-2' : 't-small text-bad'}>
@@ -116,6 +116,7 @@ function RunnerCard({ runner, storedUsable, captureContinues }: { runner: Runner
               </p>
             ))}
             {failures.map(({ agent, slot, failure }) => <p key={agent} role="alert" className="t-small text-bad">{harnessLabel(agent)} · {storedKeyFailureWords(failure, slot)}</p>)}
+            {runner.retiredHarnessNotices?.map((notice) => <p key={notice} className="t-small text-ink-2">{notice}</p>)}
             {signIn.map((words) => <p key={words} className="t-small text-bad">{words}</p>)}
           </div>
         )}

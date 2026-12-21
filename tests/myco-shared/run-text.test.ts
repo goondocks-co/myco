@@ -120,8 +120,6 @@ describe('a harness diagnostic, stored as a coded reason', () => {
     ['claude-code', '400 invalid_request_error: Your credit balance is too low to access the Anthropic API.', 'out_of_credit'],
     ['claude-code', '401 authentication_error: invalid x-api-key', 'invalid_key'],
     ['opencode', '400 invalid_request_error: Your credit balance is too low to access the Anthropic API.', 'out_of_credit'],
-    ['cursor', 'The provided API key is invalid.', 'invalid_key'],
-    ['cursor', 'The prepaid credit balance is exhausted.', 'out_of_credit'],
   ] as const)('classifies %s provider refusals (%s)', (harness, detail, code) => {
     expect(classifyDiagnostic(harness, { detail, exitCode: 1 })).toEqual({ code, exitCode: 1 });
   });

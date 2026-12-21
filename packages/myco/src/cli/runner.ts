@@ -18,6 +18,7 @@ import { workerLogLine } from '../runner/log.js';
 import { workerHolder, workerLockDir } from '../runner/instance.js';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, recordRunnerContact, rememberRunnerRemoval, runnerDir } from '../runner/runner-registry.js';
 import { rotateRunnerCredential, runnerRenewer } from '../runner/runner-rotation.js';
+import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { harnessesNamed, parseFlags } from './flags.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl } from './runner-deps.js';
@@ -104,6 +105,9 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   const err = deps.stderr ?? ((line) => process.stderr.write(`${line}\n`));
   const fail = (line: string): boolean => { err(`myco runner run: ${line}`); return false; };
   const { flags } = parseFlags([...args]);
+  const only = harnessesNamed(args);
+  const retired = retiredRunnerHarnessNotices(only.map(id => ({ id })));
+  if (retired.length > 0) return fail(`${retired.join(' ')} Choose a supported --harness or omit --harness to use any supported agent.`);
   const mycoHome = deps.mycoHome ?? resolveMycoHome();
   const target = resolveServer(flags, mycoHome);
   if ('error' in target) return fail(target.error);
@@ -125,7 +129,6 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   const dir = runnerDir(serverUrl, mycoHome);
   const updater = runnerUpdater(serverUrl, { ...deps, mycoHome, binaryPath: deps.binaryPath ?? process.execPath }, log, true);
   updater.startup();
-  const only = harnessesNamed([...args]);
   const stopping = deps.signal === undefined ? new AbortController() : null;
   if (stopping !== null) for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
 

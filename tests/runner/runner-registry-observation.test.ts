@@ -9,7 +9,7 @@ import { RUNNER_CONTACT_RECORD_MS } from '@myco/runner/request.js';
 
 const SERVER = 'https://runner.example';
 const IDENTITY = { runnerId: 'runner-one', deploymentId: 'deployment-one' };
-const OFFER = { offered: ['claude-code', 'codex'], withheld: ['cursor'] };
+const OFFER = { offered: ['claude-code', 'codex'], withheld: ['opencode'] };
 let home: string;
 
 beforeEach(async () => {

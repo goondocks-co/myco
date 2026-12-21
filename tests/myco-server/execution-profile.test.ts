@@ -1,13 +1,15 @@
+import { effectiveSettings } from '@myco-server-worker/core/settings-policies.js';
 import { queuedWaits } from '@myco-server-worker/db/runs/queue.js';
 import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import * as catalogue from '@myco-server-worker/core/task-catalogue.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
-import { type OfferedHarness } from '@myco-server-worker/core/worker-selection.js';
+import { type OfferedHarness, taskExecutionHold } from '@myco-server-worker/core/worker-selection.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
+import { handleAgent } from '@myco-server-worker/mcp/tools/agent.js';
 import { recordTaskHolder } from '@myco-server-worker/db/runs/queue.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
 import { PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
@@ -17,16 +19,22 @@ import { MODEL_CATALOG_FRESH_MS, PROFILE_HARNESSES, REASONING_TIERS, type Profil
 import { connectRepository, githubFixture, withApp } from './helpers/github-app.js';
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import { HARNESSES } from '@myco/runner/harnesses.js';
+import { retiredRunnerHold } from '@goondocks/myco-shared/runner-fleet';
+import { type Database } from 'bun:sqlite';
+import { NEXT_RETIRED_RUNNER_HARNESSES } from '@myco-server-worker/db/schema-vNEXT-retired-runner-harnesses.js';
+import { applySchemaSteps } from './helpers/migrate.js';
+import { schemaSqlite } from './helpers/schema-image.js';
+import { sqliteD1 } from './helpers/d1.js';
 
 const NOW = 4_000_000_000_000;
 const OFFER = { id: 'claude-code', authenticated: true, profile: { model: 'flag' as const, efforts: ['low', 'medium', 'high', 'xhigh'] } };
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
 
-async function rig(workerLogin = true) {
-  const f = sqliteEnv({ workerLogin });
+async function rig(workerLogin = true, sqlite?: Database) {
+  const f = sqliteEnv({ workerLogin, sqlite });
   cleanups.push(() => f.sqlite.close());
-  turnOnGatedCapabilities(f.sqlite);
+  turnOnGatedCapabilities(f.sqlite, ['proj_1']);
   await ensureMember(f.db, 'mem_worker', NOW, 'admin', 'worker');
   const token = await runnerCredential(f.db, 'fixture', NOW);
   f.sqlite.run(`INSERT INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','a','built-in',1,?)`, [NOW]);
@@ -55,7 +63,8 @@ describe('task execution profiles', () => {
       ['invalid_tier', invalidTaskTier('vault-seed'), 'This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.'],
       ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for the high tier. Choose one in Settings.'],
       ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code has no sign-in this server can use. Add one in Settings.'],
-      ['unbounded_source', sourceReadUnavailable('cursor'), 'Cursor cannot safely read repository source. Choose another agent for this task.'],
+      ['unbounded_source', sourceReadUnavailable('antigravity'), 'Google Antigravity cannot safely read repository source. Choose another agent for this task.'],
+      ['retired_agent', retiredRunnerHold('cursor')!, 'Cursor is no longer a runner: choose another agent.'],
     ] as const;
     expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length);
     for (const [id, holder, words] of cases) {
@@ -68,6 +77,60 @@ describe('task execution profiles', () => {
     for (const [id] of cases) {
       expect(await hold(r,id)).toEqual({ held_by: 'worker' });
     }
+  });
+
+  it('keeps both explicit retired choices held after upgrading even when a supported runner offers work', async () => {
+    const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
+    sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
+    for (const [leaf, value] of Object.entries({
+      'worker.harness': 'cursor',
+      'worker.harness_fallback': ['cursor', 'claude-code'],
+      'agent.tasks': { 'canopy-map': { harness: 'grok-build', model: 'grok-fixture' } },
+    })) {
+      sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,1,'fixture')", [leaf, JSON.stringify(value)]);
+    }
+    await applySchemaSteps(sqliteD1(sqlite));
+    const r = await rig(true, sqlite);
+    r.queue('deployment_choice');
+    r.queue('task_pin', 'canopy-map');
+    const detail = (id: string) => getRunDetail(r.db, { projectId: 'proj_1' }, id, NOW, 'mem_worker');
+    const runs = await handleAgent({ op: 'runs' }, {
+      db: r.db, key: { projectId: 'proj_1' }, now: NOW, viewer: 'mem_worker', content: { db: r.db, blobs: r.bucket },
+    });
+    expect(runs).toMatchObject({ ok: true, data: { runs: expect.arrayContaining([
+      expect.objectContaining({ id: 'deployment_choice', wait_reason_note: 'Cursor is no longer a runner: choose another agent.' }),
+      expect.objectContaining({ id: 'task_pin', wait_reason_note: 'Grok Build is no longer a runner: choose another agent.' }),
+    ]) } });
+    expect(await r.claim()).toMatchObject({ claimed: false });
+    expect(await holds(r, ['deployment_choice', 'task_pin'])).toEqual([
+      { id: 'deployment_choice', held_by: 'retired_runner:cursor' },
+      { id: 'task_pin', held_by: 'retired_runner:grok-build' },
+    ]);
+    expect(await r.writer.setLeaf('worker.harness', 'claude-code', 'mem_worker', NOW)).toEqual({ applied: true });
+    expect((await detail('task_pin'))?.run.waitReasonNote).toBe('Grok Build is no longer a runner: choose another agent.');
+    expect(await r.claim()).toMatchObject({ claimed: true, run: { id: 'deployment_choice', harness: 'claude-code' } });
+  });
+
+  it('holds work on a fallback order of retired agents only, after upgrading, instead of sending it to any agent', async () => {
+    const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
+    sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
+    sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('worker.harness_fallback',?,1,'fixture')", [JSON.stringify(['cursor', 'grok-build'])]);
+    await applySchemaSteps(sqliteD1(sqlite));
+    const r = await rig(true, sqlite);
+    r.queue('fallback_only');
+    expect(await r.claim()).toMatchObject({ claimed: false });
+    expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'retired_runner:cursor' });
+    expect((await effectiveSettings(r.serverEnv)).get('worker.harness')).toMatchObject({ state: 'inactive', reason: 'Cursor is no longer a runner: choose another agent.' });
+  });
+
+  it('holds on a retired choice only where the task would use it', () => {
+    const stored = (leaves: Record<string, unknown>) => new Map(Object.entries(leaves).map(([leaf, value]) => [leaf, JSON.stringify(value)]));
+    const retiredPreference = stored({ 'worker.harness': 'cursor' });
+    expect(taskExecutionHold(catalogue.CURATION_TASK, retiredPreference)).toBeNull();
+    expect(taskExecutionHold(catalogue.PLAN_CURATION_TASK, retiredPreference)).toBeNull();
+    expect(taskExecutionHold('vault-seed', retiredPreference)).toBe('retired_runner:cursor');
+    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['grok-build', 'cursor'] }))).toBe('retired_runner:grok-build');
+    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['cursor', 'codex'] }))).toBeNull();
   });
 
   it('holds corrupt stored profile settings and task overrides instead of inheriting a default', async () => {

@@ -7,11 +7,12 @@ import { capabilityCoverage } from '../db/storage/capability-coverage.js';
 import type { AdmittedProjects } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';
-import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from '../core/execution-profile.js';
+import { fixedTaskHarness, resolveExecutionProfile, taskOverride } from '../core/execution-profile.js';
 import {
   capabilityOf,
   claimSettings,
   harnessPreference,
+  taskExecutionHold,
   RUNTIME_SERVED_TASKS,
 } from '../core/worker-selection.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '../core/run-deadline.js';
@@ -100,7 +101,7 @@ export function scheduleWords(schedule: TaskSchedule, enabled: boolean): string[
 /** The requested profiles for the preferred agent or every offerable agent. */
 export function descriptionProfile(task: string, settings: ReadonlyMap<string, string>): Pick<TaskDescription, 'tier' | 'profiles' | 'profileNote'> {
   if (RUNTIME_SERVED_TASKS.includes(task)) return { tier: null, profiles: [], profileNote: 'This task does not use a reasoning tier or a server-built prompt.' };
-  const refusal = taskTierRefusal(task, settings);
+  const refusal = taskExecutionHold(task, settings);
   if (refusal !== null) return { tier: null, profiles: [], profileNote: holdSentence(refusal) };
   const fixed = TASK_EXECUTION_PROFILES[task];
   const override = fixed === undefined ? taskOverride(settings, task).reasoningLevel : undefined;

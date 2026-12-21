@@ -29,16 +29,6 @@
         "api-key"
       ]
     },
-    "cursor": {
-      "provider": "cursor",
-      "slot": "cursor",
-      "variables": [
-        "CURSOR_API_KEY"
-      ],
-      "accepts": [
-        "api-key"
-      ]
-    },
     "antigravity": {
       "provider": "google",
       "slot": null,
@@ -56,11 +46,6 @@
     {
       "name": "codex",
       "label": "Codex (OpenAI)",
-      "alsoUsedFor": null
-    },
-    {
-      "name": "cursor",
-      "label": "Cursor",
       "alsoUsedFor": null
     },
     {
@@ -87,7 +72,6 @@
   "SECRET_SLOT_NAMES": [
     "anthropic",
     "codex",
-    "cursor",
     "openai",
     "openrouter",
     "single-turn",
@@ -177,21 +161,6 @@
       ],
       "providerAliasPattern": "^openrouter/~"
     },
-    "cursor": {
-      "models": {
-        "low": null,
-        "default": null,
-        "high": null
-      },
-      "efforts": {
-        "low": "low",
-        "default": "medium",
-        "high": "high"
-      },
-      "allowedEfforts": [],
-      "modelPattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
-      "modelHint": "Model selection is unavailable for this agent."
-    },
     "antigravity": {
       "models": {
         "low": null,
@@ -234,11 +203,6 @@
         "external_directory": "ask"
       }
     },
-    "cursor": {
-      "kind": "run-home",
-      "env": "CURSOR_CONFIG_DIR",
-      "sourceReads": "unheld"
-    },
     "antigravity": {
       "kind": "unheld"
     }
@@ -246,8 +210,7 @@
   "OFFERABLE_PROFILE_HARNESSES": [
     "claude-code",
     "codex",
-    "opencode",
-    "cursor"
+    "opencode"
   ],
   "HARNESSES": [
     {
@@ -548,54 +511,6 @@
       "name": "OpenCode",
       "signInHint": {
         "default": "Run opencode auth login on this runner."
-      }
-    },
-    {
-      "id": "cursor",
-      "profile": {
-        "model": "none",
-        "efforts": []
-      },
-      "accounting": {
-        "reported": "acp-session",
-        "zeroDollars": "unavailable",
-        "modelSources": [
-          "session.models",
-          "session.configOptions",
-          "session.currentModelId"
-        ],
-        "launchFallback": "none",
-        "provider": {
-          "kind": "unavailable"
-        },
-        "tokenScope": "unverified"
-      },
-      "binary": "cursor-agent",
-      "notVersion": "^grok\\b",
-      "launch": {
-        "kind": "subcommand",
-        "args": [
-          "acp"
-        ]
-      },
-      "credential": {
-        "kind": "command",
-        "args": [
-          "status"
-        ]
-      },
-      "isolation": {
-        "kind": "additive"
-      },
-      "asking": {
-        "kind": "run-home",
-        "env": "CURSOR_CONFIG_DIR",
-        "sourceReads": "unheld"
-      },
-      "sourceGit": "none",
-      "name": "Cursor",
-      "signInHint": {
-        "default": "Run cursor-agent login on this runner."
       }
     },
     {

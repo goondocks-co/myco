@@ -2,7 +2,7 @@ import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { agentHasStoredKey, isRunnerCredentialChoice, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
+import { agentHasStoredKey, isRunnerCredentialChoice, retiredChoiceHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ErrorState, Select } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
@@ -73,7 +73,9 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
   const stored = rows.get('worker.harness')?.effective;
   const preferred = typeof stored === 'string' && stored !== '' ? stored : null;
   const fallback = rows.get('worker.harness_fallback')?.effective;
-  const next = (Array.isArray(fallback) ? fallback : []).filter((item): item is string => typeof item === 'string' && item !== preferred);
+  const order = (Array.isArray(fallback) ? fallback : []).filter((item): item is string => typeof item === 'string' && item !== '');
+  const retirement = retiredChoiceHoldWords(preferred, order);
+  const next = order.filter((item) => item !== preferred);
   const offered = (payers.data?.agents ?? []).map((entry) => entry.agent);
   const today = payers.data?.today ?? [];
   const options = [
@@ -84,7 +86,7 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
   // With no agent chosen, who pays is set for the agent runners use today, and the row says so.
   const todayAgent = today.find((runner) => runner.agent !== null)?.agent ?? null;
   const attentionAgent = payers.data?.agents.find(entry => entry.waiting?.length || entry.fallbacks?.length)?.agent ?? null;
-  const payingFor = preferred ?? todayAgent ?? attentionAgent;
+  const payingFor = retirement === null ? preferred ?? todayAgent ?? attentionAgent : null;
 
   const save = (value: string) => {
     setError(null);
@@ -99,7 +101,7 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
           setting="worker.harness"
           label="1 · Agent"
           htmlFor="agent-work-agent"
-          note={<span data-agent-note="">{agentNote(preferred, next, today)}</span>}
+          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next, today)}</span>}
           status={error ?? (payers.isSuccess && offered.length === 0 ? 'No runner offers an agent yet. Add a runner under Myco’s work → Runners.' : undefined)}
           refused={error !== null}
           control={<Select id="agent-work-agent" label="Agent" value={preferred ?? NO_PREFERENCE} disabled={!admin || actions.setLeaf.isPending} options={options} onValueChange={save} />}

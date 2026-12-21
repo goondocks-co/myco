@@ -763,7 +763,6 @@ const RunnerWorkerSchema = z.object({
   /** Machine variables a run and a login probe never inherit: a name, or every name a prefix ending in `*` opens. */
   omitInherited: Strings.optional(),
   /** What `--version` prints where the binary of this name is another agent's program: the machine then has no such harness. */
-  notVersion: z.string().min(1).optional(),
   launch: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('native') }).strict(),
     z.object({ kind: z.literal('subcommand'), args: Strings }).strict(),
@@ -810,8 +809,8 @@ const RunnerWorkerSchema = z.object({
     input: z.object({ server: z.string().min(1), tool: z.string().min(1) }).strict().optional(),
   }).strict().optional(),
   accounting: z.object({
-    /** Where its usage is read: a protocol agent's under its answer's `usage` (`acp-session`) or `_meta` (`acp-prompt-meta`). */
-    reported: z.enum(['claude-stream', 'codex-session', 'acp-session', 'acp-prompt-meta']),
+    /** Where its usage is read: a protocol agent's under its answer's `usage` (`acp-session`). */
+    reported: z.enum(['claude-stream', 'codex-session', 'acp-session']),
     modelSources: Strings,
     launchFallback: z.enum(['none', 'resolved-config']),
     primarySources: Strings.optional(),
@@ -851,7 +850,6 @@ const RunnerManifestSchema = z.object({
     z.object({ kind: z.literal('native') }).strict(),
     z.object({ kind: z.literal('sandbox') }).strict(),
     z.object({ kind: z.literal('run-agent'), env: z.string().min(1), extensionsOff: z.record(z.string(), z.string()), sourceReads: z.record(z.string(), z.literal('ask')).optional() }).strict(),
-    z.object({ kind: z.literal('run-home'), env: z.string().min(1), sourceReads: z.literal('unheld').optional() }).strict(),
     z.object({ kind: z.literal('unheld') }).strict(),
   ]),
   credential: z.object({

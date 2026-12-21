@@ -1545,7 +1545,7 @@ describe('the agent-protocol driver answering what the agent asks of it', () => 
       [{ kind: 'edit', title: 'myco_notes' }, true, 'reject'],
       // A file edit whose title happens to spell one of the run's tools.
       [{ kind: 'edit', title: 'myco_myco_run' }, true, 'reject'],
-      // Cursor names a server and tool in its input: only the run's server, and only a listed tool.
+      // A call that names a server and tool in its input: only the run's server, and only a listed tool.
       [{ kind: 'other', title: 'myco: myco_run', rawInput: { providerIdentifier: 'myco', toolName: 'myco_run' } }, false, 'once'],
       [{ kind: 'other', title: 'myco: unlisted', rawInput: { providerIdentifier: 'myco', toolName: 'unlisted' } }, false, 'reject'],
       [{ kind: 'other', title: 'myco-dev: myco_run', rawInput: { providerIdentifier: 'myco-dev', toolName: 'myco_run' } }, false, 'reject'],

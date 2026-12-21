@@ -9,6 +9,7 @@ import { migrationFileName, readSchemaVersion, renderMigrationFile, renderMigrat
 import { applySchemaSteps } from './helpers/migrate.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { Retirement, SchemaStep } from '@myco-server-worker/db/schema-step.js';
+import { NEXT_RETIRED_RUNNER_HARNESSES } from '@myco-server-worker/db/schema-vNEXT-retired-runner-harnesses.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { seededCopy, sqliteD1 } from './helpers/d1.js';
@@ -16,6 +17,7 @@ import { publishFixture, sqliteEnv } from './helpers/fixtures.js';
 import { markPromptProcessed } from './helpers/extraction.js';
 import { ingestEvent } from './helpers/capture.js';
 import { schemaSqlite } from './helpers/schema-image.js';
+import { runnerPollRow, startDeviceRequest } from '@myco-server-worker/db/identity/device-requests.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../packages/myco-server/migrations/', import.meta.url));
 
@@ -947,4 +949,47 @@ it('removes inventory facts while preserving spore history and curation lifecycl
     expect(sqlite.query("SELECT name FROM sqlite_master WHERE name LIKE 'curation_inventory_%'").all()).toEqual([]);
     expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally { sqlite.close(); }
+});
+
+it('preserves explicit runner choices and archives the fallback list before removing retired entries', async () => {
+  using sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
+  const db = sqliteD1(sqlite);
+  const settings = {
+    'worker.harness': 'cursor',
+    'worker.harness_fallback': ['codex', 'cursor', 'opencode', 'grok-build'],
+    'agent.tasks': {
+      'extract-curate': { harness: 'cursor', reasoningLevel: 'high', enabled: false },
+      'canopy-map': { harness: 'grok-build', model: 'retired-model', reasoningLevel: 'low' },
+      'title-summary': { harness: 'codex', model: 'gpt-6' },
+      future: 'keep',
+    },
+  };
+  for (const [leaf, value] of Object.entries(settings)) {
+    sqlite.run('INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,1,?)', [leaf, JSON.stringify(value), 'fixture']);
+  }
+  for (const name of ['cursor', 'grok-build', 'codex']) {
+    sqlite.run('INSERT INTO deployment_secrets (name,ciphertext,iv,key_version,updated_at,updated_by) VALUES (?,?,?,1,1,?)',
+      [name, 'fixture', 'fixture', 'fixture']);
+  }
+  expect(await startDeviceRequest(db, {
+    id: 'pending', deviceHash: 'device', userHash: 'code', machineId: 'machine', machineName: 'Test machine',
+    os: 'linux', source: 'fixture', now: 1, expiresAt: 600_000, intervalSeconds: 5,
+    runner: { name: 'runner', candidateHash: 'candidate', replacingId: null,
+      credentialChoices: JSON.stringify({ cursor: 'stored', 'grok-build': 'own', codex: 'own' }) },
+    limits: { pending: 2, perWindow: 5, windowStart: 0 },
+  })).toBe(true);
+  await applySchemaSteps(db);
+  const stored = sqlite.query<{ leaf: string; value: string }, []>('SELECT leaf,value FROM deployment_settings').all();
+  expect(Object.fromEntries(stored.map(({ leaf, value }) => [leaf, JSON.parse(value)]))).toEqual({
+    ...settings,
+    'worker.harness_fallback': ['codex', 'opencode'],
+  });
+  expect(sqlite.query('SELECT value,updated_at,updated_by,retired_at FROM retired_deployment_settings WHERE leaf=?')
+    .get('worker.harness_fallback.retired_runner_harnesses')).toEqual({
+    value: JSON.stringify(settings['worker.harness_fallback']), updated_at: 1, updated_by: 'fixture', retired_at: expect.any(Number),
+  });
+  const pending = await runnerPollRow(db, 'device');
+  expect(pending?.decision).toBeNull();
+  expect(JSON.parse(pending!.runner_credential_choices)).toEqual({ codex: 'own' });
+  expect(sqlite.query('SELECT name FROM deployment_secrets').all()).toEqual([{ name: 'codex' }]);
 });

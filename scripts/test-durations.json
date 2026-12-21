@@ -214,7 +214,6 @@
     "tests/member/worker-driver-streams.test.ts": 15117,
     "tests/member/worker-drivers.test.ts": 245,
     "tests/member/worker-execution-accounting.test.ts": 2382,
-    "tests/member/worker-grok-build.test.ts": 8000,
     "tests/member/worker-host-sleep.test.ts": 20516,
     "tests/member/worker-instance.test.ts": 939,
     "tests/member/worker-lease-clock.test.ts": 6325,

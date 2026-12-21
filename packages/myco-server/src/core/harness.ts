@@ -104,7 +104,6 @@ import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { embeddingWorkPlan } from './embedding/switch.js';
 import { credentialEnvFor } from '@goondocks/myco-shared/harness-providers';
 import type { ExecutionProfile, ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
-import { taskTierRefusal } from './execution-profile.js';
 import {
   capabilityOf,
   capabilityOn,
@@ -113,6 +112,7 @@ import {
   RUNTIME_SERVED_TASKS,
   availableLogin,
   selectExecution,
+  taskExecutionHold,
   type LoginStep,
   type OfferedHarness,
   reportedAgentVersion,
@@ -821,7 +821,7 @@ async function recordCapabilityHolds(env: ServerEnv, reported: readonly string[]
   const held = new Map<CapabilityHold, string[]>();
   const served: string[] = [];
   for (const task of REPOSITORY_TASKS) {
-    if (OUTCOME_TASKS.includes(task) && taskTierRefusal(task, settings) !== null) continue;
+    if (OUTCOME_TASKS.includes(task) && taskExecutionHold(task, settings) !== null) continue;
     const required = capabilitiesRequiredBy(task);
     const takenBySomeone = !unmet.includes(task) || recent.some((capabilities) => required.every((c) => capabilities.includes(c)));
     const needed = CAPABILITY_HOLDS.filter((hold) => required.includes(hold));
@@ -862,9 +862,9 @@ async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPri
   reports.push({ offers: [...worker.harnesses], capabilities: [...(worker.capabilities ?? [])], runner: true, credentialChoices: await runnerCredentialChoices(env.db, worker.principal.runnerId) });
   const login = availableLogin(harnessCredentialAvailability(env.db, env.wrappingKey));
   for (const task of OUTCOME_TASKS) {
-    const tierRefusal = taskTierRefusal(task, settings);
-    if (tierRefusal !== null) {
-      await recordTaskHolder(env.db, [task], ['worker','budget', ...CAPABILITY_HOLDS], tierRefusal, true);
+    const settingsHold = taskExecutionHold(task, settings);
+    if (settingsHold !== null) {
+      await recordTaskHolder(env.db, [task], ['worker','budget', ...CAPABILITY_HOLDS], settingsHold, true);
       continue;
     }
     const { holder } = await fleetExecution(env, task, reports, settings, login);

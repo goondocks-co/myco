@@ -777,8 +777,8 @@ describe('Settings, in seven sections', () => {
   });
 
   it('refuses a fallback list with an unknown agent or one listed twice, by the same agents the server opens a key for', () => {
-    expect(WORKER_AGENTS).toEqual(['claude-code', 'codex', 'opencode', 'cursor', 'antigravity']);
-    expect(agentListRefusal(['codex', 'cursor'])).toBeNull();
+    expect(WORKER_AGENTS).toEqual(['claude-code', 'codex', 'opencode', 'antigravity']);
+    expect(agentListRefusal(['codex', 'opencode'])).toBeNull();
     expect(agentListRefusal(['codex', 'codex'])).toBe('Each agent can be listed once.');
     expect(agentListRefusal(['codex', 7])).toBe('Not an agent a machine can run: 7.');
   });

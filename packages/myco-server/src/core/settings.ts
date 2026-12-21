@@ -1,3 +1,4 @@
+import { retiredRunnerHarness, retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { storagePlan, type settingsRefusal } from '@goondocks/myco-shared/vocabulary';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
@@ -217,7 +218,9 @@ export function cleanTaskDocument(value: unknown): Record<string, unknown> | nul
     if (!(RETAINED_TASKS as readonly string[]).includes(task)) return [];
     if (!isRecord(entry)) return [[task, entry]];
     const fields = consumedTaskFields(task);
+    const heldAgent = retiredRunnerHarness(entry.harness);
     const kept = Object.fromEntries(Object.entries(entry).flatMap(([field, held]) => {
+      if (heldAgent && (field === 'harness' || field === 'model')) return [[field, held]];
       if (!fields.includes(field)) return [];
       if (field === 'harness' && (typeof held !== 'string' || !Object.hasOwn(PROFILE_HARNESSES, held))) return [];
       if (field === 'model' && (typeof entry.harness !== 'string' || !Object.hasOwn(PROFILE_HARNESSES, entry.harness))) return [];
@@ -241,8 +244,17 @@ export function taskOverridesResolution(value: unknown): { effective: unknown; r
     if (!isRecord(entry)) { effective[task] = null; invalid = true; reasons.push(`${task}: the stored entry is not an object; this task waits for a valid override.`); continue; }
     const applied: Record<string, unknown> = {};
     const fields = consumedTaskFields(task);
+    const retirement = retiredRunnerHoldWords(entry.harness);
+    if (retirement !== null) {
+      invalid = true;
+      reasons.push(`${task}.harness: ${retirement}`);
+    }
     for (const [field, held] of Object.entries(entry)) {
       const path = `${task}.${field}`;
+      if (retirement !== null && (field === 'harness' || field === 'model')) {
+        applied[field] = held;
+        continue;
+      }
       if (!fields.includes(field)) { reasons.push(`${path}: no consumer uses this field; it does not apply.`); continue; }
       if ((field === 'enabled' && typeof held !== 'boolean') || (field === 'memberRunsPerDay' && !isScheduleCount(held))) {
         applied[field] = null; invalid = true; reasons.push(`${path}: invalid task preference; correct it in Settings.`); continue;
@@ -656,13 +668,22 @@ async function leafValues(db: RelationalStore, leaves: readonly string[]): Promi
  */
 const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'profile-model', 'profile-effort', 'embedding']);
 
+/** Retired agent choices remain readable so claims can hold them; writes still refuse them. */
+export function storedLeafRuleViolation(spec: LeafSpec, value: unknown): string | null {
+  if ('type' in spec && spec.type === 'agent' && retiredRunnerHarness(value)) return null;
+  if ('type' in spec && spec.type === 'agent-list' && Array.isArray(value) && value.some(retiredRunnerHarness)) {
+    return agentListViolation(value.filter((agent) => !retiredRunnerHarness(agent))) ?? (new Set(value).size === value.length ? null : 'expected each agent once');
+  }
+  return leafRuleViolation(spec, value);
+}
+
 /** Why a stored leaf's text is unusable, or null when it holds its rule. */
 function storedLeafViolation(leaf: string, text: string): string | null {
   const spec = DEPLOYMENT_LEAF_SPECS[leaf];
   if (spec === undefined) return 'not a Deployment leaf';
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { if (error instanceof SyntaxError) return 'The stored value does not read'; throw error; }
-  return leafRuleViolation(spec, value);
+  return storedLeafRuleViolation(spec, value);
 }
 
 /**

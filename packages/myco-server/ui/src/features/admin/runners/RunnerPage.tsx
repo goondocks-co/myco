@@ -16,7 +16,7 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 type RunnerRunOutcome = 'running' | 'worked' | 'changed_nothing' | 'failed' | 'handed_on' | 'other';
 interface RunnerRun extends DriftFacts { payment?: RunPayer | null; attemptId: string; claimedAt: number; projectId: string; projectName: string | null; runId: string; task: string | null; completedAt: number | null; outcome: RunnerRunOutcome }
 interface RunnerRunsPage extends Page<RunnerRun> {
-  runner: { id: string; name: string; state: string; lastSeenAt: number | null; version: string | null };
+  runner: { id: string; name: string; state: string; lastSeenAt: number | null; version: string | null; retiredHarnessNotices?: string[] };
 }
 
 const OUTCOME_WORDS: Readonly<Record<RunnerRunOutcome, { words: string; tone: HealthTone }>> = {
@@ -63,6 +63,7 @@ export function RunnerPage() {
             <SourceMark source={runner.lastSeenAt === null ? 'none' : 'saw'} />
             {runner.state !== 'enabled' && <StatusChip tone="neutral">{runner.state === 'paused' ? 'Paused' : 'Removed'}</StatusChip>}
           </p>
+          {runner.retiredHarnessNotices?.map((notice) => <p key={notice} className="t-small text-ink-2">{notice}</p>)}
           {fallbacks.map(({ agent, reason, slot, since }) => <p key={agent} role={reason === 'out_of_credit' ? 'status' : 'alert'}
             className={reason === 'out_of_credit' ? 't-small text-ink-2' : 't-small text-bad'}>
             Since {runnerFallbackSince(since)}. {runnerFallbackWords(reason, slot)}

@@ -94,23 +94,13 @@ function authenticated(harness: Harness, env: NodeJS.ProcessEnv): boolean {
   return fileHolds(file, probe.requires);
 }
 
-/** Whether the program found is this harness's. One whose name another agent also installs must say so in its version. */
-const isOwnProgram = (harness: Harness, printed: string | null): boolean =>
-  harness.notVersion === undefined || (printed !== null && !new RegExp(harness.notVersion).test(printed));
-
-function printedVersion(binary: string, env: NodeJS.ProcessEnv): string | null {
-  try { return execFileSync(binary, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PROBE_TIMEOUT_MS, env }); }
-  catch { return null; }
-}
-
 /** Every harness this machine has, with whether each is logged in, for synchronous diagnostic callers. */
 export function detectHarnesses(only?: readonly string[], env: NodeJS.ProcessEnv = probeEnv()): DetectedHarness[] {
   const wanted = only === undefined || only.length === 0 ? null : new Set(only);
   const out: DetectedHarness[] = [];
   for (const harness of HARNESSES) {
     if (wanted !== null && !wanted.has(harness.id)) continue;
-    const installed = locate(harness.binary, env) !== null
-      && (harness.notVersion === undefined || isOwnProgram(harness, printedVersion(harness.binary, env)));
+    const installed = locate(harness.binary, env) !== null;
     try { out.push({ id: harness.id, installed, authenticated: installed && authenticated(harness, env) }); }
     catch (error) { out.push({ id: harness.id, installed, authenticated: false, error: error instanceof Error ? error.message : String(error) }); }
   }
@@ -245,7 +235,6 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
     const at = await findProgramAsync(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
     const installed = at !== null;
     if (!installed) return { id: harness.id, installed, authenticated: false };
-    const own = harness.notVersion === undefined ? true : probeCommand(harness.binary, ['--version'], signal).then((printed) => isOwnProgram(harness, printed));
     const version = knownVersion(at, mode.versions === true);
     const withVersion = async (detected: DetectedHarness): Promise<DetectedHarness> => {
       const known = await version;
@@ -256,7 +245,7 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
       const authenticated = probe.kind === 'command'
         ? await probeCommand(harness.binary, probe.args, signal, withoutOmitted(probeEnv(), harness.omitInherited)) !== null
         : mode.credentialBytes ? await fileHoldsAsync(credentialFile(harness), probe.requires) : await fileNonEmpty(credentialFile(harness));
-      return await own ? withVersion({ id: harness.id, installed, authenticated }) : { id: harness.id, installed: false, authenticated: false };
+      return withVersion({ id: harness.id, installed, authenticated });
     } catch (error) { return withVersion({ id: harness.id, installed, authenticated: false, error: error instanceof Error ? error.message : String(error) }); }
   }));
 }

@@ -495,13 +495,13 @@ it.skipIf(process.platform === 'win32')('the registered worker driver records it
 });
 
 it('records a worker session that fails admission before a started event', async () => {
-  const driver = withWorkerActivity({ id: 'cursor', launch: () => ({ env: {}, omitInherited: [] }), async *run(spec) {
+  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ env: {}, omitInherited: [] }), async *run(spec) {
     spec.sessionOpened?.(WORKER);
     yield { kind: 'ended' as const, stop: 'error' as const, detail: 'session_unasked' };
   } });
   for await (const event of driver.run({ scratchDir: home, mcpConfigPath: '', credentialEnv: {}, prompt: '' }, new AbortController().signal)) {
     expect(event.kind).toBe('ended');
-    expect(new WorkerSessionEvidence(mycoHome).has('cursor', WORKER)).toBe(true);
+    expect(new WorkerSessionEvidence(mycoHome).has('opencode', WORKER)).toBe(true);
   }
 });
 

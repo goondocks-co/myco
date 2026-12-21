@@ -15,6 +15,7 @@
  * while no worker heard from lately reports it.
  */
 import { isStoredKeyFailure, type StoredKeyFailure } from './run-diagnostic.js';
+import { RETIRED_RUNNER_HOLD_PREFIX, RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
 import { storedKeyFailureWords } from './runner-fleet.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { harnessName, PROFILE_HARNESSES } from './execution-profile.js';
@@ -22,7 +23,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '.
 
 export const CARDS_PENDING_HOLD = 'cards_pending';
 
-export type HeldBy = 'concurrent_runs' | 'task_concurrent_runs' | 'task_runs_per_hour' | 'fleet' | 'runtime' | 'worker' | 'budget' | 'admission_building' | 'queue_building' | typeof CARDS_PENDING_HOLD | CapabilityHold;
+export type HeldBy = RetiredRunnerHold | 'concurrent_runs' | 'task_concurrent_runs' | 'task_runs_per_hour' | 'fleet' | 'runtime' | 'worker' | 'budget' | 'admission_building' | 'queue_building' | typeof CARDS_PENDING_HOLD | CapabilityHold;
 
 /** A run held for a worker capability is held by the capability's own name. */
 export type CapabilityHold = typeof REPOSITORY_CHECKOUT_CAPABILITY | typeof REPOSITORY_DIGESTS_CAPABILITY;
@@ -37,6 +38,7 @@ export const CAPABILITY_HOLDS: readonly CapabilityHold[] = [REPOSITORY_CHECKOUT_
  * its name and never by its id.
  */
 export const HELD_BY_WORDS: Readonly<Record<HeldBy, string>> = {
+  ...RETIRED_RUNNER_HOLD_WORDS,
   concurrent_runs: 'Waiting for a free slot: this server is already running as many tasks at once as it allows.',
   task_concurrent_runs: 'Waiting for another run of this task to finish first.',
   task_runs_per_hour: 'Waiting until this task’s hourly limit allows another run.',
@@ -90,7 +92,7 @@ const PROFILE_HOLDS = [profileUnsupportedHold, invalidTaskTierHold, noModelForTi
 const prefixOf = (hold: typeof PROFILE_HOLDS[number]) => `${hold.key}:`;
 
 /** Prefixes of profile and credential holds that can be released when a worker's offer changes. */
-export const PROFILE_HOLD_PREFIXES: readonly string[] = PROFILE_HOLDS.map(prefixOf);
+export const PROFILE_HOLD_PREFIXES: readonly string[] = [...PROFILE_HOLDS.map(prefixOf), RETIRED_RUNNER_HOLD_PREFIX];
 
 const profileHold = (hold: typeof PROFILE_HOLDS[number], ...parts: string[]) => `${prefixOf(hold)}${parts.join(':')}`;
 

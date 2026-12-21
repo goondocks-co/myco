@@ -13,9 +13,6 @@ import { HARNESSES, offerable } from '../harnesses.js';
 import { acpDriver } from './acp.js';
 import { claudeCodeDriver } from './claude-code.js';
 import { codexDriver } from './codex.js';
-import { writeCursorRunHome } from './cursor.js';
-import { prepareGrokRunHome } from './grok-build.js';
-import type { RunHomeWriter } from './run-home.js';
 import { withWorkerActivity } from './worker-activity.js';
 
 /** The drivers written against a harness's own stream rather than the agent protocol. */
@@ -24,19 +21,13 @@ const NATIVE: Readonly<Record<string, Driver>> = {
   codex: codexDriver,
 };
 
-/** What a protocol harness that reads a configuration directory of the run's own finds in it, by harness. */
-export const RUN_HOMES: Readonly<Record<string, RunHomeWriter>> = {
-  cursor: (home) => { writeCursorRunHome(home); },
-  'grok-build': prepareGrokRunHome,
-};
-
 /**
  * A driver for every harness a run can be held on. A harness no worker offers
  * has none, so a run a Deployment hands out for one anyway is never started
  * under the machine's own approvals.
  */
 export const DRIVERS: Readonly<Record<string, Driver>> = Object.fromEntries(
-  HARNESSES.filter(offerable).map((harness) => [harness.id, withWorkerActivity(NATIVE[harness.id] ?? acpDriver(harness.id, RUN_HOMES[harness.id]))]),
+  HARNESSES.filter(offerable).map((harness) => [harness.id, withWorkerActivity(NATIVE[harness.id] ?? acpDriver(harness.id))]),
 );
 
 /** The driver for this harness, or null when the worker drives none by that name. */

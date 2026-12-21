@@ -32,14 +32,16 @@ const ACP_CALLS: ReadonlyArray<{ kind: string; rawInput: (value: string) => Reco
   { kind: 'other', rawInput: () => ({}) },
 ];
 
+const PROTOCOL_HARNESSES = HARNESSES.filter(({ launch }) => launch.kind !== 'native');
+
 /** What each path stores of one input. */
 function stored(command: string): Record<string, string> {
   const claude = new StepLog(harnessById('claude-code')!, () => 1);
   CLAUDE_CALLS.forEach((name, i) => claude.observe({ kind: 'tool_call', name, status: 'started', callId: `c${i}`, input: claudeInput(command) }));
   claude.observe({ kind: 'tool_call', name: command, status: 'started', callId: 'named' });
   const acpEvents: RunEvent[] = [];
-  for (const harness of ['opencode', 'cursor', 'antigravity']) {
-    const acp = new AcpEvents(harness, null, {});
+  for (const { id } of PROTOCOL_HARNESSES) {
+    const acp = new AcpEvents(id, null, {});
     ACP_CALLS.forEach(({ kind, rawInput }, i) => {
       acpEvents.push(...acp.update({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'tool_call', toolCallId: `t${i}`, title: command, kind, status: 'pending', rawInput: rawInput(command) } } }, 's'));
       acpEvents.push(...acp.update({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'tool_call', toolCallId: `u${i}`, title: command, kind, status: 'pending' } } }, 's'));
@@ -47,8 +49,8 @@ function stored(command: string): Record<string, string> {
     });
     acpEvents.push(...acp.refused({ toolCallId: 'k', title: command, kind: command }));
   }
-  const acpLogs = ['opencode', 'cursor', 'antigravity'].map((harness) => {
-    const log = new StepLog(harnessById(harness)!, () => 1);
+  const acpLogs = PROTOCOL_HARNESSES.map((harness) => {
+    const log = new StepLog(harness, () => 1);
     for (const event of acpEvents) log.observe(event);
     return log.result().steps;
   });

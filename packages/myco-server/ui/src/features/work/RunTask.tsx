@@ -340,7 +340,7 @@ function StartedRunLine({ started, runId, queued, className }: { started: Starte
   const startFailed = status === runStatus.key.failed && run?.errorCode === 'task_start_failed';
   const decoded = runStatus.decode(status);
   const state = startFailed ? 'start-failed' : typeof decoded === 'string' ? startedState[decoded] : 'unknown';
-  const held = holdSentence(run?.heldBy ?? 'worker') ?? holdSentence('worker')!;
+  const held = holdSentence(run?.waitReason ?? run?.heldBy ?? 'worker') ?? holdSentence('worker')!;
   const reason = startFailed ? (run?.errorReason ?? run?.error)?.trim() : undefined;
   const words = {
     'start-failed': `${noun} couldn’t start.${reason ? ` ${redactSecrets(reason)}` : ''}`,

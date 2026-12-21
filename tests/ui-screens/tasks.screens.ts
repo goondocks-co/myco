@@ -21,7 +21,7 @@ for (const { viewport, mode } of SHOT_MATRIX) {
       expect(answer.status).toBe(200);
       const registry = answer.body as TasksAnswer;
       const learning = registry.tasks.find((task) => task.task === 'extract-curate')!;
-      expect(learning.profiles.map(({ harness }) => harness).sort()).toEqual(['claude-code', 'codex', 'cursor', 'opencode']);
+      expect(learning.profiles.map(({ harness }) => harness).sort()).toEqual(['claude-code', 'codex', 'opencode']);
       expect(learning.profileNote).toBe('Which agent runs it depends on what is signed in on your machines.');
       await expect(page.locator('article[data-task]')).toHaveCount(registry.tasks.length);
       for (const task of registry.tasks) {

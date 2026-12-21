@@ -11,7 +11,8 @@ import { embeddingSwitchStatus, passedOverForHealth } from './embedding/switch.j
 import { fleetTotals, pageRunners, type FleetPage } from './fleet-page.js';
 import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
-import { readRemovedRunners } from './worker-contacts.js';
+import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
+import { parseOffers, readRemovedRunners } from './worker-contacts.js';
 
 /** The member a dashboard summary answers, as the decision admitted them, and the Projects it may name to them. */
 export interface SummaryViewer {
@@ -51,7 +52,7 @@ export const deploymentSummaries = {
   /** One row past the page says whether another page follows. */
   async runnerRuns({ env, admitted }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
     const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, admitted, runnerId, limit + 1, cursor)]);
-    return { runner, rows };
+    return { runner, rows, retiredHarnessNotices: retiredRunnerHarnessNotices(parseOffers(runner?.offers) ?? []) };
   },
   embeddingSwitch: ({ env, now }: SummaryViewer) => embeddingSwitchStatus(env, now),
   passedOver: ({ env, now }: SummaryViewer) => passedOverForHealth(env, now),

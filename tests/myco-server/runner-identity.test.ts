@@ -1740,6 +1740,26 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
+  it('keeps a run queued for supported agents when an older runner offers only retired harnesses', async () => {
+    const r = rig();
+    try {
+      const { token, runnerId } = await r.register();
+      await r.queueTitling();
+      const harnesses = ['cursor', 'grok-build'].map(id => ({ ...OFFERED[0]!, id }));
+      const claim = await r.json(r.asRunner(token, '/worker/claim', { harnesses, capabilities: WORKER_CAPABILITIES }));
+      expect(claim.claimed).toBe(false);
+      const fleet = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
+      const notices = [
+        'Cursor was removed from runners because its terminal program was replaced.',
+        'Grok Build was removed from runners because Myco cannot restrict all of its tools to the run’s permissions.',
+      ];
+      expect(fleet.runners[0]).toMatchObject({ offers: [], retiredHarnessNotices: notices, readiness: { code: 'not_signed_in' } });
+      const page = await r.json(r.asSession(`/api/runners/${runnerId}/runs`, {}, OWNER_SUB, 'GET'));
+      expect(page.runner.retiredHarnessNotices).toEqual(notices);
+      expect(await r.claim(token)).toMatchObject({ claimed: true });
+    } finally { r.e.sqlite.close(); }
+  });
+
   it('ignores unknown persisted agents without blocking another runner or the fleet', async () => {
     const r = rig();
     try {
@@ -1816,7 +1836,7 @@ describe('runner agent sign-in choice', () => {
       expect((await r.asSession(path, { agent: 'unknown', choice: 'own' })).status).toBe(400);
       await r.storeKey();
       const before = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(before.storedCredentials).toMatchObject({ 'claude-code': true, opencode: true, cursor: false });
+      expect(before.storedCredentials).toMatchObject({ 'claude-code': true, opencode: true, codex: false });
       expect((await r.asSession(path, body, ADMIN_SUB)).status).toBe(200);
       expect(r.row('SELECT actor_member,agent,choice,revision FROM runner_signin_audit WHERE runner_id = ?', runnerId))
         .toEqual({ actor_member: ADMIN, agent: 'claude-code', choice: 'stored', revision: 2 });
@@ -1824,7 +1844,7 @@ describe('runner agent sign-in choice', () => {
       expect(r.row('SELECT COUNT(*) AS n FROM runner_signin_audit')).toEqual({ n: 1 });
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-oat-fixture', OWNER, r.now());
       const after = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(after.storedCredentials).toMatchObject({ 'claude-code': true, opencode: false, cursor: false });
+      expect(after.storedCredentials).toMatchObject({ 'claude-code': true, opencode: false, codex: false });
       for (const route of ['/api/runners', '/api/status']) {
         const memberRead = await r.json(r.asSession(route, {}, MEMBER_SUB, 'GET'));
         expect(JSON.stringify(memberRead)).not.toContain('storedCredentials');

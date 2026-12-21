@@ -12,6 +12,7 @@ import { fleetRows, removedRunnerRows, type RunnerFleetRow } from '../db/runners
 import type { AdmittedProjects } from '../read/scope.js';
 import { heldRun, runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
+import { retiredRunnerHarness, retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { agentVersionOf } from './worker-selection.js';
 import { isRunnerUpdateText, RUNNER_UPDATE_RESULTS } from '@goondocks/myco-shared/runner-update';
 import semver from 'semver';
@@ -116,6 +117,9 @@ export function parseOffers(raw: unknown): ReportedHarness[] | null {
   }
 }
 
+const currentOffers = (report: ReportedHarness[] | null): ReportedHarness[] | null =>
+  report?.filter(({ id }) => !retiredRunnerHarness(id)) ?? null;
+
 function parseCapabilities(raw: unknown): string[] | null {
   if (typeof raw !== 'string') return null;
   try {
@@ -212,7 +216,9 @@ const fleetRun = (value: string | null): FleetRun | null => value === null ? nul
 function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean): WorkerFleetRow {
   const lastSeenAt = row.last_seen_at ?? 0;
   const state = row.state as RunnerFleetRecord['state'];
-  const offers = parseOffers(row.offers);
+  const report = parseOffers(row.offers);
+  const offers = currentOffers(report);
+  const retiredHarnessNotices = retiredRunnerHarnessNotices(report ?? []);
   const capabilities = parseCapabilities(row.capabilities);
   const busy = row.busy === 0 ? null : row.run_id === null ? true : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: runStatus.key.running, leaseExpiresAt: Number(row.lease_expires_at) };
   const { metadata, unavailable: updateMetadataUnavailable } = storedUpdateMetadata(row.last_result);
@@ -227,9 +233,10 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
     awaitingReplacement: row.replacement_pending === 1, updateMetadataUnavailable,
     lastAttempted, lastCompleted: fleetRun(row.last_completed), lastFailed: fleetRun(row.last_failed),
     ...(includeSignIn ? { credentialChoices: storedRunnerCredentialChoices(row.credential_choices), credentialChoiceTimes: JSON.parse(row.credential_choice_times) as Record<string, number> } : {}),
+    ...(retiredHarnessNotices.length === 0 ? {} : { retiredHarnessNotices }),
     offers, offersObservedAt: offers === null ? null : row.updated_at,
     capabilities, labels: parseCapabilities(row.labels), preference: null, os: row.os, arch: row.arch, version: row.version, readiness, lastReason: row.last_reason,
-    models: models.map(model => ({ harness: model.harness, source: model.source, fetchedAt: model.fetchedAt, receivedAt: model.receivedAt,
+    models: models.filter(({ harness }) => !retiredRunnerHarness(harness)).map(model => ({ harness: model.harness, source: model.source, fetchedAt: model.fetchedAt, receivedAt: model.receivedAt,
       fresh: model.receivedAt >= now - MODEL_CATALOG_FRESH_MS, available: model.available === 1 })),
     channel: row.channel as RunnerFleetRecord['channel'],
     latestVersion: row.latest_version,
@@ -278,7 +285,7 @@ export async function recentWorkerCapabilities(db: RelationalStore, now: number)
 export async function recentWorkerReports(db: RelationalStore, now: number): Promise<Array<{ credentialId: string; machineId: string | null; offers: ReportedHarness[]; capabilities: string[]; runner: boolean; credentialChoices?: StoredRunnerCredentialChoices }>> {
   const [runners] = await recentReportRows(db, now - CONTACT_RECENT_MS, now);
   const runnerReports = runners.flatMap(row => {
-    const offers = parseOffers(row.offers);
+    const offers = currentOffers(parseOffers(row.offers));
     const { metadata } = storedUpdateMetadata(row.last_result);
     if (runnerReadiness(row, offers, true, metadata.updateState, now).state !== 'ready') return [];
     return [{ credentialId: row.runner_id, machineId: row.machine_id, offers: offers ?? [], capabilities: parseCapabilities(row.capabilities) ?? [], runner: true, credentialChoices: storedRunnerCredentialChoices(row.credential_choices) }];

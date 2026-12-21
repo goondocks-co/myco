@@ -14,8 +14,8 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { harnessById, HARNESSES, offerable } from '@myco/runner/harnesses.js';
-import { DRIVERS, driverFor, RUN_HOMES } from '@myco/runner/drivers/registry.js';
+import { HARNESSES, offerable } from '@myco/runner/harnesses.js';
+import { DRIVERS, driverFor } from '@myco/runner/drivers/registry.js';
 import { offerOf } from '@myco/runner/detect.js';
 import { callOutcome, failedCallsNote, reachedEnd, type RunEvent } from '@myco/runner/events.js';
 import { discardRunDir, mcpConfigOf, MCP_SERVER_NAME, RUN_INSTRUCTIONS_FILES, writeRunDir } from '@myco/runner/mcp-config.js';
@@ -42,27 +42,26 @@ describe('the harness manifest', () => {
     // that reads as a bad credential rather than as a wrong table.
     expect(Object.keys(HARNESS_CREDENTIALS).sort()).toEqual(HARNESSES.map((h) => h.id).sort());
     expect(Object.fromEntries(Object.entries(HARNESS_CREDENTIALS).map(([id, c]) => [id, c.provider]))).toEqual({
-      'claude-code': 'anthropic', codex: 'openai', opencode: 'anthropic', cursor: 'cursor', antigravity: 'google',
+      'claude-code': 'anthropic', codex: 'openai', opencode: 'anthropic', antigravity: 'google',
     });
     for (const [id, declared] of Object.entries(HARNESS_CREDENTIALS)) {
       expect({ id, variables: declared.variables.length > 0 }).toEqual({ id, variables: true });
     }
     // Each harness reads a slot of its own use: Codex never reads the embedding provider's `openai` slot (#1212).
     expect(Object.fromEntries(Object.entries(HARNESS_CREDENTIALS).map(([id, c]) => [id, c.slot]))).toEqual({
-      'claude-code': 'anthropic', codex: 'codex', opencode: 'anthropic', cursor: 'cursor', antigravity: null,
+      'claude-code': 'anthropic', codex: 'codex', opencode: 'anthropic', antigravity: null,
     });
   });
 
   it('offers explicit profile capabilities and keeps subscription credentials on Claude Code', () => {
     expect(Object.fromEntries(HARNESSES.map((h) => [h.id, h.profile.model]))).toEqual({
-      'claude-code': 'flag', codex: 'config', opencode: 'config', cursor: 'none', antigravity: 'none',
+      'claude-code': 'flag', codex: 'config', opencode: 'config', antigravity: 'none',
     });
     const offered = offerOf(HARNESSES.map((h) => ({ id: h.id, installed: true, authenticated: true })));
     expect(offered.offered.map((h) => h.profile)).toEqual(HARNESSES.filter(offerable).map((h) => h.profile));
     const oauth = 'sk-ant-oat-test-token';
     expect(credentialEnvFor('claude-code', oauth)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: oauth });
     expect(credentialEnvFor('opencode', oauth)).toEqual({});
-    expect(credentialEnvFor('cursor', oauth)).toEqual({});
     expect(credentialEnvFor('opencode', 'sk-ant-api-test')).toEqual({ ANTHROPIC_API_KEY: 'sk-ant-api-test' });
   });
 
@@ -75,7 +74,7 @@ describe('the harness manifest', () => {
   it('names three launch shapes, and the two harnesses with native drivers speak no protocol of their own', () => {
     const shapes = Object.fromEntries(HARNESSES.map((h) => [h.id, h.launch.kind]));
     expect(shapes).toEqual({
-      'claude-code': 'native', codex: 'native', opencode: 'subcommand', cursor: 'subcommand', antigravity: 'sidecar',
+      'claude-code': 'native', codex: 'native', opencode: 'subcommand', antigravity: 'sidecar',
     });
   });
 
@@ -84,39 +83,24 @@ describe('the harness manifest', () => {
     // exclusive from outside. The manifest carries that rather than a driver
     // claiming an isolation it does not have.
     expect(Object.fromEntries(HARNESSES.map((h) => [h.id, h.isolation.kind]))).toEqual({
-      'claude-code': 'flag', codex: 'home', opencode: 'additive', cursor: 'additive', antigravity: 'additive',
+      'claude-code': 'flag', codex: 'home', opencode: 'additive', antigravity: 'additive',
     });
   });
 
   it('says how each harness is made to ask before a call, or what bounds a run on one that never asks', () => {
-    // OpenCode allows every tool under its default configuration, so its runs
-    // start in an agent of their own that asks for everything, with no plugin
-    // loaded that could answer for the driver. Cursor asks for what its own
-    // configuration has not approved, so its runs read a configuration of their
-    // own. Codex never asks, and its sandbox is the run's bound. Antigravity's
-    // approvals cannot be kept from a run.
     expect(Object.fromEntries(HARNESSES.map((h) => [h.id, h.asking]))).toEqual({
       'claude-code': { kind: 'native' },
       codex: { kind: 'sandbox' },
       opencode: { kind: 'run-agent', env: 'OPENCODE_CONFIG_CONTENT', extensionsOff: { OPENCODE_PURE: '1' }, sourceReads: { read: 'ask', glob: 'ask', grep: 'ask', list: 'ask', external_directory: 'ask' } },
-      cursor: { kind: 'run-home', env: 'CURSOR_CONFIG_DIR', sourceReads: 'unheld' },
       antigravity: { kind: 'unheld' },
     });
-  });
-
-  it('gives every harness that reads a configuration of the run\'s own a writer for it', () => {
-    // A run-home harness with no writer would read the machine's configuration,
-    // whose approvals are exactly what the home keeps from the run.
-    const homed = HARNESSES.filter((h) => h.asking.kind === 'run-home').map((h) => h.id).sort();
-    expect(Object.keys(RUN_HOMES).sort()).toEqual(expect.arrayContaining(homed));
-    expect(Object.keys(RUN_HOMES).filter((id) => harnessById(id)?.asking.kind !== 'run-home')).toEqual([]);
   });
 
   it('offers no harness a run cannot be held on, whatever detection finds logged in', () => {
     const detected = HARNESSES.map((h) => ({ id: h.id, installed: true, authenticated: true }));
     const offer = offerOf(detected);
     expect({ offered: offer.offered.map((h) => h.id), withheld: offer.withheld }).toEqual({
-      offered: ['claude-code', 'codex', 'opencode', 'cursor'],
+      offered: ['claude-code', 'codex', 'opencode'],
       withheld: ['antigravity'],
     });
     expect(HARNESSES.filter((h) => !offerable(h)).map((h) => h.id)).toEqual(['antigravity']);

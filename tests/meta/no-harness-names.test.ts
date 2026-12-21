@@ -33,7 +33,7 @@ const WHOLE_PACKAGES = [path.join(REPO_ROOT, 'packages', 'myco-shared', 'src'), 
 
 /**
  * The registries that exist to be per-harness: transcript adapters and parsers, plugin host templates, worker drivers,
- * and the manifest data, its loader and what it generates, including a shipped schema step frozen as the manifest data
+ * retirement notices, and the manifest data, its loader and what it generates, including a shipped schema step frozen as the manifest data
  * it ran with.
  */
 const REGISTRIES: readonly RegExp[] = [
@@ -44,6 +44,7 @@ const REGISTRIES: readonly RegExp[] = [
   /^packages\/myco\/src\/symbionts\/(registry|detect|manifest-schema)\.ts$/,
   /^packages\/myco\/src\/runner\/drivers\//,
   /^packages\/myco-server\/src\/ingest\/parsers\//,
+  /^packages\/myco-shared\/src\/retired-runner-harnesses\.ts$/,
   /\.generated\.ts$/,
   /^packages\/myco-server\/src\/db\/schema-v90\.ts$/,
 ];
