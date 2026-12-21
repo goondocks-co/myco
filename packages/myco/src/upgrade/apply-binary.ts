@@ -255,6 +255,7 @@ export async function stageBinary(
       rmSafe(tempPath);
       rmSafe(tempSums);
       return {
+        verificationFailed: true,
         error: `SHA256SUMS has no entry for ${refs.assetName} — staging aborted (stable binary untouched)`,
       };
     }
@@ -265,6 +266,7 @@ export async function stageBinary(
       rmSafe(tempPath);
       rmSafe(tempSums);
       return {
+        verificationFailed: true,
         error: `checksum mismatch for ${refs.assetName} (expected ${expected}, got ${actual}) — staging aborted (stable binary untouched)`,
       };
     }

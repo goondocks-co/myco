@@ -90,7 +90,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           With no request, check the server's release channel.
                                           Older servers first install support for update requests.
                                           A schema update waits for live runner leases and holds writes.
-                                          --cpu-limit retries the CPU allowance on a new deployment.
+                                          --cpu-limit retries the CPU allowance even on the serving release.
   rollback --target cloudflare [--version <id>] [--message <text>]
                                           Return the Worker to an earlier version. Defaults to the
                                           version observed serving before the latest admitted update attempt.
@@ -499,7 +499,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     }
 
     if (command === 'update' && target() === 'cloudflare') {
-      await manualUpdate(cloudflareOptions());
+      await manualUpdate(cloudflareOptions(), flags.get('source-commit'));
       return;
     }
 

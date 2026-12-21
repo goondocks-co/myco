@@ -1,3 +1,4 @@
+import { bindingFile } from '@myco/upgrade/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
@@ -115,7 +116,7 @@ describe('new owner journeys (a) and (b)', () => {
     } };
     expect(await run(['--create', 'cloudflare', '--account-id', ACCOUNT, '--yes', '--new', 'Operator', '--no-agents', '--no-runner'], deps)).toBe(0);
     expect(await run([], deps)).toBe(0);
-    expect(errors.at(-1)).toContain('This machine was not bound as the operator: Sign in to Cloudflare');
+    expect(errors.at(-1)).toContain('This machine was not bound as the operator: Wrangler is signed in to no Cloudflare account');
     expect(errors.at(-1)).toContain('Run myco server update --target cloudflare to bind it.');
     expect(peekDeploymentRecord(home)?.url).toBe(HOSTED_URL);
     expect(await run([], { ...deps, ask: async () => 'yes', fetch: globalFetchDouble(async (url, init) =>
@@ -125,6 +126,15 @@ describe('new owner journeys (a) and (b)', () => {
     expect(errors.at(-1)).toContain('This machine is bound and can pick up requests.');
     expect(errors.at(-1)).toContain('stale_revision');
     expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 0 });
+    bindingFile.clear(home);
+    expect(await run([], { ...deps, ask: async () => 'yes' })).toBe(0);
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 1 });
+    bindingFile.clear(home);
+    expect(await run([], { ...deps, ask: async question => question.startsWith('Update it automatically') ? 'no' : 'yes',
+      fetch: globalFetchDouble(async (url, init) => String(url).includes('/members/server-updates/automatic')
+        ? Response.json({ persisted: false, code: 'stale_revision', reason: 'The setting changed.' }) : server.fetchImpl(url, init)) })).toBe(0);
+    expect(errors.at(-1)).toContain('Pickup is paused');
+    expect(bindingFile.read(home)?.automaticPickup).toBe(false);
   });
 
   it('requires creation consent despite saved answers, and re-asks for a changed app plan even with --yes', async () => {

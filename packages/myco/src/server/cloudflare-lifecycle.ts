@@ -50,6 +50,7 @@ import {
 import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloudflare-stage.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
+import { prepareOperatorRollback } from './cloudflare-operator.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyCloudflareSchema } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
@@ -75,6 +76,7 @@ export interface LifecycleOptions extends Omit<CloudflareOptions, 'configFile' |
   /** Probe the configured CPU allowance once, even after a recorded refusal. */
   cpuLimit?: boolean;
   admission?: {
+    requestId: string;
     attempt: string;
     predecessor: string;
     candidate?: string;
@@ -451,7 +453,7 @@ export function cloudflareUpdateLines(summary: CloudflareUpdateSummary): string[
   return lines;
 }
 
-const REQUEST_SCHEMA = 909;
+export const REQUEST_SCHEMA = 909;
 
 /** An unbound hand-run may install the request tables or finish the receipt that installs them. */
 export function bootstrapCloudflareUpdates(options: LifecycleOptions) {
@@ -581,6 +583,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       if (admission && previousVersionId !== admission.predecessor) throw new Error('The serving Worker changed before upload.');
       if (previousVersionId !== null) {
         receipt = await beginCloudflareUpdate(database, record, checked, previousVersionId, options.report, admission?.attempt);
+        if (admission) receipt = { ...receipt, requestId: admission.requestId, cpuLimit: options.cpuLimit };
         if (abandoned?.release === receipt.release && abandoned.target === receipt.target
           && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
           receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
@@ -759,6 +762,7 @@ export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async
     throw new Error(`Cloudflare rollback refused because Worker ${target} has ${found} and D1 is at schema ${schema}. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
   }
 
+  const settleOperator = schema >= REQUEST_SCHEMA || receipt?.requestId ? await prepareOperatorRollback(record, options, receipt) : undefined;
   let bound = database;
   if (receipt !== undefined) {
     const stage = stageCloudflareClaimedMigrations(record, receipt, options.mycoHome);
@@ -791,6 +795,7 @@ export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async
     next = saveCloudflareUpdate(next, { ...receipt, stage: 'abandoned' });
   }
   writeDeploymentRecord(next, options.mycoHome);
+  await settleOperator?.(target);
   return { versionId: target };
 });
 

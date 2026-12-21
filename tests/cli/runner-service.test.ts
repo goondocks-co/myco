@@ -1,3 +1,4 @@
+import { bindingFile } from '@myco/upgrade/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -798,6 +799,26 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).toContain('no member credential is used');
     expect(output.join('\n')).not.toContain(TOKEN);
     expect(output.join('\n')).not.toContain(MEMBER_TOKEN);
+  });
+
+  it.skipIf(process.platform === 'win32')('expedites one installed runner check across repeated protocol refusals', async () => {
+    await enroll();
+    const scoped = deps('linux');
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0\n');
+    writeInstallMarker(mycoHome, { channel: 'stable', source: 'curl', bin: scoped.binaryPath });
+    withRunnerUpdateState(mycoHome, state => { state.nextCheckAt = 50_000; });
+    fs.mkdirSync(path.dirname(bindingFile.file(mycoHome)), { recursive: true });
+    bindingFile.write(mycoHome, { target: 'cloudflare', origin: SERVER, account: 'account', database: 'db', databaseName: 'db',
+      worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true });
+    const kicks: string[] = [];
+    for (const at of [1000, 2000]) {
+      await run(['run', '--server', SERVER], { ...scoped, version: '2.0.0', now: () => at, signal: AbortSignal.timeout(2000),
+        spawnOperator: (_command, args) => { kicks.push(args[2]!); return { started: true, pid: process.pid }; },
+        fetch: globalFetchDouble(async () => Response.json({ error: 'protocol_version_unsupported' }, { status: 409 })),
+        update: { serviceInstalled: () => true, fetch: globalFetchDouble(async () => Response.json([])) } });
+      expect(readRunnerUpdateState(mycoHome).lastCheckAt).toBe(1000);
+      expect(kicks).toEqual(['daily']);
+    }
   });
 
   it('tells a running runner to register again when its credential disappears', async () => {

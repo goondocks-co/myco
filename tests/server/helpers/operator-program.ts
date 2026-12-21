@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { runServerProgram } from '@myco/upgrade/server-program.js';
-import { setPluginVersion } from '@myco/version.js';
+import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { systemRunner, type CommandRunner } from '@myco/server/runner.js';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { fakeWranglerRunner } from './wrangler.js';
@@ -17,8 +17,9 @@ export const origin = 'https://fixture.invalid';
 
 export function provider(root: string, home: string, db: Database) {
   const file = (name: string) => path.join(root, name);
-  const active = () => fs.existsSync(file('switched')) ? candidate : old;
-  const version = () => active() === old ? '2.0.0' : release;
+  const probe = '33333333-4444-4555-8666-777777777777';
+  const active = () => fs.existsSync(file('probe')) ? probe : fs.existsSync(file('switched')) ? candidate : old;
+  const version = () => active() === old ? '2.0.0' : active() === probe ? fs.readFileSync(file('probe'), 'utf8') : release;
   const stop = (phase: string) => {
     if (import.meta.main && fs.existsSync(file(phase))) {
       fs.unlinkSync(file(phase));
@@ -46,12 +47,14 @@ export function provider(root: string, home: string, db: Database) {
       return answer('');
     }
     if (product === 'deployments') return answer(action === 'list' ? 'Version ID: ' + active() : { versions: [{ version_id: active(), percentage: 100 }] });
-    if (product === 'versions' && action === 'view') return answer({ id: active(), annotations: {
-      'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: SERVER_SCHEMA_VERSION - 1 }),
+    if (product === 'rollback') fs.unlinkSync(file('probe'));
+    if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
+      'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: active() === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
     } });
-    if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + candidate);
+    if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + (active() === candidate ? probe : candidate));
     if (product === 'versions' && action === 'deploy') {
-      fs.appendFileSync(file('switched'), 'activated');
+      if (active() === candidate) fs.writeFileSync(file('probe'), getPluginVersion());
+      else fs.appendFileSync(file('switched'), 'activated');
       stop('lost');
     }
     if (product === 'vectorize' && action === 'get') return answer({ config: { dimensions: 1536, metric: 'cosine' } });
@@ -61,7 +64,18 @@ export function provider(root: string, home: string, db: Database) {
     return answer('');
   } };
   return { mycoHome: home, accountId: account, runner: fakeWranglerRunner(command), placement: d1Api(() => db).operator,
-    fetchImpl: Object.assign(async () => Response.json({ ok: true, release: version() }), { preconnect() {} }),
+    readRetry: { sleep: async () => {} },
+    fetchImpl: Object.assign(async () => {
+      if (fs.existsSync(file('propagating'))) {
+        if (fs.readFileSync(file('propagating'), 'utf8') === 'stale') {
+          fs.writeFileSync(file('propagating'), 'offline');
+          return Response.json({ ok: true, release: '2.0.0' });
+        }
+        fs.unlinkSync(file('propagating'));
+        throw new TypeError('offline');
+      }
+      return Response.json({ ok: true, release: version() });
+    }, { preconnect() {} }),
     settings: async () => {
       if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
       return { serverUpdatePending: true };

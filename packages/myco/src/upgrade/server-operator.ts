@@ -4,10 +4,17 @@ import {
   refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason, type ServerChannel,
 } from '@goondocks/myco-shared/server-update';
 import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
-import { readDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
+import { cloudflareSchemaVersion, D1_STATEMENT_TIMEOUT_MS, VECTOR_FILTER_WAIT_MS, OPERATOR_NETWORK_RETRY_BUDGET_MS, readDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
-import { operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
-import { bootstrapCloudflareUpdates, cloudflareUpdateLines, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
+import { binarySha256 } from '../install/adoption.js';
+import { readInstallMarker } from '../install/marker-reader.js';
+import { isRunningExecutable } from '../runtime/binary-resolution.js';
+import { getPluginVersion } from '../version.js';
+import { abandonAttempt, reconcileServing, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
+import { CLAIM_WAIT_MS } from '../server/cloudflare-maintenance.js';
+import { WORKER_UPDATE_RETRY_MS } from '../server/cloudflare-worker-update.js';
+import { D1_UPDATE_CEILING_MS } from '../server/cloudflare-migration-pacing.js';
+import { REQUEST_SCHEMA, bootstrapCloudflareUpdates, cloudflareUpdateLines, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { openCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { systemRunner } from '../server/runner.js';
@@ -17,10 +24,17 @@ import { confirm, type Ask } from '../setup/prompt.js';
 import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from './apply-binary.js';
 import { fetchMycoReleases } from './release-resolver.js';
 import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type GitHubRelease } from './release-assets.js';
-import { currentTarget, observation, preflight, settleEqual, type OperatorOptions } from './server-program.js';
-import { attemptFile, bindingFile, operatorHome, operatorProgram, pruneOperatorPrograms, readAttempt, requireTarget, type Journal, type Binding } from './operator-state.js';
+import { matchesBinding, observation, preflight, settleEqual, type OperatorOptions } from './server-program.js';
+import { attemptFile, bindingFile, operatorHome, operatorProgram, pruneOperatorPrograms, readAttempt, requireTarget, sameTarget, type Journal, type Binding } from './operator-state.js';
 
-const SERVER_PROGRAM_TIMEOUT_MS = 2 * 60 * 60_000;
+const SETTLEMENT_MS = 10 * D1_STATEMENT_TIMEOUT_MS;
+const PREFLIGHT_AND_ACTIVATION_MS = 2 * OPERATOR_NETWORK_RETRY_BUDGET_MS;
+export const SERVER_PROGRAM_TIMEOUT_MS = PREFLIGHT_AND_ACTIVATION_MS + VECTOR_FILTER_WAIT_MS + CLAIM_WAIT_MS
+  + D1_UPDATE_CEILING_MS + WORKER_UPDATE_RETRY_MS + SETTLEMENT_MS;
+
+export function discoveryDue(binding: Binding, now = Date.now()) {
+  return !binding.checked || now < binding.checked || now - binding.checked >= AUTOMATIC_UPDATE_INTERVAL_MS;
+}
 type Opportunity = 'setup' | 'manual' | 'daily' | 'contact' | 'hint' | 'recover';
 type Options = OperatorOptions & {
   ask?: Ask;
@@ -48,18 +62,21 @@ async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
   const live = await db.live();
   await db.confirm(live.servingRelease);
   const proof = randomUUID();
-  const fingerprint = createHash('sha256').update(JSON.stringify([proof, automatic ? row.revision : null])).digest('hex');
+  const disable = !!pickup && !automatic && !!row.automatic;
+  const fingerprint = createHash('sha256').update(JSON.stringify(disable ? [proof, row.revision, false] : [proof, automatic ? row.revision : null])).digest('hex');
   const receipt = await db.write(bindOperatorSql({ machineId, memberId, fingerprint, ...live }, Date.now()));
   if (!receipt) throw new Error('A server update is already active.');
   if (!receipt.generation) throw new Error('The server did not confirm the operator generation.');
   const binding = { ...db.target, machineId, memberId, fingerprint, generation: receipt.generation, automaticPickup: !!pickup };
-  bindingFile.write(home, binding);
-  if (automatic) {
+  bindingFile.write(home, disable ? { ...binding, automaticPickup: false } : binding);
+  if (automatic || disable) {
     try {
-      if (!options.enableAutomatic) throw new Error('This program cannot ask the server to turn automatic updates on.');
-      await options.enableAutomatic(binding.origin, { proof, revision: row.revision });
+      if (!options.setAutomatic) throw new Error('This program cannot change the automatic update setting.');
+      await options.setAutomatic(binding.origin, { proof, revision: row.revision, ...(disable && { automatic: false as const }) });
+      if (disable) bindingFile.write(home, binding);
     } catch (error) {
-      throw new ConsentRefused(`This machine is bound and can pick up requests. Automatic server updates were not confirmed. ${error instanceof Error ? error.message : String(error)} Check the server update setting.`, { cause: error });
+      const status = disable ? 'This machine is bound. Pickup is paused until you turn off automatic updates and bind again.' : 'This machine is bound and can pick up requests.';
+      throw new ConsentRefused(`${status} Automatic server updates were not confirmed. ${error instanceof Error ? error.message : String(error)} Check the server update setting.`, { cause: error });
     }
   }
   return binding;
@@ -75,14 +92,27 @@ function resolve(releases: GitHubRelease[], channel: ServerChannel, exact?: stri
 async function prepare(db: OperatorDatabase, binding: Binding, options: Options, mode: Opportunity) {
   const home = options.mycoHome;
   let row = await observation(db, binding);
-  if (row.state === 'accepted') throw new Error('Recovery needed on the machine with the accepted journal.');
+  if (row.state === 'accepted') {
+    const receipt = readDeploymentRecord(home)?.updateReceipts?.find(entry => entry.owner === row.attempt);
+    if (!receipt || (receipt.requestId && receipt.requestId !== row.id) || receipt.databaseId !== binding.database || !row.attempt || !row.id || !row.release || !row.channel ||
+        receipt.release !== row.release || receipt.predecessor !== row.predecessor || row.predecessor !== row.servingVersion ||
+        row.protocol !== SERVER_UPDATE_PROTOCOL) throw new Error('Recovery needs the matching accepted receipt on the operator machine.');
+    const held = { ...binding, id: row.id, attempt: row.attempt, release: row.release, protocol: row.protocol, channel: row.channel,
+      servingRelease: row.servingRelease, servingVersion: row.servingVersion };
+    if (receipt.stage === 'abandoned') {
+      await abandonAttempt(db, held);
+      return null;
+    }
+    if (receipt.stage === 'rollback-serving') throw new Error('Finish rollback with myco server rollback --target cloudflare.');
+    return stage(options, { ...held, cpuLimit: receipt.cpuLimit });
+  }
   const live = await db.live();
   if (live.servingVersion !== row.servingVersion || live.servingRelease !== row.servingRelease) {
     throw new Error('The serving Worker no longer matches the operator record.');
   }
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
   let releases: GitHubRelease[] | undefined;
-  const due = !binding.checked || Date.now() - binding.checked >= AUTOMATIC_UPDATE_INTERVAL_MS;
+  const due = discoveryDue(binding);
   if (!row.id && (mode === 'manual' || (mode === 'daily' && due))) {
     releases = await (options.releases ?? fetchMycoReleases)();
     const latest = resolve(releases, channel);
@@ -116,21 +146,33 @@ async function prepare(db: OperatorDatabase, binding: Binding, options: Options,
   const eligibility = updateEligibility(row.release, live.servingRelease, channel);
   if (eligibility !== 'equal' && eligibility !== 'newer') return refuse(eligibility);
   const attempt = { v: 1 as const, ...binding, ...held, release: row.release, channel, protocol: row.protocol, cpuLimit: options.cpuLimit };
-  if (eligibility === 'equal') {
+  if (eligibility === 'equal' && !options.cpuLimit) {
     const job = { ...attempt, program: null, digest: null };
     attemptFile.write(home, job);
     await settleEqual(options, job, db);
     return null;
   }
-  const refs = resolve(releases ?? await (options.releases ?? fetchMycoReleases)(), channel, row.release);
-  if (!refs || refs.targetVersion !== row.release) return refuse('unavailable');
+  return stage(options, attempt, releases, refuse);
+}
+
+async function stage(options: Options, attempt: Omit<Journal, 'program' | 'digest' | 'v'>,
+  releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
+  const home = options.mycoHome;
+  const refs = resolve(releases ?? await (options.releases ?? fetchMycoReleases)(), attempt.channel, attempt.release);
+  if (!refs || refs.targetVersion !== attempt.release) {
+    if (refuse) return refuse('unavailable');
+    throw new Error('Recovery needs the requested release on this machine.');
+  }
   const binary = options.binary ?? DEFAULT_BINARY_UPDATE_DEPS;
   const root = operatorHome(home);
   const staged = await stageBinary({ refs, platform: process.platform, home: root, localAppData: root,
     signal: AbortSignal.timeout(10 * 60_000) }, binary);
-  if ('error' in staged) return refuse('verification_failed');
-  const program = operatorProgram(home, row.release);
-  const job: Journal = { ...attempt, program, digest: await binary.computeSha256(program) };
+  if ('error' in staged) {
+    if (refuse && staged.verificationFailed) return refuse('verification_failed');
+    throw new Error(staged.error);
+  }
+  const program = operatorProgram(home, attempt.release);
+  const job: Journal = { ...attempt, v: 1, program, digest: await binary.computeSha256(program) };
   attemptFile.write(home, job);
   return job;
 }
@@ -139,7 +181,20 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
   const home = options.mycoHome;
   const job = readAttempt(home);
   if (job) {
-    if (!currentTarget(home, record, job)) return null;
+    requireTarget(job, operatorTarget(record));
+    const receipt = record.updateReceipts?.find(entry => entry.owner === job.attempt);
+    if (receipt?.stage === 'abandoned') {
+      const db = await preflight(record, options);
+      const row = await observation(db, job);
+      if (row.attempt === job.attempt) {
+        if (row.id !== job.id || row.predecessor !== receipt.predecessor || row.release !== receipt.release) {
+          throw new Error('The abandoned receipt does not match the accepted update.');
+        }
+        await abandonAttempt(db, job);
+      }
+      attemptFile.clear(home);
+      return null;
+    }
     if (job.program === null) {
       await settleEqual(options, job, await preflight(record, options));
       return null;
@@ -150,17 +205,29 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
     }
     return job;
   }
-  if (mode === 'recover') return null;
   const receipt = openCloudflareUpdate(record);
-  const resume = mode === 'manual' && receipt !== undefined;
-  let binding = resume ? null : bindingFile.read(home);
-  if (binding) requireTarget(binding, operatorTarget(record));
-  if (mode === 'setup' && (binding || !options.ask || !await consent(options.ask))) return null;
-  if (mode !== 'manual' && mode !== 'setup') {
+  let binding = bindingFile.read(home);
+  if (binding && !sameTarget(binding, operatorTarget(record))) {
+    if (receipt || !options.ask || (mode !== 'manual' && mode !== 'setup')) requireTarget(binding, operatorTarget(record));
+    binding = null;
+  }
+  if (mode === 'recover' && !receipt) return null;
+  if (mode === 'setup' && (!options.ask || (!binding && !await consent(options.ask)))) return null;
+  if (!receipt && mode !== 'manual' && mode !== 'setup') {
     if (!binding?.automaticPickup) return null;
     if (mode === 'contact' && (await options.settings(binding.origin)).serverUpdatePending !== true) return null;
   }
   const db = await preflight(record, options);
+  if (receipt && (receipt.requestId || receipt.start >= REQUEST_SCHEMA)) {
+    const row = await db.read();
+    if (row.state === 'accepted') {
+      if (!binding) throw new Error('Recovery needs the original operator binding.');
+      return prepare(db, binding, options, mode);
+    }
+    if (receipt.requestId) throw new Error('The update receipt has no matching accepted request. Check myco server status.');
+  }
+  const resume = mode === 'manual' && receipt !== undefined;
+  if (resume) binding = null;
   if (mode === 'manual' && !binding) {
     const updated = await outsideRunnerUpdate(home, () => receipt
       ? updateCloudflareDeployment(db.database) : bootstrapCloudflareUpdates(db.database));
@@ -176,6 +243,14 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
     }
   }
   if (receipt) throw new Error('Recovery needed. Run myco server update --target cloudflare to resume.');
+  if (binding && options.ask && (mode === 'setup' || mode === 'manual')) {
+    const row = await db.read();
+    if (row.state !== 'accepted' && (!matchesBinding(row, binding) || !binding.automaticPickup)) {
+      if (await consent(options.ask)) binding = await bind(db, options, true);
+      else if (mode === 'setup') return null;
+      else if (!matchesBinding(row, binding)) throw new Error('Another machine holds this server.');
+    }
+  }
   binding ??= await bind(db, options, mode === 'setup');
   if (!binding || mode === 'setup') return null;
   return prepare(db, binding, options, mode);
@@ -197,4 +272,31 @@ export async function operateServer(options: Options, mode: Opportunity) {
   catch (error) { console.error('Could not clean up staged server programs:', error); }
   if (result.stdout) options.report?.(result.stdout.trim());
   if (result.code !== 0) throw new Error(result.stderr.trim() || 'Server update interrupted. Check myco server status.');
+}
+
+/** Only the installed checkout that the owner verified may deploy its embedded Worker. */
+export async function deploySource(options: OperatorOptions, commit: string) {
+  const home = options.mycoHome;
+  const marker = readInstallMarker(home, true);
+  if (process.env.CI || process.platform !== 'darwin' || marker?.source !== 'checkout' || marker.commit !== commit ||
+      process.env.MYCO_SOURCE_DEPLOY_COMMIT?.toLowerCase() !== commit || marker.version !== getPluginVersion() ||
+      !isRunningExecutable(marker.bin) || binarySha256(marker.bin) !== marker.binary_sha256.toLowerCase()) {
+    throw new Error('Source deployment requires the verified installation from make source-deploy.');
+  }
+  await withCloudflareOperation(home, () => outsideRunnerUpdate(home, async () => {
+    const record = readDeploymentRecord(home);
+    if (!record || readAttempt(home)) throw new Error('Source deployment requires a deployment record with no pending operator attempt.');
+    const binding = bindingFile.read(home);
+    if (binding) requireTarget(binding, operatorTarget(record));
+    const db = await preflight(record, options);
+    if (!binding && await cloudflareSchemaVersion(db.database) >= REQUEST_SCHEMA && (await db.read()).fingerprint) {
+      throw new Error('Use the bound operator machine to deploy this source build.');
+    }
+    const row = binding && await observation(db, binding);
+    if (row?.state) throw new Error('Settle the server update request before deploying a source build.');
+    const result = await updateCloudflareDeployment(db.database);
+    for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
+    if (!result.versionId) throw new Error('Missing source deployment version.');
+    if (row) await reconcileServing(db, row, result.versionId);
+  }));
 }

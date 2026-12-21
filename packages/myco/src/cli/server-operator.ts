@@ -3,11 +3,12 @@ import { presenceOf } from '../utils/process-presence.js';
 import { CloudflareOperationBusy, withCloudflareOperation } from '../server/cloudflare-operation.js';
 import path from 'node:path';
 import { openDeploymentRequests, type MemberVerbDeps } from './deployment-reader.js';
+import { openCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
 import { peekDeploymentRecord } from '../server/cloudflare.js';
 import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
-import { operateServer } from '../upgrade/server-operator.js';
+import { discoveryDue, operateServer, SERVER_PROGRAM_TIMEOUT_MS, deploySource } from '../upgrade/server-operator.js';
 import { runServerProgram } from '../upgrade/server-program.js';
-import { attemptFile, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../upgrade/operator-state.js';
+import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../upgrade/operator-state.js';
 import { recordStartingJob, spawnDetached, type DetachedSpawn } from '../runtime/spawn-detached.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
 import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
@@ -18,19 +19,25 @@ export { ConsentRefused } from '../upgrade/server-operator.js';
 
 type Kick = 'daily' | 'hint' | 'contact' | 'recover';
 
-const KICK_FRESH_MS = 2 * 60 * 60_000;
+const KICK_FRESH_MS = SERVER_PROGRAM_TIMEOUT_MS;
 const RETRY_AFTER_MS = 60_000;
 
 export function kickOperator(home: string, reason: Kick, serverUrl?: string, spawn: DetachedSpawn = spawnDetached) {
-  if (!fs.existsSync(attemptFile.file(home)) && (reason === 'recover' || !fs.existsSync(bindingFile.file(home)))) return;
   try {
-    withCloudflareOperation(home, () => {
+    if (!attemptPresent(home) && !fs.existsSync(bindingFile.file(home))) return;
+    const reserved = withCloudflareOperation(home, () => {
       if (recoveryBlocked(home)) return;
       if (readAttempt(home)) reason = 'recover';
       else {
-        if (reason === 'recover') return;
         const binding = bindingFile.read(home);
-        if (!binding?.automaticPickup || (serverUrl && new URL(serverUrl).origin !== binding.origin)) return;
+        if (!binding) return;
+        const record = peekDeploymentRecord(home);
+        if (record && openCloudflareUpdate(record)) reason = 'recover';
+        else {
+          if (reason === 'recover' || !binding.automaticPickup) return;
+          if ((reason === 'daily' || reason === 'contact') && discoveryDue(binding)) reason = 'daily';
+          else if (reason === 'daily' || (serverUrl && new URL(serverUrl).origin !== binding.origin)) return;
+        }
       }
       const prior = operatorKick.read(home);
       const time = Date.now();
@@ -38,17 +45,17 @@ export function kickOperator(home: string, reason: Kick, serverUrl?: string, spa
         const age = time - prior.time;
         if (age < RETRY_AFTER_MS || (!prior.failed && age < KICK_FRESH_MS && presenceOf(prior.pid) !== 'absent')) return;
       }
-      recordStartingJob();
       operatorKick.write(home, { time, pid: process.pid, failed: true });
-      const start = spawn(process.execPath, ['server', '__operator', reason, home],
-        { cwd: operatorHome(home), requireBreakaway: true });
-      if (!start.started || start.contained || !start.pid) {
-        operatorLog(home, `${reason} could not start`);
-        throw new Error('Start the update from a terminal on the operator machine.');
-      }
-      operatorKick.write(home, { time, pid: start.pid });
-      operatorLog(home, `${reason} started`);
+      return time;
     });
+    if (reserved === undefined) return;
+    recordStartingJob();
+    const start = spawn(process.execPath, ['server', '__operator', reason, home, String(reserved)],
+      { cwd: operatorHome(home), requireBreakaway: true });
+    if (!start.started || start.contained || !start.pid) {
+      withCloudflareOperation(home, () => operatorLog(home, `${reason} could not start`));
+      throw new Error('Start the update from a terminal on the operator machine.');
+    }
   } catch (error) {
     if (!(error instanceof CloudflareOperationBusy)) console.error('Server update could not start:', String(error));
   }
@@ -76,16 +83,17 @@ function optionsFor(home: string, options: LifecycleOptions, fetchImpl?: MemberV
     if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
     if (result.value.persisted !== true) throw new Error('The server did not confirm the authenticated settings request.');
     return result.value;
-  }, async enableAutomatic(origin: string, body: { proof: string; revision: number }) {
+  }, async setAutomatic(origin: string, body: { proof: string; revision: number; automatic?: false }) {
     const client = await openDeploymentRequests('registry', { mycoHome: home, fetch: fetchImpl ?? options.fetchImpl }, origin);
     if (!client.ok) throw new Error(client.error.message);
     const result = await client.value.post(SERVER_UPDATE_CONSENT_PATH, body);
     if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
-    if (result.value.enabled !== true) throw new Error('The server did not confirm automatic updates.');
+    if (result.value.enabled !== (body.automatic ?? true)) throw new Error('The server did not confirm automatic updates.');
   } };
 }
 
-export function manualUpdate(options: LifecycleOptions) {
+export function manualUpdate(options: LifecycleOptions, sourceCommit?: string) {
+  if (sourceCommit !== undefined) return deploySource(optionsFor(resolveMycoHome(), options), sourceCommit);
   return operateServer({ ...optionsFor(resolveMycoHome(), options), ask: process.stdin.isTTY ? askOnTerminal : undefined }, 'manual');
 }
 
@@ -106,6 +114,16 @@ export async function operatorCommand([action, home, attempt]: string[]) {
   switch (action) {
     case 'apply': return runServerProgram(options(), attempt ?? '');
     case 'daily': case 'contact': case 'hint': case 'recover': {
+      if (attempt !== undefined) {
+        const claimed = withCloudflareOperation(home, () => {
+          const current = operatorKick.read(home);
+          if (!current?.failed || String(current.time) !== attempt) return false;
+          operatorKick.write(home, { time: current.time, pid: process.pid });
+          operatorLog(home, `${action} started`);
+          return true;
+        });
+        if (!claimed) return;
+      }
       let failed = true;
       try { await operateServer(options(), action); failed = false; }
       finally { finishKick(home, failed); }

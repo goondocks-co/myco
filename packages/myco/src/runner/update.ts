@@ -1,4 +1,4 @@
-import { readAttempt } from '../upgrade/operator-state.js';
+import { attemptPresent } from '../upgrade/operator-state.js';
 import { runnerRequest, runnerRequestSignal, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -88,6 +88,7 @@ interface RunnerUpdateState {
   reportFloors?: Record<string, number>;
   version: 1;
   nextCheckAt: number;
+  lastProtocolAttemptAt?: number;
   lastCheckAt: number | null;
   latestVersion: string | null;
   etag?: string;
@@ -279,6 +280,7 @@ function decodeState(home: string): RunnerUpdateState {
   const expectedLabel = runnerUpdateGuardianLabel(home);
   const expectedUnit = `myco-runner-update-${expectedLabel.slice(-16)}`;
   if (state?.version !== 1 || !Number.isFinite(state.nextCheckAt) || !Number.isFinite(state.failures)
+    || (state.lastProtocolAttemptAt !== undefined && !finite(state.lastProtocolAttemptAt))
     || !(state.lastCheckAt === null || Number.isFinite(state.lastCheckAt))
     || !(state.latestVersion === null || typeof state.latestVersion === 'string')
     || (state.download !== undefined && (!record(state.download) || typeof state.download.id !== 'string'
@@ -734,6 +736,13 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const recordHealthRefusal = (reason: string): void => {
     changeState(state => { const tx = state.transaction;
       if (ownsTransaction(tx)) tx.healthRefusal = sanitizeRunnerUpdateReason(reason);
+      if (reason === 'protocol_version_unsupported' && !tx) {
+        const at = now();
+        if (state.lastProtocolAttemptAt === undefined || at < state.lastProtocolAttemptAt || at - state.lastProtocolAttemptAt >= FAILURE_BACKOFF_MS) {
+          state.lastProtocolAttemptAt = at;
+          state.nextCheckAt = 0;
+        }
+      }
     });
   };
   const recordRuntimeCapability = (holder: { pid: number; startedAt: number }): void => {
@@ -915,7 +924,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     let installationReleased = false;
     try {
     const admitted = decodeState(home);
-    if (admitted.transaction || admitted.metadataFailure) return 'continue';
+    if (admitted.transaction || admitted.metadataFailure || attemptPresent(home)) return 'continue';
     recoverInterruptedBinaryPublication(home, binaryPath, platform);
     if (!cleanupGuardian(true)) return 'continue';
     const launch = async (tx: RunnerUpdateTransaction): Promise<'continue' | 'restart'> => {
@@ -989,7 +998,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (!held.acquired) return 'continue';
     try {
       const active = decodeState(home);
-      if (readAttempt(home, 'runner') || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
+      if (attemptPresent(home) || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!current.runs) {
         changeState(next => {

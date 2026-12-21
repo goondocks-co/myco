@@ -21,7 +21,7 @@ const journal = binding.extend({
   id: word, attempt: z.string().uuid(), protocol: z.number().int(), release: word.refine(v => !!releaseKey(v)),
   channel: z.enum(RELEASE_CHANNELS), servingVersion: word, servingRelease: word,
   program: word.nullable(), digest: word.nullable(), candidate: word.optional(), cpuLimit: z.boolean().optional(),
-}).refine(job => job.program === null ? job.digest === null && job.release === job.servingRelease : job.digest !== null);
+}).refine(job => job.program === null ? !job.cpuLimit && job.digest === null && job.release === job.servingRelease : job.digest !== null);
 export type Binding = z.infer<typeof binding>;
 export type Journal = z.infer<typeof journal>;
 
@@ -52,6 +52,7 @@ export const operatorKick = localFile('operator-kick.json', z.object({
 }));
 export const bindingFile = localFile('operator.json', binding);
 export const attemptFile = localFile('attempt.json', journal);
+export const attemptPresent = (home: string) => fs.lstatSync(attemptFile.file(home), { throwIfNoEntry: false }) !== undefined;
 
 export const sameTarget = (held: Binding, current: ReturnType<typeof operatorTarget>) =>
   JSON.stringify(target.parse(held)) === JSON.stringify(target.parse(current));
@@ -80,11 +81,10 @@ export function recoveryBlocked(home: string) {
 }
 
 /** Keep unreadable evidence for a compatible program. Only a changed journal permits another detached attempt. */
-export function readAttempt(home: string, mode: 'operator' | 'runner' | 'status' = 'operator') {
+export function readAttempt(home: string, mode: 'operator' | 'status' = 'operator') {
   try { return attemptFile.read(home); }
   catch (error) {
     if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
-    if (mode === 'runner') return null;
     if (mode === 'status') throw new UnreadableJournal(recoveryMessage);
     if (!recoveryBlocked(home)) {
       operatorNotice.write(home, { message: recoveryMessage, blocked: journalDigest(home) });

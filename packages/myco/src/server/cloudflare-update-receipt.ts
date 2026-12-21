@@ -14,6 +14,8 @@ export type UpdateStage =
 export interface CloudflareUpdateReceipt {
   owner: string;
   operation: 'update';
+  requestId?: string;
+  cpuLimit?: boolean;
   databaseId: string;
   deploymentId: string;
   start: number;

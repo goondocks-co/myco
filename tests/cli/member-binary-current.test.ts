@@ -1,3 +1,4 @@
+import { bindingFile, operatorKick } from '@myco/upgrade/operator-state.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
@@ -6,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runHelperVerb, AUTOMATIC_UPDATE_MIN_BUDGET_MS, AUTOMATIC_REFRESH_MIN_BUDGET_MS, type HelperVerbDeps } from '@myco/cli/member-helper.js';
-import { readAutomaticUpdate, AUTOMATIC_UPDATE_INTERVAL_MS, AUTOMATIC_UPDATE_CLOCK_SKEW_MS, automaticUpdateWords, attemptAutomaticUpdate } from '@myco/member/automatic-update-state.js';
+import { PROTOCOL_RETRY_MS, readAutomaticUpdate, AUTOMATIC_UPDATE_INTERVAL_MS, AUTOMATIC_UPDATE_CLOCK_SKEW_MS, automaticUpdateWords, attemptAutomaticUpdate } from '@myco/member/automatic-update-state.js';
 import { updateBinary, binaryUpdatePath, type BinaryUpdateDeps, type BinaryUpdateOutcome } from '@myco/upgrade/guarded-binary.js';
 import { hasAdoptFailed } from '@myco/upgrade/adopt-failed.js';
 import { updateBudget } from '@myco/upgrade/update-budget.js';
@@ -100,6 +101,24 @@ afterEach(() => {
   expect(runtimeIdentity()).toEqual(runtimeBefore);
 });
 
+it('retries due server discovery after the member check is already current', async () => {
+  fs.mkdirSync(path.dirname(bindingFile.file(home)), { recursive: true });
+  bindingFile.write(home, { target: 'cloudflare', origin: SERVER, account: 'account', database: 'db', databaseName: 'db',
+    worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true });
+  const kicks: string[] = [];
+  const run = () => pass({ binaryUpdateDeps: binaryDeps, spawn: (_command, argv) => {
+    if (argv[1] === '__operator') kicks.push(argv[2]!);
+    return { started: false };
+  } });
+  await run();
+  const checked = readAutomaticUpdate(home)?.lastAttemptAt;
+  operatorKick.write(home, { time: 0, pid: process.pid, failed: true });
+  clock++;
+  await run();
+  expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(checked);
+  expect(kicks).toEqual(['daily', 'daily']);
+});
+
 it('checks again in the same helper pass when the server requires a newer protocol', async () => {
   await pass({ binaryUpdateDeps: binaryDeps });
   clock++;
@@ -115,9 +134,15 @@ it('checks again in the same helper pass when the server requires a newer protoc
     await client.request('POST', '/members/settings', { scope: 'deployment', body: '{}', budget: unboundedBudget() });
   } });
   expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(last);
+  clock += PROTOCOL_RETRY_MS;
   await pass({ updateBinary: async () => { throw new Error('offline'); } });
-  expect(readAutomaticUpdate(home)?.lastOutcome.reason).toBe('offline');
   clock++;
+  await pass({ binaryUpdateDeps: binaryDeps });
+  expect(readAutomaticUpdate(home)?.lastOutcome.reason).toBe('offline');
+  clock += PROTOCOL_RETRY_MS;
+  await pass({ updateBinary: async () => ({ kind: 'skipped', reason: 'an update is running' }) });
+  expect(readAutomaticUpdate(home)?.lastOutcome.kind).toBe('skipped');
+  clock += PROTOCOL_RETRY_MS;
   await pass({ updateBinary: async () => ({ kind: 'already-current', version: FROM, reason: 'current' }) });
   expect(readAutomaticUpdate(home)?.lastOutcome.kind).toBe('already-current');
 });

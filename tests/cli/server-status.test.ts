@@ -555,7 +555,7 @@ Private debug: ${PRIVATE_TOKEN}`;
     failure = 'whoami';
     failureMessage = 'not logged in';
     const text = await drive('update');
-    expect(text).toContain('Sign in to Cloudflare on this machine');
+    expect(text).toContain('Wrangler is signed in to no Cloudflare account');
     expect(worker).toBe(RECORDED);
     expect(readDeploymentRecord()?.schemaUpdates).toBeUndefined();
     expect(exitCode).toBe(1);

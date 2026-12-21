@@ -13,7 +13,7 @@ import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_UPDATE_COMMAND,
   MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
-const CLAIM_WAIT_MS = 180_000;
+export const CLAIM_WAIT_MS = 180_000;
 const CLAIM_POLL_MS = 3_000;
 const CLAIM_CONFIRM_MIN_MS = 5_000;
 const EXPORT_HOLDER = { operator: 'an operator backup', producer: 'the Deployment’s backup producer', unknown: 'an unknown owner' };

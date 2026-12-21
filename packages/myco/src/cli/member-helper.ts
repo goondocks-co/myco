@@ -115,8 +115,6 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
           checkedProtocol = protocolUpdatePending(mycoHome);
           try {
             const checked = await attemptAutomaticUpdate(mycoHome, now, async () => {
-              kickOperator(mycoHome, 'daily');
-              contacted = true;
               const outcome = await (deps.updateBinary ?? updateBinary)('automatic', {}, { ...deps.binaryUpdateDeps, home: mycoHome, deadline, now });
               if (outcome.kind === 'adopted') {
                 adoptedVersion = outcome.version;
@@ -133,7 +131,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         };
         await check();
         if (!contacted) {
-          kickOperator(mycoHome, 'contact', serverUrl);
+          kickOperator(mycoHome, 'contact', serverUrl, deps.spawn);
           contacted = true;
         }
         try {

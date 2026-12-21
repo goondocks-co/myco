@@ -26,6 +26,7 @@ import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl } from './runn
 import { registerRunner } from './runner-register.js';
 import { runRunnerService, runnerExecutionRefusal } from './runner-service.js';
 import { executionDeploymentUrls } from './worker-service.js';
+import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { runnerUpdater, updateRunner, type RunnerUpdateCliDeps } from './runner-update.js';
 import { runRunnerUpdateHelper } from '../runner/update-helper.js';
 
@@ -69,6 +70,7 @@ const DIAGNOSTICS_DIRNAME = 'diagnostics';
 const SERVER_NEEDED = '--server needs the Deployment\'s address';
 
 interface RunnerRunDeps extends RunnerUpdateCliDeps {
+  spawnOperator?: DetachedSpawn;
   /** Stops a running runner; defaults to SIGINT and SIGTERM. */
   signal?: AbortSignal;
 }
@@ -147,7 +149,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     deploymentUrls: await executionDeploymentUrls(serverUrl, { ...deps, mycoHome }),
     stillCurrent: sameProgram(deps.binaryPath ?? process.execPath, undefined, undefined, log),
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
-    beforeContact: () => kickOperator(mycoHome, 'recover'),
+    beforeContact: () => kickOperator(mycoHome, 'daily', undefined, deps.spawnOperator),
     onContact: async (body) => {
       const runner = body.runner as { id: string; deploymentId: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
@@ -193,6 +195,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   if (outcome.replaced === true) return false;
   if (outcome.refused === null) return true;
   updater.recordHealthRefusal(outcome.refused);
+  if (outcome.refused === 'protocol_version_unsupported' && await updater.idle(undefined, deps.signal) === 'restart') return false;
   if (outcome.refused === RUNNER_REMOVED_CODE) {
     log(runnerRemovalWords(serverUrl));
     if (!await rememberRunnerRemoval(serverUrl, record.runnerId, mycoHome)) log('The runner registration is busy. A later start will check with the server again.');

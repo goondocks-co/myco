@@ -1,18 +1,17 @@
 import { SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
-import { closedCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
 import { getPluginVersion } from '../version.js';
 import { readDeploymentRecord } from '../server/cloudflare.js';
-import { operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
+import { abandonAttempt, operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { cloudflareUpdateLines, updateCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { WorkerUpdateStopped } from '../server/cloudflare-worker-update.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
-import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt, requireTarget, sameTarget, type Binding, type Journal } from './operator-state.js';
+import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt, requireTarget, type Binding, type Journal } from './operator-state.js';
 
 export type OperatorOptions = LifecycleOptions & {
   mycoHome: string;
   settings: (origin: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>;
-  enableAutomatic?: (origin: string, body: { proof: string; revision: number }) => Promise<void>;
+  setAutomatic?: (origin: string, body: { proof: string; revision: number; automatic?: false }) => Promise<void>;
 };
 
 export async function preflight(record: NonNullable<ReturnType<typeof readDeploymentRecord>>, options: OperatorOptions) {
@@ -32,19 +31,15 @@ export async function observation(db: OperatorDatabase, binding: Binding) {
 
 function checkBinding(db: OperatorDatabase, binding: Binding, row: Awaited<ReturnType<OperatorDatabase['read']>>) {
   requireTarget(binding, db.target);
-  if (!row.servingVersion || !row.servingRelease || row.fingerprint !== binding.fingerprint ||
-    row.generation !== binding.generation || row.machineId !== binding.machineId || row.memberId !== binding.memberId) {
+  if (!row.servingVersion || !row.servingRelease || !row.fingerprint || !row.generation || !matchesBinding(row, binding)) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');
   }
   return { ...row, generation: row.generation, fingerprint: row.fingerprint, servingVersion: row.servingVersion, servingRelease: row.servingRelease };
 }
 
-export function currentTarget(home: string, record: NonNullable<ReturnType<typeof readDeploymentRecord>>, job: Journal) {
-  const current = operatorTarget(record);
-  if (sameTarget(job, current)) return true;
-  if (record.updateReceipts?.some(entry => entry.owner === job.attempt && !closedCloudflareUpdate(entry))) requireTarget(job, current);
-  attemptFile.clear(home);
-  return false;
+export function matchesBinding(row: Awaited<ReturnType<OperatorDatabase['read']>>, binding: Binding) {
+  return row.fingerprint === binding.fingerprint && row.generation === binding.generation &&
+    row.machineId === binding.machineId && row.memberId === binding.memberId;
 }
 
 async function currentRequest(home: string, job: Journal, db: OperatorDatabase) {
@@ -94,8 +89,14 @@ async function apply(options: OperatorOptions, job: Journal, db: OperatorDatabas
     options.report?.(`Server update ${job.release}: ${outcome.result}`);
   };
   try {
-    if (eligibility === 'equal') return await finish({ result: 'no_update' });
+    if (eligibility === 'equal' && !job.cpuLimit) return await finish({ result: 'no_update' });
     const receipt = readDeploymentRecord(home)?.updateReceipts?.find(entry => entry.owner === job.attempt);
+    if (receipt?.stage === 'rollback-serving') throw new Error('Finish rollback with myco server rollback --target cloudflare.');
+    if (receipt?.stage === 'abandoned') {
+      await abandonAttempt(db, job);
+      attemptFile.clear(home);
+      return;
+    }
     const serving = await db.traffic();
     if (!serving || (serving !== job.servingVersion && serving !== (receipt?.candidate ?? job.candidate))) {
       throw new Error('Unexpected serving version. Check myco server status.');
@@ -104,7 +105,7 @@ async function apply(options: OperatorOptions, job: Journal, db: OperatorDatabas
     let successor = receipt?.candidate;
     if (receipt?.stage !== 'completed') {
       const result = await updateCloudflareDeployment({ ...db.database, cpuLimit: job.cpuLimit,
-        admission: { attempt: job.attempt, predecessor: job.servingVersion, candidate: job.candidate, confirmOrigin,
+        admission: { requestId: job.id, attempt: job.attempt, predecessor: job.servingVersion, candidate: job.candidate, confirmOrigin,
           remember(candidate) { attemptFile.write(home, { ...job, candidate }); } },
       });
       for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
@@ -147,7 +148,7 @@ export async function runServerProgram(options: OperatorOptions, attempt: string
         job.release !== getPluginVersion() || job.program !== operatorProgram(home, job.release)) {
       throw new Error('Wrong server update program or protocol.');
     }
-    if (!currentTarget(home, record, job)) return;
+    requireTarget(job, operatorTarget(record));
     await outsideRunnerUpdate(home, async () => apply(options, job, await preflight(record, options)));
   });
 }
