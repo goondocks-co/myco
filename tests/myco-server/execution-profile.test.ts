@@ -55,7 +55,7 @@ describe('task execution profiles', () => {
       ['invalid_tier', invalidTaskTier('vault-seed'), 'This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.'],
       ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for the high tier. Choose one in Settings.'],
       ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code has no sign-in this server can use. Add one in Settings.'],
-      ['unbounded_source', sourceReadUnavailable('cursor'), 'Cursor cannot safely read repository source. Choose another agent for this task.'],
+      ['unbounded_source', sourceReadUnavailable('antigravity'), 'Google Antigravity cannot safely read repository source. Choose another agent for this task.'],
     ] as const;
     expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length);
     for (const [id, holder, words] of cases) {

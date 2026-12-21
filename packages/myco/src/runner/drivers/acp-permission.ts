@@ -19,7 +19,7 @@
  * - a call of no narrower kind is a tool of the run's server when it names one
  *   of the tools the server lists for the run, as the harness's manifest
  *   declares its calls name them (`runner.worker.mycoCalls`, read through
- *   `acp-myco.ts`): by the server and tool its input gives, as Cursor does, or
+ *   `acp-myco.ts`): by the server and tool its input gives, or
  *   by a name such as the grant's own `mcp__<server>__<tool>` or the
  *   `<server>_<tool>` OpenCode gives an MCP tool.
  * Nothing else is in the grant.
@@ -36,7 +36,7 @@ import { pathWithin } from '../../utils/path-within.js';
 /** The protocol's kind for a call it has no narrower kind for, which is the kind an MCP tool's call carries. */
 const UNKINDED = 'other';
 
-/** The prefix of the call id Cursor gives a web call. */
+/** The prefix of a web search call id. */
 const WEB_CALL_PREFIX = 'web_';
 
 /** The protocol's option kinds for an answer that holds for this call only. */

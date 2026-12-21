@@ -1,3 +1,4 @@
+import { retiredRunnerHarness } from './retired-runner-harnesses.js';
 import type { FallbackRetry } from './runs.js';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import type { HarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
@@ -154,7 +155,7 @@ export const availableLogin = (available: (harness: string, fallback?: boolean) 
 /** Resolve a task against one worker's offers in preference order. */
 export async function selectExecution<L>(task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, login: LoginStep<L>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): Promise<{ selected: Selected<L> | null; reason: string | null }> {
   const preference = harnessPreference(settings, task);
-  let remaining = [...offers];
+  let remaining = offers.filter(({ id }) => !retiredRunnerHarness(id));
   let reason: string | null = null;
   for (;;) {
     const harness = chooseHarness(preference.preferred, preference.fallback, preference.override, remaining.map(offer => ({ ...offer, authenticated: runnerAgentLoginReady(offer, choices) })));

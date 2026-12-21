@@ -142,7 +142,7 @@ describe('the Tasks view reads the registry', () => {
       profiles: [
         { harness: 'claude-code', model: 'Sonnet', effort: 'medium', note: null },
         { harness: 'codex', model: 'gpt-6', effort: 'high', note: null },
-        { harness: 'cursor', model: null, effort: null, note: 'A model choice is unavailable for Cursor.' },
+        { harness: 'opencode', model: null, effort: null, note: 'Choose a model for OpenCode.' },
       ],
       profileNote: 'Which agent runs it depends on what is signed in on your machines.',
     };
@@ -153,12 +153,12 @@ describe('the Tasks view reads the registry', () => {
     expect(card.textContent).toContain('default tier');
     expect(card.textContent).toContain('Claude Code: Sonnet, medium effort');
     expect(card.textContent).toContain('Codex: gpt-6, high effort');
-    expect(card.textContent).toContain('A model choice is unavailable for Cursor.');
+    expect(card.textContent).toContain('Choose a model for OpenCode.');
     expect(card.textContent).toContain(task.profileNote);
     expect(Array.from(card.querySelectorAll('[data-task-profile]')).map((line) => line.textContent)).toEqual([
       'default tier · Claude Code: Sonnet, medium effort',
       'default tier · Codex: gpt-6, high effort',
-      'default tier · Cursor',
+      'default tier · OpenCode',
     ]);
   });
 

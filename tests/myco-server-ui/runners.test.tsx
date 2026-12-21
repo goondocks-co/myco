@@ -241,13 +241,13 @@ describe('setting one machine apart', () => {
 });
 
 it('shows a failed agent sign-in and a stored-key failure for another agent on the machine page while the runner stays online', async () => {
-  mount('admin', { ...RUNNER, storedKeyFailures: [{ agent: 'cursor', slot: 'cursor', failure: 'invalid_key' }], offers: [
+  mount('admin', { ...RUNNER, storedKeyFailures: [{ agent: 'opencode', slot: 'anthropic', failure: 'invalid_key' }], offers: [
     { id: 'claude-code', authenticated: false, unavailableReason: 'login_missing',
       signInFailure: { name: 'Claude Code', source: 'own', hint: 'Open a GUI Terminal on this Mac, run claude, then /login.' } },
     { id: 'codex', authenticated: true },
   ] }, { route: MACHINE });
   const failure = await screen.findByText('Claude Code could not sign in at launch. Open a GUI Terminal on this Mac, run claude, then /login.');
-  expect(await screen.findByText(/^Cursor · The Cursor key was rejected\./)).toBeTruthy();
+  expect(await screen.findByText(/^OpenCode · The Anthropic key was rejected\./)).toBeTruthy();
   expect(failure.closest('details')).toBeNull();
   await verdictOf('Online');
 });
@@ -258,12 +258,14 @@ describe('Runner page', () => {
   const facts = { id: 'rn_mini', name: 'homelab-mini', state: 'enabled', lastSeenAt: NOW - 5_000, version: '2.0.0-alpha.2' };
 
   it('opens from its machine page: its last check-in, how its recent runs went, and each run linked, older runs on request', async () => {
+    const notice = 'Cursor was removed from runners because its terminal program was replaced.';
     mount('member', RUNNER, { route: MACHINE, runs: (cursor) => cursor === null
-      ? { runner: facts, rows: [ran('run_new', 'running', 1), ran('run_ok', 'worked', 20), ran('run_bad', 'failed', 40)], cursor: 'next' }
+      ? { runner: { ...facts, retiredHarnessNotices: [notice] }, rows: [ran('run_new', 'running', 1), ran('run_ok', 'worked', 20), ran('run_bad', 'failed', 40)], cursor: 'next' }
       : { runner: facts, rows: [ran('run_old', 'changed_nothing', 90)], cursor: null } });
     fireEvent.click(await screen.findByRole('link', { name: 'homelab-mini’s check-ins' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'homelab-mini' })).toBeTruthy();
     expect(screen.getByText(/Last checked in just now/)).toBeTruthy();
+    expect(screen.getByText(notice)).toBeTruthy();
     expect(screen.getByText(/1 of the last 2 finished runs worked/)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Failed/ }).getAttribute('href')).toBe('/p/proj_1/work/runs/run_bad');
     fireEvent.click(screen.getByRole('button', { name: /Show more/ }));

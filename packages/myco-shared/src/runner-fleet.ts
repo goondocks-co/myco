@@ -116,6 +116,7 @@ export interface RunnerFleetRecord {
   /** The run a live lease holds it for; true where it works on a run the reader may not see, which names nothing. */
   busy: (FleetRun & { leaseExpiresAt: number }) | true | null;
   lastAttempted: FleetRun | null; lastCompleted: FleetRun | null; lastFailed: FleetRun | null;
+  retiredHarnessNotices?: string[];
   offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: 'login_missing'; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;
   credentialChoices?: StoredRunnerCredentialChoices;

@@ -110,9 +110,6 @@ describe('the harness facts the manifests\' runner blocks hold', () => {
     expect(credentialEnvFor('codex', 'sk-1')).toEqual({ OPENAI_API_KEY: 'sk-1' });
     expect(credentialEnvFor('antigravity', 'k')).toEqual({});
     expect(credentialEnvFor('opencode', 'sk-ant-oat-fixture')).toEqual({});
-    expect(credentialEnvFor('cursor', 'sk-ant-oat-fixture')).toEqual({});
-    expect(credentialEnvFor('cursor', 'cursor-fixture-key')).toEqual({ CURSOR_API_KEY: 'cursor-fixture-key' });
-    expect(HARNESS_CREDENTIALS.cursor?.slot).toBe('cursor');
     expect(harnessesReading('anthropic')).toEqual(['claude-code', 'opencode']);
   });
 

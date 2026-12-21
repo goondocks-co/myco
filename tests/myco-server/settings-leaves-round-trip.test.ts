@@ -25,7 +25,7 @@ import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 const LEAVES: ReadonlyArray<[leaf: string, value: unknown]> = [
   ['instructions.template', '# House rules\n\nRead the ledger first.'],
   ['worker.harness', 'claude-code'],
-  ['worker.harness_fallback', ['codex', 'cursor']],
+  ['worker.harness_fallback', ['codex', 'opencode']],
   ['retention.raw_days', 30],
   ['import.enabled', true],
   ['import.window_days', 45],

@@ -42,7 +42,7 @@ On the runner machine, run `myco runner status --server <address>` to check its 
 
 ## Use a stored API key
 
-For a machine without a subscription, install the agent and register the runner. In **Settings** → **Connections**, add the provider key, then in **Settings** → **Models** set **Paid by** to **A stored key** (or, on one runner's machine page, choose **Set this machine apart** and **Use the server’s stored key**). Claude Code and OpenCode use the Anthropic slot; Codex uses its own Codex (OpenAI) slot. Cursor uses the Cursor slot with a Cursor API key, as [Cursor’s CLI authentication documentation](https://cursor.com/docs/cli/reference/authentication) specifies. An Anthropic key cannot sign the Cursor CLI in.
+For a machine without a subscription, install the agent and register the runner. In **Settings** → **Connections**, add the provider key, then in **Settings** → **Models** set **Paid by** to **A stored key** (or, on one runner's machine page, choose **Set this machine apart** and **Use the server’s stored key**). Claude Code and OpenCode use the Anthropic slot; Codex uses its own Codex (OpenAI) slot.
 
 You can also request choices during registration:
 
@@ -54,7 +54,7 @@ The device approval page names these choices. An administrator must approve them
 
 Each agent defaults to **this machine’s sign-in**, including on existing runners. A subscription runner is never moved onto API billing by adding or changing a stored key. Only an explicit choice for that runner and agent enables the stored key. Changing one agent does not change another.
 
-The stored choice is unavailable when there is no usable key. If a chosen key is later removed, unreadable or of a kind that the agent cannot use, work waits for that credential; it never falls back to the machine’s sign-in. Claude Code accepts an Anthropic API key or subscription token; OpenCode and Cursor accept API keys only. Choose **Use this machine’s sign-in** to return deliberately to the machine’s account. Sign-in status still reports the machine’s own login, even when work uses a stored key.
+The stored choice is unavailable when there is no usable key. If a chosen key is later removed, unreadable or of a kind that the agent cannot use, work waits for that credential; it never falls back to the machine’s sign-in. Claude Code accepts an Anthropic API key or subscription token; OpenCode accepts API keys only. Choose **Use this machine’s sign-in** to return deliberately to the machine’s account. Sign-in status still reports the machine’s own login, even when work uses a stored key.
 
 Choose **A stored key first, then the runner’s own sign-in** on Models or a runner's machine page, or request `--sign-in <agent>=stored-first` at registration. With this choice the runner uses its own sign-in while the key is missing, out of credit or rejected. A failed key attempt queues the work again for a runner’s own sign-in. At most one ordinary run rechecks a held key each hour, when work and budget are available. Work returns to that key after a successful recheck. Models, Connections, the runner's machine page and Health show the key’s state, and each run records the sign-in it used.
 

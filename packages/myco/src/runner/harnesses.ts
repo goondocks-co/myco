@@ -8,7 +8,7 @@
  *
  * - **`binary`** — what to look for on PATH.
  * - **`launch`** — three shapes, not two. A harness may speak the protocol
- *   through its own binary (`opencode acp`, `cursor-agent acp`), through no
+ *   through its own binary (`opencode acp`), through no
  *   protocol at all so a native driver reads its own stream (Claude Code,
  *   Codex), or through a sidecar binary its vendor ships separately.
  * - **`credential`** — where the harness keeps its login. Detection reads a
@@ -77,7 +77,7 @@ export type { Asking } from '@goondocks/myco-shared/execution-profile';
 export type SourceGit = 'shim' | 'none';
 
 export interface HarnessAccounting {
-  reported: 'claude-stream' | 'codex-session' | 'acp-session' | 'acp-prompt-meta';
+  reported: 'claude-stream' | 'codex-session' | 'acp-session';
   modelSources: readonly string[];
   launchFallback: 'none' | 'resolved-config';
   primarySources?: readonly string[];
@@ -133,8 +133,6 @@ export interface Harness {
   /** Retry a first login failure before any tool call after a passing readiness check. */
   retryFirstLoginMissing?: boolean;
   binary: string;
-  /** A pattern of what `--version` prints where the binary of this name is another agent's program. */
-  notVersion?: string;
   /** Machine variables excluded from both login probes and launches: a name, or a prefix ending in `*`. */
   omitInherited?: readonly string[];
   launch: LaunchShape;

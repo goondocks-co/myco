@@ -17,7 +17,7 @@ Myco works beside the coding agents you already use. It records their sessions a
 | Google Antigravity | `antigravity` |
 | Windsurf | `windsurf` |
 
-Other agents can use project knowledge through an access key; see [External agents](external-agents.md). Capture support and running Myco's own tasks are different: runners can use Claude Code, Codex, OpenCode, Cursor or Antigravity.
+Other agents can use project knowledge through an access key; see [External agents](external-agents.md). Capture support and running Myco's own tasks are different: runners can use Claude Code, Codex or OpenCode.
 
 ## Connect an agent
 

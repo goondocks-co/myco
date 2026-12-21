@@ -1,7 +1,7 @@
 import { harnessStopFields } from '@goondocks/myco-shared/run-text';
 import { accountingEvents } from '../accounting.js';
 /**
- * OpenCode, Cursor, Antigravity and Grok Build, over the agent protocol.
+ * The agent protocol driver over standard input and output.
  *
  * A minimal client of the protocol's version 1 over the harness's own standard
  * input and output: `initialize`, then a session naming this run's MCP server,
@@ -16,8 +16,8 @@ import { accountingEvents } from '../accounting.js';
  *
  * Asking is not best effort. Each harness is started so that its own
  * configuration approves nothing in advance, as the manifest's `asking` says for
- * it: a run agent of the run's own, or a configuration directory of the run's
- * own. The run's grant then answers every call the harness makes.
+ * it: a run agent of the run's own. The run's grant then answers every call
+ * the harness makes.
  */
 import { spawnOwnedGroup } from '../process-group.js';
 import { randomBytes } from 'node:crypto';
@@ -32,7 +32,6 @@ import { applyProfile, optionsOf, type AnnouncedOptions } from './acp-profile.js
 import { answerPermission, ToolCalls } from './acp-permission.js';
 import { runGrant, type RunGrant } from './grant.js';
 import { listRunTools, type RunServer, type RunTools } from './run-tools.js';
-import { freshRunHome, runHomeName, type PreparedRunHome, type RunHomeWriter } from './run-home.js';
 import { heldStderr, launchEnvironment, recordOf, stringOf } from './stream.js';
 
 const STOP: readonly StopReason[] = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
@@ -364,38 +363,17 @@ function acpServerOf(server: RunServer): Record<string, unknown> {
   };
 }
 
-/**
- * The environment a run-home harness reads its configuration directory from,
- * with the directory written, and what the directory's writer adds to the
- * launch; nothing for any other harness. A run-home harness
- * whose driver was given no writer fails here, before the harness is started,
- * rather than being started over the machine's own configuration.
- */
-function runHomeOf(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { env: Record<string, string>; prepared?: PreparedRunHome } {
-  if (harness.asking.kind !== 'run-home') return { env: {} };
-  if (writeHome === undefined) throw new Error(`no run configuration is written for ${harness.id}, so its own would decide the run's calls`);
-  const home = freshRunHome(spec.scratchDir, runHomeName(harness.id));
-  const prepared = writeHome(home, spec) ?? undefined;
-  return { env: { ...prepared?.env, [harness.asking.env]: home }, prepared };
-}
-
-/**
- * How the harness is started for a run or a listing: asking under a run agent of its own where it asks only where its
- * configuration says, a configuration directory of its own where it reads one, and the Deployment's credential.
- */
-function acpLaunch(harness: Harness, spec: LaunchSpec, writeHome: RunHomeWriter | undefined): { launch: Launch; asking: RunAsking; prepared?: PreparedRunHome } {
+/** Build the same run-agent configuration for a run or a model listing. */
+function acpLaunch(harness: Harness, spec: LaunchSpec): { launch: Launch; asking: RunAsking } {
   const asking = runAsking(harness, runAgentName(), spec.profile);
-  const home = runHomeOf(harness, spec, writeHome);
-  return { asking, prepared: home.prepared, launch: { env: { ...spec.credentialEnv, ...asking.env, ...home.env }, omitInherited: harness.omitInherited ?? [] } };
+  return { asking, launch: { env: { ...spec.credentialEnv, ...asking.env }, omitInherited: harness.omitInherited ?? [] } };
 }
 
-export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
+export function acpDriver(id: string): Driver {
   return {
     id,
     launch(spec) {
-      const { launch, prepared } = acpLaunch(harnessById(id)!, spec, writeHome);
-      if (prepared !== undefined) throw new Error(`${id} is started only for a run, which checks what it loaded first`);
-      return launch;
+      return acpLaunch(harnessById(id)!, spec).launch;
     },
     async *run(spec: RunSpec, signal: AbortSignal): AsyncIterable<RunEvent> {
       const harness = harnessById(id)!;
@@ -408,22 +386,19 @@ export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
       const cwd = grant.source?.root ?? spec.scratchDir;
       let asking: RunAsking;
       let env: NodeJS.ProcessEnv;
-      let prepared: PreparedRunHome | undefined;
       try {
-        const launched = acpLaunch(harness, spec, writeHome);
-        ({ asking, prepared } = launched);
+        const launched = acpLaunch(harness, spec);
+        asking = launched.asking;
         env = launchEnvironment({ ...launched.launch.env, ...grant.env }, launched.launch.omitInherited);
-        const refused = await prepared?.refusal({ command, env, cwd, runDirectory: spec.scratchDir, signal }) ?? null;
-        if (refused !== null) throw new Error(refused);
       } catch (error) {
         yield { kind: 'ended', stop: 'error', detail: error instanceof Error ? error.message : String(error), code: 'launch_failed' };
         return;
       }
-      const owner = spawnOwnedGroup(command, [...(prepared?.args ?? []), ...args], {
+      const owner = spawnOwnedGroup(command, args, {
         cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
-      }, signal, spec.scratchDir, prepared?.detaches);
+      }, signal, spec.scratchDir);
       const { child } = owner;
       let errors = '';
       const exited: { status: { exitCode: number | null; signal: string | null } | null } = { status: null };
@@ -443,8 +418,6 @@ export function acpDriver(id: string, writeHome?: RunHomeWriter): Driver {
         owner.assertStarted();
         // A harness that went away mid-turn ends with the status its process exited with.
         for await (const event of turnOver(channel, id, spec, () => errors, listRunTools, { grant, signal, asking })) {
-          // What it started by now is known even if it goes away by itself.
-          if (event.kind === 'started') await owner.recordDetached();
           yield event.kind === 'ended' && event.code === 'crashed' && exited.status !== null ? { ...event, ...exited.status } : event;
         }
       } finally {

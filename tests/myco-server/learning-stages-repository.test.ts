@@ -17,11 +17,11 @@ it('learning receives and pins the optional repository before validating new kno
     expect(run.claimed.instruction).toContain('Check claims against this code before saving');
     expect(run.claimed.instructions).toContain('validate new guidance against the code now');
     expect(run.claimed.instructions).toContain('Obsolete an existing spore the code contradicts');
-    const cursor=await knowledgeInputForExecution(run.env,'project','extract-curate',{
+    const unheld=await knowledgeInputForExecution(run.env,'project','extract-curate',{
       instruction:run.claimed.instruction!,repository:run.claimed.repository,inputHash:'fixture',counts:{},
-    },'cursor',WORKER_CAPABILITIES);
-    expect(cursor.repository).toBeUndefined();
-    expect(cursor.instruction).toContain('No usable repository checkout is available');
+    },'antigravity',WORKER_CAPABILITIES);
+    expect(unheld.repository).toBeUndefined();
+    expect(unheld.instruction).toContain('No usable repository checkout is available');
     expect(await prepareWorkerRepository(run.env,{worker:run.principal,clock:()=>NOW+DAY+2},{
       projectId:'project',runId:run.claimed.id,attemptId:run.claimed.attemptId,
       body:{url:'https://github.com/example/source',branch:'main',commit:'b'.repeat(40)},

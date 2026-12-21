@@ -74,7 +74,7 @@ export async function runnerAttempts(db: RelationalStore, admitted: AdmittedProj
 }
 
 /** A runner by its id, with its latest check-in; null for a runner the Deployment never registered. */
-export interface RunnerFactsRow { id: string; name: string; state: string; last_seen_at: number | null; version: string | null }
-const facts = read<[runner: string], RunnerFactsRow>({ name: 'runners.facts', sql: `SELECT r.id,r.name,r.state,c.last_seen_at,c.version
+export interface RunnerFactsRow { id: string; name: string; state: string; last_seen_at: number | null; version: string | null; offers: string | null }
+const facts = read<[runner: string], RunnerFactsRow>({ name: 'runners.facts', sql: `SELECT r.id,r.name,r.state,c.last_seen_at,c.version,c.offers
   FROM runners r LEFT JOIN runner_contacts c ON c.runner_id=r.id WHERE r.id=?1` });
 export const runnerFacts = (db: RelationalStore, runnerId: string): Promise<RunnerFactsRow | null> => first(db, facts.bind(runnerId));

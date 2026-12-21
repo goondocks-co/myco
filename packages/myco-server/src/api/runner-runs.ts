@@ -46,7 +46,7 @@ export const handleRunnerRuns = deploymentSummary('runnerRuns', ({ runnerId, sea
   const cursor = rawCursor === null ? undefined : cursorKey(rawCursor);
   if (cursor === null) return badRequest('cursor is not one this route answered; pass the cursor of the previous page, or omit it for the newest page');
   return { runnerId, limit, cursor };
-}, ({ runner, rows }, { admin: includeSignIn, input: { limit } }) => {
+}, ({ runner, rows, retiredHarnessNotices }, { admin: includeSignIn, input: { limit } }) => {
   if (runner === null) return notFound();
   const listed = rows.slice(0, limit);
   const last = listed.at(-1);
@@ -58,7 +58,8 @@ export const handleRunnerRuns = deploymentSummary('runnerRuns', ({ runnerId, sea
     requested: requestedProfile(row.requested_profile), identity: runAccounting(row.usage_data).identity,
   }));
   return ok({
-    runner: { id: runner.id, name: runner.name, state: runner.state, lastSeenAt: runner.last_seen_at === null ? null : Number(runner.last_seen_at), version: runner.version },
+    runner: { id: runner.id, name: runner.name, state: runner.state, lastSeenAt: runner.last_seen_at === null ? null : Number(runner.last_seen_at), version: runner.version,
+      ...(retiredHarnessNotices.length === 0 ? {} : { retiredHarnessNotices }) },
     rows: runs,
     cursor: rows.length > limit && last !== undefined ? encodeCursor(last.claimed_at, JSON.stringify([last.attempt_id, last.project_id, last.run_id])) : null,
   });

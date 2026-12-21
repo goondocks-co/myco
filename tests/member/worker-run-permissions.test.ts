@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "../support/fenced-fs.mjs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SOURCE_GIT_READ_COMMANDS } from '@goondocks/myco-shared/repository';
@@ -19,7 +19,6 @@ import { acpDriver, RUN_AGENT_PREFIX, RUN_TOOLS_TIMEOUT_MS, runAgentConfig, runA
 import { answerPermission, ToolCalls } from '@myco/runner/drivers/acp-permission.js';
 import { claudeCodeDriver } from '@myco/runner/drivers/claude-code.js';
 import { driverFor } from '@myco/runner/drivers/registry.js';
-import { writeCursorRunHome } from '@myco/runner/drivers/cursor.js';
 import { grantsCall, runGrant, SHELL_TOOL } from '@myco/runner/drivers/grant.js';
 import { listRunTools, type RunTools } from '@myco/runner/drivers/run-tools.js';
 import { GIT_TRIPWIRE_ENV, gitReadRefusal, gitShimScript, shellWords } from '@myco/runner/drivers/source-git.js';
@@ -303,14 +302,12 @@ describe('the run\'s own git', () => {
     expect({ env: grant.env, shellSetup: grant.shellSetup, written: existsSync(join(run.scratchDir, 'bin', 'git')) }).toEqual({ env: {}, shellSetup: null, written: false });
   });
 
-  it('grants Git reads only on a harness whose shell reaches the run\'s git: none on Cursor or Antigravity, which keep their file tools', () => {
+  it('grants Git reads only on a harness whose shell reaches the run\'s git: and refuses source runs on unheld agents', () => {
     expect(Object.fromEntries(HARNESSES.map((h) => [h.id, h.sourceGit]))).toEqual({
-      'claude-code': 'shim', codex: 'none', opencode: 'shim', cursor: 'none', antigravity: 'none',
+      'claude-code': 'shim', codex: 'none', opencode: 'shim', antigravity: 'none',
     });
     const run = sourceRun();
-    for (const id of ['cursor', 'antigravity']) {
-      expect(() => runGrant({ ...run, prompt: '', credentialEnv: {}, sourceReadOnly: true }, harnessById(id)!)).toThrow('source_read_unavailable');
-    }
+    expect(() => runGrant({ ...run, prompt: '', credentialEnv: {}, sourceReadOnly: true }, harnessById('antigravity')!)).toThrow('source_read_unavailable');
     const shim = runGrant({ ...run, prompt: '', credentialEnv: {}, sourceReadOnly: true }, SHIM);
     expect(shim.rules).toContain(`${SHELL_TOOL}(git -C repo log:*)`);
   });
@@ -535,86 +532,6 @@ describe('the environment a harness is started in', () => {
     // before the driver does, so a run loads none of the machine's.
     expect(env.OPENCODE_PURE).toBe('1');
     expect(runAgentConfig('myco-run-x', 'win32')).not.toHaveProperty('shell');
-  });
-
-  /** A stub `cursor-agent` that copies the configuration directory it was pointed at, then exits. */
-  function cursorRecorder(): { dir: string; seen: string; env: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'myco-stub-'));
-    const seen = join(dir, 'seen');
-    const env = join(dir, 'env.txt');
-    writeFileSync(join(dir, 'cursor-agent'), `#!/bin/sh\nenv > ${JSON.stringify(env)}\ncp -R "$CURSOR_CONFIG_DIR" ${JSON.stringify(seen)}\n`, { mode: 0o755 });
-    chmodSync(join(dir, 'cursor-agent'), 0o755);
-    return { dir, seen, env };
-  }
-
-  /** The machine's own Cursor configuration directory, holding these files, named the way Cursor finds it. */
-  function machineCursor(files: Record<string, string>): { dir: string; restore: () => void } {
-    const dir = mkdtempSync(join(tmpdir(), 'myco-machine-cursor-'));
-    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
-    const before = process.env.CURSOR_CONFIG_DIR;
-    process.env.CURSOR_CONFIG_DIR = dir;
-    return { dir, restore: () => { if (before === undefined) delete process.env.CURSOR_CONFIG_DIR; else process.env.CURSOR_CONFIG_DIR = before; } };
-  }
-
-  it('starts Cursor over a configuration of the run\'s own that approves nothing in advance, and leaves the machine\'s untouched', async () => {
-    const machineSettings = {
-      permissions: { allow: ['Shell(ls)', 'Shell(git)', 'Mcp(myco:myco_plans)'], deny: ['Shell(rm)'] },
-      approvalMode: 'unrestricted',
-      autoAcceptWebSearch: true,
-      model: { modelId: 'machine-model' },
-      privacyCache: { ghostMode: true },
-    };
-    const machine = machineCursor({
-      'cli-config.json': JSON.stringify(machineSettings),
-      'permissions.json': JSON.stringify({ terminalAllowlist: ['git'], mcpAllowlist: ['myco:*'] }),
-      'acp-config.json': JSON.stringify({ selectedModelVariantId: 'variant' }),
-    });
-    const stub = cursorRecorder();
-    process.env.PATH = `${stub.dir}:${process.env.PATH ?? ''}`;
-    try {
-      const run = writeRunDir(mkdtempSync(join(tmpdir(), 'myco-run-')), 'run_1', CONNECTION);
-      await collect(driverFor('cursor')!.run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
-      expect(envOf(stub.env).CURSOR_CONFIG_DIR).toBe(join(run.scratchDir, 'cursor-home'));
-      const seen = JSON.parse(readFileSync(join(stub.seen, 'cli-config.json'), 'utf8')) as Record<string, unknown>;
-      // Nothing is approved in advance and nothing runs everything: every call
-      // the agent makes is asked, and the run's grant answers it. A denial only
-      // narrows a run, so the machine's are kept, as is every other setting.
-      expect(seen).toEqual({
-        ...machineSettings,
-        permissions: { allow: [], deny: ['Shell(rm)'] },
-        approvalMode: 'allowlist',
-        autoAcceptWebSearch: false,
-      });
-      // Readable only by the worker's user, as the harness first finds it.
-      const home = mkdtempSync(join(tmpdir(), 'myco-cursor-home-'));
-      writeCursorRunHome(home, machine.dir);
-      expect((statSync(join(home, 'cli-config.json')).mode & 0o777).toString(8)).toBe('600');
-      // The second allowlist Cursor reads beside its settings is not carried.
-      expect(readdirSync(stub.seen).sort()).toEqual(['acp-config.json', 'cli-config.json']);
-      expect(JSON.parse(readFileSync(join(machine.dir, 'cli-config.json'), 'utf8'))).toEqual(machineSettings);
-    } finally { machine.restore(); }
-  });
-
-  it('writes a Cursor run\'s settings even where the machine has none, since Cursor\'s own default allows a command', async () => {
-    const machine = machineCursor({});
-    const stub = cursorRecorder();
-    process.env.PATH = `${stub.dir}:${process.env.PATH ?? ''}`;
-    try {
-      const run = writeRunDir(mkdtempSync(join(tmpdir(), 'myco-run-')), 'run_1', CONNECTION);
-      await collect(driverFor('cursor')!.run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
-      expect(JSON.parse(readFileSync(join(stub.seen, 'cli-config.json'), 'utf8'))).toEqual({
-        permissions: { allow: [], deny: [] }, approvalMode: 'allowlist', autoAcceptWebSearch: false,
-      });
-    } finally { machine.restore(); }
-  });
-
-  it('refuses to start a harness that reads a configuration of the run\'s own when its driver writes none', async () => {
-    const stub = cursorRecorder();
-    process.env.PATH = `${stub.dir}:${process.env.PATH ?? ''}`;
-    const run = writeRunDir(mkdtempSync(join(tmpdir(), 'myco-run-')), 'run_1', CONNECTION);
-    const events = await collect(acpDriver('cursor').run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
-    expect(events).toEqual([{ kind: 'ended', stop: 'error', detail: 'no run configuration is written for cursor, so its own would decide the run\'s calls', code: 'launch_failed' }]);
-    expect(existsSync(stub.env)).toBe(false);
   });
 
   it('names each OpenCode run\'s agent afresh, so no configuration the harness merges after the run\'s can define it', async () => {

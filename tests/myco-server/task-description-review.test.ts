@@ -1,7 +1,6 @@
 import { expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { scheduleWords, descriptionProfile } from '@myco-server-worker/read/task-descriptions.js';
-import { OFFERABLE_PROFILE_HARNESSES } from '@goondocks/myco-shared/execution-profile';
 
 import { RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
 import { TASK_SCHEDULE } from '@myco-server-worker/core/jobs.js';
@@ -47,11 +46,10 @@ it('resolves every offerable agent without a preference and preserves run hold r
   const profile = descriptionProfile('extract-curate', new Map());
   expect(profile.tier).toBe('default');
   expect(profile.profileNote).toBe('Which agent runs it depends on what is signed in on your machines.');
-  expect(profile.profiles.map((row) => row.harness)).toEqual(OFFERABLE_PROFILE_HARNESSES);
+  expect(profile.profiles.map((row) => row.harness)).toEqual(['claude-code', 'codex', 'opencode']);
   expect(profile).toMatchObject({ profiles: expect.arrayContaining([
     { harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null },
     { harness: 'codex', model: null, effort: null, note: 'Codex has no model chosen for the default tier. Choose one in Settings.' },
-    expect.objectContaining({ harness: 'cursor', note: 'Cursor can’t use a chosen model, so it won’t run this task.' }),
   ]) });
   expect(descriptionProfile('extract-curate', new Map([['worker.harness', '"claude-code"']]))).toMatchObject({ profiles: [{ harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null }], profileNote: 'A machine without this agent signed in may run it with the next agent in your fallback order.' });
 });

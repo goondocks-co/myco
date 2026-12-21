@@ -15,24 +15,17 @@ function countOf(value: unknown): number | null {
   return value;
 }
 
-/** Where a prompt's answer carries its token counts and what it calls them, by the report the manifest names. */
-const PROMPT_USAGE = {
-  'acp-session': { holder: (result: Record<string, unknown>) => result, written: 'cachedWriteTokens', reasoning: 'thoughtTokens', inputHoldsCached: false },
-  'acp-prompt-meta': { holder: (result: Record<string, unknown>) => recordOf(result._meta), written: 'cacheCreationTokens', reasoning: 'reasoningTokens', inputHoldsCached: true },
-} as const;
-type PromptUsageShape = (typeof PROMPT_USAGE)[keyof typeof PROMPT_USAGE];
-
 /** One record of token counts. Cached tokens are part of the input exactly once, whether or not the agent counts them there. */
-function tokensOf(reported: Record<string, unknown> | null, shape: PromptUsageShape): Pick<WorkerUsage, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheCreationTokens' | 'reasoningTokens'> {
+function tokensOf(reported: Record<string, unknown> | null): Pick<WorkerUsage, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheCreationTokens' | 'reasoningTokens'> {
   const input = countOf(reported?.inputTokens);
   const cached = countOf(reported?.cachedReadTokens);
-  const written = countOf(reported?.[shape.written]);
+  const written = countOf(reported?.cachedWriteTokens);
   return {
-    inputTokens: input === null || shape.inputHoldsCached ? input : input + (cached ?? 0) + (written ?? 0),
+    inputTokens: input === null ? input : input + (cached ?? 0) + (written ?? 0),
     outputTokens: countOf(reported?.outputTokens),
     cachedTokens: cached,
     cacheCreationTokens: written,
-    reasoningTokens: countOf(reported?.[shape.reasoning]),
+    reasoningTokens: countOf(reported?.thoughtTokens),
   };
 }
 
@@ -185,15 +178,14 @@ export class AcpEvents {
 
   usage(result: Record<string, unknown>): WorkerUsage {
     const harness = harnessById(this.harness)!;
-    const shape = PROMPT_USAGE[harness.accounting.reported === 'acp-prompt-meta' ? 'acp-prompt-meta' : 'acp-session'];
-    const reported = recordOf(shape.holder(result)?.usage);
-    const tokens = tokensOf(reported, shape);
+    const reported = recordOf(result.usage);
+    const tokens = tokensOf(reported);
     const selected = this.model === null ? null : reportedModel(harness, this.model, this.modelSource);
     const scope: Pick<WorkerUsage, 'tokenScope'> = (tokens.inputTokens === null && tokens.outputTokens === null) || harness.accounting.tokenScope === 'attempt' ? {} : {
       tokenScope: harness.accounting.lastResponseVersions?.includes(this.version ?? '') === true ? 'last_response' : 'unverified',
     };
     const models = Object.entries(recordOf(reported?.modelUsage) ?? {}).map(([model, counts]) =>
-      reportedModel(harness, model, 'prompt.modelUsage', { ...tokensOf(recordOf(counts), shape), costUsd: null, ...scope }));
+      reportedModel(harness, model, 'prompt.modelUsage', { ...tokensOf(recordOf(counts)), costUsd: null, ...scope }));
     return {
       ...tokens,
       costUsd: null,

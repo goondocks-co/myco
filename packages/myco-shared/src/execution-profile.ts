@@ -347,9 +347,6 @@ export function offeredPresets(harness: string, catalogs: readonly Pick<ModelCat
  *   agent as its mode. `extensionsOff` is the environment that keeps the
  *   extensions the machine installed out of the run's harness process, since an
  *   extension can answer a permission request itself.
- * - `run-home`: the harness asks for any call its configuration has not
- *   approved in advance, so a run reads a configuration directory of its own,
- *   named in the variable `env`, in which nothing is approved in advance.
  * - `unheld`: the harness approves in advance whatever its user's configuration
  *   approves, and a run cannot be given a configuration of its own, so no call
  *   it approved that way would reach the run's grant. No worker offers it.
@@ -358,7 +355,6 @@ export type Asking =
   | { kind: 'native' }
   | { kind: 'sandbox' }
   | { kind: 'run-agent'; env: string; extensionsOff: Readonly<Record<string, string>>; sourceReads?: Readonly<Record<string, 'ask'>> }
-  | { kind: 'run-home'; env: string; sourceReads?: 'unheld' }
   | { kind: 'unheld' };
 
 /** The boundary a worker applies to each offered agent, from its manifest's `runner.asking`. */
