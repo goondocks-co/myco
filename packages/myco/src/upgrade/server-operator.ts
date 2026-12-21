@@ -25,7 +25,7 @@ import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from '.
 import { fetchMycoReleases } from './release-resolver.js';
 import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type GitHubRelease } from './release-assets.js';
 import { matchesBinding, observation, preflight, settleEqual, type OperatorOptions } from './server-program.js';
-import { attemptFile, bindingFile, operatorHome, operatorProgram, pruneOperatorPrograms, readAttempt, requireTarget, sameTarget, type Journal, type Binding } from './operator-state.js';
+import { attemptFile, bindingFile, operatorHome, operatorProgram, pruneOperatorPrograms, readAttempt, requireTarget, sameTarget, type Journal, type Binding } from '../runtime/operator-state.js';
 
 const SETTLEMENT_MS = 10 * D1_STATEMENT_TIMEOUT_MS;
 const PREFLIGHT_AND_ACTIVATION_MS = 2 * OPERATOR_NETWORK_RETRY_BUDGET_MS;

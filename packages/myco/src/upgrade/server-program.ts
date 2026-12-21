@@ -6,7 +6,7 @@ import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { cloudflareUpdateLines, updateCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { WorkerUpdateStopped } from '../server/cloudflare-worker-update.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
-import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt, requireTarget, type Binding, type Journal } from './operator-state.js';
+import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt, requireTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 
 export type OperatorOptions = LifecycleOptions & {
   mycoHome: string;

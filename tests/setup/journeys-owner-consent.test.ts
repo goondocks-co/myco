@@ -1,4 +1,4 @@
-import { bindingFile } from '@myco/upgrade/operator-state.js';
+import { bindingFile } from '@myco/runtime/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';

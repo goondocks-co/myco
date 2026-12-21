@@ -5,8 +5,7 @@ import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { releaseKey } from '../../scripts/release-policy.mjs';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
-import { versionBinaryPath, versionsDir } from '../install/managed-binary.js';
-import type { operatorTarget } from '../server/cloudflare-operator.js';
+import { versionBinaryPath, versionsDir } from '../../scripts/managed-paths.mjs';
 
 const word = z.string().min(1);
 const target = z.object({
@@ -54,10 +53,10 @@ export const bindingFile = localFile('operator.json', binding);
 export const attemptFile = localFile('attempt.json', journal);
 export const attemptPresent = (home: string) => fs.lstatSync(attemptFile.file(home), { throwIfNoEntry: false }) !== undefined;
 
-export const sameTarget = (held: Binding, current: ReturnType<typeof operatorTarget>) =>
+export const sameTarget = (held: Binding, current: z.infer<typeof target>) =>
   JSON.stringify(target.parse(held)) === JSON.stringify(target.parse(current));
 
-export function requireTarget(held: Binding, current: ReturnType<typeof operatorTarget>) {
+export function requireTarget(held: Binding, current: z.infer<typeof target>) {
   if (!sameTarget(held, current)) {
     throw new Error('The operator binding no longer matches this deployment record. Check myco server status.');
   }

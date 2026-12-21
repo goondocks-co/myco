@@ -16,7 +16,7 @@ import { rollbackCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.
 import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { deploySource, operateServer } from '@myco/upgrade/server-operator.js';
-import { attemptFile, bindingFile, operatorProgram, operatorNotice, operatorKick } from '@myco/upgrade/operator-state.js';
+import { attemptFile, bindingFile, operatorProgram, operatorNotice, operatorKick } from '@myco/runtime/operator-state.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';

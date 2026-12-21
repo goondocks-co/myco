@@ -8,7 +8,7 @@ import { peekDeploymentRecord } from '../server/cloudflare.js';
 import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { discoveryDue, operateServer, SERVER_PROGRAM_TIMEOUT_MS, deploySource } from '../upgrade/server-operator.js';
 import { runServerProgram } from '../upgrade/server-program.js';
-import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../upgrade/operator-state.js';
+import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../runtime/operator-state.js';
 import { recordStartingJob, spawnDetached, type DetachedSpawn } from '../runtime/spawn-detached.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
 import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';

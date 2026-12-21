@@ -1,5 +1,5 @@
 import { operateServer } from '@myco/upgrade/server-operator.js';
-import { bindingFile } from '@myco/upgrade/operator-state.js';
+import { bindingFile } from '@myco/runtime/operator-state.js';
 import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';

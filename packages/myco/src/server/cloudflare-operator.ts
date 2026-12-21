@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { resolveMycoHome } from '../paths/home.js';
-import { attemptFile, bindingFile, readAttempt, requireTarget, pruneOperatorPrograms, type Journal } from '../upgrade/operator-state.js';
+import { attemptFile, bindingFile, readAttempt, requireTarget, pruneOperatorPrograms, type Journal } from '../runtime/operator-state.js';
 import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 import { reconcileServingSql, reportServerUpdateSql, operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {

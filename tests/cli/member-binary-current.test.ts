@@ -1,4 +1,4 @@
-import { bindingFile, operatorKick } from '@myco/upgrade/operator-state.js';
+import { bindingFile, operatorKick } from '@myco/runtime/operator-state.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';

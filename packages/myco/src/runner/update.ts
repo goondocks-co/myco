@@ -1,4 +1,4 @@
-import { attemptPresent } from '../upgrade/operator-state.js';
+import { attemptPresent } from '../runtime/operator-state.js';
 import { runnerRequest, runnerRequestSignal, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import { deploymentKeyFor } from '@myco/member/registry.js';

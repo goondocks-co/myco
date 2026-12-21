@@ -1,4 +1,4 @@
-import { bindingFile } from '@myco/upgrade/operator-state.js';
+import { bindingFile } from '@myco/runtime/operator-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
