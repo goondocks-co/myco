@@ -8,7 +8,8 @@ import { selfExec } from '../runtime/self-exec.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import { peekDeploymentRecord, peekDeploymentRecordPath } from '../server/cloudflare.js';
 import type { RunOptions } from '../server/runner.js';
-import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
+import { outsideRunnerUpdate } from '../runner/update.js';
+import { createCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { discoveryDue, operateServer, SERVER_PROGRAM_TIMEOUT_MS, deploySource } from '../upgrade/server-operator.js';
 import { OperatorMaintenance, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
 import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorRecovery, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../runtime/operator-state.js';
@@ -121,6 +122,10 @@ function optionsFor(home: string, options: LifecycleOptions, fetchImpl?: MemberV
     }
     if (result.value.enabled !== (body.automatic ?? true)) throw new Error('The server did not confirm automatic updates.');
   } };
+}
+
+export function createHostedServer(options: Parameters<typeof createCloudflareDeployment>[0]) {
+  return outsideRunnerUpdate(options.mycoHome ?? resolveMycoHome(), () => createCloudflareDeployment(options));
 }
 
 export function manualRollback(options: LifecycleOptions & { versionId?: string; message?: string }) {

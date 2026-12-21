@@ -15,7 +15,8 @@ import { legacyRunnerTask, servicePaths } from '@myco/server/service.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
-import { createCloudflareDeployment, planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
+import { createHostedServer } from '@myco/cli/server-operator.js';
+import { planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { cloudflareOwnerLinked, setupCloudflareOwner } from '@myco/server/cloudflare-owner.js';
 import { registerGitHubApp, defaultAppName, hasPendingSignIn, observeRepositoryAccess, type RegisterOptions, type SignInTarget } from '@myco/server/github-app.js';
 import { DEFAULT_LOCAL_PORT, peekLocalPaths, readLocalRecord } from '@myco/server/local.js';
@@ -45,7 +46,7 @@ export interface SetupDeps extends ObserveDeps {
   runCutover?: typeof runCutover;
   local?: Partial<LocalPrepareDeps>;
   planCloudflare?: typeof planCloudflareDeployment;
-  createCloudflare?: typeof createCloudflareDeployment;
+  createCloudflare?: typeof createHostedServer;
   prepareLocal?: typeof prepareLocal;
   recoverLocal?: typeof recoverLocalOwnerLink;
   registerApp?: typeof registerGitHubApp;
@@ -417,7 +418,7 @@ const CREATE_STEPS: readonly SetupStep[] = [
         const options = { ...hostedOptions(ctx), url: ctx.file.answers.customUrl };
         const plan = await (ctx.deps.planCloudflare ?? planCloudflareDeployment)(options);
         await consent(ctx, 'create', { accountId: plan.accountId, url: plan.url, steps: plan.steps.map(({ kind, name }) => ({ kind, name })) }, 'Create these Cloudflare resources and deploy your Myco?');
-        await (ctx.deps.createCloudflare ?? createCloudflareDeployment)(options);
+        await (ctx.deps.createCloudflare ?? createHostedServer)(options);
       }
       const record = peekDeploymentRecord(ctx.home);
       if (!record?.url) throw new Error(SETUP_CREATE_GUIDANCE.addressMissing);

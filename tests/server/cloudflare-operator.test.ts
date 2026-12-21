@@ -13,8 +13,7 @@ import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
 import { outsideRunnerUpdate } from '@myco/runner/update.js';
-import { kickOperator, operatorCommand } from '@myco/cli/server-operator.js';
-import { createCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
+import { createHostedServer, kickOperator, operatorCommand } from '@myco/cli/server-operator.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
 import { rollbackServer, settleAttempt } from '@myco/upgrade/server-program.js';
@@ -150,7 +149,7 @@ it('keeps capture writable for code-only updates and resumes accepted work only 
         expect(!!readDeploymentRecord(home)?.updateReceipts?.[0]?.settled).toBe(settled);
         expect(db.query<{ result: string | null }, []>('SELECT result FROM server_update_requests').get()?.result ?? null).toBe(result);
         if (state === 'accepted' && !journal && !stage && traffic === candidate) {
-          await expect(createCloudflareDeployment(options)).rejects.toThrow('myco server update');
+          await expect(createHostedServer(options)).rejects.toThrow('myco server update');
           await expect(operateServer({ ...options, ask: async () => 'n' }, 'manual')).rejects.toThrow('Machine here');
           await operateServer({ ...options, ask: async () => 'yes', releases: async () => (await options.releases()).slice(0, 1) }, 'manual');
           expect(db.query('SELECT result FROM server_update_requests ORDER BY rowid').values()).toEqual([['abandoned'], ['no_update']]);
@@ -243,7 +242,7 @@ echo '${JSON.stringify(identity)}'
     await operateServer({ ...a, settings: async () => ({ serverUpdatePending: false }),
       runner: { run: async () => { throw new Error('unexpected provider access'); } } }, 'contact');
     await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer(a)).rejects.toThrow('runner update'));
-    await outsideRunnerUpdate(a.mycoHome, async () => expect(createCloudflareDeployment(a)).rejects.toThrow('runner update'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(createHostedServer(a)).rejects.toThrow('runner update'));
     bindingFile.write(b.mycoHome, binding);
     const kicks: string[] = [];
     const due = (reason: 'daily' | 'contact') => kickOperator(a.mycoHome, reason, origin, (_cmd, args) => {

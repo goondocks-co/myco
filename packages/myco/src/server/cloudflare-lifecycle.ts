@@ -50,8 +50,6 @@ import {
 import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloudflare-stage.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
-import { outsideRunnerUpdate } from '../runner/update.js';
-import { resolveMycoHome } from '../paths/home.js';
 import { readOperator } from './cloudflare-operator.js';
 import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { cloudflareOperation } from './cloudflare-operation.js';
@@ -107,7 +105,6 @@ function lifecycleOperation<Options extends LifecycleOptions, Result>(
       const label = verb === 'create' || verb === 'update' ? 'schema update' : verb;
       throw new Error(`${label} refused: selected account does not match the deployment record`);
     }
-    if (verb === 'create') return outsideRunnerUpdate(options.mycoHome ?? resolveMycoHome(), () => operation(options, record));
     return operation(options, record);
   };
   return verb === 'status' ? admitted : cloudflareOperation(admitted);

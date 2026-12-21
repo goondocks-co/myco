@@ -1,4 +1,4 @@
-import { localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
+import { createHostedServer, localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
 import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
@@ -11,7 +11,7 @@ import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
 import { operationWranglerRunner, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
 import { DeployConfigIncomplete, renderDeployConfig } from '../server/deploy-config.js';
-import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
+import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, destroyCloudflareDeployment, planCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
@@ -435,7 +435,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         for (const line of createPlanLines(plan)) console.log(line);
         return;
       }
-      const created = await createCloudflareDeployment({ ...cloudflareOptions(), ...(urlFlag === undefined ? {} : { url: urlFlag }), ...(flags.has('adopt-bucket') ? { adoptBucket: true } : {}) });
+      const created = await createHostedServer({ ...cloudflareOptions(), ...(urlFlag === undefined ? {} : { url: urlFlag }), ...(flags.has('adopt-bucket') ? { adoptBucket: true } : {}) });
       console.log('\nCloudflare Deployment deployed.');
       if (created.createdResources.length > 0) console.log(`  Provisioned: ${created.createdResources.join(', ')}`);
       console.log(`  Version:     ${created.versionId ?? 'unknown'}`);
