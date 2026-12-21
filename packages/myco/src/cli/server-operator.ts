@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isProcessAlive } from '@goondocks/myco-shared';
+import { presenceOf } from '../utils/process-presence.js';
 import { CloudflareOperationBusy, withCloudflareOperation } from '../server/cloudflare-operation.js';
 import path from 'node:path';
 import { openDeploymentRequests, type MemberVerbDeps } from './deployment-reader.js';
@@ -35,7 +35,7 @@ export function kickOperator(home: string, reason: Kick, serverUrl?: string, spa
       const time = Date.now();
       if (prior && time >= prior.time) {
         const age = time - prior.time;
-        if (age < RETRY_AFTER_MS || (!prior.failed && age < KICK_FRESH_MS && isProcessAlive(prior.pid))) return;
+        if (age < RETRY_AFTER_MS || (!prior.failed && age < KICK_FRESH_MS && presenceOf(prior.pid) !== 'absent')) return;
       }
       recordStartingJob();
       operatorKick.write(home, { time, pid: process.pid, failed: true });
