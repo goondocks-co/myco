@@ -22,7 +22,7 @@ import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from '../myco-se
 import { heldBefore, issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { sqliteD1 } from '../myco-server/helpers/d1.js';
 import { d1Api } from './helpers/d1-api.js';
-import { fakeWranglerRunner } from './helpers/wrangler.js';
+import { fakeWranglerRunner, operatorIdentity } from './helpers/wrangler.js';
 
 const START = TARGET - 2;
 const OLD = '11111111-2222-4333-8444-555555555555';
@@ -59,8 +59,7 @@ function rig() {
   const runner = fakeWranglerRunner({ async run(_command, args, runOptions) {
     const [product, action] = args.slice(2);
     if (product === '--version') return okay();
-    if (product === 'whoami') return json({ loggedIn: true, accounts: [{ name: 'fixture', id: ACCOUNT }],
-      tokenPermissions: ['workers_scripts:write', 'workers:write', 'd1:write', 'workers_routes:write'] });
+    if (product === 'whoami') return json(operatorIdentity(ACCOUNT));
     if (product === 'd1' && action === 'list') return json([{ name: 'fixture', uuid: OLD }]);
     if (product === 'd1' && action === 'execute') {
       const sql = args[args.indexOf('--command') + 1]!;

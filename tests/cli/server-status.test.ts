@@ -1,7 +1,7 @@
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { installStorageReadKey } from '@myco/server/storage-read-key.js';
 import { R2_FIXTURE_KEY, signedFixtureR2 } from '../server/helpers/r2.js';
-import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
+import { fakeWranglerRunner, operatorIdentity } from '../server/helpers/wrangler.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
 import { holdCloudflareWrappingKey, cloudflareWrappingKeyPath } from '@myco/server/cloudflare-wrapping-key.js';
@@ -63,8 +63,7 @@ const runner: CommandRunner = fakeWranglerRunner({
     }
     let stdout = '';
     if (text === '--version') stdout = '4.126.0';
-    else if (text === 'whoami --json') stdout = JSON.stringify({ loggedIn: true, accounts: [{ id: ACCOUNT, name: 'fixture' }],
-      tokenPermissions: ['workers_scripts:write', 'workers:write', 'd1:write', 'workers_routes:write'] });
+    else if (text === 'whoami --json') stdout = JSON.stringify(operatorIdentity(ACCOUNT));
     else if (text === 'd1 list --json') stdout = JSON.stringify([{ name: 'myco-server', uuid: RECORDED }]);
     else if(text==='auth token --json')stdout=JSON.stringify({type:'api_token',token:PRIVATE_TOKEN});
     else if (text.startsWith('secret list')) stdout = '[]';

@@ -28,6 +28,7 @@ import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_INDEX_NAME, VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { MAINTENANCE_CLAIM_KEY } from '@myco-server-worker/db/meta/write-fence.js';
+import { operatorIdentity } from './helpers/wrangler.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
 import { systemRunner, CommandTimedOut } from '@myco/server/runner.js';
 import { WORKER_UPDATE_RETRY_MS, WorkerUpdateStopped } from '@myco/server/cloudflare-worker-update.js';
@@ -236,8 +237,12 @@ it('resumes create after a CPU refusal and carries the account fact through crea
     expect(retry.printed).toContain('still refuses');
     paid = true;
     // First hand-run update on a database that still needs the request tables.
-    fake = runner();
-    expect((await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider)).exited).toBe(false);
+    fake = runner({
+      'whoami --json': { stdout: JSON.stringify(operatorIdentity(ACCOUNT)) },
+      'd1 list --json': { stdout: JSON.stringify([{ name: 'myco-server', uuid: DB_ID }]) },
+    });
+    const applied = await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider);
+    expect(applied.exited, applied.printed).toBe(false);
   } finally {
     if (previousHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = previousHome;
   }

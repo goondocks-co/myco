@@ -19,3 +19,8 @@ export function fakeWranglerRunner(runner: CommandRunner): CommandRunner {
       ? { ...result, stdout: BUNDLED_WORKER_WRANGLER } : result;
   } };
 }
+
+export function operatorIdentity(account: string) {
+  return { loggedIn: true, accounts: [{ name: 'fixture', id: account }],
+    tokenPermissions: ['workers_scripts:write', 'workers:write', 'd1:write', 'workers_routes:write'] };
+}
