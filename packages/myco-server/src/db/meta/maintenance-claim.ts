@@ -6,6 +6,7 @@
  * A claim is taken only at the schema and lineage the update was planned for, while no runner holds a live lease and no
  * export start is reserved, and is released only by its owner at the schema the operation reached.
  */
+import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { abortSql, refusalCode, refused } from '../kernel/refusal.js';
@@ -52,11 +53,12 @@ function liveRunnerLeases(fromSchema: number): string {
 }
 
 /** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
-export const takeClaimSql = ({ owner, fromSchema, deploymentId }: { owner: string; fromSchema: number; deploymentId: string }): string =>
+export const takeClaimSql = ({ owner, fromSchema, deploymentId, source }: { source?: boolean; owner: string; fromSchema: number; deploymentId: string }): string =>
   `INSERT INTO schema_meta (key,value)
 SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
 WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(fromSchema))}
 AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
+${source && fromSchema >= REQUEST_SCHEMA ? "AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')" : ''}
 AND NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND NOT ${EXPORT_RESERVED}
 RETURNING key,value`;
 

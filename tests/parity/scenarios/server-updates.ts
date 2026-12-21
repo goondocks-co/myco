@@ -34,7 +34,7 @@ async function setup(target: ParityTarget, machine = binding) {
   await putSetting(target, channelLeaf, ask.channel);
   const status = (await owner(target, '/api/status')).body;
   const claim = { owner: 'attempt', deploymentId: target.deploymentId };
-  const fence = () => target.sql(takeClaimSql({ ...claim, fromSchema: status.schema.expected }));
+  const fence = (source = false) => target.sql(takeClaimSql({ ...claim, source, fromSchema: status.schema.expected }));
   const release = () => target.sql(releaseClaimSql({ ...claim, schema: status.schema.expected }));
   return { observed, execute, request, read, bind, fence, release, status };
 }
@@ -48,7 +48,7 @@ export const admission: ParityScenario = {
     expect((await request()).body.cause).toBe('request_open');
     const held = { ...observed, ...ask, id, attempt: 'one' };
     const accept = (values = held) => execute(acceptServerUpdateSql(values, Date.now()));
-    await fence();
+    await fence(true);
     expect((await owner(target, '/api/status')).status).toBe(503);
     expect(await (await fetch(target.url + '/health')).json()).toEqual({ ok: true, release: status.release });
     expect(await accept()).toEqual([]);
@@ -63,6 +63,7 @@ export const admission: ParityScenario = {
     const report = (attempt = winner) => execute(reportServerUpdateSql(attempt, { result: 'updated', successor: 'v2' }, Date.now()));
     expect(await report(attempts[race.findIndex(rows => !rows.length)])).toEqual([]);
     expect(await bind({ ...binding, machineId: 'other' })).toEqual([]);
+    expect(await fence(true)).toEqual([]);
     await fence();
     expect(await report()).toEqual([]);
     await release();

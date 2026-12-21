@@ -3,6 +3,7 @@ import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
 import { compareReleaseKeys, compareReleaseVersions, isDevelopmentVersion, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
 
+export const REQUEST_SCHEMA = 909;
 export const SERVER_UPDATE_PROTOCOL = 1;
 export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
 export const SERVER_UPDATE_RESULTS = ['updated', 'no_update', 'refused', 'failed', 'recovery_needed', 'abandoned'] as const;
@@ -131,7 +132,7 @@ export function bindOperatorSql(binding: OperatorBinding, now: number): Operator
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
   return {
     sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
-      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
+      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
       ON CONFLICT(id) DO UPDATE SET machine_id=?1,member_id=?2,bound_at=?3,fingerprint=?4,
         generation=excluded.generation RETURNING id,generation`,
     values: [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease],
@@ -233,12 +234,14 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
 }
 
 /** A confirmed rollback or source deployment changes traffic outside a release request. */
-export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>): OperatorSql {
+export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>, claimOwner?: string): OperatorSql {
   if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
   return {
     sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
-      WHERE ${operator} AND ${unfenced} AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
+      WHERE ${operator} AND ${claimOwner === undefined ? unfenced :
+        "EXISTS (SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?7)"}
+        AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
       RETURNING id`,
-    values: [...identity(held), live.servingVersion, live.servingRelease],
+    values: [...identity(held), live.servingVersion, live.servingRelease, ...(claimOwner === undefined ? [] : [claimOwner])],
   };
 }
