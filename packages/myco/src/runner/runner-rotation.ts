@@ -124,7 +124,7 @@ export async function rotateRunnerCredential(serverUrl: string, options: Rotatio
       ...(held.tokenId === undefined ? {} : { predecessorTokenId: held.tokenId }),
     }, held.name);
     const candidate = staged.pending!.candidate;
-    const outcome = await postRunnerRoute(serverUrl, held.token, RUNNER_ROTATE_PATH, { candidate }, options.fetch, options.signal);
+    const outcome = await postRunnerRoute(serverUrl, held.token, RUNNER_ROTATE_PATH, { candidate }, options.fetch, options.signal, lock.mycoHome);
     return settle(lock, { ...staged, token: held.token }, candidate, outcome);
   }, options.mycoHome);
   return locked.held ? locked.value : { status: 'busy', record: before };

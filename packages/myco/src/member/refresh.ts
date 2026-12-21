@@ -168,7 +168,7 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
       writeDeploymentMembership(held, { mycoHome, locked: true });
     }
     assertDeploymentTokenPair(held, mycoHome);
-    const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget);
+    const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget, undefined, mycoHome);
     const write = (next: Partial<DeploymentMembership>): DeploymentMembership | null => {
       writeDeploymentMembership({ ...held, ...next, updatedAt: now() }, { mycoHome, locked: true });
       return readDeploymentMembership(serverUrl, mycoHome);
@@ -251,7 +251,7 @@ async function confirmNonRotating(serverUrl: string, before: DeploymentMembershi
     if (!held) return { status: 'no-entry', membership: null };
     if (held.token !== before.token || held.nonRotating !== true || typeof held.refusedAt === 'number') return { status: 'non-rotating', membership: held };
     assertDeploymentTokenPair(held, mycoHome);
-    const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget);
+    const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget, undefined, mycoHome);
     if (outcome.class !== 'unauthorized') return { status: 'non-rotating', membership: held };
     stderr(`this machine's credential for ${held.serverUrl} does not rotate and the server no longer accepts it — ${rejoinHint(held.serverUrl)}`);
     writeDeploymentMembership({ ...held, refusedAt: now(), updatedAt: now() }, { mycoHome, locked: true });

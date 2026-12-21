@@ -179,7 +179,7 @@ export async function warmProjectContext(
   const spoolDir = spool.dir;
   const budget = opts.budget ?? deadlineBudget(now() + WARMED.length * CONTEXT_CAP_MS);
   const fetchImpl = watchingFeatures(opts.fetch ?? globalThis.fetch, { serverUrl: membership.serverUrl, spoolDir, mycoHome: opts.mycoHome, now });
-  const client = new ServerClient(membership, fetchImpl);
+  const client = new ServerClient(membership, fetchImpl, { mycoHome: opts.mycoHome });
   spool.assertClientDestination(client);
   let cached = 0;
   for (const kind of WARMED) {

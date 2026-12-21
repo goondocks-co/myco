@@ -205,7 +205,7 @@ export async function observeLegacyMigration(home: string, deps: LegacyConfirmat
         if (cachedFailure !== undefined) { recordFailure(cachedFailure); continue; }
         const previous = prior?.projects[choice.projectId];
         const candidate = { projectId: choice.projectId, membership };
-        const client = new ServerClient({ ...candidate.membership, projectId: candidate.projectId }, deps.fetch);
+        const client = new ServerClient({ ...candidate.membership, projectId: candidate.projectId }, deps.fetch, { mycoHome: home });
         const read = evidenceReader(client, state => failures.set(url, state));
         if (choice.fallback) {
           const destination = await destinationEnd(read);

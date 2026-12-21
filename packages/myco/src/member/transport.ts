@@ -160,8 +160,8 @@ export async function rawAnswerOf(res: Response, signal?: AbortSignal): Promise<
  * server that predates that answer refuses a refresh naming none. Only a
  * membership no project is bound to sends none.
  */
-export async function refreshCredential(record: DeploymentRecord & { projectId?: string }, fetchImpl: FetchLike, budget: RequestBudget, protocol: number = MEMBER_PROTOCOL): Promise<RefreshOutcome> {
-  const client = new ServerClient(record, fetchImpl, { protocol });
+export async function refreshCredential(record: DeploymentRecord & { projectId?: string }, fetchImpl: FetchLike, budget: RequestBudget, protocol: number = MEMBER_PROTOCOL, mycoHome?: string): Promise<RefreshOutcome> {
+  const client = new ServerClient(record, fetchImpl, { protocol, mycoHome });
   const raw = await client.request('POST', REFRESH_PATH, {
     body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: record.projectId === undefined ? 'deployment' : 'project',
   });
@@ -323,7 +323,7 @@ export class ServerClient {
   }
 
   async refresh(budget: RequestBudget): Promise<RefreshOutcome> {
-    return refreshCredential(this.record, this.fetchImpl, budget, this.protocol);
+    return refreshCredential(this.record, this.fetchImpl, budget, this.protocol, this.opts.mycoHome);
   }
 
   /** `GET /health` answers 200 on the public route; no credential is consulted there. */

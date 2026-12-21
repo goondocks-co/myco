@@ -26,8 +26,8 @@ export interface RunnerContact {
 }
 
 /** Send one runner route request under `token`, and classify the answer. */
-export async function postRunnerRoute(serverUrl: string, token: string, path: string, body: unknown, fetchImpl: FetchLike = globalThis.fetch, signal?: AbortSignal): Promise<Outcome> {
-  const client = new ServerClient({ serverUrl, token }, fetchImpl);
+export async function postRunnerRoute(serverUrl: string, token: string, path: string, body: unknown, fetchImpl: FetchLike = globalThis.fetch, signal?: AbortSignal, mycoHome?: string): Promise<Outcome> {
+  const client = new ServerClient({ serverUrl, token }, fetchImpl, { mycoHome });
   try {
     const raw = await runnerRequest(bounded => client.request('POST', path, {
       body: JSON.stringify(body), headers: { 'content-type': JSON_CONTENT_TYPE },
@@ -53,6 +53,6 @@ export function parseContact(body: Record<string, unknown>): RunnerContact | nul
 }
 
 /** Contact the Deployment as the runner holding `token`. */
-export function contactRunner(serverUrl: string, token: string, metadata: RunnerMetadata, fetchImpl?: FetchLike): Promise<Outcome> {
-  return postRunnerRoute(serverUrl, token, RUNNER_CONTACT_PATH, metadata, fetchImpl);
+export function contactRunner(serverUrl: string, token: string, metadata: RunnerMetadata, fetchImpl?: FetchLike, mycoHome?: string): Promise<Outcome> {
+  return postRunnerRoute(serverUrl, token, RUNNER_CONTACT_PATH, metadata, fetchImpl, undefined, mycoHome);
 }

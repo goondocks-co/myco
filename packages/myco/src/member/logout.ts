@@ -103,7 +103,7 @@ async function revoke(j: LogoutJournal, mode: 'revoke' | 'local-only', deps: Log
   if (held.status !== 'present' || membershipTokenDigest(held.membership) !== j.tokenDigest) {
     throw new Error('The credential changed or is unavailable; logout cannot revoke the snapshotted credential');
   }
-  const client = new ServerClient(held.membership, deps.fetch);
+  const client = new ServerClient(held.membership, deps.fetch, { mycoHome });
   const answer = await confirmRevocation(client, j.serverUrl);
   if (answer.revoked) return 'revoked';
   if (mode === 'local-only') return 'still-valid';
