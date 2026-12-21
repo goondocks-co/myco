@@ -119,7 +119,7 @@ describe('new owner journeys (a) and (b)', () => {
     expect(errors.at(-1)).toContain('Run myco server update --target cloudflare to bind it.');
     expect(peekDeploymentRecord(home)?.url).toBe(HOSTED_URL);
     expect(await run([], { ...deps, ask: async () => 'yes', fetch: globalFetchDouble(async (url, init) =>
-      String(init?.body).includes('enableServerUpdates')
+      String(url).includes('/members/server-updates/automatic')
         ? Response.json({ persisted: false, code: 'stale_revision', reason: 'The setting changed.' })
         : server.fetchImpl(url, init)) })).toBe(0);
     expect(errors.at(-1)).toContain('This machine is bound and can pick up requests.');

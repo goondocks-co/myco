@@ -206,6 +206,19 @@ const GIVEN: Record<string, Writing> = {
   'POST /auth/runner/poll': coded(applying, 'device_code', '/api/device/approve-runner'),
   'POST /runners/contact': ofItself(runner),
   'POST /runners/rotate': ofItself(runner, () => ({ candidate: runnerBearer() })),
+  'POST /members/server-updates/automatic': {
+    needs: async ({ target, persona, now }) => {
+      const proof = crypto.randomUUID();
+      const [held] = await target.sql("SELECT revision FROM setting_revisions WHERE scope='' AND leaf='server.update.automatic'") as Array<{ revision: number }>;
+      const revision = held?.revision ?? 0;
+      const fingerprint = await sha256HexOf(new TextEncoder().encode(JSON.stringify([proof, revision])));
+      await target.sql(renderOperatorSql(bindOperatorSql({ machineId: persona.own.machineId, memberId: persona.own.memberId, fingerprint, servingVersion: '2.0.0', servingRelease: '2.0.0' }, now)));
+      return { proof, revision: String(revision) };
+    },
+    ask: (_, { proof, revision }) => ({ body: { proof, revision: Number(revision) } }),
+    undo: ({ target }) => resetSetting(target, 'server.update.automatic'),
+    refuses: { member: 'not_admin', 'bound credential': 'not_admin' },
+  },
   'POST /api/server/update': { needs: bindOperator, ask: () => ({ body: update }),
     undo: ({ target }, _, answer) => posted(target, '/api/server/update/cancel', answer.pages[0]) },
   'POST /api/server/update/cancel': { needs: async asked => {
