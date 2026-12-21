@@ -1,7 +1,7 @@
 import type { RELEASE_CHANNELS } from './member-protocol.js';
 type ReleaseChannel = typeof RELEASE_CHANNELS[number];
 type ReleaseKey = { phase: string; key: number[] };
-export const RELEASE_POLICY: {
+export declare const RELEASE_POLICY: {
   versionPattern: string;
   developmentPattern: string;
   phases: Record<string, number>;
@@ -14,7 +14,7 @@ export const RELEASE_POLICY: {
   neverDowngrade: boolean;
   maximumComponent: number;
 };
-export function isDevelopmentVersion(version: string): boolean;
-export function releaseKey(version: string): ReleaseKey | null;
-export function compareReleaseKeys(left: ReleaseKey, right: ReleaseKey): number;
-export function compareReleaseVersions(a: string, b: string): number;
+export declare function isDevelopmentVersion(version: string): boolean;
+export declare function releaseKey(version: string): ReleaseKey | null;
+export declare function compareReleaseKeys(left: ReleaseKey, right: ReleaseKey): number;
+export declare function compareReleaseVersions(a: string, b: string): number;

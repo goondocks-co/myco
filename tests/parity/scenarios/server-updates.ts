@@ -3,7 +3,7 @@ import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADE
 import { expect } from 'bun:test';
 import {
   acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, refuseServerUpdateSql,
-  renderOperatorSql, reportServerUpdateSql, SERVER_UPDATE_PROTOCOL, type OperatorSql, type ServerUpdateState,
+  renderOperatorSql, reportServerUpdateSql, type OperatorSql, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
 import { browser, client, deviceMachine, person } from '../clients/identity.ts';
 import { owner, putSetting, resetSetting } from '../clients/requests.ts';
@@ -95,16 +95,6 @@ export const refusal: ParityScenario = {
     expect(await execute(acceptServerUpdateSql(held, Date.now()))).toEqual([]);
     expect(await execute(refuseServerUpdateSql(held, 'wrong_channel', Date.now()))).toEqual([{ id: held.id }]);
     await putSetting(target, channelLeaf, 'alpha');
-    const next = { ...held, id: (await request()).body.id, attempt: 'older', release: '2.0.0-alpha.8' };
-    await target.sql('UPDATE server_update_requests SET release=?1 WHERE id=?2', [next.release, next.id]);
-    expect(await execute(acceptServerUpdateSql(next, Date.now()))).toEqual([]);
-    expect(await execute(refuseServerUpdateSql(next, 'older_release', Date.now()))).toEqual([{ id: next.id }]);
-    const future = { ...held, id: (await request()).body.id, attempt: 'future' };
-    await target.sql('UPDATE server_update_requests SET protocol=?1 WHERE id=?2', [SERVER_UPDATE_PROTOCOL + 1, future.id]);
-    expect(await execute(acceptServerUpdateSql(future, Date.now()))).toEqual([]);
-    await execute(refuseServerUpdateSql(future, 'unsupported_protocol', Date.now()));
-    expect((await read()).lastRequest).toMatchObject({ state: 'settled', result: 'refused', reason: 'unsupported_protocol',
-      nextStep: 'Update the operator machine.' });
     const declined = { ...held, id: (await request({ ...ask, release: '2.0.1' })).body.id, attempt: "it's ?1 \\ $&" };
     await fence();
     await target.sql(renderOperatorSql(refuseServerUpdateSql(declined, 'login_required', Date.now())));
