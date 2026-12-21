@@ -54,12 +54,14 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
     if (!identity.accounts.some(account => account.id === target.account)) {
       throw new OperatorRefusal('Wrong Cloudflare account. Sign in with access to the recorded account.');
     }
-    const permissions = z.array(z.string()).safeParse(identity.tokenPermissions).data;
-    for (const [scope, name] of [['workers_scripts:write', 'Workers'], ['d1:write', 'D1'], ['workers:write', 'Workers storage']] as const) {
-      if (!permissions?.includes(scope)) throw new OperatorRefusal(`This login cannot prove permission to edit ${name}. Renew the login with ${scope}.`);
-    }
-    if (!new URL(target.origin).hostname.endsWith('.workers.dev') && !permissions?.includes('workers_routes:write')) {
-      throw new OperatorRefusal('This login cannot edit Worker routes. Renew the login with workers_routes:write.');
+    if (!('table' in identity)) {
+      const permissions = z.array(z.string()).safeParse(identity.tokenPermissions).data;
+      for (const [scope, name] of [['workers_scripts:write', 'Workers'], ['d1:write', 'D1'], ['workers:write', 'Workers storage']] as const) {
+        if (!permissions?.includes(scope)) throw new OperatorRefusal(`This login cannot prove permission to edit ${name}. Renew the login with ${scope}.`);
+      }
+      if (!new URL(target.origin).hostname.endsWith('.workers.dev') && !permissions?.includes('workers_routes:write')) {
+        throw new OperatorRefusal('This login cannot edit Worker routes. Renew the login with workers_routes:write.');
+      }
     }
   }
   const list = await runCloudflareCommand(database, ['d1', 'list', '--json'], OPERATOR_AUTH_TIMEOUT_MS);

@@ -134,6 +134,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   kickOperator(mycoHome, 'recover');
   updater.startup();
   const stopping = deps.signal === undefined ? new AbortController() : null;
+  const stopSignal = deps.signal ?? stopping!.signal;
   if (stopping !== null) for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
 
   const instanceLockDir = deps.lockDir ?? workerLockDir(deps.home);
@@ -188,14 +189,14 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     ...(flags.get('once') === 'true' ? { once: true } : {}),
     ...(deps.fetch === undefined ? {} : { fetchImpl: deps.fetch }),
     pollIdleMs: CLAIM_IDLE_POLL_MS,
-    signal: deps.signal ?? stopping!.signal,
+    signal: stopSignal,
     log,
   });
   log(`drove ${outcome.driven} run${outcome.driven === 1 ? '' : 's'}`);
   if (outcome.replaced === true) return false;
   if (outcome.refused === null) return true;
   updater.recordHealthRefusal(outcome.refused);
-  if (outcome.refused === 'protocol_version_unsupported' && await updater.idle(undefined, deps.signal) === 'restart') return false;
+  if (outcome.refused === 'protocol_version_unsupported' && await updater.idle(undefined, stopSignal) === 'restart') return false;
   if (outcome.refused === RUNNER_REMOVED_CODE) {
     log(runnerRemovalWords(serverUrl));
     if (!await rememberRunnerRemoval(serverUrl, record.runnerId, mycoHome)) log('The runner registration is busy. A later start will check with the server again.');

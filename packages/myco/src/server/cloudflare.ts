@@ -241,13 +241,13 @@ const CLOUDFLARE_IDENTITY = z.object({
   accounts: z.array(z.object({ name: z.string(), id: z.string().regex(/^[0-9a-f]{32}$/) })).optional(),
 });
 
-function cloudflareIdentity(result: CommandResult): z.infer<typeof CLOUDFLARE_IDENTITY> | null {
+function cloudflareIdentity(result: CommandResult) {
   const document = wranglerJson<unknown>(result.stdout);
   const parsed = CLOUDFLARE_IDENTITY.safeParse(document);
   if ((typeof document === 'object' && document !== null && 'loggedIn' in document && document.loggedIn === false)
     || (document === null && /\bnot (?:authenticated|logged in)\b/i.test(result.stdout + result.stderr))) throw new WranglerNotSignedIn();
   if (result.code !== 0) throw new WranglerNotReady(`Wrangler whoami failed: ${versionDiagnostic(result)}`);
-  if (document === null) return null;
+  if (document === null) return { loggedIn: true, accounts: accountTable(result.stdout), table: true } as const;
   if (!parsed.success) throw new WranglerNotReady('Wrangler whoami --json returned no readable sign-in fact; repair the Wrangler installation and retry.');
   return parsed.data;
 }
@@ -265,12 +265,13 @@ export async function listAccounts(runner: CommandRunner = cloudflareRunner(), m
   const selected = await assertWranglerPresent(runner, cwd, mycoHome);
   const result = await cloudflareWhoami(credentialRunner(selected, process.env), { cwd });
   const identity = cloudflareIdentity(result);
-  if (identity !== null) {
-    if (identity.accounts === undefined) throw new WranglerNotReady('Wrangler whoami --json returned no account list; repair the Wrangler installation and retry.');
-    return identity.accounts;
-  }
+  if (identity.accounts === undefined) throw new WranglerNotReady('Wrangler whoami --json returned no account list; repair the Wrangler installation and retry.');
+  return identity.accounts;
+}
+
+function accountTable(output: string): AccountRef[] {
   const rows: AccountRef[] = [];
-  for (const line of result.stdout.split('\n')) {
+  for (const line of output.split('\n')) {
     // `whoami` prints a table; the id is the 32-hex cell.
     const match = /│\s*(.+?)\s*│\s*([0-9a-f]{32})\s*│/.exec(line);
     if (match) rows.push({ name: match[1]!.trim(), id: match[2]! });
@@ -1303,7 +1304,7 @@ export function operationWranglerRunner(runner: CommandRunner = cloudflareRunner
 
 export interface WranglerTool {
   ready?: Promise<void>;
-  identity?: z.infer<typeof CLOUDFLARE_IDENTITY>;
+  identity?: ReturnType<typeof cloudflareIdentity>;
   version: string;
   source: string;
   entry?: string;

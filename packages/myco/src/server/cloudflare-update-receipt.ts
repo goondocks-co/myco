@@ -1,4 +1,3 @@
-import type { Identity } from '@goondocks/myco-shared/server-update';
 import type { CloudflareSchemaUpdate, DeploymentRecord } from './cloudflare.js';
 
 export const CLOUDFLARE_UPDATE_COMMAND = 'myco server update --target cloudflare';
@@ -14,9 +13,7 @@ export type UpdateStage =
 
 export interface CloudflareUpdateReceipt {
   owner: string;
-  operation: 'update' | 'source' | 'create' | 'rollback';
-  binding?: Identity | null;
-  rollbackFrom?: string;
+  operation: 'update';
   requestId?: string;
   generation?: string;
   settled?: true;

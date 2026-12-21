@@ -1,6 +1,3 @@
-import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { CloudflareAuthenticationError, runCloudflareCommand, type CloudflareOptions } from './cloudflare.js';
 import { connectionFailure, refusedAccountCode, transientProviderOutput } from './object-read.js';
 import { CommandFailed, CommandTimedOut, describeFailure } from './runner.js';
@@ -62,21 +59,9 @@ export class CloudflareWorkerUpdate {
     this.sleep = options.workerRetry?.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   }
 
-  async upload(installSessionSecret = false): Promise<string> {
-    const args = ['versions', 'upload', '--message', cloudflareVersionMessage()];
-    if (!installSessionSecret) return this.uploadVersion(args);
-    // A separate secret put activates an additional version outside the recorded switch.
-    const dir = fs.mkdtempSync(path.join(this.options.configDir, 'session-'));
-    try {
-      const file = path.join(dir, 'secret.json');
-      fs.writeFileSync(file, JSON.stringify({ SESSION_SECRET: randomBytes(32).toString('base64url') }), { mode: 0o600 });
-      return await this.uploadVersion([...args, '--secrets-file', file]);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  }
-
-  private uploadVersion(args: string[]): Promise<string> {
+  async upload(): Promise<string> {
     return this.attempt('upload', async timeoutMs => {
-      const result = await runCloudflareCommand(this.options, args, timeoutMs);
+      const result = await runCloudflareCommand(this.options, ['versions', 'upload', '--message', cloudflareVersionMessage()], timeoutMs);
       const version = /Worker Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(result.stdout)?.[1];
       if (version === undefined) throw new Error('upload returned no valid Worker version id; no migrations or activation were started');
       return version;

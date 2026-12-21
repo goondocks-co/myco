@@ -4,7 +4,8 @@ import { presenceOf } from '../utils/process-presence.js';
 import { CloudflareOperationBusy, withCloudflareOperation } from '../server/cloudflare-operation.js';
 import path from 'node:path';
 import { openDeploymentRequests, type MemberVerbDeps } from './deployment-reader.js';
-import { openCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
+import { selfExec } from '../runtime/self-exec.js';
+import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import { peekDeploymentRecord, peekDeploymentRecordPath } from '../server/cloudflare.js';
 import type { RunOptions } from '../server/runner.js';
 import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
@@ -28,11 +29,15 @@ function localAttemptId(home: string) {
   return readAttempt(home)?.attempt ?? peekDeploymentRecord(home)?.updateReceipts?.find(unsettledRequest)?.owner;
 }
 
-export function recoveringServer(home: string, origin: string) {
+export function loginRecovery(home: string, origin: string) {
   const record = peekDeploymentRecord(home);
-  if (!record?.url || new URL(record.url).origin !== origin) return false;
+  if (!record?.url || new URL(record.url).origin !== origin) return;
   const receipt = openCloudflareUpdate(record);
-  return !!receipt || (attemptPresent(home) && !record.updateReceipts?.some(unsettledRequest));
+  if (!receipt && !attemptPresent(home) && !record.updateReceipts?.some(unsettledRequest)) return;
+  if (receipt?.stage === 'rollback-serving') return `Finish rollback with ${CLOUDFLARE_ROLLBACK_COMMAND}.`;
+  if (receipt?.source) return 'Resume the source deployment with make source-deploy COMMIT=<40-hex-commit>.';
+  return kickOperator(home, 'recover') ? 'A server update is recovering. Try again when it finishes.'
+    : `Finish the server update with ${CLOUDFLARE_UPDATE_COMMAND}.`;
 }
 
 export function kickOperator(home: string, reason: Kick | 'helper', serverUrl?: string, spawn: DetachedSpawn = spawnDetached) {
@@ -61,9 +66,11 @@ export function kickOperator(home: string, reason: Kick | 'helper', serverUrl?: 
     if (reserved === undefined) return;
     recordStartingJob();
     try {
-      const start = spawn(process.execPath, ['server', '__operator', reason, home, String(reserved)],
+      const self = selfExec();
+      const start = spawn(self.path, [...self.args, 'server', '__operator', reason, home, String(reserved)],
         { cwd: operatorHome(home), requireBreakaway: true });
       if (!start.started || start.contained || !start.pid) throw new Error('Start the update from a terminal on the operator machine.');
+      return true;
     } catch (error) {
       finishKick(home, true);
       throw error;
@@ -125,10 +132,12 @@ export function manualUpdate(options: LifecycleOptions, sourceCommit?: string) {
   return operateServer({ ...optionsFor(resolveMycoHome(), options), ask: process.stdin.isTTY ? askOnTerminal : undefined }, 'manual');
 }
 
-export async function setupOperator(home: string, ask: Ask, deps: MemberVerbDeps & { cloudflare?: Partial<LifecycleOptions> }) {
+export async function setupOperator(home: string, ask: Ask | undefined, deps: MemberVerbDeps & { cloudflare?: Partial<LifecycleOptions> }) {
   const record = peekDeploymentRecord(home);
+  if (!ask && !attemptPresent(home) && !record?.updateReceipts?.some(unsettledRequest)) return;
   if (!record) throw new Error('Cloudflare setup needs the deployment record.');
   const options = optionsFor(home, { ...deps.cloudflare, accountId: record.accountId, fetchImpl: deps.fetch as typeof fetch }, deps.fetch);
+  if (!ask) return operateServer(options, 'recover');
   await operateServer({ ...options, ask: async question => await ask(question) ?? 'no' }, 'setup');
 }
 

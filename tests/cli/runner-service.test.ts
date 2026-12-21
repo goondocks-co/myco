@@ -813,7 +813,7 @@ describe('explicit runner service opt-in', () => {
     const kicks: string[] = [];
     for (const at of [1000, 2000]) {
       await run(['run', '--server', SERVER], { ...scoped, version: '2.0.0', now: () => at, signal: AbortSignal.timeout(2000),
-        spawnOperator: (_command, args) => { kicks.push(args[2]!); return { started: true, pid: process.pid }; },
+        spawnOperator: (_command, args) => { kicks.push(args.at(-3)!); return { started: true, pid: process.pid }; },
         fetch: globalFetchDouble(async () => Response.json({ error: 'protocol_version_unsupported' }, { status: 409 })),
         update: { serviceInstalled: () => true, fetch: globalFetchDouble(async () => Response.json([])) } });
       expect(readRunnerUpdateState(mycoHome).lastCheckAt).toBe(1000);

@@ -1,4 +1,5 @@
-import { REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
+import { reconcileServingSql, REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
+import { confirm, type Ask } from '../setup/prompt.js';
 import { getPluginVersion } from '../version.js';
 import { beginCloudflareUpdate } from '../server/cloudflare-claimed-update.js';
 import { migrationRefused } from '../server/cloudflare-schema.js';
@@ -6,7 +7,7 @@ import { peopleUnplaced, readCloudflareMaintenance, releaseCloudflareClaim, requ
 import { CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest, type CloudflareUpdateReceipt } from '../server/cloudflare-update-receipt.js';
 import { stage, verifiedProgram, type ReleaseOptions } from './server-release.js';
 import { cloudflareSchemaVersion, readDeploymentRecord, writeDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
-import { observedIdentity, operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
+import { operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { rollbackCloudflareDeployment, cloudflareUpdateLines, updateCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import type { RunOptions } from '../server/runner.js';
@@ -18,6 +19,7 @@ export class OperatorMaintenance extends Error {}
 
 export type Opportunity = 'setup' | 'manual' | 'daily' | 'contact' | 'hint' | 'recover';
 export type OperatorOptions = LifecycleOptions & ReleaseOptions & {
+  ask?: Ask;
   versionId?: string;
   message?: string;
   terminal?: RunOptions['output'];
@@ -36,11 +38,22 @@ export async function preflight(record: NonNullable<ReturnType<typeof readDeploy
   }
 }
 
-export async function observation(db: OperatorDatabase, binding: Binding) {
-  return checkBinding(db, binding, await db.read());
+type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
+
+export function acceptedUpdate(row: Snapshot) {
+  return new Error(`Machine ${row.machineId} holds the accepted server update. Run ${CLOUDFLARE_UPDATE_COMMAND} there.`);
 }
 
-function checkBinding(db: OperatorDatabase, binding: Binding, row: Awaited<ReturnType<OperatorDatabase['read']>>) {
+export async function observation(db: OperatorDatabase, binding: Binding, prior?: Snapshot) {
+  const row = checkBinding(db, binding, prior ?? await db.read());
+  if (row.state === 'accepted') throw acceptedUpdate(row);
+  const live = await db.live();
+  if (live.servingVersion === row.servingVersion && live.servingRelease === row.servingRelease) return row;
+  if (!await db.write(reconcileServingSql(row, live))) throw new Error('The operator changed. Run myco server update again.');
+  return { ...row, ...live, newestRelease: null };
+}
+
+function checkBinding(db: OperatorDatabase, binding: Binding, row: Snapshot) {
   requireTarget(binding, db.target);
   if (!row.servingVersion || !row.servingRelease || !row.fingerprint || !row.generation || !matchesBinding(row, binding)) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');
@@ -48,7 +61,7 @@ function checkBinding(db: OperatorDatabase, binding: Binding, row: Awaited<Retur
   return { ...row, generation: row.generation, fingerprint: row.fingerprint, servingVersion: row.servingVersion, servingRelease: row.servingRelease };
 }
 
-export function matchesBinding(row: Awaited<ReturnType<OperatorDatabase['read']>>, binding: Binding) {
+export function matchesBinding(row: Snapshot, binding: Binding) {
   return row.fingerprint === binding.fingerprint && row.generation === binding.generation &&
     row.machineId === binding.machineId && row.memberId === binding.memberId;
 }
@@ -67,7 +80,7 @@ function retire(home: string, receipts: CloudflareUpdateReceipt[], clear: boolea
   if (clear) attemptFile.clear(home);
 }
 
-async function admit(home: string, db: OperatorDatabase, job: Journal, configuredChannel: Awaited<ReturnType<OperatorDatabase['read']>>['configuredChannel']) {
+async function admit(home: string, db: OperatorDatabase, job: Journal, configuredChannel: Snapshot['configuredChannel']) {
   const live = await db.live();
   if (live.servingVersion !== job.servingVersion || live.servingRelease !== job.servingRelease) throw new Error('The serving Worker changed before admission.');
   if (serverChannel(job.servingRelease, configuredChannel) !== job.channel) {
@@ -84,9 +97,8 @@ async function unchangedFailure(home: string, db: OperatorDatabase, attempt: str
   const record = readDeploymentRecord(home);
   const receipt = record?.updateReceipts?.find(r => r.owner === attempt && unsettledRequest(r));
   if (!record || !receipt || receipt.activationSent || (receipt.migrationSent && receipt.reached !== receipt.start)) return false;
-  const upload = error instanceof WorkerUpdateStopped && error.phase === 'upload' &&
-    receipt.stage === 'prepared' && !receipt.migrationSent;
-  if (!upload && !migrationRefused(error, receipt) && receipt.stage !== 'failed') return false;
+  const preparation = error !== undefined && receipt.stage === 'prepared' && !receipt.migrationSent;
+  if (!preparation && !migrationRefused(error, receipt) && receipt.stage !== 'failed') return false;
   const live = await readCloudflareMaintenance(db.database);
   requireCloudflareUpdateDatabase(live, record, receipt);
   if (live.schema !== receipt.start || (live.claim && live.claim.owner !== attempt) ||
@@ -122,10 +134,9 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
     }
   }
   const db = ready ?? await preflight(record, options);
-  const legacy = !local && (open ? open.start < REQUEST_SCHEMA : special && await cloudflareSchemaVersion(db.database) < REQUEST_SCHEMA);
+  const legacy = !local && (special || (open && open.start < REQUEST_SCHEMA)) && await cloudflareSchemaVersion(db.database) < REQUEST_SCHEMA;
   const row = legacy ? null : await db.read();
   const accepted = row?.state === 'accepted';
-  if (accepted && !local && special) throw new Error('Finish the accepted server update on its operator machine.');
   const stale = evidence.filter(r => !accepted || (r.generation && r.generation !== row.generation));
   const retained = evidence.filter(r => !stale.includes(r));
   const [receipt] = retained;
@@ -136,14 +147,31 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
     job = null;
     if (mode === 'apply') return { stop: true };
   }
+  if (accepted && ((job && job.attempt !== row.attempt) || retained.some(r => r.owner !== row.attempt))) throw acceptedUpdate(row);
+  if (accepted && !receipt && !job) {
+    if (mode !== 'manual' || !binding || !matchesBinding(row, binding) || !options.ask || !row.id || !row.attempt ||
+        !await confirm(options.ask, `This home has no record of the update on machine ${row.machineId}. If it is no longer running, abandon it and start again?`, 'an interactive terminal')) {
+      throw acceptedUpdate(row);
+    }
+    const held = { id: row.id, attempt: row.attempt, generation: binding.generation };
+    if (!await db.write(reportServerUpdateSql(held, { result: 'abandoned', reason: 'abandoned' }, Date.now()))) {
+      throw new Error('Update abandonment unconfirmed. Run myco server status.');
+    }
+    operatorRecovery.clear(home);
+    options.report?.(`Server update ${row.release}: abandoned`);
+    return { stop: false, db, binding };
+  }
   if (!accepted && !admitting) {
-    if (special && row?.fingerprint && (!binding || !matchesBinding(row, binding))) throw new Error('Another machine holds this server.');
+    if (special && row && (binding ? !matchesBinding(row, binding) : row.fingerprint)) throw new Error('Another machine holds this server.');
+    if (binding && row && matchesBinding(row, binding) && (special || mode === 'recover' || mode === 'setup')) {
+      await observation(db, binding, row);
+    }
     if (mode === 'source' && !open?.source && row?.state) throw new Error('Settle the server update request before deploying a source build.');
     if (mode === 'rollback') {
-      const { versionId } = await rollbackCloudflareDeployment({ ...db.database, observed: row && observedIdentity(row) });
+      const { versionId } = await rollbackCloudflareDeployment(db.database);
+      if (binding && row?.fingerprint) await observation(db, binding);
       return { stop: true, versionId };
     }
-    if (open?.operation === 'create') throw new Error('Resume with myco server create --target cloudflare.');
     if (open?.stage === 'rollback-serving') throw new Error('Resume with myco server rollback --target cloudflare.');
     if (open && !open.requestId && mode !== 'source') {
       if (open.source) throw new Error('Resume the source deployment with make source-deploy.');
@@ -153,18 +181,12 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
       options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
       return { stop: true };
     }
-    return { stop: false, db: { ...db, database: { ...db.database, observed: row && observedIdentity(row) } }, binding };
+    return { stop: false, db, binding };
   }
-  if (!row || !binding || (job && !matchesBinding(row, job)) ||
-      (accepted && ((job && job.attempt !== row.attempt) || retained.some(r => r.owner !== row.attempt)))) {
+  if (!row || !binding || (job && !matchesBinding(row, job))) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');
   }
-  const observed = checkBinding(db, binding, row);
-  const published = accepted && row.predecessor !== observed.servingVersion && row.release === observed.servingRelease &&
-    (!receipt || receipt.candidate === observed.servingVersion);
-  const current = published && row.predecessor
-    ? { ...observed, servingVersion: row.predecessor, servingRelease: job?.servingRelease ?? receipt?.binding?.servingRelease ?? observed.servingRelease }
-    : observed;
+  const current = checkBinding(db, binding, row);
   const attempt = admitting ? job?.attempt : row.attempt;
   if (!attempt || !row.id || !row.channel || !row.release || row.protocol !== SERVER_UPDATE_PROTOCOL ||
       (accepted && row.predecessor !== current.servingVersion) ||
@@ -195,24 +217,16 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
   const abandon = () => finish({ result: 'abandoned', reason: 'abandoned' });
   if (receipt?.stage === 'abandoned') return abandon();
   if (mode !== 'rollback' && receipt?.stage === 'rollback-serving') throw new Error('Finish rollback with myco server rollback --target cloudflare.');
-  const confirmOrigin = () => db.confirm(held.release);
   try {
     if (receipt?.stage === 'failed') {
       if (!await unchangedFailure(home, db, attempt)) throw new Error('Cannot confirm the failed update. Check myco server status.');
       return await failed();
     }
-    let candidate = receipt?.candidate ?? job?.candidate;
+    let candidate = receipt?.candidate;
     const complete = receipt?.stage === 'completed';
-    if (!receipt && (!job || published)) {
-      const live = await db.live();
-      if (live.servingVersion !== held.servingVersion) {
-        if (live.servingRelease !== held.release) throw new Error('Unexpected serving version. Check myco server status.');
-        candidate = live.servingVersion;
-      }
-    }
     const equal = eligibility === 'equal' && !held.cpuLimit && !candidate;
     if (!equal && mode !== 'apply' && mode !== 'rollback') {
-      return { stop: true, job: job && await verifiedProgram(options, job) ? job : await stage(options, { ...held, candidate }) };
+      return { stop: true, job: job && await verifiedProgram(options, job) ? job : await stage(options, held) };
     }
     if (!receipt) {
       const state = await readCloudflareMaintenance(db.database);
@@ -221,23 +235,22 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
       const initial = await beginCloudflareUpdate(db.database, latest, state, held.servingVersion, options.report, attempt);
       const codeOnly = initial.start === initial.target && !await peopleUnplaced(db.database);
       writeDeploymentRecord(saveCloudflareUpdate(latest, { ...initial, requestId: held.id, generation: held.generation,
-        binding: observedIdentity(observed), release: held.release, cpuLimit: held.cpuLimit, codeOnly, candidate,
-        stage: equal ? 'completed' : candidate ? 'activating' : 'prepared', activationSent: candidate ? true : undefined }), home);
+        release: held.release, cpuLimit: held.cpuLimit, codeOnly, stage: equal ? 'completed' : 'prepared' }), home);
     }
     if (mode === 'rollback') {
-      await rollbackCloudflareDeployment({ ...db.database, rollbackAttempt: attempt, observed: observedIdentity(observed) });
+      await rollbackCloudflareDeployment({ ...db.database, rollbackAttempt: attempt });
       return await abandon();
     }
     if (equal) return await finish({ result: 'no_update' });
     if (!complete) {
       const serving = await db.traffic();
       if (!serving || (serving !== held.servingVersion && serving !== candidate)) throw new Error('Unexpected serving version. Check myco server status.');
-      const result = await updateCloudflareDeployment({ ...db.database, observed: observedIdentity(observed), cpuLimit: held.cpuLimit, admission: { attempt, confirmOrigin } });
+      const result = await updateCloudflareDeployment({ ...db.database, cpuLimit: held.cpuLimit, admission: { attempt } });
       for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
       candidate = result.versionId ?? undefined;
     }
     if (!candidate || await db.traffic() !== candidate) throw new Error('The requested Worker is not serving.');
-    await confirmOrigin();
+    await db.confirm(held.release);
     await options.settings(held.origin);
     return await finish({ result: 'updated', successor: candidate });
   } catch (error) {

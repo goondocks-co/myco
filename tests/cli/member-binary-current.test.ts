@@ -107,7 +107,7 @@ it('retries due server discovery after the member check is already current', asy
     worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true });
   const kicks: string[] = [];
   const run = () => pass({ binaryUpdateDeps: binaryDeps, spawn: (_command, argv) => {
-    if (argv[1] === '__operator') kicks.push(argv[2]!);
+    if (argv.at(-4) === '__operator') kicks.push(argv.at(-3)!);
     return { started: false };
   } });
   await run();

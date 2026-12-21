@@ -19,7 +19,7 @@ const journal = binding.extend({
   v: z.literal(1).default(1),
   id: word, attempt: z.string().uuid(), protocol: z.number().int(), release: word.refine(v => !!releaseKey(v)),
   channel: z.enum(RELEASE_CHANNELS), servingVersion: word, servingRelease: word,
-  program: word.nullable(), digest: word.nullable(), candidate: word.optional(), cpuLimit: z.boolean().optional(),
+  program: word.nullable(), digest: word.nullable(), cpuLimit: z.boolean().optional(),
 }).refine(job => job.program === null ? !job.cpuLimit && job.digest === null && job.release === job.servingRelease : job.digest !== null);
 export type Binding = z.infer<typeof binding>;
 export type Journal = z.infer<typeof journal>;

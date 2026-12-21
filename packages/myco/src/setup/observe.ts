@@ -5,7 +5,6 @@ import { readDefaultDeployment } from '@myco/member/default-deployment.js';
 import { legacyProjectDestination, legacyHookCapture } from '@myco/member/legacy-migration.js';
 import { observeLegacyMigration, legacyConfirmationObserver } from '@myco/cli/cutover.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult } from '@myco/member/registry.js';
-import { openCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { postRoute } from '@myco/cli/deployment-reader.js';
 import { managedMemberHarnesses, memberHarnessStatus, previewGlobalProvision } from '@myco/cli/member.js';
@@ -122,7 +121,7 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
       const record = peekDeploymentRecord(home);
       if (record !== null && (!record.accountId || !record.workerName || !record.databaseName || !record.bucketName)) throw new Error('Cloudflare record is malformed; restore it before running myco setup again.');
       if (record && answers.accountId && record.accountId !== answers.accountId) throw new Error('Selected Cloudflare account does not match the Deployment record; keep its --account-id.');
-      const complete = record?.databaseId && record.storeId && record.versionId && record.url && openCloudflareUpdate(record)?.operation !== 'create';
+      const complete = record?.databaseId && record.storeId && record.versionId && record.url;
       answers.url = observedUrl = record?.url;
       add('deployment.create', record === null ? 'absent' : complete ? 'complete' : 'incomplete', record === null ? 'Not created yet.' : complete ? 'Cloudflare Deployment recorded.' : 'Cloudflare creation is incomplete.', answers.accountId ?? home);
       if (complete && deps.checkRemote && !deps.status) await read('deployment.owner', async () => {

@@ -14,7 +14,7 @@ import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
 import { outsideRunnerUpdate } from '@myco/runner/update.js';
 import { kickOperator, operatorCommand } from '@myco/cli/server-operator.js';
-import { createCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
+import { createCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
 import { rollbackServer, settleAttempt } from '@myco/upgrade/server-program.js';
@@ -26,6 +26,9 @@ import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js'
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { envelope, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { budgetD1Database } from './helpers/budget-d1.js';
 import { account, candidate, old, origin, provider, release } from './helpers/operator-program.js';
@@ -47,7 +50,7 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
       download: async (url: string, dest: string) => fs.writeFileSync(dest, url.endsWith(asset) ? script : sum) } };
 }
 
-it('settles from the server owner and retains only evidence that still needs recovery', async () => {
+it('keeps capture writable for code-only updates and resumes accepted work only with local evidence', async () => {
   const root = allocateOwnedFixture('settlement-');
   const previous = getPluginVersion();
   setPluginVersion(release);
@@ -55,6 +58,8 @@ it('settles from the server owner and retains only evidence that still needs rec
   try {
     // Server, local journal, receipt, traffic, outcome, remaining journal, settled receipt, stored result.
     for (const [state, journal, stage, traffic, outcome, kept, settled, result] of [
+      ['code only', true, undefined, old, 'stop', false, true, 'updated'],
+      ['preparation', true, undefined, old, 'permission denied', false, true, 'failed'],
       ['upload', true, undefined, old, 'during upload', false, true, 'failed'],
       ['migration', true, undefined, old, 'migration SQL refused', false, true, 'failed'],
       ['triggers', true, undefined, old, 'during triggers', true, false, 'recovery_needed'],
@@ -64,11 +69,10 @@ it('settles from the server owner and retains only evidence that still needs rec
       ['accepted', true, 'rollback-serving', old, 'rollback', true, false, null],
       ['accepted', false, 'uploaded', old, 'resume', true, false, null],
       ['accepted', true, undefined, old, 'resume', true, false, null],
-      ['accepted', false, undefined, old, 'resume', true, false, null],
-      ['accepted', false, undefined, candidate, 'resume', true, false, null],
-      ['accepted', false, undefined, 'unknown', 'Unexpected', false, false, 'recovery_needed'],
-      ['different attempt', true, 'prepared', old, 'Another machine', true, false, null],
-      ['another generation', true, 'prepared', old, 'Another machine', false, true, null],
+      ['accepted', false, undefined, old, 'Machine here', false, false, null],
+      ['accepted', false, undefined, candidate, 'Machine here', false, false, null],
+      ['different attempt', true, 'prepared', old, 'Machine here', true, false, null],
+      ['another generation', true, 'prepared', old, 'Machine here', false, true, null],
       ['pending', true, undefined, old, 'resume', true, false, null],
       ['rebound', true, 'abandoned', old, 'continue', false, true, 'abandoned'],
       ['empty', false, 'completed', old, 'continue', false, true, null],
@@ -81,7 +85,7 @@ it('settles from the server owner and retains only evidence that still needs rec
         const record = readDeploymentRecord(home)!;
         const owner = { ...operatorTarget(record), memberId: 'operator', machineId: 'here', fingerprint: 'bound',
           servingVersion: old, servingRelease: '2.0.0', automaticPickup: true };
-        const bind = () => db.run(renderOperatorSql(bindOperatorSql(owner, Date.now())));
+        const bind = () => db.run(renderOperatorSql(bindOperatorSql(owner, Date.now(), observe().generation ? observe() : null)));
         const observe = () => db.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
         bind();
         const binding = { ...owner, generation: observe().generation };
@@ -106,25 +110,53 @@ it('settles from the server owner and retains only evidence that still needs rec
         if (state === 'changed target') record.url = 'https://changed.invalid';
         writeDeploymentRecord(record, home);
         if (traffic === candidate) fs.writeFileSync(path.join(home, 'switched'), '');
-        if (traffic === 'unknown') fs.writeFileSync(path.join(home, 'probe'), '2.4.0');
+        if (state === 'preparation') fs.writeFileSync(path.join(home, 'denied'), 'vectorize');
+        if (state === 'code only') {
+          db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+          db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
+          const env = sqliteEnv({ sqlite: db }).serverEnv;
+          const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
+          const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+          const runner = options.runner;
+          options.runner = { async run(command, args, where) {
+            const answer = await runner.run(command, args, where);
+            await options.settings();
+            if (args[2] === 'versions' && (args[3] === 'upload' || args[3] === 'deploy')) {
+              const id = args[3] === 'upload' ? 1 : 2;
+              const response = await server.handleRequest(memberPost(token, envelope({
+                eventId: uuid(id), payload: { promptId: uuid(id + 10), text: 'fixture', origin: 'user' },
+              })), env);
+              expect(response.status).toBe(200);
+            }
+            return answer;
+          } };
+        }
         if (stage === 'completed' && state === 'accepted') {
           const kicks: string[] = [];
-          kickOperator(home, 'contact', origin, (_cmd, args) => { kicks.push(args[2]!); return { started: true, pid: process.pid }; });
+          kickOperator(home, 'contact', origin, (_cmd, args) => { kicks.push(args.at(-3)!); return { started: true, pid: process.pid }; });
           expect(kicks).toEqual(['recover']);
         }
-        const failure = state === 'upload' || state === 'migration' || state === 'triggers';
+        const failure = state === 'preparation' || state === 'upload' || state === 'migration' || state === 'triggers';
         if (state === 'migration') db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
         const settle = () => {
           if (failure) fs.writeFileSync(path.join(home, state), '');
-          return withCloudflareOperation(home, () => settleAttempt(readDeploymentRecord(home)!, options, failure ? 'apply' : 'recover'))
+          return withCloudflareOperation(home, () => settleAttempt(readDeploymentRecord(home)!, options, failure || state === 'code only' ? 'apply' : 'recover'))
             .then(value => !value.stop ? 'continue' : value.job ? 'resume' : 'stop', error => String(error));
         };
         const answer = await settle();
         expect(answer).toContain(outcome);
+        if (state === 'code only') expect(db.query('SELECT event_id FROM events').values().flat()).toEqual(expect.arrayContaining([uuid(1), uuid(2)]));
         expect(!!attemptFile.read(home)).toBe(kept);
         expect(!!readDeploymentRecord(home)?.updateReceipts?.[0]?.settled).toBe(settled);
         expect(db.query<{ result: string | null }, []>('SELECT result FROM server_update_requests').get()?.result ?? null).toBe(result);
-        if (state === 'accepted' && traffic === candidate) {
+        if (state === 'accepted' && !journal && !stage && traffic === candidate) {
+          await expect(createCloudflareDeployment(options)).rejects.toThrow('myco server update');
+          await expect(operateServer({ ...options, ask: async () => 'n' }, 'manual')).rejects.toThrow('Machine here');
+          await operateServer({ ...options, ask: async () => 'yes', releases: async () => (await options.releases()).slice(0, 1) }, 'manual');
+          expect(db.query('SELECT result FROM server_update_requests ORDER BY rowid').values()).toEqual([['abandoned'], ['no_update']]);
+          expect(observe().servingVersion).toBe(candidate);
+        }
+        if (process.platform !== 'win32' && stage === 'completed' && state === 'accepted') {
           // Only the staged release can make the authenticated read.
           await operateServer({ ...options, settings: async () => { throw new Error('protocol_version_unsupported'); } }, 'recover');
           expect(db.query("SELECT result FROM server_update_requests").get()).toEqual({ result: 'updated' });
@@ -133,7 +165,7 @@ it('settles from the server owner and retains only evidence that still needs rec
         if (failure) {
           const kicks: string[] = [];
           const kick = () => kickOperator(home, 'recover', origin, (_cmd, args) => {
-            kicks.push(args[2]!);
+            kicks.push(args.at(-3)!);
             return { started: true, pid: process.pid };
           });
           const advance = () => setSystemTime(Date.now() + 31 * 60_000);
@@ -141,7 +173,7 @@ it('settles from the server owner and retains only evidence that still needs rec
             const errors: string[] = [];
             expect(await loginMember([origin], { mycoHome: home, stderr: line => errors.push(line),
               fetch: Object.assign(async () => { throw new Error('still fenced'); }, { preconnect() {} }) })).toBe(false);
-            expect(errors.join(' ')).toContain('recovering. Try again');
+            expect(errors.join(' ')).toContain('myco server update --target cloudflare');
             kick();
             expect(kicks).toEqual([]);
             advance();
@@ -170,90 +202,6 @@ it('settles from the server owner and retains only evidence that still needs rec
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-
-it('resumes each serving change after a stop and excludes the other operations in a second bound home', async () => {
-  const operations = ['update', 'rollback', 'source', 'create'] as const;
-  const root = allocateOwnedFixture('changes-'), previous = getPluginVersion();
-  setPluginVersion(release);
-  process.env.CLOUDFLARE_API_TOKEN = 'fixture';
-  try {
-    for (const operation of operations) for (const phase of ['intent', 'reserve', 'switch', 'triggers']) {
-      const dir = fs.mkdtempSync(path.join(root, operation)), home = path.join(dir, 'one');
-      const db = schemaSqlite();
-      try {
-        const a = fixtureOptions(dir, home, db), b = fixtureOptions(dir, path.join(dir, 'two'), db);
-        const read = () => readDeploymentRecord(home)!;
-        const owner = { ...operatorTarget(read()), memberId: 'operator', machineId: 'here', fingerprint: 'bound',
-          servingVersion: old, servingRelease: '2.0.0', automaticPickup: true };
-        const row = () => db.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
-        const claim = () => db.query("SELECT json_extract(value,'$.operation') operation FROM schema_meta WHERE key='maintenance_claim'").get();
-        db.run(renderOperatorSql(bindOperatorSql(owner, Date.now())));
-        const binding = { ...owner, generation: row().generation };
-        for (const options of [a, b]) {
-          bindingFile.write(options.mycoHome, binding);
-          writeDeploymentRecord({ ...read(), previousVersionId: candidate }, options.mycoHome);
-        }
-        const request = () => db.run(renderOperatorSql(personRequest(row(), { release, channel: 'stable' }, 'request', Date.now(), owner.memberId)));
-        const job = { ...binding, v: 1, attempt: randomUUID(), id: 'request', release, channel: 'stable',
-          program: operatorProgram(home, release), digest: 'fixture', protocol: SERVER_UPDATE_PROTOCOL } as const;
-        if (operation === 'update') {
-          request();
-          attemptFile.write(home, job);
-        }
-        if (phase === 'intent' && (operation === 'source' || operation === 'update')) {
-          fs.writeFileSync(path.join(dir, 'denied'), operation === 'update' ? 'r2' : 'vectorize');
-        }
-        let stop = true, triggered = false;
-        const runner = a.runner;
-        a.runner = { async run(command, args, options) {
-          if (stop && ((phase === 'intent' && operation !== 'update' && operation !== 'source' && read().updateReceipts?.length) || (phase === 'reserve' && claim()) ||
-              (phase === 'switch' && fs.existsSync(path.join(dir, 'switched'))))) { stop = false; throw new Error('stopped'); }
-          const answer = await runner.run(command, args, options);
-          if (args[2] === 'triggers') {
-            triggered = true;
-            if (stop && phase === 'triggers') throw new Error('stopped');
-          }
-          return answer;
-        } };
-        const run = (options: typeof a, change: typeof operation) => withCloudflareOperation(options.mycoHome, async () => {
-          if (change === 'rollback') return rollbackServer(options);
-          if (change === 'create') return createCloudflareDeployment(options);
-          const record = readDeploymentRecord(options.mycoHome)!;
-          if (change === 'update') return settleAttempt(record, options, 'apply');
-          const result = await settleAttempt(record, options, 'source');
-          if (result.stop || !result.db) throw new Error('Source deployment stopped');
-          return updateCloudflareDeployment({ ...result.db.database, sourceDeploy: true });
-        });
-        const denied = path.join(dir, 'denied');
-        if (fs.existsSync(denied)) {
-          await expect(run(a, operation)).rejects.toThrow('permission denied');
-          fs.unlinkSync(denied);
-        } else await expect(run(a, operation)).rejects.toThrow();
-        expect(read().updateReceipts?.at(-1)?.operation).toBe(operation);
-        expect(claim()).toEqual(phase === 'intent' ? null : { operation });
-        if (phase === 'reserve') {
-          for (const other of operations.toReversed()) {
-            if (other === 'update') {
-              if (operation !== 'update') request();
-              attemptFile.write(b.mycoHome, { ...job, attempt: randomUUID(), program: operatorProgram(b.mycoHome, release) });
-            }
-            await expect(run(b, other)).rejects.toThrow();
-          }
-          expect(claim()).toEqual({ operation });
-          expect(fs.existsSync(path.join(dir, 'switched'))).toBe(false);
-        }
-        stop = false;
-        await run(a, operation);
-        expect([row().servingVersion, row().servingRelease, claim(), triggered]).toEqual([candidate, release, null, true]);
-        expect(fs.readFileSync(path.join(dir, 'switched'), 'utf8')).toBe('activated');
-      } finally { db.close(); }
-    }
-  } finally {
-    setPluginVersion(previous);
-    delete process.env.CLOUDFLARE_API_TOKEN;
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-}, 90_000);
 
 it.skipIf(process.platform === 'win32')('only one operator deploys the requested release through login changes, races and interrupted migration', async () => {
   const root = allocateOwnedFixture('operator-');
@@ -285,6 +233,8 @@ echo '${JSON.stringify(identity)}'
       await operateServer(b, 'setup');
       expect(bindingFile.read(b.mycoHome)?.machineId).toBe('two');
     } finally { delete process.env.CLOUDFLARE_API_TOKEN; }
+    fs.writeFileSync(file('wrangler'), `#!/bin/sh\necho '│ fixture │ ${account} │'\n`, { mode: 0o755 });
+    await operateServer(a, 'setup');
     login(account);
     fs.writeFileSync(file('expired'), '');
     await operateServer(a, 'setup');
@@ -293,13 +243,14 @@ echo '${JSON.stringify(identity)}'
     await operateServer({ ...a, settings: async () => ({ serverUpdatePending: false }),
       runner: { run: async () => { throw new Error('unexpected provider access'); } } }, 'contact');
     await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer(a)).rejects.toThrow('runner update'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(createCloudflareDeployment(a)).rejects.toThrow('runner update'));
     bindingFile.write(b.mycoHome, binding);
     const kicks: string[] = [];
     const due = (reason: 'daily' | 'contact') => kickOperator(a.mycoHome, reason, origin, (_cmd, args) => {
       const held = LifecycleLock.acquire(path.join(a.mycoHome, 'server/cloudflare.lock'), { command: 'operator' });
       if (!held.acquired) throw new Error('operator busy');
       held.lock.release();
-      kicks.push(args[2]!);
+      kicks.push(args.at(-3)!);
       return { started: false };
     });
     due('daily');
@@ -366,7 +317,7 @@ echo '${JSON.stringify(identity)}'
 
     const launches: string[] = [];
     const tick = () => kickOperator(home, 'recover', undefined, (_cmd, args) => {
-      launches.push(args[2]!);
+      launches.push(args.at(-3)!);
       return { started: true, pid: process.pid };
     });
     tick();
@@ -383,7 +334,7 @@ echo '${JSON.stringify(identity)}'
     await runner.idle();
     expect(runner.statusPayload().lastResult).toBeUndefined();
     db.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-    db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed(), machineId: 'other' }, Date.now())));
+    db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed(), machineId: 'other' }, Date.now(), observed())));
     const before = results();
     await operateServer(offline, 'recover');
     expect(attemptFile.read(home)).toBeNull();
@@ -415,16 +366,22 @@ echo '${JSON.stringify(identity)}'
     const commit = 'c'.repeat(40);
     await expect(deploySource(owner, commit)).rejects.toThrow('verified installation');
     if (process.platform === 'darwin' && !process.env.CI) {
-      const version = '0.0.0-dev+fixture.b1';
-      setPluginVersion(version);
-      writeInstallMarker(home, { channel: 'stable', source: 'checkout', bin: process.execPath, version, checkout: root,
-        binary_sha256: await owner.binary.computeSha256(process.execPath), commit });
+      const install = async (version: string) => {
+        setPluginVersion(version);
+        writeInstallMarker(home, { channel: 'stable', source: 'checkout', bin: process.execPath, version, checkout: root,
+          binary_sha256: await owner.binary.computeSha256(process.execPath), commit });
+      };
+      const version = '0.0.0-dev+fixture.b2';
       process.env.MYCO_SOURCE_DEPLOY_COMMIT = commit;
       try {
-        fs.writeFileSync(file('triggers'), '');
-        await expect(deploySource(offline, commit)).rejects.toThrow('during triggers');
+        await install('0.0.0-dev+fixture.b1');
+        db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
+        fs.writeFileSync(file('migration'), '');
+        await expect(deploySource(offline, commit)).rejects.toThrow('migration SQL refused');
         const claim = () => db.query("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get();
         expect(claim()).toBeTruthy();
+        fs.unlinkSync(file('migration'));
+        await install(version);
         await deploySource(offline, commit);
         expect(claim()).toBeNull();
       } finally { delete process.env.MYCO_SOURCE_DEPLOY_COMMIT; }

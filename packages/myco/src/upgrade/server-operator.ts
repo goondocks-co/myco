@@ -9,7 +9,7 @@ import { binarySha256 } from '../install/adoption.js';
 import { readInstallMarker } from '../install/marker-reader.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
-import type { OperatorDatabase } from '../server/cloudflare-operator.js';
+import { observedIdentity, type OperatorDatabase } from '../server/cloudflare-operator.js';
 import { CLAIM_WAIT_MS } from '../server/cloudflare-maintenance.js';
 import { WORKER_UPDATE_RETRY_MS } from '../server/cloudflare-worker-update.js';
 import { D1_UPDATE_CEILING_MS } from '../server/cloudflare-migration-pacing.js';
@@ -22,7 +22,7 @@ import { confirm, type Ask } from '../setup/prompt.js';
 import { fetchMycoReleases } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
 import { resolve, stage } from './server-release.js';
-import { matchesBinding, observation, preflight, settleAttempt, type OperatorOptions, type Opportunity } from './server-program.js';
+import { acceptedUpdate, matchesBinding, observation, preflight, settleAttempt, type OperatorOptions, type Opportunity } from './server-program.js';
 import { attemptFile, bindingFile, operatorHome, pruneOperatorPrograms, type Journal, type Binding } from '../runtime/operator-state.js';
 
 const SETTLEMENT_MS = 10 * D1_STATEMENT_TIMEOUT_MS;
@@ -33,30 +33,40 @@ export const SERVER_PROGRAM_TIMEOUT_MS = PREFLIGHT_AND_ACTIVATION_MS + VECTOR_FI
 export function discoveryDue(binding: Binding, now = Date.now()) {
   return !binding.checked || now < binding.checked || now - binding.checked >= AUTOMATIC_UPDATE_INTERVAL_MS;
 }
-type Options = OperatorOptions & { ask?: Ask };
 
 const consent = (ask: Ask) => confirm(ask, 'Should this machine keep the server up to date?', 'an interactive terminal');
 
 export class ConsentRefused extends Error {}
 
-async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
+async function bind(db: OperatorDatabase, options: OperatorOptions, setup: boolean) {
   const home = options.mycoHome;
   const membership = readDeploymentMembership(db.target.origin, home);
   if (!membership?.memberId) throw new Error('Sign in to this server with myco login before binding its operator.');
   const { machineId, memberId } = membership;
-  const row = await db.read();
+  let row = await db.read();
+  if (row.state === 'accepted') throw acceptedUpdate(row);
   const pickup = setup || (options.ask && await consent(options.ask));
   if (!pickup && (row.fingerprint || !options.ask)) {
     throw new Error('Run myco server update on the bound machine or bind this machine at a terminal.');
   }
   const automatic = pickup && options.ask && await confirm(options.ask,
     'Update it automatically when a release comes out on its channel?', 'an interactive terminal');
-  const live = await db.live();
-  await db.confirm(live.servingRelease);
   const proof = randomUUID();
+  const revision = row.revision;
   const disable = !!pickup && automatic === false;
-  const fingerprint = createHash('sha256').update(JSON.stringify(disable ? [proof, row.revision, false] : [proof, automatic ? row.revision : null])).digest('hex');
-  const receipt = await db.write(bindOperatorSql({ machineId, memberId, fingerprint, ...live }, Date.now()));
+  const fingerprint = createHash('sha256').update(JSON.stringify(disable ? [proof, revision, false] : [proof, automatic ? revision : null])).digest('hex');
+  const writeBinding = async () => {
+    const live = await db.live();
+    await db.confirm(live.servingRelease);
+    return db.write(bindOperatorSql({ machineId, memberId, fingerprint, ...live }, Date.now(), observedIdentity(row)));
+  };
+  let receipt = await writeBinding();
+  if (!receipt) {
+    row = await db.read();
+    if (row.state === 'accepted') throw acceptedUpdate(row);
+    if (!pickup && row.fingerprint) throw new Error('Another machine holds this server.');
+    receipt = await writeBinding();
+  }
   if (!receipt) throw new Error('A server update is already active.');
   if (!receipt.generation) throw new Error('The server did not confirm the operator generation.');
   const binding = { ...db.target, machineId, memberId, fingerprint, generation: receipt.generation, automaticPickup: !!pickup };
@@ -64,7 +74,7 @@ async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
   if (automatic || disable) {
     try {
       if (!options.setAutomatic) throw new Error('This program cannot change the automatic update setting.');
-      await options.setAutomatic(binding.origin, { proof, revision: row.revision, ...(disable && { automatic: false as const }) });
+      await options.setAutomatic(binding.origin, { proof, revision, ...(disable && { automatic: false as const }) });
       if (disable) bindingFile.write(home, binding);
     } catch (error) {
       const status = disable ? 'This machine is bound. Pickup is paused until you turn off automatic updates and bind again.' : 'This machine is bound and can pick up requests.';
@@ -74,13 +84,10 @@ async function bind(db: OperatorDatabase, options: Options, setup: boolean) {
   return binding;
 }
 
-async function prepare(db: OperatorDatabase, binding: Binding, options: Options, mode: Opportunity) {
+async function prepare(db: OperatorDatabase, binding: Binding, options: OperatorOptions, mode: Opportunity) {
   const home = options.mycoHome;
   let row = await observation(db, binding);
-  const live = await db.live();
-  if (live.servingVersion !== row.servingVersion || live.servingRelease !== row.servingRelease) {
-    throw new Error('The serving Worker no longer matches the operator record.');
-  }
+  const live = { servingVersion: row.servingVersion, servingRelease: row.servingRelease };
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
   let releases: GitHubRelease[] | undefined;
   const due = discoveryDue(binding);
@@ -126,7 +133,7 @@ async function prepare(db: OperatorDatabase, binding: Binding, options: Options,
   return stage(options, attempt, releases, refuse);
 }
 
-async function start(record: DeploymentRecord, options: Options, mode: Opportunity) {
+async function start(record: DeploymentRecord, options: OperatorOptions, mode: Opportunity) {
   const home = options.mycoHome;
   const settled = await settleAttempt(record, options, mode);
   if (settled.stop) return settled.job;
@@ -163,7 +170,7 @@ async function start(record: DeploymentRecord, options: Options, mode: Opportuni
   return prepare(db, binding, options, mode);
 }
 
-export async function operateServer(options: Options, mode: Opportunity) {
+export async function operateServer(options: OperatorOptions, mode: Opportunity) {
   const home = options.mycoHome;
   const job = await withCloudflareOperation(home, async () => {
     const record = readDeploymentRecord(home);
@@ -204,6 +211,7 @@ export async function deploySource(options: OperatorOptions, commit: string) {
     const result = await updateCloudflareDeployment({ ...db.database, sourceDeploy: true });
     for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
     if (!result.versionId) throw new Error('Missing source deployment version.');
+    if (settled.binding) await observation(db, settled.binding);
   }));
   if (pending) {
     if (pending.job) await launch(options, pending.job);

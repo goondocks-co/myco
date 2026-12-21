@@ -136,6 +136,13 @@ export async function observeCloudflareMaintenance(
   }
 }
 
+export async function requireClearCloudflareMaintenance(options: MaintenanceDatabase, action: 'create', record: DeploymentRecord): Promise<MaintenanceState> {
+  const state = await observeCloudflareMaintenance(options, action);
+  if (state.claim !== null) refuseCloudflareClaim(state, action, record);
+  if (openCloudflareUpdate(record) !== undefined) throw new CloudflareMaintenanceRefused(`Cloudflare create refused because an update is pending on this machine. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+  return state;
+}
+
 export function requireCloudflareUpdateDatabase(state: MaintenanceState, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): void {
   if (state.deploymentId !== receipt.deploymentId || record.databaseId !== receipt.databaseId) {
     const next = state.claim?.owner === receipt.owner ? MANUAL_CLAIM_RECOVERY : `Run ${CLOUDFLARE_STATUS_COMMAND}.`;
@@ -146,10 +153,7 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
   now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
-  const insert = takeClaimSql({
-    admission: { operation: receipt.operation, binding: receipt.binding ?? null, requestId: receipt.requestId },
-    owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId,
-  });
+  const insert = takeClaimSql({ owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
   const now = wait.now ?? Date.now;
   const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
   const deadline = now() + CLAIM_WAIT_MS;
@@ -164,6 +168,7 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
   }
   let lastCount = 0;
   let verifiedEmpty = false;
+  let retriedClear = false;
   try {
     while (now() < deadline) {
       let failure: Error | undefined;
@@ -200,7 +205,10 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       lastCount = blocker.leases;
-      if (!lastCount && receipt.binding !== undefined) throw new Error('Deployment admission refused. Check the operator binding and server update request.');
+      if (!lastCount && !retriedClear) {
+        retriedClear = true;
+        continue;
+      }
       if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
       await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
     }
