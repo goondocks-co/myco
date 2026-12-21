@@ -1,6 +1,8 @@
+import { compareReleaseVersions } from '../../scripts/release-policy.mjs';
+import { localRecovery, localFloor } from './local-recovery.js';
 import { readDeploymentMembership } from '../member/registry.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
-import { operatorState } from '../runtime/operator-state.js';
+import { operatorState, pruneLocalHandoffs } from '../runtime/operator-state.js';
 import { LOCAL_UPDATE_RECOVERY, localDatabase, localTarget } from '../server/local-operator.js';
 import { localServiceSpec } from '../server/local-lifecycle.js';
 import { localProgram } from '../server/local-program.js';
@@ -21,18 +23,24 @@ export function nativeOperator(options: NativeOptions): Operator {
       return !!member && (member.machineId !== binding.machineId || member.memberId !== binding.memberId);
     },
     async connect() {
+      if (!options.replacement) pruneLocalHandoffs(home);
       const db = localDatabase(home, deps);
       return {
         ...db,
         recovery: LOCAL_UPDATE_RECOVERY,
-        async manual(row, binding, retire) {
-          if (await db.available() && row && (row.fingerprint || readDeploymentMembership(target.origin, home)?.memberId)) {
+        serving: async () => (await db.inspect()).serving,
+        async manual(row, binding) {
+          const { registered, serving, answering } = await db.inspect();
+          if (!options.replacement && serving && row && (row.fingerprint || readDeploymentMembership(target.origin, home)?.memberId)) {
             if (!options.ask && row.fingerprint && !binding) {
               throw new Error('Run myco server update on the bound machine or bind this machine at a terminal.');
             }
             return;
           }
-          const applied = await outsideRunnerUpdate(home, () => db.replace(retire));
+          const launch = await localRecovery(options, target, registered, row);
+          if (launch) return launch;
+          const replace = () => db.replace(!!row?.attempt);
+          const applied = await (answering ? outsideRunnerUpdate(home, replace) : replace());
           options.report?.(`Deployment updated. ${applied} schema steps applied.`);
           return localProgram(home) ? 'service' : 'volume';
         },
@@ -46,6 +54,11 @@ export function nativeOperator(options: NativeOptions): Operator {
         async activate({ job, held, equal }) {
           if (equal) return;
           if (!job?.program) throw new Error('Missing server update program.');
+          const registered = installedServiceProgram(localServiceSpec(home, deps), deps.service);
+          const floor = localFloor(home, registered, null);
+          if (floor !== 'source' && compareReleaseVersions(held.release, floor) < 0) {
+            throw new Error(`A newer program (${floor}) owns this volume. Run myco server update --target local.`);
+          }
           return db.deploy({
             program: job.program, release: held.release,
             restart: !!job.restart, beforeSchema: job.beforeSchema,

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import type { Database } from 'bun:sqlite';
 import { expect, it, setSystemTime } from 'bun:test';
@@ -8,7 +9,7 @@ import {
   acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { runnerRelease, shellBinary, healthyLocal } from '../helpers/runner-update.js';
+import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { createRunnerUpdateController, outsideRunnerUpdate } from '@myco/runner/update.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
@@ -337,8 +338,11 @@ echo '${JSON.stringify(identity)}'
     runner.queueManual();
     expect(await outsideRunnerUpdate(home, () => runner.idle())).toBe('continue');
     expect(await runner.idle()).toBe('restart');
-    await healthyLocal({ home, binaryPath });
-    expect(runnerProgramVersion(binaryPath)).toBe('2.1.1');
+    await withoutRunnerContact(home, async () => {
+      expect(runnerProgramVersion(binaryPath)).toBe('2.1.1');
+      expect(attemptFile.read(home)).toEqual(staged);
+    });
+    expect(runnerProgramVersion(binaryPath)).toBe('2.1.0');
     expect(attemptFile.read(home)).toEqual(staged);
     db.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
     db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed(), machineId: 'other' }, Date.now(), observed())));
@@ -420,8 +424,10 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     const file = (part: string) => path.join(at, part);
     let live = db = budgetD1Database(file('database'));
     live.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
-    const operator = (home: string) => ({ ...fixtureOptions(at, file(home), live), ask: async () => 'yes',
-      releases: async () => (await fixtureOptions(at, file(home), live).releases()).slice(0, 1) });
+    const operator = (home: string) => {
+      const options = fixtureOptions(at, file(home), live);
+      return { ...options, ask: async () => 'yes', releases: async () => (await options.releases()).slice(0, 1) };
+    };
     return { file, operator, serving: () => fs.existsSync(file('switched')) ? release : '2.0.0',
       one: <T>(sql: string) => live.query<{ value: T }, []>(sql).get()?.value, run: (sql: string) => live.run(sql),
       restore(options: ReturnType<typeof operator>) {
@@ -449,6 +455,47 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(SERVER_SCHEMA_VERSION - 1)]);
       await operateServer(one, 'manual');
       expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
+    }
+
+    for (const phase of ['broken', 'lost', 'bad-settings']) {
+      const stuck = begin('forward-' + phase, SERVER_SCHEMA_VERSION - 1);
+      const initial = stuck.operator('one');
+      const later = { ...initial, releases: async () => [{ ...(await initial.releases())[0]!, tag_name: 'myco/v2.1.0' }] };
+      await operateServer(initial, 'setup');
+      fs.writeFileSync(stuck.file(phase), '');
+      await expect(operateServer(initial, 'manual')).rejects.toThrow(
+        phase === 'broken' ? 'candidate cannot serve' : phase === 'lost' ? 'interrupted' : 'unauthorized');
+      const results = () => db!.query('SELECT state,release,result FROM server_update_requests ORDER BY rowid').values();
+      const prior = readDeploymentRecord(initial.mycoHome)!.updateReceipts!.at(-1)!;
+      expect(stuck.one(version)).toBe(String(SERVER_SCHEMA_VERSION));
+      await expect(rollbackServer(initial)).rejects.toThrow('from schema');
+      if (phase === 'bad-settings') {
+        expect(stuck.one(claim)).toBeUndefined();
+        await operateServer(later, 'manual');
+        expect(results()).toEqual([['settled', release, 'abandoned'], ['settled', '2.1.0', 'updated']]);
+      } else {
+        const hold = stuck.one<string>(claim)!;
+        fs.writeFileSync(stuck.file('guard'), hold);
+        if (phase === 'broken') {
+          await expect(operateServer(later, 'daily')).rejects.toThrow('candidate cannot serve');
+          await expect(operateServer(stuck.operator('two'), 'manual')).rejects.toThrow('Machine one');
+          expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
+          await operateServer(later, 'manual');
+        } else {
+          const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/operator-program.ts'), stuck.file(''), 'advance'],
+            { env: { ...process.env, MYCO_HOME: initial.mycoHome }, timeout: 15_000 });
+          expect(child.signal).toBe('SIGKILL');
+          expect(stuck.one(claim)).toBe(hold);
+          expect(results()).toEqual([['accepted', '2.1.0', 'recovery_needed']]);
+          await operateServer(later, 'recover');
+        }
+        expect(results()).toEqual([['settled', '2.1.0', 'updated']]);
+        expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts).toMatchObject([{
+          owner: prior.owner, point: prior.point, predecessor: old, replacedCandidate: candidate, release: '2.1.0', settled: true,
+        }]);
+      }
+      expect(stuck.one(claim)).toBeUndefined();
+      expect(stuck.one('SELECT serving_release value FROM server_operator')).toBe('2.1.0');
     }
 
     const automatic = begin('automatic');

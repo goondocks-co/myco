@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { expect, it } from 'bun:test';
-import { run } from '@myco/cli/server.js';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { installService, stopService, servicePaths, serviceOutput } from '@myco/server/service.js';
@@ -28,27 +27,19 @@ it('admits a native update before stopping and proves serving after completion',
     sqlite.query("UPDATE schema_meta SET value = ? WHERE key = 'version'").run(String(SERVER_SCHEMA_VERSION));
     sqlite.close();
   }
-  const selectedHome = process.env.MYCO_HOME;
-  try {
-    process.env.MYCO_HOME = f.home;
-    await run(['update', '--target', 'local'], { local: f.deps });
-    await run(['install', '--target', 'local'], { local: f.deps });
-    expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
-  } finally {
-    if (selectedHome === undefined) delete process.env.MYCO_HOME;
-    else process.env.MYCO_HOME = selectedHome;
-  }
+  await updateLocalService(f.home, f.deps);
+  expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
 });
 
-it('restores the previous service after a migration failure leaves its schema unchanged', async () => {
+it('keeps an unproven predecessor stopped even when migration leaves the schema unchanged', async () => {
   const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
   const sqlite = new Database(f.paths.databasePath);
   sqlite.exec('PRAGMA journal_mode = WAL');
   sqlite.exec('BEGIN IMMEDIATE');
   try {
     installService(f.spec, f.deps.service);
-    await expect(updateLocalService(f.home, f.deps)).rejects.toThrow('the previous service is answering again');
-    expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
+    await expect(updateLocalService(f.home, f.deps)).rejects.toThrow('No proven previous program');
+    expect(f.platform.running.has(f.spec.unit.label)).toBe(false);
   } finally { sqlite.exec('ROLLBACK'); sqlite.close(); }
 });
 
@@ -97,7 +88,7 @@ it('reports a completed schema update and an unanswered service without suggesti
   }).catch(error => error);
   expect(failure.message).toContain('schema advanced');
   expect(failure.message).toContain(servicePaths(f.spec, 'darwin').errLog);
-  expect(failure.message).toContain('myco update, then run myco server update --target local');
+  expect(failure.message).toContain('When a fixed release is published, run myco server update --target local');
   expect(failure.message).not.toContain('restore');
   expect(failure.message).not.toContain('artifact');
 });

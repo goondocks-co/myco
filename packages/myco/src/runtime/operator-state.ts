@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { isProcessAlive } from '@goondocks/myco-shared';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { releaseKey } from '../../scripts/release-policy.mjs';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -57,6 +58,27 @@ function localFile<T>(name: string, schema: z.ZodType<T>, directory: (home: stri
     clear(home: string) { fs.rmSync(file(home), { force: true }); },
   };
 }
+const replacementRoot = (home: string) => path.join(serverProgramRoot(home, 'local'), 'handoffs');
+
+export function localHandoff(home: string, id: string) {
+  const root = path.join(replacementRoot(home), z.string().uuid().parse(id));
+  const file = localFile('handoff.json', local.extend({
+    parent: z.number().int().positive(), release: word, digest: word, protocol: z.number().int(), expected: word,
+  }), () => root);
+  return { root, read: () => file.read(home), write: (value: Parameters<typeof file.write>[1]) => file.write(home, value),
+    clear: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+export function pruneLocalHandoffs(home: string) {
+  const root = replacementRoot(home);
+  if (!fs.existsSync(root)) return;
+  for (const id of fs.readdirSync(root)) {
+    const handoff = localHandoff(home, id);
+    const saved = handoff.read();
+    if (!saved || !isProcessAlive(saved.parent)) handoff.clear();
+  }
+}
+
 const INITIAL_RECOVERY_MS = 30 * 60_000;
 const MAX_RECOVERY_MS = 24 * 60 * 60_000;
 

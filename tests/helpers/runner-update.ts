@@ -49,3 +49,16 @@ export async function healthyLocal(f: { home: string; binaryPath: string }) {
     probe: runnerCurrentReleaseProbe, removeGuardian,
   });
 }
+
+export async function withoutRunnerContact(home: string, duringTrial?: () => Promise<void>) {
+  let clock = 0, running = true;
+  await runRunnerUpdateHelper(runnerUpdateStatePath(home), {
+    now: () => clock, presence: () => 'absent', probe: runnerCurrentReleaseProbe, removeGuardian,
+    stop: () => { running = false; }, stopped: () => !running, start: () => { running = true; return installGuardian(); },
+    wait: async () => {
+      if (clock) throw new Error('runner health watch exceeded the contact deadline');
+      await duringTrial?.();
+      clock += 100_000;
+    },
+  });
+}

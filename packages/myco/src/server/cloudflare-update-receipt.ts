@@ -29,6 +29,7 @@ export interface CloudflareUpdateReceipt {
   predecessorRelease?: string;
   predecessorFenced?: true;
   candidate?: string;
+  replacedCandidate?: string;
   stage: UpdateStage;
   preClaimProbe?: true;
   probeIssue?: string;
@@ -37,6 +38,10 @@ export interface CloudflareUpdateReceipt {
   reached?: number;
   activationSent?: true;
   closedAt?: number;
+}
+
+export function expectedTraffic(receipt: Pick<CloudflareUpdateReceipt, 'candidate' | 'predecessor' | 'replacedCandidate'>, version: string | null) {
+  return !!version && (version === receipt.predecessor || version === receipt.candidate || version === receipt.replacedCandidate);
 }
 
 export const closedCloudflareUpdate = (receipt: CloudflareUpdateReceipt): boolean =>

@@ -1,9 +1,9 @@
 import { operatorState } from '../runtime/operator-state.js';
 import type { HostedOptions, Operator } from './operator-target.js';
-import { beginCloudflareUpdate } from '../server/cloudflare-claimed-update.js';
+import { beginCloudflareUpdate, requireCloudflareUpdateState } from '../server/cloudflare-claimed-update.js';
 import { migrationRefused } from '../server/cloudflare-schema.js';
 import { peopleUnplaced, readCloudflareMaintenance, releaseCloudflareClaim, requireCloudflareUpdateDatabase } from '../server/cloudflare-maintenance.js';
-import { CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
+import { CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY, expectedTraffic, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import { readDeploymentRecord, writeDeploymentRecord } from '../server/cloudflare.js';
 import { operatorDatabase, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
 import { bootstrapCloudflareUpdates, rollbackCloudflareDeployment, cloudflareUpdateLines, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
@@ -58,6 +58,24 @@ export function hostedOperator(options: HostedOptions): Operator {
       return {
         ...db,
         recovery: MANUAL_CLAIM_RECOVERY,
+        async serving() {
+          if ((await readCloudflareMaintenance(database)).claim) return;
+          return (await db.live()).servingRelease;
+        },
+        async forward(receipt) {
+          const state = await readCloudflareMaintenance(database);
+          const saved = evidence.find(entry => entry.owner === receipt?.owner);
+          if (saved) requireCloudflareUpdateState(record, saved, state);
+          const serving = await db.traffic();
+          if (saved && expectedTraffic(saved, serving)) {
+            if (state.claim) return 'claimed';
+            const activated = ['serving', 'released', 'completed'].includes(saved.stage);
+            if (serving === (activated ? saved.candidate : saved.predecessor) ||
+                (saved.activationSent && serving === saved.candidate)) return 'restart';
+          }
+          if (!receipt && !state.claim && serving === (await db.read()).predecessor) return 'restart';
+          throw new Error('Cannot confirm the accepted update’s claim and traffic. Run myco server status --target cloudflare.');
+        },
         unchanged: (attempt, error) => unchangedFailure(home, db, attempt, error),
         notice: error => error instanceof WorkerUpdateStopped && error.phase === 'triggers'
           ? 'Trigger deployment failed. Run myco server update --target cloudflare to resume.' : undefined,
@@ -106,8 +124,8 @@ export function hostedOperator(options: HostedOptions): Operator {
           if (equal) return;
           if (!complete) {
             const serving = await db.traffic();
-            if (!serving || (serving !== held.servingVersion && serving !== candidate)) throw new Error('Unexpected serving version. Check myco server status.');
-            const result = await updateCloudflareDeployment({ ...db.database, cpuLimit: held.cpuLimit, admission: { attempt } });
+            if (!expectedTraffic(receipt ?? { predecessor: held.servingVersion }, serving)) throw new Error('Unexpected serving version. Check myco server status.');
+            const result = await updateCloudflareDeployment({ ...db.database, cpuLimit: held.cpuLimit, admission: { attempt, release: held.release } });
             for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
             candidate = result.versionId ?? undefined;
           }

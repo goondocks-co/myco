@@ -4,7 +4,7 @@ import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
 import { operatorState, type Journal } from '../runtime/operator-state.js';
 import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from './apply-binary.js';
 import { fetchMycoReleases } from './release-resolver.js';
-import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type GitHubRelease } from './release-assets.js';
+import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from './release-assets.js';
 
 export type ReleaseOptions = {
   mycoHome: string;
@@ -40,15 +40,19 @@ async function stageRelease(home: string, attempt: Pick<Journal, 'target' | 'cha
     throw new Error('Recovery needs the requested release on this machine.');
   }
   const binary = options.binary ?? DEFAULT_BINARY_UPDATE_DEPS;
-  const root = operatorHome(home);
+  await downloadProgram(operatorHome(home), refs, binary, refuse);
+  const program = operatorProgram(home, attempt.release);
+  return { program, digest: await binary.computeSha256(program) };
+}
+
+export async function downloadProgram(root: string, refs: AssetRefs, binary: StageBinaryDeps = DEFAULT_BINARY_UPDATE_DEPS,
+  refuse?: (reason: UpdateReason) => Promise<never>) {
   const staged = await stageBinary({ refs, platform: process.platform, home: root, localAppData: root,
     signal: AbortSignal.timeout(10 * 60_000) }, binary);
   if ('error' in staged) {
     if (refuse && staged.verificationFailed) return refuse('verification_failed');
     throw new Error(staged.error);
   }
-  const program = operatorProgram(home, attempt.release);
-  return { program, digest: await binary.computeSha256(program) };
 }
 
 export function restoreServerRelease(home: string, release: string, options: Pick<ReleaseOptions, 'releases' | 'binary'> = {}) {

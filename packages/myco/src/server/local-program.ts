@@ -4,12 +4,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import { servingRelease, servingName } from '@goondocks/myco-shared/server-update';
 import { getMachineId } from '../machine-id.js';
-import { placeExecutable, readyExecutable } from '../install/place-binary.js';
+import { binarySha256, placeExecutable, readyExecutable } from '../install/place-binary.js';
 import { serverProgramPath, serverProgramRoot } from '../paths/server-program.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { getPluginVersion } from '../version.js';
-import { assertInstalledBinary, defaultSpec, POWERSHELL_READ_TIMEOUT_MS, platformRunner, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
-import { compareReleaseVersions } from '../../scripts/release-policy.mjs';
+import { assertInstalledBinary, defaultSpec, installedServiceProgram, POWERSHELL_READ_TIMEOUT_MS, platformRunner, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
 
 const pin = z.object({ release: servingName, owner: z.string().min(1) });
 const pinFile = (home: string) => path.join(serverProgramRoot(home, 'local'), 'program.json');
@@ -57,21 +56,17 @@ export function plannedLocalProgram(home: string, requested?: string) {
   return { release, program: serverProgramPath(home, 'local', release), installed: selected?.release === release };
 }
 
-export function machineRelease(home: string) {
-  const selected = localProgram(home);
-  const release = servingRelease(getPluginVersion());
-  if (selected && selected.release !== 'source' && (release === 'source' || compareReleaseVersions(release, selected.release) < 0)) {
-    throw new Error(`This server already uses ${selected.release}. Please run myco update first, then myco server update --target local.`);
-  }
-  return release;
-}
-
 export function ensureLocalProgram(spec: ServiceSpec, service: ServiceOptions = {}, source = spec.binaryPath, requested?: string) {
   const platform = service.platform ?? process.platform;
   const home = spec.env.MYCO_HOME!;
   const { release, program, installed } = plannedLocalProgram(home, requested);
-  if (!installed || !fs.statSync(program, { throwIfNoEntry: false })?.isFile()) {
+  const exists = fs.statSync(program, { throwIfNoEntry: false })?.isFile();
+  const reuse = exists && (requested ? binarySha256(program) === binarySha256(source) : installed);
+  if (!reuse) {
     if (release !== servingRelease(getPluginVersion())) throw new Error('Restore the selected server release with myco server update --target local.');
+    if (exists && installedServiceProgram(spec, service) === program && statusOfService(spec, service).running) {
+      throw new Error('The active service program differs from the selected copy. Stop the service and run myco server update --target local.');
+    }
     assertInstalledBinary(source, platform);
     const run = service.runner;
     placeExecutable(source, program, { ready: file => readyExecutable(file, platform, run && ((cmd, args) => {

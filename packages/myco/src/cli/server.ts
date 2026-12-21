@@ -86,7 +86,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           With --target cloudflare: the record and the deployed version.
                                           Inspect one page of rebuild metadata.
                                           --account-id selects the hosted account.
-  update --target local                   Update the local server, or restart it with this machine’s program if down.
+  update --target local                   Update or recover the local server on its release channel.
   update --target cloudflare [--cpu-limit] Resume an interrupted update or install the requested release.
                                           With no request, check the server's release channel.
                                           Older servers first install support for update requests.

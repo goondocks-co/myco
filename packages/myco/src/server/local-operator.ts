@@ -6,6 +6,7 @@ import { operatorAccess, OperatorRefusal } from './cloudflare-operator.js';
 import { assertRecordServable, localDeploymentId, peekLocalPaths, readLocalRecord } from './local.js';
 import { localOwner, localProgram, ownsService, selectLocalProgram } from './local-program.js';
 import { liveServeHolder, localServiceSpec, type LocalPrepareDeps } from './local-lifecycle.js';
+import { getPluginVersion } from '../version.js';
 import { LocalVolume } from './local-volume.js';
 import { assertServiceTargetHome, completeServerTaskUpdate, installedServiceProgram } from './service.js';
 import { type LocalChange, updateLocalService } from './local-update.js';
@@ -51,16 +52,22 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
   const requirePin = () => {
     if (!ownedPin()) throw new ServiceRefusal('The server program is missing. Run myco server update --target local.');
   };
-  const service = () => {
+  const service = (optional = false) => {
     check();
     const spec = localServiceSpec(home, deps);
-    const holder = liveServeHolder(paths.root);
-    if (!holder) throw new Error('The service is not running. Run myco server update --target local.');
-    if (!ownsService(spec, holder.pid, deps.service)) {
-      throw new ServiceRefusal('This process is running in a terminal or under another account. Stop it and run myco server update --target local as the service owner.');
-    }
     assertServiceTargetHome(spec, deps.service);
-    return spec;
+    for (let retries = 2; retries >= 0; retries--) {
+      const holder = liveServeHolder(paths.root);
+      if (!holder) {
+        if (optional) return;
+        throw new Error('The service is not running. Run myco server update --target local.');
+      }
+      if (ownsService(spec, holder.pid, deps.service)) return spec;
+      if (liveServeHolder(paths.root)?.pid === holder.pid) {
+        throw new ServiceRefusal('This process is running in a terminal or under another account. Stop it and run myco server update --target local as the service owner.');
+      }
+    }
+    throw new ServiceRefusal('The serving process keeps changing. Run myco server update --target local again.');
   };
   const live = async () => {
     requirePin();
@@ -71,8 +78,8 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
     return { servingVersion: release, servingRelease: release };
   };
   const resumed = async (release: string, program: string, predecessor: string) => {
-    if (!liveServeHolder(paths.root)) return false;
-    const spec = service();
+    const spec = service(true);
+    if (!spec) return false;
     const serving = await listener.release();
     if (serving === release && installedServiceProgram(spec, deps.service) === program) {
       selectLocalProgram(home, release);
@@ -84,22 +91,33 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
   };
   return {
     ...access, target, live,
-    async available() {
+    async inspect() {
       const pin = ownedPin();
-      if (!liveServeHolder(paths.root)) return false;
-      service();
-      if (!pin) return false;
-      try { return !!await listener.release(); }
-      catch (error) {
-        deps.log?.('Local health check failed: ' + String(error));
-        return false;
+      const active = service(true);
+      const registered = installedServiceProgram(active ?? localServiceSpec(home, deps), deps.service);
+      let health;
+      if (active) {
+        try { health = await listener.release(); }
+        catch (error) { deps.log?.('Local health check failed: ' + String(error)); }
       }
+      const serving = health && pin && pin.program === registered && servingRelease(health) === pin.release ? pin.release : undefined;
+      return { registered, serving, answering: !!health };
     },
-    replace(retire: (write: typeof access.write) => Promise<void>) {
-      return updateLocalService(home, deps, undefined, () => {
-        check();
-        return retire(operatorAccess(execute, target.origin).write);
-      });
+    async replace(accepted: boolean) {
+      const applied = await updateLocalService(home, deps, undefined, { check, restart: accepted });
+      const selected = ownedPin();
+      if (selected || accepted || installedServiceProgram(localServiceSpec(home, deps), deps.service)) {
+        if (!selected || selected.release !== servingRelease(getPluginVersion())) {
+          throw new ServiceRefusal('The selected service program changed. Run myco server update --target local.');
+        }
+        const spec = service()!;
+        if (installedServiceProgram(spec, deps.service) !== selected.program) {
+          throw new ServiceRefusal('The service registration changed. Run myco server update --target local.');
+        }
+        const release = servingRelease(await listener.release() ?? '');
+        if (release !== selected.release) throw new ServiceRefusal(`Expected ${selected.release}, but the service reported ${release || 'no release'}. Run myco server update --target local.`);
+      }
+      return applied;
     },
     refusal: (error: unknown) => error instanceof ServiceRefusal ? 'manual_update' as const : undefined,
     schema: () => stampedSchemaVersion(paths.databasePath, deps.native),
@@ -110,7 +128,7 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
       if (!change.restart && (await live()).servingRelease !== predecessor) {
         throw new Error('Unexpected local service release.');
       }
-      await updateLocalService(home, deps, { ...change, predecessor, beforeStop(schema) { check(); change.beforeStop(schema); } });
+      await updateLocalService(home, deps, { ...change, predecessor, beforeStop(schema) { check(); change.beforeStop(schema); } }, { check });
       service();
       await listener.confirm(change.release);
       return change.release;

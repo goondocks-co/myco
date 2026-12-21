@@ -84,8 +84,8 @@ it('adopts before refreshing agents and tells a Deployment operator how to updat
   });
   expect(events).toEqual(['verify', 'adopt', 'refresh']);
   expect(output.join('\n')).toContain('from 2.0.0-alpha.2 to 2.0.0-alpha.3 on channel alpha');
-  expect(output).toContain('Update the native Deployment to match the new binary. Run myco server update --target local.');
-  expect(output).toContain('Update the Cloudflare Deployment to match the new binary. Run myco server update --target cloudflare.');
+  expect(output).toContain('To update the local server now, run myco server update --target local.');
+  expect(output).toContain('To update the Cloudflare server now, run myco server update --target cloudflare.');
   expect(output.join('\n')).toContain('Agents refreshed: yes.');
   expect(readUpdateNotice(home, '2.0.0-alpha.2')).toContain('myco update');
   const running = getPluginVersion();
@@ -294,7 +294,7 @@ it('routes a source candidate through the installed runner owner', async () => {
   expect(queued).toBe(true);
   expect(output.join('\n')).toContain('source replacement queued');
   expect(output.join('\n')).toContain('Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-  expect(output.join('\n')).toContain('After the binary update, run myco server update --target local.');
+  expect(output.join('\n')).toContain('To update the local server now, run myco server update --target local.');
 });
 
 it('refuses incomplete or conflicting source intents before updating', async () => {

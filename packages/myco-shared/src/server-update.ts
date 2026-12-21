@@ -215,13 +215,21 @@ export function refuseServerUpdateSql(held: UpdateAttempt, reason: UpdateReason,
   };
 }
 
+export function advanceServerUpdateSql(held: UpdateAttempt & UpdateTarget & Pick<Observation, 'configuredChannel'>, release: string): OperatorSql | null {
+  if (updateEligibility(release, held.release, held.channel) !== 'newer') return null;
+  return {
+    sql: operatorStatements.advance,
+    values: [...identity(held), held.configuredChannel, held.id, held.attempt, held.release, held.channel, release],
+  };
+}
+
 /** Recovery keeps the attempt exclusive until its owner settles or explicitly abandons it. */
-export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt' | 'generation'>, outcome: UpdateResult, now: number): OperatorSql {
+export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt' | 'generation'> & Pick<UpdateTarget, 'release'>, outcome: UpdateResult, now: number): OperatorSql {
   const success = outcome.result === 'updated' || outcome.result === 'no_update';
   return {
     sql: operatorStatements.report,
     values: [held.id, held.attempt, outcome.result, ...(!success ? explanation(outcome.reason) : [null, null]),
-      now, outcome.result === 'updated' ? outcome.successor : null, held.generation],
+      now, outcome.result === 'updated' ? outcome.successor : null, held.generation, held.release],
   };
 }
 
@@ -262,11 +270,16 @@ export const operatorStatements = {
   refuse: `UPDATE server_update_requests SET state='settled',attempt=?5,predecessor=?2,reported_at=?7,
         result='refused',reason=?8,next_step=?9
       WHERE ${pending} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator}) RETURNING id`,
+  advance: `UPDATE server_update_requests SET release=?10
+      WHERE id=?6 AND state='accepted' AND attempt=?7 AND predecessor=?2 AND release=?8 AND channel=?9
+      AND protocol=${SERVER_UPDATE_PROTOCOL} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator} AND ${policy})
+      AND EXISTS (SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?7 AND json_extract(value,'$.operation')='update')
+      RETURNING id`,
   report: `UPDATE server_update_requests SET result=?3,reason=?4,next_step=?5,reported_at=?6,
         state=CASE WHEN ?3='recovery_needed' THEN 'accepted' ELSE 'settled' END, successor=?7
-      WHERE id=?1 AND state='accepted' AND attempt=?2 AND (?3<>'updated' OR length(?7)>0)
+      WHERE id=?1 AND state='accepted' AND attempt=?2 AND release=?9 AND (?3<>'updated' OR length(?7)>0)
         AND EXISTS (SELECT 1 FROM server_operator WHERE generation=?8)
-        AND (?3 NOT IN ('updated','no_update') OR ${unfenced})
+        AND (?3 NOT IN ('updated','no_update','abandoned') OR ${unfenced})
         AND (?3<>'no_update' OR release=(SELECT serving_release FROM server_operator))
         AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
   reconcile: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL

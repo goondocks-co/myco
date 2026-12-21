@@ -18,13 +18,13 @@ type CommonOptions = ReleaseOptions & {
   setAutomatic?: (origin: string, body: { proof: string; revision: number; automatic?: false }) => Promise<void>;
 };
 export type HostedOptions = CommonOptions & LifecycleOptions & { versionId?: string; message?: string; local?: never };
-export type NativeOptions = CommonOptions & { local: LocalPrepareDeps; report?: (line: string) => void; cpuLimit?: never };
+export type NativeOptions = CommonOptions & { local: LocalPrepareDeps; replacement?: string; report?: (line: string) => void; cpuLimit?: never };
 export type OperatorOptions = HostedOptions | NativeOptions;
 export type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
-export type Launch = Pick<Journal, 'program' | 'attempt'>;
+export type Launch = Pick<Journal, 'program' | 'attempt'> & { replacement?: true };
 export type Evidence = {
   owner: string; requestId?: string; generation?: string; release: string; predecessor: string;
-  candidate?: string; cpuLimit?: boolean; stage: string;
+  candidate?: string; replacedCandidate?: string; cpuLimit?: boolean; stage: string;
 };
 export type Change = {
   held: Binding & Pick<Journal, 'attempt' | 'id' | 'servingVersion' | 'servingRelease' | 'release' | 'cpuLimit'>;
@@ -33,7 +33,9 @@ export type Change = {
 export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {
   target: OperatorTarget;
   recovery: string;
-  manual?: (row: Snapshot | null, binding: Binding | null, retire: (write: OperatorDatabase['write']) => Promise<void>) => Promise<'volume' | 'service' | undefined>;
+  manual?: (row: Snapshot | null, binding: Binding | null) => Promise<'volume' | 'service' | Launch | undefined>;
+  serving?: () => Promise<string | undefined>;
+  forward?: (receipt?: Evidence) => Promise<'restart' | 'claimed'>;
   resume?: (mode: Mode, row: Snapshot | null) => Promise<{ versionId?: string } | undefined>;
   source?: () => Promise<void>;
   bootstrap?: () => Promise<boolean>;

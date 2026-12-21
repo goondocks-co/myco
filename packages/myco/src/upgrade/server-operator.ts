@@ -3,7 +3,7 @@ import {
   SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest,
   refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason,
 } from '@goondocks/myco-shared/server-update';
-import { binarySha256 } from '../install/adoption.js';
+import { binarySha256 } from '../install/place-binary.js';
 import { readInstallMarker } from '../install/marker-reader.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
@@ -17,7 +17,7 @@ import { resolve, stage } from './server-release.js';
 import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
 import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
 import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
-import type { Binding } from '../runtime/operator-state.js';
+import { localHandoff, type Binding } from '../runtime/operator-state.js';
 import { observedIdentity } from '../server/cloudflare-operator.js';
 
 const consent = (ask: Ask) => confirm(ask, 'Should this machine keep the server up to date?', 'an interactive terminal');
@@ -183,12 +183,18 @@ async function launch(options: OperatorOptions, job: Launch) {
   const home = options.mycoHome;
   const { operatorHome, command } = stateFor(options);
   if (!job.program) throw new Error('Missing server update program.');
-  const result = await systemRunner().run(job.program, [...command, 'apply', home, job.attempt],
-    { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+  const action = job.replacement ? 'replace' : 'apply';
+  let result;
+  try {
+    result = await systemRunner().run(job.program, [...command, action, home, job.attempt],
+      { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+  } finally {
+    if (job.replacement) localHandoff(home, job.attempt).clear();
+  }
   try { await operatorAction(options, async operator => operator.prune()); }
   catch (error) { console.error('Could not clean up staged server programs:', error); }
   if (result.stdout) options.report?.(result.stdout.trim());
-  if (result.code !== 0) throw new Error(result.stderr.trim() || 'Server update interrupted. Check myco server status.');
+  if (result.code !== 0) throw new Error(result.stderr.trim() || `Server update interrupted. Run myco server update --target ${stateFor(options).kind}.`);
 }
 
 /** Only the installed checkout that the owner verified may deploy its embedded Worker. */

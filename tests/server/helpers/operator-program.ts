@@ -3,6 +3,8 @@ import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { requestTablesSql } from '@goondocks/myco-shared/server-update';
+import { operateServer } from '@myco/upgrade/server-operator.js';
+import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { runServerProgram } from '@myco/upgrade/server-program.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { systemRunner, type CommandRunner } from '@myco/server/runner.js';
@@ -42,6 +44,10 @@ export function provider(root: string, home: string, db: Database) {
       const sql = args[args.indexOf('--command') + 1]!;
       const batch = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
       const rows = db.transaction(() => batch.map(q => ({ success: true, results: db.query(q).all() })))();
+      if (fs.existsSync(file('guard')) && active() !== probe &&
+        db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()?.value !== fs.readFileSync(file('guard'), 'utf8')) {
+        throw new Error('The write hold changed before activation');
+      }
       if (import.meta.main && db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?").get(process.argv.at(-1)!)) stop('claimed');
       return answer(rows);
     }
@@ -76,10 +82,11 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'versions' && action === 'upload' && fs.existsSync(file('upload'))) {
       return { code: 1, stdout: '', stderr: 'bundle too large' };
     }
-    if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + (active() === candidate ? probe : candidate));
+    if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + (active() === candidate || getPluginVersion() === '2.1.0' ? probe : candidate));
     if (product === 'versions' && action === 'deploy') {
+      if (fs.existsSync(file('broken')) && getPluginVersion() === release) return { code: 1, stdout: '', stderr: 'candidate cannot serve' };
       fs.rmSync(file('secret'), { force: true });
-      if (active() === candidate) fs.writeFileSync(file('probe'), getPluginVersion());
+      if (args[4] === probe + '@100%') fs.writeFileSync(file('probe'), getPluginVersion());
       else fs.appendFileSync(file('switched'), 'activated');
       stop('lost');
     }
@@ -104,7 +111,7 @@ export function provider(root: string, home: string, db: Database) {
     }, { preconnect() {} }),
     settings: async () => {
       if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
-      if (fs.existsSync(file('signed-out'))) throw new Error('unauthorized');
+      if (fs.existsSync(file('signed-out')) || (fs.existsSync(file('bad-settings')) && active() === candidate)) throw new Error('unauthorized');
       return { serverUpdatePending: true };
     },
   };
@@ -115,6 +122,14 @@ if (import.meta.main) {
   const db = new Database(path.join(root, 'database'));
   db.run('PRAGMA busy_timeout=5000');
   setPluginVersion(path.basename(path.dirname(process.argv[3]!)));
-  await runServerProgram({ ...provider(root, process.env.MYCO_HOME!, db), report: console.log }, process.argv.at(-1)!);
+  const options = { ...provider(root, process.env.MYCO_HOME!, db), report: console.log };
+  if (process.argv[3] === 'advance') {
+    setPluginVersion(release);
+    const asset = assetName(resolveTargetTriple());
+    const { DEFAULT_BINARY_UPDATE_DEPS } = await import('@myco/upgrade/apply-binary.js');
+    await operateServer({ ...options, releases: async () => [{ tag_name: 'myco/v2.1.0', prerelease: false,
+      assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }],
+      binary: { ...DEFAULT_BINARY_UPDATE_DEPS, download: async () => { process.kill(process.pid, 'SIGKILL'); } } }, 'manual');
+  } else await runServerProgram(options, process.argv.at(-1)!);
   db.close();
 }
