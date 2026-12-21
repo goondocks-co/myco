@@ -1,13 +1,14 @@
+import { z } from 'zod';
 import fs from 'node:fs';
 import { presenceOf } from '../utils/process-presence.js';
 import { CloudflareOperationBusy, withCloudflareOperation } from '../server/cloudflare-operation.js';
 import path from 'node:path';
 import { openDeploymentRequests, type MemberVerbDeps } from './deployment-reader.js';
-import { openCloudflareUpdate } from '../server/cloudflare-update-receipt.js';
-import { peekDeploymentRecord } from '../server/cloudflare.js';
+import { unsettledRequest } from '../server/cloudflare-update-receipt.js';
+import { peekDeploymentRecord, peekDeploymentRecordPath } from '../server/cloudflare.js';
 import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { discoveryDue, operateServer, SERVER_PROGRAM_TIMEOUT_MS, deploySource } from '../upgrade/server-operator.js';
-import { runServerProgram } from '../upgrade/server-program.js';
+import { rollbackServer, runServerProgram } from '../upgrade/server-program.js';
 import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../runtime/operator-state.js';
 import { recordStartingJob, spawnDetached, type DetachedSpawn } from '../runtime/spawn-detached.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
@@ -24,20 +25,15 @@ const RETRY_AFTER_MS = 60_000;
 
 export function kickOperator(home: string, reason: Kick, serverUrl?: string, spawn: DetachedSpawn = spawnDetached) {
   try {
-    if (!attemptPresent(home) && !fs.existsSync(bindingFile.file(home))) return;
+    if (!attemptPresent(home) && !fs.existsSync(bindingFile.file(home)) && !fs.existsSync(peekDeploymentRecordPath(home))) return;
     const reserved = withCloudflareOperation(home, () => {
       if (recoveryBlocked(home)) return;
-      if (readAttempt(home)) reason = 'recover';
+      if (readAttempt(home) || peekDeploymentRecord(home)?.updateReceipts?.some(unsettledRequest)) reason = 'recover';
       else {
         const binding = bindingFile.read(home);
-        if (!binding) return;
-        const record = peekDeploymentRecord(home);
-        if (record && openCloudflareUpdate(record)) reason = 'recover';
-        else {
-          if (reason === 'recover' || !binding.automaticPickup) return;
-          if ((reason === 'daily' || reason === 'contact') && discoveryDue(binding)) reason = 'daily';
-          else if (reason === 'daily' || (serverUrl && new URL(serverUrl).origin !== binding.origin)) return;
-        }
+        if (reason === 'recover' || !binding?.automaticPickup) return;
+        if ((reason === 'daily' || reason === 'contact') && discoveryDue(binding)) reason = 'daily';
+        else if (reason === 'daily' || (serverUrl && new URL(serverUrl).origin !== binding.origin)) return;
       }
       const prior = operatorKick.read(home);
       const time = Date.now();
@@ -87,9 +83,17 @@ function optionsFor(home: string, options: LifecycleOptions, fetchImpl?: MemberV
     const client = await openDeploymentRequests('registry', { mycoHome: home, fetch: fetchImpl ?? options.fetchImpl }, origin);
     if (!client.ok) throw new Error(client.error.message);
     const result = await client.value.post(SERVER_UPDATE_CONSENT_PATH, body);
-    if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
+    if (!result.ok) {
+      const refusal = z.object({ leaf: z.string(), actual: z.number(), expected: z.number(), next: z.string() }).safeParse(result.error.result).data;
+      const detail = refusal ? ` ${refusal.leaf} is at revision ${refusal.actual}, expected ${refusal.expected}. ${refusal.next}` : '';
+      throw new Error(`${result.error.message} (${result.error.code})${detail}`);
+    }
     if (result.value.enabled !== (body.automatic ?? true)) throw new Error('The server did not confirm automatic updates.');
   } };
+}
+
+export function manualRollback(options: LifecycleOptions & { versionId?: string; message?: string }) {
+  return rollbackServer(optionsFor(resolveMycoHome(), options));
 }
 
 export function manualUpdate(options: LifecycleOptions, sourceCommit?: string) {

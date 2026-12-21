@@ -127,14 +127,16 @@ describe('new owner journeys (a) and (b)', () => {
     expect(errors.at(-1)).toContain('stale_revision');
     expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 0 });
     bindingFile.clear(home);
-    expect(await run([], { ...deps, ask: async () => 'yes' })).toBe(0);
-    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 1 });
-    bindingFile.clear(home);
     expect(await run([], { ...deps, ask: async question => question.startsWith('Update it automatically') ? 'no' : 'yes',
       fetch: globalFetchDouble(async (url, init) => String(url).includes('/members/server-updates/automatic')
-        ? Response.json({ persisted: false, code: 'stale_revision', reason: 'The setting changed.' }) : server.fetchImpl(url, init)) })).toBe(0);
+        ? Response.json({ persisted: false, code: 'conflict', reason: 'The setting changed.',
+          refusal: { leaf: 'server.update.automatic', actual: 3, expected: 2, next: 'Read the policy again.' } }, { status: 409 })
+        : server.fetchImpl(url, init)) })).toBe(0);
+    expect(errors.at(-1)).toContain('server.update.automatic is at revision 3, expected 2. Read the policy again.');
     expect(errors.at(-1)).toContain('Pickup is paused');
     expect(bindingFile.read(home)?.automaticPickup).toBe(false);
+    expect(await run([], { ...deps, ask: async () => 'yes' })).toBe(0);
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 1 });
   });
 
   it('requires creation consent despite saved answers, and re-asks for a changed app plan even with --yes', async () => {

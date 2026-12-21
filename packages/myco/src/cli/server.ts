@@ -1,4 +1,4 @@
-import { localAttempt, operatorCommand, manualUpdate } from './server-operator.js';
+import { localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
 import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
@@ -11,7 +11,7 @@ import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
 import { operationWranglerRunner, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
 import { DeployConfigIncomplete, renderDeployConfig } from '../server/deploy-config.js';
-import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment, rollbackCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
+import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
@@ -485,7 +485,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       const versionFlag = flags.get('version');
       const messageFlag = flags.get('message');
       if (versionFlag === '' || versionFlag === 'true') fail('pass --version <id> (`myco doctor` shows the selected tool; its deployments list command names versions), or omit the flag to use the record\'s last recorded version.');
-      const rolled = await rollbackCloudflareDeployment({
+      const rolled = await manualRollback({
         ...cloudflareOptions(),
         versionId: versionFlag,
         message: messageFlag !== undefined && messageFlag !== '' && messageFlag !== 'true' ? messageFlag : undefined,

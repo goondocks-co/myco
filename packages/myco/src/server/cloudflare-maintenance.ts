@@ -153,7 +153,7 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
   now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
-  const insert = takeClaimSql({ owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
+  const insert = takeClaimSql({ source: receipt.source, owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
   const now = wait.now ?? Date.now;
   const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
   const deadline = now() + CLAIM_WAIT_MS;
@@ -204,6 +204,7 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       lastCount = blocker.leases;
+      if (!lastCount && receipt.source) throw new Error('Source deployment admission refused. Check the server update request.');
       if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
       await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
     }

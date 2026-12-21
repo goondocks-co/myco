@@ -11,7 +11,7 @@ import { d1Api } from './d1-api.js';
 
 export const account = 'a'.repeat(32);
 export const old = '11111111-2222-4333-8444-555555555555';
-const candidate = '22222222-3333-4444-8555-666666666666';
+export const candidate = '22222222-3333-4444-8555-666666666666';
 export const release = '2.0.1';
 export const origin = 'https://fixture.invalid';
 
@@ -37,7 +37,7 @@ export function provider(root: string, home: string, db: Database) {
       const sql = args[args.indexOf('--command') + 1]!;
       const batch = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
       const rows = db.transaction(() => batch.map(q => ({ success: true, results: db.query(q).all() })))();
-      if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) stop('claimed');
+      if (import.meta.main && db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?").get(process.argv.at(-1)!)) stop('claimed');
       return answer(rows);
     }
     if (product === 'd1' && action === 'time-travel') return answer({ bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683' });
@@ -47,6 +47,10 @@ export function provider(root: string, home: string, db: Database) {
       return answer('');
     }
     if (product === 'deployments') return answer(action === 'list' ? 'Version ID: ' + active() : { versions: [{ version_id: active(), percentage: 100 }] });
+    if (product === 'triggers' && fs.existsSync(file('triggers'))) {
+      fs.unlinkSync(file('triggers'));
+      return { code: 1, stdout: '', stderr: 'trigger changes refused' };
+    }
     if (product === 'rollback') fs.unlinkSync(file('probe'));
     if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
       'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: active() === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
@@ -86,6 +90,7 @@ export function provider(root: string, home: string, db: Database) {
 if (import.meta.main) {
   const root = process.argv[2]!;
   const db = new Database(path.join(root, 'database'));
+  db.run('PRAGMA busy_timeout=5000');
   setPluginVersion(path.basename(path.dirname(process.argv[3]!)));
   await runServerProgram(provider(root, process.env.MYCO_HOME!, db), process.argv.at(-1)!);
   db.close();
