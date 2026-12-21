@@ -310,7 +310,7 @@ Private debug: ${PRIVATE_TOKEN}`;
       expect(text).toContain(`Bookmark ${BOOKMARK} recorded in`);
       expect(count('vectorize list')).toBe(1);
       expect(count('d1 migrations')).toBe(0);
-      expect(count('whoami')).toBe(1);
+      expect(count('whoami')).toBe(0);
       expect(readDeploymentRecord()?.schemaUpdates?.at(-1)?.appliedAt).toBeUndefined();
       expect(exitCode).toBe(1);
     });
