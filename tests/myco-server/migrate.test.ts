@@ -993,10 +993,3 @@ it('preserves explicit runner choices and archives the fallback list before remo
   expect(JSON.parse(pending!.runner_credential_choices)).toEqual({ codex: 'own' });
   expect(sqlite.query('SELECT name FROM deployment_secrets').all()).toEqual([{ name: 'codex' }]);
 });
-
-it('keeps a fallback order of retired runners only, so it holds instead of widening to any agent', async () => {
-  using sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
-  sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('worker.harness_fallback',?,1,'fixture')", [JSON.stringify(['cursor', 'grok-build'])]);
-  await applySchemaSteps(sqliteD1(sqlite));
-  expect(sqlite.query('SELECT value FROM deployment_settings').all()).toEqual([{ value: JSON.stringify(['cursor', 'grok-build']) }]);
-});

@@ -110,6 +110,17 @@ describe('task execution profiles', () => {
     expect(await r.claim()).toMatchObject({ claimed: true, run: { id: 'deployment_choice', harness: 'claude-code' } });
   });
 
+  it('holds work on a fallback order of retired agents only, after upgrading, instead of sending it to any agent', async () => {
+    const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
+    sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
+    sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('worker.harness_fallback',?,1,'fixture')", [JSON.stringify(['cursor', 'grok-build'])]);
+    await applySchemaSteps(sqliteD1(sqlite));
+    const r = await rig(true, sqlite);
+    r.queue('fallback_only');
+    expect(await r.claim()).toMatchObject({ claimed: false });
+    expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'retired_runner:cursor' });
+  });
+
   it('holds on a retired choice only where the task would use it', () => {
     const stored = (leaves: Record<string, unknown>) => new Map(Object.entries(leaves).map(([leaf, value]) => [leaf, JSON.stringify(value)]));
     const retiredPreference = stored({ 'worker.harness': 'cursor' });

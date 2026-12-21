@@ -668,9 +668,13 @@ async function leafValues(db: RelationalStore, leaves: readonly string[]): Promi
  */
 const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'profile-model', 'profile-effort', 'embedding']);
 
-/** Retired agent preferences remain readable so claims can hold them. */
+/** Retired agent choices remain readable so claims can hold them; writes still refuse them. */
 export function storedLeafRuleViolation(spec: LeafSpec, value: unknown): string | null {
-  return 'type' in spec && spec.type === 'agent' && retiredRunnerHarness(value) ? null : leafRuleViolation(spec, value);
+  if ('type' in spec && spec.type === 'agent' && retiredRunnerHarness(value)) return null;
+  if ('type' in spec && spec.type === 'agent-list' && Array.isArray(value) && value.some(retiredRunnerHarness)) {
+    return agentListViolation(value.filter((agent) => !retiredRunnerHarness(agent))) ?? (new Set(value).size === value.length ? null : 'expected each agent once');
+  }
+  return leafRuleViolation(spec, value);
 }
 
 /** Why a stored leaf's text is unusable, or null when it holds its rule. */
