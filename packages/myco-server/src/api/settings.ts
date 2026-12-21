@@ -61,7 +61,7 @@ export const handleSettings = deploymentSummary('settings', () => undefined, set
 export const handleMemberSettings = credentialOperation('settings', emptyBody,
   ({ machine, deployment, ...hint }) => ok({ persisted: true, ...hint, ...deployment, ...(machine === null ? {} : { machine }) }));
 
-/** Setup's consent to automatic server updates, from the operator machine that just bound itself; an administrator's only. */
+/** Setup's answer on automatic server updates, yes or no, from the operator machine that just bound itself; an administrator's only. */
 export const handleEnableServerUpdates = credentialOperation('enableServerUpdates', body => {
   const keys = body.form === 'object' ? Object.keys(body.fields) : [];
   if (body.form === 'object' && (keys.length === 2 || (keys.length === 3 && body.fields.automatic === false))) {
@@ -71,8 +71,9 @@ export const handleEnableServerUpdates = credentialOperation('enableServerUpdate
   }
   return Response.json({ persisted: false, code: 'invalid_request', reason: 'Expected the setup proof and the settings revision.' });
 }, result => 'refused' in result
-  ? Response.json({ persisted: false, code: result.refused, reason: 'Automatic server updates were not enabled.',
-    ...('refusal' in result && result.refusal !== undefined ? { refusal: result.refusal } : {}) })
+  ? Response.json({ persisted: false, code: result.refused, reason: 'Your answer on automatic server updates was not saved.',
+    // The proof is spent on the revision it names, so the same request can never succeed: an administrator changes the setting instead.
+    ...('refusal' in result && result.refusal !== undefined ? { refusal: { ...result.refusal, next: 'Change automatic server updates in the dashboard. Nothing was saved.' } } : {}) })
   : ok({ persisted: true, enabled: result.enabled }));
 
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */

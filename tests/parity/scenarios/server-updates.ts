@@ -183,7 +183,7 @@ export const hint: ParityScenario = {
     expect((await consent(operator.token, crypto.randomUUID())).body.persisted).toBe(false);
     expect((await consent(operator.token)).body.enabled).toBe(true);
     expect((await read()).automatic).toBe(true);
-    expect((await consent(operator.token)).body.persisted).toBe(false);
+    expect((await consent(operator.token)).body).toMatchObject({ persisted: false, code: 'conflict', refusal: { actual: 1, expected: 0, next: expect.stringContaining('dashboard') } });
     expect((await browser(target, path, other.session, ask)).status).toBe(403);
     const manual = await request();
     expect((await read()).lastRequest).toMatchObject({ requestedBy: operator.memberId, state: 'pending' });
