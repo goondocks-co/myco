@@ -1,7 +1,7 @@
 /** Channel eligibility and numeric SemVer ordering, shared with the generated POSIX installer. */
 import { SOURCE_VERSION_PATTERN } from './install-marker-schema.mjs';
 export { SOURCE_VERSION_PATTERN };
-import { RELEASE_POLICY, isDevelopmentVersion, releaseKey, compareReleaseVersions } from '../../myco-shared/src/release-policy.ts';
+import { RELEASE_POLICY, isDevelopmentVersion, releaseKey, compareReleaseVersions } from '../../myco-shared/src/release-policy.mjs';
 export { RELEASE_POLICY, isDevelopmentVersion, releaseKey, compareReleaseVersions };
 
 /** A compiled source artifact carries a unique build suffix. */

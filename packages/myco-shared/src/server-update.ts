@@ -1,7 +1,7 @@
 import * as z from 'zod/mini';
 import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
-import { compareReleaseKeys, compareReleaseVersions, isDevelopmentVersion, releaseKey, RELEASE_POLICY } from './release-policy.js';
+import { compareReleaseKeys, compareReleaseVersions, isDevelopmentVersion, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
 
 export const SERVER_UPDATE_PROTOCOL = 1;
 export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
@@ -22,7 +22,7 @@ export const SERVER_UPDATE_STEPS = {
 } as const;
 export type UpdateReason = keyof typeof SERVER_UPDATE_STEPS;
 export interface ServerUpdateHint { serverUpdatePending?: true }
-export type ServerChannel = keyof typeof RELEASE_POLICY.channels;
+export type ServerChannel = typeof RELEASE_CHANNELS[number];
 export const servingRelease = (version: string) => isDevelopmentVersion(version) ? 'source' : version;
 
 export function serverChannel(serving: string, configured: ServerChannel | null): ServerChannel {
@@ -95,7 +95,7 @@ export interface OperatorBinding {
   servingVersion: string;
   servingRelease: string;
 }
-type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'>;
+type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'> & { generation: string };
 export type Observation = Identity & { configuredChannel: ServerChannel | null; newestRelease: string | null };
 export type UpdateAttempt = Identity & { id: string; attempt: string };
 export type UpdateResult = { result: 'updated'; successor: string } | { result: 'no_update' }
@@ -118,19 +118,19 @@ export function renderOperatorSql({ sql, values }: OperatorSql): string {
 export function bindOperatorSql(binding: OperatorBinding, now: number): OperatorSql {
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
   return {
-    sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release)
-      SELECT 1,?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
+    sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
+      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
       ON CONFLICT(id) DO UPDATE SET machine_id=?1,member_id=?2,bound_at=?3,fingerprint=?4,
-        serving_version=?5,serving_release=?6 RETURNING id`,
+        generation=excluded.generation RETURNING id,generation`,
     values: [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease],
   };
 }
 
-const identity = (held: Identity) => [held.fingerprint, held.servingVersion, held.servingRelease] as const;
+const identity = (held: Identity) => [held.fingerprint, held.servingVersion, held.servingRelease, held.generation] as const;
 const observed = (held: Observation) => [...identity(held), held.configuredChannel, held.newestRelease] as const;
-const operator = 'server_operator.fingerprint=?1 AND server_operator.serving_version=?2 AND server_operator.serving_release=?3';
-const policy = '?4 IS (SELECT p.channel FROM server_update_policy p)';
-const discovery = `${operator} AND ${policy} AND server_operator.newest_release IS ?5`;
+const operator = 'server_operator.fingerprint=?1 AND server_operator.serving_version=?2 AND server_operator.serving_release=?3 AND server_operator.generation=?4';
+const policy = '?5 IS (SELECT p.channel FROM server_update_policy p)';
+const discovery = `${operator} AND ${policy} AND server_operator.newest_release IS ?6`;
 const automatic = '(SELECT p.automatic FROM server_update_policy p)';
 const revision = '(SELECT p.revision FROM server_update_policy p)';
 const unfenced = "NOT EXISTS (SELECT 1 FROM schema_meta WHERE key='maintenance_claim')";
@@ -139,16 +139,17 @@ const idle = "NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='pend
 const insert = 'INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state)';
 
 export const personRequestSql = `${insert}
-  SELECT ?5,${SERVER_UPDATE_PROTOCOL},?6,?7,?8,?9,NULL,'pending' FROM server_operator
+  SELECT ?6,${SERVER_UPDATE_PROTOCOL},?7,?8,?9,?10,${revision},'pending' FROM server_operator
   WHERE ${operator} AND ${policy} AND ${idle} RETURNING id`;
 
 export function observeReleaseSql(held: Observation, release: string, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);
   const eligibility = updateEligibility(release, held.servingRelease, channel);
   if (eligibility !== 'newer' && eligibility !== 'equal') return null;
-  if (held.newestRelease && compareReleaseVersions(release, held.newestRelease) < 0) return null;
+  if (held.newestRelease && updateEligibility(held.newestRelease, held.servingRelease, channel) === 'newer'
+    && compareReleaseVersions(release, held.newestRelease) < 0) return null;
   return {
-    sql: `UPDATE server_operator SET newest_release=?6,last_seen_at=max(coalesce(last_seen_at,0),?7)
+    sql: `UPDATE server_operator SET newest_release=?7,last_seen_at=max(coalesce(last_seen_at,0),?8)
       WHERE ${discovery} RETURNING id`, values: [...observed(held), release, now],
   };
 }
@@ -158,25 +159,25 @@ export function automaticRequestSql(held: Observation, id: string, now: number):
   if (!held.newestRelease || updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
   return {
     sql: `${insert}
-      SELECT ?6,${SERVER_UPDATE_PROTOCOL},?5,?7,?8,NULL,${revision},'pending' FROM server_operator
+      SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
       WHERE ${discovery} AND ${automatic} AND ${idle}
       AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.result IN ('failed','refused','recovery_needed','abandoned')
-        FROM server_update_requests r WHERE r.release=?5 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
+        FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
     values: [...observed(held), id, channel, now],
   };
 }
 
-const pending = `id=?5 AND protocol=${SERVER_UPDATE_PROTOCOL} AND state='pending'`;
-// The settings batch cancels pending automatic requests on disable or channel change. The revision labels the policy that asked.
+const pending = "id=?6 AND state='pending'";
+// The settings batch cancels pending automatic requests on disable or channel change. The revision limits retries for both request origins.
 export function acceptServerUpdateSql(held: UpdateAttempt & UpdateTarget & Pick<Observation, 'configuredChannel'>, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);
   const eligibility = updateEligibility(held.release, held.servingRelease, channel);
   if (channel !== held.channel || (eligibility !== 'newer' && eligibility !== 'equal')) return null;
   return {
-    sql: `UPDATE server_update_requests SET state='accepted',attempt=?6,predecessor=?2,accepted_at=?7
-      WHERE ${pending} AND server_update_requests.release=?8 AND server_update_requests.channel=?9
+    sql: `UPDATE server_update_requests SET state='accepted',attempt=?7,predecessor=?2,accepted_at=?8
+      WHERE ${pending} AND protocol=${SERVER_UPDATE_PROTOCOL} AND server_update_requests.release=?9 AND server_update_requests.channel=?10
       AND ${unfenced} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator} AND ${policy})
-      AND (policy_revision IS NULL OR ${automatic}) RETURNING id`,
+      AND (requested_by IS NOT NULL OR ${automatic}) RETURNING id`,
     values: [...identity(held), held.configuredChannel, held.id, held.attempt, now, held.release, held.channel],
   };
 }
@@ -189,24 +190,25 @@ function explanation(reason: UpdateReason) {
 /** An operator can decline an ineligible request before taking ownership, even during maintenance. */
 export function refuseServerUpdateSql(held: UpdateAttempt, reason: UpdateReason, now: number): OperatorSql {
   return {
-    sql: `UPDATE server_update_requests SET state='settled',attempt=?4,predecessor=?2,reported_at=?6,
-        result='refused',reason=?7,next_step=?8
+    sql: `UPDATE server_update_requests SET state='settled',attempt=?5,predecessor=?2,reported_at=?7,
+        result='refused',reason=?8,next_step=?9
       WHERE ${pending} AND EXISTS (SELECT 1 FROM server_operator WHERE ${operator}) RETURNING id`,
     values: [...identity(held), held.attempt, held.id, now, ...explanation(reason)],
   };
 }
 
 /** Recovery keeps the attempt exclusive until its owner settles or explicitly abandons it. */
-export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'>, outcome: UpdateResult, now: number): OperatorSql {
+export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt' | 'generation'>, outcome: UpdateResult, now: number): OperatorSql {
   const success = outcome.result === 'updated' || outcome.result === 'no_update';
   return {
     sql: `UPDATE server_update_requests SET result=?3,reason=?4,next_step=?5,reported_at=?6,
         state=CASE WHEN ?3='recovery_needed' THEN 'accepted' ELSE 'settled' END, successor=?7
       WHERE id=?1 AND state='accepted' AND attempt=?2 AND (?3<>'updated' OR length(?7)>0)
+        AND EXISTS (SELECT 1 FROM server_operator WHERE generation=?8)
         AND (?3 NOT IN ('updated','no_update') OR ${unfenced})
         AND (?3<>'no_update' OR release=(SELECT serving_release FROM server_operator))
         AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
     values: [held.id, held.attempt, outcome.result, ...(!success ? explanation(outcome.reason) : [null, null]),
-      now, outcome.result === 'updated' ? outcome.successor : null],
+      now, outcome.result === 'updated' ? outcome.successor : null, held.generation],
   };
 }

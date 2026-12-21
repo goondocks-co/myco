@@ -13,7 +13,7 @@ export const SERVER_UPDATES_STEP: SchemaStep = {
       (SELECT json_extract(value,'$') FROM deployment_settings WHERE leaf='server.update.channel') AS channel`,
     `CREATE TABLE IF NOT EXISTS server_operator (
       id INTEGER PRIMARY KEY CHECK(id=1), machine_id TEXT NOT NULL, member_id TEXT NOT NULL,
-      bound_at INTEGER NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)>0),
+      bound_at INTEGER NOT NULL, generation TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)>0),
       serving_version TEXT NOT NULL CHECK(length(serving_version)>0), serving_release TEXT NOT NULL,
       newest_release TEXT, last_seen_at INTEGER
     )`,
@@ -24,14 +24,13 @@ export const SERVER_UPDATES_STEP: SchemaStep = {
     `CREATE TABLE IF NOT EXISTS server_update_requests (
       id TEXT PRIMARY KEY NOT NULL, protocol INTEGER NOT NULL, release TEXT NOT NULL,
       channel TEXT NOT NULL CHECK(channel IN ('stable','beta','alpha')),
-      requested_at INTEGER NOT NULL, requested_by TEXT, policy_revision INTEGER,
+      requested_at INTEGER NOT NULL, requested_by TEXT, policy_revision INTEGER NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('pending','accepted','cancelled','settled')),
       attempt TEXT UNIQUE CHECK(length(trim(attempt))>0), predecessor TEXT, accepted_at INTEGER, cancelled_at INTEGER, cancelled_by TEXT,
       result TEXT CHECK(result IN ('updated','no_update','refused','failed','recovery_needed','abandoned')),
       reason TEXT CHECK(length(trim(reason))>0 AND length(reason)<=300),
       next_step TEXT CHECK(length(trim(next_step))>0 AND length(next_step)<=300), reported_at INTEGER, successor TEXT,
       CHECK(result NOT IN ('refused','failed','recovery_needed','abandoned') OR (reason IS NOT NULL AND next_step IS NOT NULL)),
-      CHECK((requested_by IS NULL) <> (policy_revision IS NULL)),
       CHECK((state IN ('accepted','settled')) = (attempt IS NOT NULL AND predecessor IS NOT NULL)),
       CHECK(state NOT IN ('accepted','settled') OR accepted_at IS NOT NULL OR (state='settled' AND result='refused')),
       CHECK(state<>'settled' OR result IS NOT NULL)

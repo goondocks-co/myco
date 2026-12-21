@@ -43,6 +43,8 @@ COPY packages/myco-server/src ./packages/myco-server/src
 
 RUN bun packages/myco-shared/scripts/build.mjs
 
+ARG MYCO_VERSION
+RUN bun -e 'if (process.env.MYCO_VERSION) await Bun.write("package.json", JSON.stringify({ version: process.env.MYCO_VERSION }))'
 RUN bun build packages/myco-server/src/platform/bun/server-main.ts \
       --target=bun \
       --external=sqlite-vec \

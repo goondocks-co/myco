@@ -60,7 +60,7 @@ describe('one channel policy for install and update', () => {
   });
 
   it('rejects operator values that cannot be sent as a single literal command', () => {
-    const report = reportServerUpdateSql({ id: 'pending', attempt: 'owner' }, { result: 'failed', reason: 'update_failed' }, 1);
+    const report = reportServerUpdateSql({ id: 'pending', attempt: 'owner', generation: 'binding' }, { result: 'failed', reason: 'update_failed' }, 1);
     for (const values of [[], ['bad\0id', ...report.values.slice(1)], [1.5, ...report.values.slice(1)]])
       expect(() => renderOperatorSql({ ...report, values })).toThrow('Invalid operator SQL value');
   });

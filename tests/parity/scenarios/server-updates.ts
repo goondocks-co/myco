@@ -3,7 +3,7 @@ import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADE
 import { expect } from 'bun:test';
 import {
   acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, refuseServerUpdateSql,
-  renderOperatorSql, reportServerUpdateSql, type OperatorSql, type ServerUpdateState,
+  renderOperatorSql, reportServerUpdateSql, SERVER_UPDATE_PROTOCOL, type OperatorSql, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
 import { browser, client, deviceMachine, person } from '../clients/identity.ts';
 import { owner, putSetting, resetSetting } from '../clients/requests.ts';
@@ -14,8 +14,12 @@ const automaticLeaf = 'server.update.automatic';
 const channelLeaf = 'server.update.channel';
 const binding = { machineId: 'operator', memberId: MEMBER_ID, fingerprint: 'bound', servingVersion: 'v1', servingRelease: '2.0.0-alpha.9' };
 const ask = { channel: 'alpha', release: '2.0.0-beta.1' } as const;
-const observed = { ...binding, configuredChannel: ask.channel, newestRelease: null };
 const dedicated = { timeoutMs: 60_000 };
+
+function boundGeneration([row]: Record<string, unknown>[]) {
+  if (typeof row?.generation !== 'string') throw new Error('Missing operator generation');
+  return row.generation;
+}
 
 async function setup(target: ParityTarget, machine = binding) {
   const execute = async (command: OperatorSql | null) => {
@@ -25,19 +29,19 @@ async function setup(target: ParityTarget, machine = binding) {
   const read = async () => (await owner<ServerUpdateState>(target, path)).body;
   const request = (body: unknown = ask) => owner(target, path, { method: 'POST', body: JSON.stringify(body) });
   const bind = (value: typeof binding) => execute(bindOperatorSql(value, Date.now()));
-  await bind(machine);
+  const observed = { ...machine, generation: boundGeneration(await bind(machine)), configuredChannel: ask.channel, newestRelease: null };
   await putSetting(target, channelLeaf, ask.channel);
   const status = (await owner(target, '/api/status')).body;
   const claim = { owner: 'attempt', deploymentId: target.deploymentId };
   const fence = () => target.sql(takeClaimSql({ ...claim, fromSchema: status.schema.expected }));
   const release = () => target.sql(releaseClaimSql({ ...claim, schema: status.schema.expected }));
-  return { execute, request, read, bind, fence, release, status };
+  return { observed, execute, request, read, bind, fence, release, status };
 }
 
 export const admission: ParityScenario = {
   name: 'server updates: only one verified attempt can accept and settle outside maintenance', dedicated,
   async run(target) {
-    const { execute, request, bind, read, fence, release, status } = await setup(target);
+    const { observed, execute, request, bind, read, fence, release, status } = await setup(target);
     expect(status.release).toBe('source');
     const { id } = (await request()).body;
     expect((await request()).body.cause).toBe('request_open');
@@ -65,8 +69,11 @@ export const admission: ParityScenario = {
     expect((await read()).lastRequest).toMatchObject({ state: 'accepted', result: 'recovery_needed' });
     expect(await report()).toEqual([{ id }]);
     expect(await report()).toEqual([]);
-    const equal = { ...held, id: (await request()).body.id, attempt: 'equal', servingVersion: 'v2', servingRelease: ask.release };
-    await accept(equal);
+    const generation = boundGeneration(await bind(binding));
+    expect(generation).not.toBe(held.generation);
+    const equal = { ...held, generation, id: (await request()).body.id, attempt: 'equal', servingVersion: 'v2', servingRelease: ask.release };
+    expect(await accept(equal)).toEqual([{ id: equal.id }]);
+    expect(await execute(reportServerUpdateSql({ ...equal, generation: held.generation }, { result: 'no_update' }, Date.now()))).toEqual([]);
     const unchanged = () => execute(reportServerUpdateSql(equal, { result: 'no_update' }, Date.now()));
     await fence();
     expect(await unchanged()).toEqual([]);
@@ -78,7 +85,7 @@ export const admission: ParityScenario = {
 export const refusal: ParityScenario = {
   name: 'server updates: the bound operator can decline stale requests and refuse during maintenance', dedicated,
   async run(target) {
-    const { request, bind, execute, read, fence, release } = await setup(target);
+    const { observed, request, execute, read, fence, release } = await setup(target);
     expect((await request({ ...ask, release: '02.0.0' })).body.cause).toBe('invalid_release');
     expect((await request({ ...ask, release: '2.0.0-alpha.8' })).body).toEqual({
       error: 'update_conflict', cause: 'older_release', serving: binding.servingRelease, requested: '2.0.0-alpha.8', channel: 'alpha',
@@ -88,12 +95,17 @@ export const refusal: ParityScenario = {
     expect(await execute(acceptServerUpdateSql(held, Date.now()))).toEqual([]);
     expect(await execute(refuseServerUpdateSql(held, 'wrong_channel', Date.now()))).toEqual([{ id: held.id }]);
     await putSetting(target, channelLeaf, 'alpha');
-    const next = { ...held, id: (await request()).body.id, attempt: 'older', servingRelease: '2.0.0' };
-    const waiting = { ...held, id: next.id };
-    await bind(next);
-    expect(await execute(acceptServerUpdateSql(waiting, Date.now()))).toEqual([]);
+    const next = { ...held, id: (await request()).body.id, attempt: 'older', release: '2.0.0-alpha.8' };
+    await target.sql('UPDATE server_update_requests SET release=?1 WHERE id=?2', [next.release, next.id]);
+    expect(await execute(acceptServerUpdateSql(next, Date.now()))).toEqual([]);
     expect(await execute(refuseServerUpdateSql(next, 'older_release', Date.now()))).toEqual([{ id: next.id }]);
-    const declined = { ...next, id: (await request({ ...ask, release: '2.0.1' })).body.id, attempt: "it's ?1 \\ $&" };
+    const future = { ...held, id: (await request()).body.id, attempt: 'future' };
+    await target.sql('UPDATE server_update_requests SET protocol=?1 WHERE id=?2', [SERVER_UPDATE_PROTOCOL + 1, future.id]);
+    expect(await execute(acceptServerUpdateSql(future, Date.now()))).toEqual([]);
+    await execute(refuseServerUpdateSql(future, 'unsupported_protocol', Date.now()));
+    expect((await read()).lastRequest).toMatchObject({ state: 'settled', result: 'refused', reason: 'unsupported_protocol',
+      nextStep: 'Update the operator machine.' });
+    const declined = { ...held, id: (await request({ ...ask, release: '2.0.1' })).body.id, attempt: "it's ?1 \\ $&" };
     await fence();
     await target.sql(renderOperatorSql(refuseServerUpdateSql(declined, 'login_required', Date.now())));
     await release();
@@ -106,7 +118,7 @@ export const refusal: ParityScenario = {
 export const policy: ParityScenario = {
   name: 'server updates: discovery advances and automatic retries need a new policy or a person', dedicated,
   async run(target) {
-    const { read, execute, request } = await setup(target);
+    const { observed, read, execute, request } = await setup(target);
     const current = { ...observed, newestRelease: ask.release };
     const automatic = (id: string) => execute(automaticRequestSql(current, id, Date.now()));
     await execute(observeReleaseSql(observed, binding.servingRelease, Date.now()));
@@ -140,12 +152,22 @@ export const policy: ParityScenario = {
     expect(await automatic('revised')).toEqual([{ id: 'revised' }]);
     await execute(refuseServerUpdateSql({ ...held, id: 'revised', attempt: 'refuse' }, 'missing_permission', Date.now()));
     expect(await automatic('blocked')).toEqual([]);
+    const personRequest = { ...held, id: (await request()).body.id, attempt: 'person' };
+    await execute(refuseServerUpdateSql(personRequest, 'unavailable', Date.now()));
+    expect((await read()).lastRequest).toMatchObject({ id: personRequest.id, policyRevision: null, result: 'refused' });
+    expect(await automatic('retry-person')).toEqual([]);
     const manual = await request();
     expect(manual.status).toBe(200);
     await owner(target, path + '/cancel', { method: 'POST', body: JSON.stringify(manual.body) });
     expect(await automatic('requested')).toEqual([{ id: 'requested' }]);
+    await execute(observeReleaseSql(current, '2.1.0-alpha.1', Date.now()));
     await resetSetting(target, channelLeaf);
     expect((await read()).lastRequest).toMatchObject({ id: 'requested', state: 'cancelled' });
+    await putSetting(target, channelLeaf, 'stable');
+    const stable = { ...current, newestRelease: '2.1.0-alpha.1', configuredChannel: 'stable' } as const;
+    await execute(observeReleaseSql(stable, '2.0.1', Date.now()));
+    expect((await read()).newestRelease).toBe('2.0.1');
+    expect(await execute(automaticRequestSql({ ...stable, newestRelease: '2.0.1' }, 'stable', Date.now()))).toEqual([{ id: 'stable' }]);
   },
 };
 
@@ -154,7 +176,7 @@ export const hint: ParityScenario = {
   async run(target) {
     const operator = await deviceMachine(target, target.ownerHeaders());
     const other = await person(target, '72007');
-    const { read, request, bind, execute } = await setup(target, { ...binding, machineId: operator.machineId, memberId: operator.memberId });
+    const { observed, read, request, bind, execute } = await setup(target, { ...binding, machineId: operator.machineId, memberId: operator.memberId });
     expect((await browser(target, path, other.session, ask)).status).toBe(403);
     const manual = await request();
     expect((await read()).lastRequest).toMatchObject({ requestedBy: operator.memberId, state: 'pending' });
@@ -170,6 +192,11 @@ export const hint: ParityScenario = {
     const pending = await request();
     await bind(binding);
     expect((await read()).lastRequest).toMatchObject({ id: pending.body.id, state: 'cancelled' });
+    const stale = { ...observed, ...ask, id: (await request()).body.id, attempt: 'former' };
+    expect(await execute(observeReleaseSql(observed, ask.release, Date.now()))).toEqual([]);
+    expect(await execute(acceptServerUpdateSql(stale, Date.now()))).toEqual([]);
+    expect(await execute(refuseServerUpdateSql(stale, 'unavailable', Date.now()))).toEqual([]);
+    expect((await read()).lastRequest).toMatchObject({ id: stale.id, state: 'pending' });
     expect(await target.sql('SELECT previous_machine, machine_id FROM server_operator_changes')).toEqual([
       { previous_machine: operator.machineId, machine_id: binding.machineId },
     ]);

@@ -21,8 +21,8 @@
     "migrations:apply:remote": "wrangler d1 migrations apply myco-server --remote -c wrangler.deploy.toml",
     "token:mint": "bun scripts/mint-local.ts",
     "token:revoke": "bun scripts/revoke-local.ts",
-    "image:build": "docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile -t ghcr.io/goondocks-co/myco-server:${MYCO_VERSION:-dev} ../..",
-    "image:build:native": "docker buildx build -f Dockerfile -t ghcr.io/goondocks-co/myco-server:${MYCO_VERSION:-dev} --load ../.."
+    "image:build": "docker buildx build --build-arg MYCO_VERSION --platform linux/amd64,linux/arm64 -f Dockerfile -t ghcr.io/goondocks-co/myco-server:${MYCO_VERSION:-dev} ../..",
+    "image:build:native": "docker buildx build --build-arg MYCO_VERSION -f Dockerfile -t ghcr.io/goondocks-co/myco-server:${MYCO_VERSION:-dev} --load ../.."
   },
   "dependencies": {
     "@goondocks/myco-shared": "^0.2.0",
