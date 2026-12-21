@@ -52,12 +52,14 @@ export interface SearchProps {
  * ⌘K: search this project or every project. A page under a project starts on
  * that project; any other page starts on everything. Results are grouped by
  * kind and led by what they say; across projects each names its project.
- * Mount it keyed by the project, so a change of project discards the query and
- * any answer still on its way.
+ * Mount it keyed by the project in the page's address, so moving to another project
+ * discards the query, and a project list that loads later never does.
  */
 export function Search({ open, onOpenChange, project, scoped, projectName }: SearchProps) {
   const input = useRef<HTMLInputElement>(null);
-  const [everything, setEverything] = useState(!scoped || project === null);
+  // Until the reader picks, the search follows the page, which may name its project only once the list has loaded.
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const everything = picked ?? !scoped;
   const scope: SearchScope = everything || project === null ? 'all' : { projectId: project.projectId };
   return (
     <SearchCommand
@@ -70,7 +72,7 @@ export function Search({ open, onOpenChange, project, scoped, projectName }: Sea
       <SearchBody
         scope={scope}
         projectLabel={project?.name ?? null}
-        onScope={(all) => { setEverything(all); input.current?.focus(); }}
+        onScope={(all) => { setPicked(all); input.current?.focus(); }}
         inputRef={input}
         onPicked={() => onOpenChange(false)}
         projectName={projectName}

@@ -203,15 +203,14 @@ test.describe('dashboard shell', () => {
 
   for (const { viewport, mode } of SHOT_MATRIX) {
     test(`search command ${viewport} ${mode}`, async ({ browser }) => {
-      const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv('ownerCookie') });
+      const typed = Promise.withResolvers<void>(); // The project list arrives after the word is typed: search must keep the word.
+      const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv('ownerCookie'),
+        routes: async (held) => { await held.route(/\/api\/projects\?/, async (route) => { await typed.promise; await route.continue(); }); } });
       try {
         await expect(page.locator('main')).toHaveCount(1);
         await page.keyboard.press('ControlOrMeta+k');
         const dialog = page.getByRole('dialog');
-        await expect(dialog).toBeVisible();
-        // A page that names no project searches every project.
-        const input = dialog.getByRole('searchbox', { name: 'Search every project' });
-        await expect(input).toBeVisible();
+        const input = dialog.getByRole('searchbox', { name: 'Search every project' }); // The page names no project.
         await expect(input).toBeFocused();
         // The field runs the dialog's width: no short search box.
         await expect.poll(async () => {
@@ -219,7 +218,8 @@ test.describe('dashboard shell', () => {
           return field !== null && box !== null && field.width > box.width - 64
             && (viewport !== 'desktop' || box.width >= 600);
         }).toBe(true);
-        await input.fill('parity');
+        await input.fill('parity').then(typed.resolve);
+        await expect(dialog.getByRole('group', { name: 'Search in' }).getByRole('button')).toHaveCount(2);
         if (onFixture()) await expect(dialog.locator('a[data-result]').first()).toBeVisible();
         await expectFits(page, viewport);
         await expectNoRawIds(page, '[role="dialog"]');
