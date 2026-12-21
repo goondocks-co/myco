@@ -34,9 +34,9 @@ export function loginRecovery(home: string, origin: string) {
   const record = peekDeploymentRecord(home);
   if (!record?.url || new URL(record.url).origin !== origin) return;
   const receipt = openCloudflareUpdate(record);
-  if (!receipt && !attemptPresent(home) && !record.updateReceipts?.some(unsettledRequest)) return;
-  if (receipt?.stage === 'rollback-serving') return `Finish rollback with ${CLOUDFLARE_ROLLBACK_COMMAND}.`;
-  if (receipt?.source) return 'Resume the source deployment with make source-deploy COMMIT=<40-hex-commit>.';
+  if (!receipt) return;
+  if (receipt.stage === 'rollback-serving') return `Finish rollback with ${CLOUDFLARE_ROLLBACK_COMMAND}.`;
+  if (receipt.source) return 'Resume the source deployment with make source-deploy COMMIT=<40-hex-commit>.';
   return kickOperator(home, 'recover') ? 'A server update is recovering. Try again when it finishes.'
     : `Finish the server update with ${CLOUDFLARE_UPDATE_COMMAND}.`;
 }

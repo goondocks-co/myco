@@ -1,12 +1,12 @@
-import { reconcileServingSql, REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
+import { reconcileServingSql, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
 import { confirm, type Ask } from '../setup/prompt.js';
 import { getPluginVersion } from '../version.js';
 import { beginCloudflareUpdate } from '../server/cloudflare-claimed-update.js';
 import { migrationRefused } from '../server/cloudflare-schema.js';
 import { peopleUnplaced, readCloudflareMaintenance, releaseCloudflareClaim, requireCloudflareUpdateDatabase } from '../server/cloudflare-maintenance.js';
-import { CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest, type CloudflareUpdateReceipt } from '../server/cloudflare-update-receipt.js';
+import { CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest, type CloudflareUpdateReceipt } from '../server/cloudflare-update-receipt.js';
 import { stage, verifiedProgram, type ReleaseOptions } from './server-release.js';
-import { cloudflareSchemaVersion, readDeploymentRecord, writeDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
+import { readDeploymentRecord, writeDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
 import { operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { rollbackCloudflareDeployment, cloudflareUpdateLines, updateCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
@@ -41,7 +41,7 @@ export async function preflight(record: NonNullable<ReturnType<typeof readDeploy
 type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
 
 export function acceptedUpdate(row: Snapshot) {
-  return new Error(`Machine ${row.machineId} holds the accepted server update. Run ${CLOUDFLARE_UPDATE_COMMAND} there.`);
+  return new Error(`Machine ${row.machineId} holds the accepted server update. Run ${CLOUDFLARE_UPDATE_COMMAND} there. Is that machine gone? ${MANUAL_CLAIM_RECOVERY}`);
 }
 
 export async function observation(db: OperatorDatabase, binding: Binding, prior?: Snapshot) {
@@ -134,9 +134,16 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
     }
   }
   const db = ready ?? await preflight(record, options);
-  const legacy = !local && (special || (open && open.start < REQUEST_SCHEMA)) && await cloudflareSchemaVersion(db.database) < REQUEST_SCHEMA;
+  const legacy = !await db.tracked();
   const row = legacy ? null : await db.read();
   const accepted = row?.state === 'accepted';
+  const restored = accepted && record.updateReceipts?.find(r => r.settled && r.owner === row.attempt && r.generation === row.generation);
+  if (restored) {
+    // Only a database restore accepts a settled attempt again. Rollback is its one way out.
+    const reopened: CloudflareUpdateReceipt = { ...restored, stage: 'rollback-serving', settled: undefined, closedAt: undefined };
+    writeDeploymentRecord(saveCloudflareUpdate(record, reopened), home);
+    evidence.push(reopened);
+  }
   const stale = evidence.filter(r => !accepted || (r.generation && r.generation !== row.generation));
   const retained = evidence.filter(r => !stale.includes(r));
   const [receipt] = retained;
@@ -163,7 +170,7 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
   }
   if (!accepted && !admitting) {
     if (special && row && (binding ? !matchesBinding(row, binding) : row.fingerprint)) throw new Error('Another machine holds this server.');
-    if (binding && row && matchesBinding(row, binding) && (special || mode === 'recover' || mode === 'setup')) {
+    if (binding && row && matchesBinding(row, binding) && (mode === 'source' || mode === 'recover' || mode === 'setup')) {
       await observation(db, binding, row);
     }
     if (mode === 'source' && !open?.source && row?.state) throw new Error('Settle the server update request before deploying a source build.');
@@ -181,7 +188,7 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
       options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
       return { stop: true };
     }
-    return { stop: false, db, binding };
+    return { stop: false, db, binding: legacy ? null : binding };
   }
   if (!row || !binding || (job && !matchesBinding(row, job))) {
     throw new Error('Another machine holds this server. Check the operator on the server page.');

@@ -405,6 +405,96 @@ echo '${JSON.stringify(identity)}'
   }
 }, 60_000);
 
+it.skipIf(process.platform === 'win32')('leaves a working command after a restore, a rollback, an ended sign-in, a secret change and a lost machine', async () => {
+  const previous = getPluginVersion();
+  setPluginVersion(release);
+  process.env.CLOUDFLARE_API_TOKEN = 'fixture';
+  const root = allocateOwnedFixture('ways-out-');
+  let db: Database | undefined;
+  const begin = (name: string, schema = SERVER_SCHEMA_VERSION) => {
+    db?.close();
+    const at = path.join(root, name);
+    fs.mkdirSync(at);
+    const file = (part: string) => path.join(at, part);
+    let live = db = budgetD1Database(file('database'));
+    live.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+    const operator = (home: string) => ({ ...fixtureOptions(at, file(home), live), ask: async () => 'yes',
+      releases: async () => (await fixtureOptions(at, file(home), live).releases()).slice(0, 1) });
+    return { file, operator, serving: () => fs.existsSync(file('switched')) ? release : '2.0.0',
+      one: <T>(sql: string) => live.query<{ value: T }, []>(sql).get()?.value, run: (sql: string) => live.run(sql),
+      restore(options: ReturnType<typeof operator>) {
+        live.close();
+        for (const suffix of ['', '-wal', '-shm']) fs.rmSync(file('database' + suffix), { force: true });
+        fs.copyFileSync(file('bookmark'), file('database'));
+        live = db = budgetD1Database(file('database'));
+        return { ...options, ...provider(at, options.mycoHome, live) };
+      } };
+  };
+  const claim = "SELECT value FROM schema_meta WHERE key='maintenance_claim'";
+  const version = "SELECT value FROM schema_meta WHERE key='version'";
+  try {
+    for (const first of [true, false]) {
+      const server = begin(first ? 'first' : 'later', SERVER_SCHEMA_VERSION - 1);
+      if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
+      const before = server.operator('one');
+      if (!first) await operateServer(before, 'setup');
+      await operateServer(before, 'manual');
+      expect([server.serving(), !!bindingFile.read(before.mycoHome)]).toEqual([release, true]);
+      const one = server.restore(before);
+      expect(server.one(claim)).toBeTruthy();
+      if (!first) await expect(operateServer(one, 'manual')).rejects.toThrow('Finish rollback');
+      await rollbackServer(one);
+      expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(SERVER_SCHEMA_VERSION - 1)]);
+      await operateServer(one, 'manual');
+      expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
+    }
+
+    const automatic = begin('automatic');
+    const one = automatic.operator('one');
+    fs.writeFileSync(automatic.file('secret'), '');
+    fs.writeFileSync(automatic.file('same-schema'), '');
+    await operateServer(one, 'setup');
+    automatic.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'x')");
+    const nextDay = async () => {
+      bindingFile.write(one.mycoHome, { ...bindingFile.read(one.mycoHome)!, checked: Date.now() - 25 * 3_600_000 });
+      await operateServer(one, 'daily');
+    };
+    fs.writeFileSync(automatic.file('signed-out'), '');
+    await expect(nextDay()).rejects.toThrow();
+    let asked = 0;
+    await loginMember([origin], { mycoHome: one.mycoHome, stderr: () => {},
+      fetch: Object.assign(async () => { asked++; throw new Error('offline'); }, { preconnect() {} }) });
+    expect(asked).toBeGreaterThan(0);
+    fs.unlinkSync(automatic.file('signed-out'));
+    await operateServer(one, 'manual');
+    expect(automatic.serving()).toBe(release);
+    await rollbackServer({ ...one, versionId: old });
+    await nextDay();
+    expect(automatic.serving()).toBe('2.0.0');
+
+    const lost = begin('lost', SERVER_SCHEMA_VERSION - 1);
+    const gone = lost.operator('one'), two = lost.operator('two');
+    await operateServer(gone, 'setup');
+    fs.writeFileSync(lost.file('migrating'), '');
+    await expect(operateServer(gone, 'manual')).rejects.toThrow('interrupted');
+    const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/self-hosting.md'), 'utf8');
+    for (const step of ['DELETE FROM schema_meta', 'UPDATE server_update_requests']) {
+      await expect(operateServer(two, 'manual')).rejects.toThrow('Release a hosted maintenance claim by hand');
+      const [, sql] = guide.match(new RegExp(`--command "(${step}[^"]+)"`))!;
+      lost.run(sql!.replace("'SCHEMA'", `'${SERVER_SCHEMA_VERSION - 1}'`));
+    }
+    await operateServer(two, 'manual');
+    expect(lost.serving()).toBe(release);
+    await operateServer(gone, 'recover');
+    expect([lost.serving(), lost.one(claim), lost.one('SELECT machine_id value FROM server_operator')]).toEqual([release, undefined, 'two']);
+  } finally {
+    setPluginVersion(previous);
+    delete process.env.CLOUDFLARE_API_TOKEN;
+    db?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 it('backs off before discovery and clears the delay on a successful detached kick', async () => {
   const home = allocateOwnedFixture('kick-');
   fs.mkdirSync(path.dirname(operatorKick.file(home)), { recursive: true });

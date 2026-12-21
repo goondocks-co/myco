@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
-import { type Identity, operatorSnapshotSql, renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import { type Identity, operatorSnapshotSql, renderOperatorSql, requestTablesSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
   WranglerNotReady, cloudflareCredentialSource, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
   runCloudflareCommand, wranglerJson, type DeploymentRecord, type CloudflareOptions,
@@ -71,8 +71,14 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   }
   const rows = (command: OperatorSql) => queryCloudflareDatabase({ ...database, sql: renderOperatorSql(command), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
+  const health = async (timeoutMs: number) => {
+    const response = await (options.fetchImpl ?? fetch)(target.origin + '/health',
+      { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
+  };
   return {
     database, target, traffic,
+    tracked: async () => z.array(z.unknown()).parse(await rows(requestTablesSql())).length > 0,
     read: () => readOperator(database),
     async write(command: OperatorSql | null) {
       if (!command) return undefined;
@@ -83,17 +89,16 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
       const servingVersion = await traffic();
       if (!servingVersion) throw new Error('The server needs one Worker at 100% of traffic.');
       const evidence = await cloudflareVersionEvidence(database, record, servingVersion);
-      if (!evidence) throw new Error('Cloudflare did not confirm the serving release.');
-      return { servingVersion, servingRelease: servingRelease(evidence.release) };
+      if (evidence) return { servingVersion, servingRelease: servingRelease(evidence.release) };
+      // A secret change makes a Worker version without Myco's message. The code still names its release.
+      const release = await health(OPERATOR_AUTH_TIMEOUT_MS);
+      if (!release) throw new Error('The server address did not name the serving release.');
+      return { servingVersion, servingRelease: servingRelease(release) };
     },
     async confirm(release: string) {
       const healthy = await readCloudflarePropagation({
         retry: options.readRetry,
-        read: async timeoutMs => {
-          const response = await (options.fetchImpl ?? fetch)(target.origin + '/health',
-            { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
-          return response.ok && z.object({ ok: z.literal(true), release: z.literal(release) }).safeParse(await response.json()).success;
-        },
+        read: async timeoutMs => await health(timeoutMs) === release,
         confirmed: value => value,
         retryError: () => true,
       });

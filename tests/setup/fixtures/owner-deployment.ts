@@ -20,6 +20,7 @@ import { VECTOR_INDEX_DIMENSIONS, VECTOR_METADATA_FIELDS } from '@myco/server/ve
 export const ACCOUNT = 'a'.repeat(32);
 const DATABASE = '11111111-2222-4333-8444-555555555555';
 const VERSION = '16a2423e-af96-4310-b61b-4e2b5fd1310b';
+const SECRET_VERSION = '26a2423e-af96-4310-b61b-4e2b5fd1310b';
 const STORE = 'f'.repeat(32);
 export const HOSTED_URL = 'https://myco-server.setup.workers.dev';
 const native = { library: null, vec0: null };
@@ -37,6 +38,7 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
   const secrets: Record<string, string> = saved?.secrets ?? { SESSION_SECRET: 'fixture-session-secret-that-is-long-enough' };
   let databaseCreated = saved?.databaseCreated ?? false;
   let storeCreated = saved?.storeCreated ?? false;
+  let secretVersion = false;
   let vectorCreated = saved?.vectorCreated ?? false;
   let signedIn = saved?.signedIn ?? true;
   let conversions = saved?.conversions ?? 0;
@@ -90,11 +92,13 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
       ? answer(`│ Name │ ID │\n${[...storeSecrets].map(name => `│ ${name} │ ${'e'.repeat(32)} │`).join('\n')}`) : answer('', 1, 'List request returned no secrets');
     if (flat.startsWith('secrets-store secret create')) { storeSecrets.add(args[args.indexOf('--name') + 1]); return answer(); }
     if (flat.startsWith('secret list --name')) return answer(JSON.stringify(Object.keys(secrets).map(name => ({ name }))));
-    if (flat.startsWith('secret put ')) { secrets[args[3]] = options!.input!; return answer(); }
-    if (flat.startsWith('secret bulk --name')) { Object.assign(secrets, JSON.parse(options!.input!)); return answer(); }
-    if (flat.startsWith('deployments status ')) return answer(JSON.stringify({ versions: [{ version_id: VERSION, percentage: 100 }] }));
-    if (flat.startsWith('versions view ')) return answer(JSON.stringify({ id: VERSION, annotations: { 'workers/message': cloudflareVersionMessage() } }));
+    if (flat.startsWith('secret put ')) { secrets[args[3]] = options!.input!; secretVersion = true; return answer(); }
+    if (flat.startsWith('secret bulk --name')) { Object.assign(secrets, JSON.parse(options!.input!)); secretVersion = true; return answer(); }
+    if (flat.startsWith('deployments status ')) return answer(JSON.stringify({ versions: [{ version_id: secretVersion ? SECRET_VERSION : VERSION, percentage: 100 }] }));
+    if (flat.startsWith('versions view ')) return answer(JSON.stringify(args[4] === SECRET_VERSION
+      ? { id: SECRET_VERSION, annotations: { 'workers/triggered_by': 'secret' } } : { id: VERSION, annotations: { 'workers/message': cloudflareVersionMessage() } }));
     if (flat.startsWith('deploy -c ')) {
+      secretVersion = false;
       const config = Bun.TOML.parse(fs.readFileSync(path.join(options!.cwd!, args[args.indexOf('-c') + 1]!), 'utf8'));
       const vars = 'vars' in config && typeof config.vars === 'object' && config.vars !== null ? config.vars : {};
       const origin = 'MYCO_ORIGIN' in vars && typeof vars.MYCO_ORIGIN === 'string' ? vars.MYCO_ORIGIN : null;

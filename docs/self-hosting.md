@@ -236,14 +236,14 @@ With `--new-signin`, only the original wrapping key is required when keeping sto
 
 ## Update and recover an update
 
-Update the operator machine's binary first, then deploy the server it carries:
+For a local server, update the operator machine's binary first, then deploy the server it carries:
 
 ```bash
 myco update
 myco server update --target local
 ```
 
-For Cloudflare, use `myco server update --target cloudflare` instead. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
+For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
 **Before a local storage-format change, make and verify a full backup and keep its recovery credentials.** An older binary refuses newer storage. Local storage has no D1 Time Travel; recover into a fresh directory with a compatible backup or apply a forward fix.
 
@@ -273,7 +273,7 @@ A database restore discards writes after its bookmark and does not restore R2 ob
 
 ### Release a hosted maintenance claim by hand
 
-Use this procedure if the machine or receipt that owns the claim is gone, or the update directs you here because the live schema or traffic changed unexpectedly.
+Use this procedure if the machine or receipt that owns the claim or an accepted update is gone, or the update directs you here because the live schema or traffic changed unexpectedly.
 
 1. Establish that no Myco update or Wrangler process from this attempt is still running on the machine that took the claim. Stop other operators from making changes while you recover the Deployment.
 2. Run `myco server status --target cloudflare`. Check that a single Worker version serves all traffic and that **Schema (live)** matches **Schema (serving Worker)**. If the Worker schema is unknown, verify the version's schema before proceeding. If traffic is split, first put all traffic on the version compatible with the live schema. If D1 is between releases, first use the update's printed Time Travel command to restore the recovery point, then confirm that the matching predecessor serves all traffic. If that command is gone with the machine or its record, restore by time instead, to a moment before the update took the claim: `wrangler d1 time-travel restore DATABASE --timestamp=TIMESTAMP`. That discards every write made after that moment, and it only reaches back as far as D1's Time Travel retention. Check both schema values again after any change.
@@ -286,7 +286,15 @@ Use this procedure if the machine or receipt that owns the claim is gone, or the
    wrangler d1 execute DATABASE --remote --command "DELETE FROM schema_meta WHERE key = 'maintenance_claim' AND (SELECT value FROM schema_meta WHERE key = 'version') = 'SCHEMA' RETURNING key"
    ```
 
-4. Run status again to confirm the claim is clear and the schemas still match. If the `DELETE` returned no row and the claim remains, recheck the live schema and traffic before trying again.
+4. End the update that machine had accepted, so another machine can bind, update or roll back. The database records updates from schema 909; skip this step on an earlier schema.
+
+   ```bash
+   wrangler d1 execute DATABASE --remote --command "UPDATE server_update_requests SET state = 'settled', result = 'abandoned', reason = 'abandoned', next_step = 'Start again.', reported_at = unixepoch() * 1000 WHERE state = 'accepted' RETURNING id"
+   ```
+
+   If the machine comes back, it finds the update ended and changes nothing.
+
+5. Run status again to confirm the claim is clear and the schemas still match. If the `DELETE` returned no row and the claim remains, recheck the live schema and traffic before trying again.
 
 ## Custom-domain requests blocked before Myco
 

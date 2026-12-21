@@ -116,6 +116,11 @@ export function renderOperatorSql({ sql, values }: OperatorSql): string {
   });
 }
 
+/** One row when the live database records update requests, none before it does. */
+export function requestTablesSql(): OperatorSql {
+  return { sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'", values: [] };
+}
+
 /** One snapshot includes the policy even before a machine binds, and any open admission during recovery. */
 export function operatorSnapshotSql(): OperatorSql {
   return {
@@ -183,12 +188,14 @@ export function observeReleaseSql(held: Observation, release: string, now: numbe
 
 export function automaticRequestSql(held: Observation, id: string, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);
-  if (!held.newestRelease || updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
+  // Only a person replaces a source build.
+  if (held.servingRelease === 'source' || !held.newestRelease ||
+    updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
   return {
     sql: `${insert}
       SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
       WHERE ${discovery} AND ${automatic} AND ${idle}
-      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.result IN ('failed','refused','recovery_needed','abandoned')
+      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.state='settled'
         FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
     values: [...observed(held), id, channel, now],
   };

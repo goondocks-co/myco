@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { requestTablesSql } from '@goondocks/myco-shared/server-update';
 import { runServerProgram } from '@myco/upgrade/server-program.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { systemRunner, type CommandRunner } from '@myco/server/runner.js';
@@ -18,8 +19,9 @@ export const origin = 'https://fixture.invalid';
 export function provider(root: string, home: string, db: Database) {
   const file = (name: string) => path.join(root, name);
   const probe = '33333333-4444-4555-8666-777777777777';
-  const active = () => fs.existsSync(file('probe')) ? probe : fs.existsSync(file('switched')) ? candidate : old;
-  const version = () => active() === old ? '2.0.0' : active() === probe ? fs.readFileSync(file('probe'), 'utf8') : release;
+  const secret = '44444444-5555-4666-8777-888888888888';
+  const active = () => fs.existsSync(file('secret')) ? secret : fs.existsSync(file('probe')) ? probe : fs.existsSync(file('switched')) ? candidate : old;
+  const version = () => active() === old || active() === secret ? '2.0.0' : active() === probe ? fs.readFileSync(file('probe'), 'utf8') : release;
   const stop = (phase: string) => {
     if (import.meta.main && fs.existsSync(file(phase))) {
       fs.unlinkSync(file(phase));
@@ -43,10 +45,15 @@ export function provider(root: string, home: string, db: Database) {
       if (import.meta.main && db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?").get(process.argv.at(-1)!)) stop('claimed');
       return answer(rows);
     }
+    if (product === 'd1' && action === 'time-travel' && db.filename) {
+      fs.rmSync(file('bookmark'), { force: true });
+      db.query('VACUUM INTO ?').run(file('bookmark'));
+    }
     if (product === 'd1' && action === 'time-travel') return answer({ bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683' });
     if (product === 'd1' && action === 'migrations') {
       if (fs.existsSync(file('migration'))) return { code: 1, stdout: '', stderr: 'migration SQL refused' };
       stop('migrating');
+      if (!db.query(requestTablesSql().sql).get()) db.exec(fs.readFileSync(path.join(import.meta.dir, '../../../packages/myco-server/migrations/0909_v909.sql'), 'utf8'));
       db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
       return answer('');
     }
@@ -59,16 +66,19 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'secret') return answer([{ name: 'SESSION_SECRET' }]);
     if (product === 'rollback') {
       if (fs.existsSync(file('probe'))) fs.unlinkSync(file('probe'));
+      else if (args[3] === old) fs.rmSync(file('switched'), { force: true });
       else fs.appendFileSync(file('switched'), 'activated');
     }
+    if (product === 'versions' && action === 'view' && args[4] === secret) return answer({ id: secret, annotations: { 'workers/triggered_by': 'secret' } });
     if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
-      'workers/message': 'Myco Worker ' + JSON.stringify({ release: args[4] === candidate ? release : version(), writeFence: true, schema: args[4] === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
+      'workers/message': 'Myco Worker ' + JSON.stringify({ release: args[4] === candidate ? release : version(), writeFence: true, schema: args[4] === old && !fs.existsSync(file('same-schema')) ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
     } });
     if (product === 'versions' && action === 'upload' && fs.existsSync(file('upload'))) {
       return { code: 1, stdout: '', stderr: 'bundle too large' };
     }
     if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + (active() === candidate ? probe : candidate));
     if (product === 'versions' && action === 'deploy') {
+      fs.rmSync(file('secret'), { force: true });
       if (active() === candidate) fs.writeFileSync(file('probe'), getPluginVersion());
       else fs.appendFileSync(file('switched'), 'activated');
       stop('lost');
@@ -94,6 +104,7 @@ export function provider(root: string, home: string, db: Database) {
     }, { preconnect() {} }),
     settings: async () => {
       if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
+      if (fs.existsSync(file('signed-out'))) throw new Error('unauthorized');
       return { serverUpdatePending: true };
     },
   };
