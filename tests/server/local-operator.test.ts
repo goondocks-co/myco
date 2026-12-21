@@ -1,8 +1,14 @@
+import { run as updateMachine } from '@myco/cli/update.js';
+import { run as runner } from '@myco/cli/runner.js';
+import { writeInstallMarker } from '@myco/install/managed-binary.js';
+import { runnerProgramVersion } from '@myco/runner/program.js';
+import { newRunnerBearer, publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registry.js';
+import { runnerRelease, healthyLocal, shellBinary } from '../helpers/runner-update.js';
 import { acceptServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, reportServerUpdateSql,
   REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation } from '@goondocks/myco-shared/server-update';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
 import { placedStartup } from '@myco/server/local-run.js';
-import { localTarget } from '@myco/server/local-operator.js';
+import { localDatabase, localTarget } from '@myco/server/local-operator.js';
 import { createLocalDeployment, DEFAULT_LOCAL_RECORD } from '@myco/server/local.js';
 import { operatorFor } from '@myco/upgrade/operator-target.js';
 import { runServerProgram, settleAttempt } from '@myco/upgrade/server-program.js';
@@ -230,6 +236,14 @@ it('the service owner can finish each local update or follow its recovery comman
         return runServerProgram(options, readAttempt(f.home)!.attempt);
       };
       setPluginVersion(scenario === 'install crash' ? broken : old);
+      const withRunner = scenario === 'migrated crash' && process.platform !== 'win32';
+      const { home, spec: { binaryPath } } = f;
+      if (withRunner) {
+        shellBinary(binaryPath, old);
+        writeInstallMarker(home, { channel: 'stable', source: 'curl', bin: binaryPath });
+        await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin,
+          deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
+      }
       if (scenario === 'shared') installService(f.spec, service);
       else if (scenario === 'install crash') {
         await expect(install()).rejects.toThrow(command);
@@ -265,12 +279,25 @@ it('the service owner can finish each local update or follow its recovery comman
         if (scenario === 'lost operator') bindingFile.clear(f.home);
       }
       offered = fixed;
-      setPluginVersion(scenario === 'missing' ? old : fixed);
+      if (withRunner) {
+        const held = readAttempt(home);
+        expect(held?.beforeSchema).toBe(SERVER_SCHEMA_VERSION - 1);
+        expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
+        const { update: release } = runnerRelease(home, fixed);
+        await updateMachine([], { home, currentVersion: old, runnerServiceInstalled: release.serviceInstalled,
+          runRunner: (args, deps) => runner(args, { ...deps, home: f.root, binaryPath, update: release }) });
+        await healthyLocal({ home, binaryPath });
+        const installed = runnerProgramVersion(binaryPath);
+        expect(installed).toBe(fixed);
+        setPluginVersion(installed);
+        expect(readAttempt(home)).toEqual(held);
+      } else setPluginVersion(scenario === 'missing' ? old : fixed);
       if (scenario === 'request crash') await apply();
       else await update();
       expect(f.platform.running.has(name)).toBe(true);
       expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(f.home, getPluginVersion()));
       expect(selected()).toBe(getPluginVersion());
+      if (scenario === 'migrated crash') expect((await localDatabase(f.home, local).live()).servingRelease).toBe(fixed);
       expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
       expect(readAttempt(f.home)).toBeNull();
       if (requested) expect(db.query('SELECT result FROM server_update_requests WHERE release=?').get(broken))

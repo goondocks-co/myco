@@ -143,6 +143,3 @@ export function operatorState(kind: Target) {
   return { command, kind, operatorRecovery, operatorHome, operatorProgram, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
     recoveryBlocked, readAttempt, pruneOperatorPrograms };
 }
-
-export const attemptPresent = (home: string) => (['cloudflare', 'local'] as const)
-  .some(kind => fs.lstatSync(operatorState(kind).attemptFile.file(home), { throwIfNoEntry: false }) !== undefined);

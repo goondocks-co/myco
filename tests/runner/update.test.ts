@@ -1,3 +1,4 @@
+import { asset, release, runnerRelease, installGuardian, removeGuardian, digest, shellBinary, healthyLocal } from '../helpers/runner-update.js';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -21,32 +22,23 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-runner-update-test-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 const from = '2.0.0-alpha.1';
 const to = '2.0.0-alpha.2';
-const asset = `myco-${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}`;
-const releases = [{ tag_name: `myco/v${to}`, prerelease: true, assets: [
-  { name: asset, browser_download_url: 'https://fixture.invalid/binary' },
-  { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' },
-] }];
+const releases = [release(to)];
 const serviceSpec = (binaryPath: string, home: string): ServiceSpec => ({
   binaryPath, home, pathEnv: '', logDir: home, env: { MYCO_HOME: home },
   unit: { label: 'fixture', unitName: 'fixture', description: 'fixture', args: ['runner', 'run'], logName: 'fixture', restartDelaySeconds: 1 },
 });
-const installGuardian = () => ({ unitFile: 'fixture', loaded: true, running: true, changed: true });
-const removeGuardian = () => {};
 function fixture(label: string) {
   const home = path.join(root, label);
   const binaryPath = path.join(home, 'service-bin', 'myco');
   fs.mkdirSync(path.dirname(binaryPath), { recursive: true });
-  fs.writeFileSync(binaryPath, `#!/bin/sh\nprintf '%s\\n' '${from}'\n`, { mode: 0o755 });
+  shellBinary(binaryPath, from);
   writeInstallMarker(home, { channel: 'alpha', source: 'curl', bin: path.join(home, 'bin', 'myco') });
-  const source = path.join(home, 'release');
-  fs.writeFileSync(source, `#!/bin/sh\nprintf '%s\\n' '${to}'\n`, { mode: 0o755 });
-  const sum = crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex');
-  const fetch = async (_url: string | URL | Request) => new Response(JSON.stringify(releases), { status: 200, headers: { etag: 'fixture-etag' } });
-  const stageDeps = {
-    download: async (url: string, dest: string) => { if (url.endsWith('/binary')) fs.copyFileSync(source, dest); else fs.writeFileSync(dest, `${sum}  ${asset}\n`); },
-    computeSha256: async (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
-  };
-  return { home, binaryPath, source, fetch: fetch as typeof globalThis.fetch, stageDeps };
+  const offered = runnerRelease(home, to);
+  const updater = (overrides: RunnerUpdateDeps = {}, currentVersion = from) => createRunnerUpdateController({
+    home, serverUrl: 'https://deployment.invalid', binaryPath, currentVersion, serviceSpec: serviceSpec(binaryPath, home), log: () => {},
+    deps: { ...offered.update, now: () => 1000, random: () => 0, ...overrides },
+  });
+  return { home, binaryPath, ...offered, updater };
 }
 
 describe('runner release handoff', () => {
@@ -214,13 +206,9 @@ describe('runner release handoff', () => {
   ] as const) it(`keeps the installed binary when the ${label} probe refuses staging`, async () => {
     const f = fixture(label);
     const before = fs.readFileSync(f.binaryPath);
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => version === from ? strictRunnerReleaseProbe(file, version, 'linux') : probe(file, version),
-        installGuardian, removeGuardian, spawnHelper: async () => {},
-      } });
+    const controller = f.updater({
+      probe: (file, version) => version === from ? strictRunnerReleaseProbe(file, version, 'linux') : probe(file, version),
+    });
     controller.onContact({ updateRequest: { id: label, requestedAt: 900 } });
     expect(await controller.idle()).toBe('continue');
     expect(fs.readFileSync(f.binaryPath)).toEqual(before);
@@ -304,12 +292,7 @@ describe('runner release handoff', () => {
 
   it('does not replace automatic metadata or the recorded-channel notice with another channel', async () => {
     const f = fixture('other-channel');
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        fetch: f.fetch,
-      } });
+    const controller = f.updater();
     expect((await controller.check({ channel: 'stable' })).channel).toBe('stable');
     expect(readRunnerUpdateState(f.home)).toMatchObject({ lastCheckAt: null, latestVersion: null });
     controller.queueManual({ channel: 'stable' });
@@ -323,15 +306,11 @@ describe('runner release handoff', () => {
   it('keeps the old runner alive if the guardian unit is not running', async () => {
     const f = fixture('guardian-refusal');
     let removed = 0;
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
-        installGuardian: () => ({ unitFile: 'fixture', loaded: true, running: false, changed: true }),
-        removeGuardian: () => { removed++; },
-        spawnHelper: async () => { throw new Error('guardian refusal reached helper'); },
-      } });
+    const controller = f.updater({
+      installGuardian: () => ({ unitFile: 'fixture', loaded: true, running: false, changed: true }),
+      removeGuardian: () => { removed++; },
+      spawnHelper: async () => { throw new Error('guardian refusal reached helper'); },
+    });
     expect(await controller.idle()).toBe('continue');
     expect(removed).toBe(1);
     expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
@@ -341,15 +320,7 @@ describe('runner release handoff', () => {
 
   it('uses the service binary path, stages a verified release, and records authenticated health', async () => {
     const f = fixture('healthy');
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath, currentVersion: from,
-      serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
-        serviceInstalled: () => true,
-        installGuardian,
-        spawnHelper: async () => {},
-      } });
+    const controller = f.updater();
     controller.onContact({ updateRequest: { id: 'request-1', requestedAt: 900 } });
     expect(await controller.idle()).toBe('restart');
     expect(readRunnerUpdateState(f.home).transaction?.requestId).toBe('request-1');
@@ -388,13 +359,7 @@ describe('runner release handoff', () => {
       expect(readRunnerUpdateState(f.home).cleanup?.failedVersion).toBe(to);
       if (++removals === 1) throw new Error('guardian removal temporarily failed');
     };
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath, currentVersion: from,
-      serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), serviceInstalled: () => true, installGuardian,
-        removeGuardian: retryRemoveGuardian, spawnHelper: async () => {},
-      } });
+    const controller = f.updater({ removeGuardian: retryRemoveGuardian });
     expect(await controller.idle()).toBe('restart');
     const previousMarker = JSON.parse(fs.readFileSync(path.join(f.home, 'install.json'), 'utf8'));
     writeInstallMarker(f.home, { channel: 'stable', source: 'npm', bin: path.join(f.home, 'other-bin'), prerelease: false });
@@ -426,12 +391,7 @@ describe('runner release handoff', () => {
 
   it('rolls back when the service refuses to start the adopted binary', async () => {
     const f = fixture('restart-failure');
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), installGuardian, spawnHelper: async () => {},
-      } });
+    const controller = f.updater();
     expect(await controller.idle()).toBe('restart');
     let starts = 0;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
@@ -447,12 +407,7 @@ describe('runner release handoff', () => {
 
   it('finishes a recovered healthy transaction and excludes a duplicate helper', async () => {
     const f = fixture('recovery');
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), installGuardian, spawnHelper: async () => {},
-      } });
+    const controller = f.updater();
     expect(await controller.idle()).toBe('restart');
     fs.copyFileSync(versionBinaryPath(f.home, process.platform, to), f.binaryPath);
     withRunnerUpdateState(f.home, (state) => { state.transaction!.phase = 'adopted'; });
@@ -488,13 +443,7 @@ describe('runner release handoff', () => {
   it.skipIf(process.platform === 'win32')('recovers after its supervised helper is killed just after service unload', async () => {
     const f = fixture('guardian-crash');
     let guardian: ServiceSpec | undefined;
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, random: () => 0, serviceInstalled: () => true, fetch: f.fetch, stageDeps: f.stageDeps,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-        probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
-        installGuardian: (spec) => { guardian = spec; return installGuardian(); },
-      } });
+    const controller = f.updater({ installGuardian: spec => { guardian = spec; return installGuardian(); } });
     expect(await controller.idle()).toBe('restart');
     expect(guardian?.binaryPath).toBe(path.join(f.home, 'runner', 'guardian', 'myco'));
     expect(guardian?.binaryPath).not.toBe(f.binaryPath);
@@ -529,8 +478,6 @@ describe('runner release handoff', () => {
 const sourceFrom = '0.0.0-dev+commit.bfirst';
 const sourceTo = '0.0.0-dev+commit.bsecond';
 const sourceCommit = 'a'.repeat(40);
-const digest = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const shellBinary = (file: string, version: string) => fs.writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
 function localFixture(label: string, currentVersion = from, overrides: RunnerUpdateDeps = {}) {
   const f = fixture(label);
   shellBinary(f.binaryPath, currentVersion);
@@ -538,35 +485,10 @@ function localFixture(label: string, currentVersion = from, overrides: RunnerUpd
     { kind: 'checkout', checkout: f.home, commit: sourceCommit });
   const candidate = path.join(f.home, 'checkout-build');
   shellBinary(candidate, sourceTo);
-  const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid',
-    binaryPath: f.binaryPath, currentVersion, serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-      now: () => 1000, random: () => 0, serviceInstalled: () => true,
-      fetch: f.fetch, stageDeps: f.stageDeps, installGuardian, removeGuardian, spawnHelper: async () => {},
-      targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-      probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), ...overrides,
-    } });
+  const controller = f.updater(overrides, currentVersion);
   return { ...f, candidate, controller, queue: () => controller.queueLocal({
     binaryPath: candidate, version: sourceTo, checkout: f.home, commit: sourceCommit,
   }) };
-}
-async function healthyLocal(f: ReturnType<typeof localFixture>) {
-  let running = true;
-  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-    now: () => 2000, presence: () => 'absent', wait: async () => {},
-    stop: () => { running = false; }, stopped: () => !running,
-    start: () => {
-      const tx = readRunnerUpdateState(f.home).transaction!;
-      if (tx.taskOnly) throw new Error('expected a binary replacement');
-      expect(JSON.parse(fs.readFileSync(path.join(f.home, 'install.json'), 'utf8'))).toMatchObject({
-        source: tx.localCandidate ? 'checkout' : tx.installMarker.source === 'npm' ? 'npm' : 'curl',
-        version: tx.toVersion, binary_sha256: digest(f.binaryPath),
-      });
-      running = true;
-      withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-      return installGuardian();
-    },
-    probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), removeGuardian,
-  });
 }
 describe('runner local artifact handoff', () => {
   for (const installed of [from, sourceFrom]) {
@@ -835,6 +757,11 @@ for (const kind of ['local', 'release'] as const) {
     const original = fs.readFileSync(f.binaryPath);
     const marker = fs.readFileSync(path.join(f.home, 'install.json'));
     interruptMainPublication(f);
+    await outsideRunnerUpdate(f.home, async () => {
+      if (kind === 'local') expect(f.queue).toThrow('in progress');
+      else expect(await f.controller.idle()).toBe('continue');
+      expect(runnerProgramVersion(f.binaryPath)).toBe('2.0.0-alpha.99');
+    });
     if (kind === 'local') {
       f.queue();
       expect(fs.readFileSync(f.binaryPath)).toEqual(original);
