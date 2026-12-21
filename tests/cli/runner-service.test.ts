@@ -69,7 +69,7 @@ const installRunner = (scoped: ReturnType<typeof deps>, script: string): void =>
 describe('explicit runner service opt-in', () => {
   it('refuses retired explicit agents before contacting the Deployment', async () => {
     await enroll();
-    expect(await run(['run', '--harness', 'cursor', '--harness', 'grok-build', '--harness', 'codex'], deps('linux'))).toBe(false);
+    expect(await run(['run', '--harness', 'cursor', '--harness=grok-build', '--harness', 'codex'], deps('linux'))).toBe(false);
     expect(errors).toEqual([expect.stringContaining('Cursor was removed from runners because its terminal program was replaced.')]);
     expect(errors[0]).toContain('Grok Build was removed from runners because Myco cannot restrict all of its tools to the run’s permissions.');
     expect(errors[0]).toContain('Choose a supported --harness or omit --harness to use any supported agent.');

@@ -3,13 +3,15 @@
 INSERT OR IGNORE INTO retired_deployment_settings (leaf,value,updated_at,updated_by,retired_at)
       SELECT 'worker.harness_fallback.retired_runner_harnesses',value,updated_at,updated_by,unixepoch()*1000
       FROM deployment_settings WHERE leaf='worker.harness_fallback'
-  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type='text' AND item.atom IN ('cursor','grok-build'));
+  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type='text' AND item.atom IN ('cursor','grok-build'))
+  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type<>'text' OR item.atom NOT IN ('cursor','grok-build'));
 
 CREATE TABLE IF NOT EXISTS _retired_runner_fallback_archive (ok INTEGER NOT NULL CHECK (ok=1));
 
 INSERT INTO _retired_runner_fallback_archive(ok) SELECT NOT EXISTS (
       SELECT 1 FROM deployment_settings WHERE leaf='worker.harness_fallback'
   AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type='text' AND item.atom IN ('cursor','grok-build'))
+  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type<>'text' OR item.atom NOT IN ('cursor','grok-build'))
       AND NOT EXISTS (SELECT 1 FROM retired_deployment_settings saved WHERE saved.leaf='worker.harness_fallback.retired_runner_harnesses'
         AND saved.value=deployment_settings.value AND saved.updated_at=deployment_settings.updated_at AND saved.updated_by=deployment_settings.updated_by));
 
@@ -21,7 +23,8 @@ UPDATE deployment_settings SET value=(
         WHERE item.type<>'text' OR item.atom NOT IN ('cursor','grok-build')
       ), write_id=lower(hex(randomblob(16)))
       WHERE leaf='worker.harness_fallback'
-  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type='text' AND item.atom IN ('cursor','grok-build'));
+  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type='text' AND item.atom IN ('cursor','grok-build'))
+  AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END) item WHERE item.type<>'text' OR item.atom NOT IN ('cursor','grok-build'));
 
 UPDATE device_requests SET runner_credential_choices=(
         SELECT json_group_object(item.key, device_requests.runner_credential_choices -> item.fullkey)

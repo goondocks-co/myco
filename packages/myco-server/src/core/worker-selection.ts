@@ -100,13 +100,14 @@ export function harnessPreference(byLeaf: ReadonlyMap<string, string>, task: str
   const preferred = str(parseLeaf(byLeaf.get('worker.harness')));
   const pin = str(taskOverride(byLeaf, task).harness);
   const fixed = fixedTaskHarness(task);
-  const configured = fixed === null ? pin ?? preferred : preferred;
-  return {
-    preferred,
-    fallback: Array.isArray(fallbackLeaf) ? fallbackLeaf.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [],
-    override: fixed ?? pin,
-    retiredHold: RUNTIME_SERVED_TASKS.includes(task) ? null : retiredRunnerHold(pin) ?? retiredRunnerHold(configured),
-  };
+  const fallback = Array.isArray(fallbackLeaf) ? fallbackLeaf.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [];
+  const chosen = pin ?? preferred;
+  // A fixed task runs its own harness, so a retired choice it ignores does not hold it. With nothing chosen, a
+  // fallback order of retired agents only still narrows the choice: it holds rather than widening to any agent.
+  const retiredHold = RUNTIME_SERVED_TASKS.includes(task) || fixed !== null ? null
+    : chosen !== null ? retiredRunnerHold(chosen)
+    : fallback.length > 0 && fallback.every(retiredRunnerHarness) ? retiredRunnerHold(fallback[0]) : null;
+  return { preferred, fallback, override: fixed ?? pin, retiredHold };
 }
 
 /** A hold decided by stored selections before checking any runner’s offers. */

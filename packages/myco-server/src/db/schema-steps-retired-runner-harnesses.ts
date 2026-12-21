@@ -5,7 +5,8 @@ const retired = "('cursor','grok-build')";
 const archivedFallback = 'worker.harness_fallback.retired_runner_harnesses';
 const fallbackArray = "CASE WHEN json_valid(deployment_settings.value) THEN CASE WHEN json_type(deployment_settings.value)='array' THEN deployment_settings.value END END";
 const affectedFallback = `leaf='worker.harness_fallback'
-  AND EXISTS (SELECT 1 FROM json_each(${fallbackArray}) item WHERE item.type='text' AND item.atom IN ${retired})`;
+  AND EXISTS (SELECT 1 FROM json_each(${fallbackArray}) item WHERE item.type='text' AND item.atom IN ${retired})
+  AND EXISTS (SELECT 1 FROM json_each(${fallbackArray}) item WHERE item.type<>'text' OR item.atom NOT IN ${retired})`;
 
 export const RETIRED_RUNNER_HARNESSES_STEP: SchemaStep = {
   version: NEXT_RETIRED_RUNNER_HARNESSES,
@@ -35,7 +36,7 @@ export const RETIRED_RUNNER_HARNESSES_STEP: SchemaStep = {
   ],
   reaches: [
     ...changing(['retired_deployment_settings'], 'Preserve the original fallback choices and their attribution.'),
-    ...changing(['deployment_settings'], 'Remove retired runners from the fallback order.'),
+    ...changing(['deployment_settings'], 'Remove retired runners from a fallback order that keeps a supported agent; an order of retired agents only stays, held.'),
     ...changing(['device_requests'], 'Remove retired runner sign-ins from undecided requests while retaining supported choices.'),
     ...changing(['deployment_secrets'], 'Delete the stored keys belonging to retired runner harnesses.'),
   ],

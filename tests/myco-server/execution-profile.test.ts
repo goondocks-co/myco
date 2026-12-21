@@ -3,7 +3,7 @@ import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/w
 import { afterEach, describe, expect, it } from 'bun:test';
 import * as catalogue from '@myco-server-worker/core/task-catalogue.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
-import { type OfferedHarness } from '@myco-server-worker/core/worker-selection.js';
+import { type OfferedHarness, taskExecutionHold } from '@myco-server-worker/core/worker-selection.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -108,6 +108,16 @@ describe('task execution profiles', () => {
     expect(await r.writer.setLeaf('worker.harness', 'claude-code', 'mem_worker', NOW)).toEqual({ applied: true });
     expect((await detail('task_pin'))?.run.waitReasonNote).toBe('Grok Build is no longer a runner: choose another agent.');
     expect(await r.claim()).toMatchObject({ claimed: true, run: { id: 'deployment_choice', harness: 'claude-code' } });
+  });
+
+  it('holds on a retired choice only where the task would use it', () => {
+    const stored = (leaves: Record<string, unknown>) => new Map(Object.entries(leaves).map(([leaf, value]) => [leaf, JSON.stringify(value)]));
+    const retiredPreference = stored({ 'worker.harness': 'cursor' });
+    expect(taskExecutionHold(catalogue.CURATION_TASK, retiredPreference)).toBeNull();
+    expect(taskExecutionHold(catalogue.PLAN_CURATION_TASK, retiredPreference)).toBeNull();
+    expect(taskExecutionHold('vault-seed', retiredPreference)).toBe('retired_runner:cursor');
+    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['grok-build', 'cursor'] }))).toBe('retired_runner:grok-build');
+    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['cursor', 'codex'] }))).toBeNull();
   });
 
   it('holds corrupt stored profile settings and task overrides instead of inheriting a default', async () => {

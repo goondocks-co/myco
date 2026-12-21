@@ -56,6 +56,10 @@ export function printHelpIfRequested(args: readonly string[], usage: string): bo
 /** Every `--harness` given, in order. */
 export function harnessesNamed(args: readonly string[]): string[] {
   const out: string[] = [];
-  for (let i = 0; i < args.length; i += 1) if (args[i] === '--harness' && typeof args[i + 1] === 'string') out.push(args[i + 1]!);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '--harness' && typeof args[i + 1] === 'string') out.push(args[i + 1]!);
+    else if (arg.startsWith('--harness=')) out.push(arg.slice('--harness='.length));
+  }
   return out;
 }
