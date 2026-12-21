@@ -106,6 +106,8 @@ describe('new owner journeys (a) and (b)', () => {
       expect(await run([], deps)).toBe(0);
     }
     expect(questions.filter(question => question.startsWith('Sign in to Cloudflare'))).toHaveLength(2);
+    expect(questions.filter(question => question.startsWith('Update it automatically'))).toHaveLength(1);
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 1 });
     expect(readSetupFile(home).consented['cloudflare.login']).toBeUndefined();
   });
 

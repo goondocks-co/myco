@@ -46,7 +46,7 @@ export async function setupOperator(home: string, ask: Ask, deps: MemberVerbDeps
   const record = peekDeploymentRecord(home);
   if (!record) throw new Error('Cloudflare setup needs the deployment record.');
   const options = optionsFor(home, { ...deps.cloudflare, accountId: record.accountId, fetchImpl: deps.fetch as typeof fetch }, deps.fetch);
-  await operateServer({ ...options, ask }, 'setup');
+  await operateServer({ ...options, ask: async question => await ask(question) ?? 'no' }, 'setup');
 }
 
 export async function operatorCommand([action, home, attempt]: string[]) {
