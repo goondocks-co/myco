@@ -1,3 +1,7 @@
+import { SERVER_AUTOMATIC } from '../constants.js';
+import { sha256Hex } from '../hash.js';
+import { operatorSetup } from '../db/server-updates/requests.js';
+import { deploymentOperations } from '../core/deployment-operations.js';
 import { memberUpdateHint } from '../core/server-updates.js';
 import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
@@ -108,8 +112,19 @@ export const credentialOperations = {
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
    * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
    */
-  async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor) {
+  async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor,
+    enable: { proof: string; revision: number } | undefined) {
     const machine = await exchange.settings();
+    if (enable) {
+      const fingerprint = await sha256Hex(JSON.stringify([enable.proof, enable.revision]));
+      if (!admin || !machine || !await operatorSetup(env.db, machineId, memberId, fingerprint)) {
+        return { refused: 'unauthorized' } as const;
+      }
+      const result = await deploymentOperations.setLeaf({ env, memberId, now, scope: null },
+        { leaf: SERVER_AUTOMATIC, value: true, revision: enable.revision });
+      if (!result.applied) return { refused: result.refusal.reason } as const;
+      return { enabled: true } as const;
+    }
     const hint = machine === null ? {} : await memberUpdateHint(env.db, { machineId, memberId }, now);
     if (!admin) return { machine, deployment: undefined, ...hint };
     const deployment = await deploymentSettings(env, true).catch((error: unknown) => {

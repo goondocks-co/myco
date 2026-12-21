@@ -58,8 +58,20 @@ export const handleSettings = deploymentSummary('settings', () => undefined, set
  * leaves, Deployment-wide. Every URL a string value holds, at any depth and anywhere in the
  * string, leaves without its userinfo, query and fragment.
  */
-export const handleMemberSettings = credentialOperation('settings', emptyBody,
-  ({ machine, deployment, ...hint }) => ok({ persisted: true, ...hint, ...deployment, ...(machine === null ? {} : { machine }) }));
+export const handleMemberSettings = credentialOperation('settings', body => {
+  if (body.form === 'object' && Object.keys(body.fields).length === 2) {
+    const { enableServerUpdates: proof, revision } = body.fields;
+    if (typeof proof === 'string' && proof.length === 36 && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) {
+      return { proof, revision };
+    }
+  }
+  return emptyBody(body);
+}, result => {
+  if ('refused' in result) return Response.json({ persisted: false, code: result.refused, reason: 'Automatic server updates were not enabled.' });
+  if ('enabled' in result) return ok({ persisted: true, enabled: true });
+  const { machine, deployment, ...hint } = result;
+  return ok({ persisted: true, ...hint, ...deployment, ...(machine === null ? {} : { machine }) });
+});
 
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */
 function expectedSettingRevision(text: string): number | null {

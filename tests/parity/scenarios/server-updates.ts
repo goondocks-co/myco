@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { takeClaimSql, releaseClaimSql } from '@goondocks/myco-server/hosted';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { expect } from 'bun:test';
@@ -166,7 +167,21 @@ export const hint: ParityScenario = {
   async run(target) {
     const operator = await deviceMachine(target, target.ownerHeaders());
     const other = await person(target, '72007');
-    const { observed, read, request, bind, execute } = await setup(target, { ...binding, machineId: operator.machineId, memberId: operator.memberId });
+    const member = await deviceMachine(target, other.session);
+    const enable = { enableServerUpdates: crypto.randomUUID(), revision: 0 };
+    const fingerprint = createHash('sha256').update(JSON.stringify([enable.enableServerUpdates, enable.revision])).digest('hex');
+    const { read, request, bind, execute } = await setup(target, { ...binding, fingerprint, machineId: member.machineId, memberId: member.memberId });
+    const consent = (token: string, proof = enable.enableServerUpdates) =>
+      client(target, '/members/settings', { ...enable, enableServerUpdates: proof }, token);
+    expect((await consent(member.token)).body).toMatchObject({ persisted: false, code: 'unauthorized' });
+    expect((await read()).automatic).toBe(false);
+    expect((await consent(operator.token)).body.persisted).toBe(false);
+    const bound = { ...binding, fingerprint, machineId: operator.machineId, memberId: operator.memberId };
+    const observed = { ...bound, generation: boundGeneration(await bind(bound)), configuredChannel: ask.channel, newestRelease: null };
+    expect((await consent(operator.token, crypto.randomUUID())).body.persisted).toBe(false);
+    expect((await consent(operator.token)).body.enabled).toBe(true);
+    expect((await read()).automatic).toBe(true);
+    expect((await consent(operator.token)).body.persisted).toBe(false);
     expect((await browser(target, path, other.session, ask)).status).toBe(403);
     const manual = await request();
     expect((await read()).lastRequest).toMatchObject({ requestedBy: operator.memberId, state: 'pending' });
@@ -187,7 +202,8 @@ export const hint: ParityScenario = {
     expect(await execute(acceptServerUpdateSql(stale, Date.now()))).toEqual([]);
     expect(await execute(refuseServerUpdateSql(stale, 'unavailable', Date.now()))).toEqual([]);
     expect((await read()).lastRequest).toMatchObject({ id: stale.id, state: 'pending' });
-    expect(await target.sql('SELECT previous_machine, machine_id FROM server_operator_changes')).toEqual([
+    expect(await target.sql('SELECT previous_machine, machine_id FROM server_operator_changes ORDER BY id')).toEqual([
+      { previous_machine: member.machineId, machine_id: operator.machineId },
       { previous_machine: operator.machineId, machine_id: binding.machineId },
     ]);
   },
