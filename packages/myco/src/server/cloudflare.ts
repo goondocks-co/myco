@@ -237,16 +237,17 @@ export interface AccountRef { name: string; id: string }
 
 const CLOUDFLARE_IDENTITY = z.object({
   loggedIn: z.boolean(),
+  tokenPermissions: z.unknown().optional(),
   accounts: z.array(z.object({ name: z.string(), id: z.string().regex(/^[0-9a-f]{32}$/) })).optional(),
 });
 
-function cloudflareIdentity(result: CommandResult): z.infer<typeof CLOUDFLARE_IDENTITY> | null {
+function cloudflareIdentity(result: CommandResult) {
   const document = wranglerJson<unknown>(result.stdout);
   const parsed = CLOUDFLARE_IDENTITY.safeParse(document);
   if ((typeof document === 'object' && document !== null && 'loggedIn' in document && document.loggedIn === false)
     || (document === null && /\bnot (?:authenticated|logged in)\b/i.test(result.stdout + result.stderr))) throw new WranglerNotSignedIn();
   if (result.code !== 0) throw new WranglerNotReady(`Wrangler whoami failed: ${versionDiagnostic(result)}`);
-  if (document === null) return null;
+  if (document === null) return { loggedIn: true, accounts: accountTable(result.stdout), table: true } as const;
   if (!parsed.success) throw new WranglerNotReady('Wrangler whoami --json returned no readable sign-in fact; repair the Wrangler installation and retry.');
   return parsed.data;
 }
@@ -264,12 +265,13 @@ export async function listAccounts(runner: CommandRunner = cloudflareRunner(), m
   const selected = await assertWranglerPresent(runner, cwd, mycoHome);
   const result = await cloudflareWhoami(credentialRunner(selected, process.env), { cwd });
   const identity = cloudflareIdentity(result);
-  if (identity !== null) {
-    if (identity.accounts === undefined) throw new WranglerNotReady('Wrangler whoami --json returned no account list; repair the Wrangler installation and retry.');
-    return identity.accounts;
-  }
+  if (identity.accounts === undefined) throw new WranglerNotReady('Wrangler whoami --json returned no account list; repair the Wrangler installation and retry.');
+  return identity.accounts;
+}
+
+function accountTable(output: string): AccountRef[] {
   const rows: AccountRef[] = [];
-  for (const line of result.stdout.split('\n')) {
+  for (const line of output.split('\n')) {
     // `whoami` prints a table; the id is the 32-hex cell.
     const match = /│\s*(.+?)\s*│\s*([0-9a-f]{32})\s*│/.exec(line);
     if (match) rows.push({ name: match[1]!.trim(), id: match[2]! });
@@ -1302,6 +1304,7 @@ export function operationWranglerRunner(runner: CommandRunner = cloudflareRunner
 
 export interface WranglerTool {
   ready?: Promise<void>;
+  identity?: ReturnType<typeof cloudflareIdentity>;
   version: string;
   source: string;
   entry?: string;
@@ -1445,16 +1448,23 @@ export interface WranglerReadiness {
   env?: NodeJS.ProcessEnv;
 }
 
+/** The operator's account check and the lifecycle it starts share one sign-in observation. */
+export async function wranglerIdentity(tool: WranglerTool, where: RunOptions) {
+  if (tool.identity) return tool.identity;
+  const result = await cloudflareWhoami(credentialRunner(tool.runner, where.env ?? process.env), where);
+  const identity = cloudflareIdentity(result);
+  if (identity) tool.identity = identity;
+  return identity;
+}
+
 /** The selected tool and structured sign-in fact admit every Cloudflare verb. */
 export async function assertWranglerReady(readiness: WranglerReadiness = {}): Promise<CommandRunner> {
   const env = readiness.env ?? process.env;
   const tool = await resolveWrangler(readiness);
   tool.ready ??= (async () => {
     readiness.report?.(wranglerToolLine(tool));
-    const runner = credentialRunner(tool.runner, env);
     if (cloudflareCredentialSource(env) === 'OAuth login') {
-      const who = await cloudflareWhoami(runner, { cwd: wranglerCheckDirectory(readiness), env, signal: readiness.signal, timeoutMs: TOOL_CHECK_TIMEOUT_MS });
-      cloudflareIdentity(who);
+      await wranglerIdentity(tool, { cwd: wranglerCheckDirectory(readiness), env, signal: readiness.signal, timeoutMs: TOOL_CHECK_TIMEOUT_MS });
     }
     for (const line of cloudflareCredentialLines(env)) readiness.report?.(line);
   })().catch((error: unknown) => { tool.ready = undefined; throw error; });

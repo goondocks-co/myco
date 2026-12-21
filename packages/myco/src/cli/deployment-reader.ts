@@ -198,7 +198,7 @@ async function requestRoute(client: ServerClient, budget: RequestBudget, method:
   if (answer === null) return { ok: false, error: { code: 'unavailable', message: `The Deployment answered HTTP ${raw.status} with no JSON body.` } };
   const unchanged = options?.acceptUnchanged === true && answer.persisted === false && Object.keys(answer).length === 1;
   if (raw.status < 200 || raw.status >= 300 || typeof answer.code === 'string' || (answer.persisted === false && !unchanged)) {
-    return { ok: false, error: { code: typeof answer.code === 'string' ? answer.code : typeof answer.error === 'string' ? answer.error : 'unavailable', message: typeof answer.reason === 'string' ? answer.reason : `HTTP ${raw.status}` } };
+    return { ok: false, error: { ...(answer.refusal !== undefined && { result: answer.refusal }), code: typeof answer.code === 'string' ? answer.code : typeof answer.error === 'string' ? answer.error : 'unavailable', message: typeof answer.reason === 'string' ? answer.reason : `HTTP ${raw.status}` } };
   }
   return { ok: true, value: answer };
 }

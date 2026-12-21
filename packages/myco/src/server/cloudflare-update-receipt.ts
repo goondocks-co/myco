@@ -9,11 +9,17 @@ export type UpdateStage =
   | 'prepared' | 'uploaded' | 'claim-sent' | 'claim-held' | 'fenced'
   | 'probe-releasing' | 'fallback-releasing' | 'bookmarked' | 'migrating'
   | 'schema-ready' | 'placed' | 'activating' | 'serving' | 'released'
-  | 'rollback-serving' | 'completed' | 'abandoned';
+  | 'rollback-serving' | 'completed' | 'abandoned' | 'failed';
 
 export interface CloudflareUpdateReceipt {
   owner: string;
   operation: 'update';
+  requestId?: string;
+  generation?: string;
+  settled?: true;
+  codeOnly?: boolean;
+  source?: boolean;
+  cpuLimit?: boolean;
   databaseId: string;
   deploymentId: string;
   start: number;
@@ -34,7 +40,9 @@ export interface CloudflareUpdateReceipt {
 }
 
 export const closedCloudflareUpdate = (receipt: CloudflareUpdateReceipt): boolean =>
-  receipt.stage === 'completed' || receipt.stage === 'abandoned';
+  receipt.stage === 'completed' || receipt.stage === 'abandoned' || !!receipt.settled;
+
+export const unsettledRequest = (receipt: CloudflareUpdateReceipt) => !!receipt.requestId && !receipt.settled;
 
 export function openCloudflareUpdate(record: DeploymentRecord): CloudflareUpdateReceipt | undefined {
   return record.updateReceipts?.slice().reverse().find(receipt => !closedCloudflareUpdate(receipt));
@@ -44,7 +52,7 @@ export function saveCloudflareUpdate(record: DeploymentRecord, receipt: Cloudfla
   const now = Date.now();
   const dateClosed = (entry: CloudflareUpdateReceipt) => closedCloudflareUpdate(entry) && entry.closedAt === undefined
     ? { ...entry, closedAt: now } : entry;
-  const existing = (record.updateReceipts ?? []).filter(entry => !closedCloudflareUpdate(entry)
+  const existing = (record.updateReceipts ?? []).filter(entry => unsettledRequest(entry) || !closedCloudflareUpdate(entry)
     || entry.closedAt === undefined || entry.closedAt >= now - CLOSED_RECEIPT_RETENTION_MS).map(dateClosed);
   receipt = dateClosed(receipt);
   return { ...record, updateReceipts: existing.some(entry => entry.owner === receipt.owner)

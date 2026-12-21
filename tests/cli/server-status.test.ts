@@ -1,7 +1,7 @@
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { installStorageReadKey } from '@myco/server/storage-read-key.js';
 import { R2_FIXTURE_KEY, signedFixtureR2 } from '../server/helpers/r2.js';
-import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
+import { fakeWranglerRunner, operatorIdentity } from '../server/helpers/wrangler.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
 import { holdCloudflareWrappingKey, cloudflareWrappingKeyPath } from '@myco/server/cloudflare-wrapping-key.js';
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '@myco/cli/server.js';
+import { cloudflareUpdateLines, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { cloudflareCredentialSource, deploymentRecordPath, readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { THIN_LEARNING_ADMISSION_SQL } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -62,7 +63,8 @@ const runner: CommandRunner = fakeWranglerRunner({
     }
     let stdout = '';
     if (text === '--version') stdout = '4.126.0';
-    else if (text === 'whoami --json') stdout = 'OAuth fixture';
+    else if (text === 'whoami --json') stdout = JSON.stringify(operatorIdentity(ACCOUNT));
+    else if (text === 'd1 list --json') stdout = JSON.stringify([{ name: 'myco-server', uuid: RECORDED }]);
     else if(text==='auth token --json')stdout=JSON.stringify({type:'api_token',token:PRIVATE_TOKEN});
     else if (text.startsWith('secret list')) stdout = '[]';
     else if (text.startsWith('deployments list')) stdout = currentVerb === 'update' && schema < SERVER_SCHEMA_VERSION ? '' : `Version ID: ${worker}`;
@@ -541,10 +543,21 @@ Private debug: ${PRIVATE_TOKEN}`;
 
   it('does not claim a schema update when the live schema already matches', async () => {
     schema = SERVER_SCHEMA_VERSION;
-    const text = await drive('update');
+    const updated = await updateCloudflareDeployment({ accountId: ACCOUNT, runner, fetchImpl: fetchD1 });
+    const text = cloudflareUpdateLines(updated.summary).join('\n');
     expect(text).toContain('Schema: unchanged');
     expect(text).toContain('Worker: applied');
     expect(text).toContain('No new recovery bookmark recorded');
     expect(count('d1 migrations')).toBe(0);
+  });
+
+  it('requires a verified login before an unbound machine bootstraps server updates', async () => {
+    failure = 'whoami';
+    failureMessage = 'not logged in';
+    const text = await drive('update');
+    expect(text).toContain('Wrangler is signed in to no Cloudflare account');
+    expect(worker).toBe(RECORDED);
+    expect(readDeploymentRecord()?.schemaUpdates).toBeUndefined();
+    expect(exitCode).toBe(1);
   });
 });

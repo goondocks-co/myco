@@ -1,14 +1,11 @@
 import {
-  personRequestSql, type Observation, type ServerChannel, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
+  personRequest, personRequestSql, type Observation, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
 } from '@goondocks/myco-shared/server-update';
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, readSet, write } from '../index.js';
 
 type Receipt = { id: string };
-const request = write<[
-  fingerprint: string, version: string, serving: string, generation: string, configured: ServerChannel | null,
-  id: string, release: string, channel: ServerChannel, now: number, actor: string,
-], Receipt>({
+const request = write<ReturnType<typeof personRequest>['values'], Receipt>({
   name: 'serverUpdates.request', sql: personRequestSql,
 });
 const cancel = write<[id: string, now: number, actor: string], Receipt>({
@@ -30,8 +27,7 @@ const observation = read<[], Observation>({
 });
 export const observeOperator = (db: RelationalStore) => first(db, observation.bind());
 export const requestServerUpdate = (db: RelationalStore, actor: string, now: number, target: UpdateTarget, held: Observation) =>
-  first(db, request.bind(held.fingerprint, held.servingVersion, held.servingRelease, held.generation, held.configuredChannel,
-    crypto.randomUUID(), target.release, target.channel, now, actor));
+  first(db, request.bind(...personRequest(held, target, crypto.randomUUID(), now, actor).values));
 export const cancelServerUpdate = (db: RelationalStore, actor: string, now: number, id: string) =>
   first(db, cancel.bind(id, now, actor));
 
@@ -74,3 +70,9 @@ export async function updateHint(db: RelationalStore, who: { machineId: string; 
   if (!match) return {};
   return (await first(db, route.touch.bind(id, owner, now, match.generation)))?.pending === 1 ? { serverUpdatePending: true } : {};
 }
+
+const setup = read<[machine: string, member: string, fingerprint: string], { id: number }>({
+  name: 'serverUpdates.setup', sql: 'SELECT id FROM server_operator WHERE machine_id=?1 AND member_id=?2 AND fingerprint=?3',
+});
+export const operatorSetup = (db: RelationalStore, machine: string, member: string, fingerprint: string) =>
+  first(db, setup.bind(machine, member, fingerprint));

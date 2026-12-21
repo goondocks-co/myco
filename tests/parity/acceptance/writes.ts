@@ -1,4 +1,4 @@
-import { bindOperatorSql, renderOperatorSql } from '@goondocks/myco-shared/server-update';
+import { bindOperatorSql, operatorSnapshotSql, type Identity, renderOperatorSql } from '@goondocks/myco-shared/server-update';
 import { expect } from 'bun:test';
 import { CURATION_DAILY_LIMIT_LEAF } from '@myco-server-worker/core/settings.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -167,8 +167,10 @@ const reason = 'The walk is done with it.', LINE = 'When a walk writes, say what
 
 /** Routes and operations that make the same request, each with what it needs. */
 const update = { channel: 'stable', release: '2.0.1' };
-async function bindOperator({ target, now }: Asked): Promise<Needed> {
-  await target.sql(renderOperatorSql(bindOperatorSql({ machineId: 'operator', memberId: MEMBER_ID, fingerprint: 'binding', servingVersion: '2.0.0', servingRelease: '2.0.0' }, now)));
+async function bindOperator({ target, now }: Asked, machineId = 'operator', memberId = MEMBER_ID, fingerprint = 'binding'): Promise<Needed> {
+  const [prior] = await target.sql(renderOperatorSql(operatorSnapshotSql())) as Identity[];
+  await target.sql(renderOperatorSql(bindOperatorSql({ machineId, memberId, fingerprint, servingVersion: '2.0.0', servingRelease: '2.0.0' },
+    now, prior?.generation ? prior : null)));
   return {};
 }
 
@@ -206,7 +208,21 @@ const GIVEN: Record<string, Writing> = {
   'POST /auth/runner/poll': coded(applying, 'device_code', '/api/device/approve-runner'),
   'POST /runners/contact': ofItself(runner),
   'POST /runners/rotate': ofItself(runner, () => ({ candidate: runnerBearer() })),
-  'POST /api/server/update': { needs: bindOperator, ask: () => ({ body: update }),
+  'POST /members/server-updates/automatic': {
+    needs: async asked => {
+      const { target, persona } = asked;
+      const proof = crypto.randomUUID();
+      const [held] = await target.sql("SELECT revision FROM setting_revisions WHERE scope='' AND leaf='server.update.automatic'") as Array<{ revision: number }>;
+      const revision = held?.revision ?? 0;
+      const fingerprint = await sha256HexOf(new TextEncoder().encode(JSON.stringify([proof, revision])));
+      await bindOperator(asked, persona.own.machineId, persona.own.memberId, fingerprint);
+      return { proof, revision: String(revision) };
+    },
+    ask: (_, { proof, revision }) => ({ body: { proof, revision: Number(revision) } }),
+    undo: ({ target }) => resetSetting(target, 'server.update.automatic'),
+    refuses: { member: 'not_admin', 'bound credential': 'not_admin' },
+  },
+  'POST /api/server/update': { needs: asked => bindOperator(asked), ask: () => ({ body: update }),
     undo: ({ target }, _, answer) => posted(target, '/api/server/update/cancel', answer.pages[0]) },
   'POST /api/server/update/cancel': { needs: async asked => {
     await bindOperator(asked);

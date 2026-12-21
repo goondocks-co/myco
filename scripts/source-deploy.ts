@@ -45,7 +45,7 @@ function deploySource(): void {
   const version = execFileSync(binary, ['--version'], { env, encoding: 'utf8' }).trim();
   if (version !== marker.version) throw new Error('source-deploy installed --version does not match its verified provenance.');
   console.log(`Verified installed ${version}, commit ${marker.commit}, signature and binary hash.`);
-  execFileSync(binary, ['server', 'update', '--target', 'cloudflare'], { env, stdio: 'inherit' });
+  execFileSync(binary, ['server', 'update', '--target', 'cloudflare', '--source-commit', commit], { env, stdio: 'inherit' });
   execFileSync(binary, ['server', 'status', '--target', 'cloudflare'], { env, stdio: 'inherit' });
 }
 

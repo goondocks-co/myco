@@ -39,9 +39,13 @@ const IDLE_CLOSE_LEAF = 'agent.titling_idle_close_minutes';
 const SETTINGS_PROJECT_INACTIVE = refusalCode('settings_project_inactive');
 const SETTINGS_EMBEDDING_CONFLICT = refusalCode('settings_embedding_conflict');
 const SETTINGS_SWITCH_STARTED = refusalCode('settings_switch_started');
+const SETTINGS_OPERATOR_CHANGED = refusalCode('settings_operator_changed');
 const unchanged = assertion<[scope: string, expected: string]>({ name: 'settings.unchanged', refusal: SETTINGS_REVISION_CONFLICT, when: `NOT EXISTS (SELECT 1 FROM json_each(?2) expected
     WHERE COALESCE((SELECT revision FROM setting_revisions WHERE scope=?1 AND leaf=expected.key),0)<>expected.value)` });
 const active = assertion<[project: string]>({ name: 'settings.activeProject', refusal: SETTINGS_PROJECT_INACTIVE, when: `EXISTS(SELECT 1 FROM projects WHERE project_id=? AND archived_at IS NULL)` });
+/** The setup consent's operator still holds the server: a rebind between the consent's check and its commit refuses it. */
+const operatorHolds = assertion<[machine: string, member: string, fingerprint: string]>({ name: 'settings.operatorHolds', refusal: SETTINGS_OPERATOR_CHANGED,
+  when: `EXISTS(SELECT 1 FROM server_operator WHERE id=1 AND machine_id=?1 AND member_id=?2 AND fingerprint=?3)` });
 const noSwitch = assertion<[]>({ name: 'settings.embeddingNoSwitch', refusal: SETTINGS_SWITCH_STARTED, when: `NOT ${SWITCH_STANDS_SQL}` });
 const embedding = assertion<[empty: number]>({ name: 'settings.embeddingUnchanged', refusal: SETTINGS_EMBEDDING_CONFLICT, when: `?1=0 OR NOT EXISTS(SELECT 1 FROM embedding_receipts WHERE ready>=0)` });
 const put = write<[leaf: string, value: string, at: number, actor: string, id: string]>({ name: 'settings.put', sql: `
@@ -82,18 +86,20 @@ export const readEveryLeaf = (db: RelationalStore) => rows(db, everyLeaf.bind())
 /** The stored text of each named leaf that is written. */
 export const readLeafValues = (db: RelationalStore, leaves: readonly string[]) => rows(db, leafValues.bind(JSON.stringify(leaves)));
 
-function assertionFailure(error: unknown): 'conflict' | 'inactive' | 'switch_started' | null {
+function assertionFailure(error: unknown): 'conflict' | 'inactive' | 'switch_started' | 'operator_changed' | null {
   if (refused(error, SETTINGS_SWITCH_STARTED)) return 'switch_started';
   if (refused(error, SETTINGS_PROJECT_INACTIVE)) return 'inactive';
+  if (refused(error, SETTINGS_OPERATOR_CHANGED)) return 'operator_changed';
   return refused(error, SETTINGS_REVISION_CONFLICT) || refused(error, SETTINGS_EMBEDDING_CONFLICT) ? 'conflict' : null;
 }
 
 /** Only the admitted settings capability supplies a change. Assertions precede every mutation. */
 export async function persistSettings(db: RelationalStore, change: AdmittedSettingsChange,
-  switchCompletion?: { sw: EmbeddingSwitch; now: number }): Promise<'applied' | 'conflict' | 'inactive' | 'switch_started'> {
+  switchCompletion?: { sw: EmbeddingSwitch; now: number }): Promise<'applied' | 'conflict' | 'inactive' | 'switch_started' | 'operator_changed'> {
   const scope = change.capability ? `capability:${change.project!}` : change.project ?? '';
   const statements: Bound[] = [unchanged.bind(scope, JSON.stringify(change.expected))];
   if (change.project !== undefined && !change.capability) statements.push(active.bind(change.project));
+  if (change.operator !== undefined) statements.push(operatorHolds.bind(change.operator.machineId, change.operator.memberId, change.operator.fingerprint));
   if (change.embeddingEmpty !== undefined) statements.push(noSwitch.bind(), embedding.bind(change.embeddingEmpty ? 1 : 0));
   const end = switchCompletion === undefined ? null : switchCompletionParams(switchCompletion.sw, switchCompletion.now);
   if (end !== null) statements.push(completion.bind(...end));

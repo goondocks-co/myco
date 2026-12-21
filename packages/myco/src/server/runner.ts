@@ -11,6 +11,7 @@ export interface CommandResult {
 /** How a command is run: where, with what environment, what it reads on stdin, and how long it may take. A secret travels on stdin, never in argv. */
 export interface RunOptions {
   stdio?: 'inherit';
+  output?: (stream: 'stdout' | 'stderr', chunk: Buffer) => void;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   input?: string;
@@ -200,8 +201,8 @@ export function systemRunner(): CommandRunner {
         options?.signal?.addEventListener('abort', withdrawn, { once: true });
         // Between the spawn and that listener, a withdrawal would be missed; this is where it is caught.
         if (gone()) withdrawn();
-        child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-        child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+        child.stdout?.on('data', (chunk: Buffer) => { if (options?.output) options.output('stdout', chunk); else stdout += chunk.toString(); });
+        child.stderr?.on('data', (chunk: Buffer) => { if (options?.output) options.output('stderr', chunk); else stderr += chunk.toString(); });
         child.on('error', (err) => { if (settled()) reject(err); });
         child.on('close', (code) => { if (settled()) resolve({ code: code ?? -1, stdout, stderr }); });
         if (options?.input !== undefined && child.stdin) {

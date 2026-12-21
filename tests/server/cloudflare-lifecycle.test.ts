@@ -28,6 +28,7 @@ import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_INDEX_NAME, VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { MAINTENANCE_CLAIM_KEY } from '@myco-server-worker/db/meta/write-fence.js';
+import { operatorIdentity } from './helpers/wrangler.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
 import { systemRunner, CommandTimedOut } from '@myco/server/runner.js';
 import { WORKER_UPDATE_RETRY_MS, WorkerUpdateStopped } from '@myco/server/cloudflare-worker-update.js';
@@ -70,7 +71,11 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
     calls.push({ args: [...args], input: opts?.input, cwd: opts?.cwd, cwdOnDisk: opts?.cwd === undefined ? null : existsSync(opts.cwd) });
     const flat = args.join(' ');
     if(flat.includes('d1 execute')) {
-      const answer=budgetD1Reply(budgetDb,args[args.indexOf('--command')+1] ?? '');
+      const sql = args[args.indexOf('--command')+1] ?? '';
+      if (/server_operator|server_update_requests|recovery_export_start/.test(sql) || /^(INSERT INTO|DELETE FROM) schema_meta/.test(sql)) {
+        return { code: 0, stdout: d1Rows(budgetDb.query(sql).all()), stderr: '' };
+      }
+      const answer=budgetD1Reply(budgetDb,sql);
       if(answer!==undefined)return answer;
     }
     if (flat.includes('d1 execute') && flat.includes('sqlite_master')) {
@@ -84,7 +89,7 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
         ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1)
         : JSON.parse(answer.stdout)[0].results[0]?.value;
       const claim = budgetDb.query('SELECT value FROM schema_meta WHERE key = ?').get(MAINTENANCE_CLAIM_KEY) as { value: string } | null;
-      return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null }]), stderr: '' };
+      return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null, deploymentId: (budgetDb.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string }).value }]), stderr: '' };
     }
     if (flat.includes('r2 bucket create')) {
       const name = args[args.indexOf('create') + 1]!;
@@ -207,7 +212,7 @@ it('resumes create after a CPU refusal and carries the account fact through crea
   writeDeploymentRecord({ ...readDeploymentRecord(home)!, versionId: null }, home);
   const said: string[] = [], limits: boolean[] = [];
   let paid = false;
-  const fake = runner({ 'd1 execute': { stdout: JSON.stringify([{ results: [{ value: String(SERVER_SCHEMA_VERSION) }], success: true }]) } });
+  let fake = runner({ 'd1 execute': { stdout: JSON.stringify([{ results: [{ value: String(SERVER_SCHEMA_VERSION) }], success: true }]) } });
   const provider: CommandRunner = { async run(command, args, runOptions) {
     if (args[2] === 'deploy' || (args[2] === 'versions' && args[3] === 'upload')) {
       const hasLimit = 'limits' in Bun.TOML.parse(readFileSync(join(runOptions!.cwd!, DEPLOY_CONFIG_NAME), 'utf8'));
@@ -235,7 +240,13 @@ it('resumes create after a CPU refusal and carries the account fact through crea
     expect(retry.exited).toBe(false);
     expect(retry.printed).toContain('still refuses');
     paid = true;
-    expect((await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider)).exited).toBe(false);
+    // First hand-run update on a database that still needs the request tables.
+    fake = runner({
+      'whoami --json': { stdout: JSON.stringify(operatorIdentity(ACCOUNT)) },
+      'd1 list --json': { stdout: JSON.stringify([{ name: 'myco-server', uuid: DB_ID }]) },
+    });
+    const applied = await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider);
+    expect(applied.exited, applied.printed).toBe(false);
   } finally {
     if (previousHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = previousHome;
   }

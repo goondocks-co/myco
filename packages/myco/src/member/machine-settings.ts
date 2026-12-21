@@ -301,7 +301,7 @@ export async function seedMachineSettings(
     return false;
   }
   try {
-    const client = new ServerClient({ serverUrl: record.serverUrl, token: record.token }, opts.fetch ?? globalThis.fetch);
+    const client = new ServerClient({ serverUrl: record.serverUrl, token: record.token }, opts.fetch ?? globalThis.fetch, { mycoHome: opts.mycoHome });
     const exchange = machineSettingsExchange(record.serverUrl, opts.mycoHome);
     const raw = await client.request('POST', SETTINGS_READ_PATH, {
       body: '{}', headers: { 'content-type': 'application/json', ...exchange.headers }, scope: 'deployment',

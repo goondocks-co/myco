@@ -5,10 +5,26 @@ import {
 } from '@goondocks/myco-server/hosted';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { cloudflareSchemaVersion, currentTimeTravelBookmark, runCloudflareCommand, queryCloudflareDatabase, queryCloudflareDatabaseBatch, runCloudflareStatement, D1_STATEMENT_TIMEOUT_MS, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
+import { CommandFailed } from './runner.js';
+import { transientReadFailure } from './object-read.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyMigrationsPaced, isD1Overload, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type PacedApply, type StopEvidence } from './cloudflare-migration-pacing.js';
 import { CloudflareClaimLost, cloudflareGuardedError, type MaintenanceDatabase } from './cloudflare-maintenance.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, saveCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
+
+class MigrationRefused extends Error {}
+
+function permanentRefusal(error: unknown): error is CommandFailed {
+  return error instanceof CommandFailed && !transientReadFailure(error);
+}
+
+export function migrationRefused(error: unknown, receipt: CloudflareUpdateReceipt) {
+  if (receipt.activationSent) return false;
+  if (!receipt.migrationSent) return error instanceof MigrationRefused;
+  if (receipt.stage !== 'migrating' || receipt.reached !== receipt.start) return false;
+  return error instanceof MigrationRefused || (error instanceof SchemaUpdateStopped &&
+    error.stop.reason === 'migration_over_limit' && error.stop.reached === receipt.start);
+}
 
 interface SchemaOptions extends CloudflareOptions {
   mycoHome?: string;
@@ -71,7 +87,8 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
       try {
         bookmark = await currentTimeTravelBookmark(database);
       } catch (error) {
-        throw new Error(`schema advance ${before} -> ${SERVER_SCHEMA_VERSION} refused: a current D1 Time Travel bookmark is required: ${error instanceof Error ? error.message : String(error)}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause: error });
+        const Refusal = receipt?.requestId && permanentRefusal(error) ? MigrationRefused : Error;
+        throw new Refusal(`schema advance ${before} -> ${SERVER_SCHEMA_VERSION} refused: a current D1 Time Travel bookmark is required: ${error instanceof Error ? error.message : String(error)}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause: error });
       }
       const point = { bookmark, schemaBefore: receipt?.start ?? before, schemaAfter: SERVER_SCHEMA_VERSION,
         recordedAt: new Date().toISOString(), workerVersionBefore: receipt?.predecessor ?? record.versionId };
@@ -151,6 +168,9 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
       }
       if (reached !== SERVER_SCHEMA_VERSION) {
         await settleReached(reached);
+        if (receipt?.requestId && reached === receipt.start && permanentRefusal(error)) {
+          throw new MigrationRefused(error.message, { cause: error });
+        }
         throw error;
       }
       const detail = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();

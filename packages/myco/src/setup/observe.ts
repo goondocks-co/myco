@@ -140,7 +140,7 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
   });
   if (deps.checkRemote && url && (answers.role !== 'create' || answers.target !== 'local' || facts.some(fact => fact.id === 'deployment.serving' && fact.state === 'complete'))) {
     await read('deployment.health', async () => {
-      const healthy = await new ServerClient({ serverUrl: url, token: '' }, deps.fetch).health({ connectTimeoutMs: 2000, requestTimeoutMs: 2000 });
+      const healthy = await new ServerClient({ serverUrl: url, token: '' }, deps.fetch, { mycoHome: home }).health({ connectTimeoutMs: 2000, requestTimeoutMs: 2000 });
       add('deployment.health', healthy ? 'complete' : 'unavailable', healthy ? 'Deployment answers.' : 'Deployment unreachable or unhealthy.');
     });
     if (answers.role === 'join' || (answers.role === 'create' && answers.target === 'cloudflare')) await read('deployment.signin', async () => {
@@ -202,7 +202,7 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
       add('machine.signin', membership.status === 'present' ? 'complete' : membership.status === 'missing' ? 'absent' : 'unavailable',
         membership.status === 'unavailable' ? membership.reason : membership.status);
       if (deps.checkRemote && membership.status === 'present') {
-        const answer = await postRoute(new ServerClient(membership.membership, deps.fetch), { connectTimeoutMs: 2000, requestTimeoutMs: 2000 }, '/members/status', {});
+        const answer = await postRoute(new ServerClient(membership.membership, deps.fetch, { mycoHome: home }), { connectTimeoutMs: 2000, requestTimeoutMs: 2000 }, '/members/status', {});
         add('machine.credential', answer.ok ? 'complete' : answer.error.code === 'unauthorized' ? 'incomplete' : 'unavailable',
           answer.ok ? 'Credential accepted.' : answer.error.code);
       }

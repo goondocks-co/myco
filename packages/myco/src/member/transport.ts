@@ -1,3 +1,4 @@
+import { requestProtocolUpdate } from './protocol-update.js';
 import { environmentTokenId } from './registry.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { maskedBytes, memberMask, type CaptureFormat } from './capture-mask.js';
@@ -159,8 +160,8 @@ export async function rawAnswerOf(res: Response, signal?: AbortSignal): Promise<
  * server that predates that answer refuses a refresh naming none. Only a
  * membership no project is bound to sends none.
  */
-export async function refreshCredential(record: DeploymentRecord & { projectId?: string }, fetchImpl: FetchLike, budget: RequestBudget, protocol: number = MEMBER_PROTOCOL): Promise<RefreshOutcome> {
-  const client = new ServerClient(record, fetchImpl, { protocol });
+export async function refreshCredential(record: DeploymentRecord & { projectId?: string }, fetchImpl: FetchLike, budget: RequestBudget, protocol: number = MEMBER_PROTOCOL, mycoHome?: string): Promise<RefreshOutcome> {
+  const client = new ServerClient(record, fetchImpl, { protocol, mycoHome });
   const raw = await client.request('POST', REFRESH_PATH, {
     body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: record.projectId === undefined ? 'deployment' : 'project',
   });
@@ -251,7 +252,11 @@ export class ServerClient {
           });
           progress.phase = 'body';
           progress.head = res;
-          return await rawAnswerOf(res, signal);
+          const answer = await rawAnswerOf(res, signal);
+          if (answer.status === 409 && answer.json?.error === 'protocol_version_unsupported' && this.opts.mycoHome) {
+            requestProtocolUpdate(this.opts.mycoHome);
+          }
+          return answer;
         };
         if (!init.budget.capped) return await request();
         return await new Promise<Extract<RawAnswer, { kind: 'response' }>>((resolve, reject) => {
@@ -318,7 +323,7 @@ export class ServerClient {
   }
 
   async refresh(budget: RequestBudget): Promise<RefreshOutcome> {
-    return refreshCredential(this.record, this.fetchImpl, budget, this.protocol);
+    return refreshCredential(this.record, this.fetchImpl, budget, this.protocol, this.opts.mycoHome);
   }
 
   /** `GET /health` answers 200 on the public route; no credential is consulted there. */

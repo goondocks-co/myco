@@ -50,8 +50,10 @@ import {
 import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloudflare-stage.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
+import { readOperator } from './cloudflare-operator.js';
+import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { cloudflareOperation } from './cloudflare-operation.js';
-import { applyCloudflareSchema } from './cloudflare-schema.js';
+import { applyCloudflareSchema, migrationRefused } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
 import { getPluginVersion } from '../version.js';
 import type { CommandRunner } from './runner.js';
@@ -74,6 +76,8 @@ export interface LifecycleOptions extends Omit<CloudflareOptions, 'configFile' |
   mycoHome?: string;
   /** Probe the configured CPU allowance once, even after a recorded refusal. */
   cpuLimit?: boolean;
+  admission?: { attempt: string };
+  sourceDeploy?: boolean;
   /** Where the lifecycle says where it is, as it gets there. */
   report?: (line: string) => void;
   /** How an overloaded D1 is waited out between migration attempts. */
@@ -253,6 +257,10 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
   const bare = bareCommand(options);
   const checked = existing === null ? undefined
     : await requireClearCloudflareMaintenance({ ...bare, databaseName: existing.databaseName }, 'create', existing);
+  if (existing && checked && checked.schema >= REQUEST_SCHEMA &&
+      (await readOperator({ ...bare, databaseName: existing.databaseName })).state === 'accepted') {
+    throw new Error(`Finish the accepted server update first. Run ${CLOUDFLARE_UPDATE_COMMAND} on the operator machine.`);
+  }
   if (checked !== undefined && checked.schema > 0 && checked.schema < SERVER_SCHEMA_VERSION
     && (await cloudflareStatus({ ...bare, workerName: resources.workerName })).deployed) {
     throw new Error(`The serving Deployment needs a schema update before create can continue. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
@@ -444,7 +452,19 @@ export function cloudflareUpdateLines(summary: CloudflareUpdateSummary): string[
   return lines;
 }
 
-export const updateCloudflareDeployment = lifecycleOperation('update', async (options: LifecycleOptions, held): Promise<{ versionId: string | null; summary: CloudflareUpdateSummary }> => {
+/** An unbound hand-run may install the request tables or finish the receipt that installs them. */
+export function bootstrapCloudflareUpdates(options: LifecycleOptions) {
+  return update({ ...options, bootstrapOnly: true });
+}
+
+export async function updateCloudflareDeployment(options: LifecycleOptions) {
+  const result = await update({ ...options, bootstrapOnly: false });
+  if (!result) throw new Error('Missing Cloudflare update result.');
+  return result;
+}
+
+const update = lifecycleOperation('update', async (options: LifecycleOptions & { bootstrapOnly: boolean }, held):
+  Promise<{ versionId: string | null; summary: CloudflareUpdateSummary } | null> => {
   const summary: CloudflareUpdateSummary = {
     releaseBefore: undefined, releaseTarget: getPluginVersion(), schemaBefore: null, schemaTarget: SERVER_SCHEMA_VERSION,
     schema: 'not attempted', worker: 'not attempted', upload: 'not attempted', record: 'not updated', resources: [], recordPath: deploymentRecordPath(options.mycoHome),
@@ -478,7 +498,13 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     const bare = bareCommand(options);
     const database = { ...bare, databaseName: record.databaseName };
     let receipt = openCloudflareUpdate(record);
+    const admission = options.admission;
+    if (admission && receipt?.owner !== admission.attempt) throw new Error('Missing the admitted update receipt.');
+    if (receipt?.requestId && !admission) throw new Error('Resume the accepted request on its operator machine.');
+    if (receipt && !!receipt.source !== !!options.sourceDeploy) throw new Error(receipt.source
+      ? 'Resume this source deployment with make source-deploy.' : 'Finish the open update before deploying source.');
     const checked = await observeCloudflareMaintenance(database, 'update');
+    if (options.bootstrapOnly && checked.schema >= REQUEST_SCHEMA && (receipt?.start ?? REQUEST_SCHEMA) >= REQUEST_SCHEMA) return null;
     const unplaced = checked.schema === SERVER_SCHEMA_VERSION && await peopleUnplaced(database);
     const persist = (next: DeploymentRecord) => {
       writeDeploymentRecord(next, options.mycoHome);
@@ -515,20 +541,23 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       else summary.schema = phase === 'applied' ? 'applied' : 'attempted; outcome unknown';
     };
     let abandoned: CloudflareUpdateReceipt | undefined;
-    if (receipt !== undefined && checked.claim === null && (checked.schema === receipt.start || unplaced)
+    if (!admission && !options.sourceDeploy && receipt !== undefined && checked.claim === null && (checked.schema === receipt.start || unplaced)
       && ['claim-held', 'fenced', 'bookmarked', 'migrating', 'schema-ready', 'placed', 'activating', 'serving', 'released', 'rollback-serving'].includes(receipt.stage)) {
       requireCloudflareUpdateDatabase(checked, record, receipt);
       abandoned = receipt;
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
       receipt = undefined;
     }
-    if (receipt !== undefined && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION)) {
-      if (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage)) {
+    const changedBuild = receipt && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION);
+    const replaceClaimedSource = changedBuild && receipt?.source && checked.claim !== null;
+    if (receipt && changedBuild && !replaceClaimedSource) {
+      if (!receipt.source && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
         if (checked.claim !== null && checked.schema === receipt.start) {
           throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
         }
         throw new CloudflareMaintenanceRefused(`This update must finish with Myco ${receipt.release} serving schema ${receipt.target}. With that release, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
+      requireCloudflareUpdateDatabase(checked, record, receipt);
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
       receipt = undefined;
     }
@@ -551,11 +580,13 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
         throw new Error(`The current Worker traffic allocation is unproved. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
       }
     };
-    if (receipt === undefined && checked.schema > 0 && (checked.schema < SERVER_SCHEMA_VERSION || unplaced)) {
+    if (receipt === undefined && checked.schema > 0 && (options.sourceDeploy || checked.schema < SERVER_SCHEMA_VERSION || unplaced)) {
       summary.schemaBefore = checked.schema;
       await observePredecessor(true);
+      if (options.sourceDeploy && !previousVersionId) throw new Error('Source deployment needs a confirmed predecessor.');
       if (previousVersionId !== null) {
         receipt = await beginCloudflareUpdate(database, record, checked, previousVersionId, options.report);
+        if (options.sourceDeploy) receipt = { ...receipt, source: true, codeOnly: checked.schema === SERVER_SCHEMA_VERSION && !unplaced };
         if (abandoned?.release === receipt.release && abandoned.target === receipt.target
           && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
           receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
@@ -563,6 +594,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
         persist(saveCloudflareUpdate(record, receipt));
       }
     }
+    if (options.sourceDeploy && !receipt) throw new Error('Source deployment needs a confirmed predecessor.');
     if (receipt !== undefined) requireCloudflareUpdateState(record, receipt, checked);
     const withConfig = staged(record, options);
     const workerOptions = { ...withConfig, report: options.report, workerRetry: options.workerRetry };
@@ -581,6 +613,18 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       summary.servingBefore = { versionId: receipt.predecessor };
       summary.schemaBefore = receipt.start;
       if (receipt.point !== undefined) summary.bookmark = receipt.point.bookmark;
+      if (replaceClaimedSource) {
+        if (checked.schema > SERVER_SCHEMA_VERSION) throw new Error('This source build cannot serve the current database schema.');
+        const live = await soleCloudflareVersion({ ...bare, workerName: record.workerName });
+        if (!live || (live !== receipt.predecessor && live !== receipt.candidate)) throw new Error('Worker traffic changed before source deployment.');
+        const prepared = await upload(record);
+        const ready = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
+        receipt = { ...receipt, release: summary.releaseTarget, target: SERVER_SCHEMA_VERSION, predecessor: live,
+          predecessorRelease: live === receipt.candidate ? receipt.release : receipt.predecessorRelease,
+          candidate: prepared.versionId, activationSent: undefined,
+          stage: ready ? (checked.schema < SERVER_SCHEMA_VERSION ? 'fenced' : 'schema-ready') : receipt.stage };
+        persist(saveCloudflareUpdate(recordCloudflareVersion(prepared.record, prepared.versionId), receipt));
+      }
       const advanced = receipt.start === receipt.target ? 'unchanged' : 'applied';
       if (checked.schema === receipt.target) summary.schema = advanced;
       const updated = await continueClaimedCloudflareUpdate({
@@ -647,7 +691,9 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       summary.schemaStop = { stop, worker: { release: held.release, versionId: held.versionId, schema: stop.evidence.workerSchema ?? null } };
     }
     const stopped = record === null ? undefined : openCloudflareUpdate(record);
-    if (record !== null && stopped?.stage === 'migrating') {
+    if (stopped?.requestId && migrationRefused(cause, stopped)) {
+      summary.claimStop = 'Checking the serving Worker and database before releasing the maintenance claim.';
+    } else if (record !== null && stopped?.stage === 'migrating') {
       const database = { ...bareCommand(options), databaseName: record.databaseName };
       const live = await readCloudflareMaintenance(database).catch(() => undefined);
       if (live?.claim?.owner === stopped.owner) {
@@ -668,15 +714,16 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
 });
 
 /** Return to the provider-observed version from before the latest admitted update attempt. */
-export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async (options: LifecycleOptions & { versionId?: string; message?: string }, record): Promise<{ versionId: string }> => {
+export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async (options: LifecycleOptions & { versionId?: string; message?: string; rollbackAttempt?: string }, record): Promise<{ versionId: string }> => {
   if (record === null) throw new Error(`${missingDeploymentRecordMessage(options.mycoHome)} Nothing to roll back.`);
   await preflight(options);
   const bare = bareCommand(options);
   const database = { ...bare, databaseName: record.databaseName };
   const state = await observeCloudflareMaintenance(database, 'rollback');
-  const pendingRollback = record.updateReceipts?.slice().reverse().find(entry => entry.stage === 'rollback-serving');
+  const pendingRollback = record.updateReceipts?.slice().reverse().find(entry => !entry.settled && (options.rollbackAttempt ? entry.owner === options.rollbackAttempt : entry.stage === 'rollback-serving'));
   const receipt = state.claim === null ? pendingRollback : record.updateReceipts?.find(entry => entry.owner === state.claim!.owner);
   if (state.claim !== null && receipt === undefined) refuseCloudflareClaim(state, 'rollback');
+  if ((options.rollbackAttempt || receipt?.requestId) && options.rollbackAttempt !== receipt?.owner) throw new Error('Rollback requires the accepted update receipt.');
   const { schema } = state;
   if (receipt !== undefined) {
     requireCloudflareUpdateDatabase(state, record, receipt);

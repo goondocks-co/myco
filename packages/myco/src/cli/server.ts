@@ -1,3 +1,4 @@
+import { createHostedServer, localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
 import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
@@ -10,7 +11,7 @@ import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
 import { operationWranglerRunner, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
 import { DeployConfigIncomplete, renderDeployConfig } from '../server/deploy-config.js';
-import { type LifecycleOptions, type CreatePlan, cloudflareUpdateLines, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment, rollbackCloudflareDeployment, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
+import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, destroyCloudflareDeployment, planCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
@@ -85,11 +86,11 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           Inspect one page of rebuild metadata.
                                           --account-id selects the hosted account.
   update --target local                   Apply the schema carried by this binary to the stopped volume.
-  update --target cloudflare [--cpu-limit] Move the Worker to the version this binary carries. It
-                                          preserves attached workers. Bounded embedding work uses
-                                          persisted progress to recover from interruption.
+  update --target cloudflare [--cpu-limit] Resume an interrupted update or install the requested release.
+                                          With no request, check the server's release channel.
+                                          Older servers first install support for update requests.
                                           A schema update waits for live runner leases and holds writes.
-                                          --cpu-limit retries the configured CPU allowance now.
+                                          --cpu-limit retries the CPU allowance even on the serving release.
   rollback --target cloudflare [--version <id>] [--message <text>]
                                           Return the Worker to an earlier version. Defaults to the
                                           version observed serving before the latest admitted update attempt.
@@ -258,6 +259,7 @@ export function run(args: string[], deps: ServerCliDeps = {}): Promise<void> {
 
 async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
   const [command, ...rest] = args;
+  if (command === '__operator') return operatorCommand(rest);
   if (command === undefined || command === '--help' || command === '-h') {
     console.log(SERVER_HELP);
     process.exit(command === undefined ? 2 : 0);
@@ -433,7 +435,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         for (const line of createPlanLines(plan)) console.log(line);
         return;
       }
-      const created = await createCloudflareDeployment({ ...cloudflareOptions(), ...(urlFlag === undefined ? {} : { url: urlFlag }), ...(flags.has('adopt-bucket') ? { adoptBucket: true } : {}) });
+      const created = await createHostedServer({ ...cloudflareOptions(), ...(urlFlag === undefined ? {} : { url: urlFlag }), ...(flags.has('adopt-bucket') ? { adoptBucket: true } : {}) });
       console.log('\nCloudflare Deployment deployed.');
       if (created.createdResources.length > 0) console.log(`  Provisioned: ${created.createdResources.join(', ')}`);
       console.log(`  Version:     ${created.versionId ?? 'unknown'}`);
@@ -448,6 +450,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
 
 
     if (command === 'status' && target() === 'cloudflare') {
+      localAttempt(resolveMycoHome());
       const record = readDeploymentRecord();
       if (record === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
       const options = cloudflareOptions();
@@ -482,7 +485,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       const versionFlag = flags.get('version');
       const messageFlag = flags.get('message');
       if (versionFlag === '' || versionFlag === 'true') fail('pass --version <id> (`myco doctor` shows the selected tool; its deployments list command names versions), or omit the flag to use the record\'s last recorded version.');
-      const rolled = await rollbackCloudflareDeployment({
+      const rolled = await manualRollback({
         ...cloudflareOptions(),
         versionId: versionFlag,
         message: messageFlag !== undefined && messageFlag !== '' && messageFlag !== 'true' ? messageFlag : undefined,
@@ -496,9 +499,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     }
 
     if (command === 'update' && target() === 'cloudflare') {
-      const updated = await updateCloudflareDeployment(cloudflareOptions());
-      for (const line of cloudflareUpdateLines(updated.summary)) console.log(line);
-      console.log(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
+      await manualUpdate(cloudflareOptions(), flags.get('source-commit'));
       return;
     }
 

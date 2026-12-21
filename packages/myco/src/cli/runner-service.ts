@@ -127,7 +127,7 @@ export async function runnerServiceContact(serverUrl: string, deps: RunnerServic
   };
   const before = deps.renew === false ? undefined : await renew(false);
   if (before?.status === RUNNER_REMOVED_CODE) return { class: 'unauthorized', status: 401, runnerRemoved: before.runnerRemoved } as const;
-  const contact = () => contactRunner(serverUrl, readRunnerRecord(serverUrl, mycoHome)?.token ?? record.token, metadata, deps.fetch);
+  const contact = () => contactRunner(serverUrl, readRunnerRecord(serverUrl, mycoHome)?.token ?? record.token, metadata, deps.fetch, mycoHome);
   let answer = await contact();
   if (deps.renew !== false && answer.class === 'unauthorized' && answer.runnerRemoved === undefined) {
     const after = await renew(true);
@@ -169,7 +169,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
       if (verb === 'uninstall') {
         const result = await withRunnerLock(url, async lock => {
           const held = readRunnerRecord(url, mycoHome);
-          const answer = isLiveRunner(held) ? await contactRunner(url, held.token, {}, deps.fetch) : null;
+          const answer = isLiveRunner(held) ? await contactRunner(url, held.token, {}, deps.fetch, mycoHome) : null;
           const removed = answer?.class === 'unauthorized' && answer.runnerRemoved !== undefined;
           const service = uninstallWorkerService(target, options);
           const serviceWords = service.removed ? 'runner service stopped and removed' : 'no runner service was installed';
@@ -207,7 +207,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         const installing = await withRunnerLock(url, async lock => {
           const current = readRunnerRecord(url, lock.mycoHome);
           if (!isLiveRunner(current) || current.runnerId !== record.runnerId) { fail(`the runner registration for ${url} changed. Run status and try again.`); return null; }
-          const contact = current.removed === true ? null : await contactRunner(url, current.token, {}, deps.fetch);
+          const contact = current.removed === true ? null : await contactRunner(url, current.token, {}, deps.fetch, mycoHome);
           const removal = contact?.class === 'unauthorized' ? contact.runnerRemoved : undefined;
           if (current.removed === true || removal !== undefined) { fail(runnerRemovalWords(url, removal?.at)); return null; }
           const spec = workerServiceSpec(target, harnessDirs);

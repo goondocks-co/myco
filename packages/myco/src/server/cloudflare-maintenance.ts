@@ -13,7 +13,7 @@ import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_UPDATE_COMMAND,
   MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
-const CLAIM_WAIT_MS = 180_000;
+export const CLAIM_WAIT_MS = 180_000;
 const CLAIM_POLL_MS = 3_000;
 const CLAIM_CONFIRM_MIN_MS = 5_000;
 const EXPORT_HOLDER = { operator: 'an operator backup', producer: 'the Deployment’s backup producer', unknown: 'an unknown owner' };
@@ -168,6 +168,7 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
   }
   let lastCount = 0;
   let verifiedEmpty = false;
+  let retriedClear = false;
   try {
     while (now() < deadline) {
       let failure: Error | undefined;
@@ -204,6 +205,10 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       lastCount = blocker.leases;
+      if (!lastCount && !retriedClear) {
+        retriedClear = true;
+        continue;
+      }
       if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
       await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
     }

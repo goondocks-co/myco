@@ -37,7 +37,7 @@ const unanswered = (serverUrl: string, { code, message }: DeploymentError): stri
 /** Whether a server holds a Project, asked with the sign-in on disk at that moment. */
 export async function heldDestinationEnd(home: string, projectId: string, serverUrl: string, fetch?: FetchLike): ReturnType<typeof legacyDestinationEnd> {
   const membership = readDeploymentMembership(serverUrl, home);
-  return membership === null ? 'sign-in-required' : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, fetch));
+  return membership === null ? 'sign-in-required' : legacyDestinationEnd(new ServerClient({ ...membership, projectId }, fetch, { mycoHome: home }));
 }
 
 /** Answers that say nothing was created: a refusal the server names, or a request it did not take. */

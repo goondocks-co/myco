@@ -47,7 +47,7 @@ export function cloudflareClaimRestore(options: CloudflareOptions, record: Deplo
 }
 
 export async function beginCloudflareUpdate(options: MaintenanceDatabase, record: DeploymentRecord, state: MaintenanceState,
-  predecessor: string, report?: (line: string) => void,
+  predecessor: string, report?: (line: string) => void, owner: string = randomUUID(),
 ): Promise<CloudflareUpdateReceipt> {
   if (!record.databaseId || !state.deploymentId) {
     throw new Error(`D1 did not confirm the recorded Deployment's identity. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
@@ -58,7 +58,7 @@ export async function beginCloudflareUpdate(options: MaintenanceDatabase, record
     throw new Error(`The serving Worker's version evidence could not be read. No claim was taken. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause });
   });
   return {
-    owner: randomUUID(), operation: 'update', databaseId: record.databaseId, deploymentId: state.deploymentId,
+    owner, operation: 'update', databaseId: record.databaseId, deploymentId: state.deploymentId,
     start: state.schema, target: SERVER_SCHEMA_VERSION, release: getPluginVersion(), predecessor, stage: 'prepared',
     predecessorRelease: evidence?.release ?? (record.versionId === predecessor ? record.release : undefined),
     predecessorFenced: evidence?.writeFence,
@@ -74,7 +74,7 @@ export function requireCloudflareUpdateState(record: DeploymentRecord, receipt: 
   }
   if (receipt.stage === 'rollback-serving') throw new Error(`A rollback has started. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
   const beforeClaim = ['prepared', 'uploaded', 'claim-sent'].includes(receipt.stage);
-  const mayLackClaim = beforeClaim || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
+  const mayLackClaim = receipt.codeOnly || beforeClaim || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
   const beforeMigration = !receipt.migrationSent;
   const afterMigration = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
   const expectedStamp = afterMigration ? receipt.target : beforeMigration ? receipt.start : null;
@@ -98,8 +98,8 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     record = saveCloudflareUpdate(record, receipt);
     options.persist(record);
   };
-  const migrationStage = stageCloudflareClaimedMigrations(record, receipt, options.mycoHome);
-  const bound: MaintenanceDatabase = {
+  const migrationStage = !receipt.codeOnly && stageCloudflareClaimedMigrations(record, receipt, options.mycoHome);
+  const bound: MaintenanceDatabase = !migrationStage ? options : {
     accountId: options.accountId, databaseName: options.databaseName, mycoHome: options.mycoHome,
     runner: options.runner, configDir: migrationStage.dir, configFile: migrationStage.configFile,
   };
@@ -116,6 +116,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   const candidate = receipt.candidate;
   if (candidate === undefined) throw new Error(`The update receipt has no candidate Worker. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
   options.reportCandidate(candidate);
+  if (receipt.codeOnly && receipt.stage === 'uploaded') checkpoint({ stage: 'placed' });
   if (receipt.stage === 'uploaded' || receipt.stage === 'claim-sent') {
     if (state.claim === null) {
       if (receipt.predecessorFenced !== true) {
@@ -176,15 +177,15 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     options.reportActivation('attempted; outcome unknown');
     if (traffic.versionId !== candidate) {
       checkpoint({ stage: 'activating', activationSent: true });
-      await worker.deploy(candidate);
+      await worker.deploy(candidate, (receipt.requestId || receipt.source) ? { workerName: record.workerName, predecessor: receipt.predecessor } : undefined);
     }
     const after = await confirmCloudflareActivation(bound, {
-      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true,
+      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.codeOnly,
     });
     confirmed = after;
     requireCloudflareUpdateDatabase(after, record, receipt);
-    if (after.claim?.owner !== receipt.owner) {
-      if (after.claim !== null) refuseCloudflareClaim(after, 'update');
+    if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');
+    if (!receipt.codeOnly && after.claim === null) {
       throw new Error(`D1 no longer holds this update's claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
     }
     record = recordCloudflareVersion({
@@ -197,7 +198,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   options.reportActivation('applied');
   if (receipt.stage === 'serving' || receipt.stage === 'released') {
     const after = confirmed ?? await confirmCloudflareActivation(bound, {
-      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true,
+      workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.codeOnly,
     });
     requireCloudflareUpdateDatabase(after, record, receipt);
     if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');

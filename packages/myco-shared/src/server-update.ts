@@ -3,6 +3,7 @@ import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
 import { compareReleaseKeys, compareReleaseVersions, isDevelopmentVersion, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
 
+export const REQUEST_SCHEMA = 909;
 export const SERVER_UPDATE_PROTOCOL = 1;
 export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
 export const SERVER_UPDATE_RESULTS = ['updated', 'no_update', 'refused', 'failed', 'recovery_needed', 'abandoned'] as const;
@@ -95,7 +96,7 @@ export interface OperatorBinding {
   servingVersion: string;
   servingRelease: string;
 }
-type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'> & { generation: string };
+export type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'> & { generation: string };
 export type Observation = Identity & { configuredChannel: ServerChannel | null; newestRelease: string | null };
 export type UpdateAttempt = Identity & { id: string; attempt: string };
 export type UpdateResult = { result: 'updated'; successor: string } | { result: 'no_update' }
@@ -115,17 +116,41 @@ export function renderOperatorSql({ sql, values }: OperatorSql): string {
   });
 }
 
-export function bindOperatorSql(binding: OperatorBinding, now: number): OperatorSql {
-  if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
+/** One row when the live database records update requests, none before it does. */
+export function requestTablesSql(): OperatorSql {
+  return { sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'", values: [] };
+}
+
+/** One snapshot includes the policy even before a machine binds, and any open admission during recovery. */
+export function operatorSnapshotSql(): OperatorSql {
   return {
-    sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
-      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
-      ON CONFLICT(id) DO UPDATE SET machine_id=?1,member_id=?2,bound_at=?3,fingerprint=?4,
-        generation=excluded.generation RETURNING id,generation`,
-    values: [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease],
+    sql: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
+      o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
+      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor
+      FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
+      LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
+    values: [],
   };
 }
 
+export function bindOperatorSql(binding: OperatorBinding, now: number, prior: Identity | null = null): OperatorSql {
+  if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
+  const values = [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease];
+  if (prior) return {
+    sql: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,
+      serving_version=?9,serving_release=?10,generation=lower(hex(randomblob(16)))
+      WHERE ${operator} AND ${unfenced} AND ${unaccepted} RETURNING id,generation`,
+    values: [...identity(prior), ...values],
+  };
+  return {
+    sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
+      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND ${unaccepted}
+      ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
+    values,
+  };
+}
+
+const unaccepted = "NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')";
 const identity = (held: Identity) => [held.fingerprint, held.servingVersion, held.servingRelease, held.generation] as const;
 const observed = (held: Observation) => [...identity(held), held.configuredChannel, held.newestRelease] as const;
 const operator = 'server_operator.fingerprint=?1 AND server_operator.serving_version=?2 AND server_operator.serving_release=?3 AND server_operator.generation=?4';
@@ -142,6 +167,13 @@ export const personRequestSql = `${insert}
   SELECT ?6,${SERVER_UPDATE_PROTOCOL},?7,?8,?9,?10,${revision},'pending' FROM server_operator
   WHERE ${operator} AND ${policy} AND ${idle} RETURNING id`;
 
+export function personRequest(held: Observation, target: UpdateTarget, id: string, now: number, actor: string) {
+  return {
+    sql: personRequestSql,
+    values: [...identity(held), held.configuredChannel, id, target.release, target.channel, now, actor] as const,
+  } satisfies OperatorSql;
+}
+
 export function observeReleaseSql(held: Observation, release: string, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);
   const eligibility = updateEligibility(release, held.servingRelease, channel);
@@ -156,12 +188,14 @@ export function observeReleaseSql(held: Observation, release: string, now: numbe
 
 export function automaticRequestSql(held: Observation, id: string, now: number): OperatorSql | null {
   const channel = serverChannel(held.servingRelease, held.configuredChannel);
-  if (!held.newestRelease || updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
+  // Only a person replaces a source build.
+  if (held.servingRelease === 'source' || !held.newestRelease ||
+    updateEligibility(held.newestRelease, held.servingRelease, channel) !== 'newer') return null;
   return {
     sql: `${insert}
       SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
       WHERE ${discovery} AND ${automatic} AND ${idle}
-      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.result IN ('failed','refused','recovery_needed','abandoned')
+      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.state='settled'
         FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
     values: [...observed(held), id, channel, now],
   };
@@ -210,5 +244,16 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
         AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
     values: [held.id, held.attempt, outcome.result, ...(!success ? explanation(outcome.reason) : [null, null]),
       now, outcome.result === 'updated' ? outcome.successor : null, held.generation],
+  };
+}
+
+/** Only the bound machine may repair its observation of traffic outside an accepted request. */
+export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>): OperatorSql {
+  if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
+  return {
+    sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
+      WHERE ${operator} AND ${unaccepted}
+      RETURNING id`,
+    values: [...identity(held), live.servingVersion, live.servingRelease],
   };
 }

@@ -277,7 +277,7 @@ async function reportHarnessesTo(result: KeepCurrentResult, mycoHome: string, de
     try { if (fs.readFileSync(hashPath, 'utf8') === digest && trustAcknowledged) return; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const post = async (record: DeploymentMembership | RegistryEntry) => classifyEventAnswer(await new ServerClient(record, deps.fetch).request('POST', '/members/harnesses/report', {
+    const post = async (record: DeploymentMembership | RegistryEntry) => classifyEventAnswer(await new ServerClient(record, deps.fetch, { mycoHome }).request('POST', '/members/harnesses/report', {
       body, headers: { 'content-type': 'application/json' }, scope: 'deployment',
       budget: subRequestBudget(budget, REPORT_CAP_MS, now()),
     }));

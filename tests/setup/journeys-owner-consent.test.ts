@@ -1,3 +1,5 @@
+import { bindingFile } from '@myco/runtime/operator-state.js';
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { Database } from 'bun:sqlite';
@@ -83,6 +85,7 @@ describe('new owner journeys (a) and (b)', () => {
     const questions: string[] = [];
     const deps: SetupDeps = { ...base(), ...server.deps, sleep: async () => {}, ask: async question => {
       questions.push(question);
+      if (question.startsWith('Should this machine keep')) return 'no';
       if (question.startsWith('Who should own')) return SETUP_APP.ownerLogin;
       if (question.includes('already have')) return 'no';
       if (question.startsWith('Choose the address')) return '2';
@@ -91,6 +94,8 @@ describe('new owner journeys (a) and (b)', () => {
     } };
     expect(await run(['--create', 'cloudflare', '--new', 'Custom', '--no-agents', '--no-runner'], deps)).toBe(0);
     expect(errors).toEqual([]);
+    expect(questions.some(question => question.startsWith('Should this machine keep'))).toBe(true);
+    expect(questions.some(question => question.startsWith('Update it automatically'))).toBe(false);
     expect(questions.findIndex(question => question.startsWith('Choose the address'))).toBeLessThan(questions.findIndex(question => question.startsWith('Do you already have')));
     expect(lines.join('\n')).toContain('Cloudflare zone security rules');
     expect(lines.join('\n')).toContain('Myco (myco.custom.invalid)');
@@ -100,6 +105,38 @@ describe('new owner journeys (a) and (b)', () => {
     expect(lines.join('\n')).toContain('you can transfer the app later in GitHub');
     expect(lines.join('\n')).toContain('Next: install the App on setup-owner (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=900000000001');
     expect(peekDeploymentRecord(home)?.url).toBe(address);
+  });
+
+  it('finishes setup with a binding next step when the operator login expires', async () => {
+    const server = ownerDeployment(root, home, 'cloudflare');
+    closers.push(server.close);
+    const deps = { ...base(), ...server.deps, sleep: async () => {}, ask: async (question: string) => {
+      if (question.startsWith('Should this machine keep')) server.signOutWrangler();
+      return 'yes';
+    } };
+    expect(await run(['--create', 'cloudflare', '--account-id', ACCOUNT, '--yes', '--new', 'Operator', '--no-agents', '--no-runner'], deps)).toBe(0);
+    expect(await run([], deps)).toBe(0);
+    expect(errors.at(-1)).toContain('This machine was not bound as the operator: Wrangler is signed in to no Cloudflare account');
+    expect(errors.at(-1)).toContain('Run myco server update --target cloudflare to bind it.');
+    expect(peekDeploymentRecord(home)?.url).toBe(HOSTED_URL);
+    expect(await run([], { ...deps, ask: async () => 'yes', fetch: globalFetchDouble(async (url, init) =>
+      String(url).includes('/members/server-updates/automatic')
+        ? Response.json({ persisted: false, code: 'stale_revision', reason: 'The setting changed.' })
+        : server.fetchImpl(url, init)) })).toBe(0);
+    expect(errors.at(-1)).toContain('This machine is bound and can pick up requests.');
+    expect(errors.at(-1)).toContain('stale_revision');
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 0 });
+    bindingFile.clear(home);
+    expect(await run([], { ...deps, ask: async question => question.startsWith('Update it automatically') ? 'no' : 'yes',
+      fetch: globalFetchDouble(async (url, init) => String(url).includes('/members/server-updates/automatic')
+        ? Response.json({ persisted: false, code: 'conflict', reason: 'The setting changed.',
+          refusal: { leaf: 'server.update.automatic', actual: 3, expected: 2, next: 'Read the policy again.' } }, { status: 409 })
+        : server.fetchImpl(url, init)) })).toBe(0);
+    expect(errors.at(-1)).toContain('server.update.automatic is at revision 3, expected 2. Read the policy again.');
+    expect(errors.at(-1)).toContain('Pickup is paused');
+    expect(bindingFile.read(home)?.automaticPickup).toBe(false);
+    expect(await run([], { ...deps, ask: async () => 'yes' })).toBe(0);
+    expect(server.sqlite.query('SELECT automatic FROM server_update_policy').get()).toEqual({ automatic: 1 });
   });
 
   it('requires creation consent despite saved answers, and re-asks for a changed app plan even with --yes', async () => {

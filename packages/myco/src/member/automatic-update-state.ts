@@ -1,3 +1,4 @@
+import { protocolUpdatePending, takeProtocolUpdate } from './protocol-update.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
@@ -8,7 +9,9 @@ import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, validMachineUpdateValue, machi
 
 export const AUTOMATIC_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 export const AUTOMATIC_UPDATE_CLOCK_SKEW_MS = 5 * 60 * 1_000;
+export const PROTOCOL_RETRY_MS = 60 * 60_000;
 export interface AutomaticUpdateState {
+  protocolAttempt?: boolean;
   lastAttemptAt: number;
   lastOutcome: Pick<BinaryUpdateOutcome, 'kind'> & { version?: string; reason?: string };
 }
@@ -142,10 +145,12 @@ export async function attemptAutomaticUpdate(
   try {
     const previous = readAutomaticUpdate(home);
     const lastAttemptAt = now();
-    if (previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
-      && lastAttemptAt - previous.lastAttemptAt < AUTOMATIC_UPDATE_INTERVAL_MS) return null;
+    const urgent = protocolUpdatePending(home);
+    const interval = urgent ? (previous?.protocolAttempt ? PROTOCOL_RETRY_MS : 0) : AUTOMATIC_UPDATE_INTERVAL_MS;
+    if (interval && previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
+      && lastAttemptAt - previous.lastAttemptAt < interval) return null;
     const write = (lastOutcome: AutomaticUpdateState['lastOutcome']) => {
-      const state = { lastAttemptAt, lastOutcome };
+      const state = { lastAttemptAt, lastOutcome, ...(urgent && { protocolAttempt: true }) };
       atomicWriteFileSync(statePath(home), JSON.stringify(state));
       return state;
     };
@@ -159,6 +164,7 @@ export async function attemptAutomaticUpdate(
       ...('reason' in outcome ? { reason: outcome.reason } : {}),
     };
     let state = write(lastOutcome);
+    if (urgent && (outcome.kind === 'adopted' || outcome.kind === 'already-current')) takeProtocolUpdate(home);
     if (outcome.kind === 'adopted' && afterAdoption !== undefined) {
       try { await afterAdoption(outcome); }
       catch (error) {
@@ -166,7 +172,9 @@ export async function attemptAutomaticUpdate(
       }
     }
     return state;
-  } finally { acquired.lock.release(); }
+  } finally {
+    acquired.lock.release();
+  }
 }
 
 export function automaticUpdateWords(outcome: AutomaticUpdateState['lastOutcome']): string {

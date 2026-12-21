@@ -284,12 +284,12 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   const root = path.resolve(parsed.root ?? resolveMemberProjectRoot(deps.cwd));
   if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory`);
 
-  const client = new ServerClient({ serverUrl: parsed.serverUrl, token, projectId: parsed.project }, deps.fetch ?? globalThis.fetch);
-  if (!await client.health(unboundedBudget())) return fail(`${parsed.serverUrl} did not answer`);
-
   // The root this join is ABOUT resolves the home, so `--root <dir>` cannot
   // record a membership in one home and pin the project to another.
   const mycoHome = homeFor(deps, root);
+  const client = new ServerClient({ serverUrl: parsed.serverUrl, token, projectId: parsed.project }, deps.fetch ?? globalThis.fetch, { mycoHome });
+  if (!await client.health(unboundedBudget())) return fail(`${parsed.serverUrl} did not answer`);
+
   const refused = await placeFolder((route, body) => postRoute(client, unboundedBudget(), route, body), root, mycoHome, parsed.project);
   if (refused !== null) return fail(refused);
   const entry: RegistryEntry = {

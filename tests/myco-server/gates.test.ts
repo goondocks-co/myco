@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import routeLedger from '../fixtures/server/route-ledger.json';
 import { jsonBody } from '../helpers/json-body.js';
@@ -516,6 +517,12 @@ describe('gates', () => {
       if (route === 'POST /members/roles' || route === 'GET /members/raw-claims') sqlite.run("UPDATE deployment_ownership SET member_id='mem_machine_1' WHERE id=1");
       if (route === 'POST /members/ownership/transfer') sqlite.run("UPDATE members SET role='admin',github_id='gate-transfer' WHERE id='mem_machine_2'");
       if (route === 'POST /members/ownership') sqlite.run("UPDATE members SET github_id = 'gate-owner' WHERE id = 'mem_machine_1'");
+      if (route === 'POST /members/server-updates/automatic') {
+        sqlite.run("UPDATE deployment_ownership SET member_id='mem_machine_1' WHERE id=1");
+        const fingerprint = createHash('sha256').update(JSON.stringify(['00000000-0000-4000-8000-000000000000', 0])).digest('hex');
+        sqlite.run(`INSERT INTO server_operator (id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
+          VALUES (1,'machine_1','mem_machine_1',0,'gate',?,'gate','2.0.0')`, [fingerprint]);
+      }
     };
     for (const [route, fixture] of Object.entries(FIXTURES)) {
       prepare(route);

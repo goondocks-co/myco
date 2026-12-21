@@ -61,8 +61,8 @@ type Committed =
   | { kind: 'unknown'; detail: string };
 
 /** Whether the Deployment holds this candidate as a runner's credential: a contact it answers means the registration committed; a refusal of the bearer means it did not. */
-async function committedWith(serverUrl: string, candidate: string, metadata: { machineId: string; os: string }, fetchImpl: typeof fetch | undefined): Promise<Committed> {
-  const outcome = await contactRunner(serverUrl, candidate, { ...metadata, version: getPluginVersion() }, fetchImpl);
+async function committedWith(serverUrl: string, candidate: string, metadata: { machineId: string; os: string }, fetchImpl: typeof fetch | undefined, mycoHome: string): Promise<Committed> {
+  const outcome = await contactRunner(serverUrl, candidate, { ...metadata, version: getPluginVersion() }, fetchImpl, mycoHome);
   switch (outcome.class) {
     case 'acked': {
       const contact = parseContact(outcome.body);
@@ -142,7 +142,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
     let displayName = name;
     if (pending !== null) {
       displayName = pending.name ?? held!.name;
-      const settled = await committedWith(serverUrl, pending.candidate, metadata, deps.fetch);
+      const settled = await committedWith(serverUrl, pending.candidate, metadata, deps.fetch, mycoHome);
       if (settled.kind === 'committed') return commitContact(lock, pending.candidate, settled.contact);
       if (settled.kind === 'unknown') return fail(`could not tell whether the earlier registration completed (${settled.detail}); run myco runner register ${serverUrl} --name ${named ?? displayName}${replace ? ' --replace' : ''} again to settle it`);
       grant = (replace && pending.replace !== true) || (named !== undefined && named !== displayName) || (credentialChoices !== undefined && JSON.stringify(credentialChoices) !== JSON.stringify(pending.credentialChoices ?? {})) ? null : resumableGrant(pending, now());
@@ -174,7 +174,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
     if (flow.ok) return commit(lock, candidate, flow.answer);
 
     if (MAYBE_COMMITTED_CODES.includes(flow.code)) {
-      const settled = await committedWith(serverUrl, candidate, metadata, deps.fetch);
+      const settled = await committedWith(serverUrl, candidate, metadata, deps.fetch, mycoHome);
       if (settled.kind === 'committed') return commitContact(lock, candidate, settled.contact);
       if (settled.kind === 'unknown') return fail(`${flow.reason} (${flow.code}); the registration may still have completed — run \`${retry}\` again to settle it`);
     }

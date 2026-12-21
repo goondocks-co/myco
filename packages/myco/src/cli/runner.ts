@@ -1,3 +1,4 @@
+import { kickOperator } from './server-operator.js';
 /**
  * `myco runner` — register this machine as a runner of a Deployment and drive
  * the Deployment's queued runs on its harnesses.
@@ -25,6 +26,7 @@ import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl } from './runn
 import { registerRunner } from './runner-register.js';
 import { runRunnerService, runnerExecutionRefusal } from './runner-service.js';
 import { executionDeploymentUrls } from './worker-service.js';
+import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { runnerUpdater, updateRunner, type RunnerUpdateCliDeps } from './runner-update.js';
 import { runRunnerUpdateHelper } from '../runner/update-helper.js';
 
@@ -68,6 +70,7 @@ const DIAGNOSTICS_DIRNAME = 'diagnostics';
 const SERVER_NEEDED = '--server needs the Deployment\'s address';
 
 interface RunnerRunDeps extends RunnerUpdateCliDeps {
+  spawnOperator?: DetachedSpawn;
   /** Stops a running runner; defaults to SIGINT and SIGTERM. */
   signal?: AbortSignal;
 }
@@ -128,8 +131,10 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   let offerBusyLogged = false;
   const dir = runnerDir(serverUrl, mycoHome);
   const updater = runnerUpdater(serverUrl, { ...deps, mycoHome, binaryPath: deps.binaryPath ?? process.execPath }, log, true);
+  kickOperator(mycoHome, 'recover');
   updater.startup();
   const stopping = deps.signal === undefined ? new AbortController() : null;
+  const stopSignal = deps.signal ?? stopping!.signal;
   if (stopping !== null) for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
 
   const instanceLockDir = deps.lockDir ?? workerLockDir(deps.home);
@@ -145,6 +150,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     deploymentUrls: await executionDeploymentUrls(serverUrl, { ...deps, mycoHome }),
     stillCurrent: sameProgram(deps.binaryPath ?? process.execPath, undefined, undefined, log),
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
+    beforeContact: () => kickOperator(mycoHome, 'daily', undefined, deps.spawnOperator),
     onContact: async (body) => {
       const runner = body.runner as { id: string; deploymentId: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
@@ -154,6 +160,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
       } else contactBusyLogged = false;
       updater.onContact(body);
       updater.acknowledgeHealthy();
+      if (body.serverUpdatePending === true) kickOperator(mycoHome, 'hint', serverUrl);
     },
     onLeaseRenewed: async at => {
       if (!await recordRunnerContact(serverUrl, { runnerId: record.runnerId, deploymentId: record.deploymentId! }, at, mycoHome)) {
@@ -182,13 +189,14 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     ...(flags.get('once') === 'true' ? { once: true } : {}),
     ...(deps.fetch === undefined ? {} : { fetchImpl: deps.fetch }),
     pollIdleMs: CLAIM_IDLE_POLL_MS,
-    signal: deps.signal ?? stopping!.signal,
+    signal: stopSignal,
     log,
   });
   log(`drove ${outcome.driven} run${outcome.driven === 1 ? '' : 's'}`);
   if (outcome.replaced === true) return false;
   if (outcome.refused === null) return true;
   updater.recordHealthRefusal(outcome.refused);
+  if (outcome.refused === 'protocol_version_unsupported' && await updater.idle(undefined, stopSignal) === 'restart') return false;
   if (outcome.refused === RUNNER_REMOVED_CODE) {
     log(runnerRemovalWords(serverUrl));
     if (!await rememberRunnerRemoval(serverUrl, record.runnerId, mycoHome)) log('The runner registration is busy. A later start will check with the server again.');
