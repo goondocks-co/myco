@@ -1,7 +1,6 @@
-import { SERVER_AUTOMATIC } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import { operatorSetup } from '../db/server-updates/requests.js';
-import { deploymentOperations } from '../core/deployment-operations.js';
+import { writerFor } from '../core/settings-writer.js';
 import { memberUpdateHint } from '../core/server-updates.js';
 import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
@@ -117,9 +116,8 @@ export const credentialOperations = {
     const machine = await exchange.settings();
     const fingerprint = await sha256Hex(JSON.stringify([enable.proof, enable.revision]));
     if (!admin || !machine || !await operatorSetup(env.db, machineId, memberId, fingerprint)) return { refused: 'unauthorized' } as const;
-    const result = await deploymentOperations.setLeaf({ env, memberId, now, scope: null },
-      { leaf: SERVER_AUTOMATIC, value: true, revision: enable.revision });
-    return result.applied ? { enabled: true } as const : { refused: result.refusal.reason } as const;
+    const result = await writerFor(env).enableServerUpdates({ machineId, memberId, fingerprint }, memberId, now, enable.revision);
+    return result.applied ? { enabled: true } as const : { refused: result.refusal.reason, refusal: result.refusal } as const;
   },
   /**
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The

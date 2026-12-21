@@ -515,6 +515,8 @@ export interface AdmittedSettingsChange {
   readonly project?: string;
   readonly capability?: true;
   readonly embeddingEmpty?: boolean;
+  /** Admits the change only while this machine and member hold the server with this binding fingerprint. */
+  readonly operator?: { machineId: string; memberId: string; fingerprint: string };
 }
 const admittedChange = (change: Omit<AdmittedSettingsChange, typeof admittedSettings>): AdmittedSettingsChange => {
   if (change.parts.some(part => !Object.hasOwn(change.expected, part.leaf))) throw new Error('Every settings mutation requires an observed revision');
@@ -576,6 +578,8 @@ export interface SettingsWriter {
    * one write; a refusal writes nothing, so whoever answered keeps answering.
    */
   chooseQuickJobs(choice: QuickJobsChoiceBody, actor: string, nowMs: number, expectedRevisions?: Readonly<Record<string, number>>): Promise<SettingsResult>;
+  /** Turn automatic server updates on for setup's consent, admitted only while the consenting operator still holds the server. */
+  enableServerUpdates(operator: { machineId: string; memberId: string; fingerprint: string }, actor: string, nowMs: number, expectedRevision: number): Promise<SettingsResult>;
   /** Remove one configured leaf so its built-in value applies. */
   resetLeaf(leaf: string, actor: string, nowMs?: number, expectedRevision?: number): Promise<SettingsResult>;
   /** Clear task entries and fields that have no consumer, while preserving the current live document. */
@@ -845,6 +849,7 @@ export function settingsWriter(
   const apply = async (leaf: string, change: Omit<AdmittedSettingsChange, typeof admittedSettings>): Promise<SettingsResult> => {
     const outcome = await persistSettings(db, admittedChange(change));
     if (outcome === 'inactive') return { applied: false, refusal: { reason: 'invalid_value', leaf, detail: 'Project is not active' } };
+    if (outcome === 'operator_changed') return { applied: false, refusal: { reason: 'unauthorized', leaf } };
     if (outcome === 'conflict') return conflict(db, leaf, change.expected, change.capability ? `capability:${change.project!}` : change.project ?? '');
     if (change.parts.length > 0) await rearm({ leaf });
     return { applied: true };
@@ -959,6 +964,13 @@ export function settingsWriter(
           return apply(target, { parts: [{ leaf: target, value }, { leaf: other, value: undefined }], expected, actor, now: nowMs });
         }
         return apply(leaf, { parts: [{ leaf, value: leaf === 'agent.tasks' ? preserveRetiredTaskOverrides(value, previous) : value }], expected, actor, now: nowMs });
+      });
+    },
+
+    async enableServerUpdates(operator, actor, nowMs, expectedRevision) {
+      return withLeafWrite({ leaf: SERVER_AUTOMATIC, value: true, actor }, async () => {
+        const { expected } = await observed([SERVER_AUTOMATIC], expectedRevision);
+        return apply(SERVER_AUTOMATIC, { parts: [{ leaf: SERVER_AUTOMATIC, value: true }], expected, operator, actor, now: nowMs });
       });
     },
 

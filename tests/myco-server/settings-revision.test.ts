@@ -326,3 +326,18 @@ it('answers a stale API edit with 409, its current revision, and the current rea
   expect(answer.leaves.find(row => row.leaf === 'instructions.template')).toMatchObject({ value: 'winner', revision: '1' });
   e.sqlite.close();
 });
+
+it('refuses setup consent when another machine binds between the consent check and its commit', async () => {
+  const r = rig();
+  r.sqlite.run(`INSERT INTO server_operator (id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
+    VALUES (1,'machine_a','mem_a',0,'first','proof_a','v1','2.0.0')`);
+  const consenting = { machineId: 'machine_a', memberId: 'mem_a', fingerprint: 'proof_a' };
+  const db: RelationalStore = { ...r.db, batch: async statements => {
+    if (statements.some(statement => Reflect.get(statement, 'sql')?.includes('$[settings_operator_changed]')))
+      r.sqlite.run("UPDATE server_operator SET machine_id='machine_b',member_id='mem_b',fingerprint='proof_b',generation='second' WHERE id=1");
+    return r.db.batch(statements);
+  } };
+  expect(await settingsWriter(db).enableServerUpdates(consenting, 'mem_a', 1, 0)).toEqual({ applied: false, refusal: { reason: 'unauthorized', leaf: 'server.update.automatic' } });
+  expect((await settingsWriter(r.db).leaves())['server.update.automatic']).toBeUndefined();
+  expect(await settingsWriter(r.db).enableServerUpdates({ machineId: 'machine_b', memberId: 'mem_b', fingerprint: 'proof_b' }, 'mem_b', 2, 0)).toEqual({ applied: true });
+});

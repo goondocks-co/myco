@@ -69,7 +69,8 @@ export const handleEnableServerUpdates = credentialOperation('enableServerUpdate
   }
   return Response.json({ persisted: false, code: 'invalid_request', reason: 'Expected the setup proof and the settings revision.' });
 }, result => 'refused' in result
-  ? Response.json({ persisted: false, code: result.refused, reason: 'Automatic server updates were not enabled.' })
+  ? Response.json({ persisted: false, code: result.refused, reason: 'Automatic server updates were not enabled.',
+    ...('refusal' in result && result.refusal !== undefined ? { refusal: result.refusal } : {}) })
   : ok({ persisted: true, enabled: true }));
 
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */
