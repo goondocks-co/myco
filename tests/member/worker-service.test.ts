@@ -1,3 +1,4 @@
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
 /**
  * A member's worker as a login service.
  *
@@ -64,13 +65,17 @@ describe('the worker unit', () => {
     it(`runs \`worker --server\` for the Deployment under the member home on ${platform}`, () => {
       const spec = workerServiceSpec(target({ platform }), ['/opt/harness/bin']);
       const unit = renderUnit(spec, servicePaths(spec, platform), platform);
+      if (platform === 'win32') {
+        expect(readWindowsAction(unit)).toMatchObject({ home: mycoHome, args: ['worker', '--server', URL_], folders: expect.arrayContaining(['/opt/harness/bin']) });
+        return;
+      }
       expect(unit).toMatch(platform === 'darwin'
         ? /<string>worker<\/string>\s*<string>--server<\/string>\s*<string>https:\/\/myco\.example<\/string>/
         : /myco worker --server https:\/\/myco\.example/);
       // The hooks read the membership from this home; a worker under any other finds none.
       expect(unit).toContain(platform === 'darwin'
         ? `<key>MYCO_HOME</key><string>${mycoHome}</string>`
-        : platform === 'linux' ? `Environment=MYCO_HOME=${mycoHome}` : `set &quot;MYCO_HOME=${mycoHome}&quot;`);
+        : `Environment=MYCO_HOME=${mycoHome}`);
       // A harness found at install is found by the service, which has no login shell's PATH.
       expect(unit).toContain('/opt/harness/bin');
     });
@@ -81,8 +86,11 @@ describe('the worker unit', () => {
       expect(paths.outLog).toBe(path.join(mycoHome, 'logs', 'worker-myco.example.log'));
       expect(paths.errLog).toBe(path.join(mycoHome, 'logs', 'worker-myco.example.error.log'));
       const unit = renderUnit(spec, paths, platform);
-      expect(unit).toContain(paths.outLog);
-      expect(unit).toContain(paths.errLog);
+      if (platform === 'win32') expect(readWindowsAction(unit)?.logName).toBe('worker-myco.example');
+      else {
+        expect(unit).toContain(paths.outLog);
+        expect(unit).toContain(paths.errLog);
+      }
       if (platform === 'darwin') expect(unit).toContain(`<key>ThrottleInterval</key><integer>${WORKER_RESTART_DELAY_SECONDS}</integer>`);
       if (platform === 'linux') expect(unit).toContain(`RestartSec=${WORKER_RESTART_DELAY_SECONDS}`);
       if (platform === 'win32') expect(unit).toContain('RestartOnFailure');
@@ -172,9 +180,9 @@ describe('installing and removing the worker service', () => {
     const rec = recordingPlatform();
     const spec = workerServiceSpec(target({ platform: 'win32' }), []);
     expect(installWorkerService(target({ platform: 'win32' }), [], { runner: rec.runner })).toMatchObject({ loaded: true, running: true });
+    expect(installWorkerService(target({ platform: 'win32' }), ['/new/bin'], { runner: rec.runner }).changed).toBe(false);
     rec.running.clear();
     expect(statusOfService(spec, { platform: 'win32', runner: rec.runner })).toMatchObject({ loaded: true, running: false });
-    expect(rec.commands.some((line) => line.includes(`(Get-ScheduledTask -TaskName '${spec.unit.unitName}').State`))).toBe(true);
   });
 
   it('starts an enabled unit whose process failed, and does not call it running', () => {

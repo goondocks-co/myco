@@ -20,6 +20,8 @@
  * Everything the child needs travels on its command line: the Windows start passes the environment this process
  * started with, not changes made to it since.
  */
+import { windowsArgument } from './windows-argument.js';
+export { windowsArgument };
 import { spawn } from '@goondocks/myco-shared/child-process';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 
@@ -79,23 +81,6 @@ function loadProcessApi(): ProcessApi {
   });
   processApi = lib.symbols as unknown as ProcessApi;
   return processApi;
-}
-
-/**
- * One argument as the Windows command-line parser reads it back: quoted when it holds a space, a tab or a quote, with
- * the backslashes before a quote doubled (`CommandLineToArgvW`'s rules).
- */
-export function windowsArgument(arg: string): string {
-  if (arg.length > 0 && !/[\s"]/.test(arg)) return arg;
-  let out = '"';
-  let backslashes = 0;
-  for (const ch of arg) {
-    if (ch === '\\') { backslashes += 1; continue; }
-    if (ch === '"') { out += '\\'.repeat(backslashes * 2 + 1) + '"'; backslashes = 0; continue; }
-    out += '\\'.repeat(backslashes) + ch;
-    backslashes = 0;
-  }
-  return out + '\\'.repeat(backslashes * 2) + '"';
 }
 
 /** `QueryInformationJobObject` class for `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, and what is read from it. */

@@ -9,7 +9,10 @@ import { versionBinaryPath, writeInstallMarker } from '../../packages/myco/src/i
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { acquireInstallationLease, beginBinaryPublication, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
 import { placeExecutable } from '../../packages/myco/src/install/place-binary.js';
-import type { ServiceSpec } from '../../packages/myco/src/server/service.js';
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
+import { workerServiceSpec } from '@myco/runner/service.js';
+import { recordingPlatform } from '../helpers/fake-service-manager.js';
+import { servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { withManagedMemberHarnesses } from '@myco/cli/member.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
@@ -400,7 +403,22 @@ it('waits for a held Windows executable owner and stops its service before local
   const candidate = path.join(f.home, 'runner', 'candidates', slot, 'myco.exe');
   fs.mkdirSync(path.dirname(candidate), { recursive: true });
   fs.writeFileSync(candidate, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
+  const manager = recordingPlatform();
+  const spec = workerServiceSpec({ platform: 'win32', home: f.home, mycoHome: f.home, serverUrl, binaryPath: f.binaryPath, executor: 'runner' }, []);
+  const paths = servicePaths(spec, 'win32');
+  fs.mkdirSync(path.dirname(paths.unitFile), { recursive: true });
+  const legacy = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command>' +
+    '<Arguments>/c "set "PATH=/tools;%PATH%" &amp;&amp; set "MYCO_HOME=' + f.home + '" &amp;&amp; "' + f.binaryPath +
+    '" runner run --server ' + serverUrl + ' &gt;&gt; /logs/out 2&gt;&gt; /logs/err"</Arguments></Exec></Actions></Task>';
+  fs.writeFileSync(paths.unitFile, legacy);
+  manager.runner('schtasks', ['/Create', '/TN', spec.unit.unitName, '/XML', paths.unitFile]);
+  manager.runner('schtasks', ['/Run', '/TN', spec.unit.unitName]);
+  delete f.deps.start;
+  delete f.deps.stop;
+  delete f.deps.stopped;
+  f.deps.runner = manager.runner;
   withRunnerUpdateState(f.home, state => {
+    state.transaction!.serviceSpec = spec;
     state.transaction!.platform = 'win32';
     state.transaction!.toVersion = version;
     state.transaction!.localCandidate = {
@@ -413,23 +431,27 @@ it('waits for a held Windows executable owner and stops its service before local
   let placed = false;
   f.deps.presence = () => ownerHeld ? 'present' : 'absent';
   f.deps.wait = async () => {
-    expect(placed).toBe(false);
-    expect(f.stops).toBe(0);
+    if (placed) {
+      withRunnerUpdateState(f.home, state => {
+        expect(state.transaction!.previousTask?.xml).toBe(legacy);
+        state.transaction!.phase = 'healthy';
+      });
+      return;
+    }
+    expect(manager.running.has(spec.unit.unitName)).toBe(true);
     if (++waits === 2) ownerHeld = false;
   };
   f.deps.place = (src, dest, opts) => {
     expect(ownerHeld).toBe(false);
-    expect(f.stops).toBe(1);
+    expect(manager.running.has(spec.unit.unitName)).toBe(false);
     expect(opts?.platform).toBe('win32');
     placed = true;
     placeExecutable(src, dest, { ...opts, platform: 'linux' });
   };
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+  const action = readWindowsAction(serviceOutput(manager.runner('schtasks', ['/Query', '/TN', spec.unit.unitName, '/XML'])));
+  expect(action).toMatchObject({ role: 'runner', legacy: false, folders: expect.arrayContaining(['/tools']) });
+  expect(readRunnerUpdateState(f.home).cleanup).toBeDefined();
   expect(waits).toBe(2);
   expect(placed).toBe(true);
   expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({

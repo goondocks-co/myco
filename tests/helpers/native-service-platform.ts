@@ -11,7 +11,7 @@ export function nativeServicePlatform(paths: LocalDeploymentPaths, spec: Service
   const dispose = () => { serving?.release(); volume?.release(); serving = null; volume = null; };
   return { ...platform, dispose, runner: (command: string, args: readonly string[]) => {
     const result = platform.runner(command, args);
-    if (platform.running.has(spec.unit.label)) {
+    if (platform.running.has(spec.unit.label) || platform.running.has(spec.unit.unitName)) {
       if (serving === null) {
         const only = LifecycleLock.acquire(`${paths.root}.serve.lock`, { command: 'fake native service' });
         if (!only.acquired) throw new Error('fake native service cannot take its serve lease');
@@ -21,6 +21,7 @@ export function nativeServicePlatform(paths: LocalDeploymentPaths, spec: Service
         volume = read.lock;
       }
     } else dispose();
+    if (command === 'powershell.exe' && args.at(-1)?.includes('EnginePID') && serving) return { status: 0, stdout: String(process.pid) };
     return { ...result, ...(result.stdout === undefined ? {} : { stdout: result.stdout.replace('4242', String(process.pid)) }) };
   } };
 }

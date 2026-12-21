@@ -5,7 +5,7 @@ import { placeExecutable } from '../install/place-binary.js';
 import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSourceAdoptionAllowed, publishAdoptedMarker, restoreInstallMarker, pendingBinaryPublication } from '../install/adoption.js';
 import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
-import { startService, statusOfService, stopService, type ServiceOutcome, type ServiceSpec } from '../server/service.js';
+import { startService, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
 import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, cleanupRunnerUpdateGuardian, readRunnerUpdateStateStrict as readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -25,6 +25,7 @@ export interface RunnerUpdateHelperDeps {
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
   presence?: (pid: number) => ProcessPresence;
+  runner?: ServiceRunner;
   stop?: (spec: ServiceSpec, platform: NodeJS.Platform) => void;
   start?: (spec: ServiceSpec, platform: NodeJS.Platform) => ServiceOutcome;
   stopped?: (spec: ServiceSpec, platform: NodeJS.Platform) => boolean;
@@ -44,9 +45,11 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
    * unchanged; in probation it rolls nothing back, and the service state and authenticated contact decide.
    */
   const presence = deps.presence ?? presenceOf;
-  const stop = deps.stop ?? ((spec, platform) => stopService(spec, { platform }));
-  const start = deps.start ?? ((spec, platform) => startService(spec, { platform }));
-  const stopped = deps.stopped ?? ((spec, platform) => !statusOfService(spec, { platform }).running);
+  const stop = (spec: ServiceSpec, platform: NodeJS.Platform, saveTask?: (backup: WindowsTaskBackup) => void) =>
+    deps.stop ? deps.stop(spec, platform) : stopService(spec, { platform, runner: deps.runner, saveTask });
+  const start = (spec: ServiceSpec, platform: NodeJS.Platform, task?: WindowsTaskRestart) =>
+    deps.start ? deps.start(spec, platform) : startService(spec, { platform, runner: deps.runner, task });
+  const stopped = deps.stopped ?? ((spec, platform) => !statusOfService(spec, { platform, runner: deps.runner }).running);
   const place = deps.place ?? placeExecutable;
   const probe = deps.probe ?? strictRunnerReleaseProbe;
   const currentProbe = runnerCurrentReleaseProbe;
@@ -83,6 +86,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const current = readRunnerUpdateState(home).transaction;
   if (current?.id !== tx?.id) throw new Error('Runner update handoff changed');
   const cleanup = (): void => {
+    if ((tx?.platform ?? process.platform) === 'win32') return;
     const heldCleanup = acquireInstallationLease(home, { command: 'myco runner update cleanup' });
     if (!heldCleanup.acquired) return;
     try { cleanupRunnerUpdateGuardian(home, tx?.platform ?? process.platform, deps); }
@@ -90,12 +94,14 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   };
   if (tx === undefined) { cleanup(); return; }
   if (current === undefined) throw new Error('Runner update handoff disappeared');
+  const restart = (mode: WindowsTaskRestart['mode']) =>
+    start(tx.serviceSpec, tx.platform, tx.previousTask && { previous: tx.previousTask, mode });
   const previousPublication = path.join(path.dirname(tx.binaryPath), tx.platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');
   const pending = pendingBinaryPublication(tx.home, tx.binaryPath, previousPublication);
   if (['waiting', 'placing', 'rollback'].includes(current.phase) || pending !== null) {
     if (!await holdInstallation(pending !== null || current.phase !== 'waiting')) {
       if (stopped(tx.serviceSpec, tx.platform)) {
-        const resumed = start(tx.serviceSpec, tx.platform);
+        const resumed = restart('restore');
         if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
       }
       finishRunnerUpdate(tx, 'refused', 'Another Myco setup or update is busy; the installed binary was kept. Retry this update after it finishes.', now());
@@ -127,6 +133,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const rollbackActive = (): void => active('rollback');
   const restore = async (reason: string, result: 'rolled_back' | 'failed'): Promise<void> => {
     if (!await holdInstallation(true)) return;
+    if (tx.taskOnly) throw new Error('A Windows task change cannot replace a runner binary');
     stop(tx.serviceSpec, tx.platform);
     if (!stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop for rollback');
     const ready = currentProbe(previous, tx.fromVersion, tx.platform);
@@ -136,7 +143,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       placeRelease(previous, tx.fromVersion, currentProbe, rollbackActive);
     });
     restoreInstallMarker(tx.home, tx.installMarker);
-    const restored = start(tx.serviceSpec, tx.platform);
+    const restored = restart('restore');
     if (!restored.running) throw new Error(restored.detail ?? 'restored runner service did not start');
     finishRunnerUpdate(tx, result, reason, now());
     releaseInstallation();
@@ -178,12 +185,24 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
           assertRunnerLocalCandidate(tx.localCandidate);
         }
       } catch (error) { throw new AdoptionRefusal(error instanceof Error ? error.message : String(error)); }
-      const ready = probe(target, tx.toVersion, tx.platform);
+      const ready = probe(tx.taskOnly ? tx.binaryPath : target, tx.toVersion, tx.platform);
       if (!ready.runs) throw new AdoptionRefusal(ready.detail);
       active('waiting');
-      stop(tx.serviceSpec, tx.platform);
+      stop(tx.serviceSpec, tx.platform, backup => {
+        withRunnerUpdateState(tx.home, next => {
+          assertPhase(next.transaction, 'waiting');
+          next.transaction!.previousTask ??= backup;
+          tx.previousTask = next.transaction!.previousTask;
+        });
+      });
       if (!stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop');
       active('waiting');
+      if (tx.taskOnly) {
+        const outcome = restart('upgrade');
+        if (!outcome.running) throw new Error(outcome.detail ?? 'runner task did not restart');
+        finishRunnerUpdate(tx, 'updated', undefined, now());
+        return;
+      }
       withRunnerUpdateState(tx.home, next => {
         assertPhase(next.transaction, 'waiting');
         next.transaction!.phase = 'placing';
@@ -207,13 +226,13 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (tx.installMarker.source === 'checkout' && !tx.localCandidate) console.log('Replacing this source build with the selected channel release.');
       active('adopted');
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = (next.transaction.startAttempts ?? 0) + 1; });
-      const startedService = start(tx.serviceSpec, tx.platform);
+      const startedService = restart('upgrade');
       if (!startedService.running) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
     } else if (current.phase === 'adopted' && stopped(tx.serviceSpec, tx.platform)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = 1; });
-      const restarted = start(tx.serviceSpec, tx.platform);
+      const restarted = restart('upgrade');
       if (!restarted.running) throw new HealthRollback(restarted.detail ?? 'updated runner service did not restart');
     }
     const healthStart = now();
@@ -240,13 +259,13 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   } catch (error) {
     if (finished) throw error;
     if (error instanceof HandoffCanceled || readRunnerUpdateState(tx.home).transaction?.id !== tx.id) {
-      if (!adopted && stopped(tx.serviceSpec, tx.platform)) start(tx.serviceSpec, tx.platform);
+      if (!adopted && stopped(tx.serviceSpec, tx.platform)) restart('restore');
       return;
     }
     const reason = error instanceof Error ? error.message : String(error);
     if (!adopted) {
       if (stopped(tx.serviceSpec, tx.platform)) {
-        const resumed = start(tx.serviceSpec, tx.platform);
+        const resumed = restart('restore');
         if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
       }
       finishRunnerUpdate(tx, error instanceof AdoptionRefusal ? 'refused' : 'failed', reason, now());

@@ -1,10 +1,12 @@
-import { stopService } from '../server/service.js';
+import { servicePath, windowsFolders } from '../runtime/service-arguments.js';
+import { legacyRunnerTask, stopService } from '../server/service.js';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import path from 'node:path';
 import { listDeploymentMemberships } from '@myco/member/registry.js';
 import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, removeRunnerRecord, runnerDir, withRunnerLock } from '../runner/runner-registry.js';
-import { unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
+import { queueRunnerTaskRefresh } from '../runner/update.js';
+import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import type { Outcome } from '../member/transport.js';
 import { rotateRunnerCredential } from '../runner/runner-rotation.js';
@@ -16,7 +18,7 @@ import { ServicePathUnsupported, ServicePlatformUnsupported, ServiceStopFailed }
 import { binaryRefusal, executorServiceTarget, describeWorkerService, executionDeploymentUrls, workerServiceWords, type WorkerServiceDeps } from './worker-service.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
 import { parseFlags } from './flags.js';
-import { runnerUpdater, type RunnerUpdateCliDeps } from './runner-update.js';
+import { activeRunnerSupports, runnerUpdater, type RunnerUpdateCliDeps } from './runner-update.js';
 
 export type RunnerServiceDeps = RunnerCliDeps & WorkerServiceDeps & { silentAbsentUninstall?: boolean; renew?: boolean; detect?: NonNullable<Parameters<typeof runnerHarnessPreflight>[2]>['detect'] };
 const STALLED_CONTACT_MS = 2 * 60_000;
@@ -101,7 +103,7 @@ export async function preflightRunnerService(target: WorkerServiceTarget, harnes
   const spec = workerServiceSpec(target, harnessDirs);
   const runDir = path.join(runnerDir(target.serverUrl, target.mycoHome), 'runs');
   const pathEnv = (target.platform ?? process.platform) === 'win32'
-    ? spec.pathEnv.replace(/%PATH%/gi, () => process.env.PATH ?? '') : spec.pathEnv;
+    ? servicePath(windowsFolders(spec.pathEnv)) : spec.pathEnv;
   try {
     return await runnerHarnessPreflight({ ...process.env, HOME: target.home, MYCO_HOME: target.mycoHome, PATH: pathEnv }, {
       home: target.home, mycoHome: target.mycoHome, runDir, codexHome: path.join(runDir, 'codex-home'),
@@ -208,6 +210,23 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
           const contact = current.removed === true ? null : await contactRunner(url, current.token, {}, deps.fetch);
           const removal = contact?.class === 'unauthorized' ? contact.runnerRemoved : undefined;
           if (current.removed === true || removal !== undefined) { fail(runnerRemovalWords(url, removal?.at)); return null; }
+          const spec = workerServiceSpec(target, harnessDirs);
+          if (legacyRunnerTask(spec, { platform: target.platform, ...options })) {
+            const lockDir = deps.lockDir ?? workerLockDir(target.home);
+            const instance = holdWorkerInstance(lockDir, aliases, current.deploymentId);
+            if (!instance.held) {
+              if (!activeRunnerSupports(mycoHome, url, lockDir, instance.holder?.pid, 'taskRefresh')) {
+                fail(url + ': Windows task change refused. Runner PID ' + (instance.holder?.pid ?? 'unknown') +
+                  ' has not confirmed support. Update the installed runner, wait for its first idle check, then retry myco runner install --server ' + url + '.');
+                return null;
+              }
+              queueRunnerTaskRefresh(mycoHome, url);
+              out(url + ': Windows task change queued. The runner will restart between runs.');
+              return 'queued' as const;
+            }
+            try { return installWorkerService(target, harnessDirs, options); }
+            finally { instance.release(); }
+          }
           if (contactStalled(current.lastContactAt, (deps.now ?? Date.now)()) && workerServiceStatus(target, options).running) {
             out(`${url}: restarting stalled runner service.`);
             stopService(workerServiceSpec(target, []), { platform: target.platform, ...options });
@@ -218,6 +237,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         if (!installing.held) { ok = fail(`${url}: another process is changing the runner registration. Try again shortly.`); continue; }
         const installed = installing.value;
         if (installed === null) { ok = false; continue; }
+        if (installed === 'queued') continue;
         const state = workerServiceStatus(target, options);
         if (!installed.loaded || !state.installed || !state.loaded || !state.running) {
           ok = fail(`the runner service is written but is not running (${state.detail ?? installed.detail ?? 'check its logs'}); run \`myco runner doctor --server ${url}\``); continue;

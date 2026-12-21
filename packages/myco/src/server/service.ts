@@ -16,14 +16,13 @@
  *   - **The network is waited for, and failure restarts.** A process that
  *     starts before the network is up fails its first work and stays down.
  *
- * The binary path is absolute and unquoted, matching the hook installer's rule
- * (`symbionts/installer.ts`): a path carrying whitespace breaks the hosts that
- * split on it, so it is refused at install rather than found at first boot.
- *
  * Every platform command runs through a {@link ServiceRunner}, so a caller can
  * exercise install and uninstall without handing a unit to the real platform.
  */
 import { spawn, spawnSync } from '@goondocks/myco-shared/child-process';
+import { readWindowsAction, writeWindowsAction, type WindowsAction } from '../runtime/windows-task.js';
+import { logFiles, SERVER_ARGS } from '../runtime/service-arguments.js';
+import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import nodeFs from 'node:fs';
 const { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } = nodeFs;
 import path from 'node:path';
@@ -56,7 +55,7 @@ export const SERVER_UNIT: ServiceUnit = {
   label: 'co.goondocks.myco-server',
   unitName: 'myco-server',
   description: 'Myco Deployment',
-  args: ['server', 'run', '--target', 'local'],
+  args: SERVER_ARGS,
   logName: 'server',
   restartDelaySeconds: 5,
 };
@@ -115,9 +114,9 @@ const BINARY_NAMES = new Set(['myco', 'myco.exe']);
  * is then that runtime rather than Myco. A unit written from it would name a
  * program that answers the unit's arguments with a usage error at every login.
  */
-export function assertInstalledBinary(binaryPath: string): void {
-  assertUnquotablePath(binaryPath);
-  if (!BINARY_NAMES.has(path.basename(binaryPath))) {
+export function assertInstalledBinary(binaryPath: string, platform = process.platform): void {
+  if (platform !== 'win32' || !path.win32.isAbsolute(binaryPath)) assertUnquotablePath(binaryPath);
+  if (!BINARY_NAMES.has((platform === 'win32' ? path.win32 : path).basename(binaryPath))) {
     throw new ServicePathUnsupported(
       `the service runs the installed myco binary, and this process is ${binaryPath}. Install Myco and run the install from it.`,
     );
@@ -132,7 +131,10 @@ const DEFAULT_PATH_ENV = '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin';
 export function servicePathEnv(binaryPath: string, home: string, platform: NodeJS.Platform, extra: readonly string[] = []): string {
   const separator = platform === 'win32' ? ';' : ':';
   const inherited = platform === 'win32' ? '%PATH%' : DEFAULT_PATH_ENV;
-  const dirs = [path.join(home, '.local', 'bin'), path.dirname(binaryPath), ...extra];
+  const dirs = [path.join(home, '.local', 'bin'), platform === 'win32' ? path.win32.dirname(binaryPath) : path.dirname(binaryPath), ...extra];
+  const invalid = platform === 'win32' ? dirs.find(dir => /[;%]/.test(dir)) : undefined;
+  if (invalid !== undefined) throw new ServicePathUnsupported('Windows service PATH directory ' + JSON.stringify(invalid) +
+    ' contains ; or %. Move the program to a directory without either character or correct PATH, then retry the service install.');
   return [...new Set(dirs), inherited].join(separator);
 }
 
@@ -151,8 +153,7 @@ export function defaultSpec(binaryPath: string, home = homedir(), platform = pro
 export function servicePaths(spec: ServiceSpec, platform = process.platform): ServicePaths {
   const base = {
     logDir: spec.logDir,
-    outLog: path.join(spec.logDir, `${spec.unit.logName}.log`),
-    errLog: path.join(spec.logDir, `${spec.unit.logName}.error.log`),
+    ...logFiles(spec.logDir, spec.unit.logName),
   };
   if (platform === 'darwin') {
     return { ...base, unitFile: path.join(spec.home, 'Library', 'LaunchAgents', `${spec.unit.label}.plist`) };
@@ -191,7 +192,7 @@ export function serviceHomeOwnership(spec: ServiceSpec, options: ServiceOptions 
 function ownershipProbe(spec: ServiceSpec, platform: NodeJS.Platform): string[] {
   if (platform === 'darwin') return ['launchctl', 'print', `gui/${process.getuid?.() ?? 501}/${spec.unit.label}`];
   if (platform === 'linux') return ['systemctl', '--user', 'show', `${spec.unit.unitName}.service`, '--property=LoadState,Environment'];
-  return ['schtasks', '/Query', '/TN', spec.unit.unitName, '/XML'];
+  return windowsCommands(spec.unit).query;
 }
 
 function registeredServiceHome(spec: ServiceSpec, platform: NodeJS.Platform, source: string): string | null | undefined {
@@ -221,13 +222,13 @@ function registeredServiceHome(spec: ServiceSpec, platform: NodeJS.Platform, sou
   return windowsTaskHome(spec, source);
 }
 
+function serviceAction(spec: ServiceSpec, xml: string): WindowsAction | null {
+  return readWindowsAction(xml, spec.unit.label === SERVER_UNIT.label ? path.join(spec.home, '.myco') : undefined);
+}
+
 function windowsTaskHome(spec: ServiceSpec, source: string): string | null {
-  if (!/<Task(?:\s|>)/.test(source)) return null;
-  const argumentsText = [...source.matchAll(/<Arguments(?:\s[^>]*)?>([\s\S]*?)<\/Arguments>/g)];
-  if (argumentsText.length !== 1) return null;
-  const command = xmlUnescape(argumentsText[0]![1]!);
-  const homes = [...command.matchAll(/(?:^|[\s"])set\s+"MYCO_HOME=([^"]*)"/gi)].map(match => match[1]!);
-  return homes.length === 1 ? homes[0]! : homes.length === 0 && !/MYCO_HOME/i.test(command) ? path.join(spec.home, '.myco') : null;
+  const task = serviceAction(spec, source);
+  return task && JSON.stringify(task.args) === JSON.stringify(spec.unit.args) ? task.home : null;
 }
 
 const SERVICE_OWNERSHIP_READ_TIMEOUT_MS = 2_000;
@@ -238,11 +239,15 @@ function homeCommand(home: string, platform: NodeJS.Platform): string {
 
 /** Refuse a native unit or registration that belongs to another Deployment's home. */
 export function assertServiceTargetHome(spec: ServiceSpec, options: ServiceOptions = {}): void {
-  if (spec.unit.label !== SERVER_UNIT.label) return;
   const platform = options.platform ?? process.platform;
+  if (platform === 'win32') {
+    windowsSnapshot(spec, options);
+    return;
+  }
+  if (spec.unit.label !== SERVER_UNIT.label) return;
   const file = servicePaths(spec, platform).unitFile;
   const probe = ownershipProbe(spec, platform);
-  const inspect = commandLine(probe, platform === 'win32' ? 'cmd' : 'posix');
+  const inspect = commandLine(probe, 'posix');
   const runner: ServiceRunner = (command, args) => {
     const result = (options.runner ?? platformRunner)(command, args, { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
     if (result.error !== undefined) throw result.error;
@@ -277,12 +282,13 @@ export function assertServiceTargetHome(spec: ServiceSpec, options: ServiceOptio
 }
 
 /** Every native service mutation admits the installed home's ownership first. */
-function serviceMutation<O extends ServiceOptions, T>(operation: (spec: ServiceSpec, options: O) => T) {
+function serviceMutation<O extends ServiceOptions, T>(operation: (spec: ServiceSpec, options: O, previous: WindowsSnapshot) => T) {
   return (spec: ServiceSpec, options: O = {} as O): T => {
-    if (spec.unit.label !== SERVER_UNIT.label) return operation(spec, options);
+    if (spec.unit.label !== SERVER_UNIT.label && (options.platform ?? process.platform) !== 'win32') return operation(spec, options, {});
     const mutate = () => {
+      if ((options.platform ?? process.platform) === 'win32') return operation(spec, options, windowsSnapshot(spec, options, true));
       assertServiceTargetHome(spec, options);
-      return operation(spec, options);
+      return operation(spec, options, {});
     };
     return withFileLockSync(`${servicePaths(spec, options.platform).unitFile}.lock`, mutate);
   };
@@ -355,23 +361,8 @@ WantedBy=default.target
 `;
 }
 
-/**
- * Task Scheduler: at logon, restart on failure, both streams appended to the
- * same files the other platforms write.
- *
- * Task Scheduler redirects nothing of its own, so the action runs through the
- * command processor, which is what supplies the append operators. The binary
- * path carries no whitespace (`assertUnquotablePath`), so the inner command
- * needs no quoting that `cmd /c` would then have to unwrap. Task Scheduler
- * restarts no sooner than a minute, whatever the unit asks for.
- */
-export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): string {
-  assertUnquotablePath(spec.binaryPath);
-  const settings = environmentOf(spec).filter(([key]) => key !== 'HOME').map(([key, value]) => {
-    commandArgument(value, 'cmd', key === 'PATH' ? ['PATH'] : []);
-    return `set "${key}=${value}" && `;
-  }).join('');
-  const action = `${settings}${commandLine([spec.binaryPath, ...spec.unit.args], 'cmd')} >> ${commandArgument(paths.outLog, 'cmd')} 2>> ${commandArgument(paths.errLog, 'cmd')}`;
+export function renderWindowsTask(spec: ServiceSpec): string {
+  const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -389,12 +380,11 @@ export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): strin
       <Interval>PT1M</Interval>
       <Count>3</Count>
     </RestartOnFailure>`}
-    <NetworkSettings><Id></Id></NetworkSettings>
   </Settings>
-  <Actions Context="Author">
+  <Actions>
     <Exec>
-      <Command>cmd.exe</Command>
-      <Arguments>/c "${xmlEscape(action)}"</Arguments>
+      <Command>${xmlEscape(spec.binaryPath)}</Command>
+      <Arguments>${xmlEscape(action)}</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -404,7 +394,7 @@ export function renderWindowsTask(spec: ServiceSpec, paths: ServicePaths): strin
 export function renderUnit(spec: ServiceSpec, paths: ServicePaths, platform = process.platform): string {
   if (platform === 'darwin') return renderLaunchdPlist(spec, paths);
   if (platform === 'linux') return renderSystemdUnit(spec, paths);
-  if (platform === 'win32') return renderWindowsTask(spec, paths);
+  if (platform === 'win32') return renderWindowsTask(spec);
   throw new ServicePlatformUnsupported(`no per-user service is defined for ${platform}`);
 }
 
@@ -413,6 +403,7 @@ export interface CommandResult {
   status: number | null;
   stdout?: string;
   stdoutBytes?: Uint8Array;
+  stderr?: string;
   error?: Error;
 }
 
@@ -423,7 +414,7 @@ export interface ServiceRunOptions {
 
 export type ServiceRunner = (command: string, args: readonly string[], options?: ServiceRunOptions) => CommandResult;
 
-function serviceOutput(result: Pick<CommandResult, 'stdout' | 'stdoutBytes'>): string {
+export function serviceOutput(result: Pick<CommandResult, 'stdout' | 'stdoutBytes'>): string {
   if (result.stdoutBytes === undefined) return result.stdout ?? '';
   const bytes = Buffer.from(result.stdoutBytes);
   const littleEndian = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[1] === 0 && bytes[3] === 0;
@@ -434,9 +425,9 @@ function serviceOutput(result: Pick<CommandResult, 'stdout' | 'stdoutBytes'>): s
 }
 
 export const platformRunner: ServiceRunner = (command, args, options = {}) => {
-  const result = spawnSync(command, [...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: options.timeoutMs });
+  const result = spawnSync(command, [...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout: options.timeoutMs });
   const stdoutBytes = result.stdout ?? new Uint8Array();
-  return { status: result.status, stdout: serviceOutput({ stdoutBytes }), stdoutBytes, ...(result.error === undefined ? {} : { error: result.error }) };
+  return { status: result.status, stderr: result.stderr?.toString().trim(), stdout: serviceOutput({ stdoutBytes }), stdoutBytes, ...(result.error === undefined ? {} : { error: result.error }) };
 };
 
 /**
@@ -459,9 +450,18 @@ function lifecycleCommands(unit: ServiceUnit, paths: ServicePaths, platform: Nod
       unload: [['systemctl', '--user', 'disable', '--now', name], ['systemctl', '--user', 'stop', name]],
     };
   }
+  const { end, remove } = windowsCommands(unit);
+  return { load: [], unload: [end, remove] };
+}
+
+function windowsCommands(unit: ServiceUnit) {
+  const target = ['/TN', unit.unitName];
   return {
-    load: [['schtasks', '/End', '/TN', unit.unitName], ['schtasks', '/Create', '/TN', unit.unitName, '/XML', paths.unitFile, '/F'], ['schtasks', '/Run', '/TN', unit.unitName]],
-    unload: [['schtasks', '/End', '/TN', unit.unitName], ['schtasks', '/Delete', '/TN', unit.unitName, '/F']],
+    end: ['schtasks', '/End', ...target],
+    remove: ['schtasks', '/Delete', ...target, '/F'],
+    create: (file: string) => ['schtasks', '/Create', ...target, '/XML', file, '/F'],
+    query: ['schtasks', '/Query', ...target, '/XML'],
+    run: ['schtasks', '/Run', ...target],
   };
 }
 
@@ -556,6 +556,208 @@ export function reloadServiceDetached(spec: ServiceSpec, options: ServiceOptions
   })(spec, options);
 }
 
+export interface WindowsTaskBackup {
+  xml: string;
+  fileBase64?: string;
+}
+
+export interface WindowsTaskRestart {
+  previous: WindowsTaskBackup;
+  mode: 'upgrade' | 'restore';
+}
+
+interface WindowsSnapshot {
+  bytes?: Buffer;
+  file?: string;
+  registered?: string;
+  running?: boolean;
+}
+
+function taskRefusal(spec: ServiceSpec, reason: string): Error {
+  const name = spec.unit.unitName;
+  const file = servicePaths(spec, 'win32').unitFile;
+  return new Error('Windows service mutation refused for ' + name + ': ' + reason + '. Nothing changed. ' +
+    'Compare schtasks /Query /TN "' + name + '" /XML with "' + file + '". ' +
+    'Only if you own the task, run schtasks /Delete /TN "' + name + '" /F, move the saved file aside and reinstall the service.');
+}
+
+function ownedTask(spec: ServiceSpec, xml: string): WindowsAction {
+  const action = serviceAction(spec, xml);
+  if (!action || JSON.stringify(action.args) !== JSON.stringify(spec.unit.args)) {
+    throw taskRefusal(spec, 'owning home is unknown or task arguments differ');
+  }
+  const expected = spec.env.MYCO_HOME ?? path.join(spec.home, '.myco');
+  if (canonicalHomePath(action.home) !== canonicalHomePath(expected)) {
+    throw new Error('Windows service mutation refused; owning home: ' + action.home + '. Nothing changed; inspect with ' + homeCommand(action.home, 'win32') + ' myco ' + action.args[0] + ' status');
+  }
+  return action;
+}
+
+const HRESULT_FILE_NOT_FOUND = -2147024894; // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
+const TASK_DISABLED = '1', TASK_QUEUED = '2', TASK_READY = '3', TASK_RUNNING = '4';
+
+function taskReadFailure(spec: ServiceSpec, result: CommandResult, detail?: string): Error {
+  const name = spec.unit.unitName;
+  const reason = result.error?.message ?? ('exit ' + result.status + (result.stderr ? ' ' + result.stderr : ''));
+  return new Error('Windows task ' + name + ' ownership could not be read (' + reason + ')' + (detail ? ' ' + detail : '') +
+    '. Inspect with schtasks /Query /TN "' + name + '" /XML and resolve the read failure before retrying.');
+}
+
+/** Only GetTask's file-not-found result proves absence. Connection and state errors must reach the caller. */
+function windowsRegistration(spec: ServiceSpec, runner: ServiceRunner): { registered: string; running: boolean } | undefined {
+  const query = runner('schtasks', ownershipProbe(spec, 'win32').slice(1), { timeoutMs: SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
+  if (query.error || query.status === null) throw taskReadFailure(spec, query);
+  const script = [
+    "$ErrorActionPreference = 'Stop'", '$scheduler = New-Object -ComObject Schedule.Service', '$scheduler.Connect()',
+    "$folder = $scheduler.GetFolder('\\')",
+    "try { $task = $folder.GetTask('" + spec.unit.unitName.replaceAll("'", "''") + "') } catch { " +
+      "if ($_.Exception.GetBaseException().HResult -ne " + HRESULT_FILE_NOT_FOUND + ") { throw }; 'absent'; exit 0 }",
+    '[int]$task.State',
+  ].join('; ');
+  const result = runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  if (result.error || result.status !== 0) throw taskReadFailure(spec, result);
+  const state = serviceOutput(result).trim();
+  if (query.status !== 0) {
+    if (state === 'absent') return undefined;
+    throw taskReadFailure(spec, query);
+  }
+  switch (state) {
+    case 'absent': throw taskReadFailure(spec, query, 'Registration disappeared during inspection');
+    case TASK_QUEUED: throw taskReadFailure(spec, result, 'Task queued. Wait for it to start');
+    case TASK_RUNNING:
+    case TASK_DISABLED:
+    case TASK_READY: return { registered: serviceOutput(query), running: state === TASK_RUNNING };
+    default: throw taskReadFailure(spec, result, 'Unconfirmed task state ' + JSON.stringify(state));
+  }
+}
+
+/** The locked writer can finish a publication only when both sides match its recorded transition. */
+function windowsSnapshot(spec: ServiceSpec, options: ServiceOptions, locked = false): WindowsSnapshot {
+  const unitFile = servicePaths(spec, 'win32').unitFile;
+  const bytes = existsSync(unitFile) ? readFileSync(unitFile) : undefined;
+  const file = bytes && serviceOutput({ stdoutBytes: bytes });
+  const saved = file === undefined ? undefined : ownedTask(spec, file);
+  const registration = windowsRegistration(spec, options.runner ?? platformRunner);
+  if (!registration) return { file, bytes };
+  const { registered } = registration;
+  const active = ownedTask(spec, registered);
+  if (saved && saved.binaryPath !== active.binaryPath) {
+    const journal = taskPublication(unitFile);
+    let pending: unknown;
+    if (existsSync(journal)) {
+      try { pending = JSON.parse(readFileSync(journal, 'utf8')); }
+      catch (error) { throw taskRefusal(spec, 'Cannot read publication record ' + journal + ' (' + String(error) + ')'); }
+    }
+    if (!pending || typeof pending !== 'object' || !('previous' in pending) || pending.previous !== file ||
+        !('next' in pending) || typeof pending.next !== 'string' ||
+        JSON.stringify(active) !== JSON.stringify(ownedTask(spec, pending.next))) {
+      throw taskRefusal(spec, 'Windows task program differs from its saved unit');
+    }
+    const publication = taskBytes(pending.next);
+    if (locked) {
+      atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
+      rmSync(journal);
+    }
+    return { file: pending.next, bytes: publication, ...registration };
+  }
+  return { file, bytes, ...registration };
+}
+
+export const legacyRunnerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): boolean => {
+  if ((options.platform ?? process.platform) !== 'win32' || !snapshot.registered) return false;
+  const action = ownedTask(spec, snapshot.registered);
+  return action.role === 'runner' && action.legacy;
+});
+
+const previousTaskFile = (spec: ServiceSpec) => servicePaths(spec, 'win32').unitFile + '.previous';
+
+export const interruptedServerTask = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): WindowsTaskBackup | undefined => {
+  if ((options.platform ?? process.platform) !== 'win32' || snapshot.registered || !existsSync(previousTaskFile(spec))) return;
+  const bytes = readFileSync(previousTaskFile(spec));
+  const xml = serviceOutput({ stdoutBytes: bytes });
+  ownedTask(spec, xml);
+  return { xml, fileBase64: bytes.toString('base64') };
+});
+
+export function sameTaskProgram(spec: ServiceSpec, backup: WindowsTaskBackup): boolean {
+  return ownedTask(spec, backup.xml).binaryPath === spec.binaryPath;
+}
+
+export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): void => {
+  if ((options.platform ?? process.platform) !== 'win32') return;
+  if (!snapshot.registered) throw taskRefusal(spec, 'the restarted task is no longer registered');
+  rmSync(previousTaskFile(spec), { force: true });
+});
+
+function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
+  const result = runner(command!, args);
+  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
+  return result;
+}
+
+const taskPublication = (unitFile: string) => unitFile + '.publishing';
+const taskBytes = (xml: string) => Buffer.from('\uFEFF' + xml, 'utf16le');
+
+function registerWindowsTask(spec: ServiceSpec, options: InstallOptions, xml: string, previous: WindowsSnapshot, publication = taskBytes(xml)): ServiceOutcome {
+  const runner = options.runner ?? platformRunner;
+  const { unitFile, logDir } = servicePaths(spec, 'win32');
+  const expected = ownedTask(spec, xml);
+  const running = previous.running;
+  if (options.keepRunning && running && previous.file && previous.registered &&
+    [previous.file, previous.registered].every(source => {
+      const saved = ownedTask(spec, source);
+      return saved.binaryPath === expected.binaryPath && saved.legacy === expected.legacy;
+    })) {
+    return { unitFile, loaded: true, running: true, changed: false };
+  }
+  mkdirSync(path.dirname(unitFile), { recursive: true });
+  mkdirSync(logDir, { recursive: true });
+  const stage = unitFile + '.register.xml';
+  const journal = taskPublication(unitFile);
+  const changingProgram = previous.file !== undefined && ownedTask(spec, previous.file).binaryPath !== expected.binaryPath;
+  const commands = windowsCommands(spec.unit);
+  const create = (source: string) => {
+    atomicWriteFileSync(stage, taskBytes(source), { mode: 0o600 });
+    checkedTask(runner, commands.create(stage));
+  };
+  let replaced = false, ended = false, started = false, published = false;
+  try {
+    if (changingProgram) {
+      const pending = { previous: previous.file, next: serviceOutput({ stdoutBytes: publication }) };
+      atomicWriteFileSync(journal, JSON.stringify(pending), { mode: 0o600, durable: true });
+    }
+    if (running) { checkedTask(runner, commands.end); ended = true; }
+    create(xml);
+    replaced = true;
+    const registered = serviceAction(spec, serviceOutput(checkedTask(runner, commands.query)));
+    if (JSON.stringify(expected) !== JSON.stringify(registered)) throw new Error('Task Scheduler registered a different action');
+    atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
+    published = true;
+    checkedTask(runner, commands.run);
+    started = true;
+    const state = statusOfService(spec, { ...options, inspectMissing: true });
+    if (!state.loaded) throw new Error(state.detail ?? 'Task Scheduler lost the task');
+    rmSync(journal, { force: true });
+    return { unitFile, loaded: true, running: state.running, changed: true, detail: state.detail };
+  } catch (cause) {
+    let detail = String(cause);
+    try {
+      if (started) checkedTask(runner, commands.end);
+      if (published) {
+        if (previous.bytes) atomicWriteFileSync(unitFile, previous.bytes, { mode: 0o600, durable: true });
+        else rmSync(unitFile, { force: true });
+      }
+      if (replaced) {
+        if (previous.registered) create(previous.registered);
+        else checkedTask(runner, commands.remove);
+      }
+      if (ended) checkedTask(runner, commands.run);
+      if (changingProgram) rmSync(journal, { force: true });
+    } catch (recovery) { detail += '; restoring the previous task failed: ' + String(recovery); }
+    return { unitFile, loaded: false, running: false, changed: false, detail };
+  } finally { rmSync(stage, { force: true }); }
+}
+
 /** The unit's text with its `PATH` value blanked, so two units differing only there compare equal. */
 function withoutPath(unit: string): string {
   return unit
@@ -563,8 +765,7 @@ function withoutPath(unit: string): string {
     .replace(/^Environment=(.*)$/gm, (line, value: string) => {
       const words = systemdWords(value, 'systemd-environment');
       return words === null ? line : `Environment=${words.map(word => commandArgument(word.startsWith('PATH=') ? 'PATH=' : word, 'systemd-environment')).join(' ')}`;
-    })
-    .replace(/set &quot;PATH=.*?&quot; &amp;&amp; /, '');
+    });
 }
 
 export interface ServiceOutcome {
@@ -596,12 +797,13 @@ export interface InstallOptions extends ServiceOptions {
  * Write the unit and hand it to the platform, which starts it, or restarts it
  * where it was already running.
  */
-export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions): ServiceOutcome => {
+export const installService = serviceMutation((spec: ServiceSpec, options: InstallOptions, previous): ServiceOutcome => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
-  assertInstalledBinary(spec.binaryPath);
+  assertInstalledBinary(spec.binaryPath, platform);
   const paths = servicePaths(spec, platform);
   const unit = renderUnit(spec, paths, platform);
+  if (platform === 'win32') return registerWindowsTask(spec, options, unit, previous);
   if (options.keepRunning === true && existsSync(paths.unitFile) && withoutPath(readFileSync(paths.unitFile, 'utf8')) === withoutPath(unit)) {
     const held = statusOfService(spec, options);
     if (held.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
@@ -624,19 +826,57 @@ export const installService = serviceMutation((spec: ServiceSpec, options: Insta
 });
 
 /** Stop the running service without removing its unit, for an operator acting on the volume underneath it. */
-export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions): void => {
+export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { saveTask?: (backup: WindowsTaskBackup) => void }, previous): void => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
-  for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
+  if (platform === 'win32') {
+    if (options.saveTask) {
+      const xml = previous.registered ?? previous.file;
+      if (!xml) throw new Error('Windows service has no readable task to save');
+      const task = ownedTask(spec, xml);
+      if (task.role === 'runner' && task.binaryPath !== spec.binaryPath) throw new Error('Windows runner program changed before update');
+      if (task.role === 'server') {
+        atomicWriteFileSync(previousTaskFile(spec), previous.bytes ?? taskBytes(xml), { durable: true, mode: 0o600 });
+      }
+      options.saveTask({ xml, fileBase64: previous.bytes?.toString('base64') });
+    }
+    if (previous.registered) {
+      const commands = windowsCommands(spec.unit);
+      if (previous.running) checkedTask(runner, commands.end);
+      checkedTask(runner, commands.remove);
+    }
+  } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
 
+function directTask(spec: ServiceSpec, task: WindowsAction): string {
+  return renderWindowsTask({ ...spec, pathEnv: servicePathEnv(spec.binaryPath, spec.home, 'win32', task.folders) });
+}
+
 /** Start a service whose unit is already written. */
-export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions): ServiceOutcome => {
+export const startService = serviceMutation((spec: ServiceSpec, options: ServiceOptions & { task?: WindowsTaskRestart }, previous): ServiceOutcome => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
+  if (platform === 'win32' && options.task) {
+    const { mode, previous: backup } = options.task;
+    const task = ownedTask(spec, backup.xml);
+    if (task.role === 'runner' && task.binaryPath !== spec.binaryPath) throw new Error('Saved task names another runner program');
+    if (mode === 'restore') {
+      const publication = backup.fileBase64 === undefined ? taskBytes(backup.xml) : Buffer.from(backup.fileBase64, 'base64');
+      ownedTask(spec, serviceOutput({ stdoutBytes: publication }));
+      return registerWindowsTask(spec, options, backup.xml, previous, publication);
+    }
+    return registerWindowsTask(spec, options, directTask(spec, task), previous);
+  }
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
+  if (platform === 'win32') {
+    const task = ownedTask(spec, previous.file!);
+    const xml = task.legacy && task.role === 'server' && task.binaryPath === spec.binaryPath
+      ? directTask(spec, task)
+      : previous.file!;
+    return registerWindowsTask(spec, { ...options, keepRunning: true }, xml, previous);
+  }
   const before = statusOfService(spec, options);
   if (before.loaded && before.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
   for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).load) runner(command!, args);
@@ -655,6 +895,8 @@ export const uninstallService = serviceMutation((spec: ServiceSpec, options: Ser
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
+  const retirePrevious = platform === 'win32' && spec.unit.label === SERVER_UNIT.label && existsSync(previousTaskFile(spec));
+  if (retirePrevious) ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(previousTaskFile(spec)) }));
   const before = statusOfService(spec, { ...options, inspectMissing: true });
   for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
   const state = statusOfService(spec, { ...options, inspectMissing: true });
@@ -662,6 +904,8 @@ export const uninstallService = serviceMutation((spec: ServiceSpec, options: Ser
     throw new ServiceStopFailed(`service ${spec.unit.unitName} could not be stopped; its unit was retained (${state.detail ?? 'still held by the service manager'})`);
   }
   const removed = existsSync(paths.unitFile) || before.loaded || before.running;
+  if (retirePrevious) rmSync(previousTaskFile(spec));
+  if (platform === 'win32') rmSync(taskPublication(paths.unitFile), { force: true });
   rmSync(paths.unitFile, { force: true });
   return { unitFile: paths.unitFile, removed };
 });
@@ -686,7 +930,7 @@ export interface ServiceStatus {
  * platform rather than from the unit file: launchd lists a running job with its
  * PID, systemd answers `is-active`, Task Scheduler reports the task's state.
  */
-export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { inspectMissing?: boolean; includePid?: boolean } = {}): ServiceStatus {
+export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { inspectMissing?: boolean; includePid?: boolean; holderPid?: number } = {}): ServiceStatus {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
@@ -710,19 +954,21 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
       if (reportedPid.status === 0 && Number.isInteger(value) && value > 0) pid = value;
     }
   } else {
-    // Task Scheduler's own status text is translated; the ScheduledTask state is an enum name that is not.
-    loaded = ask(['schtasks', '/Query', '/TN', spec.unit.unitName]);
-    running = loaded.status === 0
-      && ask(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTask -TaskName '${spec.unit.unitName}').State`]).stdout?.trim() === 'Running';
+    const registration = windowsRegistration(spec, runner);
+    if (!registration) return { installed, loaded: false, running: false, detail: UNIT_NOT_HELD };
+    loaded = { status: 0 };
+    running = registration.running;
     if (running && options.includePid) {
       const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+      const program = installed ? ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(paths.unitFile) })).binaryPath : spec.binaryPath;
+      const holder = Number.isSafeInteger(options.holderPid) ? ' -and $_.ProcessId -eq ' + options.holderPid : '';
       const script = [
         '$scheduler = New-Object -ComObject Schedule.Service', '$scheduler.Connect()',
         `$task = $scheduler.GetFolder('\\').GetTask(${literal(spec.unit.unitName)})`,
         '$ids = @($task.GetInstances(0) | ForEach-Object { $_.EnginePID })',
         '$processes = @(Get-CimInstance Win32_Process)',
         `for ($depth = 0; $depth -lt ${MAX_TASK_PROCESS_DEPTH}; $depth++) { $next = @($processes | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); if ($next.Count -eq 0) { break }; $ids += $next }`,
-        `$processes | Where-Object { $ids -contains $_.ProcessId -and $_.ExecutablePath -eq ${literal(spec.binaryPath)} } | Select-Object -First 1 -ExpandProperty ProcessId`,
+        `$processes | Where-Object { $ids -contains $_.ProcessId -and $_.ExecutablePath -eq ${literal(program)}${holder} } | Select-Object -First 1 -ExpandProperty ProcessId`,
       ].join('; ');
       const reported = ask(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script]);
       const value = Number(reported.stdout?.trim());

@@ -111,9 +111,9 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco/scripts/install-marker-schema.mjs',
   'packages/myco/scripts/home-role.mjs',
   'packages/myco/scripts/project-pin-trust.mjs',
-  // The member helper's detached start: `node:child_process` on POSIX, `CreateProcessW` through
-  // `bun:ffi` on Windows; it reaches nothing else.
+  // Detached member starts and the Windows command-line quoting they share with service tasks.
   'runtime/spawn-detached.ts',
+  'runtime/windows-argument.ts',
   // The G7 pin trust check the home resolver applies to a `runtime.home` pin.
   'paths/pin-trust.ts',
   'project-root.ts',

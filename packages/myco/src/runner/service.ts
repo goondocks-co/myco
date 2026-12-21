@@ -1,4 +1,6 @@
 /** Per-user executor units with credential-class commands over the shared platform adapter. */
+import { readWindowsAction } from '../runtime/windows-task.js';
+import { executorLog } from '../runtime/service-arguments.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import { HARNESSES } from './harnesses.js';
 import { locate } from './detect.js';
 import { workerHolder, workerLockDir } from './instance.js';
 import {
+  serviceOutput,
   installService,
   servicePathEnv,
   servicePaths,
@@ -56,7 +59,7 @@ function unitWithId(id: string, url: string, executor: 'runner' | 'legacy-member
     unitName: `myco-${kind}-${id}`,
     description: `Myco ${kind} for ${url}`,
     args: executor === 'runner' ? ['runner', 'run', '--server', url] : ['worker', '--server', url],
-    logName: `${kind}-${new URL(url).host.replace(/[^A-Za-z0-9.-]/g, '_')}`,
+    logName: executorLog(kind, url),
     restartDelaySeconds: WORKER_RESTART_DELAY_SECONDS,
     ...(executor === 'runner' ? { restartOnFailureOnly: true } : {}),
   };
@@ -85,11 +88,11 @@ function readLinuxUnit(text: string): { args: string[] | null; home: string | un
   return { args: command === undefined ? null : systemdWords(command), home: systemdEnvironment(text)?.MYCO_HOME };
 }
 
-function readWindowsUnit(text: string): { executor: 'runner' | 'legacy-member' | undefined; binaryPath: string | undefined; serverUrl: string | undefined; home: string | undefined } {
-  const command = /(?:^| && )("[^"]+"|[^\s"]+) (runner run|worker) --server ("[^"]+"|[^\s"]+) >> /.exec(text);
-  const literal = (word: string | undefined): string | undefined => word?.startsWith('"') ? word.slice(1, -1) : word;
-  return { executor: command === null ? undefined : command[2] === 'runner run' ? 'runner' : 'legacy-member',
-    binaryPath: literal(command?.[1]), serverUrl: literal(command?.[3]), home: /set "MYCO_HOME=([^"]+)"/.exec(text)?.[1] };
+function readWindowsUnit(text: string) {
+  const unit = readWindowsAction(text);
+  if (unit?.role !== 'runner' && unit?.role !== 'worker') return null;
+  return { executor: unit.role === 'runner' ? 'runner' : 'legacy-member',
+    binaryPath: unit.binaryPath, home: unit.home, serverUrl: unit.args.at(-1)! };
 }
 
 /** Read the installed runner unit's program, refusing an unreadable or foreign unit. */
@@ -99,8 +102,8 @@ export function installedRunnerTarget(target: WorkerServiceTarget): WorkerServic
   const file = servicePaths(spec, platform).unitFile;
   let text: string;
   try {
-    text = fs.readFileSync(file, 'utf8');
-    if (platform !== 'linux') text = unescapeXml(text);
+    text = serviceOutput({ stdoutBytes: fs.readFileSync(file) });
+    if (platform === 'darwin') text = unescapeXml(text);
   }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return target; throw error; }
   let binaryPath: string | undefined, serverUrl: string | undefined, home: string | undefined;
@@ -117,7 +120,7 @@ export function installedRunnerTarget(target: WorkerServiceTarget): WorkerServic
     home = recordedHome;
   } else if (platform === 'win32') {
     const task = readWindowsUnit(text);
-    if (task.executor === 'runner') ({ binaryPath, serverUrl, home } = task);
+    if (task?.executor === 'runner') ({ binaryPath, serverUrl, home } = task);
   }
   if (binaryPath === undefined || !(platform === 'win32' ? path.win32 : path).isAbsolute(binaryPath) || home !== target.mycoHome || serverUrl !== target.serverUrl) {
     throw new Error(`runner unit ${file} does not name this Deployment and home with an absolute runner program`);
@@ -146,17 +149,18 @@ export function listWorkerUnits(home: string, platform: NodeJS.Platform = proces
     const executor = match[1] === 'runner' ? 'runner' : 'legacy-member';
     const id = match[2]!;
     const unitFile = path.join(dir, name);
-    const raw = fs.readFileSync(unitFile, 'utf8');
-    const text = platform === 'linux' ? raw : unescapeXml(raw);
+    const raw = serviceOutput({ stdoutBytes: fs.readFileSync(unitFile) });
+    const text = platform === 'darwin' ? unescapeXml(raw) : raw;
     const linux = platform === 'linux' ? readLinuxUnit(text) : null;
     const windows = platform === 'win32' ? readWindowsUnit(text) : null;
+    const owned = windows?.executor === executor ? windows : null;
     const serverIndex = linux?.args?.indexOf('--server') ?? -1;
-    const serverUrl = windows !== null ? windows.serverUrl ?? null : linux === null ? /--server(?:<\/string>\s*<string>|\s+)([^<\s"]+)/.exec(text)?.[1] ?? null
+    const serverUrl = platform === 'win32' ? owned?.serverUrl ?? null : linux === null ? /--server(?:<\/string>\s*<string>|\s+)([^<\s"]+)/.exec(text)?.[1] ?? null
       : serverIndex < 0 ? null : linux.args?.[serverIndex + 1] ?? null;
-    const mycoHome = windows !== null ? windows.home ?? null : linux === null ? /MYCO_HOME(?:<\/key><string>|=)([^<\n"]+)/.exec(text)?.[1] ?? null : linux.home ?? null;
+    const mycoHome = platform === 'win32' ? owned?.home ?? null : linux === null ? /MYCO_HOME(?:<\/key><string>|=)([^<\n"]+)/.exec(text)?.[1] ?? null : linux.home ?? null;
     found.push({
       executor, unitFile, serverUrl, mycoHome,
-      spec: { ...probe, unit: unitWithId(id, serverUrl ?? 'https://unit.invalid', executor) },
+      spec: { ...probe, ...(owned ? { binaryPath: owned.binaryPath, env: { MYCO_HOME: owned.home } } : {}), unit: unitWithId(id, serverUrl ?? 'https://unit.invalid', executor) },
     });
   }
   return found;

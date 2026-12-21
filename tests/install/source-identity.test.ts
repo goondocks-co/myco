@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { detachWindowsConsole } from '../../packages/myco/scripts/windows-manifest.mjs';
 import { stampDevelopmentVersion } from '../../packages/myco/scripts/install-marker-schema.mjs';
 import { isDevelopmentVersion, isStampedSourceVersion } from '../../packages/myco/scripts/release-policy.mjs';
 import { readInstallation } from '@myco/install/installation.js';
@@ -196,4 +197,27 @@ it('doctor, member status and export use the same fresh installation projection'
   output.length = 0;
   await runExport([], { mycoHome: home, cwd: root, stdout: line => output.push(line) });
   expect(JSON.parse(output[0]!).installation).toEqual(installation);
+});
+
+it('patches a Windows application manifest in place and refuses an exhausted slot', () => {
+  const image = Buffer.alloc(1024);
+  const xml = '<windowsSettings><!--' + ' '.repeat(180) + '--></windowsSettings>';
+  image.writeUInt32LE(64, 0x3c);
+  image.writeUInt32LE(0x4550, 64);
+  image.writeUInt16LE(1, 70);
+  image.writeUInt16LE(240, 84);
+  image.writeUInt16LE(0x20b, 88);
+  image.writeUInt32LE(384, 216);
+  image.writeUInt32LE(image.length, 344);
+  for (const [directory, id] of [[384, 24], [408, 1], [432, 1033]] as const) {
+    image.writeUInt16LE(1, directory + 14);
+    image.writeUInt32LE(id, directory + 16);
+    image.writeUInt32LE(directory - 384 + 24 + (id === 1033 ? 0 : 0x80000000), directory + 20);
+  }
+  image.writeUInt32LE(512, 456);
+  image.writeUInt32LE(xml.length, 460);
+  image.write(xml + 'END', 512);
+  detachWindowsConsole(image);
+  expect(image.toString('ascii', 512, 512 + xml.length + 3)).toMatch(/>detached<\/consoleAllocationPolicy><\/windowsSettings>END$/);
+  expect(() => detachWindowsConsole(image)).toThrow('comment slot');
 });

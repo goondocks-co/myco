@@ -172,12 +172,18 @@ jobs:
       - name: Measure every hook at work
         if: ${{ !matrix.measure_elsewhere }}
         run: bun packages/myco/scripts/measure-hook-work.ts "packages/myco-${{ matrix.target }}/bin/myco"
+      - name: Compile the Windows service contract
+        if: matrix.measure_elsewhere
+        run: |
+          contract=packages/myco-${{ matrix.target }}/bin/service-contract.exe
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --splitting --minify --target=bun-${{ matrix.target }} scripts/windows-service-contract.ts --outfile "$contract"
+          node --input-type=module -e "import { patchWindowsExecutable } from './packages/myco/scripts/windows-manifest.mjs'; patchWindowsExecutable(process.argv[1])" "$contract"
       - name: Hand the Windows binary to its runner
         if: matrix.measure_elsewhere
         uses: actions/upload-artifact@v7
         with:
           name: hook-startup-${{ matrix.target }}
-          path: packages/myco-${{ matrix.target }}/bin/myco.exe
+          path: packages/myco-${{ matrix.target }}/bin/*.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -262,6 +268,8 @@ jobs:
         with:
           name: hook-startup-windows-x64
           path: hook-startup-bin
+      - name: Check Windows service tasks, terminal and pipes
+        run: ./hook-startup-bin/service-contract.exe hook-startup-bin/myco.exe
       - name: Measure a no-op hook
         run: node packages/myco/scripts/measure-hook-startup.mjs hook-startup-bin/myco.exe
       - name: Measure every hook at work
@@ -284,6 +292,8 @@ jobs:
         with:
           name: hook-startup-windows-arm64
           path: windows-arm64-bin
+      - name: Check Windows service tasks, terminal and pipes
+        run: ./windows-arm64-bin/service-contract.exe windows-arm64-bin/myco.exe
       - name: Smoke the Windows ARM64 binary
         shell: pwsh
         run: ./scripts/windows-arm64-smoke.ps1 -Executable windows-arm64-bin/myco.exe

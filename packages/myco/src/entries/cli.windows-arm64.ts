@@ -6,6 +6,7 @@
  * target; a verb that hosts a Deployment natively or opens one's data files refuses (`runtime/native-deps.ts`).
  */
 
+import './windows-service.js';
 import { registerNoNativeDeps } from '../runtime/native-deps.js';
 import { setPluginVersion } from '../version.js';
 import { dispatch } from './dispatch.js';

@@ -1,3 +1,4 @@
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
 /**
  * The unit that runs the Deployment when its owner logs in.
  *
@@ -32,7 +33,7 @@ const BINARY = '/Users/dev/.myco/bin/myco';
 const PLATFORMS = ['darwin', 'linux', 'win32'] as const;
 
 const rendered = (platform: typeof PLATFORMS[number]): string => {
-  const spec = defaultSpec(BINARY, HOME);
+  const spec = defaultSpec(BINARY, HOME, platform);
   return renderUnit(spec, servicePaths(spec, platform), platform);
 };
 
@@ -49,12 +50,14 @@ describe('the per-user service unit', () => {
     });
 
     it(`sends both streams somewhere readable on ${platform}`, () => {
-      const spec = defaultSpec(BINARY, HOME);
+      const spec = defaultSpec(BINARY, HOME, platform);
       const paths = servicePaths(spec, platform);
       expect(paths.outLog).toBe(join(HOME, '.myco', 'logs', 'server.log'));
       expect(paths.errLog).toBe(join(HOME, '.myco', 'logs', 'server.error.log'));
-      // Every platform names both files in the unit. Task Scheduler redirects
-      // nothing of its own, so its action carries the append operators.
+      if (platform === 'win32') {
+        expect(readWindowsAction(rendered(platform))?.logName).toBe('server');
+        return;
+      }
       expect(rendered(platform)).toContain(paths.outLog);
       expect(rendered(platform)).toContain(paths.errLog);
     });
@@ -78,7 +81,9 @@ describe('the per-user service unit', () => {
       const spec = defaultSpec(BINARY, HOME, platform);
       expect({ platform, hasLocalBin: spec.pathEnv.includes(join(HOME, '.local', 'bin')) })
         .toEqual({ platform, hasLocalBin: true });
-      expect(renderUnit(spec, servicePaths(spec, platform), platform)).toContain(spec.pathEnv);
+      const unit = renderUnit(spec, servicePaths(spec, platform), platform);
+      if (platform === 'win32') expect(readWindowsAction(unit)?.folders).toEqual([join(HOME, '.local', 'bin'), dirname(BINARY)]);
+      else expect(unit).toContain(spec.pathEnv);
     }
     expect(rendered('linux')).toContain(`Environment=PATH=${defaultSpec(BINARY, HOME).pathEnv}`);
   });
@@ -104,7 +109,8 @@ describe('the binary path a unit can name', () => {
 
   it('refuses to render a unit for a path it cannot name', () => {
     const spec = defaultSpec('/Users/dev/My Apps/myco', HOME);
-    for (const platform of PLATFORMS) {
+    expect(readWindowsAction(renderUnit(defaultSpec(spec.binaryPath, HOME, 'win32'), servicePaths(spec, 'win32'), 'win32'))?.binaryPath).toBe(spec.binaryPath);
+    for (const platform of ['darwin', 'linux'] as const) {
       expect(() => renderUnit(spec, servicePaths(spec, platform), platform)).toThrow(ServicePathUnsupported);
     }
   });

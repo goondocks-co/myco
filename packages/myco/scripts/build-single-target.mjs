@@ -3,14 +3,20 @@
 // platform when TARGET is unset so local builds don't need every target
 // staged. No shell interpolation.
 
-import { spawnSync } from 'node:child_process';
+import { tsImport } from 'tsx/esm/api';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stampDevelopmentVersion } from './install-marker-schema.mjs';
+import { patchWindowsExecutable } from './windows-manifest.mjs';
 import { signExecutable } from './sign-executable.mjs';
 import { RELEASE_TARGETS, binaryFileName, hostReleaseTarget, releaseTarget } from './release-targets.mjs';
+
+const { spawnSync } = await tsImport('@goondocks/myco-shared/child-process', {
+  parentURL: import.meta.url,
+  tsconfig: fileURLToPath(new URL('../tsconfig.json', import.meta.url)),
+});
 
 function buildSingleTarget() {
   const target = process.env.TARGET ?? hostReleaseTarget()?.name;
@@ -85,6 +91,7 @@ function buildSingleTarget() {
       { stdio: 'inherit', cwd: compileDir, env: process.env },
     );
     status = result.status ?? 1;
+    if (status === 0 && declared.platform === 'win32') patchWindowsExecutable(outfile);
     if (status === 0) signExecutable({ target, outfile });
   } finally {
     // Restore the exact original package.json bytes so the working tree (and any

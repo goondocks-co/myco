@@ -73,7 +73,7 @@ export function executorServiceTarget(serverUrl: string, deps: WorkerServiceDeps
 /** Why a unit may not be written from this binary for this home, or null. */
 export function binaryRefusal(target: WorkerServiceTarget): string | null {
   try {
-    assertInstalledBinary(target.binaryPath);
+    assertInstalledBinary(target.binaryPath, target.platform);
   } catch (error) {
     if (error instanceof ServicePathUnsupported) return error.message;
     throw error;

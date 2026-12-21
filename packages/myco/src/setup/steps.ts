@@ -11,7 +11,7 @@ import { defaultRunnerName, runnerRemovalWords, runnerServerUrl } from '@myco/cl
 import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, runRunnerService, type RunnerServiceDeps } from '@myco/cli/runner-service.js';
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
-import { servicePaths } from '@myco/server/service.js';
+import { legacyRunnerTask, servicePaths } from '@myco/server/service.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
@@ -35,6 +35,7 @@ import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { observeLegacyMigration, legacyConfirmationObserver } from '@myco/cli/cutover.js';
 
+const WINDOWS_SERVICE_NOTE = 'On Windows versions before Windows 11 24H2 or Windows Server 2025, a service window may stay open while Myco runs.';
 const OFFER_WAIT_MS = 2 * 60_000;
 const OFFER_POLL_MS = 1000;
 
@@ -470,6 +471,7 @@ const CREATE_STEPS: readonly SetupStep[] = [
       const signin = fact(ctx, 'deployment.signin')?.state === 'complete' && !hasPendingSignIn(signInTarget(ctx), answers.url) ? 'skip' : await signInOptions(ctx);
       if (fact(ctx, 'deployment.owner')?.state !== 'complete') await consent(ctx, 'owner', { url: answers.url }, 'Next you become its owner. Open your private owner link? It works once and expires in 15 minutes.');
       if (answers.serve === 'service') {
+        if (process.platform === 'win32') ctx.out(WINDOWS_SERVICE_NOTE);
         const deps = localDeps(ctx);
         const spec = localServiceSpec(ctx.home, deps);
         await consent(ctx, 'local.service', { unit: spec.unit.label, binary: spec.binaryPath, home: ctx.home, url: answers.url }, 'Install and start your Myco whenever you log in?');
@@ -663,13 +665,15 @@ const STEPS: readonly SetupStep[] = [
         saveSetupFile(ctx.home, ctx.file);
       }
       if (ctx.file.answers.runnerService === 'skip') { ctx.out(`Runner service declined. Start it when ready: myco runner run --server ${url}`); return; }
+      if (process.platform === 'win32') ctx.out(WINDOWS_SERVICE_NOTE);
       await consent(ctx, 'service', plan, 'Install and start this runner service?');
       const before = workerServiceStatus(target, { runner: deps.runner, lockDir: deps.lockDir });
       const unitFile = servicePaths(workerServiceSpec(target, []), target.platform).unitFile;
       let startedAt = Math.max(before.installed ? fs.statSync(unitFile).mtimeMs : Infinity,
         before.serving && before.serving.startedAt > 0 ? before.serving.startedAt * 1000 : (ctx.deps.now ?? Date.now)());
-      if (!before.running || !before.loaded || !before.installed) {
-        startedAt = (ctx.deps.now ?? Date.now)();
+      const needsStart = !before.running || !before.loaded || !before.installed;
+      if (needsStart || legacyRunnerTask(workerServiceSpec(target, []), { platform: target.platform, runner: deps.runner })) {
+        if (needsStart) startedAt = (ctx.deps.now ?? Date.now)();
         if (!await (ctx.deps.service ?? runRunnerService)('install', ['--server', url], deps)) throw new Error('Runner enrollment is kept; fix the service failure, then run myco setup again.');
       }
       ctx.out('Waiting for the runner’s first check-in…');

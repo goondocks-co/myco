@@ -66,10 +66,18 @@ export function programRuns(file: string, run: CommandRun = platformRun): Progra
  * not is signed ad hoc again, keeping its entitlements and identifier, and
  * verified again, but only when it is ad hoc or absent: a certificate's
  * signature that does not verify is refused, never replaced. A signature that
- * verifies is never replaced. Every platform but Windows must then run the file.
+ * verifies is never replaced. Windows requires support for the installed service task action.
  */
 export function readyExecutable(file: string, platform: NodeJS.Platform = process.platform, run: CommandRun = platformRun): ProgramProbe {
-  if (platform === 'win32') return { runs: true };
+  if (platform === 'win32') {
+    const result = run(file, ['service-run', '--check']);
+    if (result.error) return { runs: false, error: result.error, detail: 'Cannot launch ' + file + ' (' + result.error.message +
+      '). Check access to the program and retry the update.' };
+    const why = failed(result);
+    return why === null && result.output?.trim() === 'service-run' ? { runs: true }
+      : { runs: false, detail: 'The selected program ' + file + ' cannot start Windows service tasks' +
+          (why ? ' (' + why + ')' : '') + '. Choose a release with service-run support.' };
+  }
   const signature = platform === 'darwin' ? run('codesign', ['--verify', '--strict', file]) : undefined;
   if (signature?.error) return { runs: false, detail: signature.error.message, error: signature.error };
   if (signature !== undefined && failed(signature) !== null) {

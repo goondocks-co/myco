@@ -60,13 +60,16 @@ describe('whether a program runs here', () => {
     expect(readyExecutable('/x/myco', 'darwin', killed.run)).toEqual({ runs: false, detail: 'ended by SIGKILL' });
   });
 
-  it('runs the program on Linux without macOS tooling, and leaves Windows to its own loader', () => {
+  it('runs the program on Linux and refuses a Windows release that cannot start installed tasks', () => {
     const linux = recorder();
     expect(readyExecutable('/x/myco', 'linux', linux.run)).toEqual({ runs: true });
     expect(linux.calls).toEqual([['/x/myco', '--version']]);
-    const windows = recorder();
-    expect(readyExecutable('C:\\myco.exe', 'win32', windows.run)).toEqual({ runs: true });
-    expect(windows.calls).toEqual([]);
+    const probe = (output: string) => readyExecutable('C:\\myco.exe', 'win32', () => ({ status: 0, output }));
+    expect(probe('unknown command')).toMatchObject({ runs: false, detail: expect.stringContaining('service-run') });
+    expect(probe('service-run\r\n')).toEqual({ runs: true });
+    const error = Object.assign(new Error('access denied'), { code: 'EPERM' });
+    const denied = readyExecutable('C:\\myco.exe', 'win32', () => ({ status: null, error }));
+    expect(denied.runs || denied.error).toBe(error);
   });
 
   it('runs a real program, and says why one does not run', () => {
