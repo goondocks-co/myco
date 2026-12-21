@@ -337,7 +337,9 @@ it('refuses setup consent when another machine binds between the consent check a
       r.sqlite.run("UPDATE server_operator SET machine_id='machine_b',member_id='mem_b',fingerprint='proof_b',generation='second' WHERE id=1");
     return r.db.batch(statements);
   } };
-  expect(await settingsWriter(db).enableServerUpdates(consenting, 'mem_a', 1, 0)).toEqual({ applied: false, refusal: { reason: 'unauthorized', leaf: 'server.update.automatic' } });
+  expect(await settingsWriter(db).setServerUpdatesAsOperator(consenting, true, 'mem_a', 1, 0)).toEqual({ applied: false, refusal: { reason: 'unauthorized', leaf: 'server.update.automatic' } });
   expect((await settingsWriter(r.db).leaves())['server.update.automatic']).toBeUndefined();
-  expect(await settingsWriter(r.db).enableServerUpdates({ machineId: 'machine_b', memberId: 'mem_b', fingerprint: 'proof_b' }, 'mem_b', 2, 0)).toEqual({ applied: true });
+  expect(await settingsWriter(r.db).setServerUpdatesAsOperator({ machineId: 'machine_b', memberId: 'mem_b', fingerprint: 'proof_b' }, true, 'mem_b', 2, 0)).toEqual({ applied: true });
+  expect(await settingsWriter(r.db).setServerUpdatesAsOperator({ machineId: 'machine_b', memberId: 'mem_b', fingerprint: 'proof_b' }, false, 'mem_b', 3, 1)).toEqual({ applied: true });
+  expect((await settingsWriter(r.db).leaves())['server.update.automatic']?.value).toBe(false);
 });

@@ -578,8 +578,8 @@ export interface SettingsWriter {
    * one write; a refusal writes nothing, so whoever answered keeps answering.
    */
   chooseQuickJobs(choice: QuickJobsChoiceBody, actor: string, nowMs: number, expectedRevisions?: Readonly<Record<string, number>>): Promise<SettingsResult>;
-  /** Turn automatic server updates on for setup's consent, admitted only while the consenting operator still holds the server. */
-  enableServerUpdates(operator: { machineId: string; memberId: string; fingerprint: string }, actor: string, nowMs: number, expectedRevision: number): Promise<SettingsResult>;
+  /** Write setup's answer on automatic server updates, admitted only while the answering operator still holds the server. */
+  setServerUpdatesAsOperator(operator: { machineId: string; memberId: string; fingerprint: string }, automatic: boolean, actor: string, nowMs: number, expectedRevision: number): Promise<SettingsResult>;
   /** Remove one configured leaf so its built-in value applies. */
   resetLeaf(leaf: string, actor: string, nowMs?: number, expectedRevision?: number): Promise<SettingsResult>;
   /** Clear task entries and fields that have no consumer, while preserving the current live document. */
@@ -967,10 +967,10 @@ export function settingsWriter(
       });
     },
 
-    async enableServerUpdates(operator, actor, nowMs, expectedRevision) {
-      return withLeafWrite({ leaf: SERVER_AUTOMATIC, value: true, actor }, async () => {
+    async setServerUpdatesAsOperator(operator, automatic, actor, nowMs, expectedRevision) {
+      return withLeafWrite({ leaf: SERVER_AUTOMATIC, value: automatic, actor }, async () => {
         const { expected } = await observed([SERVER_AUTOMATIC], expectedRevision);
-        return apply(SERVER_AUTOMATIC, { parts: [{ leaf: SERVER_AUTOMATIC, value: true }], expected, operator, actor, now: nowMs });
+        return apply(SERVER_AUTOMATIC, { parts: [{ leaf: SERVER_AUTOMATIC, value: automatic }], expected, operator, actor, now: nowMs });
       });
     },
 

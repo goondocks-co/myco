@@ -63,15 +63,17 @@ export const handleMemberSettings = credentialOperation('settings', emptyBody,
 
 /** Setup's consent to automatic server updates, from the operator machine that just bound itself; an administrator's only. */
 export const handleEnableServerUpdates = credentialOperation('enableServerUpdates', body => {
-  if (body.form === 'object' && Object.keys(body.fields).length === 2) {
+  const keys = body.form === 'object' ? Object.keys(body.fields) : [];
+  if (body.form === 'object' && (keys.length === 2 || (keys.length === 3 && body.fields.automatic === false))) {
     const { proof, revision } = body.fields;
-    if (typeof proof === 'string' && proof.length === 36 && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) return { proof, revision };
+    if (typeof proof === 'string' && proof.length === 36 && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0)
+      return { proof, revision, automatic: body.fields.automatic !== false };
   }
   return Response.json({ persisted: false, code: 'invalid_request', reason: 'Expected the setup proof and the settings revision.' });
 }, result => 'refused' in result
   ? Response.json({ persisted: false, code: result.refused, reason: 'Automatic server updates were not enabled.',
     ...('refusal' in result && result.refusal !== undefined ? { refusal: result.refusal } : {}) })
-  : ok({ persisted: true, enabled: true }));
+  : ok({ persisted: true, enabled: result.enabled }));
 
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */
 function expectedSettingRevision(text: string): number | null {

@@ -207,5 +207,10 @@ export const hint: ParityScenario = {
       { previous_machine: member.machineId, machine_id: operator.machineId },
       { previous_machine: operator.machineId, machine_id: binding.machineId },
     ]);
+    const decline = { proof: crypto.randomUUID(), revision: 1, automatic: false };
+    await bind({ ...bound, fingerprint: createHash('sha256').update(JSON.stringify([decline.proof, decline.revision, false])).digest('hex') });
+    expect((await client(target, SERVER_UPDATE_CONSENT_PATH, { ...decline, automatic: true }, operator.token)).body.persisted).toBe(false);
+    expect((await client(target, SERVER_UPDATE_CONSENT_PATH, decline, operator.token)).body).toMatchObject({ persisted: true, enabled: false });
+    expect((await read()).automatic).toBe(false);
   },
 };

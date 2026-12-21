@@ -108,16 +108,17 @@ export const credentialOperations = {
     repositoryReports.settle({ db: env.db, memberId, machineId, now }, settled),
   reportHarnesses: ({ env, machineId, now }: CredentialActor, report: Parameters<typeof recordProvisionedHarnessReport>[2]) => recordProvisionedHarnessReport(env.db, machineId, report, now),
   /**
-   * Setup's consent to automatic server updates: the operator machine that just bound itself, held by an administrator,
-   * proves the bind with the proof whose digest it stored, and the setting is written at the revision that proof names.
+   * Setup's answer on automatic server updates, on or declined: the operator machine that just bound itself, held by an
+   * administrator, proves the bind with the proof whose digest it stored, and the setting is written at the revision that proof names.
    * The route is declared as a settings administration, so a member who is not an administrator is refused before this runs.
    */
-  async enableServerUpdates({ env, exchange, admin, machineId, memberId, now }: CredentialActor, enable: { proof: string; revision: number }) {
+  async enableServerUpdates({ env, exchange, admin, machineId, memberId, now }: CredentialActor, choice: { proof: string; revision: number; automatic: boolean }) {
     const machine = await exchange.settings();
-    const fingerprint = await sha256Hex(JSON.stringify([enable.proof, enable.revision]));
+    // The bind stored the digest of what setup was answered: turning updates on, or declining them, at this revision.
+    const fingerprint = await sha256Hex(JSON.stringify(choice.automatic ? [choice.proof, choice.revision] : [choice.proof, choice.revision, false]));
     if (!admin || !machine || !await operatorSetup(env.db, machineId, memberId, fingerprint)) return { refused: 'unauthorized' } as const;
-    const result = await writerFor(env).enableServerUpdates({ machineId, memberId, fingerprint }, memberId, now, enable.revision);
-    return result.applied ? { enabled: true } as const : { refused: result.refusal.reason, refusal: result.refusal } as const;
+    const result = await writerFor(env).setServerUpdatesAsOperator({ machineId, memberId, fingerprint }, choice.automatic, memberId, now, choice.revision);
+    return result.applied ? { enabled: choice.automatic } as const : { refused: result.refusal.reason, refusal: result.refusal } as const;
   },
   /**
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
