@@ -34,7 +34,7 @@ async function setup(target: ParityTarget, machine = binding) {
   await putSetting(target, channelLeaf, ask.channel);
   const status = (await owner(target, '/api/status')).body;
   const claim = { owner: 'attempt', deploymentId: target.deploymentId };
-  const fence = (source = false) => target.sql(takeClaimSql({ ...claim, source, fromSchema: status.schema.expected }));
+  const fence = (source = false) => target.sql(takeClaimSql({ ...claim, admission: source ? { operation: 'source', binding: observed } : undefined, fromSchema: status.schema.expected }));
   const release = () => target.sql(releaseClaimSql({ ...claim, schema: status.schema.expected }));
   return { observed, execute, request, read, bind, fence, release, status };
 }
@@ -71,9 +71,10 @@ export const admission: ParityScenario = {
     expect((await read()).lastRequest).toMatchObject({ state: 'accepted', result: 'recovery_needed' });
     expect(await report()).toEqual([{ id }]);
     expect(await report()).toEqual([]);
-    const generation = boundGeneration(await bind(binding));
+    const generation = boundGeneration(await bind({ ...binding, servingVersion: 'v3', servingRelease: ask.release }));
+    expect(await fence(true)).toEqual([]);
     expect(generation).not.toBe(held.generation);
-    const equal = { ...held, generation, id: (await request()).body.id, attempt: 'equal', servingVersion: 'v2', servingRelease: ask.release };
+    const equal = { ...held, generation, id: (await request()).body.id, attempt: 'equal', servingVersion: 'v3', servingRelease: ask.release };
     expect(await accept(equal)).toEqual([{ id: equal.id }]);
     expect(await execute(reportServerUpdateSql({ ...equal, generation: held.generation }, { result: 'no_update' }, Date.now()))).toEqual([]);
     const unchanged = () => execute(reportServerUpdateSql(equal, { result: 'no_update' }, Date.now()));

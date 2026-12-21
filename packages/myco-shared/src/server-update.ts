@@ -96,7 +96,7 @@ export interface OperatorBinding {
   servingVersion: string;
   servingRelease: string;
 }
-type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'> & { generation: string };
+export type Identity = Pick<OperatorBinding, 'fingerprint' | 'servingVersion' | 'servingRelease'> & { generation: string };
 export type Observation = Identity & { configuredChannel: ServerChannel | null; newestRelease: string | null };
 export type UpdateAttempt = Identity & { id: string; attempt: string };
 export type UpdateResult = { result: 'updated'; successor: string } | { result: 'no_update' }
@@ -134,6 +134,7 @@ export function bindOperatorSql(binding: OperatorBinding, now: number): Operator
     sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
       SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
       ON CONFLICT(id) DO UPDATE SET machine_id=?1,member_id=?2,bound_at=?3,fingerprint=?4,
+        serving_version=excluded.serving_version,serving_release=excluded.serving_release,
         generation=excluded.generation RETURNING id,generation`,
     values: [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease],
   };
@@ -233,14 +234,14 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
   };
 }
 
-/** A confirmed rollback or source deployment changes traffic outside a release request. */
+/** Publish the confirmed Worker while this operation still owns the write hold. */
 export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>, claimOwner?: string): OperatorSql {
   if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
   return {
     sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
       WHERE ${operator} AND ${claimOwner === undefined ? unfenced :
         "EXISTS (SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?7)"}
-        AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
+        AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted'${claimOwner === undefined ? '' : ' AND attempt<>?7'})
       RETURNING id`,
     values: [...identity(held), live.servingVersion, live.servingRelease, ...(claimOwner === undefined ? [] : [claimOwner])],
   };

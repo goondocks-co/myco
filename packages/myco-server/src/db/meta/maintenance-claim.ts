@@ -6,7 +6,7 @@
  * A claim is taken only at the schema and lineage the update was planned for, while no runner holds a live lease and no
  * export start is reserved, and is released only by its owner at the schema the operation reached.
  */
-import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
+import { REQUEST_SCHEMA, type Identity } from '@goondocks/myco-shared/server-update';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { abortSql, refusalCode, refused } from '../kernel/refusal.js';
@@ -52,13 +52,28 @@ function liveRunnerLeases(fromSchema: number): string {
   return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
 }
 
+type ServingChange = {
+  operation: 'update' | 'source' | 'rollback' | 'create';
+  binding: Identity | null;
+  requestId?: string;
+};
+
+function servingAdmission(owner: string, { binding, requestId }: ServingChange): string {
+  const observed = binding === null ? 'NOT EXISTS (SELECT 1 FROM server_operator)' :
+    `EXISTS (SELECT 1 FROM server_operator WHERE fingerprint=${literal(binding.fingerprint)} AND generation=${literal(binding.generation)}
+      AND serving_version=${literal(binding.servingVersion)} AND serving_release=${literal(binding.servingRelease)})`;
+  const accepted = "SELECT 1 FROM server_update_requests WHERE state='accepted'";
+  return `AND ${observed} AND ${requestId === undefined ? `NOT EXISTS (${accepted})`
+    : `EXISTS (${accepted} AND id=${literal(requestId)} AND attempt=${literal(owner)})`}`;
+}
+
 /** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
-export const takeClaimSql = ({ owner, fromSchema, deploymentId, source }: { source?: boolean; owner: string; fromSchema: number; deploymentId: string }): string =>
+export const takeClaimSql = ({ owner, fromSchema, deploymentId, admission }: { admission?: ServingChange; owner: string; fromSchema: number; deploymentId: string }): string =>
   `INSERT INTO schema_meta (key,value)
-SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
+SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', ${literal(admission?.operation ?? 'update')}, 'claimed_at', ${SQL_NOW_MS})
 WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(fromSchema))}
 AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
-${source && fromSchema >= REQUEST_SCHEMA ? "AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')" : ''}
+${admission && fromSchema >= REQUEST_SCHEMA ? servingAdmission(owner, admission) : ''}
 AND NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND NOT ${EXPORT_RESERVED}
 RETURNING key,value`;
 
@@ -76,9 +91,11 @@ export function exportReservedBy(attempt: string): 'operator' | 'producer' | 'un
 export const settleLapsedExportsSql = (fromSchema: number): string | null => fromSchema >= OPERATOR_HOLD_SCHEMA ? exportStartSql.releaseLapsedOperator : null;
 
 /** Releases `owner`'s claim at the schema its operation reached. */
-export const releaseClaimSql = ({ owner, schema, deploymentId }: { owner: string; schema: number; deploymentId: string }): string =>
+export const releaseClaimSql = ({ owner, schema, deploymentId, published }: { published?: Identity; owner: string; schema: number; deploymentId: string }): string =>
   `DELETE FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}' AND ${ownedBy(owner)}
 AND ${STAMP} = ${literal(String(schema))} AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
+${published ? `AND EXISTS (SELECT 1 FROM server_operator WHERE fingerprint=${literal(published.fingerprint)} AND generation=${literal(published.generation)}
+  AND serving_version=${literal(published.servingVersion)} AND serving_release=${literal(published.servingRelease)})` : ''}
 RETURNING key,value`;
 
 /** `sql` behind the assertion that `owner` still holds the claim: the whole request stops where it does not. */
