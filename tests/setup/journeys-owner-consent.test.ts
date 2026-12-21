@@ -83,6 +83,7 @@ describe('new owner journeys (a) and (b)', () => {
     const questions: string[] = [];
     const deps: SetupDeps = { ...base(), ...server.deps, sleep: async () => {}, ask: async question => {
       questions.push(question);
+      if (question.startsWith('Should this machine keep')) return 'no';
       if (question.startsWith('Who should own')) return SETUP_APP.ownerLogin;
       if (question.includes('already have')) return 'no';
       if (question.startsWith('Choose the address')) return '2';
@@ -91,6 +92,8 @@ describe('new owner journeys (a) and (b)', () => {
     } };
     expect(await run(['--create', 'cloudflare', '--new', 'Custom', '--no-agents', '--no-runner'], deps)).toBe(0);
     expect(errors).toEqual([]);
+    expect(questions.some(question => question.startsWith('Should this machine keep'))).toBe(true);
+    expect(questions.some(question => question.startsWith('Update it automatically'))).toBe(false);
     expect(questions.findIndex(question => question.startsWith('Choose the address'))).toBeLessThan(questions.findIndex(question => question.startsWith('Do you already have')));
     expect(lines.join('\n')).toContain('Cloudflare zone security rules');
     expect(lines.join('\n')).toContain('Myco (myco.custom.invalid)');

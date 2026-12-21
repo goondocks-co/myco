@@ -1,3 +1,4 @@
+import { takeProtocolUpdate } from './protocol-update.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
@@ -142,7 +143,7 @@ export async function attemptAutomaticUpdate(
   try {
     const previous = readAutomaticUpdate(home);
     const lastAttemptAt = now();
-    if (previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
+    if (!takeProtocolUpdate(home) && previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
       && lastAttemptAt - previous.lastAttemptAt < AUTOMATIC_UPDATE_INTERVAL_MS) return null;
     const write = (lastOutcome: AutomaticUpdateState['lastOutcome']) => {
       const state = { lastAttemptAt, lastOutcome };

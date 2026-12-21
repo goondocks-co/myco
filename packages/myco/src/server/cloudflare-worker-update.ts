@@ -1,7 +1,7 @@
 import { CloudflareAuthenticationError, runCloudflareCommand, type CloudflareOptions } from './cloudflare.js';
 import { connectionFailure, refusedAccountCode, transientProviderOutput } from './object-read.js';
 import { CommandFailed, CommandTimedOut, describeFailure } from './runner.js';
-import { cloudflareVersionMessage } from './cloudflare-version-evidence.js';
+import { cloudflareVersionMessage, soleCloudflareVersion } from './cloudflare-version-evidence.js';
 
 export const WORKER_UPDATE_RETRY_MS = 10 * 60_000;
 const ATTEMPT_TIMEOUT_MS = 2 * 60_000;
@@ -68,8 +68,15 @@ export class CloudflareWorkerUpdate {
     });
   }
 
-  async deploy(version: string): Promise<void> {
-    await this.attempt('deploy', timeoutMs => runCloudflareCommand(this.options, ['versions', 'deploy', `${version}@100%`, '--yes'], timeoutMs));
+  async deploy(version: string, expected?: { workerName: string; predecessor: string }): Promise<void> {
+    await this.attempt('deploy', async timeoutMs => {
+      if (expected) {
+        const serving = await soleCloudflareVersion({ ...this.options, workerName: expected.workerName });
+        if (serving === version) return;
+        if (serving !== expected.predecessor) throw new Error('Worker traffic changed before activation.');
+      }
+      await runCloudflareCommand(this.options, ['versions', 'deploy', `${version}@100%`, '--yes'], timeoutMs);
+    });
   }
 
   async triggers(): Promise<void> {

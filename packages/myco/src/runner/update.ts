@@ -1,3 +1,4 @@
+import { attemptFile } from '../upgrade/operator-state.js';
 import { runnerRequest, runnerRequestSignal, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -250,6 +251,18 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
     throw new Error('queued local runner candidate digest changed');
   }
 }
+export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>): Promise<T> {
+  const directory = path.join(home, 'runner');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
+  if (!held.acquired) throw new Error('A runner update is in progress. Wait for its health check.');
+  try {
+    const state = decodeState(home);
+    if (state.transaction || state.metadataFailure) throw new Error('Wait for the runner update to settle before updating the server.');
+    return await operation();
+  } finally { held.lock.release(); }
+}
+
 function decodeState(home: string): RunnerUpdateState {
   const file = statePath(home);
   if (!fs.existsSync(file)) {
@@ -976,7 +989,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (!held.acquired) return 'continue';
     try {
       const active = decodeState(home);
-      if (active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
+      if (attemptFile.read(home) || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!current.runs) {
         changeState(next => {

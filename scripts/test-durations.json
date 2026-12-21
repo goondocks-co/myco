@@ -890,6 +890,7 @@
     "tests/server/cloudflare-migration-pacing.test.ts": 147,
     "tests/server/cloudflare-object-reader.test.ts": 2822,
     "tests/server/cloudflare-operation.test.ts": 584,
+    "tests/server/cloudflare-operator.test.ts": 6000,
     "tests/server/cloudflare-owner.test.ts": 1960,
     "tests/server/cloudflare-private-commands.test.ts": 302,
     "tests/server/cloudflare-record-messages.test.ts": 3061,

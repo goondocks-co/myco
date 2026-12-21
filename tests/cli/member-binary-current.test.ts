@@ -1,3 +1,5 @@
+import { ServerClient } from '@myco/member/transport.js';
+import { unboundedBudget } from '@myco/member/budget.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
@@ -96,6 +98,17 @@ const runtimeBefore = runtimeIdentity();
 afterEach(() => {
   setPluginVersion(originalVersion); restore(); fs.rmSync(root, { recursive: true, force: true }); process.exitCode = 0;
   expect(runtimeIdentity()).toEqual(runtimeBefore);
+});
+
+it('checks again in the same helper pass when the server requires a newer protocol', async () => {
+  await pass({ binaryUpdateDeps: binaryDeps });
+  clock++;
+  const client = new ServerClient({ serverUrl: SERVER, token: 'A'.repeat(43) },
+    async () => Response.json({ error: 'protocol_version_unsupported' }, { status: 409 }), { mycoHome: home });
+  await pass({ binaryUpdateDeps: binaryDeps, pass: async () => {
+    await client.request('POST', '/members/settings', { scope: 'deployment', body: '{}', budget: unboundedBudget() });
+  } });
+  expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(clock);
 });
 
 it('attempts once per day across helper passes and treats corrupt state as due', async () => {

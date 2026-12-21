@@ -34,6 +34,7 @@ interface ClaimedUpdateOptions extends MaintenanceDatabase {
   reportCandidate: (versionId: string) => void;
   reportActivation: (phase: 'attempted; outcome unknown' | 'applied') => void;
   reportPublication: () => void;
+  confirmOrigin?: () => Promise<void>;
   /** Places the Deployment's people once its schema is ready and before the new Worker serves them. */
   place: CloudflarePlacement;
 }
@@ -47,7 +48,7 @@ export function cloudflareClaimRestore(options: CloudflareOptions, record: Deplo
 }
 
 export async function beginCloudflareUpdate(options: MaintenanceDatabase, record: DeploymentRecord, state: MaintenanceState,
-  predecessor: string, report?: (line: string) => void,
+  predecessor: string, report?: (line: string) => void, owner: string = randomUUID(),
 ): Promise<CloudflareUpdateReceipt> {
   if (!record.databaseId || !state.deploymentId) {
     throw new Error(`D1 did not confirm the recorded Deployment's identity. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
@@ -58,7 +59,7 @@ export async function beginCloudflareUpdate(options: MaintenanceDatabase, record
     throw new Error(`The serving Worker's version evidence could not be read. No claim was taken. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause });
   });
   return {
-    owner: randomUUID(), operation: 'update', databaseId: record.databaseId, deploymentId: state.deploymentId,
+    owner, operation: 'update', databaseId: record.databaseId, deploymentId: state.deploymentId,
     start: state.schema, target: SERVER_SCHEMA_VERSION, release: getPluginVersion(), predecessor, stage: 'prepared',
     predecessorRelease: evidence?.release ?? (record.versionId === predecessor ? record.release : undefined),
     predecessorFenced: evidence?.writeFence,
@@ -176,7 +177,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     options.reportActivation('attempted; outcome unknown');
     if (traffic.versionId !== candidate) {
       checkpoint({ stage: 'activating', activationSent: true });
-      await worker.deploy(candidate);
+      await worker.deploy(candidate, options.confirmOrigin && { workerName: record.workerName, predecessor: receipt.predecessor });
     }
     const after = await confirmCloudflareActivation(bound, {
       workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true,
@@ -201,6 +202,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     });
     requireCloudflareUpdateDatabase(after, record, receipt);
     if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');
+    await options.confirmOrigin?.();
     // A database restore to a moment before the release brings this update's claim back; the candidate is proven serving, so it is released again.
     if (after.claim !== null) {
       await releaseCloudflareClaim(bound, receipt, { schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND });

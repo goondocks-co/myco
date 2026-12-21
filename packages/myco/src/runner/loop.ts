@@ -146,6 +146,7 @@ export interface WorkerOptions {
   listModels?: ListModels;
   /** The enrolled Deployment; a different authenticated contact refuses execution. */
   deploymentId?: string;
+  beforeContact?: () => void;
   onContact?: (body: Record<string, unknown>) => Promise<void>;
   /** The offer sent on a claim whose reply the Deployment acknowledged. */
   onOfferAcknowledged?: (offer: { offered: string[]; withheld: string[] }, observedAt: number) => Promise<void>;
@@ -1043,6 +1044,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
 
   async function claimLoop(): Promise<WorkerOutcome> {
     while (!options.signal.aborted) {
+      options.beforeContact?.();
       retryRunDirectoryDiscards(options);
       sweepStepLogs(options);
       if (options.stillCurrent !== undefined && !options.stillCurrent()) {

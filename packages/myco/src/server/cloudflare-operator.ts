@@ -1,0 +1,97 @@
+import { z } from 'zod';
+import { HOSTED_UPDATE_SQL } from '@goondocks/myco-server/hosted';
+import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
+import { renderOperatorSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import {
+  WranglerNotReady, assertWranglerPresent, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
+  runCloudflareCommand, wranglerJson, type DeploymentRecord,
+} from './cloudflare.js';
+import { cloudflareVersionEvidence, soleCloudflareVersion } from './cloudflare-version-evidence.js';
+import { OPERATOR_AUTH_TIMEOUT_MS } from './cloudflare-read.js';
+import { cloudflareRunner } from './cloudflare-runner.js';
+import type { LifecycleOptions } from './cloudflare-lifecycle.js';
+import type { CommandRunner } from './runner.js';
+
+const channel = z.enum(RELEASE_CHANNELS).nullable();
+const text = z.string().min(1).nullable();
+const snapshot = z.tuple([z.object({
+  machineId: text, memberId: text, fingerprint: text, servingVersion: text, servingRelease: text,
+  configuredChannel: channel, newestRelease: text, revision: z.number().int(), automatic: z.number().int(),
+  id: text, attempt: text, predecessor: text, protocol: z.number().int().nullable(),
+  state: z.enum(['pending', 'accepted']).nullable(), release: text, channel,
+})]);
+const login = z.object({
+  loggedIn: z.literal(true), accounts: z.array(z.object({ id: z.string() })), tokenPermissions: z.array(z.string()).nullish(),
+});
+
+export function operatorTarget(record: DeploymentRecord) {
+  if (!record.url || !record.databaseId || new URL(record.url).protocol !== 'https:') {
+    throw new Error('Check the recorded HTTPS address and D1 database id before binding this machine.');
+  }
+  return { target: 'cloudflare' as const, origin: new URL(record.url).origin, account: record.accountId,
+    worker: record.workerName, database: record.databaseId, databaseName: record.databaseName };
+}
+
+export class OperatorRefusal extends Error {}
+
+export async function operatorDatabase(record: DeploymentRecord, options: LifecycleOptions) {
+  const target = operatorTarget(record);
+  if (target.account !== options.accountId) throw new Error('Use the account recorded for this server.');
+  const configDir = ensureCommandDir(options.mycoHome);
+  const raw = options.runner ?? cloudflareRunner();
+  const unattended: CommandRunner = { run(command, args, run) {
+    if (run?.stdio) throw new Error('Server updates require a noninteractive command.');
+    return raw.run(command, args, { timeoutMs: D1_STATEMENT_TIMEOUT_MS, ...run,
+      env: { ...(run?.env ?? process.env), CI: 'true', BROWSER: 'none', WRANGLER_SEND_METRICS: 'false' } });
+  } };
+  const runner = await assertWranglerPresent(unattended, configDir, options.mycoHome).catch((cause: unknown) => {
+    if (!(cause instanceof WranglerNotReady)) throw cause;
+    throw new OperatorRefusal('Wrangler unavailable. Check Node and run myco setup --create cloudflare.', { cause });
+  });
+  const database = { ...options, configDir, runner, databaseName: record.databaseName };
+  const who = await runner.run('npx', ['--no-install', 'wrangler', 'whoami', '--json'],
+    { cwd: configDir, timeoutMs: OPERATOR_AUTH_TIMEOUT_MS });
+  const identity = login.safeParse(wranglerJson(who.stdout));
+  if (who.code !== 0 || !identity.success) throw new OperatorRefusal('Sign in to Cloudflare on this machine with wrangler login.');
+  if (!identity.data.accounts.some(account => account.id === target.account)) {
+    throw new OperatorRefusal('Wrong Cloudflare account. Sign in with access to the recorded account.');
+  }
+  const permissions = identity.data.tokenPermissions;
+  for (const [scope, name] of [['workers_scripts:write', 'Workers'], ['d1:write', 'D1'], ['workers:write', 'Workers storage']] as const) {
+    if (!permissions?.includes(scope)) throw new OperatorRefusal(`This login cannot prove permission to edit ${name}. Renew the login with ${scope}.`);
+  }
+  if (!new URL(target.origin).hostname.endsWith('.workers.dev') && !permissions?.includes('workers_routes:write')) {
+    throw new OperatorRefusal('This login cannot edit Worker routes. Renew the login with workers_routes:write.');
+  }
+  const list = await runCloudflareCommand(database, ['d1', 'list', '--json'], OPERATOR_AUTH_TIMEOUT_MS);
+  const databases = z.array(z.object({ name: z.string(), uuid: z.string() })).parse(wranglerJson(list.stdout));
+  if (!databases.some(db => db.name === target.databaseName && db.uuid === target.database)) {
+    throw new OperatorRefusal('The recorded database name and id do not match Cloudflare. Check myco server status.');
+  }
+  const rows = (sql: string) => queryCloudflareDatabase({ ...database, sql, timeoutMs: D1_STATEMENT_TIMEOUT_MS });
+  const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
+  return {
+    database, target, traffic,
+    read: async () => snapshot.parse(await rows(HOSTED_UPDATE_SQL))[0],
+    async write(command: OperatorSql | null) {
+      if (!command) return false;
+      return z.array(z.object({ id: z.union([z.string(), z.number()]) })).max(1)
+        .parse(await rows(renderOperatorSql(command))).length === 1;
+    },
+    async live() {
+      const servingVersion = await traffic();
+      if (!servingVersion) throw new Error('The server needs one Worker at 100% of traffic.');
+      const evidence = await cloudflareVersionEvidence(database, record, servingVersion);
+      if (!evidence) throw new Error('Cloudflare did not confirm the serving release.');
+      return { servingVersion, servingRelease: servingRelease(evidence.release) };
+    },
+    async confirm(release: string) {
+      const response = await (options.fetchImpl ?? fetch)(target.origin + '/health',
+        { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(OPERATOR_AUTH_TIMEOUT_MS) });
+      if (!response.ok || !z.object({ ok: z.literal(true), release: z.literal(release) }).safeParse(await response.json()).success) {
+        throw new Error('The server address did not confirm the requested release.');
+      }
+    },
+  };
+}
+export type OperatorDatabase = Awaited<ReturnType<typeof operatorDatabase>>;

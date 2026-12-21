@@ -1,3 +1,4 @@
+import { requestProtocolUpdate } from './protocol-update.js';
 import { environmentTokenId } from './registry.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { maskedBytes, memberMask, type CaptureFormat } from './capture-mask.js';
@@ -251,7 +252,11 @@ export class ServerClient {
           });
           progress.phase = 'body';
           progress.head = res;
-          return await rawAnswerOf(res, signal);
+          const answer = await rawAnswerOf(res, signal);
+          if (answer.status === 409 && answer.json?.error === 'protocol_version_unsupported' && this.opts.mycoHome) {
+            requestProtocolUpdate(this.opts.mycoHome);
+          }
+          return answer;
         };
         if (!init.budget.capped) return await request();
         return await new Promise<Extract<RawAnswer, { kind: 'response' }>>((resolve, reject) => {

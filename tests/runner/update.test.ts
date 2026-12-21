@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { atomicWriteFileSync } from '../../packages/myco/src/utils/atomic-write.js';
@@ -353,6 +353,7 @@ describe('runner release handoff', () => {
     controller.onContact({ updateRequest: { id: 'request-1', requestedAt: 900 } });
     expect(await controller.idle()).toBe('restart');
     expect(readRunnerUpdateState(f.home).transaction?.requestId).toBe('request-1');
+    await expect(outsideRunnerUpdate(f.home, async () => 'started')).rejects.toThrow('runner update');
     expect(fs.existsSync(versionBinaryPath(f.home, process.platform, from))).toBe(true);
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
     let running = true;

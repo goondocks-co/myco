@@ -1,3 +1,4 @@
+import { kickOperator } from './server-operator.js';
 /**
  * `myco runner` — register this machine as a runner of a Deployment and drive
  * the Deployment's queued runs on its harnesses.
@@ -128,6 +129,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   let offerBusyLogged = false;
   const dir = runnerDir(serverUrl, mycoHome);
   const updater = runnerUpdater(serverUrl, { ...deps, mycoHome, binaryPath: deps.binaryPath ?? process.execPath }, log, true);
+  kickOperator(mycoHome, 'recover');
   updater.startup();
   const stopping = deps.signal === undefined ? new AbortController() : null;
   if (stopping !== null) for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
@@ -145,6 +147,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     deploymentUrls: await executionDeploymentUrls(serverUrl, { ...deps, mycoHome }),
     stillCurrent: sameProgram(deps.binaryPath ?? process.execPath, undefined, undefined, log),
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
+    beforeContact: () => kickOperator(mycoHome, 'recover'),
     onContact: async (body) => {
       const runner = body.runner as { id: string; deploymentId: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
@@ -154,6 +157,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
       } else contactBusyLogged = false;
       updater.onContact(body);
       updater.acknowledgeHealthy();
+      if (body.serverUpdatePending === true) kickOperator(mycoHome, 'hint', serverUrl);
     },
     onLeaseRenewed: async at => {
       if (!await recordRunnerContact(serverUrl, { runnerId: record.runnerId, deploymentId: record.deploymentId! }, at, mycoHome)) {

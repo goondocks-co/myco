@@ -149,6 +149,10 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   if ('error' in code) return fail(JOIN_CODE_REFUSALS[code.error]);
   if (!invite && address.search !== '') return fail('a Deployment address must carry no query');
 
+  const folder = path.resolve(parsed.root ?? deps.cwd ?? process.cwd());
+  const chosen = deps.mycoHome === undefined ? memberHomeFor(folder) : null;
+  const mycoHome = deps.mycoHome ?? chosen!.home;
+  (await import('./server-operator.js')).kickOperator(mycoHome, 'recover');
   const machineId = deps.machineId ?? getMachineId();
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
   const exchange = 'key' in code
@@ -162,10 +166,6 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   }
 
   const answer = exchange.answer;
-  // The home this folder's capture reads (`memberHomeFor`): signing in anywhere else would leave its hooks with no membership.
-  const folder = path.resolve(parsed.root ?? deps.cwd ?? process.cwd());
-  const chosen = deps.mycoHome === undefined ? memberHomeFor(folder) : null;
-  const mycoHome = deps.mycoHome ?? chosen!.home;
   recordJoinAnswer(code, answer, { mycoHome, now: deps.now?.() ?? Date.now(), machineId });
   const isDefault = recordDefaultDeployment(code.serverUrl, { mycoHome, now: deps.now?.() ?? Date.now(), replace: parsed.makeDefault });
   // The settings the Deployment holds for this machine, cached before the first session reads them.

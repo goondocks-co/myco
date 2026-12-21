@@ -1,3 +1,4 @@
+import { localAttempt, operatorCommand, manualUpdate } from './server-operator.js';
 import { openBrowser } from '@goondocks/myco-shared';
 import { withoutServerTelemetry } from './operator-telemetry.js';
 import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
@@ -10,7 +11,7 @@ import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
 import { operationWranglerRunner, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
 import { DeployConfigIncomplete, renderDeployConfig } from '../server/deploy-config.js';
-import { type LifecycleOptions, type CreatePlan, cloudflareUpdateLines, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment, rollbackCloudflareDeployment, updateCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
+import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, createCloudflareDeployment, destroyCloudflareDeployment, planCloudflareDeployment, rollbackCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
@@ -258,6 +259,7 @@ export function run(args: string[], deps: ServerCliDeps = {}): Promise<void> {
 
 async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
   const [command, ...rest] = args;
+  if (command === '__operator') return operatorCommand(rest);
   if (command === undefined || command === '--help' || command === '-h') {
     console.log(SERVER_HELP);
     process.exit(command === undefined ? 2 : 0);
@@ -448,6 +450,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
 
 
     if (command === 'status' && target() === 'cloudflare') {
+      localAttempt(resolveMycoHome());
       const record = readDeploymentRecord();
       if (record === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
       const options = cloudflareOptions();
@@ -496,9 +499,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     }
 
     if (command === 'update' && target() === 'cloudflare') {
-      const updated = await updateCloudflareDeployment(cloudflareOptions());
-      for (const line of cloudflareUpdateLines(updated.summary)) console.log(line);
-      console.log(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
+      await manualUpdate(cloudflareOptions());
       return;
     }
 

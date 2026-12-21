@@ -74,6 +74,13 @@ export interface LifecycleOptions extends Omit<CloudflareOptions, 'configFile' |
   mycoHome?: string;
   /** Probe the configured CPU allowance once, even after a recorded refusal. */
   cpuLimit?: boolean;
+  admission?: {
+    attempt: string;
+    predecessor: string;
+    candidate?: string;
+    remember: (candidate: string) => void;
+    confirmOrigin: () => Promise<void>;
+  };
   /** Where the lifecycle says where it is, as it gets there. */
   report?: (line: string) => void;
   /** How an overloaded D1 is waited out between migration attempts. */
@@ -478,6 +485,8 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     const bare = bareCommand(options);
     const database = { ...bare, databaseName: record.databaseName };
     let receipt = openCloudflareUpdate(record);
+    const admission = options.admission;
+    if (admission && receipt && receipt.owner !== admission.attempt) throw new Error('Another attempt owns the open update receipt.');
     const checked = await observeCloudflareMaintenance(database, 'update');
     const unplaced = checked.schema === SERVER_SCHEMA_VERSION && await peopleUnplaced(database);
     const persist = (next: DeploymentRecord) => {
@@ -515,7 +524,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       else summary.schema = phase === 'applied' ? 'applied' : 'attempted; outcome unknown';
     };
     let abandoned: CloudflareUpdateReceipt | undefined;
-    if (receipt !== undefined && checked.claim === null && (checked.schema === receipt.start || unplaced)
+    if (!admission && receipt !== undefined && checked.claim === null && (checked.schema === receipt.start || unplaced)
       && ['claim-held', 'fenced', 'bookmarked', 'migrating', 'schema-ready', 'placed', 'activating', 'serving', 'released', 'rollback-serving'].includes(receipt.stage)) {
       requireCloudflareUpdateDatabase(checked, record, receipt);
       abandoned = receipt;
@@ -554,8 +563,9 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     if (receipt === undefined && checked.schema > 0 && (checked.schema < SERVER_SCHEMA_VERSION || unplaced)) {
       summary.schemaBefore = checked.schema;
       await observePredecessor(true);
+      if (admission && previousVersionId !== admission.predecessor) throw new Error('The serving Worker changed before upload.');
       if (previousVersionId !== null) {
-        receipt = await beginCloudflareUpdate(database, record, checked, previousVersionId, options.report);
+        receipt = await beginCloudflareUpdate(database, record, checked, previousVersionId, options.report, admission?.attempt);
         if (abandoned?.release === receipt.release && abandoned.target === receipt.target
           && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
           receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
@@ -584,7 +594,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       const advanced = receipt.start === receipt.target ? 'unchanged' : 'applied';
       if (checked.schema === receipt.target) summary.schema = advanced;
       const updated = await continueClaimedCloudflareUpdate({
-        ...database, ...options, workerConfig: withConfig, persist, observe, prepare: upload, place: placeHostedPeople(placementOperator(options)),
+        ...database, ...options, workerConfig: withConfig, persist, observe, prepare: upload, confirmOrigin: admission?.confirmOrigin, place: placeHostedPeople(placementOperator(options)),
         reportCandidate: versionId => { summary.upload = { versionId }; },
         reportActivation: phase => { summary.worker = phase; },
         reportPublication: () => { summary.record = 'updated'; },
@@ -595,6 +605,15 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     } else {
       record = await applyCloudflareSchema({ ...withConfig, record, checkedSchema: checked.schema, persist, observe,
         prepare: async (admitted) => {
+          if (admission) {
+            previousVersionId = admission.predecessor;
+            summary.servingBefore = { versionId: previousVersionId };
+            if (admission.candidate) {
+              uploadedVersion = admission.candidate;
+              summary.upload = { versionId: uploadedVersion };
+              return admitted;
+            }
+          }
           if (summary.servingBefore === undefined) {
             try { await observePredecessor(); }
             catch (error) {
@@ -605,6 +624,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
           persist(prepared);
           const result = await upload(prepared);
           uploadedVersion = result.versionId;
+          admission?.remember(uploadedVersion);
           const uploaded = recordCloudflareVersion(result.record, result.versionId);
           persist(uploaded);
           return uploaded;
@@ -615,7 +635,8 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
         serving: async () => previousVersionId !== null || summary.servingBefore?.error !== undefined, next: `run ${CLOUDFLARE_UPDATE_COMMAND}` });
       summary.worker = 'attempted; outcome unknown';
       const worker = new CloudflareWorkerUpdate(workerOptions);
-      await worker.deploy(uploadedVersion);
+      await worker.deploy(uploadedVersion, admission && { workerName: record.workerName, predecessor: admission.predecessor });
+      await admission?.confirmOrigin();
       const after = await confirmCloudflareActivation({ ...withConfig, databaseName: record.databaseName }, {
         workerName: record.workerName, versionId: uploadedVersion, schema: SERVER_SCHEMA_VERSION, next: CLOUDFLARE_UPDATE_COMMAND,
       });

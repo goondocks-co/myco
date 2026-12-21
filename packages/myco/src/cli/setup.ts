@@ -299,6 +299,9 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     if (file.answers.role === 'create') file.answers.root ??= statusRepository(deps.cwd ?? process.cwd());
     saveSetupFile(home, file);
     await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
+    if (file.answers.role === 'create' && file.answers.target === 'cloudflare' && !options.yes) {
+      await (await import('./server-operator.js')).setupOperator(home, ask, deps);
+    }
     return 0;
   } catch (error) {
     err(`myco setup: ${error instanceof Error ? error.message : String(error)}`);

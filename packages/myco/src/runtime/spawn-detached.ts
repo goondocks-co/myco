@@ -33,7 +33,7 @@ export interface DetachedStart {
   contained?: boolean;
 }
 
-export type DetachedSpawn = (command: string, args: readonly string[], opts: { cwd: string }) => DetachedStart;
+export type DetachedSpawn = (command: string, args: readonly string[], opts: { cwd: string; requireBreakaway?: boolean }) => DetachedStart;
 
 const posixSpawnDetached: DetachedSpawn = (command, args, opts) => {
   try {
@@ -172,12 +172,13 @@ const winSpawnDetached: DetachedSpawn = (command, args, opts) => {
   const base = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
   // The job that started this process lets nothing it holds outlive it: the start is contained however it is asked.
   if (startingJobHolds === true) {
+    if (opts.requireBreakaway) return { started: false };
     const inJob = attempt(base);
     return inJob.ok ? { started: true, pid: inJob.pid, contained: true } : { started: false };
   }
   const free = attempt(base | CREATE_BREAKAWAY_FROM_JOB);
   if (free.ok) return { started: true, pid: free.pid };
-  if (free.error !== ERROR_ACCESS_DENIED) return { started: false };
+  if (opts.requireBreakaway || free.error !== ERROR_ACCESS_DENIED) return { started: false };
   const inJob = attempt(base);
   return inJob.ok ? { started: true, pid: inJob.pid, contained: true } : { started: false };
 };

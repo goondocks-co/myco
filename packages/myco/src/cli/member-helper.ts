@@ -1,3 +1,5 @@
+import { kickOperator } from './server-operator.js';
+import { protocolUpdatePending } from '../member/protocol-update.js';
 /**
  * `myco member helper (--project <id> | --join) --home <MYCO_HOME> [--after-failure]`: the member helper's own process
  * (`member/helper.ts`), for one project's spool, or (`--join`) for the repositories joining a project (`JOIN_BUCKET`,
@@ -80,6 +82,8 @@ export async function runHelperVerb(args: readonly string[], deps: HelperVerbDep
 async function helperPasses(projectId: string, serverUrl: string | undefined, mycoHome: string, afterFailure: boolean, deps: HelperVerbDeps): Promise<HelperRunResult> {
   const now = deps.now ?? Date.now;
   const started = now();
+  kickOperator(mycoHome, 'recover');
+  let contacted = false;
   const settings = serverUrl === undefined ? null : machineSettingsDelivery(serverUrl, mycoHome, deps.fetch ?? globalThis.fetch, now);
   const pass = deps.pass ?? (projectId === JOIN_BUCKET ? (await import('./member-auto-join.js')).joinPass(mycoHome, deps) : helperPass({ projectId, serverUrl: serverUrl! }, mycoHome, { ...deps, fetch: settings?.fetch ?? deps.fetch }));
   let result: HelperRunResult;
@@ -105,9 +109,11 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         finalPass = { deadline, force: options.force };
         let repaired: ReturnType<typeof keepCurrent> = null;
         let refreshedAdoption = false;
-        if (deadline - now() >= AUTOMATIC_UPDATE_MIN_BUDGET_MS) {
+        const check = async () => {
           try {
             const checked = await attemptAutomaticUpdate(mycoHome, now, async () => {
+              kickOperator(mycoHome, 'daily');
+              contacted = true;
               const outcome = await (deps.updateBinary ?? updateBinary)('automatic', {}, { ...deps.binaryUpdateDeps, home: mycoHome, deadline, now });
               if (outcome.kind === 'adopted') {
                 adoptedVersion = outcome.version;
@@ -121,6 +127,11 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
           } catch (error) {
             process.stderr.write(`[myco] automatic update check failed: ${error instanceof Error ? error.message : String(error)}\n`);
           }
+        };
+        if (deadline - now() >= AUTOMATIC_UPDATE_MIN_BUDGET_MS) await check();
+        if (!contacted) {
+          kickOperator(mycoHome, 'contact', serverUrl);
+          contacted = true;
         }
         try {
           if (adoptedVersion !== undefined) {
@@ -133,6 +144,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         try { await reportHarnesses(repaired, mycoHome, deadline, { ...deps, fetch: settings?.fetch ?? deps.fetch }); } catch (error) {
           process.stderr.write(`[myco] harness report failed: ${error instanceof Error ? error.message : String(error)}\n`);
         }
+        if (protocolUpdatePending(mycoHome)) await check();
         return delivered;
       },
     });

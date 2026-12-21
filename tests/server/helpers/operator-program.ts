@@ -1,0 +1,78 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Database } from 'bun:sqlite';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { runServerProgram } from '@myco/upgrade/server-program.js';
+import { setPluginVersion } from '@myco/version.js';
+import { systemRunner, type CommandRunner } from '@myco/server/runner.js';
+import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
+import { fakeWranglerRunner } from './wrangler.js';
+import { d1Api } from './d1-api.js';
+
+export const account = 'a'.repeat(32);
+export const old = '11111111-2222-4333-8444-555555555555';
+const candidate = '22222222-3333-4444-8555-666666666666';
+export const release = '2.0.1';
+export const origin = 'https://fixture.invalid';
+
+export function provider(root: string, home: string, db: Database) {
+  const file = (name: string) => path.join(root, name);
+  const active = () => fs.existsSync(file('switched')) ? candidate : old;
+  const version = () => active() === old ? '2.0.0' : release;
+  const stop = (phase: string) => {
+    if (import.meta.main && fs.existsSync(file(phase))) {
+      fs.unlinkSync(file(phase));
+      process.kill(process.pid, 'SIGKILL');
+    }
+  };
+  const answer = (value: unknown) => ({ code: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' });
+  const command: CommandRunner = { async run(_cmd, args, options) {
+    const [product, action] = args.slice(2);
+    if (product === 'whoami') return systemRunner().run('wrangler', ['whoami'], {
+      ...options, env: { ...options?.env, PATH: root }, cwd: root,
+    });
+    if (product === 'd1' && action === 'list') return answer([{ name: 'fixture', uuid: old }]);
+    if (product === 'd1' && action === 'execute') {
+      const sql = args[args.indexOf('--command') + 1]!;
+      const batch = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
+      const rows = db.transaction(() => batch.map(q => ({ success: true, results: db.query(q).all() })))();
+      if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) stop('claimed');
+      return answer(rows);
+    }
+    if (product === 'd1' && action === 'time-travel') return answer({ bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683' });
+    if (product === 'd1' && action === 'migrations') {
+      stop('migrating');
+      db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
+      return answer('');
+    }
+    if (product === 'deployments') return answer(action === 'list' ? 'Version ID: ' + active() : { versions: [{ version_id: active(), percentage: 100 }] });
+    if (product === 'versions' && action === 'view') return answer({ id: active(), annotations: {
+      'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: SERVER_SCHEMA_VERSION - 1 }),
+    } });
+    if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + candidate);
+    if (product === 'versions' && action === 'deploy') {
+      fs.appendFileSync(file('switched'), 'activated');
+      stop('lost');
+    }
+    if (product === 'vectorize' && action === 'get') return answer({ config: { dimensions: 1536, metric: 'cosine' } });
+    if (product === 'vectorize' && action === 'list-metadata-index') return answer(VECTOR_METADATA_FIELDS.map(propertyName =>
+      ({ propertyName, indexType: propertyName === 'created_at' ? 'number' : 'string' })));
+    if (product === 'vectorize' || product === 'secret') return answer([]);
+    return answer('');
+  } };
+  return { mycoHome: home, accountId: account, runner: fakeWranglerRunner(command), placement: d1Api(() => db).operator,
+    fetchImpl: Object.assign(async () => Response.json({ ok: true, release: version() }), { preconnect() {} }),
+    settings: async () => {
+      if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
+      return { serverUpdatePending: true };
+    },
+  };
+}
+
+if (import.meta.main) {
+  const root = process.argv[2]!;
+  const db = new Database(path.join(root, 'database'));
+  setPluginVersion(release);
+  await runServerProgram(provider(root, process.env.MYCO_HOME!, db), process.argv.at(-1)!);
+  db.close();
+}
