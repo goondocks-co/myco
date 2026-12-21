@@ -128,18 +128,24 @@ export function operatorSnapshotSql(): OperatorSql {
   };
 }
 
-export function bindOperatorSql(binding: OperatorBinding, now: number): OperatorSql {
+export function bindOperatorSql(binding: OperatorBinding, now: number, prior: Identity | null = null): OperatorSql {
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
+  const values = [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease];
+  if (prior) return {
+    sql: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,
+      serving_version=?9,serving_release=?10,generation=lower(hex(randomblob(16)))
+      WHERE ${operator} AND ${unfenced} AND ${unaccepted} RETURNING id,generation`,
+    values: [...identity(prior), ...values],
+  };
   return {
     sql: `INSERT INTO server_operator (id,machine_id,member_id,bound_at,fingerprint,serving_version,serving_release,generation)
-      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')
-      ON CONFLICT(id) DO UPDATE SET machine_id=?1,member_id=?2,bound_at=?3,fingerprint=?4,
-        serving_version=excluded.serving_version,serving_release=excluded.serving_release,
-        generation=excluded.generation RETURNING id,generation`,
-    values: [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease],
+      SELECT 1,?1,?2,?3,?4,?5,?6,lower(hex(randomblob(16))) WHERE ${unfenced} AND ${unaccepted}
+      ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
+    values,
   };
 }
 
+const unaccepted = "NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted')";
 const identity = (held: Identity) => [held.fingerprint, held.servingVersion, held.servingRelease, held.generation] as const;
 const observed = (held: Observation) => [...identity(held), held.configuredChannel, held.newestRelease] as const;
 const operator = 'server_operator.fingerprint=?1 AND server_operator.serving_version=?2 AND server_operator.serving_release=?3 AND server_operator.generation=?4';
@@ -234,15 +240,13 @@ export function reportServerUpdateSql(held: Pick<UpdateAttempt, 'id' | 'attempt'
   };
 }
 
-/** Publish the confirmed Worker while this operation still owns the write hold. */
-export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>, claimOwner?: string): OperatorSql {
+/** Only the bound machine may repair its observation of traffic outside an accepted request. */
+export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servingVersion' | 'servingRelease'>): OperatorSql {
   if (!live.servingVersion || !servingName.safeParse(live.servingRelease).success) throw new Error('Invalid serving identity');
   return {
     sql: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
-      WHERE ${operator} AND ${claimOwner === undefined ? unfenced :
-        "EXISTS (SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?7)"}
-        AND NOT EXISTS (SELECT 1 FROM server_update_requests WHERE state='accepted'${claimOwner === undefined ? '' : ' AND attempt<>?7'})
+      WHERE ${operator} AND ${unaccepted}
       RETURNING id`,
-    values: [...identity(held), live.servingVersion, live.servingRelease, ...(claimOwner === undefined ? [] : [claimOwner])],
+    values: [...identity(held), live.servingVersion, live.servingRelease],
   };
 }

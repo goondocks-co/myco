@@ -7,8 +7,9 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   const expires = now + 60_000;
   const runner = seed.runs.runner.id;
   const binding = { memberId: 'owner', fingerprint: 'binding', servingVersion: 'v1', servingRelease: '2.0.0' };
-  for (const machineId of ['previous', 'current']) copy.exec(renderOperatorSql(bindOperatorSql({ ...binding, machineId }, now)));
-  const { generation } = copy.query<{ generation: string }, []>('SELECT generation FROM server_operator').get()!;
+  const bind = (machineId: string, prior?: string) => copy.query<{ generation: string }, []>(renderOperatorSql(
+    bindOperatorSql({ ...binding, machineId }, now, prior ? { ...binding, generation: prior } : null))).get()!.generation;
+  const generation = bind('current', bind('previous'));
   copy.exec(renderOperatorSql(personRequest({ ...binding, generation, configuredChannel: null, newestRelease: null },
     { release: '2.0.1', channel: 'stable' }, 'pending', now, binding.memberId)));
   copy.run(`INSERT INTO device_requests(id,device_hash,user_hash,machine_id,machine_name,os,source_ip,created_at,expires_at,next_poll_at)

@@ -4,7 +4,7 @@ import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADE
 import { expect } from 'bun:test';
 import {
   acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, refuseServerUpdateSql,
-  renderOperatorSql, reportServerUpdateSql, type OperatorSql, type ServerUpdateState,
+  renderOperatorSql, reportServerUpdateSql, type Identity, type OperatorSql, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
 import { browser, client, deviceMachine, person } from '../clients/identity.ts';
 import { owner, putSetting, resetSetting } from '../clients/requests.ts';
@@ -29,12 +29,12 @@ async function setup(target: ParityTarget, machine = binding) {
   };
   const read = async () => (await owner<ServerUpdateState>(target, path)).body;
   const request = (body: unknown = ask) => owner(target, path, { method: 'POST', body: JSON.stringify(body) });
-  const bind = (value: typeof binding) => execute(bindOperatorSql(value, Date.now()));
+  const bind = (value: typeof binding, prior?: Identity) => execute(bindOperatorSql(value, Date.now(), prior));
   const observed = { ...machine, generation: boundGeneration(await bind(machine)), configuredChannel: ask.channel, newestRelease: null };
   await putSetting(target, channelLeaf, ask.channel);
   const status = (await owner(target, '/api/status')).body;
   const claim = { owner: 'attempt', deploymentId: target.deploymentId };
-  const fence = (source = false) => target.sql(takeClaimSql({ ...claim, admission: source ? { operation: 'source', binding: observed } : undefined, fromSchema: status.schema.expected }));
+  const fence = () => target.sql(takeClaimSql({ ...claim, fromSchema: status.schema.expected }));
   const release = () => target.sql(releaseClaimSql({ ...claim, schema: status.schema.expected }));
   return { observed, execute, request, read, bind, fence, release, status };
 }
@@ -48,7 +48,7 @@ export const admission: ParityScenario = {
     expect((await request()).body.cause).toBe('request_open');
     const held = { ...observed, ...ask, id, attempt: 'one' };
     const accept = (values = held) => execute(acceptServerUpdateSql(values, Date.now()));
-    await fence(true);
+    await fence();
     expect((await owner(target, '/api/status')).status).toBe(503);
     expect(await (await fetch(target.url + '/health')).json()).toEqual({ ok: true, release: status.release });
     expect(await accept()).toEqual([]);
@@ -62,8 +62,7 @@ export const admission: ParityScenario = {
     const winner = attempts[race.findIndex(rows => rows.length)]!;
     const report = (attempt = winner) => execute(reportServerUpdateSql(attempt, { result: 'updated', successor: 'v2' }, Date.now()));
     expect(await report(attempts[race.findIndex(rows => !rows.length)])).toEqual([]);
-    expect(await bind({ ...binding, machineId: 'other' })).toEqual([]);
-    expect(await fence(true)).toEqual([]);
+    expect(await bind({ ...binding, machineId: 'other' }, observed)).toEqual([]);
     await fence();
     expect(await report()).toEqual([]);
     await release();
@@ -71,8 +70,9 @@ export const admission: ParityScenario = {
     expect((await read()).lastRequest).toMatchObject({ state: 'accepted', result: 'recovery_needed' });
     expect(await report()).toEqual([{ id }]);
     expect(await report()).toEqual([]);
-    const generation = boundGeneration(await bind({ ...binding, servingVersion: 'v3', servingRelease: ask.release }));
-    expect(await fence(true)).toEqual([]);
+    expect(await bind(binding, observed)).toEqual([]);
+    const generation = boundGeneration(await bind({ ...binding, servingVersion: 'v3', servingRelease: ask.release },
+      { ...observed, servingVersion: 'v2', servingRelease: ask.release }));
     expect(generation).not.toBe(held.generation);
     const equal = { ...held, generation, id: (await request()).body.id, attempt: 'equal', servingVersion: 'v3', servingRelease: ask.release };
     expect(await accept(equal)).toEqual([{ id: equal.id }]);
@@ -172,14 +172,14 @@ export const hint: ParityScenario = {
     const member = await deviceMachine(target, other.session);
     const enable = { proof: crypto.randomUUID(), revision: 0 };
     const fingerprint = createHash('sha256').update(JSON.stringify([enable.proof, enable.revision])).digest('hex');
-    const { read, request, bind, execute } = await setup(target, { ...binding, fingerprint, machineId: member.machineId, memberId: member.memberId });
+    const { read, request, bind, execute, observed: prior } = await setup(target, { ...binding, fingerprint, machineId: member.machineId, memberId: member.memberId });
     const consent = (token: string, proof = enable.proof) =>
       client(target, SERVER_UPDATE_CONSENT_PATH, { ...enable, proof }, token);
     expect((await consent(member.token)).body).toMatchObject({ persisted: false, code: 'not_admin' });
     expect((await read()).automatic).toBe(false);
     expect((await consent(operator.token)).body.persisted).toBe(false);
     const bound = { ...binding, fingerprint, machineId: operator.machineId, memberId: operator.memberId };
-    const observed = { ...bound, generation: boundGeneration(await bind(bound)), configuredChannel: ask.channel, newestRelease: null };
+    const observed = { ...bound, generation: boundGeneration(await bind(bound, prior)), configuredChannel: ask.channel, newestRelease: null };
     expect((await consent(operator.token, crypto.randomUUID())).body.persisted).toBe(false);
     expect((await consent(operator.token)).body.enabled).toBe(true);
     expect((await read()).automatic).toBe(true);
@@ -197,7 +197,7 @@ export const hint: ParityScenario = {
     expect((await owner(target, path + '/cancel', { method: 'POST', body: JSON.stringify(manual.body) })).status).toBe(200);
     expect(await execute(acceptServerUpdateSql({ ...observed, ...ask, id: manual.body.id, attempt: 'cancelled' }, Date.now()))).toEqual([]);
     const pending = await request();
-    await bind(binding);
+    const generation = boundGeneration(await bind(binding, observed));
     expect((await read()).lastRequest).toMatchObject({ id: pending.body.id, state: 'cancelled' });
     expect((await client(target, SERVER_UPDATE_CONSENT_PATH, { proof: enable.proof, revision: 1 }, operator.token)).body).toMatchObject({ persisted: false, code: 'unauthorized' });
     const stale = { ...observed, ...ask, id: (await request()).body.id, attempt: 'former' };
@@ -210,7 +210,7 @@ export const hint: ParityScenario = {
       { previous_machine: operator.machineId, machine_id: binding.machineId },
     ]);
     const decline = { proof: crypto.randomUUID(), revision: 1, automatic: false };
-    await bind({ ...bound, fingerprint: createHash('sha256').update(JSON.stringify([decline.proof, decline.revision, false])).digest('hex') });
+    await bind({ ...bound, fingerprint: createHash('sha256').update(JSON.stringify([decline.proof, decline.revision, false])).digest('hex') }, { ...binding, generation });
     expect((await client(target, SERVER_UPDATE_CONSENT_PATH, { ...decline, automatic: true }, operator.token)).body.persisted).toBe(false);
     expect((await client(target, SERVER_UPDATE_CONSENT_PATH, decline, operator.token)).body).toMatchObject({ persisted: true, enabled: false });
     expect((await read()).automatic).toBe(false);
