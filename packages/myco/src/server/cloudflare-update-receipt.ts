@@ -9,7 +9,7 @@ export type UpdateStage =
   | 'prepared' | 'uploaded' | 'claim-sent' | 'claim-held' | 'fenced'
   | 'probe-releasing' | 'fallback-releasing' | 'bookmarked' | 'migrating'
   | 'schema-ready' | 'placed' | 'activating' | 'serving' | 'released'
-  | 'rollback-serving' | 'completed' | 'abandoned';
+  | 'rollback-serving' | 'completed' | 'abandoned' | 'failed';
 
 export interface CloudflareUpdateReceipt {
   owner: string;

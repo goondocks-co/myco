@@ -1,8 +1,9 @@
 import { REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult } from '@goondocks/myco-shared/server-update';
 import { getPluginVersion } from '../version.js';
 import { beginCloudflareUpdate } from '../server/cloudflare-claimed-update.js';
-import { peopleUnplaced, readCloudflareMaintenance } from '../server/cloudflare-maintenance.js';
-import { openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest, type CloudflareUpdateReceipt } from '../server/cloudflare-update-receipt.js';
+import { migrationRefused } from '../server/cloudflare-schema.js';
+import { peopleUnplaced, readCloudflareMaintenance, releaseCloudflareClaim, requireCloudflareUpdateDatabase } from '../server/cloudflare-maintenance.js';
+import { CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, saveCloudflareUpdate, unsettledRequest, type CloudflareUpdateReceipt } from '../server/cloudflare-update-receipt.js';
 import { stage, verifiedProgram, type ReleaseOptions } from './server-release.js';
 import { cloudflareSchemaVersion, readDeploymentRecord, writeDeploymentRecord, type DeploymentRecord } from '../server/cloudflare.js';
 import { reconcileServing, operatorDatabase, OperatorRefusal, operatorTarget, type OperatorDatabase } from '../server/cloudflare-operator.js';
@@ -10,7 +11,7 @@ import { withCloudflareOperation } from '../server/cloudflare-operation.js';
 import { rollbackCloudflareDeployment, cloudflareUpdateLines, updateCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { WorkerUpdateStopped } from '../server/cloudflare-worker-update.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
-import { attemptFile, bindingFile, operatorProgram, operatorNotice, readAttempt, requireTarget, sameTarget, pruneOperatorPrograms, type Binding, type Journal } from '../runtime/operator-state.js';
+import { attemptFile, bindingFile, operatorProgram, operatorNotice, operatorRecovery, readAttempt, requireTarget, sameTarget, pruneOperatorPrograms, type Binding, type Journal } from '../runtime/operator-state.js';
 
 export type Opportunity = 'setup' | 'manual' | 'daily' | 'contact' | 'hint' | 'recover';
 export type OperatorOptions = LifecycleOptions & ReleaseOptions & {
@@ -74,6 +75,24 @@ async function admit(home: string, db: OperatorDatabase, job: Journal, configure
   }
 }
 
+/** Only a confirmed, unchanged predecessor permits a terminal failure. */
+async function unchangedFailure(home: string, db: OperatorDatabase, attempt: string, error?: unknown) {
+  const record = readDeploymentRecord(home);
+  const receipt = record?.updateReceipts?.find(r => r.owner === attempt && unsettledRequest(r));
+  if (!record || !receipt || receipt.activationSent || (receipt.migrationSent && receipt.reached !== receipt.start)) return false;
+  const upload = error instanceof WorkerUpdateStopped && error.phase === 'upload' &&
+    receipt.stage === 'prepared' && !receipt.migrationSent;
+  if (!upload && !migrationRefused(error, receipt) && receipt.stage !== 'failed') return false;
+  const live = await readCloudflareMaintenance(db.database);
+  requireCloudflareUpdateDatabase(live, record, receipt);
+  if (live.schema !== receipt.start || (live.claim && live.claim.owner !== attempt) ||
+      await db.traffic() !== receipt.predecessor) return false;
+  // Persist the terminal decision before releasing the claim or reporting the result.
+  if (receipt.stage !== 'failed') writeDeploymentRecord(saveCloudflareUpdate(record, { ...receipt, stage: 'failed' }), home);
+  if (live.claim) await releaseCloudflareClaim(db.database, receipt, { schema: receipt.start, next: CLOUDFLARE_UPDATE_COMMAND });
+  return true;
+}
+
 /** The operation lock covers the snapshot, local evidence and the conditional result. */
 export async function settleAttempt(record: DeploymentRecord, options: OperatorOptions,
   mode: Opportunity | 'source' | 'rollback' | 'apply', ready?: OperatorDatabase): Promise<Settlement> {
@@ -99,6 +118,7 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
   const [receipt] = retained;
   const admitting = !!job && mode === 'apply' && row?.state === 'pending' && job.id === row.id && matchesBinding(row, job);
   const discard = !!job && !admitting && (!accepted || job.generation !== row.generation);
+  if (!accepted) operatorRecovery.clear(home);
   retire(home, stale, discard);
   if (discard) {
     job = null;
@@ -144,15 +164,21 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
   const finish = async (outcome: UpdateResult): Promise<Settlement> => {
     if (!await db.write(reportServerUpdateSql(held, outcome, Date.now()))) throw new Error('Update result unconfirmed. Run myco server status.');
     const saved = readDeploymentRecord(home)?.updateReceipts?.filter(r => r.owner === attempt) ?? [];
+    operatorRecovery.clear(home);
     retire(home, saved, true);
     options.report?.(`Server update ${held.release}: ${outcome.result}`);
     return { stop: true, versionId: outcome.result === 'abandoned' ? held.servingVersion : undefined };
   };
+  const failed = () => finish({ result: 'failed', reason: 'update_failed' });
   const abandon = () => finish({ result: 'abandoned', reason: 'abandoned' });
   if (receipt?.stage === 'abandoned') return abandon();
   if (mode !== 'rollback' && receipt?.stage === 'rollback-serving') throw new Error('Finish rollback with myco server rollback --target cloudflare.');
   const confirmOrigin = () => db.confirm(held.release);
   try {
+    if (receipt?.stage === 'failed') {
+      if (!await unchangedFailure(home, db, attempt)) throw new Error('Cannot confirm the failed update. Check myco server status.');
+      return await failed();
+    }
     let candidate = receipt?.candidate ?? job?.candidate;
     let complete = receipt?.stage === 'completed';
     if (!receipt && !job) {
@@ -194,6 +220,17 @@ export async function settleAttempt(record: DeploymentRecord, options: OperatorO
     await options.settings(held.origin);
     return await finish({ result: 'updated', successor: candidate });
   } catch (error) {
+    let settled = false;
+    try {
+      if (receipt?.stage !== 'failed' && await unchangedFailure(home, db, attempt, error)) {
+        await failed();
+        settled = true;
+      }
+    } catch (settlementError) {
+      console.error('Could not confirm an unchanged update:', settlementError);
+    }
+    if (settled) throw error;
+    operatorRecovery.delay(home, attempt);
     if (error instanceof WorkerUpdateStopped && error.phase === 'triggers') {
       operatorNotice.write(home, { message: 'Trigger deployment failed. Run myco server update --target cloudflare to resume.' });
     }

@@ -52,7 +52,7 @@ import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
 import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { cloudflareOperation } from './cloudflare-operation.js';
-import { applyCloudflareSchema } from './cloudflare-schema.js';
+import { applyCloudflareSchema, migrationRefused } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
 import { getPluginVersion } from '../version.js';
 import type { CommandRunner } from './runner.js';
@@ -671,7 +671,9 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       summary.schemaStop = { stop, worker: { release: held.release, versionId: held.versionId, schema: stop.evidence.workerSchema ?? null } };
     }
     const stopped = record === null ? undefined : openCloudflareUpdate(record);
-    if (record !== null && stopped?.stage === 'migrating') {
+    if (stopped?.requestId && migrationRefused(cause, stopped)) {
+      summary.claimStop = 'Checking the serving Worker and database before releasing the maintenance claim.';
+    } else if (record !== null && stopped?.stage === 'migrating') {
       const database = { ...bareCommand(options), databaseName: record.databaseName };
       const live = await readCloudflareMaintenance(database).catch(() => undefined);
       if (live?.claim?.owner === stopped.owner) {

@@ -28,8 +28,8 @@ export const operatorHome = (home: string) => path.join(home, 'server', 'cloudfl
 export const operatorProgram = (home: string, version: string) =>
   versionBinaryPath(operatorHome(home), process.platform, version, operatorHome(home));
 
-function localFile<T>(name: string, schema: z.ZodType<T>) {
-  const file = (home: string) => path.join(operatorHome(home), name);
+function localFile<T>(name: string, schema: z.ZodType<T>, directory = operatorHome) {
+  const file = (home: string) => path.join(directory(home), name);
   return {
     file,
     read(home: string) {
@@ -49,6 +49,32 @@ export const operatorNotice = localFile('operator-notice.json', z.object({ messa
 export const operatorKick = localFile('operator-kick.json', z.object({
   time: z.number(), pid: z.number().int().positive(), failed: z.boolean().optional(),
 }));
+const INITIAL_RECOVERY_MS = 30 * 60_000;
+const MAX_RECOVERY_MS = 24 * 60 * 60_000;
+
+/** Each target keeps a retry schedule in its operator directory. Only detached retries wait. */
+export function recoverySchedule(directory: (home: string) => string) {
+  const recovery = localFile('operator-recovery.json', z.object({
+    attempt: word, time: z.number(), delay: z.number().positive(),
+  }), directory);
+
+  return {
+    delay(home: string, attempt: string) {
+      const prior = recovery.read(home);
+      const delay = prior?.attempt === attempt ? Math.min(MAX_RECOVERY_MS, prior.delay * 2) : INITIAL_RECOVERY_MS;
+      recovery.write(home, { attempt, time: Date.now(), delay });
+    },
+    waiting(home: string, attempt?: string) {
+      const prior = recovery.read(home);
+      if (!prior || (attempt && prior.attempt !== attempt)) return false;
+      const age = Date.now() - prior.time;
+      return age >= 0 && age < prior.delay;
+    },
+    clear: recovery.clear,
+  };
+}
+
+export const operatorRecovery = recoverySchedule(operatorHome);
 export const bindingFile = localFile('operator.json', binding);
 export const attemptFile = localFile('attempt.json', journal);
 export const attemptPresent = (home: string) => fs.lstatSync(attemptFile.file(home), { throwIfNoEntry: false }) !== undefined;

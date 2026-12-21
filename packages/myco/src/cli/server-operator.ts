@@ -9,7 +9,7 @@ import { peekDeploymentRecord, peekDeploymentRecordPath } from '../server/cloudf
 import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { discoveryDue, operateServer, SERVER_PROGRAM_TIMEOUT_MS, deploySource } from '../upgrade/server-operator.js';
 import { rollbackServer, runServerProgram } from '../upgrade/server-program.js';
-import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../runtime/operator-state.js';
+import { attemptPresent, bindingFile, operatorNotice, operatorHome, operatorKick, operatorRecovery, operatorLog, readAttempt, recoveryBlocked, UnreadableJournal } from '../runtime/operator-state.js';
 import { recordStartingJob, spawnDetached, type DetachedSpawn } from '../runtime/spawn-detached.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
 import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
@@ -28,7 +28,9 @@ export function kickOperator(home: string, reason: Kick, serverUrl?: string, spa
     if (!attemptPresent(home) && !fs.existsSync(bindingFile.file(home)) && !fs.existsSync(peekDeploymentRecordPath(home))) return;
     const reserved = withCloudflareOperation(home, () => {
       if (recoveryBlocked(home)) return;
-      if (readAttempt(home) || peekDeploymentRecord(home)?.updateReceipts?.some(unsettledRequest)) reason = 'recover';
+      const attempt = readAttempt(home)?.attempt ?? peekDeploymentRecord(home)?.updateReceipts?.find(unsettledRequest)?.owner;
+      if (operatorRecovery.waiting(home, attempt)) return;
+      if (attempt) reason = 'recover';
       else {
         const binding = bindingFile.read(home);
         if (reason === 'recover' || !binding?.automaticPickup) return;

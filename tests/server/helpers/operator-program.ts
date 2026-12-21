@@ -42,6 +42,7 @@ export function provider(root: string, home: string, db: Database) {
     }
     if (product === 'd1' && action === 'time-travel') return answer({ bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683' });
     if (product === 'd1' && action === 'migrations') {
+      if (fs.existsSync(file('migration'))) return { code: 1, stdout: '', stderr: 'migration SQL refused' };
       stop('migrating');
       db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
       return answer('');
@@ -55,6 +56,9 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
       'workers/message': 'Myco Worker ' + JSON.stringify({ release: version(), writeFence: true, schema: active() === old ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
     } });
+    if (product === 'versions' && action === 'upload' && fs.existsSync(file('upload'))) {
+      return { code: 1, stdout: '', stderr: 'bundle too large' };
+    }
     if (product === 'versions' && action === 'upload') return answer('Worker Version ID: ' + (active() === candidate ? probe : candidate));
     if (product === 'versions' && action === 'deploy') {
       if (active() === candidate) fs.writeFileSync(file('probe'), getPluginVersion());

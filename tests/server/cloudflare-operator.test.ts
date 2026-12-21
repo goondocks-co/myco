@@ -1,6 +1,6 @@
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { Database } from 'bun:sqlite';
-import { expect, it } from 'bun:test';
+import { expect, it, setSystemTime } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,10 +45,16 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-progr
 
 it('settles from the server owner and retains only evidence that still needs recovery', async () => {
   const root = allocateOwnedFixture('settlement-');
+  const previous = getPluginVersion();
+  setPluginVersion(release);
   process.env.CLOUDFLARE_API_TOKEN = 'fixture';
   try {
     // Server, local journal, receipt, traffic, outcome, remaining journal, settled receipt, stored result.
     for (const [state, journal, stage, traffic, outcome, kept, settled, result] of [
+      ['upload', true, undefined, old, 'during upload', false, true, 'failed'],
+      ['migration', true, undefined, old, 'migration SQL refused', false, true, 'failed'],
+      ['triggers', true, undefined, old, 'during triggers', true, false, 'recovery_needed'],
+      ['accepted', false, 'failed', old, 'stop', false, true, 'failed'],
       ['accepted', true, 'abandoned', old, 'stop', false, true, 'abandoned'],
       ['accepted', false, 'completed', candidate, 'stop', false, true, 'updated'],
       ['accepted', true, 'rollback-serving', old, 'rollback', true, false, null],
@@ -91,7 +97,8 @@ it('settles from the server owner and retains only evidence that still needs rec
           }
         }
         if (stage) record.updateReceipts = [{ stage, requestId: id, owner: attempt, generation: job.generation, operation: 'update',
-          release, candidate, predecessor: old, databaseId: old, deploymentId: 'fixture', start: SERVER_SCHEMA_VERSION, target: SERVER_SCHEMA_VERSION }];
+          release, candidate, predecessor: old, databaseId: old, start: SERVER_SCHEMA_VERSION, target: SERVER_SCHEMA_VERSION,
+          deploymentId: db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='deployment_id'").get()!.value }];
         if (state === 'changed target') record.url = 'https://changed.invalid';
         writeDeploymentRecord(record, home);
         if (traffic === candidate) fs.writeFileSync(path.join(home, 'switched'), '');
@@ -101,15 +108,50 @@ it('settles from the server owner and retains only evidence that still needs rec
           kickOperator(home, 'contact', origin, (_cmd, args) => { kicks.push(args[2]!); return { started: true, pid: process.pid }; });
           expect(kicks).toEqual(['recover']);
         }
-        const answer = await withCloudflareOperation(home, () => settleAttempt(record, options, 'recover'))
-          .then(value => !value.stop ? 'continue' : value.job ? 'resume' : 'stop', error => String(error));
+        const failure = state === 'upload' || state === 'migration' || state === 'triggers';
+        if (state === 'migration') db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
+        const settle = () => {
+          if (failure) fs.writeFileSync(path.join(home, state), '');
+          return withCloudflareOperation(home, () => settleAttempt(readDeploymentRecord(home)!, options, failure ? 'apply' : 'recover'))
+            .then(value => !value.stop ? 'continue' : value.job ? 'resume' : 'stop', error => String(error));
+        };
+        const answer = await settle();
         expect(answer).toContain(outcome);
         expect(!!attemptFile.read(home)).toBe(kept);
         expect(!!readDeploymentRecord(home)?.updateReceipts?.[0]?.settled).toBe(settled);
         expect(db.query<{ result: string | null }, []>('SELECT result FROM server_update_requests').get()?.result ?? null).toBe(result);
-      } finally { db.close(); }
+        if (failure) {
+          const kicks: string[] = [];
+          const kick = () => kickOperator(home, 'recover', origin, (_cmd, args) => {
+            kicks.push(args[2]!);
+            return { started: true, pid: process.pid };
+          });
+          const advance = () => setSystemTime(Date.now() + 31 * 60_000);
+          if (state === 'triggers') {
+            kick();
+            expect(kicks).toEqual([]);
+            advance();
+            kick();
+            expect(kicks).toEqual(['recover']);
+            expect(await settle()).toContain(outcome);
+            advance();
+            kick();
+            expect(kicks).toEqual(['recover']);
+            advance();
+            kick();
+            expect(kicks).toEqual(['recover', 'recover']);
+          } else {
+            expect(db.query("SELECT state,reason FROM server_update_requests").get()).toEqual({ state: 'settled', reason: 'update_failed' });
+            expect(db.query("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()).toBeNull();
+            advance();
+            kick();
+            expect(kicks).toEqual([]);
+          }
+        }
+      } finally { setSystemTime(); db.close(); }
     }
   } finally {
+    setPluginVersion(previous);
     delete process.env.CLOUDFLARE_API_TOKEN;
     fs.rmSync(root, { recursive: true, force: true });
   }
