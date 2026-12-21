@@ -1,4 +1,3 @@
-import { attemptPresent } from '../runtime/operator-state.js';
 import { runnerRequest, runnerRequestSignal, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -252,6 +251,8 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
     throw new Error('queued local runner candidate digest changed');
   }
 }
+/** The operation lock excludes binary recovery and handoff until the server finishes.
+ * A runner transaction extends that exclusion through the detached helper. */
 export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>): Promise<T> {
   const directory = path.join(home, 'runner');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -769,15 +770,14 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const installation = acquireInstallationLease(home, { command: 'myco runner local update' });
     if (!installation.acquired) throw new Error('Myco is already updating on this machine. Try again when it finishes.');
     try {
-    const admitted = decodeState(home);
-    if (admitted.metadataFailure) throw new Error('runner update metadata requires recovery before binary adoption');
-    recoverInterruptedBinaryPublication(home, binaryPath, platform);
-    assertSourceAdoptionAllowed(home, binaryPath);
     const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_OPERATION_LOCK), { command: 'myco runner local update' });
     if (!held.acquired) throw new Error('Another runner update is in progress. Try again when it finishes.');
     try {
       const state = decodeState(home);
+      if (state.metadataFailure) throw new Error('runner update metadata requires recovery before binary adoption');
       if (state.transaction || state.guardian || state.cleanup) throw new Error('runner update already in progress');
+      recoverInterruptedBinaryPublication(home, binaryPath, platform);
+      assertSourceAdoptionAllowed(home, binaryPath);
       if (input.version === currentVersion) throw new Error('This build is already installed. Build Myco again before installing another source build.');
       const probe = deps.probe ?? strictRunnerReleaseProbe;
       const ready = probe(input.binaryPath, input.version, platform);
@@ -923,10 +923,6 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (!installation.acquired) return 'continue';
     let installationReleased = false;
     try {
-    const admitted = decodeState(home);
-    if (admitted.transaction || admitted.metadataFailure || attemptPresent(home)) return 'continue';
-    recoverInterruptedBinaryPublication(home, binaryPath, platform);
-    if (!cleanupGuardian(true)) return 'continue';
     const launch = async (tx: RunnerUpdateTransaction): Promise<'continue' | 'restart'> => {
       const guardian = runnerUpdateGuardianSpec(tx);
       changeState(next => { if (next.transaction || next.guardian || next.cleanup) throw new Error('runner update already in progress');
@@ -952,53 +948,56 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         ? probeRunnerLocalCandidate(source, file, () => (deps.probe ?? strictRunnerReleaseProbe)(file, version, platform))
         : (platform === 'win32' ? strictRunnerReleaseProbe : runnerCurrentReleaseProbe)(file, currentVersion, platform) });
     };
-    if (platform === 'win32' && options.runningService && admitted.taskRefresh?.includes(serverUrl)) {
-      let refresh = false;
-      try {
-        refresh = legacyRunnerTask(options.serviceSpec, { platform, runner: options.taskRunner });
-        if (refresh) prepareGuardian(currentVersion);
-      } catch (error) {
-        const reason = sanitizeRunnerUpdateReason('Windows task change refused. Resolve the error and retry myco runner install --server ' +
-          serverUrl + ': ' + String(error));
-        changeState(next => {
-          next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl);
-          report(next, 'refused', currentVersion, reason);
-        });
-        log(reason);
-        return 'continue';
-      }
-      if (refresh) {
-        return await launch({
-          id: crypto.randomUUID(), taskOnly: true, serverUrl, fromVersion: currentVersion, toVersion: currentVersion,
-          binaryPath, home, platform, serviceSpec: options.serviceSpec, ownerPid: process.pid, startedAt: now(),
-          deadlineAt: now() + TX_DEADLINE_MS, phase: 'waiting',
-        });
-      }
-      changeState(next => { next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl); });
-    }
-    const request = state.requests?.[serverUrl];
-    if (now() < state.nextCheckAt) return 'continue';
-    const recordedChannel = channel();
-    const localCandidate = request?.localCandidate;
-    if (request?.manual !== true && (readInstallMarker(home, true)?.source === 'checkout' || isDevelopmentVersion(currentVersion))) {
-      changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
-        'automatic updates skipped: this is a source build', request); });
-      return 'continue';
-    }
-    const releaseChannel = request?.channel ?? channel(request?.manual === true);
-    const recordsAutomaticCandidate = request?.targetVersion === undefined && releaseChannel === recordedChannel;
-    const installed = releaseChannel !== null && (deps.serviceInstalled ?? ((spec, targetPlatform) => fs.existsSync(servicePaths(spec, targetPlatform).unitFile)))(options.serviceSpec, platform);
-    if (releaseChannel === null || !installed) {
-      changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
-        releaseChannel === null ? 'runner has no installed 2.x release channel' : 'runner service is not installed', request); });
-      cleanupGuardian(true);
-      return 'continue';
-    }
+    if (!cleanupGuardian(true)) return 'continue';
     const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_OPERATION_LOCK), { command: 'myco runner update operation' });
     if (!held.acquired) return 'continue';
     try {
+      const admitted = decodeState(home);
+      if (admitted.transaction || admitted.metadataFailure) return 'continue';
+      recoverInterruptedBinaryPublication(home, binaryPath, platform);
+      if (platform === 'win32' && options.runningService && admitted.taskRefresh?.includes(serverUrl)) {
+        let refresh = false;
+        try {
+          refresh = legacyRunnerTask(options.serviceSpec, { platform, runner: options.taskRunner });
+          if (refresh) prepareGuardian(currentVersion);
+        } catch (error) {
+          const reason = sanitizeRunnerUpdateReason('Windows task change refused. Resolve the error and retry myco runner install --server ' +
+            serverUrl + ': ' + String(error));
+          changeState(next => {
+            next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl);
+            report(next, 'refused', currentVersion, reason);
+          });
+          log(reason);
+          return 'continue';
+        }
+        if (refresh) {
+          return await launch({
+            id: crypto.randomUUID(), taskOnly: true, serverUrl, fromVersion: currentVersion, toVersion: currentVersion,
+            binaryPath, home, platform, serviceSpec: options.serviceSpec, ownerPid: process.pid, startedAt: now(),
+            deadlineAt: now() + TX_DEADLINE_MS, phase: 'waiting',
+          });
+        }
+        changeState(next => { next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl); });
+      }
+      const request = state.requests?.[serverUrl];
+      if (now() < state.nextCheckAt) return 'continue';
+      const recordedChannel = channel();
+      const localCandidate = request?.localCandidate;
+      if (request?.manual !== true && (readInstallMarker(home, true)?.source === 'checkout' || isDevelopmentVersion(currentVersion))) {
+        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
+          'automatic updates skipped: this is a source build', request); });
+        return 'continue';
+      }
+      const releaseChannel = request?.channel ?? channel(request?.manual === true);
+      const recordsAutomaticCandidate = request?.targetVersion === undefined && releaseChannel === recordedChannel;
+      const installed = releaseChannel !== null && (deps.serviceInstalled ?? ((spec, targetPlatform) => fs.existsSync(servicePaths(spec, targetPlatform).unitFile)))(options.serviceSpec, platform);
+      if (releaseChannel === null || !installed) {
+        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
+          releaseChannel === null ? 'runner has no installed 2.x release channel' : 'runner service is not installed', request); });
+        return 'continue';
+      }
       const active = decodeState(home);
-      if (attemptPresent(home) || active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
+      if (active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!current.runs) {
         changeState(next => {

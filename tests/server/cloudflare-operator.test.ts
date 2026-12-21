@@ -8,11 +8,12 @@ import {
   acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { createRunnerUpdateController } from '@myco/runner/update.js';
+import { runnerRelease, shellBinary, healthyLocal } from '../helpers/runner-update.js';
+import { runnerProgramVersion } from '@myco/runner/program.js';
+import { createRunnerUpdateController, outsideRunnerUpdate } from '@myco/runner/update.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
-import { outsideRunnerUpdate } from '@myco/runner/update.js';
 import { kickOperator } from '@myco/upgrade/operator-kick.js';
 import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
@@ -328,14 +329,17 @@ echo '${JSON.stringify(identity)}'
     expect(launches).toEqual(['recover']);
 
     const binaryPath = file('runner-binary');
-    fs.writeFileSync(binaryPath, '#!/bin/sh\necho 2.1.0\n', { mode: 0o755 });
+    shellBinary(binaryPath, '2.1.0');
     writeInstallMarker(home, { channel: 'stable', source: 'curl', bin: binaryPath });
     const runner = createRunnerUpdateController({ home, binaryPath, serverUrl: origin, currentVersion: '2.1.0', log: () => {},
       serviceSpec: workerServiceSpec({ home, binaryPath, mycoHome: home, serverUrl: origin }, []),
-      deps: { serviceInstalled: () => true, fetch: Object.assign(async () => Response.json([]), { preconnect() {} }) } });
+      deps: runnerRelease(home, '2.1.1').update });
     runner.queueManual();
-    await runner.idle();
-    expect(runner.statusPayload().lastResult).toBeUndefined();
+    expect(await outsideRunnerUpdate(home, () => runner.idle())).toBe('continue');
+    expect(await runner.idle()).toBe('restart');
+    await healthyLocal({ home, binaryPath });
+    expect(runnerProgramVersion(binaryPath)).toBe('2.1.1');
+    expect(attemptFile.read(home)).toEqual(staged);
     db.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
     db.run(renderOperatorSql(bindOperatorSql({ ...binding, ...observed(), machineId: 'other' }, Date.now(), observed())));
     const before = results();
@@ -344,8 +348,6 @@ echo '${JSON.stringify(identity)}'
     expect(results()).toEqual(before);
     expect(fs.readFileSync(file('switched'), 'utf8')).toBe('activated');
     expect(fs.existsSync(staged.program!)).toBe(false);
-    await runner.idle();
-    expect(runner.statusPayload().lastResult?.result).toBe('no_update');
     await expect(operateServer({ ...owner, ask: undefined }, 'manual')).rejects.toThrow('Another machine');
     await operateServer(owner, 'setup');
     expect(bindingFile.read(home)?.generation).toBe(observed().generation);
@@ -398,10 +400,6 @@ echo '${JSON.stringify(identity)}'
     tick();
     expect(launches).toEqual(['recover']);
     expect(operatorNotice.read(home)?.message).toContain('recovery_needed');
-    const beforeRetry = runner.statusPayload().lastCheckAt;
-    runner.queueManual();
-    await runner.idle();
-    expect(runner.statusPayload().lastCheckAt).toBe(beforeRetry);
   } finally {
     setPluginVersion(previous);
     db.close();
