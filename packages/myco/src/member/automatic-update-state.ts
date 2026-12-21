@@ -1,4 +1,4 @@
-import { takeProtocolUpdate } from './protocol-update.js';
+import { requestProtocolUpdate, takeProtocolUpdate } from './protocol-update.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
@@ -140,10 +140,12 @@ export async function attemptAutomaticUpdate(
 ): Promise<AutomaticUpdateState | null> {
   const acquired = LifecycleLock.acquire(`${statePath(home)}.lock`, { command: 'myco automatic update check' });
   if (!acquired.acquired) return null;
+  let retryProtocol = false;
   try {
     const previous = readAutomaticUpdate(home);
     const lastAttemptAt = now();
-    if (!takeProtocolUpdate(home) && previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
+    retryProtocol = takeProtocolUpdate(home);
+    if (!retryProtocol && previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
       && lastAttemptAt - previous.lastAttemptAt < AUTOMATIC_UPDATE_INTERVAL_MS) return null;
     const write = (lastOutcome: AutomaticUpdateState['lastOutcome']) => {
       const state = { lastAttemptAt, lastOutcome };
@@ -160,6 +162,7 @@ export async function attemptAutomaticUpdate(
       ...('reason' in outcome ? { reason: outcome.reason } : {}),
     };
     let state = write(lastOutcome);
+    if (outcome.kind !== 'failed') retryProtocol = false;
     if (outcome.kind === 'adopted' && afterAdoption !== undefined) {
       try { await afterAdoption(outcome); }
       catch (error) {
@@ -167,7 +170,10 @@ export async function attemptAutomaticUpdate(
       }
     }
     return state;
-  } finally { acquired.lock.release(); }
+  } finally {
+    if (retryProtocol) requestProtocolUpdate(home);
+    acquired.lock.release();
+  }
 }
 
 export function automaticUpdateWords(outcome: AutomaticUpdateState['lastOutcome']): string {

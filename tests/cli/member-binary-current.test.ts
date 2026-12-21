@@ -109,6 +109,17 @@ it('checks again in the same helper pass when the server requires a newer protoc
     await client.request('POST', '/members/settings', { scope: 'deployment', body: '{}', budget: unboundedBudget() });
   } });
   expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(clock);
+  const last = clock;
+  await pass({ deadlineMs: AUTOMATIC_UPDATE_MIN_BUDGET_MS, binaryUpdateDeps: binaryDeps, pass: async () => {
+    clock++;
+    await client.request('POST', '/members/settings', { scope: 'deployment', body: '{}', budget: unboundedBudget() });
+  } });
+  expect(readAutomaticUpdate(home)?.lastAttemptAt).toBe(last);
+  await pass({ updateBinary: async () => { throw new Error('offline'); } });
+  expect(readAutomaticUpdate(home)?.lastOutcome.reason).toBe('offline');
+  clock++;
+  await pass({ updateBinary: async () => ({ kind: 'already-current', version: FROM, reason: 'current' }) });
+  expect(readAutomaticUpdate(home)?.lastOutcome.kind).toBe('already-current');
 });
 
 it('attempts once per day across helper passes and treats corrupt state as due', async () => {

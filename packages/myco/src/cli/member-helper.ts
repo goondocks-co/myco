@@ -109,7 +109,10 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         finalPass = { deadline, force: options.force };
         let repaired: ReturnType<typeof keepCurrent> = null;
         let refreshedAdoption = false;
+        let checkedProtocol = false;
         const check = async () => {
+          if (deadline - now() < AUTOMATIC_UPDATE_MIN_BUDGET_MS) return;
+          checkedProtocol = protocolUpdatePending(mycoHome);
           try {
             const checked = await attemptAutomaticUpdate(mycoHome, now, async () => {
               kickOperator(mycoHome, 'daily');
@@ -128,7 +131,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
             process.stderr.write(`[myco] automatic update check failed: ${error instanceof Error ? error.message : String(error)}\n`);
           }
         };
-        if (deadline - now() >= AUTOMATIC_UPDATE_MIN_BUDGET_MS) await check();
+        await check();
         if (!contacted) {
           kickOperator(mycoHome, 'contact', serverUrl);
           contacted = true;
@@ -144,7 +147,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         try { await reportHarnesses(repaired, mycoHome, deadline, { ...deps, fetch: settings?.fetch ?? deps.fetch }); } catch (error) {
           process.stderr.write(`[myco] harness report failed: ${error instanceof Error ? error.message : String(error)}\n`);
         }
-        if (protocolUpdatePending(mycoHome)) await check();
+        if (!checkedProtocol && protocolUpdatePending(mycoHome)) await check();
         return delivered;
       },
     });
