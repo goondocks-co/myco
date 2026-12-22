@@ -235,7 +235,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     process.exitCode = 1;
     return;
   }
-  const remove = (releaseHelpers: () => void = () => {}): void => {
+  const remove = (letDelete: () => void = () => {}): void => {
     assertUnchangedHome();
     const sweep = sweepWorkerServices({ ...deps.worker, mycoHome: home }, { onlyThisHome: true });
     for (const unit of sweep.kept) console.log(`Preserved ${unit.unitFile}: ${unit.reason}`);
@@ -252,7 +252,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     if (problems.size > 0) return;
     if (purge) removeProjectPinTrust(canonical);
     if (purge && fs.existsSync(canonical)) {
-      releaseHelpers();
+      letDelete();
       for (const entry of deletions.filter(entry => entry !== 'install.json')) {
         if (losses.length > 0 && entry === 'server') {
           const server = path.join(canonical, entry);
@@ -264,12 +264,12 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     }
   };
   // Serving and provisioning hold these same leases for their entire operation.
-  const removeUnderLeases = (releaseHelpers: () => void): void => {
-    if (losses.length === 0) { remove(releaseHelpers); return; }
+  const removeUnderLeases = (letDelete: () => void): void => {
+    if (losses.length === 0) { remove(letDelete); return; }
     withCloudflareOperation(canonical, () => {
       const local = path.join(canonical, 'server', 'local');
-      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(() => remove(releaseHelpers));
-      else remove(releaseHelpers);
+      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(() => remove(letDelete));
+      else remove(letDelete);
     });
   };
   if (!purge) remove();

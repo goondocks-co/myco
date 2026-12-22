@@ -29,7 +29,7 @@ import path from 'node:path';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { resolveBinary } from '@myco/runtime/binary-resolution.js';
 import { spawnDetached, startedContained, type DetachedSpawn, type DetachedStart } from '../runtime/spawn-detached.js';
-import { ensureMemberDir, memberRoot } from './store.js';
+import { assertMemberPathContained, ensureMemberDir, memberRoot } from './store.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { MemberSpool, spoolDirFor } from './spool.js';
 import { deploymentUrl } from './registry.js';
@@ -181,11 +181,6 @@ function toldToStop(file: string): boolean {
   try { return Math.abs(Date.now() - fs.statSync(file).mtimeMs) < HELPER_STOP_MS; } catch { return false; }
 }
 
-/** Delete what `dir` holds but its helper's lock, which the caller holds. */
-function emptyHelperFolder(dir: string): void {
-  for (const name of fs.readdirSync(dir)) if (name !== HELPER_LOCK_FILE) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
-}
-
 /**
  * Remove the project's folder, holding its helper's lock throughout: a helper that holds it is told to stop, and a kick
  * meanwhile starts none. Answers `busy`, the folder untouched, when the lock is not free within `timeoutMs`; else what
@@ -202,7 +197,7 @@ export function removeHelperFolder(
   let removed: boolean;
   try {
     removed = within(() => {
-      emptyHelperFolder(dir);
+      for (const name of fs.readdirSync(dir)) if (name !== HELPER_LOCK_FILE) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
       if (process.platform !== 'win32') fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       return true;
     });
@@ -214,7 +209,7 @@ export function removeHelperFolder(
   return removed;
 }
 
-/** Every folder of `mycoHome` a helper may coordinate through, whatever its Project's records say. Throws where one cannot be listed. */
+/** Every folder of `mycoHome` a helper may coordinate through, whatever its Project's records say. Throws where one cannot be listed or leads outside the home. */
 function helperFolders(mycoHome: string): string[] {
   const folders = (dir: string): string[] => {
     try { return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(dir, entry.name)); }
@@ -222,22 +217,22 @@ function helperFolders(mycoHome: string): string[] {
   };
   const spools = folders(path.join(memberRoot(mycoHome), 'spool'));
   return [...spools.filter((dir) => !isRoutedSpoolNamespace(path.basename(dir))), ...spools.filter((dir) => isRoutedSpoolNamespace(path.basename(dir))).flatMap(folders), autoJoinDir(mycoHome)]
-    .filter((dir) => fs.existsSync(dir));
+    .filter((dir) => { assertMemberPathContained(dir, mycoHome); return fs.existsSync(dir); });
 }
 
 /**
  * Run `purge` while no helper of `mycoHome` runs or can start: every helper's lock is taken first and held until it is
  * done. Answers the folders still being sent from, `purge` not run and nothing changed, when one does not stop within
- * `timeoutMs`. `purge` calls `release` before it deletes the folders: what they held is gone by then, and Windows
- * deletes no open file.
+ * `timeoutMs`. `purge` calls `letDelete` just before it deletes the folders: Windows deletes no open file, so there the
+ * locks go first.
  */
-export function withHelpersEnded(mycoHome: string, purge: (release: () => void) => void, timeoutMs: number = HELPER_END_WAIT_MS): string[] {
+export function withHelpersEnded(mycoHome: string, purge: (letDelete: () => void) => void, timeoutMs: number = HELPER_END_WAIT_MS): string[] {
   const dirs = helperFolders(mycoHome);
   const { held, busy } = takeFromHelpers(dirs, timeoutMs);
   const release = (): void => { for (const lock of held.splice(0)) lock.release(); };
   try {
     if (busy.length > 0) return busy;
-    purge(() => { dirs.forEach(emptyHelperFolder); release(); });
+    purge(() => { if (process.platform === 'win32') release(); });
     return [];
   } finally { release(); }
 }
@@ -534,6 +529,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
         await waitFor(at);
         if (now() >= deadline) break;
       }
+      if (stopped()) return { endedBy: 'stopped', passes };
       held.release();
       held = null;
       opts.onReleased?.();

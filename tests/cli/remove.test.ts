@@ -316,6 +316,17 @@ describe('member-only remove', () => {
     expect([process.exitCode, fs.existsSync(path.join(home, 'member'))]).toEqual([0, false]);
   });
 
+  it('refuses a purge of a home whose capture folder leads outside it, and touches neither', async () => {
+    member();
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'mine.txt'), 'not Myco');
+    fs.symlinkSync(outside, path.join(home, 'member', 'auto-join'), 'junction');
+    await expect(run(['--purge', '--yes'], deps())).rejects.toThrow();
+    expect(fs.readdirSync(outside)).toEqual(['mine.txt']);
+    expect(fs.existsSync(path.join(home, 'install.json'))).toBe(true);
+  });
+
   it('refuses to remove a 1.4 home even with every purge consent flag', async () => {
     const legacy = legacyFixtureHome(path.join(root, 'legacy'));
     const before = snapshot(legacy.root);
