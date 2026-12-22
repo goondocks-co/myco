@@ -23,8 +23,8 @@ export const joiningWalk = (walk: Walk, name: string, works: boolean, taken: (st
   name: `joining walk: ${name}`,
   dedicated: { cloudflare: { embeddingFixture: true }, sqliteVec: true, stopRace: true, timeoutMs: 360_000 },
   async run(target) {
-    const left = HOUR - Date.now() % HOUR;
-    if (walk !== 'refusals' && left < RECORDED_MS) await Bun.sleep(left);
+    // Said as it waits: the runner ends a group that prints nothing for three minutes.
+    while (walk !== 'refusals' && HOUR - Date.now() % HOUR < RECORDED_MS) { console.log('joining walk: waiting for the hour to turn'); await Bun.sleep(15_000); }
     const now = Date.now(), stop = await embedding(target);
     try {
       const at = await deploymentOf(target, works ? 2 * TASKS.length + 1 : 3), cases = casesOf(walk), coverage = new Coverage(cases);
