@@ -29,7 +29,7 @@ import path from 'node:path';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { resolveBinary } from '@myco/runtime/binary-resolution.js';
 import { spawnDetached, startedContained, type DetachedSpawn, type DetachedStart } from '../runtime/spawn-detached.js';
-import { assertMemberPathContained, ensureMemberDir, memberRoot } from './store.js';
+import { ensureMemberDir, memberRoot } from './store.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { MemberSpool, spoolDirFor } from './spool.js';
 import { deploymentUrl } from './registry.js';
@@ -148,11 +148,25 @@ export function markWork(opts: { projectId: string; serverUrl?: string; mycoHome
 }
 
 /**
+ * Throws where a helper folder, a folder above it in the member root or a file it coordinates through is a link: a purge
+ * would write to, wait on or delete something else than the folder it names. The home itself may be reached through one.
+ */
+function refuseLinks(dir: string, mycoHome: string): void {
+  const root = memberRoot(mycoHome);
+  const above = path.relative(root, dir).split(path.sep).map((_, i, parts) => path.join(root, ...parts.slice(0, i + 1)));
+  const files = [HELPER_LOCK_FILE, HELPER_DIRTY_FILE, HELPER_STOP_FILE].map((name) => path.join(dir, name));
+  for (const at of [root, ...above, ...files]) {
+    if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${at} is a link, and a purge follows none. Remove the link, then run the purge again.`);
+  }
+}
+
+/**
  * Take the locks of the helpers that coordinate through `dirs`, telling those that hold one to stop, all at once; a
  * helper stops after the pass it is in and starts no successor. `busy` are the folders whose helper had not let go
- * within `timeoutMs`. The caller releases what was taken.
+ * within `timeoutMs`. The caller releases what was taken. A link among them throws before anything is written.
  */
-function takeFromHelpers(dirs: readonly string[], timeoutMs: number): { held: LockHandle[]; busy: string[] } {
+function takeFromHelpers(dirs: readonly string[], mycoHome: string, timeoutMs: number): { held: LockHandle[]; busy: string[] } {
+  for (const dir of dirs) refuseLinks(dir, mycoHome);
   const held: LockHandle[] = [];
   const take = (dir: string, wait: { wait?: boolean; timeoutMs?: number }): boolean => {
     const taken = LifecycleLock.acquire(path.join(dir, HELPER_LOCK_FILE), { command: 'myco purge', ...wait });
@@ -192,7 +206,7 @@ export function removeHelperFolder(
   const { lock } = helperPaths(opts.projectId, opts.mycoHome, opts.serverUrl);
   const dir = path.dirname(lock);
   if (!fs.existsSync(dir)) return within(() => true);
-  const { held: [taken] } = takeFromHelpers([dir], opts.timeoutMs ?? HELPER_END_WAIT_MS);
+  const { held: [taken] } = takeFromHelpers([dir], opts.mycoHome, opts.timeoutMs ?? HELPER_END_WAIT_MS);
   if (taken === undefined) return 'busy';
   let removed: boolean;
   try {
@@ -209,15 +223,15 @@ export function removeHelperFolder(
   return removed;
 }
 
-/** Every folder of `mycoHome` a helper may coordinate through, whatever its Project's records say. Throws where one cannot be listed or leads outside the home. */
+/** Every folder of `mycoHome` a helper may coordinate through, whatever its Project's records say, one that is a link included. Throws where one cannot be listed. */
 function helperFolders(mycoHome: string): string[] {
   const folders = (dir: string): string[] => {
-    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(dir, entry.name)); }
+    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => path.join(dir, entry.name)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   };
   const spools = folders(path.join(memberRoot(mycoHome), 'spool'));
   return [...spools.filter((dir) => !isRoutedSpoolNamespace(path.basename(dir))), ...spools.filter((dir) => isRoutedSpoolNamespace(path.basename(dir))).flatMap(folders), autoJoinDir(mycoHome)]
-    .filter((dir) => { assertMemberPathContained(dir, mycoHome); return fs.existsSync(dir); });
+    .filter((dir) => fs.existsSync(dir));
 }
 
 /**
@@ -228,7 +242,7 @@ function helperFolders(mycoHome: string): string[] {
  */
 export function withHelpersEnded(mycoHome: string, purge: (letDelete: () => void) => void, timeoutMs: number = HELPER_END_WAIT_MS): string[] {
   const dirs = helperFolders(mycoHome);
-  const { held, busy } = takeFromHelpers(dirs, timeoutMs);
+  const { held, busy } = takeFromHelpers(dirs, mycoHome, timeoutMs);
   const release = (): void => { for (const lock of held.splice(0)) lock.release(); };
   try {
     if (busy.length > 0) return busy;

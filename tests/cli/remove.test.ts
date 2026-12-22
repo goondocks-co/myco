@@ -316,14 +316,20 @@ describe('member-only remove', () => {
     expect([process.exitCode, fs.existsSync(path.join(home, 'member'))]).toEqual([0, false]);
   });
 
-  it('refuses a purge of a home whose capture folder leads outside it, and touches neither', async () => {
+  for (const [what, linked, target] of [
+    ['a capture folder leads outside it', 'auto-join', 'outside'], ['a spool is a link within it', 'spool/p_linked', 'member-home/member/alternate'],
+    ['a lock file is a link', 'spool/p_1/helper.lock', 'outside/mine.txt'],
+  ] as const) it(`refuses a purge of a home where ${what}, and touches nothing`, async () => {
     member();
-    const outside = path.join(root, 'outside');
-    fs.mkdirSync(outside);
-    fs.writeFileSync(path.join(outside, 'mine.txt'), 'not Myco');
-    fs.symlinkSync(outside, path.join(home, 'member', 'auto-join'), 'junction');
-    await expect(run(['--purge', '--yes'], deps())).rejects.toThrow();
-    expect(fs.readdirSync(outside)).toEqual(['mine.txt']);
+    for (const dir of ['outside', 'member-home/member/alternate']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, 'mine.txt'), 'kept');
+    }
+    const link = path.join(home, 'member', linked);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(root, target), link, target.endsWith('.txt') ? 'file' : 'junction');
+    await expect(run(['--purge', '--yes'], deps())).rejects.toThrow('is a link');
+    for (const dir of ['outside', 'member-home/member/alternate']) expect(fs.readFileSync(path.join(root, dir, 'mine.txt'), 'utf8')).toBe('kept');
     expect(fs.existsSync(path.join(home, 'install.json'))).toBe(true);
   });
 
