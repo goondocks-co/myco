@@ -38,6 +38,7 @@
       "@goondocks/myco-shared/report-order": ["./packages/myco-shared/src/report-order.ts"],
       "@goondocks/myco-shared/runner-update": ["./packages/myco-shared/src/runner-update.ts"],
       "@goondocks/myco-shared/server-update": ["./packages/myco-shared/src/server-update.ts"],
+      "@goondocks/myco-shared/server-update-words": ["./packages/myco-shared/src/server-update-words.ts"],
       "@goondocks/myco-shared/relevance": ["./packages/myco-shared/src/relevance.ts"],
       "@goondocks/myco-shared/raw-claims": ["./packages/myco-shared/src/raw-claims.ts"],
       "@goondocks/myco-shared/prompt-file-references": ["./packages/myco-shared/src/prompt-file-references.ts"],
