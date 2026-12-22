@@ -13,6 +13,8 @@ import { emit } from '../telemetry.js';
 const DAY_MS = 86_400_000;
 /** Maximum aged events examined in one page. */
 export const RAW_ARCHIVE_WINDOW = 32;
+/** An event starts a bundle once it is this far past the window, so the session's events of the same day are due beside it. */
+export const RAW_ARCHIVE_GATHER_MS = DAY_MS;
 const RAW_EVENT_PAGE_BYTES = 1024 * 1024;
 const RAW_EVENT_STATEMENT_RESERVE = 88;
 const RAW_EVENT_BLOB_RESERVE = 8;
@@ -46,7 +48,7 @@ const sameEvidence=(a:DueRawEvent,b:DueRawEvent)=>a.project_id===b.project_id&&a
 async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEventCursor,now:number,days:number,admitted:()=>boolean):Promise<ArchivePass> {
   const db=env.db;
   const cutoff=now-days*DAY_MS;
-  const heads=await dueRawEvents(db,state,cutoff,RAW_ARCHIVE_WINDOW);
+  const heads=await dueRawEvents(db,state,cutoff-RAW_ARCHIVE_GATHER_MS,RAW_ARCHIVE_WINDOW);
   const advance=async(last:Pick<DueRawEvent,'received_at'|'source_rowid'>|null,writes:Bound<never,'write'>[],policy=false):Promise<void>=>{
     const held=policy?await policyGuard(db,days):null;
     if(!await commitRawEventPage(db,state,last,writes,held)) throw new JobFailure('raw_event_archive_cursor_changed');

@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { archiveRawSources, RAW_ARCHIVE_WINDOW } from '@myco-server-worker/core/raw-archive.js';
+import { archiveRawSources, RAW_ARCHIVE_GATHER_MS, RAW_ARCHIVE_WINDOW } from '@myco-server-worker/core/raw-archive.js';
 import { transcriptRetention } from '@myco-server-worker/ingest/retention.js';
 import { ARCHIVE_BUNDLE_ENTRIES } from '@myco-server-worker/core/archive-bundle.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
@@ -139,6 +139,16 @@ describe('hot event archive due work', () => {
     expect(format(f, 'due-1')).toBe('archived');
     expect(format(f, 'young-0')).toBe('inline');
     expect(await eventContent(f.serverEnv, PROJECT, 'due-1')).toBe('{"body":"due-1"}');
+  });
+
+  it("gathers a session's day into one bundle instead of one bundle for each event as it falls due", async () => {
+    const f = sqliteEnv();
+    sessionOf(f, 'day');
+    const first = NOW - 30 * 86_400_000 - 1;
+    for (let hour = 0; hour < 10; hour += 1) eventOf(f, `day-${hour}`, 'day', first + hour * 3_600_000, hour + 1);
+    expect((await archiveRawSources(f.serverEnv, NOW + 12 * 3_600_000, 30)).changed).toBe(0);
+    expect((await archiveRawSources(f.serverEnv, NOW + RAW_ARCHIVE_GATHER_MS, 30)).changed).toBe(10);
+    expect(f.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({ n: 1 });
   });
 
   it('passes by a session being deleted, archives the session behind it, and leaves its hot events to the deletion job', async () => {

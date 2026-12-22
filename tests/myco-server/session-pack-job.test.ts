@@ -2,7 +2,7 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { stampRequest } from '@myco-server-worker/core/activity.js';
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
 import { RAW_RETENTION_JOB, SESSION_PACK_JOB } from '@myco-server-worker/core/jobs.js';
-import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
+import { archiveRawSources, RAW_ARCHIVE_GATHER_MS } from '@myco-server-worker/core/raw-archive.js';
 import { retireSessionPacks } from '@myco-server-worker/core/session-pack.js';
 import { runTick, tickPacer } from '@myco-server-worker/core/tick.js';
 import { NEXT_SESSION_PACK_RESTORE } from '@myco-server-worker/db/schema-vNEXT-session-packs.js';
@@ -60,7 +60,7 @@ test('raw retention keeps its wakes and a settled idle session stays unpacked ac
   await publishFixtureDocuments(env, received + 20 * MIN);
   for (let pass = 0; pass < 3; pass++) await archiveRawSources(env, received, RAW_RETENTION_DEFAULT_DAYS);
 
-  const start = idleAt + MIN;
+  const start = idleAt + RAW_ARCHIVE_GATHER_MS + MIN;
   await stampRequest(db, start);
   const pacer = { ...tickPacer(), state: 'active' as const, fullAt: start - 1, draining: [RAW_RETENTION_JOB] };
   let clock = start;
