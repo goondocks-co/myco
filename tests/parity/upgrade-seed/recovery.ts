@@ -30,6 +30,10 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
     ON CONFLICT(project_id,key) DO UPDATE SET generation=excluded.generation`, [now, project]);
   copy.run(`INSERT INTO blob_reservations(reservation_id,project_id,key,token_id,size,expires_at)
     VALUES (?,?,?,?,1,?)`, [crypto.randomUUID(), project, 'a'.repeat(64), 'recovery-upload', expires]);
+  // A piece an earlier server queued for archiving, which nothing writes now.
+  copy.run(`INSERT INTO raw_archive_refs(project_id,source_kind,source_id,session_id,size,received_at,transcript_id,base_offset,length,source_blob_key,source_generation,token_id,eligible_at)
+    SELECT t.project_id,'transcript',t.transcript_id||':0',t.session_id,b.size,?,t.transcript_id,0,b.size,b.key,b.generation,'recovery-upload',?
+    FROM transcripts t JOIN blobs b ON b.project_id=t.project_id WHERE t.project_id=? ORDER BY t.transcript_id,b.key LIMIT 1`, [now, now, project]);
   copy.exec(`INSERT INTO recovery_holds(token,acquired_at) VALUES ('recovery-hold',${now}); INSERT OR IGNORE INTO storage_usage(project_id,blobs,registered_logical_bytes) VALUES ('',1,1)`);
   copy.run("UPDATE object_reconciliation_cursor SET physical='backups/recovery-pending.json' WHERE slot=1");
   copy.run(`INSERT INTO embedding_switches(slot,id,provider,model,model_key,from_model_key,estimated_tokens,estimated_sources,
