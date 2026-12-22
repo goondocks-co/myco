@@ -234,8 +234,9 @@ describe('the two lanes past a held record (G4f)', () => {
     expect(readSessionState(spool.dir, 'sess-wait').eventRetry!.at).toBeGreaterThan(Date.now());
     expect(segments(rig, 'sess-wait')).toBe(1);
 
-    // More of the transcript, and a second walk before the wait is out: the events wait, the transcript does not.
+    // The turn ends with more of the transcript, and a second walk runs before the wait is out: the events wait, the transcript does not.
     fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { role: 'user', content: 'later' } }) + '\n');
+    updateSessionState(spool.dir, 'sess-wait', (s) => { s.transcriptEnd = { id: 'turn-1', at: Date.now() }; });
     spool.markTranscriptBacklog('sess-wait');
     const second = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(second.sessions[0].events).toMatchObject({ skipped: 'deferred' });

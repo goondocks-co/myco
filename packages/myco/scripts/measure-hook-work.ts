@@ -13,17 +13,16 @@
 // (`tests/member/hook-no-network.test.ts`, against one that never answers).
 //
 // Everything runs under a scratch directory and a scratch MYCO_HOME, removed at the end; the detached helpers the
-// registry's hooks start are waited for first.
+// registry's hooks start are ended first.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeRegistryEntry, REGISTRY_VERSION } from '../src/member/registry.ts';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '../src/member/credential.ts';
-import { LifecycleLock } from '../src/utils/lifecycle-lock.ts';
 import { GIT_AT_TURN_END_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { cacheDeploymentFeatures } from '../src/member/context-cache.ts';
-import { helperPaths } from '../src/member/helper.ts';
+import { removeHelperFolder } from '../src/member/helper.ts';
 import { reportTimingBreach, timingGateReports } from '../../../scripts/timing-gate.ts';
 
 const args = process.argv.slice(2);
@@ -153,14 +152,17 @@ try {
     }
   }
 } finally {
-  // The registry's hooks started helpers apart from themselves: each lets its lock go once it has nothing to do.
-  const lock = helperPaths(PROJECT, path.join(scratch, 'home-registry'), DEPLOYMENT).lock;
-  for (let waited = 0; waited < 15_000; waited += 250) {
-    const probe = fs.existsSync(lock) ? LifecycleLock.acquire(lock, { command: 'measure-hook-work' }) : null;
-    if (probe === null || probe.acquired) { if (probe?.acquired) probe.lock.release(); break; }
-    await Bun.sleep(250);
+  // The registry's hooks started a helper apart from themselves, which waits to send to the Deployment that never
+  // answers, and is told to stop.
+  const home = path.join(scratch, 'home-registry');
+  if (fs.existsSync(home)) {
+    removeHelperFolder({ projectId: PROJECT, serverUrl: DEPLOYMENT, mycoHome: home, timeoutMs: 15_000 }, (remove) => remove());
   }
-  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // Windows deletes no folder a process still runs in, and the helper ends just after it lets go. Bun's own `maxRetries` tries once.
+  for (const deadline = Date.now() + 10_000; ;) {
+    try { fs.rmSync(scratch, { recursive: true, force: true }); break; }
+    catch (error) { if (Date.now() >= deadline) throw error; Bun.sleepSync(200); }
+  }
 }
 if (failed) {
   const breach = '[hook-work] a hook is over its budget';

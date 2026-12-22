@@ -7,6 +7,7 @@ import { NativeArtifactCache } from '@myco/runtime/artifact-files.js';
 import { run, deploymentLosses, unsafePurgePath } from '@myco/cli/remove.js';
 import { runProvision } from '@myco/cli/member.js';
 import { writeDeploymentMembership, deploymentKeyFor } from '@myco/member/registry.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
@@ -295,6 +296,41 @@ describe('member-only remove', () => {
     expect(process.exitCode).toBe(0);
     expect(fs.readdirSync(home)).toEqual(['backups']);
     expect(snapshot(legacy.root)).toEqual(before);
+  });
+
+  it('removes nothing while a helper still sends one Project, whatever its records say, and everything once it has ended', async () => {
+    member();
+    const [busy, free] = ['proj_busy', 'proj_free'].map(projectId => new MemberSpool({ projectId, serverUrl: SERVER }, { mycoHome: home }).dir);
+    fs.writeFileSync(path.join(free!, 'sess.jsonl'), 'unsent');
+    fs.rmSync(path.join(busy!, 'destination.json'));
+    const helper = LifecycleLock.acquire(path.join(busy!, 'helper.lock'));
+    const settings = fs.readFileSync(path.join(user, '.claude', 'settings.json'), 'utf8');
+    await run(['--purge', '--yes'], { ...deps(), helperEndMs: 20 });
+    expect(process.exitCode).toBe(1);
+    expect(fs.readFileSync(path.join(free!, 'sess.jsonl'), 'utf8')).toBe('unsent');
+    expect(fs.existsSync(busy!)).toBe(true);
+    expect(fs.readFileSync(path.join(user, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+    if (helper.acquired) helper.lock.release();
+    process.exitCode = 0;
+    await run(['--purge', '--yes'], deps());
+    expect([process.exitCode, fs.existsSync(path.join(home, 'member'))]).toEqual([0, false]);
+  });
+
+  for (const [what, linked, target] of [
+    ['a capture folder leads outside it', 'auto-join', 'outside'], ['a spool is a link within it', 'spool/p_linked', 'member-home/member/alternate'],
+    ['a lock file is a link', 'spool/p_1/helper.lock', 'outside/mine.txt'],
+  ] as const) it(`refuses a purge of a home where ${what}, and touches nothing`, async () => {
+    member();
+    for (const dir of ['outside', 'member-home/member/alternate']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, 'mine.txt'), 'kept');
+    }
+    const link = path.join(home, 'member', linked);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(root, target), link, target.endsWith('.txt') ? 'file' : 'junction');
+    await expect(run(['--purge', '--yes'], deps())).rejects.toThrow('is a link');
+    for (const dir of ['outside', 'member-home/member/alternate']) expect(fs.readFileSync(path.join(root, dir, 'mine.txt'), 'utf8')).toBe('kept');
+    expect(fs.existsSync(path.join(home, 'install.json'))).toBe(true);
   });
 
   it('refuses to remove a 1.4 home even with every purge consent flag', async () => {

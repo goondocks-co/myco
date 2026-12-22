@@ -234,7 +234,7 @@ describe('a turn\'s end that ships inline', () => {
     let passStarted = false;
     const deliver = helperPass({ projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid' }, mycoHome, { fetch: rig.fetch });
     const holder = runHelper({
-      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, lingerMs: 0,
+      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, noSuccessor: true, lingerMs: 0,
       pass: async (deadline, o) => { passStarted = true; await Bun.sleep(400); return deliver(deadline, o); },
     });
     while (!passStarted) await Bun.sleep(5);
@@ -255,7 +255,7 @@ describe('a turn\'s end that ships inline', () => {
     let passStarted = false;
     const deliver = helperPass({ projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid' }, mycoHome, { fetch: rig.fetch });
     const holder = runHelper({
-      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, lingerMs: 8_000, deadlineMs: 8_000,
+      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, noSuccessor: true, lingerMs: 8_000, deadlineMs: 8_000,
       pass: async (deadline, o) => { passStarted = true; await Bun.sleep(300); return deliver(deadline, o); },
     });
     while (!passStarted) await Bun.sleep(5);
@@ -280,7 +280,7 @@ describe('a turn\'s end that ships inline', () => {
     let passStarted = false;
     const deliver = helperPass({ projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid' }, mycoHome, { fetch: slowBlobs });
     const holder = runHelper({
-      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, lingerMs: 3_000, deadlineMs: 6_000,
+      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, noSuccessor: true, lingerMs: 3_000, deadlineMs: 6_000,
       pass: async (deadline, o) => { passStarted = true; await Bun.sleep(200); return deliver(deadline, o); },
     });
     while (!passStarted) await Bun.sleep(5);

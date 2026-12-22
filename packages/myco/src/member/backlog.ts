@@ -18,7 +18,8 @@ import { recordTranscriptUnavailable } from './capture-health.js';
  * events go first, and its transcripts ship only once they are all
  * acknowledged, the order the session's own hooks keep. A session whose events
  * or transcripts a transient refusal held is passed over until its wait runs
- * out; an explicit full pass sends them regardless.
+ * out, and one whose transcripts are not due yet (`member/transcript-due.ts`) until they are; an explicit full pass
+ * sends them regardless.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,6 +35,7 @@ import { pointerBehind, pointersOf, readSessionState, retryWaiting, updateSessio
 import { HOLD_ENDS, MemberSpool, type DrainEnd, type DrainOptions, type DrainResult } from './spool.js';
 import { writePrivateFileAtomic } from './store.js';
 import { shipSessionTranscripts, type ShipResult } from './transcript.js';
+import { dueAt, nextTranscriptLook, transcriptsDue } from './transcript-due.js';
 import { flushHeldCapture } from './held.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
@@ -49,7 +51,7 @@ export interface BacklogOptions extends DrainOptions {
   machineId: string;
   /** The session the caller delivers itself; the walk leaves it alone. */
   exclude?: string;
-  /** An explicit full pass: every deferral after a transient refusal ignored, and a session no symbiont is named for searched again. */
+  /** An explicit full pass: every deferral after a transient refusal ignored, every transcript sent whether due or not, and a session no symbiont is named for searched again. */
   rescan?: boolean;
   /** Walk the session written to last first (the member helper's walk): the one whose hook kicked it. */
   newestFirst?: boolean;
@@ -59,14 +61,16 @@ export interface BacklogSession {
   sessionId: string;
   error?: string;
   events?: DrainResult;
-  /** The transcript pass; `no-agent` when no symbiont can be named for the session, `lease` when another process holds it, `deferred` while a transient refusal's wait runs. */
-  transcripts?: ShipResult | 'no-agent' | 'lease' | 'deferred';
+  /** The transcript pass; `no-agent` when no symbiont can be named for the session, `lease` when another process holds it, `deferred` while a transient refusal's wait runs, `waiting` while the session's next send is not due. */
+  transcripts?: ShipResult | 'no-agent' | 'lease' | 'deferred' | 'waiting';
 }
 
 export interface BacklogReport {
   sessions: BacklogSession[];
-  /** Why the walk stopped: `done` when it reached every session and tried each one not waiting after a refusal; `skipped` when it passed one it could not try (latched, or held by another process). */
+  /** Why the walk stopped: `done` when it reached every session and tried each one not waiting after a refusal or for its next send; `skipped` when it passed one it could not try (latched, or held by another process). */
   endedBy: 'done' | 'skipped' | 'budget' | DrainEnd | ShipResult['endedBy'];
+  /** When the first of the transcript bytes the walk held for their next send is due. */
+  heldUntil?: number;
 }
 
 /** Event pass endings that belong to the session alone. Any other answer — unreachable, the credential refused, an older server's quota, the protocol window, the budget — would be the next session's too, so the walk ends there: a mis-deployed server costs one request, not one per session. */
@@ -74,7 +78,7 @@ const EVENTS_CONTINUE: readonly DrainEnd[] = ['drained', 'acked', 'reslice', 'pr
 /** Transcript pass endings that belong to the session alone. */
 const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent', 'refused', 'rejected', 'ordered', 'held'];
 
-export { TAIL_IDLE_MS } from './transcript.js';
+export { TAIL_IDLE_MS } from './transcript-due.js';
 
 /** Whether an event pass offered the session to the Deployment and got the session's own answer, rather than stopping on something every session would meet. */
 export const sessionTried = (events: DrainResult): boolean => events.skipped === undefined && EVENTS_CONTINUE.includes(events.endedBy);
@@ -187,15 +191,24 @@ export function hookDelivered(spool: MemberSpool, sessionId: string, appended: H
 
 /**
  * Whether the session's own transcript has reached `to` on the Deployment, or has nothing left to wait for there: it
- * was replaced or refused for good, it is shorter than `to` names, or it is waiting out a refusal, which no wait inside
- * a hook outlasts.
+ * was replaced or refused for good, it is shorter than `to` names, or it is waiting out a refusal or for its next send,
+ * which no wait inside a hook outlasts.
  */
 function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcriptId: string; atSize: number }, now: number): boolean {
   const state = readSessionState(spool.dir, sessionId);
   const pointer = state.transcript;
   if (pointer === undefined || pointer.transcriptId !== to.transcriptId || pointer.refused !== undefined) return true;
-  if (pointer.nextOffset >= to.atSize || retryWaiting(state.transcriptRetry, now)) return true;
+  if (pointer.nextOffset >= to.atSize || retryWaiting(state.transcriptRetry, now) || transcriptsDue(state, now) !== 'all') return true;
   try { return fs.statSync(pointer.path).size < to.atSize; } catch { return true; }
+}
+
+/** When a pass must next look at any session's transcripts with no hook to ask for it; undefined when none needs it. */
+export function nextBacklogLook(spool: MemberSpool, now: number): number | undefined {
+  const looks = spool.stateSessionIds().flatMap((sessionId) => {
+    const read = spool.peekSessionState(sessionId);
+    return read.ok ? nextTranscriptLook(read.state, now) ?? [] : [];
+  });
+  return looks.length === 0 ? undefined : looks.reduce((first, at) => Math.min(first, at));
 }
 
 /** Deliver the backlog inside `budget`, session by session, until it is delivered, the budget is spent, or an answer says the next session would fare no better. A session's own failure never ends the walk. */
@@ -238,6 +251,10 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
         continue;
       }
       if (opts.rescan !== true && retryWaiting(state.transcriptRetry, now())) { session.transcripts = 'deferred'; continue; }
+      const at = now();
+      const due = opts.rescan === true ? 'all' : transcriptsDue(state, at);
+      if (due !== 'all') report.heldUntil = Math.min(report.heldUntil ?? Infinity, dueAt(state, at));
+      if (due === 'held') { session.transcripts = 'waiting'; continue; }
       const agent = labelSession(spool, sessionId, state, opts.rescan === true);
       if (agent === null) {
         // The bytes and the mark stay: the session is reported, and kept, until a symbiont can be named for it.
@@ -245,7 +262,7 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
         continue;
       }
       const ctx = { agent, sessionId, stage: spool.stagerFor(sessionId), now };
-      const shipped = await spool.withSessionLease(sessionId, () => shipSessionTranscripts(ctx, spool, client, budget, { now, machineId: opts.machineId }));
+      const shipped = await spool.withSessionLease(sessionId, () => shipSessionTranscripts(ctx, spool, client, budget, { now, machineId: opts.machineId, ...(due === 'new' ? { only: due } : {}) }));
       session.transcripts = shipped ?? 'lease';
       if (shipped === null) skipped = true;
       if (shipped !== null && !TRANSCRIPTS_CONTINUE.includes(shipped.endedBy)) { report.endedBy = shipped.endedBy; break; }

@@ -28,7 +28,7 @@ import { projectGoneNotice, hookTakesNotice, autoJoinHold, connectedToolsNotice,
 import { appendPending } from './pending.js';
 import { restoreHeldReceiptsForHook } from './held.js';
 import { ensureJoinedFromCode } from './join-code.js';
-import type { EnvelopeContext, OutboundEvent } from './envelope.js';
+import { mintId, type EnvelopeContext, type OutboundEvent } from './envelope.js';
 import { AGENT_SCRATCH_CAPTURE_NOTICE, assertMemberTranscriptDestination } from './transcript-routing.js';
 import { kickHelper, markWork, runHelper, shipsInline, type KickOutcome, type KickReason } from './helper.js';
 import { hookDelivered, type HookAppended } from './backlog.js';
@@ -320,12 +320,15 @@ export async function runMemberHook(
         else state.siblings[transcriptPath] = next;
       };
       const ask = (): ContextAskRequest | undefined => claimed?.ask ?? outcome.ask;
-      const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond ? (state: SessionState) => {
+      const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond || outcome.ends ? (state: SessionState) => {
         state.agent ??= input.agent;
         state.hookAt = now();
         // A session id that hooks again after its end has resumed.
         if (hookName !== 'session-end') delete state.endedAt;
         outcome.record?.(state);
+        if (outcome.ends !== undefined) state.transcriptEnd = { id: mintId(), at: state.hookAt };
+        // A compaction may rewrite the file, so what it holds now is due now.
+        if (hookName === 'pre-compact') delete state.transcriptsSentAt;
         point(state);
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();

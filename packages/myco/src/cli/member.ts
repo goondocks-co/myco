@@ -57,8 +57,9 @@ import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWord
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
 import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
+import { removeHelperFolder } from '../member/helper.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
-import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, anyRetirement, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
+import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue, type MemberRoutingIdentity } from '../member/routing.js';
 import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js';
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
@@ -102,6 +103,8 @@ export interface MemberCliDeps {
   ask?: (question: string) => Promise<string | null>;
   /** Opens a URL in the browser for `link-github --open`; defaults to the platform opener. */
   openBrowser?: (url: string) => void;
+  /** How long `leave --purge` waits for a helper that is delivering to end. */
+  helperEndMs?: number;
   /** What `join` and `leave` install and remove the worker service through; defaults to this machine's platform. */
   worker?: WorkerServiceDeps;
 }
@@ -1134,22 +1137,32 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
       if (!rootArg || rootArg.startsWith('--')) return fail('--root needs a directory');
     } else return fail(`usage: myco member ${LEAVE_USAGE}`);
   }
+  const purgeCommand = (route: MemberRoutingIdentity): string => commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
+  /** Discards the capture held for a Project while `unconnected` finds no folder that sends through it, unless a helper is still delivering it. */
+  const discard = (route: MemberRoutingIdentity, home: string, unconnected: () => boolean): boolean => {
+    const removed = removeHelperFolder({ ...route, mycoHome: home, timeoutMs: deps.helperEndMs }, (remove) => withRegistryLock(() => unconnected() && remove(), home));
+    if (removed === 'busy') {
+      return fail(`spool kept: Myco is still sending this Project's capture. Run \`${purgeCommand(route)}\` in a few minutes to discard it.`);
+    }
+    if (!removed) return false;
+    out('spool discarded');
+    if (clearJoinRefusals(home)) out('recorded join refusals cleared: a join code is presented again');
+    return true;
+  };
   if (serverUrl !== undefined || projectId !== undefined) {
     if (!purge || rootArg !== undefined || !serverUrl || !admitMemberServerUrl(serverUrl) || !projectId || !isProjectId(projectId)) {
       return fail('usage: myco member leave --purge --server <url> --project <id>');
     }
     const route = { serverUrl, projectId };
     const home = homeFor(deps);
-    return withRegistryLock(() => {
+    const unconnected = (): boolean => {
       const registry = listRegistryEntriesResult(home);
       if (!registry.readable || registry.unavailableEntries || registry.conflicts?.length || registry.entries.some(entry => sameRoutingIdentity(entry, route))) {
         return fail('cannot confirm that no folder is connected to this Project');
       }
-      if (!anyRetirement(route, home) || !listSpoolDestinationsResult(home).destinations.some(entry => sameRoutingIdentity(entry, route))) return fail('only a retired Project can be discarded by address');
-      fs.rmSync(new MemberSpool(route, { mycoHome: home, initialize: false }).dir, { recursive: true });
-      out('retired spool discarded');
-      return true;
-    }, home);
+      return listSpoolDestinationsResult(home).destinations.some(entry => sameRoutingIdentity(entry, route)) || fail('no capture is held for this Project');
+    };
+    return withRegistryLock(unconnected, home) && discard(route, home, unconnected);
   }
   const target = path.resolve(deps.cwd ?? process.cwd(), rootArg ?? '.');
   const folder = repositoryFolder(target);
@@ -1175,13 +1188,18 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     if (selected.status === 'unavailable' && purge) return fail('choose the repository connection with myco member join before purging its capture');
     return selected;
   };
-  /** Discards the Project's spool unless another connected folder still sends through it; answers that folder. Call after the binding is removed, outside the registry lock. */
-  const discardSpool = (entry: RegistryEntry): string | null => {
+  /** Whether no connected folder sends its capture through the spool of `entry`, whose own binding is removed; says which one does. */
+  const unshared = (entry: RegistryEntry): boolean => {
     const dir = new MemberSpool(entry, { mycoHome, initialize: false }).dir;
-    const sharing = listRegistryEntries(mycoHome).find(other => new MemberSpool(other, { mycoHome, initialize: false }).dir === dir);
-    if (sharing !== undefined) return sharing.displayRoot ?? sharing.root;
-    fs.rmSync(dir, { recursive: true, force: true });
-    return null;
+    const sharing = listRegistryEntriesResult(mycoHome).entries.find(other => new MemberSpool(other, { mycoHome, initialize: false }).dir === dir);
+    if (sharing !== undefined) out(`spool kept: ${sharing.displayRoot ?? sharing.root} is connected to the same Project and sends its capture through it`);
+    return sharing === undefined;
+  };
+  /** Whether every connection can be read and names one Project: one that does not may send its capture through the same spool. */
+  const readable = (entry: RegistryEntry): boolean => {
+    const registry = listRegistryEntriesResult(mycoHome);
+    return registry.readable && !registry.unavailableEntries && !registry.conflicts?.length
+      || fail(`spool kept: the connection of a folder cannot be read or is in conflict, and it may use the same Project. Run \`${purgeCommand(entry)}\` once it can be.`);
   };
   let entry: RegistryEntry | null;
   if (absent) {
@@ -1246,17 +1264,11 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
       const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
       const signIn = readDeploymentMembershipResult(entry.serverUrl, mycoHome).status === 'present' ? '' : `Sign in with \`myco login ${deploymentUrl(entry.serverUrl)}\` first. `;
       out(`spool kept: ${depth} session file(s).${depth === 0 ? '' : ` ${signIn}Send them with \`${drain}\`.`}`);
-    } else out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or to discard them (\`myco member leave --purge\`)`);
+    } else out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or run \`${purgeCommand(entry)}\` to discard them`);
     return true;
   }
-  const sharing = discardSpool(entry);
-  if (sharing !== null) {
-    out(`spool kept: ${sharing} is connected to the same Project and sends its capture through it`);
-    return true;
-  }
-  out('spool discarded');
-  if (clearJoinRefusals(mycoHome)) out('recorded join refusals cleared: a join code is presented again');
-  return true;
+  const route = entry;
+  return readable(route) && (!unshared(route) || discard(route, mycoHome, () => readable(route) && unshared(route)));
 }
 
 function readStdin(deps: MemberCliDeps): string {
@@ -1348,7 +1360,7 @@ export function backlogLines(projectId: string, backlog: BacklogReport): string[
   return backlog.sessions.map(({ sessionId, events: r, transcripts: t }) => {
     const parts: string[] = [];
     if (r) parts.push(`sent ${r.sent}, acked ${r.acked}, refused ${r.refused}, remaining ${r.remaining}${r.skipped ? ` (skipped: ${r.skipped})` : ''}${r.endedBy !== 'drained' ? ` — ended by ${r.endedBy}` : ''}`);
-    if (t !== undefined) parts.push(typeof t === 'string' ? `transcript ${t === 'lease' ? 'held by another process' : t === 'deferred' ? 'waiting after a refusal' : 'names no symbiont; left undelivered'}` : `transcript segments ${t.shipped}${t.endedBy !== 'done' ? ` — ended by ${t.endedBy}` : ''}`);
+    if (t !== undefined) parts.push(typeof t === 'string' ? `transcript ${t === 'lease' ? 'held by another process' : t === 'deferred' ? 'waiting after a refusal' : t === 'waiting' ? 'waiting for its next send' : 'names no symbiont; left undelivered'}` : `transcript segments ${t.shipped}${t.endedBy !== 'done' ? ` — ended by ${t.endedBy}` : ''}`);
     return `${projectId} ${sessionId}: ${parts.join('; ')}`;
   });
 }
@@ -1873,7 +1885,7 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      the Myco tools installed for all projects. Capture not yet sent is kept; --purge discards
                      it, unless another connected folder sends to the same Project.
   leave --purge --server <url> --project <id>
-                     Discard capture held for a retired Project with no connected folder.`,
+                     Discard capture held for a Project with no connected folder.`,
     run: async (rest, deps) => { await runLeave(rest, deps); },
   },
   'routing-key': {

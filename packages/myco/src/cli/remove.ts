@@ -14,6 +14,7 @@ import { prepareMemberSkillRemoval, skillsFolder } from '../symbionts/member-ski
 import { folderWords, harnessSettingsFolders, removeRegistrationDirectories } from '../symbionts/settings-folders.js';
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
+import { withHelpersEnded } from '../member/helper.js';
 import { sweepWorkerServices, type WorkerServiceDeps } from './worker-service.js';
 import { pathWithin } from '@myco/utils/path-within.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
@@ -43,6 +44,8 @@ interface RemoveDeps {
   mycoHome?: string;
   worker?: WorkerServiceDeps;
   confirm?: typeof confirmDestructive;
+  /** How long `--purge` waits for a helper that is delivering to end. */
+  helperEndMs?: number;
 }
 
 const LEGACY_HOME_ENTRIES = ['groves', 'myco.db', 'config.yaml', 'myco.yaml', 'service'];
@@ -232,7 +235,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     process.exitCode = 1;
     return;
   }
-  const remove = (): void => {
+  const remove = (letDelete: () => void = () => {}): void => {
     assertUnchangedHome();
     const sweep = sweepWorkerServices({ ...deps.worker, mycoHome: home }, { onlyThisHome: true });
     for (const unit of sweep.kept) console.log(`Preserved ${unit.unitFile}: ${unit.reason}`);
@@ -249,6 +252,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     if (problems.size > 0) return;
     if (purge) removeProjectPinTrust(canonical);
     if (purge && fs.existsSync(canonical)) {
+      letDelete();
       for (const entry of deletions.filter(entry => entry !== 'install.json')) {
         if (losses.length > 0 && entry === 'server') {
           const server = path.join(canonical, entry);
@@ -260,13 +264,20 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     }
   };
   // Serving and provisioning hold these same leases for their entire operation.
-  if (purge && losses.length > 0) {
+  const removeUnderLeases = (letDelete: () => void): void => {
+    if (losses.length === 0) { remove(letDelete); return; }
     withCloudflareOperation(canonical, () => {
       const local = path.join(canonical, 'server', 'local');
-      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(remove);
-      else remove();
+      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(() => remove(letDelete));
+      else remove(letDelete);
     });
-  } else remove();
+  };
+  if (!purge) remove();
+  else if (withHelpersEnded(canonical, removeUnderLeases, deps.helperEndMs).length > 0) {
+    console.error(`myco remove: Myco is still sending capture from this machine. Nothing was removed. Run \`myco remove --purge${allowLoss ? ' --allow-deployment-loss' : ''}\` again in a few minutes.`);
+    process.exitCode = 1;
+    return;
+  }
   for (const problem of problems.values()) console.warn(`myco remove: ${problem}`);
   reconciliation.throwUnexpected();
   if (problems.size > 0) {

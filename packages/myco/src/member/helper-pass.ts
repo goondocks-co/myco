@@ -4,9 +4,9 @@ import { resumeRetirement } from './project-gone.js';
  * retention. What a detached helper runs, and what a hook that must deliver
  * before it exits runs in its own process (`--ship inline`, or a helper it could not start apart from itself).
  */
-import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, type DrainEntryBacklogOptions } from './backlog.js';
+import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, nextBacklogLook, type DrainEntryBacklogOptions } from './backlog.js';
 import { deadlineBudget } from './budget.js';
-import type { HelperPass } from './helper.js';
+import { earliest, type HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
 import { environmentTokenId, type RegistryEntry } from './registry.js';
 import { applySpoolRetention } from './retention.js';
@@ -61,13 +61,17 @@ function buildHelperPass(
     if (backlogResult.status === 'rejected') throw backlogResult.reason;
     const backlog = backlogResult.value;
     const prefetched = contextResult.status === 'fulfilled' ? contextResult.value : null;
-    // Everything delivered (no journal and no transcript left behind): the state of sessions delivered long ago may go.
-    const delivered = backlog.endedBy === 'done' && spool.sessionIds().length === 0 && spool.transcriptBacklogIds().length === 0;
+    // Everything delivered but what waits for its next send: the state of sessions delivered long ago may go.
+    const waiting = new Set(backlog.sessions.flatMap((s) => (s.transcripts === 'waiting' ? [s.sessionId] : [])));
+    const delivered = backlog.endedBy === 'done' && spool.sessionIds().length === 0 && spool.transcriptBacklogIds().every((id) => waiting.has(id));
     applySpoolRetention(spool, now(), { delivered });
     const shipped = backlog.sessions.reduce((n, s) => n + (s.events?.acked ?? 0) + (typeof s.transcripts === 'object' ? s.transcripts.shipped : 0), 0);
     const context = prefetched === null || prefetched.asked === 0 ? '' : `; context ${prefetched.answered} of ${prefetched.asked} served`;
     process.stderr.write(`[myco] helper: pass over ${backlog.sessions.length} session(s), ${shipped} record(s) and segment(s) delivered${force ? ' (past the offline latch)' : ''}${context}, ended by ${backlog.endedBy}\n`);
-    return { more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget' };
+    return {
+      more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget',
+      nextLook: () => earliest(backlog.heldUntil, nextBacklogLook(spool, now())),
+    };
   };
 }
 

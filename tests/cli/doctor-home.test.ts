@@ -663,6 +663,8 @@ describe('home doctor', () => {
     ]);
     expect(affectedRows(rows, kept)).toEqual(keptRows);
     spool.append('waiting', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));
+    // Transcript bytes inside their send interval are up to date.
+    updateSessionState(spool.dir, 'waiting', state => { Object.assign(state, { transcriptsSentAt: now, transcript: { path: import.meta.path, transcriptId: 'tx', inode: 0, nextOffset: 1, parsedSize: 0 } }); });
     expect(affectedRows((await output(['--all'])).lines, gone)[1]).toContain('1 Project session(s) waiting to deliver (1 with events, 0 with transcripts)');
     const warnings: string[] = [];
     expect(await runLeave(['--root', gone], { ...deps, stdout: () => {}, stderr: line => warnings.push(line),

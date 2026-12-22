@@ -533,6 +533,17 @@ describe('a helper that ends with the harness, found by a later kick', () => {
   });
 });
 
+it('starts no successor when a purge tells it to stop at its deadline', async () => {
+  const { stop } = helperPaths(PROJECT, mycoHome, 'https://s');
+  const clock = fakeTime();
+  const result = await runHelper({
+    projectId: PROJECT, serverUrl: 'https://s', mycoHome, ...clock, deadlineMs: 10_000, lingerMs: 0, spawn: () => { throw new Error('no successor'); },
+    sleep: async (ms) => { await clock.sleep(ms); fs.writeFileSync(stop, ''); },
+    pass: async () => ({ nextLook: () => Number.MAX_SAFE_INTEGER }),
+  });
+  expect(result).toEqual({ endedBy: 'stopped', passes: 1 });
+});
+
 describe('the sweep a helper ends with', () => {
   it('kicks every other project holding undelivered work, once a sweep interval, and none with nothing waiting or latched offline', async () => {
     const rig = await memberRig();

@@ -66,7 +66,7 @@ export function runHelperHere(args: readonly string[]): DetachedStart {
   const run = current;
   if (run === null) throw new Error('runHelperHere runs a helper inside a runHook call');
   const verb = args.slice(args.indexOf('helper') + 1);
-  run.helpers.push(runHelperVerb(verb, { fetch: run.fetch, now: run.now, lingerMs: 0, keepStderr: true, spawn: run.spawn }).catch((err: unknown) => err));
+  run.helpers.push(runHelperVerb(verb, { fetch: run.fetch, now: run.now, lingerMs: 0, waits: false, keepStderr: true, spawn: run.spawn }).catch((err: unknown) => err));
   return { started: true, pid: process.pid };
 }
 

@@ -85,7 +85,7 @@ export interface SessionState {
   /** Capture receipt → canonical prompt id for every prompt this session has captured. */
   prompts: Record<string, string>;
   transcript?: TranscriptPointer;
-  /** Prior managed transcript files for the same primary session, keyed by path. */
+  /** Prior transcript files of the same primary session, keyed by path: a managed one, or any that still held unsent bytes. */
   continuations?: Record<string, TranscriptPointer>;
   /** The subagent transcripts found beside the session's own, keyed by path; each ships under its own pointer with role `subagent`. */
   siblings: Record<string, TranscriptPointer>;
@@ -124,6 +124,16 @@ export interface SessionState {
   transcriptRetry?: RefusalRetry;
   /** When a backlog walk may send this session's spooled events again after a transient refusal held them, and the wait that set it. */
   eventRetry?: RefusalRetry;
+  /**
+   * When the session's transcripts were last sent, all of them together: while a turn runs, the next bytes leave
+   * `TRANSCRIPT_SEND_INTERVAL_MS` later (`member/transcript-due.ts`).
+   */
+  transcriptsSentAt?: number;
+  /**
+   * The latest end of a turn or of the session. Until `sent`, everything written to its transcripts leaves on the next
+   * pass. A pass marks only the end it read before it sent, so an end that lands meanwhile keeps its own send.
+   */
+  transcriptEnd?: { id: string; at: number; sent?: true };
   /** When this session first appended to the spool; the clock retention measures from until an acknowledgement arrives. */
   startedAt?: number;
   /**
@@ -347,7 +357,7 @@ export function writeSessionStateUnlocked(store: SessionStore, sessionId: string
   const previous = readSessionStateResultUnlocked(spoolDir, sessionId);
   const prior = previous.ok ? previous.state.transcript : undefined;
   if (prior !== undefined && state.transcript !== undefined && prior.path !== state.transcript.path &&
-      isMemberOwnedTranscriptPath(prior.path)) {
+      (isMemberOwnedTranscriptPath(prior.path) || pointerBehind(prior))) {
     state.continuations = { ...(previous.ok ? previous.state.continuations : {}), ...state.continuations, [prior.path]: prior };
   }
   if (state.promptRecall || state.contextAsks) {
