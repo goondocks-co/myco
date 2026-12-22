@@ -3,7 +3,7 @@ import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
-import { ApiError, fetchJson, postJson, SignedOutError } from '../lib/api';
+import { ApiError, fetchJson, fetchText, postJson } from '../lib/api';
 import { usePaged, type Page } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
 import { live } from '../lib/live';
@@ -754,12 +754,7 @@ export function useTranscriptPieces(projectId: string, sessionId: string, initia
 export function useProcessedText(projectId: string, ref: ProcessedBodyRef, revision: string) {
   return useQuery({
     queryKey: ['processed-text', projectId, ref.kind, ref.id, revision, processedBodyUrl(projectId, ref)],
-    queryFn: async ({ signal }) => {
-      const res = await fetch(processedBodyUrl(projectId, ref), { credentials: 'same-origin', signal });
-      if (res.status === 401) throw new SignedOutError();
-      if (!res.ok) throw new ApiError(res.status, null);
-      return res.text();
-    },
+    queryFn: ({ signal }) => fetchText(processedBodyUrl(projectId, ref), signal),
     ...live('still'),
   });
 }

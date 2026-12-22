@@ -1,7 +1,7 @@
 import type { NeedsYouProps } from '../features/today/NeedsYou';
 import { useRef } from 'react';
 import type { MaintenanceOutcome } from '../features/admin/health/wire';
-import { backupFailedItems, backupUnchecked, SERVER_READS, storedKeyItems, storeCheckItems, type ServerItemsRead } from '../features/today/server-items';
+import { backupFailedItems, backupUnchecked, SERVER_READS, serverUpdateItems, storedKeyItems, storeCheckItems, type ServerItemsRead } from '../features/today/server-items';
 import { isArchived } from '../lib/api';
 import { useAttention } from './use-attention';
 import { useHeldRead } from './use-held-read';
@@ -9,19 +9,22 @@ import { useMaintenance } from './use-maintenance';
 import { permissionOf, useMe } from './use-me';
 import { useProjects } from './use-projects';
 import { useRecovery } from './use-recovery';
+import { useServerUpdate } from './use-server-update';
 import { useStatus } from './use-status';
 import { useUncaptured } from './use-uncaptured';
 
 /**
  * What needs an admin beside the attention answer: store checks that found a problem, stored keys that were rejected,
- * and a failed automatic backup. A failed refresh keeps what was read and names the read; a store check's finding
+ * a failed automatic backup and a server update that did not go through. A failed refresh keeps what was read and names the read; a store check's finding
  * stays while a new run of it is under way.
  */
 export function useServerItems({ enabled }: { enabled: boolean }): ServerItemsRead & { refetch: () => void } {
   const statusQuery = useStatus({ enabled });
   const maintenanceQuery = useMaintenance({ enabled });
   const recoveryQuery = useRecovery({ enabled });
+  const updateQuery = useServerUpdate({ enabled });
   const status = useHeldRead(statusQuery);
+  const update = useHeldRead(updateQuery);
   const maintenance = useHeldRead(maintenanceQuery);
   const recovery = useHeldRead(recoveryQuery);
   const findings = useRef(new Map<string, MaintenanceOutcome>());
@@ -41,18 +44,21 @@ export function useServerItems({ enabled }: { enabled: boolean }): ServerItemsRe
       ...storeCheckItems(maintenance.data, findings.current),
       ...storedKeyItems(status.data),
       ...backupFailedItems(recovery.data),
+      ...serverUpdateItems(update.data),
     ],
     checking: [
       ...(maintenance.data === undefined && maintenance.pending ? [SERVER_READS.storeChecks] : []),
       ...(status.data === undefined && status.pending ? [SERVER_READS.storedKeys] : []),
       ...(recovery.data === undefined && recovery.pending ? [SERVER_READS.backups] : []),
+      ...(update.data === undefined && update.pending ? [SERVER_READS.updates] : []),
     ],
     unchecked: [
       ...(maintenance.error === null ? [] : [SERVER_READS.storeChecks]),
       ...(keysUnread ? [SERVER_READS.storedKeys] : []),
       ...(recovery.error !== null || backupUnchecked(recovery.data) ? [SERVER_READS.backups] : []),
+      ...(update.error === null ? [] : [SERVER_READS.updates]),
     ],
-    refetch: () => { void statusQuery.refetch(); void maintenanceQuery.refetch(); void recoveryQuery.refetch(); },
+    refetch: () => { void statusQuery.refetch(); void maintenanceQuery.refetch(); void recoveryQuery.refetch(); void updateQuery.refetch(); },
   };
 }
 

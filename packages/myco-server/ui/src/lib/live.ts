@@ -9,8 +9,9 @@
  * - **`follows`**: a page's other reads re-read only when the heartbeat's marks they follow move — `runs` when a run
  *   starts, finishes, queues or fails, `sessions` when capture arrives or transcript publication changes, `knowledge` when a spore is written, edited,
  *   retired or deleted or a plan changes, `recovery` when a backup attempt starts, advances or settles, `fleet` when a
- *   runner's state changes, `attention` when a notice no other mark covers appears or clears. A member's move for the
- *   projects they may read alone, and `recovery` and `attention` are an administrator's. A page never polls a window of history by the clock. `until`
+ *   runner's state changes, `attention` when a notice no other mark covers appears or clears, `updates` when a server
+ *   update, a release seen or the update settings change. A member's move for the projects they may read alone, and
+ *   `recovery`, `attention` and `updates` are an administrator's. A page never polls a window of history by the clock. `until`
  *   adds the instant the answer goes stale by time alone (a live session falling quiet), so it is read again then
  *   even when nothing is stored.
  * - **`whileMoving`**: one read of work in motion (a running run, a switch, KPI historical measurement) is read every
@@ -61,7 +62,7 @@ interface StillOptions {
   refetchOnWindowFocus?: boolean;
   refetchOnReconnect?: boolean;
   staleTime?: number;
-  meta?: { follows: readonly Mark[] };
+  meta?: { follows: readonly Mark[] } | { heavy: true };
 }
 
 /** The query options a freshness stands for. */
@@ -76,7 +77,7 @@ export function live(freshness: PagedFreshness): StillOptions;
 export function live<T>(freshness: Freshness<T>): LiveOptions<T>;
 export function live<T>(freshness: Freshness<T>): LiveOptions<T> {
   if (freshness === 'still') return { refetchInterval: false };
-  if (freshness === 'heavy') return { refetchInterval: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: 5 * 60_000 };
+  if (freshness === 'heavy') return { meta: { heavy: true }, refetchInterval: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: 5 * 60_000 };
   if ('follows' in freshness) {
     const { follows, until } = freshness;
     if (until === undefined) return { refetchInterval: false, meta: { follows } };

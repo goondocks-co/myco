@@ -5,7 +5,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
 import { Button, buttonVariants, Card } from '../design';
 import { useIdentityMutation, useMe } from '../hooks/use-me';
-import { ApiError, postJson, SignedOutError } from '../lib/api';
+import { ApiError, postJson, SignedOutError, isServerUpdating, NOT_SAVED } from '../lib/api';
 import { memberLabel } from '../lib/member-name';
 import { clearPendingLink, holdPendingLink, readPendingLink } from '../lib/pending-link';
 import { PROJECTS_PATH } from '../routes/nav';
@@ -133,6 +133,7 @@ function refusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const code = (err.body as { error?: unknown } | null)?.error;
     if (typeof code === 'string' && LINK_REFUSALS[code]) return LINK_REFUSALS[code];
+    if (isServerUpdating(err)) return NOT_SAVED;
     return `The server refused (${err.status}). Ask whoever gave you the link for a fresh one, then open it.`;
   }
   return 'Could not reach the server. Reload this page to try again.';

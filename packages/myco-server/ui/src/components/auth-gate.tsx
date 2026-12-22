@@ -4,8 +4,10 @@ import { Button, ReadState } from '../design';
 import { useMe } from '../hooks/use-me';
 import { ApiError, SignedOutError } from '../lib/api';
 import { viewerOf } from '../lib/query-client';
+import { useServerUpdating } from '../hooks/use-server-updating';
 import { readPendingLink } from '../lib/pending-link';
 import { SignedOut } from '../pages/SignedOut';
+import { ServerUpdatingScreen } from './server-updating';
 
 /** The paths rendered whether or not anyone is signed in. */
 const PUBLIC_PATHS: ReadonlySet<string> = new Set(['/link', '/join', '/device']);
@@ -36,7 +38,8 @@ function Unreachable({ retry }: { retry: () => void }) {
  *
  * Nothing under it mounts until `GET /auth/me` has answered: no navigation, no
  * page, no data request. Signed out, the sign-in page is all there is; a
- * server that does not answer gets the unreachable state. Two paths render
+ * server that does not answer gets the unreachable state, and one that says it
+ * is updating is said to be. Two paths render
  * whatever the answer: `/link` holds an identity-link key that must survive the
  * sign-in the visitor is about to do, and decides its own states from the same
  * query; `/join` hands an invitation to a machine, which needs no sign-in, so
@@ -46,9 +49,11 @@ function Unreachable({ retry }: { retry: () => void }) {
 export function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const me = useMe({ enabled: !SESSIONLESS_PATHS.has(location.pathname), recover: true });
+  const updating = useServerUpdating();
   if (me.error instanceof ApiError && me.error.code === 'sign_in_unconfigured') return <SignedOut unconfigured />;
   if (PUBLIC_PATHS.has(location.pathname) || (location.pathname === '/' && readPendingLink() !== null)) return <>{children}</>;
   if (me.error instanceof SignedOutError) return <SignedOut />;
+  if (me.data === undefined && updating) return <ServerUpdatingScreen />;
   if ((me.error ?? me.failureReason) && me.data === undefined) return <Unreachable retry={() => { void me.refetch(); }} />;
   if (me.isPending) return <Splash />;
   return <ReadState data={me.data} pending={me.isPending} error={me.error} onRetry={() => void me.refetch()} label="sign-in">{held => <Fragment key={viewerOf(held)}>{children}</Fragment>}</ReadState>;

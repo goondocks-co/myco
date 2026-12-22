@@ -31,10 +31,13 @@ export const requestServerUpdate = (db: RelationalStore, actor: string, now: num
 export const cancelServerUpdate = (db: RelationalStore, actor: string, now: number, id: string) =>
   first(db, cancel.bind(id, now, actor));
 
+/** The Myco release a machine's member last reported, off its claim under `alias`. */
+export const memberRelease = (alias: string): string => `json_extract(${alias}.settings_cached_values,'$."$updates".release')`;
+
 const operator = read<[], NonNullable<ServerUpdateState['operator']> & { newestRelease: string | null }>({
   name: 'serverUpdates.operator', sql: `SELECT o.machine_id machineId,o.member_id memberId,o.bound_at boundAt,
     o.last_seen_at lastSeenAt,o.newest_release newestRelease,
-    json_extract(c.settings_cached_values,'$."$updates".release') memberRelease
+    ${memberRelease('c')} memberRelease
     FROM server_operator o LEFT JOIN machine_claims c ON c.machine_id=o.machine_id AND c.member_id=o.member_id`,
 });
 const last = read<[], NonNullable<ServerUpdateState['lastRequest']>>({
@@ -50,6 +53,14 @@ export async function readServerUpdates(db: RelationalStore) {
   const { newestRelease, ...binding } = held;
   return { newestRelease, operator: binding, lastRequest };
 }
+
+const changes = read<[], Record<string, string | number | null>>({
+  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at
+    FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
+    LEFT JOIN server_update_requests r ON r.rowid=(SELECT MAX(rowid) FROM server_update_requests)`,
+});
+/** What an administrator's reads of server updates answer from, as one text that differs once any of it does; a machine's contact alone changes nothing. */
+export const serverUpdateChanges = async (db: RelationalStore): Promise<string> => JSON.stringify(Object.values(await first(db, changes.bind()) ?? {}));
 
 const contact = (name: string, predicate: string) => ({
   matches: read<[string, string | null], { generation: string }>({

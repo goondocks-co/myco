@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RawClaimOutcome, RawClaimPreview } from '@goondocks/myco-shared/raw-claims';
 import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Input, LoadingState, type DataTableColumn } from '../../../design';
-import { ApiError, fetchJson, postJson } from '../../../lib/api';
+import { ApiError, fetchJson, postJson, isServerUpdating } from '../../../lib/api';
 import { formatDateTime } from '../../../lib/format';
 import { projectPath } from '../../../routes/nav';
 import { AdminSection } from '../AdminFrame';
@@ -29,7 +29,7 @@ function claimError(error: unknown): string {
     if (error.code === 'revision_conflict') return 'Nothing changed: the raw data changed while this was open. Close this and review the refreshed list.';
     if (error.code === 'backfill_pending') return 'Nothing changed: Myco is still working out who uploaded what. Wait for it to finish, then review the list again.';
     if (error.code === 'not_owner') return 'Nothing changed: only this server’s recorded owner can take ownership of this data.';
-    return `Nothing changed: the server refused (${error.status}).`;
+    return isServerUpdating(error) ? 'Nothing changed. You can try it again.' : `Nothing changed: the server refused (${error.status}).`;
   }
   return 'Nothing changed: the server could not be reached. Close this and try again.';
 }

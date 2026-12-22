@@ -1,0 +1,159 @@
+/**
+ * A server update in words: which release is out, where the last request stands and what to do next. Every state,
+ * result, reason and refusal in the shared contract has a sentence here, and a word a newer server sends that this page
+ * does not know gets a general one. The next step is the server's own sentence, shown as sent.
+ */
+import type { UpdateConflict, UpdateReason } from '@goondocks/myco-shared/server-update';
+import { agoWords } from '@goondocks/myco-shared/time-words';
+import { errorWords, type Tone } from '../../../design';
+import { ApiError } from '../../../lib/api';
+import type { ServerUpdateRequest, ServerUpdateState } from './wire';
+
+/** What updates the server from the machine that set it up, and what says there where an update stands. */
+export const UPDATE_COMMAND = 'myco server update';
+export const STATUS_COMMAND = 'myco server status';
+const MACHINE_UPDATE_COMMAND = 'myco update';
+
+/** The machine that keeps the server up to date, where its name is not known. */
+export const OPERATOR = 'the machine that keeps this server up to date';
+
+const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** The release the server runs, as a name. */
+export const releaseName = (release: string): string => (release === 'source' ? 'a development build' : release);
+
+/** Whether a newer release is out: the server names one only when it is newer than its own, or the same. */
+export function newerRelease({ newestRelease, release }: Pick<ServerUpdateState, 'newestRelease' | 'release'>): string | null {
+  return newestRelease === release ? null : newestRelease;
+}
+
+/** The channel the server follows and the newest release seen on it. */
+export function releaseWords(state: Pick<ServerUpdateState, 'channel' | 'newestRelease' | 'release'>): string {
+  const channel = typeof state.channel === 'string' ? `It follows the ${state.channel} channel. ` : '';
+  const newer = newerRelease(state);
+  if (newer !== null) return `${channel}${newer} is available.`;
+  return `${channel}${state.newestRelease === null ? 'No newer release has been seen.' : 'Up to date.'}`;
+}
+
+const REASONS: Readonly<Record<UpdateReason, string>> = {
+  manual_update: 'This server can’t update itself.',
+  invalid_release: 'That isn’t a published Myco release.',
+  older_release: 'That release is older than the one this server runs.',
+  wrong_channel: 'That release isn’t on this server’s channel.',
+  invalid_serving_release: 'Which release this server runs couldn’t be read.',
+  unsupported_protocol: 'The machine’s own Myco can’t carry out this request.',
+  unavailable: 'The release couldn’t be found for that machine.',
+  login_required: 'The machine’s login has ended.',
+  missing_permission: 'The machine’s account isn’t allowed to update this server.',
+  verification_failed: 'The release didn’t pass its checks, so it wasn’t installed.',
+  update_failed: 'The update didn’t finish.',
+  recovery_required: 'The update stopped part way.',
+  abandoned: 'The update was given up before it finished.',
+};
+const UNKNOWN_REASON = 'The server gave a reason this page doesn’t know.';
+
+/** Why an update ended as it did, and the server's next step; empty for one that went well. */
+function whyWords({ reason, nextStep }: Pick<ServerUpdateRequest, 'reason' | 'nextStep'>): string {
+  const why = reason === null ? null : typeof reason === 'string' ? REASONS[reason] : UNKNOWN_REASON;
+  return [why, nextStep === null || typeof nextStep === 'string' ? nextStep : nextStep.text].filter((part) => part !== null).join(' ');
+}
+
+/** The reasons whose next step is on this page. */
+const ANSWERED_HERE: ReadonlySet<ServerUpdateRequest['reason']> = new Set<UpdateReason>(['invalid_release', 'older_release', 'wrong_channel']);
+
+/** What only the machine can say or do about a refusal, as a command to run there; null where the next step is on this page. */
+function refusedCommand(reason: ServerUpdateRequest['reason']): string | null {
+  if (ANSWERED_HERE.has(reason)) return null;
+  if (reason === 'manual_update') return UPDATE_COMMAND;
+  return reason === 'unsupported_protocol' ? MACHINE_UPDATE_COMMAND : STATUS_COMMAND;
+}
+
+/** Where the last request stands: a word for its chip, one sentence, what to do about it, and a command where only a machine can act. */
+export interface RequestWords { answer: string; tone: Tone; title: string; detail: string; command: string | null }
+
+/** Who the words name: the machine that updates the server and when it was last in contact, and a member by id. */
+export interface RequestNames { machine: string | null; now: number; member: (id: string) => string }
+type RequestState = Pick<ServerUpdateState, 'channel' | 'manualUpdate' | 'operator'>;
+
+/** Whether a waiting request names a channel the server no longer follows, so the machine will refuse it. */
+const offChannel = (request: ServerUpdateRequest, { channel }: Pick<ServerUpdateState, 'channel'>): boolean =>
+  typeof request.channel === 'string' && typeof channel === 'string' && request.channel !== channel;
+
+/** What a waiting request waits for, and what the machine does with it: it is checked at its next contact, not promised. */
+function waitingWords(request: ServerUpdateRequest, server: RequestState, { machine, now }: RequestNames): string {
+  if (server.manualUpdate !== undefined) return `This server can’t be updated from here. ${server.manualUpdate}`;
+  const seen = server.operator?.lastSeenAt ?? null;
+  const waits = `Waiting for ${machine ?? OPERATOR}, ${seen === null ? 'not seen yet' : `last seen ${agoWords(seen, now)}`}.`;
+  if (offChannel(request, server)) return `${waits} It will refuse this request: the release was asked for on the ${String(request.channel)} channel, and the server now follows ${String(server.channel)}. Cancel it.`;
+  return `${waits} That machine checks the request when it is next in contact.`;
+}
+
+export function requestWords(request: ServerUpdateRequest, server: RequestState, names: RequestNames): RequestWords {
+  const { machine, now, member } = names;
+  const { release, state, result } = request;
+  const asked = `${request.requestedBy === null ? 'Automatic updates' : sentence(member(request.requestedBy))} asked for it ${agoWords(request.requestedAt, now)}.`;
+  const words = (answer: string, tone: Tone, title: string, detail: string, command: string | null = null): RequestWords =>
+    ({ answer, tone, title, detail: [detail, asked].filter((part) => part !== '').join(' '), command });
+  const settled = (at: number | null): string => (at === null ? '' : ` ${agoWords(at, now)}`);
+  if (state === 'pending') return words('Waiting', offChannel(request, server) ? 'warn' : 'neutral', `Update to ${release}`, waitingWords(request, server, names));
+  if (state === 'cancelled') {
+    return words('Cancelled', 'neutral', `Update to ${release}`,
+      `${request.cancelledBy === null ? 'Cancelled' : `${sentence(member(request.cancelledBy))} cancelled it`}${settled(request.cancelledAt)}. Nothing was changed.`);
+  }
+  if (state === 'accepted' && result === null) {
+    return words('Updating', 'neutral', `Updating to ${release}`, `${sentence(machine ?? OPERATOR)} started it${settled(request.acceptedAt)}.`);
+  }
+  const why = whyWords(request);
+  switch (result) {
+    case 'updated': return words('Updated', 'ok', `Updated to ${release}${settled(request.reportedAt)}`, '');
+    case 'no_update': return words('No change', 'ok', `This server already ran ${release}`, 'Nothing was installed.');
+    case 'refused': return words('Refused', 'warn', `The update to ${release} was refused${settled(request.reportedAt)}`, why, refusedCommand(request.reason));
+    case 'failed': return words('Failed', 'bad', `The update to ${release} failed${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
+    case 'abandoned': return words('Given up', 'warn', `The update to ${release} was given up${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
+    case 'recovery_needed':
+      return words('Needs recovery', 'bad', `The update to ${release} needs recovery`, `${why} Nothing else can be asked for here until it is settled.`, UPDATE_COMMAND);
+    case null: default:
+      return words('Not known', 'neutral', `Update to ${release}`, `How it stands isn’t something this page knows. ${why}`.trim(), STATUS_COMMAND);
+  }
+}
+
+type Cause = UpdateConflict['cause'];
+const CONFLICTS: Readonly<Record<Exclude<Cause, 'manual_update'>, string>> = {
+  invalid_release: `${REASONS.invalid_release} Check again when a newer release is listed.`,
+  older_release: 'This server already runs a newer release. There is nothing to update.',
+  wrong_channel: 'The server’s channel changed since this page read it. Look at the release now listed, then ask again.',
+  invalid_serving_release: `${REASONS.invalid_serving_release} Run ${STATUS_COMMAND} on ${OPERATOR}.`,
+  no_operator: `No machine keeps this server up to date. Run ${UPDATE_COMMAND} on the machine that set it up.`,
+  request_open: 'An update is already waiting or running. Let it finish, or cancel it if it is still waiting.',
+  serving_mismatch: `The server and ${OPERATOR} disagree on which release is running. Run ${STATUS_COMMAND} on that machine.`,
+  not_pending: 'It is no longer waiting, so it can’t be cancelled. Where it stands now is shown here.',
+  observation_changed: 'Something about this server changed while you asked. Look at what is shown now, then ask again.',
+};
+
+/** What the server said when it would not start or cancel an update, and what to do about it. */
+export function updateRefusal(error: unknown): string {
+  if (!(error instanceof ApiError) || error.code !== 'update_conflict') return `${errorWords(error).title.replace(/\.$/, '')}.`;
+  const { cause, nextStep } = error.body as { cause?: unknown; nextStep?: unknown };
+  const sent = typeof nextStep === 'string' ? nextStep : null;
+  if (cause === 'manual_update') return `${REASONS.manual_update} ${sent ?? `Run ${UPDATE_COMMAND} on its machine.`}`;
+  if (typeof cause === 'string' && Object.hasOwn(CONFLICTS, cause)) return [CONFLICTS[cause as keyof typeof CONFLICTS], sent].filter(Boolean).join(' ');
+  return `The server would not do that now. ${sent ?? 'Look at what is shown now, then try again.'}`;
+}
+
+/** What cancelling a waiting request does, and whether the same release can be asked for again as things stand. */
+export function cancelWords(release: string, state: ServerUpdateState): string {
+  const stopped = `The update to ${release} won’t start, and nothing on the server changes.`;
+  if (state.manualUpdate !== undefined) return `${stopped} ${state.manualUpdate}`;
+  if (newerRelease(state) !== release) return stopped;
+  return `${stopped} ${state.automatic
+    ? 'This means not now: automatic updates are on, so the same release can be asked for again at the next daily check.'
+    : 'You can ask for it again while it is the newest release.'}`;
+}
+
+/** What automatic updates do, whether they can run here, and what turning them off cancels. */
+export function automaticNote(state: Pick<ServerUpdateState, 'manualUpdate' | 'operator'>): string {
+  const off = 'Turning this off cancels an automatic update that is still waiting.';
+  if (state.manualUpdate !== undefined) return `Automatic updates do not run on this server. ${off}`;
+  return `Asks for a newer release at the daily check.${state.operator === null ? ' They start once a machine keeps this server up to date.' : ''} ${off}`;
+}
+export const CHANNEL_NOTE = 'Which releases this server takes. Stable takes finished releases, beta adds betas, and alpha adds the earliest builds. Changing it cancels an automatic update that is still waiting.';

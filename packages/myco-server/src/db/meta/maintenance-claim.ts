@@ -28,6 +28,8 @@ const ownedBy = (owner: string) => `json_extract(${CLAIM}, '$.owner') = ${litera
 /** The live stamp, lineage and claim in one snapshot: `value`, `claim` and `deploymentId`. */
 export const MAINTENANCE_STATE_SQL = `SELECT value, ${CLAIM} AS claim, ${DEPLOYMENT_ID} AS deploymentId FROM schema_meta WHERE key = 'version'`;
 
+/** The operation a server update names in its claim. */
+const UPDATE_OPERATION = 'update';
 const OPERATION = /^[a-z]+(?:_[a-z]+)*$/;
 const MAX_INSTANT_MS = 8_640_000_000_000_000;
 
@@ -42,6 +44,9 @@ export function maintenanceClaimOf(value: string): MaintenanceClaim | null {
   return { owner, operation, claimed_at };
 }
 
+/** Whether a stored claim is an update's: any other operation, or a claim this build cannot read, is not. */
+export const heldForUpdate = (value: string | null): boolean => value !== null && maintenanceClaimOf(value)?.operation === UPDATE_OPERATION;
+
 /** Runs a runner still holds, by what the schema an update leaves, `fromSchema`, records about them. */
 function liveRunnerLeases(fromSchema: number): string {
   if (fromSchema < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
@@ -54,7 +59,7 @@ function liveRunnerLeases(fromSchema: number): string {
 /** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
 export const takeClaimSql = ({ owner, fromSchema, deploymentId }: { owner: string; fromSchema: number; deploymentId: string }): string =>
   `INSERT INTO schema_meta (key,value)
-SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
+SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', '${UPDATE_OPERATION}', 'claimed_at', ${SQL_NOW_MS})
 WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(fromSchema))}
 AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
 AND NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND NOT ${EXPORT_RESERVED}

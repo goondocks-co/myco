@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, fetchEveryPage, postJson } from '../../../lib/api';
+import { ApiError, fetchEveryPage, postJson, refusedWords } from '../../../lib/api';
 import { formatUntil } from '../../../lib/format';
 import type { GrantRow, GrantsAnswer } from '../wire';
 import { live } from '../../../lib/live';
@@ -41,7 +41,7 @@ export function keyRefusal(err: unknown): string {
     if (err.code === 'already_revoked') return 'That key was already ended.';
     if (err.status === 400 || err.status === 409) return 'The server could not make that change to the key.';
     if (err.status === 404) return 'That key is no longer here.';
-    return `The server refused (${err.status}).`;
+    return refusedWords(err);
   }
   return 'Could not reach the server.';
 }

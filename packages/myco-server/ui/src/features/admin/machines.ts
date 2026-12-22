@@ -1,7 +1,9 @@
 /** Machines as the canonical claim summary names them. */
 import { useMemo } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { fetchJson } from '../../lib/api';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
+import { useRunnerPages } from '../../hooks/use-fleet';
+import { fetchEveryPage, fetchJson, type RunnerRow } from '../../lib/api';
 import type { MachineRow, MachinesAnswer } from './wire';
 import { live } from '../../lib/live';
 import { unnamedMachine } from '../today/words';
@@ -22,6 +24,8 @@ export interface Machine {
   /** The member it belongs to. */
   memberId: string;
   standing: MachineStanding;
+  /** The Myco release it last reported, or null while it has reported none. */
+  release: string | null;
   /** Who stopped it, as a member id, when a member did. */
   stoppedBy: string | null;
   /** When it first signed in. */
@@ -47,6 +51,7 @@ export function toMachine(row: MachineRow, standIn: string): Machine {
     key: row.machineId, machineId: row.machineId,
     name: row.name ?? standIn,
     named: row.name !== null, memberId: row.member.id,
+    release: row.release ?? null,
     standing: row.standing, stoppedBy: row.stoppedBy, firstSeenAt: row.firstSeenAt,
     liveCredentialCount: row.liveCredentialCount, credentialCount: row.credentialCount, bytesWritten: row.bytesWritten,
     canStop: row.canStop === true, stopReason: row.stopReason ?? null,
@@ -58,6 +63,49 @@ export function toMachine(row: MachineRow, standIn: string): Machine {
 
 /** The query key every machine summary read shares. */
 export const MACHINE_LIST_KEY = ['machines'] as const;
+
+/** The release a machine's own Myco counts with: what it last reported, while it may still write here. */
+export const claimRelease = (claim: Pick<Machine, 'standing' | 'release'> | null): string | null => (claim?.standing === 'allowed' ? claim.release : null);
+/** The runners that count: those that still take work. */
+export const countedRunners = <Runner extends Pick<RunnerRow, 'state'>>(runners: readonly Runner[]): Runner[] => runners.filter((runner) => runner.state !== 'removed');
+
+/** Every reported release that counts for a machine, which People, its own page and Health all judge it by. */
+export const reportedReleases = (claim: Pick<Machine, 'standing' | 'release'> | null, runners: readonly Pick<RunnerRow, 'state' | 'version'>[]): string[] =>
+  [claimRelease(claim), ...countedRunners(runners).map((runner) => runner.version)].filter((reported): reported is string => reported !== null);
+
+/** The release that puts a machine behind the server, `current` when none does, or `unknown` when it reported none that compares. */
+export function releaseAge(reported: readonly string[], serving: string | undefined): { older: string } | 'current' | 'unknown' {
+  const compared = serving === undefined ? [] : reported.map((release) => ({ release, older: olderThanServing(release, serving) }));
+  const behind = compared.find(({ older }) => older === true);
+  if (behind !== undefined) return { older: behind.release };
+  return compared.some(({ older }) => older === false) ? 'current' : 'unknown';
+}
+
+/** How many of the machines that write here or run Myco's work are behind the server, and how many cannot be compared; null until every one is read. */
+export function useMachineAges(serving: string) {
+  const claims = useQuery({
+    queryKey: [...MACHINE_LIST_KEY, 'every'],
+    queryFn: ({ signal }) => fetchEveryPage<MachinesAnswer>('/api/machines', 'machines', signal),
+    ...live({ follows: ['fleet'] }),
+  });
+  const { query: runnersRead, runners } = useRunnerPages({ all: true });
+  const counts = useMemo(() => {
+    if (claims.data === undefined || !runnersRead.isSuccess || runnersRead.hasNextPage) return null;
+    const active = countedRunners(runners);
+    const releases = new Map(claims.data.machines.filter((row) => row.standing === 'allowed')
+      .map((row) => [row.machineId, reportedReleases({ standing: row.standing, release: row.release ?? null }, active.filter((runner) => runner.machineId === row.machineId))]));
+    for (const runner of active) {
+      const key = runner.machineId ?? `runner:${runner.id}`;
+      if (!releases.has(key)) releases.set(key, reportedReleases(null, active.filter((other) => other === runner || (runner.machineId !== null && other.machineId === runner.machineId))));
+    }
+    const ages = [...releases.values()].map((reported) => releaseAge(reported, serving));
+    return { older: ages.filter((age) => typeof age === 'object').length, unknown: ages.filter((age) => age === 'unknown').length };
+  }, [claims.data, runners, runnersRead.isSuccess, runnersRead.hasNextPage, serving]);
+  return {
+    counts, error: claims.error ?? runnersRead.error,
+    retry: () => { void claims.refetch(); void (runnersRead.isFetchNextPageError ? runnersRead.fetchNextPage() : runnersRead.refetch()); },
+  };
+}
 
 /** Claims the viewer may see, one bounded server page at a time. */
 export function useMachines(options: { enabled?: boolean } = {}) {

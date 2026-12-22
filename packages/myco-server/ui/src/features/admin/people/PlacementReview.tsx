@@ -5,7 +5,7 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, Breadcrumbs, Button, Card, Disclosure, EmptyState, ErrorState, LoadingState, ReadState, ShowMore } from '../../../design';
 import { refusalText, useAccessActions, useManagedMembers } from '../../../hooks/use-access';
 import { usePaged } from '../../../hooks/use-paged';
-import { machinePath, PEOPLE_SETTINGS_PATH, PLAN_SUFFIX, projectPath, SESSIONS_SUFFIX, SETTINGS_PATH, SPORE_SUFFIX } from '../../../routes/nav';
+import { machinePath, MACHINES_ADDRESS, PEOPLE_SETTINGS_PATH, PLAN_SUFFIX, projectPath, SESSIONS_SUFFIX, SETTINGS_PATH, SPORE_SUFFIX } from '../../../routes/nav';
 import { count, placedWords, placementDetail } from '../../today/words';
 import { AdminPage, AdminSection, ListRow, RowCard } from '../AdminFrame';
 import { peopleOf, useMemberNames } from '../members';
@@ -107,7 +107,7 @@ function Placed({ onAdd }: { onAdd: OnAdd }) {
 
 /** What could not be ended leads to where it is ended by hand. */
 const ENDED_AT: Partial<Record<PlacementSource, { label: string; to: string }>> = {
-  member_credentials: { label: 'See the machines', to: `${PEOPLE_SETTINGS_PATH}#machines` },
+  member_credentials: { label: 'See the machines', to: MACHINES_ADDRESS },
   enrollment_authorities: { label: 'See the invitations', to: `${PEOPLE_SETTINGS_PATH}#invitations` },
 };
 

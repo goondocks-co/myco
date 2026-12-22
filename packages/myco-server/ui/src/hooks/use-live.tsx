@@ -43,6 +43,8 @@ export function LiveRefresh({ projectId, enabled = true }: { projectId: string |
   const now = useWorkNow(projectId, { enabled });
   const seen = useRef<{ scope: string | null; marks: WorkNowAnswer['marks'] } | null>(null);
   const marks = now.data?.marks;
+  const release = now.data?.release;
+  const served = useRef<string | undefined>(undefined);
   useEffect(() => watchPresence(reportPresence), []);
   useEffect(() => {
     if (marks === undefined) return;
@@ -52,6 +54,13 @@ export function LiveRefresh({ projectId, enabled = true }: { projectId: string |
     const moved = movedMarks(before.marks, marks);
     if (moved.length === 0) return;
     void client.invalidateQueries({ predicate: (query) => followedMarks(query).some((mark) => moved.includes(mark)) });
-  }, [client, projectId, marks?.runs, marks?.sessions, marks?.knowledge, marks?.recovery, marks?.fleet, marks?.attention]);
+  }, [client, projectId, marks?.runs, marks?.sessions, marks?.knowledge, marks?.recovery, marks?.fleet, marks?.attention, marks?.updates]);
+  // Another release serves this tab: whatever it holds was read from the one before. Heavy measures still wait for a person.
+  useEffect(() => {
+    if (release === undefined) return;
+    const before = served.current;
+    served.current = release;
+    if (before !== undefined && before !== release) void client.invalidateQueries({ predicate: ({ queryKey, meta }) => queryKey[0] !== WORK_NOW_KEY && meta?.heavy !== true });
+  }, [client, release]);
   return null;
 }

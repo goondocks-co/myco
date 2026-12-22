@@ -2,10 +2,17 @@
  * The shapes Health reads of measures, backups, automatic recovery, store
  * maintenance and housekeeping, as the server sends them.
  *
- * Declared here with no imports, since the server's modules carry runtime
- * imports the dashboard's build does not; `tests/myco-server/health-wire.test.ts`
+ * Declared here with only the shared contract's types imported, since the
+ * server's modules carry runtime imports the dashboard's build does not; `tests/myco-server/health-wire.test.ts`
  * holds each to the server's own declaration under `typecheck:tests`.
  */
+
+import type { Decoded } from '@goondocks/myco-shared/contract';
+import type { serverUpdateContract } from '@goondocks/myco-shared/server-update';
+
+/** `GET /api/server/update` as the shared contract reads it: a word a newer server sends and this page does not know is kept as unknown. */
+export type ServerUpdateState = Decoded<typeof serverUpdateContract.receive>;
+export type ServerUpdateRequest = NonNullable<ServerUpdateState['lastRequest']>;
 
 /** A measured value and the rows behind it. The two always travel together: a figure is never shown without its sample. */
 export interface Measure {

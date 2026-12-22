@@ -151,6 +151,8 @@ export interface MachineRow {
   name: string | null;
   live: boolean;
   member: { id: string; label: string | null; revoked: boolean };
+  /** The Myco release its member last reported, or null while it has reported none. */
+  release: string | null;
   claimedAt: number;
   credentialCount: number;
   liveCredentialCount: number;

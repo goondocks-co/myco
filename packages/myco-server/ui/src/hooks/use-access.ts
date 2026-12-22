@@ -1,6 +1,6 @@
 import { identityLinkRefusal, PLACEMENT_CHANGED, PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, fetchEveryPage, patchJson, postJson, putJson } from '../lib/api';
+import { ApiError, fetchEveryPage, refusedWords, patchJson, postJson, putJson } from '../lib/api';
 import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
 import { useIdentityMutation, useIsAdmin } from './use-me';
 import { MACHINE_LIST_KEY } from '../features/admin/machines';
@@ -59,7 +59,7 @@ export function refusalText(err: unknown): string {
     const words = code !== undefined && Object.hasOwn(REFUSALS, code) ? REFUSALS[code as AccessRefusal] : null;
     if (words !== null) return words;
     if (err.status === 404) return 'That is no longer here.';
-    return `The server refused (${err.status}).`;
+    return refusedWords(err);
   }
   return 'Could not reach the server.';
 }

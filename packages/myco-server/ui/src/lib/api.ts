@@ -1,7 +1,8 @@
 import type { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import type { BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import type { FleetQueue, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
-import { AUTOMATIC_HEADER, PRESENCE_PATH } from '@goondocks/myco-shared/live-marks';
+import { AUTOMATIC_HEADER, PRESENCE_PATH, SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
+import { PROBE_MS, waitForUpdate } from './update-wait';
 
 /** A machine's reported harness wiring on Health. */
 export interface MachineHarnessHealth {
@@ -38,7 +39,8 @@ export class ApiError extends Error {
   /** What was refused, where `code` names only the kind of refusal, as `bad_request` does. */
   readonly reasonCode: string | undefined;
 
-  constructor(public readonly status: number, public readonly body: unknown) {
+  /** `retryAfterMs` is how long the server asks to be left alone, or null when it does not say. */
+  constructor(public readonly status: number, public readonly body: unknown, public readonly retryAfterMs: number | null = null) {
     super(`server answered ${status}`);
     const named = (field: string): string | undefined => {
       const value: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, field) : undefined;
@@ -49,6 +51,16 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** Whether the server refused because an update holds its writes. No other failure says this, a 503 included. */
+export const isServerUpdating = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === 503 && error.reasonCode === SERVER_UPDATING;
+
+/** What a change an update refused says: it was not made, and nothing sends it again. That the server is updating is the page's own notice to say. */
+export const NOT_SAVED = 'That wasn’t saved. You can try it again.';
+
+/** A refusal no page has better words for. */
+export const refusedWords = (error: ApiError): string => (isServerUpdating(error) ? NOT_SAVED : `The server refused (${error.status}).`);
 
 /** The server answered 401: there is no dashboard session. */
 export class SignedOutError extends ApiError {
@@ -69,12 +81,42 @@ async function bodyOf(res: Response): Promise<unknown> {
   }
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+/** The server's answer, or the refusal it is. */
+async function answered(path: string, init: RequestInit): Promise<Response> {
   const res = await fetch(path, { ...init, credentials: 'same-origin' });
-  const body = await bodyOf(res);
-  if (res.status === 401) throw new SignedOutError(body);
-  if (!res.ok) throw new ApiError(res.status, body);
-  return body as T;
+  if (res.status === 401) throw new SignedOutError(await bodyOf(res));
+  if (!res.ok) {
+    const after = Number(res.headers.get('retry-after') ?? Number.NaN);
+    const error = new ApiError(res.status, await bodyOf(res), Number.isFinite(after) ? after * 1_000 : null);
+    if (isServerUpdating(error)) void waitForUpdate(error.retryAfterMs ?? PROBE_MS, stillUpdating);
+    throw error;
+  }
+  return res;
+}
+
+const request = async <T>(path: string, init: RequestInit): Promise<T> => await bodyOf(await answered(path, init)) as T;
+
+const READ = { method: 'GET', headers: { accept: 'application/json', [AUTOMATIC_HEADER]: '1' } } as const;
+
+/** Asks the smallest read a session has whether the server is still updating. */
+async function stillUpdating(): Promise<number | null> {
+  try {
+    await request('/auth/me', READ);
+    return null;
+  } catch (error) {
+    return error instanceof ApiError && isServerUpdating(error) ? error.retryAfterMs ?? PROBE_MS : null;
+  }
+}
+
+/** `wait`, or a rejection as soon as the read that waits is no longer wanted. */
+function unlessAborted(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return wait;
+  return new Promise((resolve, reject) => {
+    const stop = () => { reject(signal.reason as Error); };
+    if (signal.aborted) { stop(); return; }
+    signal.addEventListener('abort', stop, { once: true });
+    void wait.then(() => { signal.removeEventListener('abort', stop); resolve(); });
+  });
 }
 
 /**
@@ -88,10 +130,23 @@ export function reportPresence(): void {
     .catch(() => undefined);
 }
 
-/** A read the dashboard makes on its own: it never counts as someone using the server. */
-export function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return request<T>(path, { method: 'GET', headers: { accept: 'application/json', [AUTOMATIC_HEADER]: '1' }, signal });
+/** A read that meets an update waits with every other and asks again when the server answers, so no page's own retry rule decides it. */
+async function pastUpdate<T>(read: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!isServerUpdating(error)) throw error;
+      await unlessAborted(waitForUpdate(PROBE_MS, stillUpdating), signal);
+    }
+  }
 }
+
+/** A read the dashboard makes on its own: it never counts as someone using the server. */
+export const fetchJson = <T>(path: string, signal?: AbortSignal): Promise<T> => pastUpdate(() => request<T>(path, { ...READ, signal }), signal);
+
+/** One stored text a person opened, as it is. */
+export const fetchText = (path: string, signal?: AbortSignal): Promise<string> => pastUpdate(async () => (await answered(path, { signal })).text(), signal);
 
 /** The largest page the server answers, and the most pages one list follows before answering what it has. */
 const FOLLOWED_PAGE_SIZE = 200;
@@ -146,6 +201,8 @@ export interface StatusResponse {
   /** How far the move of existing sessions to the current view format has come. */
   harnesses?: MachineHarnessHealth[];
   database?: { readable: boolean };
+  /** The Myco release this server runs, or `source` for a development build. */
+  release?: string;
   schema: { expected: number; found: number | null; matches: boolean };
   /** The target this Deployment runs on, as it names itself (`cloudflare`, `bun`), or null when it has no platform descriptor. */
   target: string | null;

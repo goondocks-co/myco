@@ -1,15 +1,17 @@
 /**
  * Things that need an admin which the dashboard reads beside `/api/attention`: a store check that found a problem, a
- * stored key that was rejected, and an automatic backup attempt that failed. Each is said as one "Needs you" item with
- * a way to finish it and, where the product has one, a way to decline it.
+ * stored key that was rejected, an automatic backup attempt that failed, and a server update that did not go through.
+ * Each is said as one "Needs you" item with a way to finish it and, where the product has one, a way to decline it.
  */
+import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
 import { storedKeyFailureTitle, type RunnerFallbackReason } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
-import type { CheckStatus, MaintenanceAnswer, MaintenanceOutcome, RecoveryStatus } from '../admin/health/wire';
+import { UPDATE_COMMAND } from '../admin/health/update-words';
+import type { CheckStatus, MaintenanceAnswer, MaintenanceOutcome, RecoveryStatus, ServerUpdateState } from '../admin/health/wire';
 import { attemptWords, CHECK_TITLES, findingWords, latestWords, outcomeWords } from '../admin/health/words';
 import type { StatusResponse } from '../../lib/api';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, RUNNERS_PATH, runnerPath, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, RUNNERS_PATH, runnerPath, SERVER_UPDATES_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import type { AttentionItem } from './wire';
 import type { NeedsYouWords } from './words';
 
@@ -21,10 +23,11 @@ export type ServerItem =
   | { kind: 'store_check'; tone: 'warn' | 'bad'; check: CheckStatus['check']; latest: MaintenanceOutcome; rerunning: boolean }
   | { kind: 'stored_key'; tone: 'bad'; slot: SecretSlotName; failure: RunnerFallbackReason; runners: Array<{ id: string; name: string }>; waits: boolean }
   /** `overdue` is the attention answer's overdue backup, said with the failure as one item. */
-  | { kind: 'backup_failed'; tone: 'bad'; recovery: Producer; overdue?: Overdue };
+  | { kind: 'backup_failed'; tone: 'bad'; recovery: Producer; overdue?: Overdue }
+  | { kind: 'server_update'; tone: 'bad'; release: string; recovery: boolean };
 
 /** The reads the server-side items come from, by what each checks, as "Needs you" names them. */
-export const SERVER_READS = { storeChecks: 'store checks', storedKeys: 'stored keys', backups: 'automatic backups' } as const;
+export const SERVER_READS = { storeChecks: 'store checks', storedKeys: 'stored keys', backups: 'automatic backups', updates: 'server updates' } as const;
 export type ServerReadName = (typeof SERVER_READS)[keyof typeof SERVER_READS];
 
 /** What the server-side items read: what they found, which reads are still on their way, and which failed. */
@@ -80,6 +83,19 @@ export function backupFailedItems(answer: RecoveryStatus | undefined): ServerIte
   const schedule = 'unreadable' in answer.schedule ? null : answer.schedule;
   const failed = schedule === null ? answer.stage === 'failed' : schedule.configured && schedule.latest?.stage === 'failed';
   return failed ? [{ kind: 'backup_failed', tone: 'bad', recovery: answer }] : [];
+}
+
+/**
+ * The last server update, when it failed or waits for recovery. The server names only its newest request, so a later one
+ * replaces it, an update run by command included; a failure is also past once the server runs a newer release than it named.
+ * Running the very release that failed proves nothing: an update of the same release can fail too.
+ */
+export function serverUpdateItems(state: ServerUpdateState | undefined): ServerItem[] {
+  const last = state?.lastRequest;
+  if (!state || !last) return [];
+  const recovery = last.result === 'recovery_needed';
+  if (!recovery && (last.result !== 'failed' || olderThanServing(last.release, state.release) === true)) return [];
+  return [{ kind: 'server_update', tone: 'bad', release: last.release, recovery }];
 }
 
 /** Whether the automatic backup's schedule could not be read, so whether it is overdue or failing is not known. */
@@ -141,9 +157,15 @@ export function serverItemWords(item: ServerItem): NeedsYouWords {
         decline: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
       };
     }
+    case 'server_update':
+      return {
+        title: item.recovery ? 'A server update needs recovery' : 'The last server update failed',
+        detail: `The update to ${item.release} ${item.recovery ? 'stopped part way' : 'didn’t finish'}. Run ${UPDATE_COMMAND} on the machine that keeps this server up to date.`,
+        action: { label: 'See the update, on Health', to: SERVER_UPDATES_ADDRESS },
+      };
   }
 }
 
 /** A stable key for a server-side item, so a list keeps each in place across reads. */
 export const serverItemKey = (item: ServerItem): string =>
-  item.kind === 'store_check' ? `store_check:${item.check}` : item.kind === 'stored_key' ? `stored_key:${item.slot}` : 'backup_failed';
+  item.kind === 'store_check' ? `store_check:${item.check}` : item.kind === 'stored_key' ? `stored_key:${item.slot}` : item.kind;

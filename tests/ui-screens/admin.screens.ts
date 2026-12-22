@@ -28,6 +28,8 @@ import {
 } from './checks.ts';
 import { SCREENS_ENV, screensEnv } from './env.ts';
 import { MACHINE_IDS } from './machine-ids.ts';
+import { SERVER_UPDATING } from '../../packages/myco-shared/src/live-marks.ts';
+import { serverUpdate, updateRequest } from '../helpers/server-update.ts';
 
 const machinePage = (id: string): string => `/settings/people/machines/${id}`;
 
@@ -244,7 +246,7 @@ async function expectProjectSettings(page: Page, name: string): Promise<void> {
 
 async function expectHealth(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeInViewport();
-  for (const id of ['status', 'needs-you']) await expect(page.locator(`section#${id}`)).toBeVisible();
+  for (const id of ['status', 'updates', 'needs-you']) await expect(page.locator(`section#${id}`)).toBeVisible();
   await expect(page.locator('section#status [data-verdict]')).toBeInViewport();
   await expect(page.locator('section#status [data-well-line]')).toHaveCount(5);
   await expect(page.getByTestId('download-diagnostics')).toBeVisible();
@@ -529,6 +531,53 @@ test.describe('People and machines and the admin pages, as a member', () => {
       }
     });
   }
+});
+
+test.describe('server updates', () => {
+  test('an update is asked for and taken back on a phone', async ({ browser }) => {
+    const now = Date.now();
+    let state = serverUpdate(now, { newestRelease: '2.0.0-alpha.45' });
+    const { context, page, watch } = await openPage(browser, { path: '/status/health#updates', viewport: 'phone', mode: 'light', cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
+      await stubbed.route(/\/api\/server\/update(\/cancel)?$/, async (route) => {
+        if (route.request().method() === 'POST') state = { ...state, lastRequest: updateRequest(now, route.request().url().endsWith('/cancel') ? { state: 'cancelled', cancelledAt: now } : {}) };
+        await route.fulfill({ json: route.request().method() === 'POST' ? { id: 'up_1' } : state });
+      });
+    } });
+    try {
+      const updates = page.locator('section#updates');
+      await updates.getByRole('button', { name: 'Update now' }).click();
+      await expect(updates).toContainText('Waiting for');
+      await expectFits(page, 'phone');
+      await expectAxeClean(page);
+      await updates.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel the update' }).click();
+      await expect(updates).toContainText('Cancelled');
+      await expect(updates.getByRole('button', { name: 'Update now' })).toBeVisible();
+      expectQuiet(watch);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a server that is updating says so once, and the page catches up when it is back', async ({ browser }) => {
+    let held = false;
+    const { context, page } = await openPage(browser, { path: '/status/health', viewport: 'desktop', mode: 'dark', cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
+      await stubbed.route(/\/api\//, (route) => held ? route.fulfill({ status: 503, headers: { 'retry-after': '1' }, json: { error: 'unavailable', reasonCode: SERVER_UPDATING } }) : route.fallback());
+    } });
+    try {
+      await expect(page.locator('section#updates')).toContainText('This server runs');
+      held = true;
+      await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+      await expect(page.getByText('The server is updating', { exact: true })).toHaveCount(1);
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expectAxeClean(page);
+      held = false;
+      await expect(page.getByText('The server is updating', { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('main')).toContainText('Myco');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 test.describe('old admin addresses', () => {

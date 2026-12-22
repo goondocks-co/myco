@@ -1,31 +1,14 @@
 import * as z from 'zod/mini';
 import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
-import { compareReleaseKeys, compareReleaseVersions, isDevelopmentVersion, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
+import { compareReleaseKeys, compareReleaseVersions, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
+import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, servingRelease, type UpdateReason } from './server-update-words.js';
+export * from './server-update-words.js';
 
 export const REQUEST_SCHEMA = 909;
 export const SERVER_UPDATE_PROTOCOL = 1;
-export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
-export const SERVER_UPDATE_RESULTS = ['updated', 'no_update', 'refused', 'failed', 'recovery_needed', 'abandoned'] as const;
-export const SERVER_UPDATE_STEPS = {
-  manual_update: 'Update this server with myco server update on its machine.',
-  invalid_release: 'Choose a published release.',
-  older_release: 'Choose the serving release or a newer one.',
-  wrong_channel: 'Choose a release on the server’s channel.',
-  invalid_serving_release: 'Check the serving release on the operator machine.',
-  unsupported_protocol: 'Update the operator machine.',
-  unavailable: 'Check that the release is published for this machine.',
-  login_required: "Renew this machine's login and try again.",
-  missing_permission: 'Check the operator account and its deployment permissions.',
-  verification_failed: 'Verify the release and its checksums on the operator machine.',
-  update_failed: 'Check the update on the operator machine before trying again.',
-  recovery_required: 'Check the recovery instructions on the operator machine.',
-  abandoned: 'Confirm the serving version on the operator machine before requesting another update.',
-} as const;
-export type UpdateReason = keyof typeof SERVER_UPDATE_STEPS;
 export interface ServerUpdateHint { serverUpdatePending?: true }
 export type ServerChannel = typeof RELEASE_CHANNELS[number];
-export const servingRelease = (version: string) => isDevelopmentVersion(version) ? 'source' : version;
 
 export function serverChannel(serving: string, configured: ServerChannel | null): ServerChannel {
   if (configured !== null) return configured;
@@ -50,6 +33,7 @@ export function updateEligibility(release: string, serving: string, channel: Ser
   const order = compareReleaseKeys(parsed, current);
   return order < 0 ? 'older_release' : order === 0 ? 'equal' : 'newer';
 }
+
 export type UpdateConflict = {
   error: 'update_conflict';
   nextStep?: string;

@@ -281,6 +281,25 @@ describe('your machines', () => {
     expect(within(dialog).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) }).textContent).toContain('Ada');
   });
 
+  it('says a machine that reported an older release than the server’s is behind it, in the list and on its page, and never one that reported none', async () => {
+    const machines = machineRows(MINE).map((row) => ({ ...row, release: row.machineId === 'ada_5a2d54af' ? '2.0.0-alpha.9' : null }));
+    deployment(me(ADA, 'Ada', 'admin'), MINE, {
+      '/api/status': () => Response.json({ release: '2.0.0-alpha.44', schema: { expected: 1, found: 1, matches: true }, target: 'bun', capabilities: [], projects: [] }),
+      '/api/machines': () => Response.json({ machines, cursor: null }),
+      ...Object.fromEntries(machines.map((machine) => [`/api/machines/${machine.machineId}`, () => Response.json({ machine, contactFacts: 'ready' })])),
+    });
+    mount(PEOPLE);
+    const listed = await machinesGroup();
+    await waitFor(() => expect(listed.textContent).toContain('runs 2.0.0-alpha.9, older than this server’s 2.0.0-alpha.44'));
+    expect(listed.textContent!.match(/older than/g)).toHaveLength(1);
+    cleanup();
+    mount(machinePage('ada_5a2d54af'));
+    expect(await screen.findByText('Older than this server, which runs 2.0.0-alpha.44. Run myco update on it.')).toBeTruthy();
+    cleanup();
+    mount(machinePage('lin_77aa00bb'));
+    expect(await screen.findByText('Its release is unknown')).toBeTruthy();
+  });
+
   it('says so when none of the member\'s machines can write', async () => {
     deployment(me(LIN, LIN, 'member'), []);
     mount(PEOPLE);

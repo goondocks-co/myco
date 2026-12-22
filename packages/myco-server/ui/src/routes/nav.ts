@@ -88,16 +88,21 @@ export interface ServerPage {
   to: string;
 }
 
-/** Where each part of Health sits on its page: whether the server is well, and what needs you. */
+/** Where each part of Health sits on its page: whether the server is well, its updates, and what needs you. */
 export const HEALTH_ANCHORS = {
   needsYou: 'needs-you',
   status: 'status',
+  updates: 'updates',
 } as const;
+/** Which release this server runs, what keeps it up to date and what the last update did, on Health. */
+export const SERVER_UPDATES_ADDRESS = `${HEALTH_PATH}#${HEALTH_ANCHORS.updates}`;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
 /** Settings › People and machines: who can sign in, and the machines that write here or run Myco's work. */
 export const PEOPLE_SETTINGS_PATH = SETTINGS_SECTIONS.find((section) => section.id === 'people')!.to;
+/** The machines, under Settings › People and machines. */
+export const MACHINES_ADDRESS = `${PEOPLE_SETTINGS_PATH}#machines`;
 /** The anchor a location's hash names, decoded; a hash that does not decode names itself as written. */
 export function anchorOf(hash: string): string {
   const raw = hash.replace(/^#/, '');

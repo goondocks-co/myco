@@ -19,7 +19,7 @@ page cannot fall out of live data by omission.
 
 | Freshness | Use it for | What it costs |
 |---|---|---|
-| `{ follows: ['runs' \| 'sessions' \| 'knowledge' \| 'recovery' \| 'fleet'] }` | Any read that shows what is happening now: Today, Myco's work, the session list, Knowledge's spores and plans, backups and automatic recovery, status, Needs you, runners | Re-read only when the heartbeat says that mark moved. Never by the clock. |
+| `{ follows: ['runs' \| 'sessions' \| 'knowledge' \| 'recovery' \| 'fleet' \| 'attention' \| 'updates'] }` | Any read that shows what is happening now: Today, Myco's work, the session list, Knowledge's spores and plans, backups and automatic recovery, status, Needs you, runners | Re-read only when the heartbeat says that mark moved. Never by the clock. |
 | `{ follows, until: (data) => instant }` | A read that also goes stale by time alone: the live sessions group, whose first session falls quiet at the `liveUntil` the server sent for it | As `follows`, and once more at `until`, captured or not. |
 | `{ whileMoving: (data) => boolean }` | One read of work in motion: a running run, an embedding switch, or KPI historical measurement in the building state | Every `MOVING_MS` (10 s) while its own answer says it moves. `quick` is every `QUICK_MS` (2 s), for a check a person just asked for. |
 | `'heavy'` | An aggregate read that waits for a person to request another observation | Read once when shown. No clock, no tab-return refetch, no heartbeat. Only a person asks again. |
@@ -34,11 +34,20 @@ the shell, for the page's scope: the project in the path, or every project. It i
 - `knowledge` moves when a spore is written, edited, retired or deleted (the per-project spore revision the spore triggers keep in `spore_curation_changes`, one row per project) or a plan changes.
 - `recovery` moves when a backup attempt starts, advances or settles (the producer status the heartbeat already reads for the backup wait).
 - `fleet` moves when a runner comes, goes, pauses or takes a run.
+- `attention` moves when one of the server's own notices appears or clears.
+- `updates` moves when a server update is asked for, moves or ends, a release is seen, or the channel or automatic switch changes. An administrator's alone, as `recovery` and `attention` are.
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
 
 It also carries `viewerScope`, a digest of the viewer's role and the Projects they may read, as `/auth/me` gives it. One
 that differs from the last `/auth/me` asks that again, and an answer for another scope drops every cached query.
+
+It also names the `release` that answers. When that changes, every open read but the heavy ones is read again.
+
+**While an update holds the server**, a signed-in request is answered 503 with the reason code `server_updating`. Every
+read made with `fetchJson` or `fetchText` that meets it waits in one place (`ui/src/lib/update-wait.ts`), whatever its own retry rule:
+one probe asks for the whole tab, at the pace `Retry-After` names and only in view, and the reads ask again once the
+server answers. A change is refused at once and never sent again. No other 503 is treated as an update.
 
 **Per-tick read budget.** A visible page makes one heartbeat read per tick. That read is a set of bounded seeks with
 tested ceilings (`tests/myco-server/work-now-read-ceilings.test.ts`). Measured on a store with 25,000 finished runs,

@@ -215,6 +215,10 @@
       "import": "./dist/server-update.js",
       "types": "./dist/server-update.d.ts"
     },
+    "./server-update-words": {
+      "import": "./dist/server-update-words.js",
+      "types": "./dist/server-update-words.d.ts"
+    },
     "./runner-fleet": {
       "import": "./dist/runner-fleet.js",
       "types": "./dist/runner-fleet.d.ts"

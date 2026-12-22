@@ -5,6 +5,7 @@
  * The clock is held at a fixed afternoon so every instant below sits on the
  * day it names, whatever the machine's own time.
  */
+import { serverUpdate } from '../helpers/server-update';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -174,6 +175,7 @@ const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'attention' |
   '/api/uncaptured': () => Response.json({ ...waitingOn((over.uncaptured as { items?: UncapturedRootItem[] } | undefined)?.items), ...over.uncaptured as object }),
   '/api/status': () => Response.json(over.status ?? { capture: CAPTURE, unavailable: [], projects: [], workers: { available: true, workersBusy: 0, runsQueued: 0, recentWithinMs: 0, fleet: [] } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
+  '/api/server/update': () => Response.json(serverUpdate(NOW)),
   '/api/recovery/exports': () => Response.json({ supported: false, reason: 'no producer here', schedule: { unreadable: 'not read' } }),
 });
 

@@ -9,6 +9,7 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
+import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
 import { admittedProjects, exchangeAdmission, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
@@ -39,6 +40,7 @@ import {
   PROJECT_HEADER,
   PROTOCOL_HEADER,
   RETRY_AFTER_SECONDS,
+  UPDATING_RETRY_AFTER_SECONDS,
   SERVER_FEATURES,
   SERVER_PROTOCOL,
 } from './constants.js';
@@ -48,6 +50,7 @@ import { sha256Hex } from './hash.js';
 import { readBoundedBody, blobCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from './ingest/body.js';
 import { PROJECT_ARCHIVED } from './db/storage/project-archive.js';
 import { classify, emit, SchemaMismatchError, UNAVAILABLE, WriteFencedError, type Classifier } from './telemetry.js';
+import { heldForUpdate } from './db/meta/maintenance-claim.js';
 import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
@@ -103,6 +106,8 @@ const unauthorized = (details?: { code: typeof RUNNER_REMOVED_CODE; removedAt: n
 /** A 401 to a credential a replay revocation ended, naming why. Like every 401 before authentication it carries no protocol header, so a member reads it as a refusal of its credential. */
 const replayRevoked = () => Response.json({ error: 'unauthorized', code: LINEAGE_REPLAYED_CODE }, { status: 401, headers: { 'www-authenticate': 'Bearer realm="myco"' } });
 const unavailable = () => Response.json({ error: UNAVAILABLE }, { status: 503, headers: RETRY_AFTER });
+/** What a signed-in request meets while an update holds the writes: as retryable as any fault, and named. */
+const updating = () => Response.json({ error: UNAVAILABLE, reasonCode: SERVER_UPDATING }, { status: 503, headers: { 'retry-after': String(UPDATING_RETRY_AFTER_SECONDS) } });
 /** The record of a request refused because the stamp differs from this build's or a maintenance claim fences writes. */
 const emitSchemaMismatch = (err: SchemaMismatchError): void =>
   emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found, ...(err instanceof WriteFencedError ? { fence: err.reason } : {}) });
@@ -368,15 +373,19 @@ export function createServer(deps: ServerDeps) {
       // One read answers both the Deployment's identity and its write fence: a sign-in or dashboard request while the
       // stamp differs or an operator holds a claim is refused up front, as a credential is, and retried.
       let deploymentId: string;
+      let signedInDuringUpdate = false;
       try {
         const held = await readDeploymentFence(env.db);
+        // Only a session this Deployment signed is told that an update is the reason.
+        signedInDuringUpdate = matched.route.auth === 'session' && presented !== null && held.deploymentId !== null
+          && heldForUpdate(held.claim) && await verifySession(config.sessionSecret, presented, now, held.deploymentId) !== null;
         refuseWhenFenced(held.fence);
         if (held.deploymentId === null) throw new Error('Deployment identity is missing');
         deploymentId = held.deploymentId;
       } catch (err) {
         if (err instanceof SchemaMismatchError) emitSchemaMismatch(err);
         else emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
-        return unavailable();
+        return signedInDuringUpdate ? updating() : unavailable();
       }
       if (matched.route.auth === 'auth') {
         const { authorization, handler } = matched.route;
@@ -446,6 +455,11 @@ export function createServer(deps: ServerDeps) {
             return Response.json({ error: 'fresh_needs_admin' }, { status: 403 });
           }
           return forbiddenToMember();
+        }
+        if (err instanceof SchemaMismatchError) {
+          emitSchemaMismatch(err);
+          // An update that took its claim after the first check is named to this session as it is there.
+          return await readDeploymentFence(env.db).then(({ claim }) => heldForUpdate(claim), () => false) ? updating() : unavailable();
         }
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();
