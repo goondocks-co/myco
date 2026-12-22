@@ -7,6 +7,7 @@ import { NativeArtifactCache } from '@myco/runtime/artifact-files.js';
 import { run, deploymentLosses, unsafePurgePath } from '@myco/cli/remove.js';
 import { runProvision } from '@myco/cli/member.js';
 import { writeDeploymentMembership, deploymentKeyFor } from '@myco/member/registry.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
@@ -295,6 +296,18 @@ describe('member-only remove', () => {
     expect(process.exitCode).toBe(0);
     expect(fs.readdirSync(home)).toEqual(['backups']);
     expect(snapshot(legacy.root)).toEqual(before);
+  });
+
+  it('keeps the home while a helper still sends a Project, and purges it once that helper has ended', async () => {
+    member();
+    const { dir } = new MemberSpool({ projectId: 'proj_sending', serverUrl: SERVER }, { mycoHome: home });
+    const helper = LifecycleLock.acquire(path.join(dir, 'helper.lock'));
+    await run(['--purge', '--yes'], { ...deps(), helperEndMs: 20 });
+    expect([process.exitCode, fs.existsSync(dir), fs.existsSync(path.join(home, 'install.json'))]).toEqual([1, true, true]);
+    if (helper.acquired) helper.lock.release();
+    process.exitCode = 0;
+    await run(['--purge', '--yes'], deps());
+    expect([process.exitCode, fs.existsSync(path.join(home, 'member'))]).toEqual([0, false]);
   });
 
   it('refuses to remove a 1.4 home even with every purge consent flag', async () => {
