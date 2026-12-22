@@ -508,6 +508,11 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
           expect(child.signal).toBe('SIGKILL');
           expect(stuck.one(claim)).toBe(hold);
           expect(results()).toEqual([['accepted', '2.1.0', 'recovery_needed']]);
+          const proof = operatorState('cloudflare').stagedProgram('2.1.0').file(initial.mycoHome);
+          const saved = fs.readFileSync(proof);
+          fs.writeFileSync(proof, '{');
+          await expect(operateServer({ ...later, releases: unavailable }, 'manual')).rejects.toThrow('Cannot read the release list');
+          fs.writeFileSync(proof, saved);
           await operateServer({ ...later, releases: unavailable }, 'manual');
         }
         expect(results()).toEqual([['settled', '2.1.0', 'updated']]);

@@ -184,6 +184,11 @@ for (const active of [true, false]) it.skipIf(process.platform === 'win32')(`upd
       joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
     const assets = published(next);
     let automatic = false;
+    if (!active) {
+      fs.renameSync(f.spec.binaryPath, f.spec.binaryPath + '.gone');
+      await expect(operateServer({ mycoHome: f.home, local, ...assets, settings: async () => ({}) }, 'manual')).rejects.toThrow('myco server install --target local');
+      fs.renameSync(f.spec.binaryPath + '.gone', f.spec.binaryPath);
+    }
     await operateServer({ mycoHome: f.home, local, ...assets, ask: async () => 'yes',
       setAutomatic: async (_, body) => { automatic = body.automatic !== false; },
       settings: async () => { await startLocalService(f.spec, origin, local, 'install'); return {}; },

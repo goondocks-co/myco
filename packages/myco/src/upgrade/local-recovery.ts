@@ -27,7 +27,7 @@ function registeredRelease(home: string, registered?: string, answering?: string
   if (registered === operatorProgram(home, slot)) return slot;
   try { return servingName.parse(answering || servingRelease(runnerProgramVersion(registered))); }
   catch (cause) {
-    throw new Error(`Cannot identify the registered service release. Check ${registered} --version. ${retry}`, { cause });
+    throw new Error(`Cannot run the registered service program ${registered}. Run myco server install --target local to replace it.`, { cause });
   }
 }
 

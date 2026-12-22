@@ -25,7 +25,9 @@ export async function resumeProgram(options: ReleaseOptions, attempt: Unstaged, 
   if (job) return await verifiedProgram(options, job) ? job : null;
   const home = options.mycoHome;
   const { stagedProgram, operatorProgram, attemptFile } = operatorState(attempt.target);
-  const proof = stagedProgram(attempt.release).read(home);
+  let proof;
+  try { proof = stagedProgram(attempt.release).read(home); }
+  catch (error) { console.warn('Could not read the staged server program record:', error); }
   if (proof?.attempt !== attempt.attempt) return null;
   const staged: Journal = { ...attempt, v: 1, program: operatorProgram(home, attempt.release), digest: proof.digest };
   if (!await verifiedProgram(options, staged)) return null;
