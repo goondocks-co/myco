@@ -17,10 +17,15 @@ for (const viewport of ['desktop', 'phone'] as const) {
             latestDiagnostic: { branch: 'no_progress', offset: 12345, lineKind: 'tool_result' },
           }], unavailable: [] } });
         });
+        // Server updates sits above the linked section, so drawing it late moves that section.
+        await page.route('**/api/server/update', async (route) => {
+          await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+          await route.continue();
+        });
         await page.reload();
         const stopped = page.locator('section#needs-you [data-needs-you-item]').filter({ hasText: 'couldn’t be read' });
         await expect(stopped).toContainText('Reading could not move past a record (tool result).');
-        await stopped.scrollIntoViewIfNeeded();
+        await expect(page.locator('section#updates [data-list-row="release"]')).toBeVisible();
         await expect(stopped).toBeInViewport();
         await expectFits(page, viewport);
         await expectNoRawIds(page);
