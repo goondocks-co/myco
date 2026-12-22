@@ -13,6 +13,7 @@ import { registerBlob } from './helpers/d1.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { drainSessionDeletions, tombstoneSession } from './helpers/session-deletion.js';
+import { retireRecords } from '@myco-server-worker/core/retired-records.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { captureDocumentSession, captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
@@ -175,7 +176,8 @@ test('restoring a transcript piece an earlier server had archived keeps one sele
     const columns = Object.keys(hot);
     await db.prepare(`INSERT INTO transcript_segments(${columns.join(',')}) VALUES(${columns.map(()=>'?').join(',')})`).bind(...columns.map(column=>hot[column])).run();
     await restoreThroughJob(db,{text:cold,blobs,authorization:{kind:'recovery'}});
-    expect(await db.prepare('SELECT COUNT(*) n FROM transcript_segments').first(), target).toEqual({ n: 0 });
+    expect((await retireRecords(env, now)).more, target).toBe(false);
+    expect(await db.prepare('SELECT COUNT(*) n FROM transcript_segments').first(), target).toEqual({ n: 1 });
     expect((await pageSegments(db, { projectId: 'project' }, transcript)).rows.length, target).toBe(1);
   });
 });

@@ -51,6 +51,7 @@ export type TickWake = 'clock' | 'request';
 export const RAW_RETENTION_JOB = 'transcript-retention';
 export const STORAGE_DAY_JOB = 'storage-day';
 export const SESSION_PACK_JOB = 'session-pack';
+export const RETIRED_RECORDS_JOB = 'retired-records';
 
 /**
  * Work a wake continues before it reads storage.
@@ -212,6 +213,11 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: SESSION_PACK_JOB,
     runsThrough: 'sleep',
     converges: 'every existing session pack, including one restored from an older artifact, is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
+  },
+  {
+    name: RETIRED_RECORDS_JOB,
+    runsThrough: 'sleep',
+    converges: 'every transcript piece an earlier server archived, including one restored from an older artifact, is again its one transcript_segments row, no proof of a retired session view remains, and the objects only those records held go through the release queue',
   },
   // Release provenance
   {

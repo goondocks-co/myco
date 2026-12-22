@@ -1,6 +1,7 @@
 /**
  * Importing an archived event: the event lands only while its exact bundle and the bundle's publication evidence are
- * held, and an event already present under its id must match the restored row column for column.
+ * held, and an event already present under its id must match the restored row in every column but its raw revision, which
+ * each server numbers for itself.
  */
 import { isArchivedEventMetadata } from '../document-tables.js';
 import { write, type BindValue, type Bound } from '../index.js';
@@ -41,6 +42,7 @@ export function archivedEventRestore(event: Row, bundle: Row): [insert: Bound<{ 
   const columns = Object.keys(event);
   if (!columns.every(column => IDENTIFIER.test(column))) throw new Error('an archived event carries an invalid column name');
   const values = restoredValues(event, columns);
+  const compared = columns.filter(column => column !== 'raw_revision');
   const evidenceValues = [event.project_id, bundle.id, bundle.session_id, bundle.token_id, bundle.archive_key,
     bundle.receipt_key, bundle.size, event.bundle_entry, event.project_id, bundle.archive_key, bundle.archive_key,
     bundle.event_id, bundle.envelope_hash, bundle.session_id, bundle.archive_key, bundle.size,
@@ -54,8 +56,8 @@ export function archivedEventRestore(event: Row, bundle: Row): [insert: Bound<{ 
       SELECT 'archived event closure' WHERE
         (NOT EXISTS (SELECT 1 FROM events e WHERE e.project_id=? AND e.event_id=?) AND NOT (${EVIDENCE}))
         OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=? AND e.event_id=?
-          AND e.payload_format='archived' AND e.bundle_id=? AND NOT (${list.map(column => `e.${column} IS ?`).join(' AND ')}))` }));
+          AND e.payload_format='archived' AND e.bundle_id=? AND NOT (${list.filter(column => column !== 'raw_revision').map(column => `e.${column} IS ?`).join(' AND ')}))` }));
   const id = (value: unknown) => (value ?? null) as BindValue;
   return [insert.bind(...values, ...evidenceValues),
-    closure.bind(id(event.project_id), id(event.event_id), ...evidenceValues, id(event.project_id), id(event.event_id), id(event.bundle_id), ...values)];
+    closure.bind(id(event.project_id), id(event.event_id), ...evidenceValues, id(event.project_id), id(event.event_id), id(event.bundle_id), ...restoredValues(event, compared))];
 }

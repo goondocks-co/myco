@@ -31,6 +31,7 @@ import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from '.
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { judgeImportedAgents } from './imported-agents.js';
+import { currentRecords } from './retired-records.js';
 import { endUnpurposed, originalMembers, requirePlaced, restoredEvidence, saysWhoIsWhere, takenUnplaced } from './restored-placement.js';
 import { restoreGuard } from '../db/identity/placement-guard.js';
 import { ownAgents } from '../db/runs/state.js';
@@ -376,7 +377,7 @@ function restoreRows(lines: Iterable<string>, header: BackupHeader): {
 }
 
 /** The admitted rows by table as they land at `at`: portable, and with the exchanges the artifact may not keep open ended. */
-function arrivingRows(rows: Iterable<{ t: string; r: Row }>, header: BackupHeader, at: number): Map<string, Row[]> {
+function arrivingRows(rows: Iterable<{ t: string; r: Row }>, header: BackupHeader, at: number, current: boolean): Map<string, Row[]> {
   const byTable = new Map<string, Row[]>();
   for (const { t, r } of rows) {
     const held = byTable.get(t) ?? [];
@@ -385,6 +386,7 @@ function arrivingRows(rows: Iterable<{ t: string; r: Row }>, header: BackupHeade
   }
   endPendingExchanges(byTable, header.schemaVersion, at);
   judgeImportedAgents(byTable, header.schemaVersion);
+  if (current) currentRecords(byTable);
   return byTable;
 }
 
@@ -404,7 +406,7 @@ export async function previewRestore(
   const authorityExcluded = foreignLineage
     ? { tables: FOREIGN_AUTHORITY_TABLES.filter((table) => tableKeys.has(table)), notice: FOREIGN_AUTHORITY_NOTICE }
     : null;
-  const planned = documents === undefined ? undefined : (await documents.plan(arrivingRows(admitted.rows, header, now))).summary;
+  const planned = documents === undefined ? undefined : (await documents.plan(arrivingRows(admitted.rows, header, now, true))).summary;
   return { header, foreignLineage, authorityExcluded, tableKeys: [...tableKeys], tables: admitted.tables, ...(admitted.retiredNotice === undefined ? {} : { retiredNotice: admitted.retiredNotice }),
     ...(planned === undefined ? {} : { documents: planned }) };
 }
@@ -554,8 +556,10 @@ export interface RestoreCursor {
   schemes: [string, PromptIdScheme | null][];
   /** What the documents plan decided for each session before the restore wrote anything. */
   documents: [string, string][];
+  /** The cursor counts rows as `currentRecords` gives them. A restore an earlier server accepted counts the artifact's own rows, and finishes with those. */
+  currentRecords?: true;
 }
-export const RESTORE_START: RestoreCursor = { phase: 'start', table: 0, row: 0, after: null, tally: null, bundlesBefore: null, schemes: [], documents: [] };
+export const RESTORE_START: RestoreCursor = { currentRecords: true, phase: 'start', table: 0, row: 0, after: null, tally: null, bundlesBefore: null, schemes: [], documents: [] };
 
 /** Artifact rows one key count reads. */
 const RESTORE_COUNT_PAGE = 200;
@@ -609,7 +613,7 @@ interface PreparedRestore {
  * read by the pass that verifies them or writes their events (`bundleVerifier`), never all at once. `plan` also plans
  * every session's documents.
  */
-async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: { plan: boolean }): Promise<PreparedRestore> {
+async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: { plan: boolean; current: boolean }): Promise<PreparedRestore> {
   const { plan } = scope;
   const lines = opts.text.split('\n').filter((l) => l.length > 0);
   const header = JSON.parse(lines[0]!) as BackupHeader;
@@ -621,7 +625,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
 
   const restoredAt = opts.now ?? Date.now();
   const admitted = restoreRows(lines.slice(1), header);
-  const byTable = arrivingRows(admitted.rows, header, restoredAt);
+  const byTable = arrivingRows(admitted.rows, header, restoredAt, scope.current);
   const ordinal = new WeakMap<Row, number>();
   for (const rows of byTable.values()) rows.forEach((row, index) => ordinal.set(row, index));
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
@@ -714,7 +718,7 @@ export interface AdmittedRestore { hash: string; header: BackupHeader; rowsTotal
  * bundles.
  */
 export async function admitRestore(db: RelationalStore, opts: RestoreOptions): Promise<AdmittedRestore> {
-  const prepared = await prepareRestore(db, opts, { plan: true });
+  const prepared = await prepareRestore(db, opts, { plan: true, current: true });
   return { hash: prepared.hash, header: prepared.header, outcome: prepared.initial, rowsTotal: restoreRowsTotal(prepared) };
 }
 
@@ -764,7 +768,7 @@ export interface RestorePassResult { next: RestoreCursor; walked: number; outcom
  * destination already holds are no-ops, and an insertion-ordered table resumes from the progress its claim committed.
  */
 export async function restorePass(db: RelationalStore, opts: RestoreOptions, request: RestorePassRequest): Promise<RestorePassResult> {
-  const prepared = await prepareRestore(db, opts, { plan: request.from.phase === 'start' && !request.admitted });
+  const prepared = await prepareRestore(db, opts, { plan: request.from.phase === 'start' && !request.admitted, current: request.from.currentRecords === true });
   db = prepared.db;
   const verifyBundles = bundleVerifier(prepared, opts.blobs);
   const { byTable, hash } = prepared;
