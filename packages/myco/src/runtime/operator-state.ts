@@ -146,8 +146,13 @@ export function operatorState(kind: Target) {
   /** A project's own tools, or a folder any user can write to, must not run later while nobody watches. */
   const lasting = (folder: string) => {
     if (!path.isAbsolute(folder) || folder.split(path.sep).includes('node_modules')) return false;
-    const found = fs.statSync(folder, { throwIfNoEntry: false });
-    return !!found?.isDirectory() && (process.platform === 'win32' || (found.mode & 0o002) === 0);
+    try {
+      const found = fs.statSync(folder);
+      return found.isDirectory() && (process.platform === 'win32' || (found.mode & 0o002) === 0);
+    } catch {
+      // A folder that cannot be read now is no place to look for tools later.
+      return false;
+    }
   };
 
   const rememberPath = (home: string) => {

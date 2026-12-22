@@ -550,6 +550,8 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
       receipt = undefined;
     }
+    // Saved as closed only with the attempt that follows it, or once this program serves: until then a rerun must still find it.
+    let superseded: CloudflareUpdateReceipt | undefined;
     const changedBuild = receipt && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION);
     // The server holds no request for a first update by hand, so a newer program takes over its attempt itself.
     const newer = !!receipt && updateEligibility(summary.releaseTarget, receipt.release, 'alpha') === 'newer';
@@ -564,7 +566,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
         throw new CloudflareMaintenanceRefused(`This update needs Myco ${receipt.release} or a newer release, and this machine runs ${summary.releaseTarget}. Run myco update, then ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       requireCloudflareUpdateDatabase(checked, record, receipt);
-      persist(saveCloudflareUpdate(record, { ...receipt, stage: ['serving', 'released'].includes(receipt.stage) ? 'completed' : 'abandoned' }));
+      superseded = { ...receipt, stage: ['serving', 'released'].includes(receipt.stage) ? 'completed' : 'abandoned' };
       receipt = undefined;
     }
     if (receipt?.stage === 'rollback-serving' && receipt.migrationSent && checked.claim?.owner === receipt.owner
@@ -597,7 +599,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
           && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
           receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
         }
-        persist(saveCloudflareUpdate(record, receipt));
+        persist(saveCloudflareUpdate(superseded ? saveCloudflareUpdate(record, superseded) : record, receipt));
       }
     }
     if (options.sourceDeploy && !receipt) throw new Error('Source deployment needs a confirmed predecessor.');
@@ -677,6 +679,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       }, uploadedVersion));
       summary.record = 'updated';
       await worker.triggers();
+      if (superseded) persist(saveCloudflareUpdate(record, superseded));
     }
     const backupCheck = backupCredentialNotice(await backupCredentialObservation({ ...bareCommand(options), workerName: record.workerName, readRetry: options.readRetry }), 'update');
     if (backupCheck !== null) options.report?.(backupCheck);

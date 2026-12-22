@@ -544,6 +544,9 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       setPluginVersion('1.9.0');
       await expect(operateServer(hand, 'manual')).rejects.toThrow('or a newer release');
       setPluginVersion('2.1.0');
+      fs.writeFileSync(stuck.file('upload'), '');
+      await expect(operateServer(hand, 'manual')).rejects.toThrow();
+      fs.rmSync(stuck.file('upload'), { force: true });
       await operateServer(hand, 'manual');
       setPluginVersion(release);
       expect([stuck.one(claim), stuck.one(version), fs.readFileSync(stuck.file('probe'), 'utf8')]).toEqual([undefined, String(SERVER_SCHEMA_VERSION), '2.1.0']);
@@ -619,7 +622,8 @@ it.skipIf(process.platform === 'win32')('an unattended update finds Node where t
     for (const folder of [tools, empty, project, open]) fs.mkdirSync(folder, { recursive: true });
     fs.chmodSync(open, 0o777);
     fs.writeFileSync(path.join(tools, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-    process.env.PATH = [project, open, tools, before].join(path.delimiter);
+    fs.symlinkSync(path.join(root, 'loop'), path.join(root, 'loop'));
+    process.env.PATH = [project, open, path.join(root, 'loop'), tools, before].join(path.delimiter);
     await operateServer(options, 'setup');
     process.env.PATH = empty;
     await expect(operatorCommand(['daily', options.mycoHome])).rejects.toThrow('Node.js version check failed');
