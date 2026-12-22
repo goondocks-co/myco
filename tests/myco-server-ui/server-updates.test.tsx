@@ -3,15 +3,16 @@
  * back in one place, and an update that holds the server is said once for the page, which then recovers by itself.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
-import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, serverUpdateContract, type ServerUpdateState, type UpdateConflict, type UpdateReason } from '@goondocks/myco-shared/server-update';
+import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, serverUpdateContract, targetedStep, UPDATE_OVERDUE_MS, type ServerUpdateState, type UpdateConflict, type UpdateReason } from '@goondocks/myco-shared/server-update';
 import App from '../../packages/myco-server/ui/src/App';
 import { releaseAge, reportedReleases } from '../../packages/myco-server/ui/src/features/admin/machines';
 import { cancelWords, requestWords, updateRefusal } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
-import { serverUpdateItems } from '../../packages/myco-server/ui/src/features/today/server-items';
+import { serverItemWords, serverUpdateItems } from '../../packages/myco-server/ui/src/features/today/server-items';
+import { useAccessActions, useInvitations } from '../../packages/myco-server/ui/src/hooks/use-access';
 import { receiveServerUpdate } from '../../packages/myco-server/ui/src/hooks/use-server-update';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
 import { createQueryClient } from '../../packages/myco-server/ui/src/lib/query-client';
@@ -45,8 +46,20 @@ describe('an update in words', () => {
     }
     expect(new Set(sentences.map(({ words }) => `${words.title} ${words.detail}`)).size).toBe(sentences.length);
     expect(requestWords(received({}), HERE, names)).toMatchObject({ tone: 'neutral', detail: 'Waiting for Studio, last seen 3 h ago. That machine checks the request when it is next in contact. You asked for it 1 min ago.' });
-    for (const result of ['failed', 'abandoned', 'recovery_needed']) expect(requestWords(received({ state: 'settled', result, reason: 'update_failed' }), HERE, names).command).toBe('myco server update');
+    for (const result of ['failed', 'abandoned', 'recovery_needed']) expect(requestWords(received({ state: 'settled', result, reason: 'update_failed' }), HERE, names).command).toBe('myco server update --target cloudflare');
     expect(requestWords(received({ requestedBy: null }), HERE, names).detail).toContain('Automatic updates asked for it 1 min ago.');
+  });
+
+  it('names the server’s own target in every command, and none where the server does not say', () => {
+    for (const [target, update] of [['local', 'myco server update --target local'], ['cloudflare', 'myco server update --target cloudflare'], [null, 'myco server update']] as const) {
+      const request = { state: 'settled', result: 'failed', reason: 'update_failed', nextStep: targetedStep(SERVER_UPDATE_STEPS.update_failed, target) } as const;
+      const state = receive(serverUpdate(NOW, { target, lastRequest: updateRequest(NOW, request) }));
+      const words = requestWords(state.lastRequest!, state, names);
+      expect(words.command).toBe(update);
+      expect(words.detail).toContain(`Run ${update} on the operator machine.`);
+      expect(serverItemWords(serverUpdateItems(state, NOW)[0]!).detail).toContain(`Run ${update} on`);
+      expect(updateRefusal(new ApiError(409, { error: 'update_conflict', cause: 'no_operator' }), state)).toContain(`Run ${update} on`);
+    }
   });
 
   it('gives a state, result, reason or refusal it does not know a general sentence', () => {
@@ -55,7 +68,7 @@ describe('an update in words', () => {
       expect(words.detail).toMatch(/this page (?:knows|doesn’t know)/);
       expect(`${words.answer} ${words.title} ${words.detail}`).not.toMatch(CODE);
     }
-    expect(updateRefusal(new ApiError(409, { error: 'update_conflict', cause: 'moon_phase' }))).toBe('The server would not do that now. Look at what is shown now, then try again.');
+    expect(updateRefusal(new ApiError(409, { error: 'update_conflict', cause: 'moon_phase' }), HERE)).toBe('The server would not do that now. Look at what is shown now, then try again.');
   });
 
   it('words every refusal, showing the next step the server sends', () => {
@@ -63,10 +76,10 @@ describe('an update in words', () => {
       manual_update: true, invalid_release: true, wrong_channel: true, invalid_serving_release: true, older_release: true,
       no_operator: true, request_open: true, serving_mismatch: true, not_pending: true, observation_changed: true,
     };
-    const said = Object.keys(causes).map((cause) => updateRefusal(new ApiError(409, { error: 'update_conflict', cause, nextStep: 'Do this next.' })));
+    const said = Object.keys(causes).map((cause) => updateRefusal(new ApiError(409, { error: 'update_conflict', cause, nextStep: 'Do this next.' }), HERE));
     expect(new Set(said).size).toBe(said.length);
     for (const words of said) { expect(words).not.toMatch(CODE); expect(words).toContain('Do this next.'); }
-    expect(updateRefusal(new ApiError(503, { error: 'unavailable', reasonCode: SERVER_UPDATING }))).toBe('That wasn’t saved. You can try it again.');
+    expect(updateRefusal(new ApiError(503, { error: 'unavailable', reasonCode: SERVER_UPDATING }), HERE)).toBe('That wasn’t saved. You can try it again.');
   });
 
   it('promises neither a start on a channel the server left nor another try it cannot take', () => {
@@ -80,12 +93,21 @@ describe('an update in words', () => {
     expect(cancelWords('2.0.0-alpha.45', { ...newest, manualUpdate: 'By hand.' })).toEndWith('By hand.');
   });
 
-  it('needs an administrator only while the last request failed or waits for recovery', () => {
-    const needs = (over: Record<string, unknown>, release = '2.0.0-alpha.44') => serverUpdateItems(receive(serverUpdate(NOW, { release, lastRequest: { ...updateRequest(NOW), ...over } as never }))).length;
+  it('needs an administrator when the last request failed or waits for recovery', () => {
+    const needs = (over: Record<string, unknown>, release = '2.0.0-alpha.44') => serverUpdateItems(receive(serverUpdate(NOW, { release, lastRequest: { ...updateRequest(NOW), ...over } as never })), NOW).length;
     expect([needs({ state: 'accepted', result: 'recovery_needed' }), needs({ state: 'settled', result: 'failed' })]).toEqual([1, 1]);
     // Serving the release that failed proves no later success; serving a newer one does, except of an update that waits for recovery.
     expect([needs({ state: 'settled', result: 'failed' }, '2.0.0-alpha.45'), needs({ state: 'settled', result: 'failed' }, '2.0.0-alpha.46'), needs({ state: 'accepted', result: 'recovery_needed' }, '2.0.0-alpha.46')]).toEqual([1, 0, 1]);
-    expect([needs({}), needs({ state: 'settled', result: 'updated' }), needs({ state: 'settled', result: 'refused' }), serverUpdateItems(serverUpdate(NOW)).length]).toEqual([0, 0, 0, 0]);
+    expect([needs({}), needs({ state: 'settled', result: 'updated' }), needs({ state: 'settled', result: 'refused' }), serverUpdateItems(serverUpdate(NOW), NOW).length]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('says an accepted update may be stuck only once it is overdue, with the command that settles it', () => {
+    const at = (age: number) => {
+      const state = receive(serverUpdate(NOW, { lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - age }) }));
+      return { ...requestWords(state.lastRequest!, state, names), needs: serverUpdateItems(state, NOW).length };
+    };
+    expect(at(UPDATE_OVERDUE_MS)).toMatchObject({ answer: 'Updating', command: null, needs: 0 });
+    expect(at(UPDATE_OVERDUE_MS + 1)).toMatchObject({ answer: 'Possibly stuck', tone: 'warn', command: 'myco server update --target cloudflare', needs: 1 });
   });
 
   it('calls a machine older only by a release it reported', () => {
@@ -106,7 +128,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
 const ADMIN = { sub: '1', login: 'ada', member: { id: 'mem_q3Vb8xRk2LmT7wYz', label: 'Ada', role: 'admin' as const } };
-const UPDATING = () => Response.json({ error: 'unavailable', reasonCode: SERVER_UPDATING }, { status: 503, headers: { 'retry-after': '1' } });
+const UPDATING = () => Response.json({ error: 'unavailable', reasonCode: SERVER_UPDATING, target: 'local' }, { status: 503, headers: { 'retry-after': '1' } });
 
 /** Health over a server whose update state the test holds, answering through `held` while it returns something; `asked` lists what it was sent. */
 function health(state: () => ServerUpdateState, post: (path: string, body: unknown) => Response, held: () => Response | null = () => null) {
@@ -195,14 +217,38 @@ describe('Server updates on Health', () => {
     let held: (() => Response) | null = null;
     const { asked } = health(() => serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45' }), () => Response.json({ id: 'up_1' }), () => held?.() ?? null);
     const updates = await part();
+    await waitFor(() => expect(asked).toContain('GET /api/recovery/exports'));
     held = UPDATING;
+    asked.length = 0;
     fireEvent.click(within(updates).getByRole('button', { name: 'Update now' }));
     await within(updates).findByText('That wasn’t saved. You can try it again.');
     expect(within(updates).getByRole('button', { name: 'Update now' }).getAttribute('aria-busy')).not.toBe('true');
-    expect(screen.getAllByText('The server is updating')).toHaveLength(1);
+    expect(screen.getByText('The server is updating').closest('[role=status]')!.textContent).toContain('myco server update --target local');
+    expect(asked).not.toContain('GET /api/recovery/exports');
     held = null;
     await waitFor(() => expect(screen.queryByText('The server is updating')).toBeNull(), { timeout: 4_000 });
     expect(asked.filter((line) => line.startsWith('POST'))).toEqual(['POST /api/server/update']);
+    // A read the update never met is read again too, though the same release still answers.
+    await waitFor(() => expect(asked).toContain('GET /api/recovery/exports'));
+  }, 15_000);
+
+  it('shows a one-time key and finishes a saved change when an update starts during their refresh', async () => {
+    let held = false;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return held ? UPDATING() : Response.json({ invitations: [] });
+      held = true;
+      return Response.json({ key: 'once', revoked: true });
+    }) as typeof fetch;
+    const client = createQueryClient({ retryDelay: 5 });
+    const { result } = renderHook(() => ({ read: useInvitations({ enabled: true }), actions: useAccessActions() }),
+      { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+    for (const change of [() => result.current.actions.mintInvitation.mutateAsync({ ttlMinutes: 5 }), () => result.current.actions.revokeInvitation.mutateAsync('inv_1')]) {
+      await waitFor(() => expect(result.current.read.fetchStatus).toBe('idle'), { timeout: 4_000 });
+      await act(async () => { expect(await change()).toMatchObject({ key: 'once' }); });
+      await waitFor(() => expect(result.current.read.fetchStatus).toBe('fetching'));
+      held = false;
+    }
+    await waitFor(() => expect(result.current.read.fetchStatus).toBe('idle'), { timeout: 4_000 });
   }, 15_000);
 
   it('shows an update started elsewhere, and reads everything again once another release answers', async () => {

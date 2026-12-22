@@ -5,14 +5,18 @@
  * what it is told.
  */
 
+import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
+
 /** Asks the server once: how long to wait before asking again, or null once it says anything but that it is updating. */
 export type UpdateProbe = () => Promise<number | null>;
+/** What a server that is updating says of itself: the target its commands take, or null where it does not say. */
+export interface Updating { target: OperatorTarget | null }
 
 /** The least wait between two probes, and the wait where the server names none. */
 const LEAST_MS = 1_000;
 export const PROBE_MS = 15_000;
 
-let wait: Promise<void> | null = null;
+let held: { wait: Promise<void>; updating: Updating } | null = null;
 const watchers = new Set<() => void>();
 const changed = () => { for (const watcher of [...watchers]) watcher(); };
 
@@ -34,23 +38,32 @@ async function untilAnswered(first: number, probe: UpdateProbe): Promise<void> {
   try {
     for (let next: number | null = first; next !== null; next = await probe()) await due(next);
   } finally {
-    wait = null;
+    held = null;
     changed();
   }
 }
 
 /** Joins the wait, starting it when none runs. */
-export function waitForUpdate(first: number, probe: UpdateProbe): Promise<void> {
-  if (wait === null) {
-    wait = untilAnswered(first, probe);
-    changed();
-  }
-  return wait;
+export function waitForUpdate(first: number, probe: UpdateProbe, target: OperatorTarget | null = null): Promise<void> {
+  if (held !== null) return held.wait;
+  held = { wait: untilAnswered(first, probe), updating: { target } };
+  changed();
+  return held.wait;
 }
 
-/** Whether the server is being waited for, and a watcher of that. */
-export const updateAwaited = (): boolean => wait !== null;
+/** The update being waited for, or null, and a watcher of that. */
+export const updateAwaited = (): Updating | null => held?.updating ?? null;
 export function watchUpdateWait(watcher: () => void): () => void {
   watchers.add(watcher);
   return () => { watchers.delete(watcher); };
+}
+
+/** Resolves with `work`, or as soon as an update holds the server, while `work` goes on. */
+export function unlessUpdating<T>(work: Promise<T>): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const release = () => { if (held !== null) { stop(); resolve(undefined); } };
+    const stop = watchUpdateWait(release);
+    work.then((value) => { stop(); resolve(value); }, (error: unknown) => { stop(); reject(error as Error); });
+    release();
+  });
 }

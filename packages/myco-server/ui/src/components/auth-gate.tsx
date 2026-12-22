@@ -53,7 +53,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (me.error instanceof ApiError && me.error.code === 'sign_in_unconfigured') return <SignedOut unconfigured />;
   if (PUBLIC_PATHS.has(location.pathname) || (location.pathname === '/' && readPendingLink() !== null)) return <>{children}</>;
   if (me.error instanceof SignedOutError) return <SignedOut />;
-  if (me.data === undefined && updating) return <ServerUpdatingScreen />;
+  if (me.data === undefined && updating !== null) return <ServerUpdatingScreen updating={updating} />;
   if ((me.error ?? me.failureReason) && me.data === undefined) return <Unreachable retry={() => { void me.refetch(); }} />;
   if (me.isPending) return <Splash />;
   return <ReadState data={me.data} pending={me.isPending} error={me.error} onRetry={() => void me.refetch()} label="sign-in">{held => <Fragment key={viewerOf(held)}>{children}</Fragment>}</ReadState>;

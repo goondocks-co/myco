@@ -196,7 +196,7 @@ it('says a runner is busy with a run outside the reader\'s admission and names n
   const rows = Object.fromEntries(fleet.map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
   expect(rows.rn_hidden).toMatchObject({ busy: true, runnerDetails: { busy: true, display: 'Busy' } });
-  expect((await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, SEEN, NOW, true)).marks.fleet).toBe('rn_a:Busy:alive|rn_hidden:Busy:');
+  expect((await readWorkNow(serverEnv, { kind: 'named', projectIds: ['a'] }, SEEN, NOW, true)).marks.fleet).toBe('rn_a:Busy:alive:|rn_hidden:Busy::');
   // Each runner's last attempted, completed and failed run, for the runners in use and then once both are removed.
   const heads = (runners: RunnerFleetRecord[]) => runners.map(r => [r.id, ...[r.lastAttempted, r.lastCompleted, r.lastFailed].map(head => head?.runId ?? null)]);
   const told = [['rn_a', 'alive', 'acompleted0', 'afailed0'], ['rn_hidden', 'old-failed', 'old-completed', 'old-failed']];

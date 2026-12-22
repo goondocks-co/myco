@@ -2,7 +2,7 @@ import * as z from 'zod/mini';
 import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
 import { compareReleaseKeys, compareReleaseVersions, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
-import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, servingRelease, type UpdateReason } from './server-update-words.js';
+import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEP_WORDS, SERVER_UPDATE_STEPS, SERVER_TARGETS, servingRelease, type UpdateReason } from './server-update-words.js';
 export * from './server-update-words.js';
 
 export const REQUEST_SCHEMA = 909;
@@ -61,10 +61,10 @@ function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
     requestedBy: detail, policyRevision: optionalTime, state: word(SERVER_UPDATE_STATES),
     acceptedAt: optionalTime, cancelledAt: optionalTime, cancelledBy: detail,
     result: z.nullable(word(SERVER_UPDATE_RESULTS)), reason: z.nullable(word(Object.keys(SERVER_UPDATE_STEPS) as UpdateReason[])),
-    nextStep: z.nullable(word(Object.values(SERVER_UPDATE_STEPS))), reportedAt: optionalTime,
+    nextStep: z.nullable(word(SERVER_UPDATE_STEP_WORDS)), reportedAt: optionalTime,
   });
   return object({
-    manualUpdate: z.optional(text), release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
+    manualUpdate: z.optional(text), target: z.nullable(word(SERVER_TARGETS)), release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
     newestRelease: z.nullable(releaseName), lastRequest: z.nullable(request),
     operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName) })),
   });

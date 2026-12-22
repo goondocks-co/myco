@@ -8,6 +8,7 @@ import { X } from 'lucide-react';
 import { useMemberNames } from '../members';
 import { StoredValue } from '../StoredValue';
 import { live } from '../../../lib/live';
+import { thenRead } from '../../../lib/query-client';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
 /** The extra folders a machine's agents write plans to. */
@@ -164,7 +165,7 @@ function Unasked({ machineId, leaf, choice }: { machineId: string; leaf: Machine
   const client = useQueryClient();
   const restore = useMutation({
     mutationFn: (key: string) => postJson(`/api/uncaptured/${encodeURIComponent(machineId)}/${encodeURIComponent(key)}/restore`, choice.folder ? { folder: true } : {}),
-    onSettled: () => client.invalidateQueries({ queryKey: ['machine-settings', machineId] }),
+    ...thenRead(() => client.invalidateQueries({ queryKey: ['machine-settings', machineId] })),
   });
   const entries = Object.entries((leaf.nextEffective ?? leaf.value ?? {}) as Record<string, string>).sort(([, a], [, b]) => a.localeCompare(b));
   return (
@@ -214,18 +215,18 @@ function SettingsBody({ machine, onClose }: { machine: { id: string; name: strin
       }
       return answers;
     },
-    // A saved list is read back before its edit is let go, so the list never shows the value it replaced.
+    // A refused list says so at once. A saved one is read back before its edit is let go, so it does not show the value it replaced.
     onSuccess: async (answers, writes) => {
+      setRefusals(Object.fromEntries(answers.flatMap((a) => (a.refused === null ? [] : [[a.leaf, a.refused]]))));
       await client.invalidateQueries({ queryKey: ['machine-settings', machine.id] });
       const saved = new Map(writes.filter(write => answers.some(answer => answer.leaf === write.leaf && answer.refused === null)).map(write => [write.leaf, write.value]));
       setEdits((current) => Object.fromEntries(Object.entries(current).filter(([leaf, value]) => saved.get(leaf) !== value)));
-      setRefusals(Object.fromEntries(answers.flatMap((a) => (a.refused === null ? [] : [[a.leaf, a.refused]]))));
     },
   });
 
   const clear = useMutation({
     mutationFn: (leaf: string) => putJson(`${settingsPath(machine.id)}/${leaf}`, { value: null, reset: true }),
-    onSettled: () => client.invalidateQueries({ queryKey: ['machine-settings', machine.id] }),
+    ...thenRead(() => client.invalidateQueries({ queryKey: ['machine-settings', machine.id] })),
   });
   const connections = settings.data?.leaves.find((leaf) => leaf.leaf === 'capture.connect_roots');
   const connectedCount = Object.keys((connections?.nextEffective ?? connections?.effective ?? connections?.value ?? {}) as object).length;

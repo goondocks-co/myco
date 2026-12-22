@@ -67,7 +67,8 @@ export const admission: ParityScenario = {
     expect(await report()).toEqual([]);
     await release();
     await execute(reportServerUpdateSql(winner, { result: 'recovery_needed', reason: 'recovery_required' }, Date.now()));
-    expect((await read()).lastRequest).toMatchObject({ state: 'accepted', result: 'recovery_needed' });
+    expect((await read()).lastRequest).toMatchObject({ state: 'accepted', result: 'recovery_needed',
+      nextStep: expect.stringContaining(`myco server update --target ${target.name === 'selfhosted' ? 'local' : 'cloudflare'} on`) });
     expect(await report()).toEqual([{ id }]);
     expect(await report()).toEqual([]);
     expect(await bind(binding, observed)).toEqual([]);

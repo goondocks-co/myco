@@ -53,7 +53,7 @@ export function onlyBusy(path: string, [before, after]: [unknown, unknown]): boo
   // Whoever starts a task is offered the runners that are free.
   if (/\.workers(\.length)?$/.test(path)) return Number(after) < Number(before);
   if (/\.workers\[\d+\]\./.test(path)) return after === undefined;
-  const idle = (marks: unknown): string => String(marks).split('|').map(runner => runner.replace(/:(Busy|Online):$/, '')).sort().join('|');
+  const idle = (marks: unknown): string => String(marks).split('|').map(runner => runner.replace(/:(Busy|Online)::([^:]*)$/, ':$2')).sort().join('|');
   return path.endsWith('.marks.fleet') && idle(before) === idle(after);
 }
 /** A person's own joining and leaving counts up their own machines' settings, whose values stay as they were. */

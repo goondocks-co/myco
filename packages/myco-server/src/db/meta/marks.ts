@@ -3,18 +3,21 @@ import { admittedText, EVERY_PROJECT } from '../../core/viewer-scope.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { latestLiveCapture } from '../capture/live.js';
-import { read, readSet } from '../index.js';
+import { read, readSet, write } from '../index.js';
 import { WORK_HISTORY_PROJECTION, WORK_HISTORY_RETAINED_PHASE } from '../runs/history-schema.js';
 import { RUN_ADMISSION_PROJECTION } from '../runs/live.js';
 import { RUN_HOUR_PROJECTION } from '../runs/run-hours.js';
 
 /**
- * What moved since the last answer. `attention` is the server's own notices, which an administrator alone reads;
- * `projects` is whose changes these are, absent from marks that could not be read.
+ * What moved since the last answer. `attention` is the server's own notices and `machines` the releases machines
+ * report, which an administrator alone reads; `projects` is whose changes these are, absent from marks that could not be read.
  */
-export interface ChangeMarks { runs: string; sessions: string; knowledge: string; attention?: string; projects?: string }
+export interface ChangeMarks { runs: string; sessions: string; knowledge: string; attention?: string; machines?: string; projects?: string }
 
 const revisions = read<[], { kind: string; revision: number }>({ name: 'meta.changeMarks', sql: 'SELECT kind,revision FROM change_marks' });
+
+/** Moves the mark of the releases machines report, so a heartbeat tells of one without reading any machine. */
+export const moveMachines = write<[]>({ name: 'meta.moveMachines', sql: "INSERT INTO change_marks(kind,revision) VALUES('machines',1) ON CONFLICT(kind) DO UPDATE SET revision=revision+1" });
 
 interface AdmittedMarks { runs: number; plans: number; documents: number; unlearned: number; revision: number; dirty: number; pending: number; ready: number; projects: string }
 /**
@@ -45,7 +48,7 @@ export async function todayMarks(db: RelationalStore, admitted: AdmittedProjects
   if (admitted.kind === 'unrestricted') {
     const [marks, sessions] = await readSet(db, revisions.bind(), latestLiveCapture(admitted));
     const at = (kind: string) => marks.find(row => row.kind === kind)?.revision ?? '';
-    return { runs: String(at('runs')), sessions: `${sessions[0]?.at ?? ''}|${at('sessions')}`, knowledge: `${at('curation')}|${at('plans')}|${at('learning')}`, attention: String(at('attention')), projects: EVERY_PROJECT };
+    return { runs: String(at('runs')), sessions: `${sessions[0]?.at ?? ''}|${at('sessions')}`, knowledge: `${at('curation')}|${at('plans')}|${at('learning')}`, attention: String(at('attention')), machines: String(at('machines')), projects: EVERY_PROJECT };
   }
   const [[moved], sessions] = await readSet(db, bindAdmitted(admittedMarks, admitted), latestLiveCapture(admitted));
   const { runs, ready, documents, unlearned, revision, dirty, pending, plans, projects } = moved!;

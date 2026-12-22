@@ -1,13 +1,18 @@
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import {
-  SERVER_UPDATE_STEPS, serverChannel, updateEligibility, type ServerChannel, type UpdateConflict, type UpdateTarget, type ServerUpdateState,
+  SERVER_UPDATE_STEPS, serverChannel, targetedStep, updateEligibility, type ServerChannel, type UpdateConflict, type UpdateTarget, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
+import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
 import { cancelServerUpdate, observeOperator, readServerUpdates, requestServerUpdate, updateHint } from '../db/server-updates/requests.js';
-import type { RelationalStore } from './adapters.js';
+import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { ServerAdministrator } from './server-administration.js';
 import { SERVER_RELEASE } from './server-release.js';
 import { settingsRevisions, settingsSnapshot, settingTexts } from './settings.js';
+
+/** The target the operator's commands name this server by, or null where the platform does not say. */
+export const operatorTarget = ({ platform }: Pick<ServerEnv, 'platform'>): OperatorTarget | null =>
+  platform === undefined ? null : platform.name === 'bun' ? 'local' : 'cloudflare';
 
 export async function serverUpdatePolicy(db: RelationalStore) {
   const values = await settingTexts(db, [SERVER_AUTOMATIC, SERVER_CHANNEL]);
@@ -28,14 +33,16 @@ export const serverUpdates = {
       const eligibility = updateEligibility(state.newestRelease, SERVER_RELEASE, policy.channel);
       if (eligibility !== 'newer' && eligibility !== 'equal') state.newestRelease = null;
     }
-    return { release: SERVER_RELEASE, ...policy,
-      ...(env.canUpdateServer?.() === false ? { manualUpdate: SERVER_UPDATE_STEPS.manual_update } : {}),
+    const target = operatorTarget(env);
+    if (state.lastRequest?.nextStep) state.lastRequest.nextStep = targetedStep(state.lastRequest.nextStep, target);
+    return { release: SERVER_RELEASE, target, ...policy,
+      ...(env.canUpdateServer?.() === false ? { manualUpdate: targetedStep(SERVER_UPDATE_STEPS.manual_update, target) } : {}),
       policyRevision: (await settingsRevisions(snapshot))[SERVER_AUTOMATIC] ?? 0, ...state };
   },
   async requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget) {
     if (env.canUpdateServer?.() === false) {
       return { ...conflict('manual_update', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel),
-        nextStep: SERVER_UPDATE_STEPS.manual_update };
+        nextStep: targetedStep(SERVER_UPDATE_STEPS.manual_update, operatorTarget(env)) };
     }
     const held = await observeOperator(env.db);
     if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);

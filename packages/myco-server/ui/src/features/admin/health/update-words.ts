@@ -4,14 +4,13 @@
  * does not know gets a general one. The next step is the server's own sentence, shown as sent.
  */
 import type { UpdateConflict, UpdateReason } from '@goondocks/myco-shared/server-update';
+import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
+import { serverCommand, serverTarget, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { errorWords, type Tone } from '../../../design';
 import { ApiError } from '../../../lib/api';
 import type { ServerUpdateRequest, ServerUpdateState } from './wire';
 
-/** What updates the server from the machine that set it up, and what says there where an update stands. */
-export const UPDATE_COMMAND = 'myco server update';
-export const STATUS_COMMAND = 'myco server status';
 const MACHINE_UPDATE_COMMAND = 'myco update';
 
 /** The machine that keeps the server up to date, where its name is not known. */
@@ -62,10 +61,10 @@ function whyWords({ reason, nextStep }: Pick<ServerUpdateRequest, 'reason' | 'ne
 const ANSWERED_HERE: ReadonlySet<ServerUpdateRequest['reason']> = new Set<UpdateReason>(['invalid_release', 'older_release', 'wrong_channel']);
 
 /** What only the machine can say or do about a refusal, as a command to run there; null where the next step is on this page. */
-function refusedCommand(reason: ServerUpdateRequest['reason']): string | null {
+function refusedCommand(reason: ServerUpdateRequest['reason'], target: OperatorTarget | null): string | null {
   if (ANSWERED_HERE.has(reason)) return null;
-  if (reason === 'manual_update') return UPDATE_COMMAND;
-  return reason === 'unsupported_protocol' ? MACHINE_UPDATE_COMMAND : STATUS_COMMAND;
+  if (reason === 'manual_update') return serverCommand('update', target);
+  return reason === 'unsupported_protocol' ? MACHINE_UPDATE_COMMAND : serverCommand('status', target);
 }
 
 /** Where the last request stands: a word for its chip, one sentence, what to do about it, and a command where only a machine can act. */
@@ -73,7 +72,11 @@ export interface RequestWords { answer: string; tone: Tone; title: string; detai
 
 /** Who the words name: the machine that updates the server and when it was last in contact, and a member by id. */
 export interface RequestNames { machine: string | null; now: number; member: (id: string) => string }
-type RequestState = Pick<ServerUpdateState, 'channel' | 'manualUpdate' | 'operator'>;
+type RequestState = Pick<ServerUpdateState, 'channel' | 'manualUpdate' | 'operator' | 'target'>;
+
+/** Whether an update was accepted so long ago, with no result, that it may be stuck: its machine may have stopped before it began. */
+export const possiblyStuck = ({ state, result, acceptedAt }: ServerUpdateRequest, now: number): boolean =>
+  state === 'accepted' && result === null && acceptedAt !== null && now - acceptedAt > UPDATE_OVERDUE_MS;
 
 /** Whether a waiting request names a channel the server no longer follows, so the machine will refuse it. */
 const offChannel = (request: ServerUpdateRequest, { channel }: Pick<ServerUpdateState, 'channel'>): boolean =>
@@ -91,6 +94,8 @@ function waitingWords(request: ServerUpdateRequest, server: RequestState, { mach
 export function requestWords(request: ServerUpdateRequest, server: RequestState, names: RequestNames): RequestWords {
   const { machine, now, member } = names;
   const { release, state, result } = request;
+  const target = serverTarget(server.target);
+  const update = serverCommand('update', target);
   const asked = `${request.requestedBy === null ? 'Automatic updates' : sentence(member(request.requestedBy))} asked for it ${agoWords(request.requestedAt, now)}.`;
   const words = (answer: string, tone: Tone, title: string, detail: string, command: string | null = null): RequestWords =>
     ({ answer, tone, title, detail: [detail, asked].filter((part) => part !== '').join(' '), command });
@@ -101,42 +106,48 @@ export function requestWords(request: ServerUpdateRequest, server: RequestState,
       `${request.cancelledBy === null ? 'Cancelled' : `${sentence(member(request.cancelledBy))} cancelled it`}${settled(request.cancelledAt)}. Nothing was changed.`);
   }
   if (state === 'accepted' && result === null) {
+    if (possiblyStuck(request, now)) {
+      return words('Possibly stuck', 'warn', `The update to ${release} may be stuck`,
+        `${sentence(machine ?? OPERATOR)} started it${settled(request.acceptedAt)} and hasn’t said how it went. The command below finishes it or starts it again. Nothing else can be asked for here until it is settled.`, update);
+    }
     return words('Updating', 'neutral', `Updating to ${release}`, `${sentence(machine ?? OPERATOR)} started it${settled(request.acceptedAt)}.`);
   }
   const why = whyWords(request);
   switch (result) {
     case 'updated': return words('Updated', 'ok', `Updated to ${release}${settled(request.reportedAt)}`, '');
     case 'no_update': return words('No change', 'ok', `This server already ran ${release}`, 'Nothing was installed.');
-    case 'refused': return words('Refused', 'warn', `The update to ${release} was refused${settled(request.reportedAt)}`, why, refusedCommand(request.reason));
-    case 'failed': return words('Failed', 'bad', `The update to ${release} failed${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
-    case 'abandoned': return words('Given up', 'warn', `The update to ${release} was given up${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
+    case 'refused': return words('Refused', 'warn', `The update to ${release} was refused${settled(request.reportedAt)}`, why, refusedCommand(request.reason, target));
+    case 'failed': return words('Failed', 'bad', `The update to ${release} failed${settled(request.reportedAt)}`, why, update);
+    case 'abandoned': return words('Given up', 'warn', `The update to ${release} was given up${settled(request.reportedAt)}`, why, update);
     case 'recovery_needed':
-      return words('Needs recovery', 'bad', `The update to ${release} needs recovery`, `${why} Nothing else can be asked for here until it is settled.`, UPDATE_COMMAND);
+      return words('Needs recovery', 'bad', `The update to ${release} needs recovery`, `${why} Nothing else can be asked for here until it is settled.`, update);
     case null: default:
-      return words('Not known', 'neutral', `Update to ${release}`, `How it stands isn’t something this page knows. ${why}`.trim(), STATUS_COMMAND);
+      return words('Not known', 'neutral', `Update to ${release}`, `How it stands isn’t something this page knows. ${why}`.trim(), serverCommand('status', target));
   }
 }
 
 type Cause = UpdateConflict['cause'];
-const CONFLICTS: Readonly<Record<Exclude<Cause, 'manual_update'>, string>> = {
+const conflictWords = (target: OperatorTarget | null): Readonly<Record<Exclude<Cause, 'manual_update'>, string>> => ({
   invalid_release: `${REASONS.invalid_release} Check again when a newer release is listed.`,
   older_release: 'This server already runs a newer release. There is nothing to update.',
   wrong_channel: 'The server’s channel changed since this page read it. Look at the release now listed, then ask again.',
-  invalid_serving_release: `${REASONS.invalid_serving_release} Run ${STATUS_COMMAND} on ${OPERATOR}.`,
-  no_operator: `No machine keeps this server up to date. Run ${UPDATE_COMMAND} on the machine that set it up.`,
+  invalid_serving_release: `${REASONS.invalid_serving_release} Run ${serverCommand('status', target)} on ${OPERATOR}.`,
+  no_operator: `No machine keeps this server up to date. Run ${serverCommand('update', target)} on the machine that set it up.`,
   request_open: 'An update is already waiting or running. Let it finish, or cancel it if it is still waiting.',
-  serving_mismatch: `The server and ${OPERATOR} disagree on which release is running. Run ${STATUS_COMMAND} on that machine.`,
+  serving_mismatch: `The server and ${OPERATOR} disagree on which release is running. Run ${serverCommand('status', target)} on that machine.`,
   not_pending: 'It is no longer waiting, so it can’t be cancelled. Where it stands now is shown here.',
   observation_changed: 'Something about this server changed while you asked. Look at what is shown now, then ask again.',
-};
+});
 
 /** What the server said when it would not start or cancel an update, and what to do about it. */
-export function updateRefusal(error: unknown): string {
+export function updateRefusal(error: unknown, server: Pick<ServerUpdateState, 'target'>): string {
   if (!(error instanceof ApiError) || error.code !== 'update_conflict') return `${errorWords(error).title.replace(/\.$/, '')}.`;
+  const target = serverTarget(server.target);
+  const conflicts = conflictWords(target);
   const { cause, nextStep } = error.body as { cause?: unknown; nextStep?: unknown };
   const sent = typeof nextStep === 'string' ? nextStep : null;
-  if (cause === 'manual_update') return `${REASONS.manual_update} ${sent ?? `Run ${UPDATE_COMMAND} on its machine.`}`;
-  if (typeof cause === 'string' && Object.hasOwn(CONFLICTS, cause)) return [CONFLICTS[cause as keyof typeof CONFLICTS], sent].filter(Boolean).join(' ');
+  if (cause === 'manual_update') return `${REASONS.manual_update} ${sent ?? `Run ${serverCommand('update', target)} on its machine.`}`;
+  if (typeof cause === 'string' && Object.hasOwn(conflicts, cause)) return [conflicts[cause as keyof typeof conflicts], sent].filter(Boolean).join(' ');
   return `The server would not do that now. ${sent ?? 'Look at what is shown now, then try again.'}`;
 }
 
