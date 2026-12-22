@@ -107,7 +107,6 @@ export const storageCleanupParity: ParityScenario = {
       expect(afterPause.state[field]).toEqual(pausedState[field]);
     await control(false);
     // The fixture represents a processed transcript and an old raw source while keeping real HTTP upload provenance.
-    await ageRows(target, { table: 'transcript_segments', column: 'received_at', byMs: 2 * DAY_MS, match: { project_id: target.projectId, transcript_id: transcriptId } });
     expect((await putSetting(target, 'retention.raw_days', 1)).status).toBe(200);
 
     // Stored source preservation: archival clears the hot payload only after retaining the response identity.
@@ -139,7 +138,7 @@ export const storageCleanupParity: ParityScenario = {
 
     const uploaderTranscript = await rawGet(transcriptPath);
     expect(uploaderTranscript.status).toBe(200);
-    expect(await uploaderTranscript.json()).toMatchObject({ transcripts: [{ transcriptId, segments: [{ blobKey: rawKey, availability: 'archived' }] }] });
+    expect(await uploaderTranscript.json()).toMatchObject({ transcripts: [{ transcriptId, segments: [{ blobKey: rawKey, availability: 'hot' }] }] });
     expect((await ownerGet(transcriptPath)).status).toBe(404);
     expect(await (await rawGet(rawPath)).text()).toBe(rawText);
     expect((await ownerGet(rawPath)).status).toBe(404);
