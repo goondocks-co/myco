@@ -2,8 +2,9 @@ import { useLocation } from 'react-router-dom';
 import { Fragment, type ReactNode } from 'react';
 import { Button, ReadState } from '../design';
 import { useMe } from '../hooks/use-me';
-import { ApiError, isServerUpdating, SignedOutError } from '../lib/api';
+import { ApiError, SignedOutError } from '../lib/api';
 import { viewerOf } from '../lib/query-client';
+import { useServerUpdating } from '../hooks/use-server-updating';
 import { readPendingLink } from '../lib/pending-link';
 import { SignedOut } from '../pages/SignedOut';
 import { ServerUpdatingScreen } from './server-updating';
@@ -48,10 +49,11 @@ function Unreachable({ retry }: { retry: () => void }) {
 export function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const me = useMe({ enabled: !SESSIONLESS_PATHS.has(location.pathname), recover: true });
+  const updating = useServerUpdating();
   if (me.error instanceof ApiError && me.error.code === 'sign_in_unconfigured') return <SignedOut unconfigured />;
   if (PUBLIC_PATHS.has(location.pathname) || (location.pathname === '/' && readPendingLink() !== null)) return <>{children}</>;
   if (me.error instanceof SignedOutError) return <SignedOut />;
-  if (me.data === undefined && isServerUpdating(me.failureReason)) return <ServerUpdatingScreen />;
+  if (me.data === undefined && updating) return <ServerUpdatingScreen />;
   if ((me.error ?? me.failureReason) && me.data === undefined) return <Unreachable retry={() => { void me.refetch(); }} />;
   if (me.isPending) return <Splash />;
   return <ReadState data={me.data} pending={me.isPending} error={me.error} onRetry={() => void me.refetch()} label="sign-in">{held => <Fragment key={viewerOf(held)}>{children}</Fragment>}</ReadState>;

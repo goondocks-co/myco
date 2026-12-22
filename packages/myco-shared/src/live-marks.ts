@@ -5,11 +5,11 @@
  */
 
 /** What moves the heartbeat reports, and a read can follow. */
-export const MARKS = ['runs', 'sessions', 'knowledge', 'recovery', 'fleet', 'attention'] as const;
+export const MARKS = ['runs', 'sessions', 'knowledge', 'recovery', 'fleet', 'attention', 'updates'] as const;
 export type Mark = (typeof MARKS)[number];
 
 /** The marks of what an administrator alone reads; any other reader's heartbeat leaves them out. */
-type ServerMark = 'recovery' | 'attention';
+type ServerMark = 'recovery' | 'attention' | 'updates';
 
 /** The heartbeat's marks: each moves when what it names changes in the Projects its reader may see. */
 export type Marks = Record<Exclude<Mark, ServerMark>, string> & Partial<Record<ServerMark, string>>;

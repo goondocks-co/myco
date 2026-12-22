@@ -36,10 +36,12 @@ export function ServerUpdates({ now }: { now: number }) {
 function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   const claim = useMachineClaim(state.operator?.machineId ?? null);
   const machine = claim.data?.named === true ? claim.data.name : null;
+  // Only a machine that was read can be said to have no name.
+  const called = machine ?? (claim.data != null ? 'a machine with no name' : 'one machine');
   return (
     <RowCard label="Server updates">
       <Release state={state} />
-      <Operator operator={state.operator} machine={machine} manual={state.manualUpdate !== undefined} now={now} />
+      <Operator operator={state.operator} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
       <LastRequest state={state} machine={machine} now={now} />
       <OlderMachines release={state.release} />
       <Preferences state={state} />
@@ -70,7 +72,9 @@ function Release({ state }: { state: ServerUpdateState }) {
 }
 
 /** The machine that keeps the server up to date and when it was last in contact, or how to give the server one. */
-function Operator({ operator, machine, manual, now }: { operator: ServerUpdateState['operator']; machine: string | null; manual: boolean; now: number }) {
+function Operator({ operator, called, unread, manual, now }: {
+  operator: ServerUpdateState['operator']; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
+}) {
   if (operator === null) {
     return (
       <ListRow data="operator" name="No machine keeps this server up to date"
@@ -78,8 +82,10 @@ function Operator({ operator, machine, manual, now }: { operator: ServerUpdateSt
     );
   }
   return (
-    <ListRow data="operator" name={<>Kept up to date by <Link to={machinePath(operator.machineId)}>{machine ?? 'a machine with no name'}</Link></>}
-      line={operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`} />
+    <ListRow data="operator" name={<>Kept up to date by <Link to={machinePath(operator.machineId)}>{called}</Link></>}
+      line={`${operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`}${unread === null ? '' : ' Its name couldn’t be read.'}`}>
+      {unread !== null && <Button size="sm" variant="ghost" onClick={unread}>Retry</Button>}
+    </ListRow>
   );
 }
 
@@ -91,7 +97,7 @@ function LastRequest({ state, machine, now }: { state: ServerUpdateState; machin
   const [asking, setAsking] = useState<{ id: string; release: string } | null>(null);
   const last = state.lastRequest;
   const member = (id: string) => (id === viewer ? 'you' : nameOf(id) ?? 'a teammate');
-  const words = last === null ? null : requestWords(last, { machine, lastSeenAt: state.operator?.lastSeenAt ?? null, now, member });
+  const words = last === null ? null : requestWords(last, state, { machine, now, member });
   return <>
     {last === null || words === null
       ? <ListRow data="last-update" name="No update has been asked for yet" line="Once one has been, this says how it went." />
@@ -108,7 +114,7 @@ function LastRequest({ state, machine, now }: { state: ServerUpdateState; machin
       open={asking !== null}
       onOpenChange={(open) => { if (!open) setAsking(null); }}
       title="Cancel this update?"
-      description={cancelWords(asking?.release ?? '', state.automatic)}
+      description={cancelWords(asking?.release ?? '', state)}
       confirmLabel="Cancel the update"
       cancelLabel="Keep it waiting"
       pending={cancel.isPending}

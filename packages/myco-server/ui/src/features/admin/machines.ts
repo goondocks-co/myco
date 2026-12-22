@@ -64,9 +64,14 @@ export function toMachine(row: MachineRow, standIn: string): Machine {
 /** The query key every machine summary read shares. */
 export const MACHINE_LIST_KEY = ['machines'] as const;
 
-/** The releases a machine reported: its member's, and each runner's that still takes work. */
-export const reportedReleases = (release: string | null, runners: readonly Pick<RunnerRow, 'state' | 'version'>[]): string[] =>
-  [release, ...runners.filter((runner) => runner.state !== 'removed').map((runner) => runner.version)].filter((reported): reported is string => reported !== null);
+/** The release a machine's own Myco counts with: what it last reported, while it may still write here. */
+export const claimRelease = (claim: Pick<Machine, 'standing' | 'release'> | null): string | null => (claim?.standing === 'allowed' ? claim.release : null);
+/** The runners that count: those that still take work. */
+export const countedRunners = <Runner extends Pick<RunnerRow, 'state'>>(runners: readonly Runner[]): Runner[] => runners.filter((runner) => runner.state !== 'removed');
+
+/** Every reported release that counts for a machine, which People, its own page and Health all judge it by. */
+export const reportedReleases = (claim: Pick<Machine, 'standing' | 'release'> | null, runners: readonly Pick<RunnerRow, 'state' | 'version'>[]): string[] =>
+  [claimRelease(claim), ...countedRunners(runners).map((runner) => runner.version)].filter((reported): reported is string => reported !== null);
 
 /** The release that puts a machine behind the server, `current` when none does, or `unknown` when it reported none that compares. */
 export function releaseAge(reported: readonly string[], serving: string | undefined): { older: string } | 'current' | 'unknown' {
@@ -86,9 +91,9 @@ export function useMachineAges(serving: string) {
   const { query: runnersRead, runners } = useRunnerPages({ all: true });
   const counts = useMemo(() => {
     if (claims.data === undefined || !runnersRead.isSuccess || runnersRead.hasNextPage) return null;
-    const active = runners.filter((runner) => runner.state !== 'removed');
+    const active = countedRunners(runners);
     const releases = new Map(claims.data.machines.filter((row) => row.standing === 'allowed')
-      .map((row) => [row.machineId, reportedReleases(row.release ?? null, active.filter((runner) => runner.machineId === row.machineId))]));
+      .map((row) => [row.machineId, reportedReleases({ standing: row.standing, release: row.release ?? null }, active.filter((runner) => runner.machineId === row.machineId))]));
     for (const runner of active) {
       const key = runner.machineId ?? `runner:${runner.id}`;
       if (!releases.has(key)) releases.set(key, reportedReleases(null, active.filter((other) => other === runner || (runner.machineId !== null && other.machineId === runner.machineId))));

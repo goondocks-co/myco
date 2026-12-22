@@ -562,7 +562,7 @@ test.describe('server updates', () => {
   test('a server that is updating says so once, and the page catches up when it is back', async ({ browser }) => {
     let held = false;
     const { context, page } = await openPage(browser, { path: '/status/health', viewport: 'desktop', mode: 'dark', cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
-      await stubbed.route(/\/api\//, (route) => held ? route.fulfill({ status: 503, json: { error: 'unavailable', reasonCode: SERVER_UPDATING } }) : route.fallback());
+      await stubbed.route(/\/api\//, (route) => held ? route.fulfill({ status: 503, headers: { 'retry-after': '1' }, json: { error: 'unavailable', reasonCode: SERVER_UPDATING } }) : route.fallback());
     } });
     try {
       await expect(page.locator('section#updates')).toContainText('This server runs');
@@ -572,7 +572,7 @@ test.describe('server updates', () => {
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expectAxeClean(page);
       held = false;
-      await expect(page.getByText('The server is updating', { exact: true })).toHaveCount(0, { timeout: 25_000 });
+      await expect(page.getByText('The server is updating', { exact: true })).toHaveCount(0);
       await expect(page.getByRole('main')).toContainText('Myco');
     } finally {
       await context.close();

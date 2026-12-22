@@ -40,6 +40,7 @@ import {
   PROJECT_HEADER,
   PROTOCOL_HEADER,
   RETRY_AFTER_SECONDS,
+  UPDATING_RETRY_AFTER_SECONDS,
   SERVER_FEATURES,
   SERVER_PROTOCOL,
 } from './constants.js';
@@ -106,7 +107,7 @@ const unauthorized = (details?: { code: typeof RUNNER_REMOVED_CODE; removedAt: n
 const replayRevoked = () => Response.json({ error: 'unauthorized', code: LINEAGE_REPLAYED_CODE }, { status: 401, headers: { 'www-authenticate': 'Bearer realm="myco"' } });
 const unavailable = () => Response.json({ error: UNAVAILABLE }, { status: 503, headers: RETRY_AFTER });
 /** What a signed-in request meets while an update holds the writes: as retryable as any fault, and named. */
-const updating = () => Response.json({ error: UNAVAILABLE, reasonCode: SERVER_UPDATING }, { status: 503, headers: RETRY_AFTER });
+const updating = () => Response.json({ error: UNAVAILABLE, reasonCode: SERVER_UPDATING }, { status: 503, headers: { 'retry-after': String(UPDATING_RETRY_AFTER_SECONDS) } });
 /** The record of a request refused because the stamp differs from this build's or a maintenance claim fences writes. */
 const emitSchemaMismatch = (err: SchemaMismatchError): void =>
   emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found, ...(err instanceof WriteFencedError ? { fence: err.reason } : {}) });
@@ -454,6 +455,11 @@ export function createServer(deps: ServerDeps) {
             return Response.json({ error: 'fresh_needs_admin' }, { status: 403 });
           }
           return forbiddenToMember();
+        }
+        if (err instanceof SchemaMismatchError) {
+          emitSchemaMismatch(err);
+          // An update that took its claim after the first check is named to this session as it is there.
+          return await readDeploymentFence(env.db).then(({ claim }) => heldForUpdate(claim), () => false) ? updating() : unavailable();
         }
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();

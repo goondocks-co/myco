@@ -7,7 +7,7 @@ import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
 import { storedKeyFailureTitle, type RunnerFallbackReason } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
-import { STATUS_COMMAND } from '../admin/health/update-words';
+import { UPDATE_COMMAND } from '../admin/health/update-words';
 import type { CheckStatus, MaintenanceAnswer, MaintenanceOutcome, RecoveryStatus, ServerUpdateState } from '../admin/health/wire';
 import { attemptWords, CHECK_TITLES, findingWords, latestWords, outcomeWords } from '../admin/health/words';
 import type { StatusResponse } from '../../lib/api';
@@ -87,13 +87,14 @@ export function backupFailedItems(answer: RecoveryStatus | undefined): ServerIte
 
 /**
  * The last server update, when it failed or waits for recovery. The server names only its newest request, so a later one
- * replaces it; a failure is also past once the server runs that release or a newer one, as after an update run by command.
+ * replaces it, an update run by command included; a failure is also past once the server runs a newer release than it named.
+ * Running the very release that failed proves nothing: an update of the same release can fail too.
  */
 export function serverUpdateItems(state: ServerUpdateState | undefined): ServerItem[] {
   const last = state?.lastRequest;
   if (!state || !last) return [];
   const recovery = last.result === 'recovery_needed';
-  if (!recovery && (last.result !== 'failed' || olderThanServing(state.release, last.release) === false)) return [];
+  if (!recovery && (last.result !== 'failed' || olderThanServing(last.release, state.release) === true)) return [];
   return [{ kind: 'server_update', tone: 'bad', release: last.release, recovery }];
 }
 
@@ -159,7 +160,7 @@ export function serverItemWords(item: ServerItem): NeedsYouWords {
     case 'server_update':
       return {
         title: item.recovery ? 'A server update needs recovery' : 'The last server update failed',
-        detail: `The update to ${item.release} ${item.recovery ? 'stopped part way' : 'didn’t finish'}. Run ${STATUS_COMMAND} on the machine that keeps this server up to date.`,
+        detail: `The update to ${item.release} ${item.recovery ? 'stopped part way' : 'didn’t finish'}. Run ${UPDATE_COMMAND} on the machine that keeps this server up to date.`,
         action: { label: 'See the update, on Health', to: SERVER_UPDATES_ADDRESS },
       };
   }

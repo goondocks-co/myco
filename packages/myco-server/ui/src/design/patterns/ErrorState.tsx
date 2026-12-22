@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { ApiError, isServerUpdating } from '../../lib/api';
+import { ApiError, isServerUpdating, NOT_SAVED } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { Button } from '../primitives/Button';
 import { ActionLink } from '../primitives/Link';
@@ -21,7 +21,7 @@ export interface ErrorWords {
  * server's own sentence is never shown: it is written for an operator.
  */
 export function errorWords(error: unknown): ErrorWords {
-  if (isServerUpdating(error)) return { title: 'The server is updating', retry: true };
+  if (isServerUpdating(error)) return { title: NOT_SAVED, retry: true };
   if (error instanceof ApiError) {
     if (error.code === 'stale_cursor') return { title: 'The list changed while you were reading it.', retry: true, retryLabel: 'Read it again from the top' };
     if (error.code === 'owner_pending') return { title: 'This server needs an owner before this action is available.', retry: false };

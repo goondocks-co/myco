@@ -61,8 +61,8 @@ function whyWords({ reason, nextStep }: Pick<ServerUpdateRequest, 'reason' | 'ne
 /** The reasons whose next step is on this page. */
 const ANSWERED_HERE: ReadonlySet<ServerUpdateRequest['reason']> = new Set<UpdateReason>(['invalid_release', 'older_release', 'wrong_channel']);
 
-/** What only the machine can say or do about a reason, as a command to run there; null where the next step is on this page. */
-function commandFor(reason: ServerUpdateRequest['reason']): string | null {
+/** What only the machine can say or do about a refusal, as a command to run there; null where the next step is on this page. */
+function refusedCommand(reason: ServerUpdateRequest['reason']): string | null {
   if (ANSWERED_HERE.has(reason)) return null;
   if (reason === 'manual_update') return UPDATE_COMMAND;
   return reason === 'unsupported_protocol' ? MACHINE_UPDATE_COMMAND : STATUS_COMMAND;
@@ -72,18 +72,30 @@ function commandFor(reason: ServerUpdateRequest['reason']): string | null {
 export interface RequestWords { answer: string; tone: Tone; title: string; detail: string; command: string | null }
 
 /** Who the words name: the machine that updates the server and when it was last in contact, and a member by id. */
-export interface RequestNames { machine: string | null; lastSeenAt: number | null; now: number; member: (id: string) => string }
+export interface RequestNames { machine: string | null; now: number; member: (id: string) => string }
+type RequestState = Pick<ServerUpdateState, 'channel' | 'manualUpdate' | 'operator'>;
 
-export function requestWords(request: ServerUpdateRequest, { machine, lastSeenAt, now, member }: RequestNames): RequestWords {
+/** Whether a waiting request names a channel the server no longer follows, so the machine will refuse it. */
+const offChannel = (request: ServerUpdateRequest, { channel }: Pick<ServerUpdateState, 'channel'>): boolean =>
+  typeof request.channel === 'string' && typeof channel === 'string' && request.channel !== channel;
+
+/** What a waiting request waits for, and what the machine does with it: it is checked at its next contact, not promised. */
+function waitingWords(request: ServerUpdateRequest, server: RequestState, { machine, now }: RequestNames): string {
+  if (server.manualUpdate !== undefined) return `This server can’t be updated from here. ${server.manualUpdate}`;
+  const seen = server.operator?.lastSeenAt ?? null;
+  const waits = `Waiting for ${machine ?? OPERATOR}, ${seen === null ? 'not seen yet' : `last seen ${agoWords(seen, now)}`}.`;
+  if (offChannel(request, server)) return `${waits} It will refuse this request: the release was asked for on the ${String(request.channel)} channel, and the server now follows ${String(server.channel)}. Cancel it.`;
+  return `${waits} That machine checks the request when it is next in contact.`;
+}
+
+export function requestWords(request: ServerUpdateRequest, server: RequestState, names: RequestNames): RequestWords {
+  const { machine, now, member } = names;
   const { release, state, result } = request;
   const asked = `${request.requestedBy === null ? 'Automatic updates' : sentence(member(request.requestedBy))} asked for it ${agoWords(request.requestedAt, now)}.`;
   const words = (answer: string, tone: Tone, title: string, detail: string, command: string | null = null): RequestWords =>
     ({ answer, tone, title, detail: [detail, asked].filter((part) => part !== '').join(' '), command });
   const settled = (at: number | null): string => (at === null ? '' : ` ${agoWords(at, now)}`);
-  if (state === 'pending') {
-    return words('Waiting', 'neutral', `Update to ${release}`,
-      `Waiting for ${machine ?? OPERATOR}, ${lastSeenAt === null ? 'not seen yet' : `last seen ${agoWords(lastSeenAt, now)}`}. The update starts when that machine is next in contact.`);
-  }
+  if (state === 'pending') return words('Waiting', offChannel(request, server) ? 'warn' : 'neutral', `Update to ${release}`, waitingWords(request, server, names));
   if (state === 'cancelled') {
     return words('Cancelled', 'neutral', `Update to ${release}`,
       `${request.cancelledBy === null ? 'Cancelled' : `${sentence(member(request.cancelledBy))} cancelled it`}${settled(request.cancelledAt)}. Nothing was changed.`);
@@ -92,15 +104,14 @@ export function requestWords(request: ServerUpdateRequest, { machine, lastSeenAt
     return words('Updating', 'neutral', `Updating to ${release}`, `${sentence(machine ?? OPERATOR)} started it${settled(request.acceptedAt)}.`);
   }
   const why = whyWords(request);
-  const command = commandFor(request.reason);
   switch (result) {
     case 'updated': return words('Updated', 'ok', `Updated to ${release}${settled(request.reportedAt)}`, '');
     case 'no_update': return words('No change', 'ok', `This server already ran ${release}`, 'Nothing was installed.');
-    case 'refused': return words('Refused', 'warn', `The update to ${release} was refused${settled(request.reportedAt)}`, why, command);
-    case 'failed': return words('Failed', 'bad', `The update to ${release} failed${settled(request.reportedAt)}`, why, command);
-    case 'abandoned': return words('Given up', 'warn', `The update to ${release} was given up${settled(request.reportedAt)}`, why, command);
+    case 'refused': return words('Refused', 'warn', `The update to ${release} was refused${settled(request.reportedAt)}`, why, refusedCommand(request.reason));
+    case 'failed': return words('Failed', 'bad', `The update to ${release} failed${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
+    case 'abandoned': return words('Given up', 'warn', `The update to ${release} was given up${settled(request.reportedAt)}`, why, UPDATE_COMMAND);
     case 'recovery_needed':
-      return words('Needs recovery', 'bad', `The update to ${release} needs recovery`, `${why} No other update can start until it is settled.`, command);
+      return words('Needs recovery', 'bad', `The update to ${release} needs recovery`, `${why} Nothing else can be asked for here until it is settled.`, UPDATE_COMMAND);
     case null: default:
       return words('Not known', 'neutral', `Update to ${release}`, `How it stands isn’t something this page knows. ${why}`.trim(), STATUS_COMMAND);
   }
@@ -129,11 +140,14 @@ export function updateRefusal(error: unknown): string {
   return `The server would not do that now. ${sent ?? 'Look at what is shown now, then try again.'}`;
 }
 
-/** What cancelling a waiting request does. */
-export function cancelWords(release: string, automatic: boolean): string {
-  return `The update to ${release} won’t start, and nothing on the server changes. ${automatic
+/** What cancelling a waiting request does, and whether the same release can be asked for again as things stand. */
+export function cancelWords(release: string, state: ServerUpdateState): string {
+  const stopped = `The update to ${release} won’t start, and nothing on the server changes.`;
+  if (state.manualUpdate !== undefined) return `${stopped} ${state.manualUpdate}`;
+  if (newerRelease(state) !== release) return stopped;
+  return `${stopped} ${state.automatic
     ? 'This means not now: automatic updates are on, so the same release can be asked for again at the next daily check.'
-    : 'You can ask for it again at any time.'}`;
+    : 'You can ask for it again while it is the newest release.'}`;
 }
 
 /** What automatic updates do, whether they can run here, and what turning them off cancels. */

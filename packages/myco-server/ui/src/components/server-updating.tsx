@@ -2,7 +2,7 @@ import { Card, HealthDot } from '../design';
 import { useServerUpdating } from '../hooks/use-server-updating';
 
 const TITLE = 'The server is updating';
-const LASTING = 'If this lasts more than a few minutes, run myco server status on the machine that keeps this server up to date.';
+const LASTING = 'If this lasts more than a few minutes, run myco server update on the machine that keeps this server up to date.';
 
 /** Said once above the page while an update holds the server: the page keeps what it last read and catches up by itself. */
 export function ServerUpdatingNotice({ admin }: { admin: boolean }) {

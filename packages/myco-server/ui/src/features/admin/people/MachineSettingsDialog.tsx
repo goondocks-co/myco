@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, HELD_CAPTURE_TTL_DAYS, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { Button, Dialog, DialogContent, DialogFooter, IconButton, Input } from '../../../design';
-import { ApiError, fetchJson, postJson, putJson } from '../../../lib/api';
+import { ApiError, fetchJson, postJson, putJson, refusedWords } from '../../../lib/api';
 import type { EffectiveSetting } from '@goondocks/myco-shared/settings-contract';
 import { X } from 'lucide-react';
 import { useMemberNames } from '../members';
@@ -24,7 +24,7 @@ function refusalWords(err: unknown): string {
     if (err.status === 404) return 'This is no longer here, or it isn’t yours to change.';
     if (err.status === 400) return 'The server could not accept those folders.';
     if (err.status === 409) return 'This changed since the page read it. Review the current value before saving again.';
-    return `The server refused (${err.status}).`;
+    return refusedWords(err);
   }
   return 'Could not reach the server.';
 }

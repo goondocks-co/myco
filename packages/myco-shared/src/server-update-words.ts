@@ -14,9 +14,9 @@ export const SERVER_UPDATE_STEPS = {
   login_required: "Renew this machine's login and try again.",
   missing_permission: 'Check that the operator machine’s account may update this server.',
   verification_failed: 'Verify the release and its checksums on the operator machine.',
-  update_failed: 'Check the update on the operator machine before trying again.',
-  recovery_required: 'Check the recovery instructions on the operator machine.',
-  abandoned: 'Confirm the serving version on the operator machine before requesting another update.',
+  update_failed: 'Run myco server update on the operator machine. It installs a newer release, or tries this one again.',
+  recovery_required: 'Run myco server update on the operator machine. It installs a newer release, or resumes this one.',
+  abandoned: 'Run myco server update on the operator machine to update again.',
 } as const;
 export type UpdateReason = keyof typeof SERVER_UPDATE_STEPS;
 export const servingRelease = (version: string) => isDevelopmentVersion(version) ? 'source' : version;

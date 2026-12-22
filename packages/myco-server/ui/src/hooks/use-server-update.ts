@@ -3,7 +3,7 @@ import { RELEASE_CHANNELS, vocabulary } from '@goondocks/myco-shared/member-prot
 import type { UpdateTarget } from '@goondocks/myco-shared/server-update';
 import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, type UpdateReason } from '@goondocks/myco-shared/server-update-words';
 import { fetchJson, postJson } from '../lib/api';
-import { live } from '../lib/live';
+import { live, MOVING_MS } from '../lib/live';
 import type { ServerUpdateRequest, ServerUpdateState } from '../features/admin/health/wire';
 
 export const SERVER_UPDATE_KEY = ['server-update'] as const;
@@ -39,16 +39,17 @@ export function useServerUpdate(options: { enabled?: boolean } = {}) {
     queryKey: SERVER_UPDATE_KEY,
     enabled: options.enabled ?? true,
     queryFn: async ({ signal }): Promise<ServerUpdateState> => receiveServerUpdate(await fetchJson<SentServerUpdate>(PATH, signal)),
-    ...live<ServerUpdateState>({ whileMoving: updateOpen }),
+    ...live<ServerUpdateState>({ follows: ['updates'], until: (state) => (updateOpen(state) ? Date.now() + MOVING_MS : null) }),
   });
 }
 
-/** Asking for a release and taking a waiting request back; accepted or refused, the state is read again. */
+/** Asking for a release and taking a waiting request back. Either way the state is read again; a refusal is finished without waiting for that. */
 export function useServerUpdateActions() {
   const client = useQueryClient();
-  const onSettled = () => client.invalidateQueries({ queryKey: SERVER_UPDATE_KEY });
+  const read = () => client.invalidateQueries({ queryKey: SERVER_UPDATE_KEY });
+  const settled = { onSuccess: read, onError: () => { void read(); } };
   return {
-    request: useMutation({ mutationFn: (target: UpdateTarget) => postJson<{ id: string }>(PATH, target), onSettled }),
-    cancel: useMutation({ mutationFn: (id: string) => postJson<{ id: string }>(`${PATH}/cancel`, { id }), onSettled }),
+    request: useMutation({ mutationFn: (target: UpdateTarget) => postJson<{ id: string }>(PATH, target), ...settled }),
+    cancel: useMutation({ mutationFn: (id: string) => postJson<{ id: string }>(`${PATH}/cancel`, { id }), ...settled }),
   };
 }

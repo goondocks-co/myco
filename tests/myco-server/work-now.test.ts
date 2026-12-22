@@ -349,8 +349,29 @@ describe('Myco’s work now', () => {
       const recovery = { status: admin ? backup : async () => { throw new Error('no answer'); } };
       const answer = await readWorkNow({ ...h.fixture.serverEnv, recovery } as never, projectIds === undefined ? everything : { kind: 'named', projectIds }, everything, NOW, admin);
       expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|sign-in|fallback)/.test(key)).sort() }).toEqual({
-        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery'] : [])].sort(), server: admin ? ['backup', 'budget', 'fallback:rn_paid:claude-code', 'learning', 'sign-in:rn_mini'] : [],
+        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'fallback:rn_paid:claude-code', 'learning', 'sign-in:rn_mini'] : [],
       });
+    }
+  });
+
+  it('tells an administrator when a server update, a seen release or the update policy moves, never for a contact alone', async () => {
+    const h = harness();
+    const mark = async () => (await h.read()).marks.updates;
+    h.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release) VALUES(1,'m1','mem_machine_1',1,'g','f','v1','2.0.0')`);
+    let before = await mark();
+    h.sqlite.run('UPDATE server_operator SET last_seen_at=5');
+    expect(await mark()).toBe(before);
+    for (const change of [
+      `UPDATE server_operator SET newest_release='2.0.1'`,
+      `UPDATE server_operator SET serving_release='2.0.1'`,
+      `INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up_1',1,'2.0.1','stable',1,'mem_machine_1',0,'pending')`,
+      `UPDATE server_update_requests SET state='cancelled',cancelled_at=2,cancelled_by='mem_machine_1'`,
+      `INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.channel','"beta"',1,'mem_machine_1')`,
+    ]) {
+      h.sqlite.run(change);
+      const after = await mark();
+      expect({ change, moved: after !== before }).toEqual({ change, moved: true });
+      before = after;
     }
   });
 

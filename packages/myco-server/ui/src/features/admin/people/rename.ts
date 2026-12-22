@@ -8,7 +8,7 @@
  * stacked on one letter. `tests/myco-server-ui/people.test.tsx` holds this
  * rule to the server's `machineName`.
  */
-import { ApiError } from '../../../lib/api';
+import { ApiError, refusedWords } from '../../../lib/api';
 import type { Machine } from '../machines';
 
 /** The longest name a machine takes, in characters. */
@@ -45,7 +45,7 @@ export function renameRefusalWords(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 400) return `The server didn’t take that name. A name is 1 to ${MACHINE_NAME_MAX} characters, every one of them printable.`;
     if (err.status === 404) return 'This machine is no longer here, or it isn’t yours to rename.';
-    return `The server refused (${err.status}).`;
+    return refusedWords(err);
   }
   return 'Could not reach the server.';
 }

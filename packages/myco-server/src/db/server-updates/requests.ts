@@ -54,6 +54,14 @@ export async function readServerUpdates(db: RelationalStore) {
   return { newestRelease, operator: binding, lastRequest };
 }
 
+const changes = read<[], Record<string, string | number | null>>({
+  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at
+    FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
+    LEFT JOIN server_update_requests r ON r.rowid=(SELECT MAX(rowid) FROM server_update_requests)`,
+});
+/** What an administrator's reads of server updates answer from, as one text that differs once any of it does; a machine's contact alone changes nothing. */
+export const serverUpdateChanges = async (db: RelationalStore): Promise<string> => JSON.stringify(Object.values(await first(db, changes.bind()) ?? {}));
+
 const contact = (name: string, predicate: string) => ({
   matches: read<[string, string | null], { generation: string }>({
     name: `serverUpdates.${name}Match`, sql: `SELECT generation FROM server_operator WHERE ${predicate}`,

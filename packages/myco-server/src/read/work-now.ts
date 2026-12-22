@@ -10,6 +10,8 @@ import { currentPulledBudgetHold } from '../db/runs/pulled-budget-hold.js';
 import { pulledStages } from '../core/pulled-stages.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
 import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
+import { serverUpdateChanges } from '../db/server-updates/requests.js';
+import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { heldRun, QUEUE_REASON_WORDS, runnerFallbackWords, runnerFallbackReasonWords, storedKeyFailureTitle, storedKeyFailureWords } from '@goondocks/myco-shared/runner-fleet';
@@ -108,6 +110,8 @@ interface WorkNowAnswer {
   scope: 'project' | 'deployment';
   /** What the viewer reads with, as `/auth/me` says it; absent when it could not be read. */
   viewerScope?: string;
+  /** The release answering, so an open page reads again once another one serves it. */
+  release: string;
   running: NowRunning[];
   waiting: NowWaiting[];
   needsYou: NowNeed[];
@@ -115,7 +119,8 @@ interface WorkNowAnswer {
    * What moved between answers: `runs` changes when a run starts, finishes, queues or fails; `sessions` when
    * any session receives capture or closes unlearned; `knowledge` when a spore is written, edited, retired or deleted
    * (the per-Project spore revision the spore triggers keep) or a plan changes; `recovery` when a backup attempt starts,
-   * advances or settles and `attention` when a notice of the server's appears or clears, both told to an administrator
+   * advances or settles, `attention` when a notice of the server's appears or clears and `updates` when a server update is
+   * asked for, moves or ends, a release is seen, or the channel or automatic switch changes, all told to an administrator
    * alone; `fleet` when a runner comes, goes, pauses or takes a run. A member's move only for the Projects they may see.
    * The dashboard re-reads a page's other reads only when the mark they follow moves.
    */
@@ -400,7 +405,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   };
   const producer = admin ? env.recovery : undefined;
   const unread = `unread:${now}`;
-  const [fleet, marks, runningPage, recovery] = await Promise.all([
+  const [fleet, marks, runningPage, recovery, updates] = await Promise.all([
     settle('waiting', async () => {
       const rows = await fleetAvailability(env, readable, now, admin);
       if (admin) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
@@ -409,6 +414,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
     todayMarks(env.db, readable).catch((): ChangeMarks => ({ runs: unread, sessions: unread, knowledge: unread, ...(admin ? { attention: unread } : {}) })),
     settle('running', () => readRunning(env.db, admitted), { rows: [] as NowRunning[], total: 0, hasMore: false }),
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
+    admin ? serverUpdateChanges(env.db).catch(() => unread) : null,
   ]);
   const running = runningPage.rows;
   const queued = await settle('waiting', () => readQueued(env, admitted, fleet, now, admin), [] as NowWaiting[]);
@@ -421,7 +427,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, admin), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
-    observedAt: now, scope: only === null ? 'deployment' : 'project', viewerScope: marks.projects && await viewerScope(role, marks.projects), running, waiting, needsYou, unavailable,
+    observedAt: now, release: SERVER_RELEASE, scope: only === null ? 'deployment' : 'project', viewerScope: marks.projects && await viewerScope(role, marks.projects), running, waiting, needsYou, unavailable,
     projects: { read: projects.read.length, total: projects.total, hasMore: projects.hasMore, cursor: projects.cursor },
     runningTotal: runningPage.total, runningHasMore: runningPage.hasMore,
     marks: {
@@ -429,6 +435,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
       sessions: marks.sessions,
       knowledge: marks.knowledge,
       ...(marks.attention === undefined ? {} : { attention: marks.attention }),
+      ...(updates === null ? {} : { updates }),
       ...(admin ? { recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}` } : {}),
       fleet: fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}`).join('|'),
     },

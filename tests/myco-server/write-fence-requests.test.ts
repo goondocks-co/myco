@@ -1,7 +1,7 @@
 /**
  * The write fence at the request: while an operator holds a maintenance claim, a dashboard session route, a sign-in
  * start and an enrolment answer the same retryable refusal a credential meets on a schema mismatch, on both targets,
- * and a signed-in request alone is told when an update is the reason;
+ * and a signed-in request alone is told when an update is the reason, whether it holds the claim already or takes it mid-request;
  * and a member write fenced between its authentication and its commit stores nothing and is answered retryable, so the
  * member keeps the event in its spool.
  */
@@ -58,4 +58,23 @@ it('rolls back a member event whose commit meets a claim taken after its authent
   expect(await answer(response)).toEqual({ status: 503, retryAfter: true, body: { persisted: false, code: 'unavailable', reason: 'unavailable' } });
   expect({ armed, stored: (f.sqlite.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n }).toEqual({ armed: false, stored: 0 });
   f.sqlite.close();
+});
+
+it('names an update that takes its claim after a dashboard change was admitted, and stores nothing of the change', async () => {
+  for (const [operation, answered] of [['update', UPDATING], [PLACEMENT_OPERATION, RETRYABLE]] as const) {
+    let armed = false;
+    const f = sqliteEnv({ onSql: (sql, sqlite) => {
+      if (!armed || !/INSERT INTO deployment_settings\b/.test(sql)) return;
+      armed = false;
+      sqlite.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, JSON.stringify({ owner: 'tok_fixture', operation, claimed_at: 1 })]);
+    } });
+    const env = { ...f.serverEnv, secrets: OWNER_ENV };
+    const cookie = await ownerCookie(env.db);
+    armed = true;
+    const response = await server.handleRequest(new Request('https://s/api/settings/server.update.automatic', { method: 'PUT',
+      headers: { cookie, origin: 'https://s', 'content-type': 'application/json', 'if-match': '0' }, body: JSON.stringify({ value: true }) }), env);
+    expect({ operation, ...await answer(response) }).toEqual({ operation, ...answered });
+    expect({ armed, stored: f.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='server.update.automatic'").all() }).toEqual({ armed: false, stored: [] });
+    f.sqlite.close();
+  }
 });

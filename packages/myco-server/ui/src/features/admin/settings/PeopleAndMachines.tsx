@@ -83,7 +83,7 @@ function MachineRow({ machine, runners, runnersKnown, owner, serving }: { machin
     owner,
     machine.standing !== 'allowed' ? 'stopped capturing' : machine.capturedAgents.length === 0 ? 'has not captured an agent lately' : `captures ${machine.capturedAgents.map(harnessLabel).join(', ')}`,
     !runnersKnown ? 'whether it runs Myco’s work is unknown' : live.length > 0 ? `runs Myco’s work as ${live.map((runner) => runner.name).join(' and ')}` : null,
-    machine.standing === 'allowed' || live.length > 0 ? behindWords(reportedReleases(machine.release, live), serving) : null,
+    behindWords(reportedReleases(machine, live), serving),
   ].filter(Boolean).join(' · ');
   return (
     <ListRow id={machine.machineId === null ? undefined : `machine-${machine.machineId}`} data="machine" name={machine.name} line={line.charAt(0).toUpperCase() + line.slice(1)}>

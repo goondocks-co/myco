@@ -1,14 +1,14 @@
 import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, deleteJson, fetchJson, isServerUpdating, patchJson, postJson, putJson } from '../lib/api';
+import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson, refusedWords } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList, QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 
 import type { SecretRow, SettingsAnswer, SecretsAnswer, TitlingBackfillProgress } from '../features/admin/settings/wire';
 import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer, RepositoryRow } from '../features/admin/project/wire';
-import { live } from '../lib/live';
+import { live, MOVING_MS } from '../lib/live';
 import { SERVER_UPDATE_KEY } from './use-server-update';
 export type { LeafRow, SecretRow } from '../features/admin/settings/wire';
 export type { RepositoryRow } from '../features/admin/project/wire';
@@ -22,7 +22,7 @@ export function useSettings(options: { enabled?: boolean } = {}) {
     queryKey: ['settings'],
     enabled: options.enabled,
     queryFn: ({ signal }) => fetchJson<SettingsAnswer>('/api/settings', signal),
-    ...live<SettingsAnswer>({ whileMoving: settingsMoving }),
+    ...live<SettingsAnswer>({ follows: ['updates'], until: (data) => (settingsMoving(data) ? Date.now() + MOVING_MS : null) }),
   });
 }
 
@@ -67,14 +67,13 @@ export const isSettingsConflict = (error: unknown): error is ApiError => error i
 
 /** What the server said when it refused a settings change, in the person's words. */
 export function settingsRefusalText(err: unknown): string {
-  if (isServerUpdating(err)) return 'The server is updating. Try again when it finishes.';
   if (err instanceof ApiError) {
     const body = err.body as { error?: unknown; reason?: unknown; detail?: unknown } | null;
     if (body?.error === settingsWriteRefusal.key.conflict) return 'This changed since the page read it. Refresh before saving again.';
     if (body?.error === 'github_access' && typeof body.reason === 'string') return body.reason;
     if (body?.error === 'bad_request') return 'The server could not accept that.';
     const reason = body?.reason;
-    if (!settingsWriteRefusal.has(reason)) return `The server refused (${err.status}).`;
+    if (!settingsWriteRefusal.has(reason)) return refusedWords(err);
     switch (reason) {
       case 'not_deployment_tier':
         return 'That setting is not held by the server.';
@@ -91,7 +90,7 @@ export function settingsRefusalText(err: unknown): string {
       case 'unknown_capability':
         return 'The server does not offer that here.';
       case 'unauthorized':
-        return `The server refused (${err.status}).`;
+        return refusedWords(err);
     }
   }
   return 'Could not reach the server.';
@@ -119,8 +118,11 @@ export function useSettingsActions() {
     if (current === undefined) throw new Error('Read the setting before changing it');
     return { 'if-match': String(current) };
   };
-  const onConflict = async (error: unknown) => {
-    if (isSettingsConflict(error)) await refresh('settings', 'capabilities', 'titling-backfill', 'tasks');
+  // A refused change is finished at once; what it was made against is read again beside it.
+  const onConflict = (error: unknown, change: unknown) => {
+    if (!isSettingsConflict(error)) return;
+    const leaf = typeof change === 'object' && change !== null && 'leaf' in change ? String(change.leaf) : '';
+    void refresh('settings', 'capabilities', 'titling-backfill', 'tasks', ...readsMovedBy(leaf));
   };
   return {
     setLeaf: useMutation({

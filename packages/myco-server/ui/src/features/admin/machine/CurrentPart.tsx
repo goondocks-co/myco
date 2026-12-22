@@ -5,7 +5,7 @@ import { useIsAdmin } from '../../../hooks/use-me';
 import { useStatus } from '../../../hooks/use-status';
 import { postJson, type RunnerRow } from '../../../lib/api';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
-import { releaseAge, type Machine } from '../machines';
+import { claimRelease, countedRunners, releaseAge, type Machine } from '../machines';
 import { MachineUpdates } from '../people/MachineUpdates';
 import { refreshFleet } from '../runners/refresh-fleet';
 
@@ -17,15 +17,16 @@ const RESULT_WORDS = { updated: 'Updated', no_update: 'Already current', rolled_
  */
 export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | null; runners: readonly RunnerRow[]; viewerId: string | null }) {
   const signedIn = claim !== null && claim.standing === 'allowed' && claim.machineId !== null;
-  const running = runners.filter((runner) => runner.state !== 'removed');
+  const running = countedRunners(runners);
+  const release = claimRelease(claim);
   const serving = useStatus().data?.release;
   if (!signedIn && running.length === 0) return null;
   return (
     <AdminSection id="current" title="How does it stay current?">
       <RowCard label="How does it stay current?">
         {running.map((runner) => <RunnerRelease key={runner.id} runner={runner} serving={serving} />)}
-        {signedIn && <SettingRow setting="machine-release" label={claim.release === null ? 'Its release is unknown' : `Its Myco is on ${claim.release}`}
-          note={claim.release === null ? 'It has not reported the release it runs.' : behindNote(claim.release, serving) ?? undefined} control={<span />} />}
+        {signedIn && <SettingRow setting="machine-release" label={release === null ? 'Its release is unknown' : `Its Myco is on ${release}`}
+          note={release === null ? 'It has not reported the release it runs.' : behindNote(release, serving) ?? undefined} control={<span />} />}
         {signedIn && (claim.memberId === viewerId
           ? <SettingRow stacked setting="machine-updates" label="Its updates" note="What it last reported, and a change for it to pick up." control={<MachineUpdates machineId={claim.machineId!} name={claim.name} />} />
           : <SettingRow setting="machine-updates" label="Its updates" note="Whether it updates itself, and from which releases, is for its member to change." control={<span />} />)}

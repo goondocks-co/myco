@@ -87,6 +87,8 @@ export const BLOB_RESERVATION_TTL_MS = 900_000;
 export const OBJECT_PUT_IN_FLIGHT_MS = BLOB_RESERVATION_TTL_MS;
 export const MAX_CLOCK_SKEW_MS = 300_000;
 export const RETRY_AFTER_SECONDS = 60;
+/** How soon a dashboard an update holds may ask again: one request from each open tab in view, so a page is back soon after the update ends. */
+export const UPDATING_RETRY_AFTER_SECONDS = 15;
 export const MINUTE_MS = 60_000;
 export const HSTS_MAX_AGE_SECONDS = 31_536_000;
 export const TOKEN_ID_PREFIX = 'mt_';
