@@ -101,7 +101,7 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
         catch (error) { deps.log?.('Local health check failed: ' + String(error)); }
       }
       const serving = health && pin && pin.program === registered && servingRelease(health) === pin.release ? pin.release : undefined;
-      return { registered, serving, answering: !!health };
+      return { registered, serving, answering: health && servingRelease(health) };
     },
     async replace(accepted: boolean) {
       const applied = await updateLocalService(home, deps, undefined, { check, accepted });

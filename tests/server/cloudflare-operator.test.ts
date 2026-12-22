@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import type { Database } from 'bun:sqlite';
 import { expect, it, setSystemTime } from 'bun:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -18,6 +18,7 @@ import { run as loginMember } from '@myco/cli/login.js';
 import { fetchMycoReleases } from '@myco/upgrade/release-resolver.js';
 import { kickOperator } from '@myco/upgrade/operator-kick.js';
 import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
+import { cloudflareClaimedMigrationLocation } from '@myco/server/cloudflare-stage.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
 import { operatorFor } from '@myco/upgrade/operator-target.js';
@@ -26,8 +27,6 @@ import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudf
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { deploySource, operateServer } from '@myco/upgrade/server-operator.js';
 import { operatorState } from '@myco/runtime/operator-state.js';
-import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
-import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
@@ -35,25 +34,17 @@ import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { budgetD1Database } from './helpers/budget-d1.js';
-import { account, candidate, old, origin, provider, release } from './helpers/operator-program.js';
+import { account, candidate, old, origin, provider, published, release } from './helpers/operator-program.js';
 
 const { attemptFile, operatorRecovery, bindingFile, operatorProgram, operatorNotice, operatorKick } = operatorState('cloudflare');
 
 function fixtureOptions(root: string, home: string, db: Database) {
-  const script = `#!/bin/sh
-exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/operator-program.ts')}" "${root}" "$0" "$@"
-`;
-  const asset = assetName(resolveTargetTriple());
-  const sum = createHash('sha256').update(script).digest('hex') + '  ' + asset;
   writeDeploymentRecord({ workerName: 'fixture', accountId: account, url: origin, versionId: old, deployedAt: 'then',
     databaseName: 'fixture', databaseId: old, bucketName: 'fixture', storeId: 'f'.repeat(32) }, home);
   writeDeploymentMembership({ serverUrl: origin, machineId: path.basename(home), memberId: 'operator',
     token: 'A'.repeat(43), joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
   return { ...provider(root, home, db), setAutomatic: async () => {}, ask: async (question: string) => question.startsWith('Should') ? 'y' : 'n',
-    releases: async () => [release, '2.1.0'].map(version => ({ tag_name: 'myco/v' + version, prerelease: false,
-      assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) })),
-    binary: { ...DEFAULT_BINARY_UPDATE_DEPS, ready: () => ({ runs: true as const }),
-      download: async (url: string, dest: string) => fs.writeFileSync(dest, url.endsWith(asset) ? script : sum) } };
+    ...published(root) };
 }
 
 it('keeps capture writable for code-only updates and resumes accepted work only with local evidence', async () => {
@@ -442,6 +433,17 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
   const claim = "SELECT value FROM schema_meta WHERE key='maintenance_claim'";
   const version = "SELECT value FROM schema_meta WHERE key='version'";
   try {
+    const unavailable = async () => { throw new Error('offline'); };
+    const equal = begin('equal');
+    const owner = equal.operator('one');
+    await operateServer(owner, 'setup');
+    equal.run("CREATE TEMP TRIGGER lost BEFORE UPDATE ON server_update_requests WHEN NEW.result='no_update' BEGIN SELECT RAISE(ABORT,'lost answer'); END");
+    const same = async () => [{ ...(await owner.releases())[0]!, tag_name: 'myco/v2.0.0' }];
+    await expect(operateServer({ ...owner, releases: same }, 'manual')).rejects.toThrow('lost answer');
+    equal.run('DROP TRIGGER lost');
+    await operateServer({ ...owner, releases: unavailable }, 'manual');
+    expect(equal.one('SELECT result value FROM server_update_requests')).toBe('no_update');
+
     for (const first of [true, false]) {
       const server = begin(first ? 'first' : 'later', SERVER_SCHEMA_VERSION - 1);
       if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
@@ -481,6 +483,13 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
           await expect(operateServer(later, 'daily')).rejects.toThrow('candidate cannot serve');
           await expect(operateServer(stuck.operator('two'), 'manual')).rejects.toThrow('Machine one');
           expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
+          await expect(operateServer({ ...later, binary: { ...later.binary, download: unavailable } }, 'manual')).rejects.toThrow('offline');
+          expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
+          const { dir } = cloudflareClaimedMigrationLocation({ ...prior, release: '2.1.0', replacedCandidate: prior.candidate }, initial.mycoHome);
+          fs.writeFileSync(dir, 'blocked');
+          await expect(operateServer(later, 'manual')).rejects.toThrow('ENOTDIR');
+          expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts?.at(-1)?.release).toBe(release);
+          fs.unlinkSync(dir);
           await operateServer(later, 'manual');
         } else {
           const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/operator-program.ts'), stuck.file(''), 'advance'],
@@ -488,7 +497,7 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
           expect(child.signal).toBe('SIGKILL');
           expect(stuck.one(claim)).toBe(hold);
           expect(results()).toEqual([['accepted', '2.1.0', 'recovery_needed']]);
-          await operateServer(later, 'recover');
+          await operateServer({ ...later, releases: unavailable }, 'manual');
         }
         expect(results()).toEqual([['settled', '2.1.0', 'updated']]);
         expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts).toMatchObject([{
@@ -505,6 +514,10 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     fs.writeFileSync(offline.file('lost'), '');
     await expect(operateServer(operator, 'manual')).rejects.toThrow('interrupted');
     expect(offline.one(claim)).toBeTruthy();
+    offline.run("CREATE TEMP TRIGGER refused BEFORE UPDATE OF release ON server_update_requests BEGIN SELECT RAISE(ABORT,'advance refused'); END");
+    await expect(operateServer({ ...operator, ...published(offline.file('')) }, 'manual')).rejects.toThrow('advance refused');
+    expect(offline.one('SELECT release value FROM server_update_requests')).toBe(release);
+    offline.run('DROP TRIGGER refused');
     const messages: string[] = [];
     await operateServer({ ...operator, report: line => messages.push(line),
       releases: () => fetchMycoReleases(async () => new Response(null, { status: 429 })) }, 'manual');

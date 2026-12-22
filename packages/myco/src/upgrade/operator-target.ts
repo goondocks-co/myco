@@ -21,7 +21,7 @@ export type HostedOptions = CommonOptions & LifecycleOptions & { versionId?: str
 export type NativeOptions = CommonOptions & { local: LocalPrepareDeps; replacement?: string; report?: (line: string) => void; cpuLimit?: never };
 export type OperatorOptions = HostedOptions | NativeOptions;
 export type Snapshot = Awaited<ReturnType<OperatorDatabase['read']>>;
-export type Launch = Pick<Journal, 'program' | 'attempt'> & { replacement?: true };
+export type Launch = Pick<Journal, 'program' | 'attempt'> & { replacement?: OperatorTarget };
 export type Evidence = {
   owner: string; requestId?: string; generation?: string; release: string; predecessor: string;
   candidate?: string; replacedCandidate?: string; cpuLimit?: boolean; stage: string;
@@ -33,7 +33,7 @@ export type Change = {
 export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {
   target: OperatorTarget;
   recovery: string;
-  manual?: (row: Snapshot | null, binding: Binding | null) => Promise<'volume' | 'service' | Launch | undefined>;
+  manual?: (row: Snapshot | null, binding: Binding | null) => Promise<true | Launch | undefined>;
   serving?: () => Promise<string | undefined>;
   forward?: (receipt?: Evidence) => Promise<'restart' | 'claimed'>;
   resume?: (mode: Mode, row: Snapshot | null) => Promise<{ versionId?: string } | undefined>;

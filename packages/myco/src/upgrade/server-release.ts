@@ -21,12 +21,29 @@ export function resolve(releases: GitHubRelease[], channel: ServerChannel, exact
 
 type Unstaged<T = Journal> = T extends Journal ? Omit<T, 'program' | 'digest' | 'v'> : never;
 
-export async function stage(options: ReleaseOptions, attempt: Unstaged,
-  releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
+export async function resumeProgram(options: ReleaseOptions, attempt: Unstaged, job: Journal | null) {
+  if (job) return await verifiedProgram(options, job) ? job : null;
   const home = options.mycoHome;
-  const { attemptFile } = operatorState(attempt.target);
+  const { stagedProgram, operatorProgram, attemptFile } = operatorState(attempt.target);
+  const proof = stagedProgram(attempt.release).read(home);
+  if (proof?.attempt !== attempt.attempt) return null;
+  const staged: Journal = { ...attempt, v: 1, program: operatorProgram(home, attempt.release), digest: proof.digest };
+  if (!await verifiedProgram(options, staged)) return null;
+  attemptFile.write(home, staged);
+  return staged;
+}
+
+export async function stage(options: ReleaseOptions, attempt: Unstaged, releases?: GitHubRelease[],
+  { refuse, advance }: { refuse?: (reason: UpdateReason) => Promise<never>; advance?: () => Promise<void> } = {}) {
+  const home = options.mycoHome;
+  const { attemptFile, stagedProgram } = operatorState(attempt.target);
   const { program, digest } = await stageRelease(home, attempt, options, releases, refuse);
   const job: Journal = { ...attempt, v: 1, program, digest };
+  if (advance) {
+    // The request can commit before the journal. Keep verification evidence with the staged executable.
+    stagedProgram(attempt.release).write(home, { attempt: attempt.attempt, digest });
+    await advance();
+  }
   attemptFile.write(home, job);
   return job;
 }

@@ -624,6 +624,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
         receipt = { ...receipt, release: summary.releaseTarget, target: SERVER_SCHEMA_VERSION, replacedCandidate: live === receipt.replacedCandidate ? receipt.replacedCandidate : receipt.candidate,
           candidate: prepared.versionId, activationSent: undefined,
           stage: ready ? (checked.schema < SERVER_SCHEMA_VERSION ? 'fenced' : 'schema-ready') : receipt.stage };
+        stageCloudflareClaimedMigrations(prepared.record, receipt, options.mycoHome);
         persist(saveCloudflareUpdate(recordCloudflareVersion(prepared.record, prepared.versionId), receipt));
       }
       const advanced = receipt.start === receipt.target ? 'unchanged' : 'applied';

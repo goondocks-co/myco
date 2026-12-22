@@ -6,8 +6,9 @@ import { OperatorRefusal } from '../server/cloudflare-operator.js';
 import { withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
-import { fetchMycoReleases } from './release-resolver.js';
-import { resolve, stage, verifiedProgram } from './server-release.js';
+import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
+import type { GitHubRelease } from './release-assets.js';
+import { resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
 import { operatorFor, stateFor, type Database, type HostedOptions, type Launch, type Operator, type OperatorOptions, type Mode, type Snapshot } from './operator-target.js';
 
 export class OperatorMaintenance extends Error {}
@@ -69,8 +70,7 @@ export function matchesBinding(row: Snapshot, binding: Binding) {
 }
 
 type Settlement =
-  | { stop: false; binding: Binding | null; db?: Database; replaced?: never }
-  | { stop: false; binding: Binding | null; db: Database; replaced: 'volume' | 'service' }
+  | { stop: false; binding: Binding | null; db?: Database; releases?: GitHubRelease[] }
   | { stop: true; job?: Launch; versionId?: string };
 
 async function admit(home: string, db: Database, job: Journal, configuredChannel: Snapshot['configuredChannel']) {
@@ -131,7 +131,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   if (typeof replaced === 'object') return { stop: true, job: replaced };
   if (replaced) {
     await retire();
-    return { stop: false, db, binding, replaced };
+    return { stop: true };
   }
   if (accepted) operator.reopen?.(row);
   const stale = evidence.filter(r => !accepted || (r.generation && r.generation !== row.generation));
@@ -187,34 +187,39 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     servingVersion: current.servingVersion, servingRelease: current.servingRelease, cpuLimit: receipt?.cpuLimit ?? job?.cpuLimit };
   const eligibility = updateEligibility(held.release, held.servingRelease, held.channel);
   if (eligibility !== 'equal' && eligibility !== 'newer') throw new Error('Ineligible update release.');
+  const equal = eligibility === 'equal' && !held.cpuLimit && !receipt?.candidate;
   if (accepted && receipt?.stage !== 'rollback-serving') {
     const serving = await db.serving?.();
     if (serving && updateEligibility(serving, held.release, serverChannel(serving, null)) === 'newer') {
       await retire();
       return { stop: true };
     }
-    if (mode === 'manual' && db.forward && receipt?.stage !== 'failed' && receipt?.stage !== 'abandoned') {
+    if (mode === 'manual' && !equal && (db.forward || serving === held.release) && receipt?.stage !== 'failed' && receipt?.stage !== 'abandoned') {
       let releases;
       try { releases = await (options.releases ?? fetchMycoReleases)(); }
       catch (error) {
-        if (!job || !await verifiedProgram(options, job)) {
-          throw new Error(`Cannot read the release list (${String(error)}) or verify the staged ${held.release}. Run myco server update --target cloudflare when the list is available.`, { cause: error });
+        if (!db.forward && !(error instanceof ReleaseSourceUnavailable)) throw error;
+        job = await resumeProgram(options, held, job);
+        if (!job) {
+          throw new Error(`Cannot read the release list (${String(error)}) or verify the staged ${held.release}. Run myco server update --target ${held.target} when the list is available.`, { cause: error });
         }
         (options.report ?? console.warn)(`Cannot read the release list (${String(error)}). Resuming accepted release ${held.release}.`);
         return { stop: true, job };
       }
       const latest = resolve(releases, held.channel);
       if (latest && updateEligibility(latest.targetVersion, held.release, held.channel) === 'newer') {
-        if (await db.forward(receipt) === 'restart') {
+        if (!db.forward || await db.forward(receipt) === 'restart') {
           await retire();
-          return { stop: false, db, binding };
+          return { stop: false, db, binding, releases };
         }
-        if (!await db.write(advanceServerUpdateSql({ ...held, configuredChannel: row.configuredChannel }, latest.targetVersion))) {
-          throw new Error('The accepted request or maintenance claim changed. Run myco server status --target cloudflare.');
-        }
-        return { stop: true, job: await stage(options, { ...held, release: latest.targetVersion }, releases) };
+        const advance = async () => {
+          if (!await db.write(advanceServerUpdateSql({ ...held, configuredChannel: row.configuredChannel }, latest.targetVersion))) {
+            throw new Error('The accepted request or maintenance claim changed. Run myco server status --target cloudflare.');
+          }
+        };
+        return { stop: true, job: await stage(options, { ...held, release: latest.targetVersion }, releases, { advance }) };
       }
-      options.report?.(`Resuming ${held.release}. When a newer release is published, run myco server update --target cloudflare to replace it.`);
+      options.report?.(`Resuming ${held.release}. When a newer release is published, run myco server update --target ${held.target} to replace it.`);
     }
   }
   if (admitting && job?.program && mode !== 'apply') {
@@ -239,9 +244,8 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
       if (!await db.unchanged(attempt)) throw new Error('Cannot confirm the failed update. Check myco server status.');
       return await failed();
     }
-    const equal = eligibility === 'equal' && !held.cpuLimit && !receipt?.candidate;
     if (!equal && mode !== 'apply' && mode !== 'rollback') {
-      return { stop: true, job: job && await verifiedProgram(options, job) ? job : await stage(options, { ...job, ...held }) };
+      return { stop: true, job: await resumeProgram(options, held, job) ?? await stage(options, { ...job, ...held }) };
     }
     const rollback = mode === 'rollback';
     const candidate = await db.activate({ held, receipt, job, equal, rollback });

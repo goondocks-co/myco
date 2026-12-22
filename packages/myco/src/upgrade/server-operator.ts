@@ -17,7 +17,8 @@ import { resolve, stage } from './server-release.js';
 import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
 import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
 import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
-import { localHandoff, type Binding } from '../runtime/operator-state.js';
+import { localProgram } from '../server/local-program.js';
+import { localHandoff, requireTarget, type Binding, type OperatorTarget } from '../runtime/operator-state.js';
 import { observedIdentity } from '../server/cloudflare-operator.js';
 
 const consent = (ask: Ask) => confirm(ask, 'Should this machine keep the server up to date?', 'an interactive terminal');
@@ -71,16 +72,15 @@ async function bind(operator: Operator, db: Database, options: OperatorOptions, 
   return binding;
 }
 
-async function prepare(operator: Operator, db: Database, binding: Binding, options: OperatorOptions, mode: Opportunity) {
+async function prepare(operator: Operator, db: Database, binding: Binding, options: OperatorOptions, mode: Opportunity, releases?: GitHubRelease[]) {
   const home = options.mycoHome;
   const { bindingFile, attemptFile } = stateFor(options);
   let row = await observation(db, binding);
   const live = { servingVersion: row.servingVersion, servingRelease: row.servingRelease };
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
-  let releases: GitHubRelease[] | undefined;
   const due = discoveryDue(binding);
   if (!row.id && (mode === 'manual' || (mode === 'daily' && due))) {
-    releases = await (options.releases ?? fetchMycoReleases)();
+    releases ??= await (options.releases ?? fetchMycoReleases)();
     const latest = resolve(releases, channel);
     if (!latest) throw new Error('No published release for this platform and server channel.');
     await db.write(observeReleaseSql(row, latest.targetVersion, Date.now()));
@@ -118,7 +118,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
     await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply', db));
     return null;
   }
-  return stage(options, attempt, releases, refuse);
+  return stage(options, attempt, releases, { refuse });
 }
 
 async function start(operator: Operator, options: OperatorOptions, mode: Opportunity) {
@@ -126,23 +126,6 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
   const settled = await settleAttempt(operator, options, mode);
   if (settled.stop) return settled.job;
   let { binding } = settled;
-  if (settled.replaced) {
-    if (settled.replaced === 'volume') return null;
-    const db = settled.db;
-    const later = `To bind later, run myco login ${db.target.origin} and myco server update --target ${db.target.target} at a terminal.`;
-    try {
-      const row = await db.read();
-      if (binding && matchesBinding(row, binding)) await observation(db, binding, row);
-      else if (readDeploymentMembership(db.target.origin, home)?.memberId) {
-        await options.settings(db.target.origin);
-        await bind(operator, db, options, false);
-      }
-      else options.report?.(later);
-    } catch (error) {
-      (options.report ?? console.warn)(`Server started. ${String(error)} ${later}`);
-    }
-    return null;
-  }
   if (mode === 'recover') return null;
   if (mode === 'setup' && (!options.ask || (!binding && !await consent(options.ask)))) return null;
   if (mode !== 'manual' && mode !== 'setup') {
@@ -167,7 +150,7 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
   }
   binding ??= await bind(operator, db, options, mode === 'setup');
   if (!binding || mode === 'setup') return null;
-  return prepare(operator, db, binding, options, mode);
+  return prepare(operator, db, binding, options, mode, settled.releases);
 }
 
 export async function operateServer(options: OperatorOptions, mode: Opportunity) {
@@ -177,6 +160,27 @@ export async function operateServer(options: OperatorOptions, mode: Opportunity)
     return next;
   });
   if (job) await launch(options, job);
+}
+
+async function bindReplacement(options: OperatorOptions, target: OperatorTarget) {
+  const home = options.mycoHome;
+  const later = `To bind later, run myco login ${target.origin} and myco server update --target local at a terminal.`;
+  try {
+    await operatorAction(options, async operator => {
+      requireTarget(target, operator.target);
+      if (!localProgram(home)) return;
+      const db = await preflight(operator, options);
+      const binding = stateFor(options).bindingFile.read(home);
+      const row = await db.read();
+      if (binding && matchesBinding(row, binding)) await observation(db, binding, row);
+      else if (readDeploymentMembership(target.origin, home)?.memberId) {
+        await options.settings(target.origin);
+        await bind(operator, db, options, false);
+      } else options.report?.(later);
+    });
+  } catch (error) {
+    (options.report ?? console.warn)(`Server started. ${String(error)} ${later}`);
+  }
 }
 
 async function launch(options: OperatorOptions, job: Launch) {
@@ -195,6 +199,7 @@ async function launch(options: OperatorOptions, job: Launch) {
   catch (error) { console.error('Could not clean up staged server programs:', error); }
   if (result.stdout) options.report?.(result.stdout.trim());
   if (result.code !== 0) throw new Error(result.stderr.trim() || `Server update interrupted. Run myco server update --target ${stateFor(options).kind}.`);
+  if (job.replacement) await bindReplacement(options, job.replacement);
 }
 
 /** Only the installed checkout that the owner verified may deploy its embedded Worker. */

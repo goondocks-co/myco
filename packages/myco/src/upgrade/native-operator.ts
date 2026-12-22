@@ -37,12 +37,12 @@ export function nativeOperator(options: NativeOptions): Operator {
             }
             return;
           }
-          const launch = await localRecovery(options, target, registered, row);
+          const launch = await localRecovery(options, target, registered, row, answering);
           if (launch) return launch;
           const replace = () => db.replace(!!row?.attempt);
           const applied = await (answering ? outsideRunnerUpdate(home, replace) : replace());
           options.report?.(`Deployment updated. ${applied} schema steps applied.`);
-          return localProgram(home) ? 'service' : 'volume';
+          return true;
         },
         beforeChange: error => error instanceof LocalUpdateStopped && error.phase === 'before-stop',
         async unchanged(attempt, error) {

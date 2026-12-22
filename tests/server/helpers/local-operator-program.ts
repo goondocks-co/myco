@@ -1,3 +1,4 @@
+import { runnerProgramVersion } from '@myco/runner/program.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,7 +60,8 @@ const fetchImpl = Object.assign(async () => {
     if (answered) interrupt('confirmed');
     answered = true;
   }
-  return Response.json({ ok: true, release: state === 'stopped' ? '2.0.0' : path.basename(path.dirname(program)) });
+  const slot = path.basename(path.dirname(program));
+  return Response.json({ ok: true, release: state === 'stopped' ? '2.0.0' : slot === 'bin' ? runnerProgramVersion(program) : slot });
 }, { preconnect() {} });
 setPluginVersion(path.basename(path.dirname(process.argv[2]!)));
 try {

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -17,6 +19,18 @@ export const old = '11111111-2222-4333-8444-555555555555';
 export const candidate = '22222222-3333-4444-8555-666666666666';
 export const release = '2.0.1';
 export const origin = 'https://fixture.invalid';
+
+export function published(root: string) {
+  const script = `#!/bin/sh
+exec "${process.execPath}" "${import.meta.path}" "${root}" "$0" "$@"
+`;
+  const asset = assetName(resolveTargetTriple());
+  const sum = createHash('sha256').update(script).digest('hex') + '  ' + asset;
+  return { releases: async () => [release, '2.1.0'].map(version => ({ tag_name: 'myco/v' + version, prerelease: false,
+      assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) })),
+    binary: { ...DEFAULT_BINARY_UPDATE_DEPS, ready: () => ({ runs: true as const }),
+      download: async (url: string, dest: string) => fs.writeFileSync(dest, url.endsWith(asset) ? script : sum) } };
+}
 
 export function provider(root: string, home: string, db: Database) {
   const file = (name: string) => path.join(root, name);
@@ -44,6 +58,9 @@ export function provider(root: string, home: string, db: Database) {
       const sql = args[args.indexOf('--command') + 1]!;
       const batch = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
       const rows = db.transaction(() => batch.map(q => ({ success: true, results: db.query(q).all() })))();
+      if (import.meta.main && process.argv[3] === 'advance' && db.query("SELECT 1 FROM server_update_requests WHERE state='accepted' AND release='2.1.0'").get()) {
+        process.kill(process.pid, 'SIGKILL');
+      }
       if (fs.existsSync(file('guard')) && active() !== probe &&
         db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()?.value !== fs.readFileSync(file('guard'), 'utf8')) {
         throw new Error('The write hold changed before activation');
@@ -125,11 +142,7 @@ if (import.meta.main) {
   const options = { ...provider(root, process.env.MYCO_HOME!, db), report: console.log };
   if (process.argv[3] === 'advance') {
     setPluginVersion(release);
-    const asset = assetName(resolveTargetTriple());
-    const { DEFAULT_BINARY_UPDATE_DEPS } = await import('@myco/upgrade/apply-binary.js');
-    await operateServer({ ...options, releases: async () => [{ tag_name: 'myco/v2.1.0', prerelease: false,
-      assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }],
-      binary: { ...DEFAULT_BINARY_UPDATE_DEPS, download: async () => { process.kill(process.pid, 'SIGKILL'); } } }, 'manual');
+    await operateServer({ ...options, ...published(root) }, 'manual');
   } else await runServerProgram(options, process.argv.at(-1)!);
   db.close();
 }

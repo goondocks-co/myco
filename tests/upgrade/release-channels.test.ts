@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { renderReleaseSelector, renderPowerShellReleaseSelector, selectChannelRelease } from '../../packages/myco/scripts/release-policy.mjs';
-import { fetchMycoReleases, resolveMycoBinaryUpdateRefs } from '../../packages/myco/src/upgrade/release-resolver.js';
+import { fetchMycoReleases, ReleaseSourceUnavailable, resolveMycoBinaryUpdateRefs } from '../../packages/myco/src/upgrade/release-resolver.js';
 import { resolveMycoPackageCheck } from '../../packages/myco/src/upgrade/checker.js';
 import { writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
 import { resolveTargetTriple, type GitHubRelease } from '../../packages/myco/src/upgrade/release-assets.js';
@@ -94,6 +94,9 @@ describe('one channel policy for install and update', () => {
     expect(releases).toHaveLength(101);
     expect(urls[1]).toContain('&page=2');
     expect(selectChannelRelease(releases, 'stable')?.tag_name).toBe('myco/v2.0.0');
+    const lost = new ReadableStream({ start(controller) { controller.error(new TypeError('reset')); } });
+    await expect(fetchMycoReleases(async () => new Response(lost))).rejects.toBeInstanceOf(ReleaseSourceUnavailable);
+    await expect(fetchMycoReleases(async () => new Response('{'))).rejects.toBeInstanceOf(SyntaxError);
     let call = 0;
     await expect(fetchMycoReleases(async () => ++call === 1 ? Response.json(first) : new Response('', { status: 503 }))).rejects.toThrow('503');
   });

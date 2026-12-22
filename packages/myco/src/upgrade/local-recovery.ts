@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { SERVER_UPDATE_PROTOCOL, serverChannel, servingRelease, updateEligibility } from '@goondocks/myco-shared/server-update';
+import { SERVER_UPDATE_PROTOCOL, serverChannel, servingName, servingRelease, updateEligibility } from '@goondocks/myco-shared/server-update';
 import { compareReleaseVersions } from '../../scripts/release-policy.mjs';
 import { versionBinaryPath } from '../../scripts/managed-paths.mjs';
 import { placeExecutable } from '../install/place-binary.js';
@@ -21,10 +21,19 @@ const { operatorProgram, readAttempt } = operatorState('local');
 const newest = (versions: (string | null | undefined)[]) => versions.filter((v): v is string => !!v && v !== 'source')
   .sort((a, b) => compareReleaseVersions(b, a))[0] ?? 'source';
 
-export function localFloor(home: string, registered: string | undefined, row: Snapshot | null) {
-  const slot = registered && path.basename(path.dirname(registered));
-  return newest([localProgram(home)?.release, slot && registered === operatorProgram(home, slot) ? slot : null,
-    readAttempt(home)?.release, row?.state === 'accepted' ? row.release : null, row?.servingRelease]);
+function registeredRelease(home: string, registered?: string, answering?: string) {
+  if (!registered) return;
+  const slot = path.basename(path.dirname(registered));
+  if (registered === operatorProgram(home, slot)) return slot;
+  try { return servingName.parse(answering || servingRelease(runnerProgramVersion(registered))); }
+  catch (cause) {
+    throw new Error(`Cannot identify the registered service release. Check ${registered} --version. ${retry}`, { cause });
+  }
+}
+
+export function localFloor(home: string, registered: string | undefined, row: Snapshot | null, answering?: string) {
+  return newest([localProgram(home)?.release, registeredRelease(home, registered, answering), readAttempt(home)?.release,
+    row?.state === 'accepted' ? row.release : null, row?.servingRelease]);
 }
 
 async function choose(options: NativeOptions, floor: string, channel: NonNullable<Snapshot['channel']>) {
@@ -53,9 +62,9 @@ async function choose(options: NativeOptions, floor: string, channel: NonNullabl
 }
 
 /** Discovery and execution hold the operator lock separately. Bind the copy to both snapshots. */
-export async function localRecovery(options: NativeOptions, target: ReturnType<typeof localTarget>, registered: string | undefined, row: Snapshot | null) {
+export async function localRecovery(options: NativeOptions, target: ReturnType<typeof localTarget>, registered: string | undefined, row: Snapshot | null, answering?: string) {
   const { mycoHome: home, replacement } = options;
-  const floor = localFloor(home, registered, row);
+  const floor = localFloor(home, registered, row, answering);
   const channel = serverChannel(floor, row?.configuredChannel ?? null);
   const expected = JSON.stringify({ floor, channel, registered, owner: localOwner(home), pin: localProgram(home),
     request: row && [row.generation, row.id, row.state, row.attempt, row.release, row.protocol], journal: readAttempt(home) });
@@ -83,7 +92,7 @@ export async function localRecovery(options: NativeOptions, target: ReturnType<t
     else placeExecutable(chosen.source, program);
     if (servingRelease(runnerProgramVersion(program)) !== release) throw new Error(`The staged program does not report ${release}.`);
     handoff.write({ ...target, parent: process.pid, release, digest: await binary.computeSha256(program), protocol: SERVER_UPDATE_PROTOCOL, expected });
-    return { program, attempt, replacement: true as const };
+    return { program, attempt, replacement: target };
   } catch (error) {
     handoff.clear();
     throw new Error(`${String(error)} ${retry}`, { cause: error });

@@ -57,7 +57,7 @@ exec "${process.execPath}" "${path.join(import.meta.dir, 'helpers/local-operator
 function published(release: string, program = script) {
   const asset = assetName(resolveTargetTriple());
   const checksum = createHash('sha256').update(program).digest('hex') + '  ' + asset;
-  return { releases: async () => [{ tag_name: 'myco/v' + release, prerelease: false,
+  return { releases: async () => [{ tag_name: 'myco/v' + release, prerelease: release.includes('-'),
     assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: origin + '/' + name })) }],
     binary: { ...DEFAULT_BINARY_UPDATE_DEPS, ready: () => ({ runs: true as const }),
       download: async (url: string, dest: string) => fs.writeFileSync(dest, url.endsWith(asset) ? program : checksum) } };
@@ -156,13 +156,40 @@ it('a server outside the operator account explains and refuses unattended update
   expect((await serverUpdates.serverUpdate(admin)).lastRequest).toBeNull();
 });
 
+for (const active of [true, false]) it.skipIf(process.platform === 'win32')(`updates a ${active ? 'running' : 'stopped'} unbound prerelease service`, async () => {
+  const original = getPluginVersion(), release = '2.0.0-alpha.44', next = '2.0.0-alpha.45';
+  const f = fixture();
+  const service = { platform: 'win32' as const, runner: f.platform.runner };
+  try {
+    setPluginVersion(release);
+    shellBinary(f.spec.binaryPath, release);
+    installService(f.spec, service);
+    const detach = () => { f.platform.dispose(); f.platform.running.clear(); f.platform.loaded.clear(); };
+    if (!active) detach();
+    fs.writeFileSync(path.join(f.home, 'service-state'), active ? 'live' : 'down');
+    const local = { ...f.deps, service, fetchImpl: Object.assign(async () => Response.json({ ok: true,
+      release: localProgram(f.home)?.release ?? release }), { preconnect() {} }) };
+    writeDeploymentMembership({ serverUrl: origin, machineId: 'operator', memberId: 'admin', token: 'A'.repeat(43),
+      joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
+    const assets = published(next);
+    let automatic = false;
+    await operateServer({ mycoHome: f.home, local, ...assets, ask: async () => 'yes',
+      setAutomatic: async (_, body) => { automatic = body.automatic !== false; },
+      settings: async () => { await startLocalService(f.spec, origin, local, 'install'); return {}; },
+      releases: async () => { detach(); return assets.releases(); } }, 'manual');
+    expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(f.home, next));
+    expect(localProgram(f.home)?.release).toBe(next);
+    expect([bindingFile.read(f.home)?.automaticPickup, automatic]).toEqual([true, true]);
+  } finally { setPluginVersion(original); }
+});
+
 it.skipIf(process.platform === 'win32')('a hand update restarts with the published release after each durable transition', async () => {
   const original = getPluginVersion();
   try {
     for (const point of ['intent', 'switch', 'stop', 'migrated', 'running']) {
       const f = fixture(true, 'myco', { through: REQUEST_SCHEMA - 1 });
       const service = { platform: 'win32' as const, runner: f.platform.runner };
-      fs.writeFileSync(f.spec.binaryPath, script);
+      shellBinary(f.spec.binaryPath, '2.0.0');
       installService(f.spec, service);
       f.platform.dispose();
       f.platform.loaded.clear();
@@ -216,7 +243,7 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
   const old = '2.0.0', broken = '2.0.1', fixed = '2.1.0';
   const command = 'myco server update --target local';
   try {
-    for (const scenario of ['shared', 'first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
+    for (const scenario of ['first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
       'install crash', 'request crash', 'migrated crash', 'lost operator', 'before retirement']) {
       const f = fixture();
       using db = new Database(f.paths.databasePath);
@@ -250,8 +277,7 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
         await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin,
           deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
       }
-      if (scenario === 'shared') installService(f.spec, service);
-      else if (scenario === 'install crash') {
+      if (scenario === 'install crash') {
         await expect(install()).rejects.toThrow(command);
         stopService(f.spec, service);
       } else await install();
@@ -373,7 +399,7 @@ it.skipIf(process.platform === 'win32')('a script binds without pickup, repairs 
     f.platform.running.clear();
     fs.writeFileSync(path.join(f.home, 'service-state'), 'down');
     expect(await managedLocalService(f.home, selected.program, local.service)).toBe(false);
-    await operateServer(options, 'manual');
+    await operateServer({ ...options, settings: async () => { await startLocalService(f.spec, origin, local, 'install'); return {}; } }, 'manual');
     expect(bindingFile.read(f.home)?.automaticPickup).toBe(false);
     expect(fs.existsSync(selected.program)).toBe(true);
     await startLocalService(f.spec, origin, local, 'install');
@@ -405,7 +431,7 @@ it.skipIf(process.platform === 'win32')('settles native requests from the volume
   try {
     setPluginVersion(old);
     for (const phase of ['pending', 'missing', 'different attempt', 'another generation', 'changed target', 'rebound',
-      'reserve', 'intent', 'switch', 'stop', 'migrated', 'running', 'published', 'reported', 'restored']) {
+      'reserve', 'intent', 'switch', 'stop', 'migrated', 'running', 'published', 'forward', 'reported', 'restored']) {
       const f = fixture();
       using sqlite = new Database(f.paths.databasePath);
       const local = { ...f.deps, service: { platform: 'win32' as const, runner: f.platform.runner },
@@ -464,7 +490,7 @@ it.skipIf(process.platform === 'win32')('settles native requests from the volume
       fs.writeFileSync(state, 'live');
       if (!['pending', 'missing', 'reported'].includes(phase)) {
         if (phase === 'migrated') sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
-        fs.writeFileSync(state, 'interrupt-' + phase);
+        fs.writeFileSync(state, 'interrupt-' + (phase === 'forward' ? 'published' : phase));
         await expect(recover()).rejects.toThrow('interrupted');
         expect(results()).toMatchObject([{ state: 'accepted', attempt, result: null }]);
         expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
@@ -504,7 +530,7 @@ it.skipIf(process.platform === 'win32')('settles native requests from the volume
         expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'no_update' }]);
         continue;
       }
-      if (phase === 'published') {
+      if (phase === 'published' || phase === 'forward') {
         await startLocalService(f.spec, origin, local, 'install');
         setPluginVersion(release);
         try {
@@ -518,6 +544,15 @@ it.skipIf(process.platform === 'win32')('settles native requests from the volume
           ];
           expect(await login([origin, '--no-agents'], { mycoHome: f.home, machineId: 'here', cwd: f.root,
             sleep: async () => {}, stdout: () => {}, fetch: Object.assign(async () => Response.json(answers.shift() ?? {}), { preconnect() {} }) })).toBe(true);
+          if (phase === 'forward') {
+            const later = published('2.1.0');
+            await operateServer({ ...options, ...later, binary: { ...later.binary, download: async (url, dest) => {
+              detach();
+              await later.binary.download(url, dest);
+            } } }, 'manual');
+            expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'updated', successor: '2.1.0' }]);
+            continue;
+          }
           await runServerProgram(options, attempt);
           const older = { ...local, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: old }), { preconnect() {} }) };
           await operateServer({ ...options, local: older }, 'daily');
