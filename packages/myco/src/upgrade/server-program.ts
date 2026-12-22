@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { confirm } from '../setup/prompt.js';
 import { advanceServerUpdateSql, reconcileServingSql, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult, type UpdateAttempt } from '@goondocks/myco-shared/server-update';
 import { getPluginVersion } from '../version.js';
+import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt.js';
 import { OperatorRefusal } from '../server/cloudflare-operator.js';
 import { withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
@@ -169,15 +170,22 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   }
   const current = checkBinding(db, binding, row);
   const attempt = admitting ? job?.attempt : row.attempt;
-  const matchesRelease = (release: string) => release === row.release || (accepted && row.release && row.channel &&
-    updateEligibility(row.release, release, row.channel) === 'newer');
   if (!attempt || !row.id || !row.channel || !row.release || row.protocol !== SERVER_UPDATE_PROTOCOL ||
       (accepted && row.predecessor !== current.servingVersion) ||
       (receipt && (receipt.requestId !== row.id || operator.owns?.(receipt) === false ||
-        !matchesRelease(receipt.release) || receipt.predecessor !== current.servingVersion)) ||
-      (job && (row.id !== job.id || row.protocol !== job.protocol || !matchesRelease(job.release) || row.channel !== job.channel ||
+        receipt.generation !== row.generation || receipt.predecessor !== current.servingVersion)) ||
+      (job && (row.id !== job.id || row.protocol !== job.protocol || (!accepted && job.release !== row.release) || row.channel !== job.channel ||
         current.servingVersion !== job.servingVersion || current.servingRelease !== job.servingRelease))) {
     throw new Error('The request no longer matches the local update. Check myco server status.');
+  }
+  const rollback = mode === 'rollback';
+  if (accepted && !rollback && db.target.target === 'cloudflare') {
+    if (receipt?.stage === 'rollback-serving') throw new Error(`Finish rollback with ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
+    for (const release of [receipt?.release, job?.release]) {
+      if (release && release !== row.release && updateEligibility(row.release, release, row.channel) !== 'newer') {
+        throw new Error(`The restored request names ${row.release}, but this attempt reached ${release}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
+      }
+    }
   }
   if (job && job.release !== row.release) {
     if (mode === 'apply') throw new Error('The accepted release changed. Run myco server update --target ' + db.target.target + '.');
@@ -188,7 +196,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   const eligibility = updateEligibility(held.release, held.servingRelease, held.channel);
   if (eligibility !== 'equal' && eligibility !== 'newer') throw new Error('Ineligible update release.');
   const equal = eligibility === 'equal' && !held.cpuLimit && !receipt?.candidate;
-  if (accepted && receipt?.stage !== 'rollback-serving') {
+  if (accepted && !rollback) {
     const serving = await db.serving?.();
     if (serving && updateEligibility(serving, held.release, serverChannel(serving, null)) === 'newer') {
       await retire();
@@ -238,16 +246,14 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   const failed = () => finish({ result: 'failed', reason: 'update_failed' });
   const abandon = () => finish({ result: 'abandoned', reason: 'abandoned' });
   if (receipt?.stage === 'abandoned') return abandon();
-  if (mode !== 'rollback' && receipt?.stage === 'rollback-serving') throw new Error('Finish rollback with myco server rollback --target cloudflare.');
   try {
     if (receipt?.stage === 'failed' || job?.failed) {
       if (!await db.unchanged(attempt)) throw new Error('Cannot confirm the failed update. Check myco server status.');
       return await failed();
     }
-    if (!equal && mode !== 'apply' && mode !== 'rollback') {
+    if (!equal && mode !== 'apply' && !rollback) {
       return { stop: true, job: await resumeProgram(options, held, job) ?? await stage(options, { ...job, ...held }) };
     }
-    const rollback = mode === 'rollback';
     const candidate = await db.activate({ held, receipt, job, equal, rollback });
     if (rollback) return await abandon();
     if (equal) return await finish({ result: 'no_update' });

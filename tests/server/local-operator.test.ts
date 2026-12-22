@@ -156,6 +156,17 @@ it('a server outside the operator account explains and refuses unattended update
   expect((await serverUpdates.serverUpdate(admin)).lastRequest).toBeNull();
 });
 
+it('migrates a terminal volume with the machine program even when no release is published', async () => {
+  const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
+  const original = getPluginVersion();
+  try {
+    setPluginVersion('2.0.0-alpha.44');
+    await operateServer({ mycoHome: f.home, local: f.deps, settings: async () => ({}), releases: async () => [] }, 'manual');
+    expect(stampedSchemaVersion(f.paths.databasePath, f.deps.native)).toBe(SERVER_SCHEMA_VERSION);
+    expect(localProgram(f.home)).toBeNull();
+  } finally { setPluginVersion(original); }
+});
+
 for (const active of [true, false]) it.skipIf(process.platform === 'win32')(`updates a ${active ? 'running' : 'stopped'} unbound prerelease service`, async () => {
   const original = getPluginVersion(), release = '2.0.0-alpha.44', next = '2.0.0-alpha.45';
   const f = fixture();
@@ -243,7 +254,7 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
   const old = '2.0.0', broken = '2.0.1', fixed = '2.1.0';
   const command = 'myco server update --target local';
   try {
-    for (const scenario of ['first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
+    for (const scenario of ['withdrawn', 'first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
       'install crash', 'request crash', 'migrated crash', 'lost operator', 'before retirement']) {
       const f = fixture();
       using db = new Database(f.paths.databasePath);
@@ -255,7 +266,7 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
       let clock = 0, offered = broken;
       const lines: string[] = [];
       const local = { ...f.deps, service, now: () => clock, sleep: async (ms: number) => { clock += ms; },
-        fetchImpl: Object.assign(async () => Response.json({ ok: true, release: selected() },
+        fetchImpl: Object.assign(async () => Response.json({ ok: true, release: selected() ?? broken },
           { status: selected() === broken && scenario !== 'missing' && scenario !== 'damaged' ? 503 : 200 }), { preconnect() {} }) };
       const options = { mycoHome: f.home, local, settings: async () => ({}), report: (line: string) => lines.push(line),
         ...published(broken) };
@@ -365,8 +376,9 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
         await operateServer(options, 'recover');
         expect((await localDatabase(home, local).live()).servingRelease).toBe(fixed);
       } else if (scenario !== 'request crash') {
-        if (scenario === 'equal') offered = old;
-        await update();
+        if (scenario === 'equal' || scenario === 'withdrawn') offered = old;
+        if (scenario === 'withdrawn') await operateServer({ ...options, releases: async () => [] }, 'manual');
+        else await update();
         if (scenario === 'equal') expect(lines.join(' ')).toContain('No newer fix');
       }
       expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(home, offered));
@@ -496,6 +508,11 @@ it.skipIf(process.platform === 'win32')('settles native requests from the volume
         expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
         expect(row().servingRelease).toBe(old);
         expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow('accepted request');
+      }
+      if (phase === 'reserve') {
+        fs.writeFileSync(state, 'interrupt-confirmed');
+        await expect(operateServer(options, 'manual')).rejects.toThrow('interrupted');
+        expect(localProgram(f.home)?.release).toBe(release);
       }
       if (phase === 'missing') {
         const fresh = fixture();

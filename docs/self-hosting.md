@@ -238,6 +238,8 @@ With `--new-signin`, only the original wrapping key is required when keeping sto
 
 Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. The command selects the newest eligible release on the server’s channel even when the service is down. Updating the machine with `myco update` leaves the service on its selected version.
 
+If you run the server in a terminal without an installed service, stop it with Ctrl-C. Run `myco server update --target local` to migrate the volume with this machine’s program, then restart it with `myco server run --target local`.
+
 For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
 **Before a local storage-format change, make and verify a full backup and keep its recovery credentials.** An older binary refuses newer storage. Local storage has no D1 Time Travel; recover into a fresh directory with a compatible backup or apply a forward fix.

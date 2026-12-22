@@ -65,7 +65,7 @@ export function ensureLocalProgram(spec: ServiceSpec, service: ServiceOptions = 
   if (!reuse) {
     if (release !== servingRelease(getPluginVersion())) throw new Error('Restore the selected server release with myco server update --target local.');
     if (exists && installedServiceProgram(spec, service) === program && statusOfService(spec, service).running) {
-      throw new Error('The active service program differs from the selected copy. Stop the service and run myco server update --target local.');
+      throw new Error('The active service program differs from the selected copy. Run myco server uninstall --target local to stop the service and keep its data, then run myco server update --target local.');
     }
     assertInstalledBinary(source, platform);
     const run = service.runner;

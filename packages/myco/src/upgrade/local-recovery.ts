@@ -8,7 +8,7 @@ import { placeExecutable } from '../install/place-binary.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { localHandoff, operatorState } from '../runtime/operator-state.js';
 import { runnerProgramVersion } from '../runner/program.js';
-import { localOwner, localProgram } from '../server/local-program.js';
+import { inspectLocalProgram, localOwner, localProgram } from '../server/local-program.js';
 import type { localTarget } from '../server/local-operator.js';
 import { getPluginVersion } from '../version.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from './apply-binary.js';
@@ -36,17 +36,18 @@ export function localFloor(home: string, registered: string | undefined, row: Sn
     row?.state === 'accepted' ? row.release : null, row?.servingRelease]);
 }
 
-async function choose(options: NativeOptions, floor: string, channel: NonNullable<Snapshot['channel']>) {
+async function choose(options: NativeOptions, floor: string, channel: NonNullable<Snapshot['channel']>, down: boolean) {
   const machine = servingRelease(getPluginVersion());
   const binary = options.local.binaryPath ?? process.execPath;
+  const slot = operatorProgram(options.mycoHome, floor);
+  const available = () => updateEligibility(floor, floor, channel) === 'equal' && fs.existsSync(slot);
   if (floor === 'source' && machine === 'source') return { release: machine, source: binary };
   let releases;
   try { releases = await (options.releases ?? fetchMycoReleases)(); }
   catch (error) {
     if (!(error instanceof ReleaseSourceUnavailable)) throw error;
-    const slot = operatorProgram(options.mycoHome, floor);
-    const release = newest([machine, ...(fs.existsSync(slot) ? [floor] : [])]
-      .filter(version => ['equal', 'newer'].includes(updateEligibility(version, floor, channel))));
+    const release = newest([available() ? floor : null,
+      ['equal', 'newer'].includes(updateEligibility(machine, floor, channel)) ? machine : null]);
     if (release === 'source') {
       throw new Error(`Release source unreachable and no eligible offline program for ${channel} at or above ${floor}. Reconnect.`, { cause: error });
     }
@@ -55,6 +56,10 @@ async function choose(options: NativeOptions, floor: string, channel: NonNullabl
   }
   const refs = resolve(releases, channel);
   if (!refs || !['equal', 'newer'].includes(updateEligibility(refs.targetVersion, floor, channel))) {
+    if (down && available()) {
+      options.report?.(`No eligible ${channel} release is published. Restarting the installed ${floor}.`);
+      return { release: floor, source: slot };
+    }
     throw new Error(`No eligible ${channel} release for this platform at or above ${floor}. Check the release source.`);
   }
   if (refs.targetVersion === floor) options.report?.(`No newer fix is published. Restarting ${floor}.`);
@@ -64,6 +69,10 @@ async function choose(options: NativeOptions, floor: string, channel: NonNullabl
 /** Discovery and execution hold the operator lock separately. Bind the copy to both snapshots. */
 export async function localRecovery(options: NativeOptions, target: ReturnType<typeof localTarget>, registered: string | undefined, row: Snapshot | null, answering?: string) {
   const { mycoHome: home, replacement } = options;
+  if (!registered && !inspectLocalProgram(home) && row?.state !== 'accepted') {
+    if (replacement) throw new Error(`The service is no longer installed. ${retry}`);
+    return;
+  }
   const floor = localFloor(home, registered, row, answering);
   const channel = serverChannel(floor, row?.configuredChannel ?? null);
   const expected = JSON.stringify({ floor, channel, registered, owner: localOwner(home), pin: localProgram(home),
@@ -85,7 +94,7 @@ export async function localRecovery(options: NativeOptions, target: ReturnType<t
   const attempt = randomUUID();
   const handoff = localHandoff(home, attempt);
   try {
-    const chosen = await choose(options, floor, channel);
+    const chosen = await choose(options, floor, channel, !answering);
     const { release } = chosen;
     const program = versionBinaryPath(handoff.root, process.platform, release, handoff.root);
     if (chosen.refs) await downloadProgram(handoff.root, chosen.refs, binary);

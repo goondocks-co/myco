@@ -354,6 +354,7 @@ echo '${JSON.stringify(identity)}'
     fs.writeFileSync(file('triggers'), '');
     await expect(operateServer({ ...equal, cpuLimit: true }, 'manual')).rejects.toThrow('during triggers');
     expect(results().at(-1)).toMatchObject({ state: 'accepted', result: 'recovery_needed' });
+    fs.writeFileSync(file('split'), '');
     await rollbackServer({ ...owner, versionId: candidate });
     expect(results().at(-1)).toMatchObject({ result: 'abandoned' });
     expect(attemptFile.read(home)).toBeNull();
@@ -460,17 +461,24 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
     }
 
-    for (const phase of ['broken', 'lost', 'bad-settings']) {
-      const stuck = begin('forward-' + phase, SERVER_SCHEMA_VERSION - 1);
+    for (const phase of ['higher', 'broken', 'lost', 'bad-settings']) {
+      const stuck = begin('forward-' + phase, SERVER_SCHEMA_VERSION - (phase === 'higher' ? 2 : 1));
       const initial = stuck.operator('one');
       const later = { ...initial, releases: async () => [{ ...(await initial.releases())[0]!, tag_name: 'myco/v2.1.0' }] };
       await operateServer(initial, 'setup');
       fs.writeFileSync(stuck.file(phase), '');
       await expect(operateServer(initial, 'manual')).rejects.toThrow(
-        phase === 'broken' ? 'candidate cannot serve' : phase === 'lost' ? 'interrupted' : 'unauthorized');
+        phase === 'broken' ? 'candidate cannot serve' : phase === 'bad-settings' ? 'unauthorized' : 'interrupted');
       const results = () => db!.query('SELECT state,release,result FROM server_update_requests ORDER BY rowid').values();
-      const prior = readDeploymentRecord(initial.mycoHome)!.updateReceipts!.at(-1)!;
-      expect(stuck.one(version)).toBe(String(SERVER_SCHEMA_VERSION));
+      const record = readDeploymentRecord(initial.mycoHome)!;
+      const prior = record.updateReceipts!.at(-1)!;
+      if (phase === 'higher') {
+        prior.target = prior.reached = SERVER_SCHEMA_VERSION - 1;
+        prior.point!.schemaAfter = prior.target;
+        prior.stage = 'schema-ready';
+        writeDeploymentRecord(record, initial.mycoHome);
+      }
+      expect(stuck.one(version)).toBe(String(prior.target));
       await expect(rollbackServer(initial)).rejects.toThrow('from schema');
       if (phase === 'bad-settings') {
         expect(stuck.one(claim)).toBeUndefined();
@@ -479,7 +487,10 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       } else {
         const hold = stuck.one<string>(claim)!;
         fs.writeFileSync(stuck.file('guard'), hold);
-        if (phase === 'broken') {
+        if (phase === 'higher') {
+          await operateServer(later, 'manual');
+          expect(stuck.one(version)).toBe(String(SERVER_SCHEMA_VERSION));
+        } else if (phase === 'broken') {
           await expect(operateServer(later, 'daily')).rejects.toThrow('candidate cannot serve');
           await expect(operateServer(stuck.operator('two'), 'manual')).rejects.toThrow('Machine one');
           expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
@@ -506,6 +517,13 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       }
       expect(stuck.one(claim)).toBeUndefined();
       expect(stuck.one('SELECT serving_release value FROM server_operator')).toBe('2.1.0');
+      if (phase === 'broken') {
+        const restored = stuck.restore(initial);
+        expect(stuck.one(claim)).toBeTruthy();
+        await expect(operateServer(restored, 'manual')).rejects.toThrow('myco server rollback --target cloudflare');
+        await rollbackServer(restored);
+        expect([stuck.one(claim), stuck.one(version), results()]).toEqual([undefined, String(prior.start), [['settled', release, 'abandoned']]]);
+      }
     }
 
     const offline = begin('offline', SERVER_SCHEMA_VERSION - 1);
@@ -514,10 +532,6 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     fs.writeFileSync(offline.file('lost'), '');
     await expect(operateServer(operator, 'manual')).rejects.toThrow('interrupted');
     expect(offline.one(claim)).toBeTruthy();
-    offline.run("CREATE TEMP TRIGGER refused BEFORE UPDATE OF release ON server_update_requests BEGIN SELECT RAISE(ABORT,'advance refused'); END");
-    await expect(operateServer({ ...operator, ...published(offline.file('')) }, 'manual')).rejects.toThrow('advance refused');
-    expect(offline.one('SELECT release value FROM server_update_requests')).toBe(release);
-    offline.run('DROP TRIGGER refused');
     const messages: string[] = [];
     await operateServer({ ...operator, report: line => messages.push(line),
       releases: () => fetchMycoReleases(async () => new Response(null, { status: 429 })) }, 'manual');

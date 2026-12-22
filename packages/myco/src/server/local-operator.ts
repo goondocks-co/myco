@@ -69,18 +69,22 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
     }
     throw new ServiceRefusal('The serving process keeps changing. Run myco server update --target local again.');
   };
+  const listenerRelease = async () => {
+    const health = await listener.release();
+    if (!health) throw new Error('The local service did not name its release. Run myco server update --target local.');
+    return servingRelease(health);
+  };
   const live = async () => {
     requirePin();
     service();
-    const health = await listener.release();
-    if (!health) throw new Error('The local service did not name its release. Run myco server update --target local.');
-    const release = servingRelease(health);
+    const release = await listenerRelease();
     return { servingVersion: release, servingRelease: release };
   };
-  const resumed = async (release: string, program: string, predecessor: string) => {
-    const spec = service(true);
+  const resumed = async (change: LocalChange, predecessor: string) => {
+    const { release, program } = change;
+    const spec = service(change.restart);
     if (!spec) return false;
-    const serving = await listener.release();
+    const serving = await listenerRelease();
     if (serving === release && installedServiceProgram(spec, deps.service) === program) {
       selectLocalProgram(home, release);
       if ((deps.service?.platform ?? process.platform) === 'win32') completeServerTaskUpdate(spec, deps.service);
@@ -124,10 +128,7 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
     async deploy(change: LocalChange, predecessor: string) {
       check();
       requirePin();
-      if (change.restart && await resumed(change.release, change.program, predecessor)) return change.release;
-      if (!change.restart && (await live()).servingRelease !== predecessor) {
-        throw new Error('Unexpected local service release.');
-      }
+      if (await resumed(change, predecessor)) return change.release;
       await updateLocalService(home, deps, { ...change, predecessor, beforeStop(schema) { check(); change.beforeStop(schema); } }, { check });
       service();
       await listener.confirm(change.release);

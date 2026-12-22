@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { migrationFileAfter } from '@goondocks/myco-server/hosted';
 import { requestTablesSql } from '@goondocks/myco-shared/server-update';
 import { operateServer } from '@myco/upgrade/server-operator.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
@@ -45,7 +46,14 @@ export function provider(root: string, home: string, db: Database) {
     }
   };
   const answer = (value: unknown) => ({ code: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' });
+  const guard = () => {
+    if (fs.existsSync(file('guard')) &&
+      db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()?.value !== fs.readFileSync(file('guard'), 'utf8')) {
+      throw new Error('The write hold changed before traffic was confirmed');
+    }
+  };
   const command: CommandRunner = { async run(_cmd, args, options) {
+    guard();
     const [product, action] = args.slice(2);
     if (fs.existsSync(file('denied')) && product === fs.readFileSync(file('denied'), 'utf8')) {
       return { code: 1, stdout: '', stderr: 'permission denied' };
@@ -61,10 +69,7 @@ export function provider(root: string, home: string, db: Database) {
       if (import.meta.main && process.argv[3] === 'advance' && db.query("SELECT 1 FROM server_update_requests WHERE state='accepted' AND release='2.1.0'").get()) {
         process.kill(process.pid, 'SIGKILL');
       }
-      if (fs.existsSync(file('guard')) && active() !== probe &&
-        db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='maintenance_claim'").get()?.value !== fs.readFileSync(file('guard'), 'utf8')) {
-        throw new Error('The write hold changed before activation');
-      }
+      guard();
       if (import.meta.main && db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim' AND json_extract(value,'$.owner')=?").get(process.argv.at(-1)!)) stop('claimed');
       return answer(rows);
     }
@@ -76,9 +81,21 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'd1' && action === 'migrations') {
       if (fs.existsSync(file('migration'))) return { code: 1, stdout: '', stderr: 'migration SQL refused' };
       stop('migrating');
+      if (fs.existsSync(file('higher')) || fs.existsSync(file('guard'))) {
+        const before = db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='version'").get()!;
+        const step = migrationFileAfter(Number(before.value))!;
+        db.exec(fs.readFileSync(path.join(options!.cwd!, 'migrations', step), 'utf8'));
+        guard();
+        stop('higher');
+        return answer('');
+      }
       if (!db.query(requestTablesSql().sql).get()) db.exec(fs.readFileSync(path.join(import.meta.dir, '../../../packages/myco-server/migrations/0909_v909.sql'), 'utf8'));
       db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
       return answer('');
+    }
+    if (product === 'deployments' && action === 'status') {
+      if (fs.existsSync(file('split'))) return answer({ versions: [candidate, probe].map(version_id => ({ version_id, percentage: 50 })) });
+      if (active() === probe) fs.rmSync(file('guard'), { force: true });
     }
     if (product === 'deployments') return answer(action === 'list' ? 'Version ID: ' + active() : { versions: [{ version_id: active(), percentage: 100 }] });
     if (product === 'triggers' && fs.existsSync(file('triggers'))) {
@@ -88,6 +105,7 @@ export function provider(root: string, home: string, db: Database) {
     if (product === 'secrets-store') return answer('List request returned no secrets');
     if (product === 'secret') return answer([{ name: 'SESSION_SECRET' }]);
     if (product === 'rollback') {
+      fs.rmSync(file('split'), { force: true });
       if (fs.existsSync(file('probe'))) fs.unlinkSync(file('probe'));
       else if (args[3] === old) fs.rmSync(file('switched'), { force: true });
       else fs.appendFileSync(file('switched'), 'activated');
