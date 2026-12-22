@@ -80,7 +80,8 @@ export function stageCloudflareDeploy(record: DeploymentRecord, mycoHome?: strin
 }
 
 export function cloudflareClaimedMigrationLocation(receipt: CloudflareUpdateReceipt, mycoHome?: string): Omit<StagedDeploy, 'migrations'> {
-  const id = createHash('sha256').update(receipt.owner).digest('hex');
+  const key = receipt.replacedCandidate ? JSON.stringify([receipt.owner, receipt.release, receipt.target]) : receipt.owner;
+  const id = createHash('sha256').update(key).digest('hex');
   return { dir: path.join(stagingRoot(mycoHome), 'maintenance', id), configFile: 'wrangler.jsonc' };
 }
 

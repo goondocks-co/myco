@@ -9,7 +9,7 @@ import {
 } from './cloudflare.js';
 import { CommandFailed } from './runner.js';
 import { isD1Overload } from './cloudflare-migration-pacing.js';
-import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_UPDATE_COMMAND, CLOUDFLARE_ROLLBACK_COMMAND,
+import { cloudflareClaimExit, closedCloudflareUpdate, expectedTraffic, CLOUDFLARE_UPDATE_COMMAND, CLOUDFLARE_ROLLBACK_COMMAND,
   MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
@@ -98,8 +98,11 @@ export function cloudflareMaintenanceLine(state: MaintenanceState, record?: Depl
   }
   const traffic = evidence?.traffic;
   if (state.schema === local.target && traffic !== undefined && (traffic.versionId === null
-    || (traffic.versionId !== local.candidate && (closedCloudflareUpdate(local) || local.stage === 'serving' || traffic.versionId !== local.predecessor)))) {
+    || (traffic.versionId !== local.candidate && (closedCloudflareUpdate(local) || local.stage === 'serving' || !expectedTraffic(local, traffic.versionId))))) {
     return `${owned} Cloudflare reports ${traffic.description}. ${MANUAL_CLAIM_RECOVERY}`;
+  }
+  if (local.requestId && local.stage === 'migrating' && state.schema > local.start) {
+    return `${owned} Run ${CLOUDFLARE_UPDATE_COMMAND} to resume or install a published fix.`;
   }
   if ((local.stage === 'migrating' && state.schema !== local.target) || (closedCloudflareUpdate(local) && state.schema !== local.target)
     || (local.stage === 'rollback-serving' && state.schema === local.start)) {

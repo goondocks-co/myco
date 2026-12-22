@@ -18,8 +18,13 @@
  * the file's: see `reloadServiceDetached` in `server/service.ts`.
  */
 import { spawnSync } from '@goondocks/myco-shared/child-process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+export function binarySha256(binary: string): string {
+  return createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+}
 
 /** Longest a program is given to answer `--version`. */
 const PROGRAM_PROBE_TIMEOUT_MS = 30_000;

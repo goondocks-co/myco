@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { presenceOf } from '../utils/process-presence.js';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { releaseKey } from '../../scripts/release-policy.mjs';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -30,10 +31,10 @@ const journal = binding.and(z.object({
 export type Binding = z.infer<typeof binding>;
 export type Journal = z.infer<typeof journal>;
 
-export const sameTarget = (held: Binding, current: OperatorTarget) =>
+export const sameTarget = (held: OperatorTarget, current: OperatorTarget) =>
   JSON.stringify(target.parse(held)) === JSON.stringify(target.parse(current));
 
-export function requireTarget(held: Binding, current: OperatorTarget) {
+export function requireTarget(held: OperatorTarget, current: OperatorTarget) {
   if (!sameTarget(held, current)) {
     throw new Error('The operator binding no longer matches this deployment record. Check myco server status.');
   }
@@ -57,6 +58,41 @@ function localFile<T>(name: string, schema: z.ZodType<T>, directory: (home: stri
     clear(home: string) { fs.rmSync(file(home), { force: true }); },
   };
 }
+const handoffId = z.string().uuid();
+const replacementRoot = (home: string) => path.join(serverProgramRoot(home, 'local'), 'handoffs');
+
+export function localHandoff(home: string, id: string) {
+  const root = path.join(replacementRoot(home), handoffId.parse(id));
+  const file = localFile('handoff.json', local.extend({
+    parent: z.number().int().positive(), release: word, digest: word, protocol: z.number().int(), expected: word,
+  }), () => root);
+  return {
+    root, read: () => file.read(home), write: (value: Parameters<typeof file.write>[1]) => file.write(home, value),
+    clear() {
+      try { fs.rmSync(root, { recursive: true, force: true }); }
+      catch (error) { console.warn('Could not remove local update handoff:', error); }
+    },
+  };
+}
+
+export function pruneLocalHandoffs(home: string) {
+  const root = replacementRoot(home);
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('Could not list local update handoffs:', error);
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !handoffId.safeParse(entry.name).success) continue;
+    try {
+      const handoff = localHandoff(home, entry.name);
+      const saved = handoff.read();
+      if (!saved || presenceOf(saved.parent) === 'absent') handoff.clear();
+    } catch (error) { console.warn('Could not inspect local update handoff:', error); }
+  }
+}
+
 const INITIAL_RECOVERY_MS = 30 * 60_000;
 const MAX_RECOVERY_MS = 24 * 60 * 60_000;
 
@@ -93,6 +129,8 @@ export function operatorState(kind: Target) {
     time: z.number(), pid: z.number().int().positive(), failed: z.boolean().optional(),
   }), operatorHome);
   const bindingFile = localFile('operator.json', binding, operatorHome);
+  const stagedProgram = (release: string) => localFile('staged.json', z.object({ attempt: word, digest: word }),
+    home => path.dirname(operatorProgram(home, release)));
   const attemptFile = localFile('attempt.json', journal, operatorHome);
 
   const OPERATOR_LOG_LINES = 12;
@@ -127,19 +165,18 @@ export function operatorState(kind: Target) {
 
   /** The operator owns a separate version tree. Call under the target's operation lock. */
   function pruneOperatorPrograms(home: string, selected?: string, installed?: () => string | undefined) {
-    if (kind === 'local' && fs.existsSync(attemptFile.file(home))) return;
+    if (fs.existsSync(attemptFile.file(home))) return;
     const root = operatorHome(home);
     const versions = versionsDir(root, process.platform, root);
     if (!fs.lstatSync(versions, { throwIfNoEntry: false })?.isDirectory()) return;
     const registered = installed?.();
-    const live = attemptFile.read(home)?.release;
     for (const entry of fs.readdirSync(versions, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name !== live && entry.name !== selected && (releaseKey(entry.name) || entry.name === 'source') && operatorProgram(home, entry.name) !== registered) {
+      if (entry.isDirectory() && entry.name !== selected && (releaseKey(entry.name) || entry.name === 'source') && operatorProgram(home, entry.name) !== registered) {
         fs.rmSync(path.join(versions, entry.name), { recursive: true });
       }
     }
   }
   const command = ['server', '__operator', ...(kind === 'local' ? ['local'] : [])];
-  return { command, kind, operatorRecovery, operatorHome, operatorProgram, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
+  return { command, kind, operatorRecovery, operatorHome, operatorProgram, stagedProgram, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
     recoveryBlocked, readAttempt, pruneOperatorPrograms };
 }

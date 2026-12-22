@@ -77,15 +77,17 @@ function liveInstalledRunners(home: string, deps: UpgradeDeps) {
     (deps.runnerServiceInstalled ?? ((serverUrl, mycoHome) => workerServiceInstalled(executorServiceTarget(serverUrl, { mycoHome, binaryPath: deps.mycoBinary, platform: deps.platform }, 'runner'))))(record.serverUrl, home));
 }
 
-async function reportDeploymentUpdate(home: string, next = 'Run'): Promise<void> {
+async function reportDeploymentUpdate(home: string, trial = false): Promise<void> {
   const [{ peekDeploymentRecordPath }, { localDeploymentPresent, peekLocalPaths }] = await Promise.all([
     import('../server/cloudflare.js'), import('../server/local.js'),
   ]);
   if (localDeploymentPresent(peekLocalPaths(home))) {
-    console.log(`Update the native Deployment to match the new binary. ${next} myco server update --target local.`);
+    console.log(trial ? 'If the local server is down, run myco server update --target local now. Otherwise wait for the runner health check.'
+      : 'To update the local server now, run myco server update --target local.');
   }
   if (existsSync(peekDeploymentRecordPath(home))) {
-    console.log(`Update the Cloudflare Deployment to match the new binary. ${next} myco server update --target cloudflare.`);
+    console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
+      : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
   }
 }
 
@@ -269,7 +271,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log(memberHome()
         ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-      if (!parsed.has('--skip-binary')) await reportDeploymentUpdate(home, 'After the binary update, run');
+      if (!parsed.has('--skip-binary')) await reportDeploymentUpdate(home, !!state.transaction);
     } else await refresh();
     return;
   }

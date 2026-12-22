@@ -88,12 +88,14 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   };
 }
 
+export async function operatorRelease(origin: string, fetchImpl = fetch, timeoutMs = OPERATOR_AUTH_TIMEOUT_MS) {
+  const response = await fetchImpl(origin + '/health',
+    { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+  return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
+}
+
 export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>, origin: string, fetchImpl = fetch, propagation?: { retry?: LifecycleOptions['readRetry'] }) {
-  const release = async (timeoutMs = OPERATOR_AUTH_TIMEOUT_MS) => {
-    const response = await fetchImpl(origin + '/health',
-      { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
-    return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
-  };
+  const release = (timeoutMs?: number) => operatorRelease(origin, fetchImpl, timeoutMs);
   return {
     release,
     tracked: async () => z.array(z.unknown()).parse(await rows(requestTablesSql())).length > 0,

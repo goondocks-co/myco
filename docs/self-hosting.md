@@ -236,7 +236,9 @@ With `--new-signin`, only the original wrapping key is required when keeping sto
 
 ## Update and recover an update
 
-Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. Once the service answers and this machine can bind, updates select the newest eligible release on the server’s channel. Updating the machine with `myco update` leaves the service on its selected version.
+Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. The command selects the newest eligible release on the server’s channel even when the service is down. Updating the machine with `myco update` leaves the service on its selected version.
+
+If you run the server in a terminal without an installed service, stop it with Ctrl-C. Run `myco server update --target local` to migrate the volume with this machine’s program, then restart it with `myco server run --target local`.
 
 For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
@@ -248,7 +250,9 @@ The first update to a release where members see only their own projects also pla
 
 Operate a hosted Deployment from one machine at a time. Overlapping commands can leave a Worker serving an incompatible schema, and the Deployment refuses writes until a matching version serves.
 
-If Wrangler reports a migration error, the update checks the live schema before settling the result. Reaching the target confirms the migration was applied, so the update records completion and continues to the Worker. If an update stops with a claim and the starting schema is still live, run `myco server rollback --target cloudflare` to release it. At an intermediate schema, run the printed Time Travel restore command first, then rollback. If the live schema is unavailable, check `myco server status --target cloudflare` for recovery advice when D1 answers again.
+If Wrangler reports a migration error, the update checks the live schema before settling the result. Reaching the target confirms the migration was applied, so the update records completion and continues to the Worker. If an accepted release cannot serve, run `myco server update --target cloudflare` on the bound machine when a fixed release is published. The command can move the same attempt forward under its existing write hold, keeping the original recovery point. If the claim has already been released or has yet to be taken, the command starts a fresh update. With no newer release, it resumes the accepted release. Unattended recovery always resumes the accepted release.
+
+If you choose to go back and the starting schema is still live, run `myco server rollback --target cloudflare`. At an intermediate schema, rolling back requires a Time Travel restore first. If the live schema is unavailable, check `myco server status --target cloudflare` for recovery advice when D1 answers again.
 
 For a code rollback:
 
@@ -268,7 +272,7 @@ A database restore discards writes after its bookmark and does not restore R2 ob
 
 ### Recover a self-hosted update
 
-Run `myco server update --target local` as the service owner in its Myco home. If the service is down, its copy is missing, or nobody can bind yet, the command uses this machine’s program and abandons any accepted request it replaces. If the program is too old or fails to start, run `myco update` for a fixed release and repeat the server update. Reinstalling keeps the selected version.
+Run `myco server update --target local` as the service owner in its Myco home. If the service is down, run this command even while a runner update is pending. It runs a separate copy and checks the service’s release before retiring an unfinished request. If no newer release is available, it tries the same release again. If the release source is unreachable, it can use an eligible local copy that supports the volume’s schema. If startup still fails, run `myco server update --target local` again when a fixed release is published. Reinstalling keeps the selected version.
 
 For a lost operator, retire the old service and stop its update processes. Keep a verified backup and set aside any journal from another volume. If necessary, run `myco server uninstall --target local` as the old owner and `myco server install --target local` as the new one. Run the update, then `myco login ADDRESS` and repeat the update at a terminal to bind.
 

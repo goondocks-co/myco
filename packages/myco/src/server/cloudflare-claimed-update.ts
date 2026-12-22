@@ -9,7 +9,7 @@ import {
   type MaintenanceDatabase, type MaintenanceState,
 } from './cloudflare-maintenance.js';
 import {
-  CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY, saveCloudflareUpdate,
+  CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY, saveCloudflareUpdate, expectedTraffic,
   type CloudflareUpdateReceipt,
 } from './cloudflare-update-receipt.js';
 import { cloudflareClaimedMigrationLocation, stageCloudflareClaimedMigrations } from './cloudflare-stage.js';
@@ -67,16 +67,16 @@ export async function beginCloudflareUpdate(options: MaintenanceDatabase, record
 
 export function requireCloudflareUpdateState(record: DeploymentRecord, receipt: CloudflareUpdateReceipt, state: MaintenanceState,
 ): void {
-  if (state.claim !== null && state.claim.owner !== receipt.owner) refuseCloudflareClaim(state, 'update');
+  if (state.claim !== null && (state.claim.owner !== receipt.owner || state.claim.operation !== receipt.operation)) refuseCloudflareClaim(state, 'update');
   requireCloudflareUpdateDatabase(state, record, receipt);
   if (state.claim?.owner === receipt.owner && claimStampDisagrees(receipt, state.schema)) {
     throw new CloudflareMaintenanceRefused(`The update claim is held with D1 at schema ${state.schema}, outside the receipt's expected state (${receipt.start} to ${receipt.target}, stage ${receipt.stage}). ${MANUAL_CLAIM_RECOVERY}`);
   }
   if (receipt.stage === 'rollback-serving') throw new Error(`A rollback has started. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
   const beforeClaim = ['prepared', 'uploaded', 'claim-sent'].includes(receipt.stage);
-  const mayLackClaim = receipt.codeOnly || beforeClaim || ['probe-releasing', 'fallback-releasing', 'serving', 'released'].includes(receipt.stage);
+  const mayLackClaim = receipt.codeOnly || beforeClaim || ['probe-releasing', 'fallback-releasing', 'serving', 'released', 'completed'].includes(receipt.stage);
   const beforeMigration = !receipt.migrationSent;
-  const afterMigration = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
+  const afterMigration = ['schema-ready', 'placed', 'activating', 'serving', 'released', 'completed'].includes(receipt.stage);
   const expectedStamp = afterMigration ? receipt.target : beforeMigration ? receipt.start : null;
   if ((!mayLackClaim && state.claim === null)
     || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded') && state.claim !== null)
@@ -171,13 +171,13 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   let confirmed: MaintenanceState | undefined;
   if (receipt.stage === 'placed' || receipt.stage === 'activating') {
     const traffic = await cloudflareTraffic({ ...options, workerName: record.workerName });
-    if (traffic.versionId !== candidate && traffic.versionId !== receipt.predecessor) {
-      throw new CloudflareMaintenanceRefused(`Cloudflare reports ${traffic.description}. This update expects ${candidate} or ${receipt.predecessor} at 100%. ${MANUAL_CLAIM_RECOVERY}`);
+    if (!expectedTraffic(receipt, traffic.versionId)) {
+      throw new CloudflareMaintenanceRefused(`Cloudflare reports ${traffic.description}. This update expects ${[candidate, receipt.predecessor, receipt.replacedCandidate].filter(Boolean).join(' or ')} at 100%. ${MANUAL_CLAIM_RECOVERY}`);
     }
     options.reportActivation('attempted; outcome unknown');
     if (traffic.versionId !== candidate) {
       checkpoint({ stage: 'activating', activationSent: true });
-      await worker.deploy(candidate, (receipt.requestId || receipt.source) ? { workerName: record.workerName, predecessor: receipt.predecessor } : undefined);
+      await worker.deploy(candidate, (receipt.requestId || receipt.source) ? { workerName: record.workerName, predecessor: traffic.versionId! } : undefined);
     }
     const after = await confirmCloudflareActivation(bound, {
       workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.codeOnly,

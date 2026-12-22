@@ -4,7 +4,7 @@ import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
 import { operatorState, type Journal } from '../runtime/operator-state.js';
 import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from './apply-binary.js';
 import { fetchMycoReleases } from './release-resolver.js';
-import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type GitHubRelease } from './release-assets.js';
+import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from './release-assets.js';
 
 export type ReleaseOptions = {
   mycoHome: string;
@@ -21,12 +21,31 @@ export function resolve(releases: GitHubRelease[], channel: ServerChannel, exact
 
 type Unstaged<T = Journal> = T extends Journal ? Omit<T, 'program' | 'digest' | 'v'> : never;
 
-export async function stage(options: ReleaseOptions, attempt: Unstaged,
-  releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
+export async function resumeProgram(options: ReleaseOptions, attempt: Unstaged, job: Journal | null) {
+  if (job) return await verifiedProgram(options, job) ? job : null;
   const home = options.mycoHome;
-  const { attemptFile } = operatorState(attempt.target);
+  const { stagedProgram, operatorProgram, attemptFile } = operatorState(attempt.target);
+  let proof;
+  try { proof = stagedProgram(attempt.release).read(home); }
+  catch (error) { console.warn('Could not read the staged server program record:', error); }
+  if (proof?.attempt !== attempt.attempt) return null;
+  const staged: Journal = { ...attempt, v: 1, program: operatorProgram(home, attempt.release), digest: proof.digest };
+  if (!await verifiedProgram(options, staged)) return null;
+  attemptFile.write(home, staged);
+  return staged;
+}
+
+export async function stage(options: ReleaseOptions, attempt: Unstaged, releases?: GitHubRelease[],
+  { refuse, advance }: { refuse?: (reason: UpdateReason) => Promise<never>; advance?: () => Promise<void> } = {}) {
+  const home = options.mycoHome;
+  const { attemptFile, stagedProgram } = operatorState(attempt.target);
   const { program, digest } = await stageRelease(home, attempt, options, releases, refuse);
   const job: Journal = { ...attempt, v: 1, program, digest };
+  if (advance) {
+    // The request can commit before the journal. Keep verification evidence with the staged executable.
+    stagedProgram(attempt.release).write(home, { attempt: attempt.attempt, digest });
+    await advance();
+  }
   attemptFile.write(home, job);
   return job;
 }
@@ -40,15 +59,19 @@ async function stageRelease(home: string, attempt: Pick<Journal, 'target' | 'cha
     throw new Error('Recovery needs the requested release on this machine.');
   }
   const binary = options.binary ?? DEFAULT_BINARY_UPDATE_DEPS;
-  const root = operatorHome(home);
+  await downloadProgram(operatorHome(home), refs, binary, refuse);
+  const program = operatorProgram(home, attempt.release);
+  return { program, digest: await binary.computeSha256(program) };
+}
+
+export async function downloadProgram(root: string, refs: AssetRefs, binary: StageBinaryDeps = DEFAULT_BINARY_UPDATE_DEPS,
+  refuse?: (reason: UpdateReason) => Promise<never>) {
   const staged = await stageBinary({ refs, platform: process.platform, home: root, localAppData: root,
     signal: AbortSignal.timeout(10 * 60_000) }, binary);
   if ('error' in staged) {
     if (refuse && staged.verificationFailed) return refuse('verification_failed');
     throw new Error(staged.error);
   }
-  const program = operatorProgram(home, attempt.release);
-  return { program, digest: await binary.computeSha256(program) };
 }
 
 export function restoreServerRelease(home: string, release: string, options: Pick<ReleaseOptions, 'releases' | 'binary'> = {}) {

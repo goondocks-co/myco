@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { binarySha256 } from './place-binary.js';
 import { canonicalHomePath, defaultMycoHome } from '@myco/paths/home.js';
 import { LifecycleLock, type LockHandle } from '@myco/utils/lifecycle-lock.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
@@ -38,9 +39,7 @@ export function acquireInstallationLease(home: string, options: { wait?: boolean
   } catch (error) { release(); throw error; }
 }
 
-export function binarySha256(binary: string): string {
-  return createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
-}
+export { binarySha256 };
 
 export function validateSourceIntent(checkout: string, commit: string, version: string): void {
   if (!isCanonicalCheckoutPath(checkout)) throw new Error('Source adoption requires an absolute checkout path without dot segments or a trailing separator.');

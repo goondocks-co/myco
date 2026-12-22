@@ -1,3 +1,4 @@
+import { runnerProgramVersion } from '@myco/runner/program.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +23,7 @@ const interrupt = (point: string, next = 'live') => {
   fs.writeFileSync(phase, next);
   process.kill(process.pid, 'SIGKILL');
 };
-if (state !== 'stopped' && state !== 'down') {
+if (state !== 'stopped' && state !== 'down' && state !== 'interrupt-confirmed') {
   platform.runner('schtasks', ['/Create', '/TN', task, '/XML', servicePaths(spec, 'win32').unitFile]);
   platform.runner('schtasks', ['/Run', '/TN', task]);
 }
@@ -46,6 +47,7 @@ const runner = (command: string, args: readonly string[]) => {
   if (args[0] === '/Run') fs.writeFileSync(phase, 'new');
   return result;
 };
+let answered = false;
 const fetchImpl = Object.assign(async () => {
   if (state === 'interrupt-reserve') {
     using db = new Database(peekLocalPaths(home).databasePath);
@@ -54,14 +56,18 @@ const fetchImpl = Object.assign(async () => {
   const xml = serviceOutput(runner('schtasks', ['/Query', '/TN', task, '/XML']));
   const program = readWindowsAction(xml)?.binaryPath;
   if (!program) throw new Error('Missing task');
-  return Response.json({ ok: true, release: state === 'stopped' ? '2.0.0' : path.basename(path.dirname(program)) });
+  if (fs.existsSync(phase) && fs.readFileSync(phase, 'utf8') === 'new') {
+    if (answered) interrupt('confirmed');
+    answered = true;
+  }
+  const slot = path.basename(path.dirname(program));
+  return Response.json({ ok: true, release: state === 'stopped' ? '2.0.0' : slot === 'bin' ? runnerProgramVersion(program) : slot });
 }, { preconnect() {} });
-const initial = process.argv.includes('initial');
-setPluginVersion(initial ? '2.0.0' : path.basename(path.dirname(process.argv[2]!)));
+setPluginVersion(path.basename(path.dirname(process.argv[2]!)));
 try {
-  const options = { mycoHome: home, settings: async () => { interrupt('published'); return {}; },
+  const options = { mycoHome: home, report: console.log, settings: async () => { interrupt('published'); return {}; },
     local: { userHome, binaryPath: process.argv[2], native: { library: null, vec0: null }, service: { platform: 'win32' as const, runner }, fetchImpl } };
-  if (initial) await operateServer(options, 'manual');
+  if (process.argv.includes('replace')) await operateServer({ ...options, replacement: process.argv.at(-1)! }, 'manual');
   else if (process.argv.includes('recover')) await operateServer(options, 'recover');
   else await runServerProgram(options, process.argv.at(-1)!);
 } finally { platform.dispose(); }

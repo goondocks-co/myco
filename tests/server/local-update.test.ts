@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { expect, it } from 'bun:test';
-import { run } from '@myco/cli/server.js';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { installService, stopService, servicePaths, serviceOutput } from '@myco/server/service.js';
+import { shellBinary } from '../helpers/runner-update.js';
+import { installedServiceProgram, installService, stopService, servicePaths, serviceOutput } from '@myco/server/service.js';
 import { updateLocalService } from '@myco/server/local-update.js';
 import { LocalVolume } from '@myco/server/local-volume.js';
 import { startLocalService } from '@myco/server/local-lifecycle.js';
@@ -28,28 +28,39 @@ it('admits a native update before stopping and proves serving after completion',
     sqlite.query("UPDATE schema_meta SET value = ? WHERE key = 'version'").run(String(SERVER_SCHEMA_VERSION));
     sqlite.close();
   }
-  const selectedHome = process.env.MYCO_HOME;
-  try {
-    process.env.MYCO_HOME = f.home;
-    await run(['update', '--target', 'local'], { local: f.deps });
-    await run(['install', '--target', 'local'], { local: f.deps });
-    expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
-  } finally {
-    if (selectedHome === undefined) delete process.env.MYCO_HOME;
-    else process.env.MYCO_HOME = selectedHome;
-  }
+  await updateLocalService(f.home, f.deps);
+  expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
 });
 
-it('restores the previous service after a migration failure leaves its schema unchanged', async () => {
+it.skipIf(process.platform === 'win32')('restores the previous service after a migration failure leaves its schema unchanged', async () => {
   const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
   const sqlite = new Database(f.paths.databasePath);
   sqlite.exec('PRAGMA journal_mode = WAL');
   sqlite.exec('BEGIN IMMEDIATE');
   try {
+    const release = '2.0.0';
+    shellBinary(f.spec.binaryPath, release);
     installService(f.spec, f.deps.service);
-    await expect(updateLocalService(f.home, f.deps)).rejects.toThrow('the previous service is answering again');
+    const deps = { ...f.deps, binaryPath: f.home + '/myco',
+      fetchImpl: Object.assign(async () => Response.json({ ok: true, release }), { preconnect() {} }) };
+    shellBinary(deps.binaryPath, '2.1.0');
+    await expect(updateLocalService(f.home, deps)).rejects.toThrow('the previous service is answering again');
+    expect(installedServiceProgram(f.spec, deps.service)).toBe(f.spec.binaryPath);
     expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
   } finally { sqlite.exec('ROLLBACK'); sqlite.close(); }
+});
+
+it.skipIf(process.platform === 'win32')('leaves recovery pending if the answering release differs from the registered program', async () => {
+  const f = fixture();
+  shellBinary(f.spec.binaryPath, '2.0.0');
+  installService(f.spec, f.deps.service);
+  const deps = { ...f.deps, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: '2.0.1' }), { preconnect() {} }) };
+  await expect(updateLocalService(f.home, { ...deps, service: { platform: 'darwin', runner(command, args) {
+    const result = f.platform.runner(command, args);
+    if (args[0] === 'unload') throw new Error('update interrupted');
+    return result;
+  } } })).rejects.toThrow('No proven previous program');
+  expect(f.platform.running.has(f.spec.unit.label)).toBe(false);
 });
 
 it('waits for the listener owned by the service and names registration separately', async () => {
@@ -97,7 +108,7 @@ it('reports a completed schema update and an unanswered service without suggesti
   }).catch(error => error);
   expect(failure.message).toContain('schema advanced');
   expect(failure.message).toContain(servicePaths(f.spec, 'darwin').errLog);
-  expect(failure.message).toContain('myco update, then run myco server update --target local');
+  expect(failure.message).toContain('When a fixed release is published, run myco server update --target local');
   expect(failure.message).not.toContain('restore');
   expect(failure.message).not.toContain('artifact');
 });

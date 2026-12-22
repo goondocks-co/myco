@@ -96,6 +96,9 @@ export async function operatorCommand(args: string[]) {
     return optionsFor(home, { accountId: record.accountId, report: console.log });
   };
   switch (action) {
+    case 'replace':
+      if (kind !== 'local' || !attempt) throw new Error('Missing local handoff. Run myco server update --target local.');
+      return operateServer({ ...optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log }), replacement: attempt }, 'manual');
     case 'apply': return runServerProgram(options(), attempt ?? '');
     case 'daily': case 'contact': case 'hint': case 'recover': {
       if (attempt !== undefined) {

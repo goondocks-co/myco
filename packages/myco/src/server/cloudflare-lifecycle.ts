@@ -68,7 +68,7 @@ import { cloudflareTraffic, cloudflareVersionEvidence, cloudflareVersionMessage,
 import { PEOPLE_UNPLACED, placeHostedPeople, placeUnservedPeople, type PlacementOperator } from './cloudflare-placement.js';
 import { beginCloudflareUpdate, cloudflareClaimRestore, continueClaimedCloudflareUpdate, requireCloudflareUpdateState } from './cloudflare-claimed-update.js';
 import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND,
-  MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, saveCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
+  MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, expectedTraffic, saveCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export { DEPLOY_CONFIG_NAME } from './cloudflare-stage.js';
 
@@ -76,7 +76,7 @@ export interface LifecycleOptions extends Omit<CloudflareOptions, 'configFile' |
   mycoHome?: string;
   /** Probe the configured CPU allowance once, even after a recorded refusal. */
   cpuLimit?: boolean;
-  admission?: { attempt: string };
+  admission?: { attempt: string; release: string };
   sourceDeploy?: boolean;
   /** Where the lifecycle says where it is, as it gets there. */
   report?: (line: string) => void;
@@ -499,7 +499,9 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
     const database = { ...bare, databaseName: record.databaseName };
     let receipt = openCloudflareUpdate(record);
     const admission = options.admission;
-    if (admission && receipt?.owner !== admission.attempt) throw new Error('Missing the admitted update receipt.');
+    if (admission && (receipt?.owner !== admission.attempt || admission.release !== summary.releaseTarget)) {
+      throw new Error('Missing the admitted update receipt or program. Run myco server update --target cloudflare.');
+    }
     if (receipt?.requestId && !admission) throw new Error('Resume the accepted request on its operator machine.');
     if (receipt && !!receipt.source !== !!options.sourceDeploy) throw new Error(receipt.source
       ? 'Resume this source deployment with make source-deploy.' : 'Finish the open update before deploying source.');
@@ -549,8 +551,8 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       receipt = undefined;
     }
     const changedBuild = receipt && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION);
-    const replaceClaimedSource = changedBuild && receipt?.source && checked.claim !== null;
-    if (receipt && changedBuild && !replaceClaimedSource) {
+    const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission);
+    if (receipt && changedBuild && !replaceClaimed) {
       if (!receipt.source && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
         if (checked.claim !== null && checked.schema === receipt.start) {
           throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
@@ -613,16 +615,16 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       summary.servingBefore = { versionId: receipt.predecessor };
       summary.schemaBefore = receipt.start;
       if (receipt.point !== undefined) summary.bookmark = receipt.point.bookmark;
-      if (replaceClaimedSource) {
-        if (checked.schema > SERVER_SCHEMA_VERSION) throw new Error('This source build cannot serve the current database schema.');
+      if (replaceClaimed) {
+        if (checked.schema > SERVER_SCHEMA_VERSION) throw new Error('This release cannot serve the current database schema. Run myco server update --target cloudflare when a compatible release is published.');
         const live = await soleCloudflareVersion({ ...bare, workerName: record.workerName });
-        if (!live || (live !== receipt.predecessor && live !== receipt.candidate)) throw new Error('Worker traffic changed before source deployment.');
+        if (!expectedTraffic(receipt, live)) throw new Error('Worker traffic changed. Run myco server status --target cloudflare.');
         const prepared = await upload(record);
         const ready = ['schema-ready', 'placed', 'activating', 'serving', 'released'].includes(receipt.stage);
-        receipt = { ...receipt, release: summary.releaseTarget, target: SERVER_SCHEMA_VERSION, predecessor: live,
-          predecessorRelease: live === receipt.candidate ? receipt.release : receipt.predecessorRelease,
+        receipt = { ...receipt, release: summary.releaseTarget, target: SERVER_SCHEMA_VERSION, replacedCandidate: live === receipt.replacedCandidate ? receipt.replacedCandidate : receipt.candidate,
           candidate: prepared.versionId, activationSent: undefined,
           stage: ready ? (checked.schema < SERVER_SCHEMA_VERSION ? 'fenced' : 'schema-ready') : receipt.stage };
+        stageCloudflareClaimedMigrations(prepared.record, receipt, options.mycoHome);
         persist(saveCloudflareUpdate(recordCloudflareVersion(prepared.record, prepared.versionId), receipt));
       }
       const advanced = receipt.start === receipt.target ? 'unchanged' : 'applied';
@@ -731,7 +733,7 @@ export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async
       let next = cloudflareClaimExit(receipt, schema, cloudflareClaimRestore(database, record, receipt));
       if (schema === receipt.target && receipt.candidate !== undefined) {
         const traffic = await cloudflareTraffic({ ...bare, workerName: record.workerName });
-        next = traffic.versionId === receipt.candidate || (!closedCloudflareUpdate(receipt) && traffic.versionId === receipt.predecessor)
+        next = traffic.versionId === receipt.candidate || (!closedCloudflareUpdate(receipt) && expectedTraffic(receipt, traffic.versionId))
           ? `Run ${CLOUDFLARE_UPDATE_COMMAND}.` : `Cloudflare reports ${traffic.description}. ${MANUAL_CLAIM_RECOVERY}`;
       }
       throw new Error(`D1 is at schema ${schema} and this claim belongs to an update from schema ${receipt.start}. ${next}`);

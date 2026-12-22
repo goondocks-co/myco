@@ -325,6 +325,9 @@ export function createLocalDeployment(
 }
 
 /** A serving process must release its volume before an operator applies migrations. */
-export function updateLocalDeployment(native: NativeSqlite, paths = resolveLocalPaths()): Promise<number> {
-  return new LocalVolume(paths).exclusive(() => migrateAndPlace(paths.databasePath, native));
+export function updateLocalDeployment(native: NativeSqlite, paths = resolveLocalPaths(), check?: () => void): Promise<number> {
+  return new LocalVolume(paths).exclusive(() => {
+    check?.();
+    return migrateAndPlace(paths.databasePath, native);
+  });
 }
