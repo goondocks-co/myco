@@ -48,6 +48,7 @@ interface ServerJob {
 /** Which wake a tick is: the target's own clock, or one an owner asked for. */
 export type TickWake = 'clock' | 'request';
 
+export const EVENT_PAGE_REWRITE_JOB = 'event-page-rewrite';
 export const RAW_RETENTION_JOB = 'transcript-retention';
 export const STORAGE_DAY_JOB = 'storage-day';
 export const SESSION_PACK_JOB = 'session-pack';
@@ -224,6 +225,11 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'release-provenance-reconcile',
     runsThrough: 'sleep',
     converges: "every enabled Project is checked once its reconcile interval has passed or its owner asked, within its GitHub lookup budget: each session's release state reflects its latest captured commit against the refs of that check, a released state changes only for a newer captured commit and keeps the state it replaced, one check holds a Project at a time and publishes only under the settings it read, and a check that cannot reach GitHub or read its stored data changes no state and records why on the Project",
+  },
+  {
+    name: EVENT_PAGE_REWRITE_JOB,
+    runsThrough: 'idle',
+    converges: 'old event ranges below the raw retention window plus grace are rewritten in place in ascending rowid order, returning space to the database while preserving every row and rowid; an open recovery hold or a held raw retention policy pauses the walk',
   },
   { name: STORAGE_DAY_JOB, runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row that could be sampled has what held the space; a second wake that day records nothing' },
 ];

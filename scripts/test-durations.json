@@ -492,6 +492,8 @@
     "tests/myco-server/enrollment.test.ts": 242,
     "tests/myco-server/envelope.test.ts": 69,
     "tests/myco-server/event-direct-body.test.ts": 3179,
+    "tests/myco-server/event-page-rewrite-cost.test.ts": 5000,
+    "tests/myco-server/event-page-rewrite.test.ts": 7500,
     "tests/myco-server/events-read-budget-runtime.test.ts": 21600,
     "tests/myco-server/execution-profile-settings.test.ts": 180,
     "tests/myco-server/execution-profile.test.ts": 3811,

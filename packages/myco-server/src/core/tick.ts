@@ -19,7 +19,8 @@ import { rawBackfillPending } from '../db/raw/backfill.js';
  * applies, and a second tick on the same clock changes nothing.
  */
 import type { ServerEnv } from './adapters.js';
-import { jobsDueAt, RAW_RETENTION_JOB, SESSION_PACK_JOB, type TickWake } from './jobs.js';
+import { EVENT_PAGE_REWRITE_CONTINUE_MS } from './event-page-rewrite.js';
+import { EVENT_PAGE_REWRITE_JOB, jobsDueAt, RAW_RETENTION_JOB, SESSION_PACK_JOB, type TickWake } from './jobs.js';
 import { JOB_IMPLEMENTATIONS, type JobOutcome } from './jobs-run.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS } from './run-deadline.js';
 import { nextWakeDelayMs, resolvePowerState, type PowerAssertion, type PowerState, type PowerThresholds, type WakeIntervals } from './power.js';
@@ -124,9 +125,11 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
   const measured = measuredContentEnv(env, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: WAKE_JOB_BLOB_LIMIT,wallMs:CONTENT_WALL_MS });
   const jobs = telemetryJobs({ work: options.telemetry, now, jobs: options.jobs });
   const drainOnly = options.drainOnly ?? false;
-  const ordered = [...jobs.filter(name => name === 'transcript-parse'),
-    ...jobs.filter(name => name !== 'transcript-parse' && !ARCHIVE_JOBS.has(name)),
-    ...jobs.filter(name => ARCHIVE_JOBS.has(name))];
+  const primary = jobs.filter(name => name !== EVENT_PAGE_REWRITE_JOB);
+  const ordered = [...primary.filter(name => name === 'transcript-parse'),
+    ...primary.filter(name => name !== 'transcript-parse' && !ARCHIVE_JOBS.has(name)),
+    ...primary.filter(name => ARCHIVE_JOBS.has(name)),
+    ...jobs.filter(name => name === EVENT_PAGE_REWRITE_JOB)];
   for (const name of ordered) {
     const run = JOB_IMPLEMENTATIONS[name];
     if (run === undefined) {
@@ -139,8 +142,10 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
         || (ARCHIVE_JOBS.has(name) && Date.now() - started >= CONTENT_WALL_MS)) {
         const deferred = name === RAW_RETENTION_JOB && reports.length > 0;
         rawArchiveDeferred ||= deferred;
+        const continueAfterMs = deferred ? BACKLOG_CHAINED_WAKE_MS
+          : name === EVENT_PAGE_REWRITE_JOB ? EVENT_PAGE_REWRITE_CONTINUE_MS : undefined;
         reports.push({ name, changed: 0, failed: null, more: name !== RAW_RETENTION_JOB || deferred,
-          ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
+          ...(continueAfterMs === undefined ? {} : { continueAfterMs }) });
         continue;
       }
       const answered = await run(measured.env, now, state, { drainOnly });

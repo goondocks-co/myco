@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { archiveRawSources, RAW_ARCHIVE_GATHER_MS, RAW_ARCHIVE_WINDOW } from '@myco-server-worker/core/raw-archive.js';
-import { transcriptRetention } from '@myco-server-worker/ingest/retention.js';
+import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetention } from '@myco-server-worker/ingest/retention.js';
 import { ARCHIVE_BUNDLE_ENTRIES } from '@myco-server-worker/core/archive-bundle.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { stampRequest } from '@myco-server-worker/core/activity.js';
@@ -20,6 +20,7 @@ import { captureDocumentSession, withDocumentStores } from './helpers/document-s
 
 const NOW = Date.now();
 const OLD = NOW - 120 * 86_400_000;
+const ARCHIVE_DUE = NOW - (RAW_RETENTION_DEFAULT_DAYS + 1) * 86_400_000;
 const PROJECT = 'proj_1';
 
 function sessionOf(f: ReturnType<typeof sqliteEnv>, id: string) {
@@ -93,7 +94,7 @@ describe('hot event archive due work', () => {
       await setStorageCleanupPaused(f.db, true, NOW);
       f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
       sessionOf(f, 'held');
-      for (let i = 0; i < 1000; i++) eventOf(f, `held-${i}`, 'held', OLD - 1);
+      for (let i = 0; i < 1000; i++) eventOf(f, `held-${i}`, 'held', ARCHIVE_DUE - 1);
       const pacer = tickPacer();
       let now = NOW;
       const tick = () => runTick(f.serverEnv, now, { wake: 'clock', pacer });
@@ -102,7 +103,7 @@ describe('hot event archive due work', () => {
       }
       for (const id of ['free-1', 'free-2']) {
         sessionOf(f, id);
-        eventOf(f, id, id, OLD);
+        eventOf(f, id, id, ARCHIVE_DUE);
         f.sqlite.run("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,last_record_at) VALUES(?,?,'live',1,1,1)", [PROJECT, id]);
       }
       for (let floor = 0; floor < 3; floor++, now += WAKE_FLOOR_MS) {
@@ -220,6 +221,7 @@ describe('hot event archive due work', () => {
   it('reads the same D1 rows per retention pass and idle wake at 1,000 and 20,000 held events', async () => {
     const fixtures = ['small', 'large'];
     const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: fixtures, resourcePersistencePath: await schemaD1Root(fixtures) }));
+    const wall = spyOn(Date, 'now').mockReturnValue(NOW);
     try {
       const reads: Array<{ pass: number; wake: number }> = [];
       for (const [i, size] of [1_000, 20_000].entries()) {
@@ -230,7 +232,7 @@ describe('hot event archive due work', () => {
         ]);
         await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?2)
           INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision)
-          SELECT ?1,printf('held-%05d',i),'s','token','notification','cli','{}',printf('%064d',i),i,?3,2,1 FROM seq`).bind(PROJECT, size, OLD).run();
+          SELECT ?1,printf('held-%05d',i),'s','token','notification','cli','{}',printf('%064d',i),i,?3,2,1 FROM seq`).bind(PROJECT, size, ARCHIVE_DUE).run();
         const measured = measuredStore(db);
         const env = { ...serverEnvFromBindings({ MYCO_DB: measured.db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), afterResponse: () => {} };
         await setStorageCleanupPaused(measured.db, true, NOW);
@@ -245,6 +247,9 @@ describe('hot event archive due work', () => {
         reads.push({ pass, wake: measured.reads() });
       }
       expect(reads[1]).toEqual(reads[0]);
-    } finally { await mf.dispose(); }
+    } finally {
+      wall.mockRestore();
+      await mf.dispose();
+    }
   });
 });
