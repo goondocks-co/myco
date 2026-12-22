@@ -18,8 +18,8 @@ export type TranscriptsDue = 'all' | 'new' | 'held';
 export const pointerNew = (pointer: TranscriptPointer | undefined): boolean =>
   pointer !== undefined && pointer.nextOffset === 0 && pointerBehind(pointer);
 
-/** When the session's next send is due by its clock; `now` for one never sent, or sent at an instant after `now` (a clock set back). */
-const dueAt = (state: SessionState, now: number): number =>
+/** When the session's next send is due by its clock: the instant a pass that holds its bytes must be followed by one that sends them. `now` for one never sent, or sent at an instant after `now` (a clock set back). */
+export const dueAt = (state: SessionState, now: number): number =>
   state.transcriptsSentAt === undefined || state.transcriptsSentAt > now ? now : state.transcriptsSentAt + TRANSCRIPT_SEND_INTERVAL_MS;
 
 export function transcriptsDue(state: SessionState, now: number): TranscriptsDue {
@@ -38,7 +38,8 @@ function lastActivity(state: SessionState, now: number): number {
 
 /**
  * When a pass must next look at a session no hook may speak for again, always after `now`; undefined once nothing is
- * left to look for. Held bytes are due by the session's clock. A session whose turn has not ended may still write, and
+ * left to look for. Held bytes are due by the session's clock; a pass that held some names that instant itself
+ * (`heldUntil`), as they read here as bytes that could not leave once it has passed. A session whose turn has not ended may still write, and
  * one whose due bytes could not leave (an unfinished last record, no connection) still holds them: either is looked at
  * every interval until its files and hooks have been quiet for `TAIL_IDLE_MS`, which releases an unfinished record too.
  */

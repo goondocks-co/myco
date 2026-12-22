@@ -18,6 +18,7 @@ import { readProvisionRecord } from '@myco/symbionts/member-provision-record.js'
 import { loadManifests } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
+import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { memberRig, type MemberRig } from './helpers/server.js';
 import { recordingPlatform } from './helpers/service-platform.js';
@@ -207,7 +208,14 @@ describe('myco member join / leave', () => {
     out.length = 0;
     fs.mkdirSync(joinRefusalsDir(mycoHome), { recursive: true });
     fs.writeFileSync(path.join(joinRefusalsDir(mycoHome), 'refused.json'), '{}');
-    expect(await runLeave(['--purge'], deps)).toBe(true);
+    // A helper still delivering keeps the folder; the command the refusal names discards it once that helper has ended.
+    const helper = LifecycleLock.acquire(path.join(spool.dir, 'helper.lock'));
+    expect(await runLeave(['--purge'], { ...deps, stderr: deps.stdout, helperEndMs: 20 })).toBe(false);
+    expect(fs.existsSync(path.join(spool.dir, 'sess-keep.jsonl'))).toBe(true);
+    process.exitCode = 0;
+    if (helper.acquired) helper.lock.release();
+    const again = /spool kept.*`myco member leave (.*)`/.exec(out.join('\n'))![1]!;
+    expect(await runLeave(again.split(' '), deps)).toBe(true);
     expect(fs.existsSync(spool.dir)).toBe(false);
     expect(fs.existsSync(joinRefusalsDir(mycoHome))).toBe(false);
     expect(fs.existsSync(path.join(projectRoot, MEMBER_TARGET))).toBe(false);

@@ -59,14 +59,14 @@ const USAGE = 'Usage: myco doctor [--all]';
 
 const row = (name: string, status: DoctorCheck['status'], detail: string, summary?: string): DoctorCheck => ({ name, status, detail, summary, fixable: false });
 
-function absentRepositoryChecks(entry: RegistryEntry, home: string): DoctorCheck[] {
+function absentRepositoryChecks(entry: RegistryEntry, home: string, now: number): DoctorCheck[] {
   const folder = entry.displayRoot && rootIdentityMayMatch(entry.displayRoot, entry.root) ? entry.displayRoot : entry.root;
   const leave = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(folder) ? 'myco member leave --root <path>'
     : process.platform === 'win32' ? `myco member leave --root '${folder.replaceAll("'", "''")}'`
       : commandLine(['myco', 'member', 'leave', '--root', folder]);
   const checks = [row('Repository', 'warn', `${folder}: the folder is not there now. If you deleted or moved it, run \`${leave}\` to end its connection. Sessions already delivered stay in the Project.`)];
   const spool = new MemberSpool(entry, { mycoHome: home, initialize: false, createReadLocks: false });
-  const queue = captureQueue(spool);
+  const queue = captureQueue(spool, now);
   if (queue.sessions > 0 || !queue.readable) {
     const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
     checks.push(row('Capture backlog', queue.readable ? 'info' : 'warn',
@@ -393,7 +393,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
     const folder = repositoryFolder(entry.root);
     if (folder !== 'present') unavailableRoots.add(entry.root);
     if (folder === 'absent') {
-      checks.push(...absentRepositoryChecks(entry, home));
+      checks.push(...absentRepositoryChecks(entry, home, now));
       continue;
     }
     checks.push(folder === 'present'

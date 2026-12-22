@@ -35,7 +35,7 @@ import { pointerBehind, pointersOf, readSessionState, retryWaiting, updateSessio
 import { HOLD_ENDS, MemberSpool, type DrainEnd, type DrainOptions, type DrainResult } from './spool.js';
 import { writePrivateFileAtomic } from './store.js';
 import { shipSessionTranscripts, type ShipResult } from './transcript.js';
-import { nextTranscriptLook, transcriptsDue } from './transcript-due.js';
+import { dueAt, nextTranscriptLook, transcriptsDue } from './transcript-due.js';
 import { flushHeldCapture } from './held.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
@@ -69,6 +69,8 @@ export interface BacklogReport {
   sessions: BacklogSession[];
   /** Why the walk stopped: `done` when it reached every session and tried each one not waiting after a refusal or for its next send; `skipped` when it passed one it could not try (latched, or held by another process). */
   endedBy: 'done' | 'skipped' | 'budget' | DrainEnd | ShipResult['endedBy'];
+  /** When the first of the transcript bytes the walk held for their next send is due. */
+  heldUntil?: number;
 }
 
 /** Event pass endings that belong to the session alone. Any other answer — unreachable, the credential refused, an older server's quota, the protocol window, the budget — would be the next session's too, so the walk ends there: a mis-deployed server costs one request, not one per session. */
@@ -249,7 +251,9 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
         continue;
       }
       if (opts.rescan !== true && retryWaiting(state.transcriptRetry, now())) { session.transcripts = 'deferred'; continue; }
-      const due = opts.rescan === true ? 'all' : transcriptsDue(state, now());
+      const at = now();
+      const due = opts.rescan === true ? 'all' : transcriptsDue(state, at);
+      if (due !== 'all') report.heldUntil = Math.min(report.heldUntil ?? Infinity, dueAt(state, at));
       if (due === 'held') { session.transcripts = 'waiting'; continue; }
       const agent = labelSession(spool, sessionId, state, opts.rescan === true);
       if (agent === null) {

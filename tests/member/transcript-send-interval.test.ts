@@ -52,7 +52,8 @@ async function scripted() {
   return {
     entry, spool, pieces, now, fetch,
     at: (offset: number, run: () => unknown) => { steps.push({ at: start + offset, run }); steps.sort((a, b) => a.at - b.at); },
-    setBack: (ms: number) => { moveTo(clock - ms); for (const step of steps) step.at -= ms; },
+    /** The machine's clock jumps, set back or carried on by a sleep, and what the script still holds moves with it. */
+    jump: (ms: number) => { moveTo(clock + ms); for (const step of steps) step.at += ms; },
     hook: (name: HookName, input: Record<string, unknown>) => runHook(name, { cwd: process.cwd(), ...input }, { fetch, now, helperSpawn: spawn }),
     /** Run the script, and every helper it starts, until neither is left; answers when the last helper ended. */
     async play(): Promise<number> {
@@ -149,6 +150,23 @@ it('still sends the tail of a turn no hook speaks for again, across helpers, and
   expect(silent.unsent()).toBe(0);
 });
 
+it('sends held bytes as soon as the machine wakes from a sleep that outlasted their send, the helper and the quiet limit', async () => {
+  const asleep = session('sess-asleep');
+  world.at(MINUTE, () => asleep.midTurn('held'));
+  world.at(90 * SECOND, () => world.jump(20 * MINUTE));
+  await world.play();
+  expect(minutes()).toEqual(['primary 0', 'primary 21']);
+  expect(asleep.unsent()).toBe(0);
+});
+
+it('sends held bytes on time when a hook just before leaves the helper busy past the instant', async () => {
+  const late = session('sess-late');
+  world.at(10 * SECOND, () => late.write(line('early')));
+  world.at(INTERVAL - 2 * SECOND, () => late.midTurn('just before'));
+  await world.play();
+  expect(minutes()).toEqual(['primary 0', 'primary 5']);
+});
+
 it('releases a killed harness\'s unfinished last record once its file has been quiet', async () => {
   const killed = session('sess-killed');
   world.at(MINUTE, () => killed.write(`${line('whole')}{"type":"assistant","mess`));
@@ -172,7 +190,7 @@ it('sends at once when the clock is set back past the last send', async () => {
   world.at(MINUTE, () => early.midTurn('before'));
   world.at(90 * SECOND, () => {
     expect(early.unsent()).toBeGreaterThan(0);
-    world.setBack(10 * MINUTE);
+    world.jump(-10 * MINUTE);
     world.at(90 * SECOND - 10 * MINUTE + PROMPT, () => expect(early.unsent()).toBe(0));
   });
   await world.play();

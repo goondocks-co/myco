@@ -44,7 +44,7 @@ export const HELPER_LINGER_MS = 3_000;
 export const HELPER_POLL_MS = 200;
 /** How often a helper waiting for its next look checks for new work its file watch did not report, and reads the clock. */
 export const HELPER_WAIT_POLL_MS = 1_000;
-/** How long a caller waits for a helper it woke to end: its linger, and time for the pass before it. */
+/** How long a purge waits for a helper it woke to end: its linger, and time for the pass before it. */
 export const HELPER_END_WAIT_MS = 10_000;
 /** The helper's log, rotated past this size to `helper.log.1`. */
 export const HELPER_LOG_MAX_BYTES = 1_000_000;
@@ -139,20 +139,37 @@ export function markWork(opts: { projectId: string; serverUrl?: string; mycoHome
 }
 
 /**
- * Wake the helper that holds the project's lock and wait, inside `timeoutMs`, for it to let go: for a caller that
- * removes the project's folder once its membership is gone, which a helper woken now finds and ends on.
+ * Remove the project's folder once its membership is gone, holding the helper's lock throughout: a helper that holds it
+ * is woken, finds no membership and lets go, and a kick meanwhile starts none. Answers `busy`, the folder untouched,
+ * when the lock is not free within `timeoutMs`; else what `within` does, which removes only while the caller's own
+ * condition for it holds.
  */
-export function awaitHelperEnd(opts: { projectId: string; serverUrl?: string; mycoHome: string; timeoutMs?: number }): void {
+export function removeHelperFolder(
+  opts: { projectId: string; serverUrl: string; mycoHome: string; timeoutMs?: number }, within: (remove: () => boolean) => boolean,
+): boolean | 'busy' {
   const { lock } = helperPaths(opts.projectId, opts.mycoHome, opts.serverUrl);
-  if (!fs.existsSync(lock)) return;
-  const free = (wait: { wait?: boolean; timeoutMs?: number }): boolean => {
-    const probe = LifecycleLock.acquire(lock, { command: 'myco member helper (end)', create: false, ...wait });
-    if (probe.acquired) probe.lock.release();
-    return probe.acquired;
-  };
-  if (free({})) return;
-  markWork(opts);
-  free({ wait: true, timeoutMs: opts.timeoutMs ?? HELPER_END_WAIT_MS });
+  const dir = path.dirname(lock);
+  if (!fs.existsSync(dir)) return within(() => true);
+  const take = (wait: { wait?: boolean; timeoutMs?: number }) => LifecycleLock.acquire(lock, { command: 'myco member leave --purge', ...wait });
+  let taken = take({});
+  if (!taken.acquired) {
+    markWork(opts);
+    taken = take({ wait: true, timeoutMs: opts.timeoutMs ?? HELPER_END_WAIT_MS });
+  }
+  if (!taken.acquired) return 'busy';
+  let removed: boolean;
+  try {
+    removed = within(() => {
+      for (const name of fs.readdirSync(dir)) if (name !== HELPER_LOCK_FILE) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+      if (process.platform !== 'win32') fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      return true;
+    });
+  } finally { taken.lock.release(); }
+  if (removed && process.platform === 'win32') {
+    // Windows deletes no open file, so the emptied folder goes after its lock does: not at all if a process has taken it since.
+    try { fs.unlinkSync(lock); fs.rmdirSync(dir); } catch { /* the folder stays, with no capture in it */ }
+  }
+  return removed;
 }
 
 /**
@@ -270,10 +287,17 @@ function claimStart(file: string, now: number): boolean {
 /** One pass: ship what the project's spool holds, within `deadline`; `force` dials past the offline latch. */
 export type HelperPass = (deadline: number, opts: { force: boolean }) => Promise<HelperPassResult | void>;
 
+/** The earliest of the instants given; undefined when there is none. */
+export const earliest = (...instants: Array<number | undefined>): number | undefined =>
+  instants.reduce((first, at) => (first === undefined || (at !== undefined && at < first) ? at : first), undefined);
+
 export interface HelperPassResult {
   /** The pass stopped with work left for lack of time: the helper's successor carries on. */
   more?: boolean;
-  /** When the next pass must run though no kick asks for it, always later than the instant of asking; undefined for never. */
+  /**
+   * When the next pass must run though no kick asks for it; undefined for never. An instant once answered stands until
+   * a pass has run: one that has passed is a pass owed at once.
+   */
   nextLook?: () => number | undefined;
 }
 
@@ -387,8 +411,10 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
   if (held === null && dirty()) held = take(paths.lock);
   if (held === null) return { endedBy: 'busy', passes };
   let more = false;
+  /** The look owed since the last pass: no linger, sleep or deadline puts it off, only a pass answers it. */
+  let owed: number | undefined;
   let nextLook: HelperPassResult['nextLook'];
-  const lookAt = (): number | undefined => (opts.noSuccessor || opts.waits === false ? undefined : nextLook?.());
+  const look = (): number | undefined => (owed = opts.noSuccessor || opts.waits === false ? undefined : earliest(owed, nextLook?.()));
   /** Wait for `at`, a kick, the deadline or the loss of the project's folder. A clock set back ends the wait: every instant it was measured by is void. */
   const waitFor = async (at: number): Promise<void> => {
     let last = now();
@@ -410,6 +436,8 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
           const result = await opts.pass(deadline, { force });
           more = result?.more === true;
           nextLook = result?.nextLook;
+          owed = undefined;
+          look();
           // A forced pass cut short by time leaves its probe for the pass, or the successor, that carries on.
           if (force && more) fs.writeFileSync(paths.probe, '', { mode: 0o600 });
         } catch (err) {
@@ -426,8 +454,9 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
         const until = Math.min(deadline, now() + linger);
         while (!dirty() && now() < until) await sleep(poll);
         if (dirty()) continue;
-        const at = lookAt();
+        const at = look();
         if (at === undefined || now() >= deadline) break;
+        if (at <= now()) continue;
         await opts.onWait?.();
         await waitFor(at);
         if (now() >= deadline) break;
@@ -437,7 +466,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
       opts.onReleased?.();
       if (now() >= deadline) {
         // Kicks during the last pass found the lock held and started nothing: the successor is theirs.
-        if ((!dirty() && !more && lookAt() === undefined) || opts.noSuccessor) {
+        if ((!dirty() && !more && owed === undefined) || opts.noSuccessor) {
           // A pass cut short with no successor to carry it on leaves its mark for the next kick.
           if (more) fs.writeFileSync(paths.dirty, '', { mode: 0o600 });
           return { endedBy: 'deadline', passes };

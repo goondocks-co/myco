@@ -6,7 +6,7 @@ import { resumeRetirement } from './project-gone.js';
  */
 import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, nextBacklogLook, type DrainEntryBacklogOptions } from './backlog.js';
 import { deadlineBudget } from './budget.js';
-import type { HelperPass } from './helper.js';
+import { earliest, type HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
 import { environmentTokenId, type RegistryEntry } from './registry.js';
 import { applySpoolRetention } from './retention.js';
@@ -70,7 +70,7 @@ function buildHelperPass(
     process.stderr.write(`[myco] helper: pass over ${backlog.sessions.length} session(s), ${shipped} record(s) and segment(s) delivered${force ? ' (past the offline latch)' : ''}${context}, ended by ${backlog.endedBy}\n`);
     return {
       more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget',
-      nextLook: () => nextBacklogLook(spool, now()),
+      nextLook: () => earliest(backlog.heldUntil, nextBacklogLook(spool, now())),
     };
   };
 }
