@@ -35,6 +35,9 @@ exec "${process.execPath}" "${import.meta.path}" "${root}" "$0" "$@"
 
 export function provider(root: string, home: string, db: Database) {
   const file = (name: string) => path.join(root, name);
+  const predecessorFile = file('predecessor-schema');
+  const predecessorSchema = fs.existsSync(predecessorFile)
+    ? Number(fs.readFileSync(predecessorFile, 'utf8')) : SERVER_SCHEMA_VERSION - 1;
   const probe = '33333333-4444-4555-8666-777777777777';
   const secret = '44444444-5555-4666-8777-888888888888';
   const active = () => fs.existsSync(file('secret')) ? secret : fs.existsSync(file('probe')) ? probe : fs.existsSync(file('switched')) ? candidate : old;
@@ -112,7 +115,7 @@ export function provider(root: string, home: string, db: Database) {
     }
     if (product === 'versions' && action === 'view' && args[4] === secret) return answer({ id: secret, annotations: { 'workers/triggered_by': 'secret' } });
     if (product === 'versions' && action === 'view') return answer({ id: args[4], annotations: {
-      'workers/message': 'Myco Worker ' + JSON.stringify({ release: args[4] === candidate ? release : version(), writeFence: true, schema: args[4] === old && !fs.existsSync(file('same-schema')) ? SERVER_SCHEMA_VERSION - 1 : SERVER_SCHEMA_VERSION }),
+      'workers/message': 'Myco Worker ' + JSON.stringify({ release: args[4] === candidate ? release : version(), writeFence: true, schema: args[4] === old && !fs.existsSync(file('same-schema')) ? predecessorSchema : SERVER_SCHEMA_VERSION }),
     } });
     if (product === 'versions' && action === 'upload' && fs.existsSync(file('upload'))) {
       return { code: 1, stdout: '', stderr: 'bundle too large' };
