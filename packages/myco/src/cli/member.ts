@@ -1195,6 +1195,12 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     if (sharing !== undefined) out(`spool kept: ${sharing.displayRoot ?? sharing.root} is connected to the same Project and sends its capture through it`);
     return sharing === undefined;
   };
+  /** Whether every connection can be read: one that cannot may send its capture through the same spool. */
+  const readable = (entry: RegistryEntry): boolean => {
+    const registry = listRegistryEntriesResult(mycoHome);
+    return registry.readable && !registry.unavailableEntries
+      || fail(`spool kept: the connection of a folder cannot be read, and it may use the same Project. Run \`${purgeCommand(entry)}\` once it can be.`);
+  };
   let entry: RegistryEntry | null;
   if (absent) {
     const disconnected = withRegistryLock(() => {
@@ -1262,7 +1268,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     return true;
   }
   const route = entry;
-  return !unshared(route) || discard(route, mycoHome, () => unshared(route));
+  return readable(route) && (!unshared(route) || discard(route, mycoHome, () => readable(route) && unshared(route)));
 }
 
 function readStdin(deps: MemberCliDeps): string {

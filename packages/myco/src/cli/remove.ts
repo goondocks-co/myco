@@ -14,9 +14,7 @@ import { prepareMemberSkillRemoval, skillsFolder } from '../symbionts/member-ski
 import { folderWords, harnessSettingsFolders, removeRegistrationDirectories } from '../symbionts/settings-folders.js';
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
-import { removeHelperFolder } from '../member/helper.js';
-import { listRegistryEntriesResult, removeRegistryEntry } from '../member/registry.js';
-import { listSpoolDestinationsResult } from '../member/routing.js';
+import { withHelpersEnded } from '../member/helper.js';
 import { sweepWorkerServices, type WorkerServiceDeps } from './worker-service.js';
 import { pathWithin } from '@myco/utils/path-within.js';
 import { withCloudflareOperation } from '../server/cloudflare-operation.js';
@@ -54,18 +52,6 @@ const LEGACY_HOME_ENTRIES = ['groves', 'myco.db', 'config.yaml', 'myco.yaml', 's
 export const MEMBER_HOME_PURGE_ENTRIES = [
   'member', 'skills', 'bin', 'install.json', AUTOMATIC_UPDATE_PREFERENCE_FILE, 'runtime.command', 'runtime.home', 'logs', 'runner', 'worker', 'server', 'installer-audit', 'setup.json', 'last-update-check.json',
 ] as const;
-/**
- * Discards the capture held in `home`, each Project's once no helper writes there. Disconnecting comes first: a helper
- * woken without a connection ends. Answers the Projects still being sent, whose capture stays.
- */
-function discardCapture(home: string, timeoutMs?: number): string[] {
-  for (const { root } of listRegistryEntriesResult(home).entries) {
-    try { removeRegistryEntry(root, home); } catch { /* a helper it leaves connected answers busy below */ }
-  }
-  return listSpoolDestinationsResult(home).destinations
-    .filter(route => removeHelperFolder({ ...route, mycoHome: home, timeoutMs }, remove => remove()) === 'busy').map(route => route.projectId);
-}
-
 const DEPLOYMENT_LEASE_FILES = ['cloudflare.lock', 'local.lock'];
 
 const purgePathKey = (file: string, platform = process.platform): string =>
@@ -249,8 +235,7 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     process.exitCode = 1;
     return;
   }
-  let sending: string[] = [];
-  const remove = (): void => {
+  const remove = (releaseHelpers: () => void = () => {}): void => {
     assertUnchangedHome();
     const sweep = sweepWorkerServices({ ...deps.worker, mycoHome: home }, { onlyThisHome: true });
     for (const unit of sweep.kept) console.log(`Preserved ${unit.unitFile}: ${unit.reason}`);
@@ -265,12 +250,9 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
       if (provision?.agents.includes(agent) && !problems.has(agent)) forgetProvision(home, agent);
     }
     if (problems.size > 0) return;
-    if (purge && deletions.length > 0) {
-      sending = discardCapture(canonical, deps.helperEndMs);
-      if (sending.length > 0) return;
-    }
     if (purge) removeProjectPinTrust(canonical);
     if (purge && fs.existsSync(canonical)) {
+      releaseHelpers();
       for (const entry of deletions.filter(entry => entry !== 'install.json')) {
         if (losses.length > 0 && entry === 'server') {
           const server = path.join(canonical, entry);
@@ -282,22 +264,24 @@ export async function run(args: string[], deps: RemoveDeps = {}): Promise<void> 
     }
   };
   // Serving and provisioning hold these same leases for their entire operation.
-  if (purge && losses.length > 0) {
+  const removeUnderLeases = (releaseHelpers: () => void): void => {
+    if (losses.length === 0) { remove(releaseHelpers); return; }
     withCloudflareOperation(canonical, () => {
       const local = path.join(canonical, 'server', 'local');
-      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(remove);
-      else remove();
+      if (fs.existsSync(local)) new LocalVolume(resolveLocalPaths(canonical)).exclusive(() => remove(releaseHelpers));
+      else remove(releaseHelpers);
     });
-  } else remove();
+  };
+  if (!purge) remove();
+  else if (withHelpersEnded(canonical, removeUnderLeases, deps.helperEndMs).length > 0) {
+    console.error(`myco remove: Myco is still sending capture from this machine. Nothing was removed. Run \`myco remove --purge${allowLoss ? ' --allow-deployment-loss' : ''}\` again in a few minutes.`);
+    process.exitCode = 1;
+    return;
+  }
   for (const problem of problems.values()) console.warn(`myco remove: ${problem}`);
   reconciliation.throwUnexpected();
   if (problems.size > 0) {
     console.warn('Member install was not fully removed; fix the reported files, then retry `myco remove`.');
-    process.exitCode = 1;
-    return;
-  }
-  if (sending.length > 0) {
-    console.warn(`myco remove: Myco is still sending capture for ${sending.join(', ')}, so the home was not deleted. Run \`myco remove --purge\` again in a few minutes.`);
     process.exitCode = 1;
     return;
   }

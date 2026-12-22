@@ -21,13 +21,16 @@
  * - `helper.probe`, written by a turn's or a session's end: the pass that removes it dials past the offline latch.
  * - `helper.starting`, claimed by the kick that starts a helper, until that helper takes the lock: every other kick in
  *   between leaves its mark and starts nothing.
+ * - `helper.stop`, written by a purge that waits for the lock: the helper ends after the pass it is in and starts no
+ *   successor.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { resolveBinary } from '@myco/runtime/binary-resolution.js';
 import { spawnDetached, startedContained, type DetachedSpawn, type DetachedStart } from '../runtime/spawn-detached.js';
-import { ensureMemberDir } from './store.js';
+import { ensureMemberDir, memberRoot } from './store.js';
+import { isRoutedSpoolNamespace } from './routing.js';
 import { MemberSpool, spoolDirFor } from './spool.js';
 import { deploymentUrl } from './registry.js';
 import { autoJoinDir, JOIN_BUCKET } from './auto-join.js';
@@ -36,6 +39,7 @@ export const HELPER_LOCK_FILE = 'helper.lock';
 export const HELPER_DIRTY_FILE = 'helper.dirty';
 export const HELPER_PROBE_FILE = 'helper.probe';
 export const HELPER_STARTING_FILE = 'helper.starting';
+export const HELPER_STOP_FILE = 'helper.stop';
 /** The longest a helper runs; when work is still waiting then, it starts its successor. */
 export const HELPER_DEADLINE_MS = 120_000;
 /** How long a helper with nothing new waits for more before it exits, so a burst of hooks starts one helper, not many. */
@@ -44,8 +48,10 @@ export const HELPER_LINGER_MS = 3_000;
 export const HELPER_POLL_MS = 200;
 /** How often a helper waiting for its next look checks for new work its file watch did not report, and reads the clock. */
 export const HELPER_WAIT_POLL_MS = 1_000;
-/** How long a purge waits for a helper it woke to end: its linger, and time for the pass before it. */
+/** How long a purge waits for the helpers it told to stop: time for the pass each is in. */
 export const HELPER_END_WAIT_MS = 10_000;
+/** How long a mark to stop counts: past any purge's wait. */
+const HELPER_STOP_MS = 60_000;
 /** The helper's log, rotated past this size to `helper.log.1`. */
 export const HELPER_LOG_MAX_BYTES = 1_000_000;
 /** How long a started helper that has not yet taken the lock keeps other kicks from starting another. */
@@ -61,6 +67,8 @@ export interface HelperPaths {
   probe: string;
   /** A helper was started and has not taken the lock yet. */
   starting: string;
+  /** A purge waits for the lock. */
+  stop: string;
 }
 
 /**
@@ -74,6 +82,7 @@ export function helperPaths(projectId: string, mycoHome: string, serverUrl?: str
     dirty: path.join(dir, HELPER_DIRTY_FILE),
     probe: path.join(dir, HELPER_PROBE_FILE),
     starting: path.join(dir, HELPER_STARTING_FILE),
+    stop: path.join(dir, HELPER_STOP_FILE),
   };
 }
 
@@ -139,10 +148,48 @@ export function markWork(opts: { projectId: string; serverUrl?: string; mycoHome
 }
 
 /**
- * Remove the project's folder once its membership is gone, holding the helper's lock throughout: a helper that holds it
- * is woken, finds no membership and lets go, and a kick meanwhile starts none. Answers `busy`, the folder untouched,
- * when the lock is not free within `timeoutMs`; else what `within` does, which removes only while the caller's own
- * condition for it holds.
+ * Take the locks of the helpers that coordinate through `dirs`, telling those that hold one to stop, all at once; a
+ * helper stops after the pass it is in and starts no successor. `busy` are the folders whose helper had not let go
+ * within `timeoutMs`. The caller releases what was taken.
+ */
+function takeFromHelpers(dirs: readonly string[], timeoutMs: number): { held: LockHandle[]; busy: string[] } {
+  const held: LockHandle[] = [];
+  const take = (dir: string, wait: { wait?: boolean; timeoutMs?: number }): boolean => {
+    const taken = LifecycleLock.acquire(path.join(dir, HELPER_LOCK_FILE), { command: 'myco purge', ...wait });
+    if (taken.acquired) held.push(taken.lock);
+    return taken.acquired;
+  };
+  const deadline = Date.now() + timeoutMs;
+  const running: string[] = [];
+  try {
+    for (const dir of dirs) {
+      if (take(dir, {})) continue;
+      running.push(dir);
+      fs.writeFileSync(path.join(dir, HELPER_STOP_FILE), '', { mode: 0o600 });
+      // The mark a waiting helper wakes for.
+      fs.writeFileSync(path.join(dir, HELPER_DIRTY_FILE), '', { mode: 0o600 });
+    }
+    return { busy: running.filter((dir) => !take(dir, { wait: true, timeoutMs: Math.max(1, deadline - Date.now()) })), held };
+  } catch (error) {
+    for (const lock of held) lock.release();
+    throw error;
+  } finally { for (const dir of running) fs.rmSync(path.join(dir, HELPER_STOP_FILE), { force: true }); }
+}
+
+/** Whether a purge has just told this folder's helper to stop. A mark a killed purge left behind stops nothing once it is old. */
+function toldToStop(file: string): boolean {
+  try { return Math.abs(Date.now() - fs.statSync(file).mtimeMs) < HELPER_STOP_MS; } catch { return false; }
+}
+
+/** Delete what `dir` holds but its helper's lock, which the caller holds. */
+function emptyHelperFolder(dir: string): void {
+  for (const name of fs.readdirSync(dir)) if (name !== HELPER_LOCK_FILE) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+}
+
+/**
+ * Remove the project's folder, holding its helper's lock throughout: a helper that holds it is told to stop, and a kick
+ * meanwhile starts none. Answers `busy`, the folder untouched, when the lock is not free within `timeoutMs`; else what
+ * `within` does, which removes only while the caller's own condition for it holds.
  */
 export function removeHelperFolder(
   opts: { projectId: string; serverUrl: string; mycoHome: string; timeoutMs?: number }, within: (remove: () => boolean) => boolean,
@@ -150,26 +197,49 @@ export function removeHelperFolder(
   const { lock } = helperPaths(opts.projectId, opts.mycoHome, opts.serverUrl);
   const dir = path.dirname(lock);
   if (!fs.existsSync(dir)) return within(() => true);
-  const take = (wait: { wait?: boolean; timeoutMs?: number }) => LifecycleLock.acquire(lock, { command: 'myco member leave --purge', ...wait });
-  let taken = take({});
-  if (!taken.acquired) {
-    markWork(opts);
-    taken = take({ wait: true, timeoutMs: opts.timeoutMs ?? HELPER_END_WAIT_MS });
-  }
-  if (!taken.acquired) return 'busy';
+  const { held: [taken] } = takeFromHelpers([dir], opts.timeoutMs ?? HELPER_END_WAIT_MS);
+  if (taken === undefined) return 'busy';
   let removed: boolean;
   try {
     removed = within(() => {
-      for (const name of fs.readdirSync(dir)) if (name !== HELPER_LOCK_FILE) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+      emptyHelperFolder(dir);
       if (process.platform !== 'win32') fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       return true;
     });
-  } finally { taken.lock.release(); }
+  } finally { taken.release(); }
   if (removed && process.platform === 'win32') {
     // Windows deletes no open file, so the emptied folder goes after its lock does: not at all if a process has taken it since.
     try { fs.unlinkSync(lock); fs.rmdirSync(dir); } catch { /* the folder stays, with no capture in it */ }
   }
   return removed;
+}
+
+/** Every folder of `mycoHome` a helper may coordinate through, whatever its Project's records say. Throws where one cannot be listed. */
+function helperFolders(mycoHome: string): string[] {
+  const folders = (dir: string): string[] => {
+    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(dir, entry.name)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  };
+  const spools = folders(path.join(memberRoot(mycoHome), 'spool'));
+  return [...spools.filter((dir) => !isRoutedSpoolNamespace(path.basename(dir))), ...spools.filter((dir) => isRoutedSpoolNamespace(path.basename(dir))).flatMap(folders), autoJoinDir(mycoHome)]
+    .filter((dir) => fs.existsSync(dir));
+}
+
+/**
+ * Run `purge` while no helper of `mycoHome` runs or can start: every helper's lock is taken first and held until it is
+ * done. Answers the folders still being sent from, `purge` not run and nothing changed, when one does not stop within
+ * `timeoutMs`. `purge` calls `release` before it deletes the folders: what they held is gone by then, and Windows
+ * deletes no open file.
+ */
+export function withHelpersEnded(mycoHome: string, purge: (release: () => void) => void, timeoutMs: number = HELPER_END_WAIT_MS): string[] {
+  const dirs = helperFolders(mycoHome);
+  const { held, busy } = takeFromHelpers(dirs, timeoutMs);
+  const release = (): void => { for (const lock of held.splice(0)) lock.release(); };
+  try {
+    if (busy.length > 0) return busy;
+    purge(() => { dirs.forEach(emptyHelperFolder); release(); });
+    return [];
+  } finally { release(); }
 }
 
 /**
@@ -337,8 +407,8 @@ export interface HelperRunOptions {
 }
 
 export interface HelperRunResult {
-  /** `busy`: another helper holds the lock, and this one did nothing. */
-  endedBy: 'idle' | 'deadline' | 'busy';
+  /** `busy`: another helper holds the lock, and this one did nothing. `stopped`: a purge told it to. */
+  endedBy: 'idle' | 'deadline' | 'busy' | 'stopped';
   passes: number;
   /** A successor was started, at the deadline with work left. */
   successor?: KickOutcome['kind'];
@@ -384,6 +454,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
   const paths = initializedHelperPaths(opts);
   ensureMemberDir(path.dirname(paths.lock), opts.mycoHome);
   const dirty = (): boolean => fs.existsSync(paths.dirty);
+  const stopped = (): boolean => toldToStop(paths.stop);
   /** Remove a mark, answering whether it was there: a kick after the removal writes it again, for the next look. */
   const take1 = (file: string): boolean => { try { fs.unlinkSync(file); return true; } catch { return false; } };
   const successor = (afterFailure: boolean): KickOutcome => startHelper({
@@ -430,6 +501,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
     for (;;) {
       // Work until a pass leaves nothing new behind it for the length of the linger.
       for (;;) {
+        if (stopped()) return { endedBy: 'stopped', passes };
         take1(paths.dirty);
         const force = take1(paths.probe);
         try {
@@ -446,10 +518,11 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
           if (force) fs.writeFileSync(paths.probe, '', { mode: 0o600 });
           held.release();
           held = null;
-          if (!opts.afterFailure && !opts.noSuccessor) successor(true);
+          if (!opts.afterFailure && !opts.noSuccessor && !stopped()) successor(true);
           throw err;
         }
         passes += 1;
+        if (stopped()) return { endedBy: 'stopped', passes };
         if (now() >= deadline) break;
         const until = Math.min(deadline, now() + linger);
         while (!dirty() && now() < until) await sleep(poll);

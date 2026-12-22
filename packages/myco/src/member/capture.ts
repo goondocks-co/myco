@@ -327,6 +327,8 @@ export async function runMemberHook(
         if (hookName !== 'session-end') delete state.endedAt;
         outcome.record?.(state);
         if (outcome.ends !== undefined) state.transcriptEnd = { id: mintId(), at: state.hookAt };
+        // A compaction may rewrite the file, so what it holds now is due now.
+        if (hookName === 'pre-compact') delete state.transcriptsSentAt;
         point(state);
         transcriptWork = state.promptBackfill !== undefined;
         const asked = ask();

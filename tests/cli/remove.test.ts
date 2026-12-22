@@ -298,12 +298,18 @@ describe('member-only remove', () => {
     expect(snapshot(legacy.root)).toEqual(before);
   });
 
-  it('keeps the home while a helper still sends a Project, and purges it once that helper has ended', async () => {
+  it('removes nothing while a helper still sends one Project, whatever its records say, and everything once it has ended', async () => {
     member();
-    const { dir } = new MemberSpool({ projectId: 'proj_sending', serverUrl: SERVER }, { mycoHome: home });
-    const helper = LifecycleLock.acquire(path.join(dir, 'helper.lock'));
+    const [busy, free] = ['proj_busy', 'proj_free'].map(projectId => new MemberSpool({ projectId, serverUrl: SERVER }, { mycoHome: home }).dir);
+    fs.writeFileSync(path.join(free!, 'sess.jsonl'), 'unsent');
+    fs.rmSync(path.join(busy!, 'destination.json'));
+    const helper = LifecycleLock.acquire(path.join(busy!, 'helper.lock'));
+    const settings = fs.readFileSync(path.join(user, '.claude', 'settings.json'), 'utf8');
     await run(['--purge', '--yes'], { ...deps(), helperEndMs: 20 });
-    expect([process.exitCode, fs.existsSync(dir), fs.existsSync(path.join(home, 'install.json'))]).toEqual([1, true, true]);
+    expect(process.exitCode).toBe(1);
+    expect(fs.readFileSync(path.join(free!, 'sess.jsonl'), 'utf8')).toBe('unsent');
+    expect(fs.existsSync(busy!)).toBe(true);
+    expect(fs.readFileSync(path.join(user, '.claude', 'settings.json'), 'utf8')).toBe(settings);
     if (helper.acquired) helper.lock.release();
     process.exitCode = 0;
     await run(['--purge', '--yes'], deps());

@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { removeRegistryEntry, writeRegistryEntry, REGISTRY_VERSION } from '../src/member/registry.ts';
+import { writeRegistryEntry, REGISTRY_VERSION } from '../src/member/registry.ts';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '../src/member/credential.ts';
 import { GIT_AT_TURN_END_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { cacheDeploymentFeatures } from '../src/member/context-cache.ts';
@@ -153,10 +153,9 @@ try {
   }
 } finally {
   // The registry's hooks started a helper apart from themselves, which waits to send to the Deployment that never
-  // answers. Without its connection it ends.
+  // answers, and is told to stop.
   const home = path.join(scratch, 'home-registry');
   if (fs.existsSync(home)) {
-    removeRegistryEntry(repo, home);
     removeHelperFolder({ projectId: PROJECT, serverUrl: DEPLOYMENT, mycoHome: home, timeoutMs: 15_000 }, (remove) => remove());
   }
   fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

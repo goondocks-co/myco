@@ -186,6 +186,6 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
   }
   const successor = result.successor === undefined ? '' : `; successor ${result.successor}`;
   process.stderr.write(`[myco] helper: ${result.passes} pass(es) in ${now() - started} ms, ended ${result.endedBy}${successor}\n`);
-  if (result.endedBy !== 'busy') sweep();
+  if (result.endedBy !== 'busy' && result.endedBy !== 'stopped') sweep();
   return result;
 }

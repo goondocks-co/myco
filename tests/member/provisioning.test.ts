@@ -209,6 +209,13 @@ describe('myco member join / leave', () => {
     fs.mkdirSync(joinRefusalsDir(mycoHome), { recursive: true });
     fs.writeFileSync(path.join(joinRefusalsDir(mycoHome), 'refused.json'), '{}');
     // A helper still delivering keeps the folder; the command the refusal names discards it once that helper has ended.
+    // So does a folder whose connection cannot be read: it may be connected to the same Project.
+    const unread = path.join(mycoHome, 'member', 'projects', `${'a'.repeat(16)}.json`);
+    fs.writeFileSync(unread, '{', { mode: 0o600 });
+    expect(await runLeave(['--purge'], { ...deps, stderr: deps.stdout })).toBe(false);
+    expect(fs.existsSync(path.join(spool.dir, 'sess-keep.jsonl'))).toBe(true);
+    fs.rmSync(unread);
+    await join(['https://server.example', '--project', PROJECT, '--token-env', 'JOIN_TOKEN', '--root', projectRoot], { env: { JOIN_TOKEN: rig.token } });
     const helper = LifecycleLock.acquire(path.join(spool.dir, 'helper.lock'));
     expect(await runLeave(['--purge'], { ...deps, stderr: deps.stdout, helperEndMs: 20 })).toBe(false);
     expect(fs.existsSync(path.join(spool.dir, 'sess-keep.jsonl'))).toBe(true);

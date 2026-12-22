@@ -12,6 +12,7 @@ import { runDrain } from '@myco/cli/member.js';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { TRANSCRIPT_SEND_INTERVAL_MS as INTERVAL } from '@myco/member/constants.js';
 import { projectDiagnostics } from '@myco/member/diagnostics.js';
+import { helperPaths } from '@myco/member/helper.js';
 import { removeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -81,7 +82,7 @@ function session(id: string) {
   fs.writeFileSync(file, line('first'));
   const write = (text: string) => fs.appendFileSync(file, text);
   const hook = (name: HookName, transcript = file) => world.hook(name, { session_id: id, transcript_path: transcript });
-  const midTurn = (text: string) => { write(line(text)); return hook('pre-compact'); };
+  const midTurn = (text: string) => { write(line(text)); return hook('post-compact'); };
   const state = () => readSessionState(world.spool.dir, id);
   world.at(0, () => midTurn('begins'));
   return { write, hook, midTurn, state, unsent: () => fs.statSync(state().transcript!.path).size - state().transcript!.nextOffset };
@@ -183,6 +184,30 @@ it('ends its helper, and leaves no folder behind, when the member\'s capture is 
   });
   expect(await world.play()).toBeLessThan(MINUTE + PROMPT);
   expect(fs.existsSync(world.spool.dir)).toBe(false);
+});
+
+it('ends a waiting helper that a purge tells to stop, with no successor and nothing more sent', async () => {
+  const told = session('sess-told');
+  world.at(MINUTE, () => {
+    told.write(line('unsent'));
+    const { stop, dirty } = helperPaths('proj_1', mycoHome, SERVER);
+    fs.writeFileSync(stop, '');
+    fs.utimesSync(stop, new Date(), new Date());
+    fs.writeFileSync(dirty, '');
+  });
+  expect(await world.play()).toBeLessThan(MINUTE + PROMPT);
+  expect(minutes()).toEqual(['primary 0']);
+});
+
+it('sends what a transcript holds before a compaction may rewrite it', async () => {
+  const compacted = session('sess-compact');
+  world.at(MINUTE, async () => {
+    compacted.write(line('before'));
+    await compacted.hook('pre-compact');
+  });
+  world.at(MINUTE + PROMPT, () => expect(compacted.unsent()).toBe(0));
+  await world.play();
+  expect(minutes().slice(0, 2)).toEqual(['primary 0', 'primary 1']);
 });
 
 it('sends at once when the clock is set back past the last send', async () => {
