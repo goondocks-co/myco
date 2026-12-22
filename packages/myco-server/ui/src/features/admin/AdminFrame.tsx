@@ -183,15 +183,33 @@ export function AdminOnly({ title, children }: { title: string; children: ReactN
   );
 }
 
+/** How long a page that is still filling in keeps its anchored section in place. */
+const ANCHOR_HOLD_MS = 5_000;
+/** What a reader does to move the page themselves. */
+const READER_MOVES = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+
 /**
  * Scrolls to the element the address's `#anchor` names once `ready` says the
- * page has drawn it, and again whenever the anchor changes.
+ * page has drawn it, and again whenever the anchor changes. A part above it that
+ * draws later moves it, so it is brought back each time the page changes height,
+ * until the reader moves the page or a short while has passed.
  */
 export function useAnchorScroll(ready: boolean): void {
   const { hash } = useLocation();
   useEffect(() => {
     if (!ready || hash.length < 2) return;
-    const target = document.getElementById(anchorOf(hash));
-    target?.scrollIntoView?.({ block: 'start' });
+    const scroll = () => document.getElementById(anchorOf(hash))?.scrollIntoView?.({ block: 'start' });
+    scroll();
+    if (typeof ResizeObserver === 'undefined') return;
+    const height = new ResizeObserver(scroll);
+    height.observe(document.body);
+    const stop = () => {
+      height.disconnect();
+      window.clearTimeout(timer);
+      for (const move of READER_MOVES) window.removeEventListener(move, stop, true);
+    };
+    const timer = window.setTimeout(stop, ANCHOR_HOLD_MS);
+    for (const move of READER_MOVES) window.addEventListener(move, stop, { capture: true, passive: true });
+    return stop;
   }, [ready, hash]);
 }
