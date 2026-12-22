@@ -201,6 +201,7 @@
     "tests/member/subsystem-claim.test.ts": 233,
     "tests/member/token-pairing.test.ts": 513,
     "tests/member/transcript-remint.test.ts": 550,
+    "tests/member/transcript-send-interval.test.ts": 10391,
     "tests/member/transient-event-refusal.test.ts": 16204,
     "tests/member/transport-archived.test.ts": 112,
     "tests/member/transport.test.ts": 10979,

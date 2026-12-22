@@ -42,6 +42,8 @@ export interface HelperVerbDeps {
   deadlineMs?: number;
   /** How a successor is started (tests). */
   spawn?: DetachedSpawn;
+  /** False to end rather than wait for the next look (tests that run a hook's helper to its end). */
+  waits?: boolean;
   /** The pass the helper runs (tests); the project's backlog delivery otherwise. */
   pass?: HelperPass;
   keepCurrent?: typeof keepCurrent;
@@ -94,6 +96,24 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
     if (remaining < AUTOMATIC_REFRESH_MIN_BUDGET_MS) throw new Error('agent refresh deferred until a helper has enough time');
     return (deps.refreshMember ?? refreshMemberSetup)(binaryUpdatePath(mycoHome, deps.binaryUpdateDeps), mycoHome, remaining);
   };
+  // Both run as the helper starts to wait and as it ends: neither the machine's settings receipt nor another
+  // Project's capture waits out this one's next look.
+  const flushSettings = async (): Promise<void> => {
+    try {
+      if (finalPass !== undefined) await settings?.flush(() => {
+        const entry = serverUrl === undefined ? null : routingEntry({ projectId, serverUrl }, mycoHome);
+        return entry !== null && !retirement(entry, mycoHome) && new MemberSpool(entry, { mycoHome }).shouldDial(now(), finalPass!.force) ? entry : null;
+      }, deadlineBudget(finalPass.deadline));
+    } catch (error) {
+      process.stderr.write(`[myco] member: machine settings exchange failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
+    }
+  };
+  // Wake other buckets that have capture or uncaptured reports to reconcile.
+  const sweep = (): void => {
+    for (const { projectId: other, outcome } of kickWaitingProjects(mycoHome, serverUrl === undefined ? projectId : { projectId, serverUrl }, { now, spawn: deps.spawn })) {
+      process.stderr.write(`[myco] helper: kicked ${other} (${outcome.kind})\n`);
+    }
+  };
   try {
     result = await runHelper({
       projectId,
@@ -105,6 +125,14 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
       deadlineMs: deps.deadlineMs,
       spawn: deps.spawn,
       afterFailure,
+      waits: deps.waits,
+      onWait: async () => {
+        await flushSettings();
+        // Another Project's unreadable spool must not cost this one its wait.
+        try { sweep(); } catch (error) {
+          process.stderr.write(`[myco] helper: other Projects were not woken: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      },
       pass: async (deadline, options) => {
         finalPass = { deadline, force: options.force };
         let repaired: ReturnType<typeof keepCurrent> = null;
@@ -149,14 +177,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
         return delivered;
       },
     });
-    try {
-      if (finalPass !== undefined) await settings?.flush(() => {
-        const entry = serverUrl === undefined ? null : routingEntry({ projectId, serverUrl }, mycoHome);
-        return entry !== null && !retirement(entry, mycoHome) && new MemberSpool(entry, { mycoHome }).shouldDial(now(), finalPass!.force) ? entry : null;
-      }, deadlineBudget(finalPass.deadline));
-    } catch (error) {
-      process.stderr.write(`[myco] member: machine settings exchange failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
-    }
+    await flushSettings();
   } catch (err) {
     // Written while stderr is still the helper's log: a detached helper has nowhere else to say why it stopped.
     process.stderr.write(`[myco] helper: a pass failed: ${err instanceof Error ? err.message : String(err)}\n`);
@@ -165,11 +186,6 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
   }
   const successor = result.successor === undefined ? '' : `; successor ${result.successor}`;
   process.stderr.write(`[myco] helper: ${result.passes} pass(es) in ${now() - started} ms, ended ${result.endedBy}${successor}\n`);
-  // Wake other buckets that have capture or uncaptured reports to reconcile.
-  if (result.endedBy !== 'busy') {
-    for (const { projectId: other, outcome } of kickWaitingProjects(mycoHome, serverUrl === undefined ? projectId : { projectId, serverUrl }, { now, spawn: deps.spawn })) {
-      process.stderr.write(`[myco] helper: kicked ${other} (${outcome.kind})\n`);
-    }
-  }
+  if (result.endedBy !== 'busy') sweep();
   return result;
 }

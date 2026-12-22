@@ -38,7 +38,7 @@ export function readSourceStateForMove(spoolDir: string, sessionId: string, lock
 const emptySource = (): SourceSessionState => Object.assign(emptySessionState(0), { [sourceState]: { contextDiscarded: 0 } });
 
 type ScalarRule = 'meta' | 'target' | 'targetElseSource' | 'union' | 'max' | 'min' | 'or';
-type CompositeRule = 'context' | 'lifecycle' | 'pointers' | 'turnClaim';
+type CompositeRule = 'context' | 'lifecycle' | 'pointers' | 'sends' | 'turnClaim';
 export type SessionFieldRule = ScalarRule | CompositeRule;
 
 /** Each state field's merge rule. A field with no rule fails the type check here. */
@@ -61,6 +61,7 @@ export const SESSION_FIELD_RULES = {
   // Only ever suppresses a second render of a block.
   delivered: 'union',
   transcript: 'pointers', continuations: 'pointers', siblings: 'pointers',
+  transcriptsSentAt: 'sends', transcriptEnd: 'sends',
   turn: 'turnClaim',
 } as const satisfies { [K in keyof SessionState]-?: SessionFieldRule };
 
@@ -116,6 +117,11 @@ export const SESSION_COMPOSITE_RULES = {
       siblings: { ...source.siblings, ...target.siblings },
     };
   },
+  /** The target's own send clock stands; an end neither side has sent yet is kept, so its bytes still leave at once. */
+  sends: (target, source) => ({
+    transcriptsSentAt: target.transcriptsSentAt,
+    transcriptEnd: [target.transcriptEnd, source.transcriptEnd].find((end) => end !== undefined && end.sent !== true) ?? target.transcriptEnd ?? source.transcriptEnd,
+  }),
   turnClaim: (target, source) => ({ turn: mergedTurn(target.turn, source.turn) }),
 } satisfies { [R in CompositeRule]: (target: SessionState, source: SessionState) => Decided<R> };
 

@@ -81,7 +81,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
     try {
       if (anyRetirement(destination, home)) continue;
       const spool = new MemberSpool(destination, { mycoHome: home, initialize: false, createReadLocks: false });
-      const queue = captureQueue(spool);
+      const queue = captureQueue(spool, now);
       sessions += queue.sessions;
       eventSessions += queue.events;
       transcriptSessions += queue.transcripts;

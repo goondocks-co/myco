@@ -204,6 +204,11 @@ export const REFRESH_NO_PROJECT_BACKOFF_MS = 60 * 60 * 1000;
 /** How often a build may ask once more about a terminal refusal another build recorded. */
 export const TERMINAL_RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Offline latch backoff: first probe delay, doubling up to the ceiling. */
+/**
+ * The least time between two sends of a session's transcripts while a turn runs. The Deployment reads ten minutes
+ * without new bytes as a session gone idle, so this stays well under that.
+ */
+export const TRANSCRIPT_SEND_INTERVAL_MS = 5 * 60 * 1000;
 export const OFFLINE_BACKOFF_INITIAL_MS = 30_000;
 export const OFFLINE_BACKOFF_MAX_MS = 10 * 60 * 1000;
 

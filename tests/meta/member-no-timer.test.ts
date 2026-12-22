@@ -52,7 +52,7 @@ const BOUNDED_TIMERS: Readonly<Record<string, { calls: number; form: 'cleared' |
     calls: 1, form: 'awaited', bound: "a hook delivering in-process waits on another holder of the helper lock, while its marks wait, inside the hook's own budget",
   },
   'packages/myco/src/member/helper.ts': {
-    calls: 1, form: 'awaited', bound: "a helper's poll for new work while it lingers, inside its own deadline, injectable by a caller",
+    calls: 1, form: 'awaited', bound: "a helper's poll for new work while it lingers or waits for its next transcript send, inside its own deadline, injectable by a caller",
   },
   'packages/myco/src/member/transport.ts': {
     calls: 2, form: 'cleared', bound: 'request deadlines that abort HTTP calls',

@@ -57,6 +57,7 @@ import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWord
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
 import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
+import { awaitHelperEnd } from '../member/helper.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
 import { listRoutingEntries, listRoutingEntriesResult, listSpoolDestinationsResult, anyRetirement, retirement, sameRoutingIdentity, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
 import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js';
@@ -1180,6 +1181,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     const dir = new MemberSpool(entry, { mycoHome, initialize: false }).dir;
     const sharing = listRegistryEntries(mycoHome).find(other => new MemberSpool(other, { mycoHome, initialize: false }).dir === dir);
     if (sharing !== undefined) return sharing.displayRoot ?? sharing.root;
+    awaitHelperEnd({ ...entry, mycoHome });
     fs.rmSync(dir, { recursive: true, force: true });
     return null;
   };
@@ -1348,7 +1350,7 @@ export function backlogLines(projectId: string, backlog: BacklogReport): string[
   return backlog.sessions.map(({ sessionId, events: r, transcripts: t }) => {
     const parts: string[] = [];
     if (r) parts.push(`sent ${r.sent}, acked ${r.acked}, refused ${r.refused}, remaining ${r.remaining}${r.skipped ? ` (skipped: ${r.skipped})` : ''}${r.endedBy !== 'drained' ? ` — ended by ${r.endedBy}` : ''}`);
-    if (t !== undefined) parts.push(typeof t === 'string' ? `transcript ${t === 'lease' ? 'held by another process' : t === 'deferred' ? 'waiting after a refusal' : 'names no symbiont; left undelivered'}` : `transcript segments ${t.shipped}${t.endedBy !== 'done' ? ` — ended by ${t.endedBy}` : ''}`);
+    if (t !== undefined) parts.push(typeof t === 'string' ? `transcript ${t === 'lease' ? 'held by another process' : t === 'deferred' ? 'waiting after a refusal' : t === 'waiting' ? 'waiting for its next send' : 'names no symbiont; left undelivered'}` : `transcript segments ${t.shipped}${t.endedBy !== 'done' ? ` — ended by ${t.endedBy}` : ''}`);
     return `${projectId} ${sessionId}: ${parts.join('; ')}`;
   });
 }

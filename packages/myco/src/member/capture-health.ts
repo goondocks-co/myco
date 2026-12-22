@@ -5,11 +5,15 @@ import { ensurePrivateFile } from './store.js';
 import { bufferLockPath, pointersOf, readSessionStateResultUnlocked, writeSessionStateUnlocked } from './session-state.js';
 import type { MemberSpool as ObservedSpool } from './capture-observations.js';
 import type { MemberSpool } from './spool.js';
+import { transcriptsDue } from './transcript-due.js';
 
 interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: number; transcriptAt?: number; endedAt?: number }
 
-/** Undelivered sessions, counted once even when both delivery lanes have work. */
-export function captureQueue(spool: ObservedSpool) {
+/**
+ * Undelivered sessions, counted once even when both delivery lanes have work. With `now`, a session whose transcripts
+ * only wait for their next send is up to date and not counted; without it, every unsent byte counts.
+ */
+export function captureQueue(spool: ObservedSpool, now?: number) {
   const listing = spool.readSpool();
   let readable = listing.readable;
   const events = new Set<string>();
@@ -35,11 +39,12 @@ export function captureQueue(spool: ObservedSpool) {
     const read = spool.peekSessionState(sessionId);
     if (!read.ok) { readable = false; continue; }
     lastDeliveryAt = Math.max(lastDeliveryAt, read.state.lastDeliveryAt ?? read.state.lastAckAt ?? 0);
+    const upToDate = now !== undefined && transcriptsDue(read.state, now) === 'held';
     for (const pointer of pointersOf(read.state)) {
       if (pointer.refused !== undefined) continue;
       try {
         const stat = fs.statSync(pointer.path);
-        if (stat.size <= pointer.nextOffset) continue;
+        if (stat.size <= pointer.nextOffset || upToDate) continue;
         transcripts.add(sessionId);
         const pending: WaitingCapture = waiting.get(sessionId) ?? { events: false, transcripts: false };
         pending.transcripts = true;

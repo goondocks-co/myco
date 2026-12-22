@@ -36,6 +36,7 @@ import {
 } from './envelope.js';
 import { clearRefusalRetry, deferAfterRefusal, readSessionState, updateSessionState, type SessionState, type TranscriptPointer } from './session-state.js';
 import type { MemberSpool } from './spool.js';
+import { pointerNew, TAIL_IDLE_MS } from './transcript-due.js';
 import type { ServerClient } from './transport.js';
 
 let registry: SymbiontRegistry | undefined;
@@ -389,8 +390,6 @@ const readSlice = (file: string, offset: number, length: number): Buffer => {
   }
 };
 
-/** A file quiet this long releases even an unfinished last record. */
-export const TAIL_IDLE_MS = 15 * 60_000;
 const LF = 0x0a;
 
 /** A complete last JSON record needs no delimiter. A partial record waits for the harness to finish writing. */
@@ -705,10 +704,14 @@ export async function shipTranscriptSegments(
  * disk with no pending loss accounting; set otherwise, so a pass that could not finish leaves the session for
  * the backlog to reach from another hook. A transient refusal also sets when a
  * backlog walk may try again (`deferAfterRefusal`).
+ *
+ * A walk that reached every transcript starts the session's send clock, and marks the end it read as sent unless
+ * something of it is still to leave. `only: 'new'` sends the subagent transcripts the Deployment holds nothing of and
+ * leaves the clock, the end and the mark as they are: the rest of the session is still waiting on them.
  */
 export async function shipSessionTranscripts(
   ctx: EnvelopeContext, spool: MemberSpool, client: ServerClient, budget: HookBudget,
-  opts: { now?: () => number; until?: number; machineId: string },
+  opts: { now?: () => number; until?: number; machineId: string; only?: 'new' },
 ): Promise<ShipResult> {
   spool.assertClientDestination(client);
   const now = opts.now ?? Date.now;
@@ -724,6 +727,7 @@ export async function shipSessionTranscripts(
   const state = readSessionState(spool.dir, ctx.sessionId);
   const slots: TranscriptSlot[] = [...Object.keys(state.continuations ?? {}).sort().map((p): TranscriptSlot => ({ role: 'continuation', path: p })), PRIMARY_SLOT, ...Object.keys(state.siblings).sort().map((p): TranscriptSlot => ({ role: 'subagent', path: p }))];
   for (const slot of slots) {
+    if (opts.only === 'new' && !(slot.role === 'subagent' && pointerNew(slotPointer(state, slot)))) continue;
     const result = await shipTranscriptSegments(ctx, spool, client, budget, { ...opts, slot });
     shipped += result.shipped;
     lossPending ||= result.lossPending === true;
@@ -732,6 +736,16 @@ export async function shipSessionTranscripts(
     if (result.endedBy !== 'done' && result.endedBy !== 'absent' && result.endedBy !== 'rejected') {
       spool.markTranscriptBacklog(ctx.sessionId);
       return { shipped, endedBy: result.endedBy };
+    }
+  }
+  if (opts.only !== 'new') {
+    // The last line of a rewritten file is held for as long as its turn runs: it belongs to what followed the end.
+    const endSent = !refusedForNow && (!held || rewritesTranscript(ctx.agent)) ? state.transcriptEnd : undefined;
+    if (shipped > 0 || (endSent !== undefined && endSent.sent !== true)) {
+      updateSessionState(spool, ctx.sessionId, (s) => {
+        if (shipped > 0) s.transcriptsSentAt = now();
+        if (endSent !== undefined && s.transcriptEnd?.id === endSent.id) s.transcriptEnd.sent = true;
+      }, now());
     }
   }
   if (held && !refusedForNow) {
@@ -744,6 +758,7 @@ export async function shipSessionTranscripts(
     deferAfterRefusal(spool, ctx.sessionId, 'transcriptRetry', now());
     return { shipped, endedBy: 'refused' };
   }
+  if (opts.only === 'new') return { shipped, endedBy: 'done' };
   if (lossPending) spool.markTranscriptBacklog(ctx.sessionId);
   else spool.clearTranscriptBacklog(ctx.sessionId);
   if (state.transcriptRetry !== undefined) clearRefusalRetry(spool, ctx.sessionId, 'transcriptRetry', now());
