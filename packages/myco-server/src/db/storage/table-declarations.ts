@@ -76,6 +76,12 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'event_page_rewrite_state', owner: 'db/storage/event-page-rewrite.ts', key: ['slot'],
+    nature: 'local', scope: { kind: 'deployment' },
+    export: { kind: 'destination', reason: 'The rowid cursor only controls which pages the destination rewrites for space reuse.' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'object_reconciliation_cursor', owner: 'db/storage', key: ['slot'],
     nature: 'local', scope: { kind: 'deployment' },
     recovery: { transforms: [{ step: 'objectLifecycle', effect: 'reset', modes: ['replacement', 'fork'] }] },

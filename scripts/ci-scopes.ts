@@ -31,6 +31,7 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/myco-server/embedding-read-budget.test.ts',
   'tests/myco-server/embedding-running-cost.test.ts',
   'tests/myco-server/embedding-vector-pages.test.ts',
+  'tests/myco-server/event-page-rewrite-cost.test.ts',
   'tests/myco-server/events-read-budget-runtime.test.ts',
   'tests/myco-server/extraction-coverage-budget.test.ts',
   'tests/myco-server/github-app-workerd.test.ts',
