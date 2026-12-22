@@ -667,6 +667,7 @@
     "tests/myco-server/restore-hold.test.ts": 413,
     "tests/myco-server/restore-job-pacing.test.ts": 19859,
     "tests/myco-server/restore-job.test.ts": 15153,
+    "tests/myco-server/retired-records.test.ts": 14870,
     "tests/myco-server/review-permissions.test.ts": 1559,
     "tests/myco-server/routes.test.ts": 6,
     "tests/myco-server/run-admission-corrections.test.ts": 3680,
