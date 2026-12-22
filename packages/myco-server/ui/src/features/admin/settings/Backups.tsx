@@ -192,7 +192,7 @@ export function BackupsSection() {
         open={confirming !== null}
         onOpenChange={(open) => { if (!open) { setConfirming(null); backups.restore.reset(); } }}
         title={confirming === null ? 'Import this export?' : `Import the export from ${backupDate(confirming.preview.header.createdAt)}?`}
-        description="Myco adds the records from this export that this server is missing and can take, and rebuilds each session’s turns from them. Deletions and archived transcript parts the export records still apply here, so a session the export records as deleted loses its parent links here, and a transcript part it records as archived is read from the archive instead of this server’s copy. What Myco already knows it will skip is listed below; the result says how many records it added, which tables it skipped and, for each session, what the export did not carry. A session this server has deleted stays deleted."
+        description="Myco adds the records from this export that this server is missing and can take, and rebuilds each session’s turns from them. Deletions the export records still apply here, so a session it records as deleted loses its parent links here. What Myco already knows it will skip is listed below; the result says how many records it added, which tables it skipped and, for each session, what the export did not carry. A session this server has deleted stays deleted."
         confirmLabel="Add the missing records"
         tone="primary"
         pending={backups.restore.isPending}
