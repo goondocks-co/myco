@@ -56,6 +56,7 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/myco-server/response-owner-cost.test.ts',
   'tests/myco-server/restore-job-pacing.test.ts',
   'tests/myco-server/restore-job.test.ts',
+  'tests/myco-server/retired-records.test.ts',
   'tests/myco-server/session-pack-backup.test.ts',
   'tests/myco-server/run-list-read-cost.test.ts',
   'tests/myco-server/runs-page-cost.test.ts',

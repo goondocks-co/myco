@@ -37,6 +37,7 @@ import { pendingPublication, type PublicationBacklog } from '../db/documents/sta
 import { embeddingKeepsAwake, embeddingSweepPending, EMBEDDING_SWEEP_ASSERTION } from './embedding/jobs.js';
 import { anyMaintenanceDue } from './store-maintenance.js';
 import { packRetirementPending } from '../db/sessions/session-pack-retirement.js';
+import { retiredRecordsPending } from '../db/storage/retired-records.js';
 import { CodedFailure } from './document-errors.js';
 import { RawArchiveWallBudgetExhausted } from './raw-archive.js';
 
@@ -179,6 +180,7 @@ export async function engineAssertions(env: ServerEnv, now: number, telemetry?: 
   if (await deviceReclamationPending(env.db, now)) assertions.push({ name: 'device:pending', maxDepth: 'sleep' });
   if (await storageCleanupPending(env.db)) assertions.push({ name: 'storage-cleanup:pending', maxDepth: 'idle' });
   if (await packRetirementPending(env.db)) assertions.push({ name: PACK_RETIREMENT_ASSERTION, maxDepth: 'sleep' });
+  if (await retiredRecordsPending(env.db)) assertions.push({ name: 'retired-records:pending', maxDepth: 'sleep' });
   if (await rawBackfillPending(env.db)) assertions.push({ name: 'raw-provenance:pending', maxDepth: 'sleep' });
   if (await searchBlobsDue(env.db, now)) assertions.push({ name: 'search:pending', maxDepth: 'active' });
   const backlog = await pendingPublication(env.db, now);

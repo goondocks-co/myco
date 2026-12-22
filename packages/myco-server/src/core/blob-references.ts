@@ -3,8 +3,7 @@
  *
  * A blob leaves the store only once no surviving row names it. The rows that
  * may name one include projected blob columns, raw event keys and retained
- * event payload references. Transcript segments release their blob keys when
- * the raw retention window expires.
+ * event payload references.
  *
  * Read by the orphan sweep, transcript retention, session deletion and the
  * recovery snapshot check; the held check itself is `db/storage/blob-held.ts`.
