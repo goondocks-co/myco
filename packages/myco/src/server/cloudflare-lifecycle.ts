@@ -51,7 +51,7 @@ import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloud
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
 import { readOperator } from './cloudflare-operator.js';
-import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
+import { REQUEST_SCHEMA, updateEligibility } from '@goondocks/myco-shared/server-update';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyCloudflareSchema, migrationRefused } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
@@ -551,16 +551,20 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       receipt = undefined;
     }
     const changedBuild = receipt && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION);
-    const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission);
+    // The server holds no request for a first update by hand, so a newer program takes over its attempt itself.
+    const newer = !!receipt && updateEligibility(summary.releaseTarget, receipt.release, 'alpha') === 'newer';
+    const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission || newer);
     if (receipt && changedBuild && !replaceClaimed) {
-      if (!receipt.source && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
+      const served = newer && checked.claim === null && checked.schema === receipt.target && ['serving', 'released'].includes(receipt.stage)
+        && await soleCloudflareVersion({ ...bare, workerName: record.workerName }) === receipt.candidate;
+      if (!receipt.source && !served && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
         if (checked.claim !== null && checked.schema === receipt.start) {
           throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
         }
-        throw new CloudflareMaintenanceRefused(`This update must finish with Myco ${receipt.release} serving schema ${receipt.target}. With that release, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+        throw new CloudflareMaintenanceRefused(`This update needs Myco ${receipt.release} or a newer release, and this machine runs ${summary.releaseTarget}. Run myco update, then ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       requireCloudflareUpdateDatabase(checked, record, receipt);
-      persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
+      persist(saveCloudflareUpdate(record, { ...receipt, stage: served ? 'completed' : 'abandoned' }));
       receipt = undefined;
     }
     if (receipt?.stage === 'rollback-serving' && receipt.migrationSent && checked.claim?.owner === receipt.owner

@@ -252,7 +252,8 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
   }
 }
 /** The operation lock excludes binary recovery and handoff until the server finishes.
- * A runner transaction extends that exclusion through the detached helper. */
+ * A runner transaction extends that exclusion through the detached helper. A record that was damaged and set aside
+ * leaves no runner update to wait for, so it does not hold the server. */
 export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>): Promise<T> {
   const directory = path.join(home, 'runner');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -260,7 +261,7 @@ export async function outsideRunnerUpdate<T>(home: string, operation: () => Prom
   if (!held.acquired) throw new Error('A runner update is in progress. Wait for its health check.');
   try {
     const state = decodeState(home);
-    if (state.transaction || state.metadataFailure) throw new Error('Wait for the runner update to settle before updating the server.');
+    if (state.transaction) throw new Error('Wait for the runner update to settle before updating the server.');
     return await operation();
   } finally { held.lock.release(); }
 }

@@ -27,6 +27,19 @@ async function unchangedFailure(home: string, db: OperatorDatabase, attempt: str
   return true;
 }
 
+/** Runs an update that no request on the server names, and says how to pass a release that cannot finish it. */
+async function updateByHand<Result>(options: HostedOptions, run: () => Promise<Result>): Promise<Result> {
+  try { return await run(); }
+  catch (error) {
+    const record = readDeploymentRecord(options.mycoHome);
+    const left = record ? openCloudflareUpdate(record) : undefined;
+    if (left?.migrationSent && !left.requestId) {
+      options.report?.(`If ${left.release} cannot finish this update, wait for a fixed release, run myco update on this machine, then ${CLOUDFLARE_UPDATE_COMMAND}.`);
+    }
+    throw error;
+  }
+}
+
 export function hostedOperator(options: HostedOptions): Operator {
   const home = options.mycoHome;
   const record = readDeploymentRecord(home);
@@ -80,7 +93,7 @@ export function hostedOperator(options: HostedOptions): Operator {
         notice: error => error instanceof WorkerUpdateStopped && error.phase === 'triggers'
           ? 'Trigger deployment failed. Run myco server update --target cloudflare to resume.' : undefined,
         async bootstrap() {
-          const updated = await bootstrapCloudflareUpdates(database);
+          const updated = await updateByHand(options, () => bootstrapCloudflareUpdates(database));
           if (!updated) return false;
           for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
           options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
@@ -98,7 +111,7 @@ export function hostedOperator(options: HostedOptions): Operator {
           if (open && !open.requestId && mode !== 'source') {
             if (open.source) throw new Error('Resume the source deployment with make source-deploy.');
             if (mode !== 'manual') throw new Error('Recovery needed. Run myco server update --target cloudflare to resume.');
-            const updated = await outsideRunnerUpdate(home, () => updateCloudflareDeployment(database));
+            const updated = await updateByHand(options, () => outsideRunnerUpdate(home, () => updateCloudflareDeployment(database)));
             for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
             options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
             return {};
