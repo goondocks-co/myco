@@ -13,6 +13,8 @@ interface EventPage { lo: string; hi: string; size: number }
 
 const within = (lo: string, hi: string) => `rowid>${lo} AND rowid<=${hi}`;
 const range = within('CAST(?1 AS INTEGER)', 'CAST(?2 AS INTEGER)');
+// The archive's cursor walks inline events by receipt age and starts over at -1 once it has passed them all.
+const ARCHIVE_PASSED = `(SELECT CASE WHEN cursor_received=-1 THEN ${HIGHEST_ROWID} ELSE cursor_received END FROM raw_event_archive_state WHERE id=1)`;
 const page = (lo: string, hi: string, limit: number) =>
   `SELECT rowid,received_at FROM events WHERE ${within(lo, hi)} ORDER BY rowid LIMIT ${limit}`;
 
@@ -22,7 +24,7 @@ const candidate = read<[cutoff: number], EventPage>({
       ${page(position, HIGHEST_ROWID, EVENT_PAGE_ROWS)}
     )
     SELECT CAST(${position} AS TEXT) lo, CAST(MAX(rowid) AS TEXT) hi, COUNT(*) size
-    FROM candidate HAVING size>0 AND MAX(received_at)<?1 AND NOT ${HOLD_OPEN}`,
+    FROM candidate HAVING size>0 AND MAX(received_at)<?1 AND MAX(received_at)<=${ARCHIVE_PASSED} AND NOT ${HOLD_OPEN}`,
 });
 
 const admit = assertion<[lo: string, hi: string, cutoff: number]>({
@@ -52,6 +54,7 @@ const advance = write<[hi: string]>({
   sql: 'UPDATE event_page_rewrite_state SET after_rowid=CAST(?1 AS INTEGER) WHERE slot=1',
 });
 
+/** The next page whose every event is older than `cutoff` and behind the archive: an event archived later would leave its page half empty again. */
 export const nextEventPage = (db: RelationalStore, cutoff: number) => first(db, candidate.bind(cutoff));
 
 /** One admitted page uses two reads in the transaction, two rowid updates and a cursor write. */

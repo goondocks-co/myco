@@ -31,7 +31,7 @@ const known = (value: number): StorageFigure => ({ state: 'known', value });
 const unknown = (reason: StorageUnknown): { state: 'unknown'; reason: StorageUnknown } => ({ state: 'unknown', reason });
 const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
 
-const measuredValue = (measurements: readonly StoreMeasurement[], name: MeasurementName): number | null => {
+export const measuredValue = (measurements: readonly StoreMeasurement[], name: MeasurementName): number | null => {
   const found = measurements.find((measurement) => measurement.name === name);
   return found?.state === 'measured' ? found.value : null;
 };

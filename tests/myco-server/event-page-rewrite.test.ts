@@ -1,4 +1,6 @@
 import { expect, it } from 'bun:test';
+import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { compactEventPages } from '@myco-server-worker/core/event-page-rewrite.js';
 import { stampRequest } from '@myco-server-worker/core/activity.js';
 import { runTick } from '@myco-server-worker/core/tick.js';
@@ -15,9 +17,11 @@ const DAY = 86_400_000;
 const NOW = Date.now();
 const OLD = NOW - 120 * DAY;
 const CUTOFF = NOW - 37 * DAY;
+/** A server no hosted plan limits, whose small database the job still takes. */
+const onDisk = () => { const f = sqliteEnv(); return { ...f, serverEnv: { ...f.serverEnv, storeMaintenance: undefined } }; };
 
 it('reclaims fragmented event pages and returns identical rows without running any event trigger', async () => {
-  const f = sqliteEnv();
+  const f = onDisk();
   try {
     await seedRewriteEvents(f.db, 1, EVENT_PAGE_ROWS, OLD, JSON.stringify({ pad: 'x'.repeat(1_300) }));
     f.sqlite.run("UPDATE events SET payload='{}',payload_bytes=2");
@@ -31,7 +35,13 @@ it('reclaims fragmented event pages and returns identical rows without running a
       f.sqlite.run(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
       f.sqlite.run(`${heading} BEGIN SELECT RAISE(ABORT,'event trigger fired'); END`);
     }
-    expect(await compactEventPages(f.serverEnv, NOW)).toMatchObject({ changed: EVENT_PAGE_ROWS });
+    // It waits for the archive to pass the page, and on a hosted plan for a database past the free size.
+    const past = STORAGE_PLAN_LIMITS.free.databaseBytes + 1;
+    for (const [archived, size, changed] of [[OLD - 1, past, 0], [OLD, past - 1, 0], [OLD, past, EVENT_PAGE_ROWS]] as const) {
+      f.sqlite.run(`UPDATE raw_event_archive_state SET cursor_received=${archived} WHERE id=1`);
+      const storeMaintenance = { limitedBy: 'plan', measure: async () => [{ name: 'size', state: 'measured', value: size }] };
+      expect(await compactEventPages({ ...f.serverEnv, storeMaintenance } as unknown as ServerEnv, NOW)).toMatchObject({ changed });
+    }
     expect(f.sqlite.query('SELECT rowid,* FROM events ORDER BY rowid').all()).toEqual(before);
     expect(free()).toBeGreaterThan(freeBefore);
     expect(f.sqlite.query('PRAGMA quick_check').values()).toEqual([['ok']]);
@@ -39,7 +49,7 @@ it('reclaims fragmented event pages and returns identical rows without running a
 });
 
 it('resumes over rowid gaps after a refused commit, preserving capture, archive and session deletion between wakes', async () => {
-  const f = sqliteEnv();
+  const f = onDisk();
   try {
     await seedRewriteEvents(f.db, 1, 1, OLD);
     const { guard } = await observeTranscriptRetention(f.db);
