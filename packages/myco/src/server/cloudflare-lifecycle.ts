@@ -555,16 +555,16 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
     const newer = !!receipt && updateEligibility(summary.releaseTarget, receipt.release, 'alpha') === 'newer';
     const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission || newer);
     if (receipt && changedBuild && !replaceClaimed) {
-      const served = newer && checked.claim === null && checked.schema === receipt.target && ['serving', 'released'].includes(receipt.stage)
-        && await soleCloudflareVersion({ ...bare, workerName: record.workerName }) === receipt.candidate;
-      if (!receipt.source && !served && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
+      // With no write hold and a schema at either end, nothing is part way: the newer program starts afresh.
+      const free = newer && checked.claim === null && [receipt.start, receipt.target].includes(checked.schema);
+      if (!receipt.source && !free && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
         if (checked.claim !== null && checked.schema === receipt.start) {
           throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
         }
         throw new CloudflareMaintenanceRefused(`This update needs Myco ${receipt.release} or a newer release, and this machine runs ${summary.releaseTarget}. Run myco update, then ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       requireCloudflareUpdateDatabase(checked, record, receipt);
-      persist(saveCloudflareUpdate(record, { ...receipt, stage: served ? 'completed' : 'abandoned' }));
+      persist(saveCloudflareUpdate(record, { ...receipt, stage: ['serving', 'released'].includes(receipt.stage) ? 'completed' : 'abandoned' }));
       receipt = undefined;
     }
     if (receipt?.stage === 'rollback-serving' && receipt.migrationSent && checked.claim?.owner === receipt.owner

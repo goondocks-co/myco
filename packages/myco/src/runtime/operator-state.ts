@@ -143,8 +143,15 @@ export function operatorState(kind: Target) {
   }
 
   /** Keep the `PATH` of a run that a person started and that reached the provider. */
+  /** A project's own tools, or a folder any user can write to, must not run later while nobody watches. */
+  const lasting = (folder: string) => {
+    if (!path.isAbsolute(folder) || folder.split(path.sep).includes('node_modules')) return false;
+    const found = fs.statSync(folder, { throwIfNoEntry: false });
+    return !!found?.isDirectory() && (process.platform === 'win32' || (found.mode & 0o002) === 0);
+  };
+
   const rememberPath = (home: string) => {
-    const folders = (process.env.PATH ?? '').split(path.delimiter).filter(folder => path.isAbsolute(folder));
+    const folders = (process.env.PATH ?? '').split(path.delimiter).filter(lasting);
     if (folders.length > 0) operatorPath.write(home, { path: folders.join(path.delimiter) });
   };
 
