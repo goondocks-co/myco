@@ -41,7 +41,7 @@ import { operateServer } from '@myco/upgrade/server-operator.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
-import { ReleaseSourceUnavailable } from '@myco/upgrade/release-resolver.js';
+import { fetchMycoReleases } from '@myco/upgrade/release-resolver.js';
 import { fixture, installLocalLifecycle } from './fixtures/local-lifecycle.js';
 
 installLocalLifecycle();
@@ -330,7 +330,7 @@ it.skipIf(process.platform === 'win32')('the service owner can finish each local
         if (failure) throw failure;
       } else if (scenario === 'offline') {
         offered = old;
-        await operateServer({ ...options, releases: async () => { throw new ReleaseSourceUnavailable(); } }, 'manual');
+        await operateServer({ ...options, releases: () => fetchMycoReleases(async () => new Response(null, { status: 403 })) }, 'manual');
         expect(lines.join(' ')).toContain('offline');
       } else if (scenario === 'before retirement') {
         await expect(update()).rejects.toThrow('interrupted');

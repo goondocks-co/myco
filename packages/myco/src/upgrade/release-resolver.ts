@@ -57,7 +57,7 @@ export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch
     let res;
     try { res = await fetchFn(url, init); }
     catch (cause) { throw new ReleaseSourceUnavailable(String(cause), { cause }); }
-    if (res.status >= 500) throw new ReleaseSourceUnavailable(`GitHub releases responded with ${res.status}`);
+    if (res.status === 403 || res.status === 429 || res.status >= 500) throw new ReleaseSourceUnavailable(`GitHub releases responded with ${res.status}`);
     if (!res.ok) throw new Error(`GitHub releases responded with ${res.status}`);
     const batch = await res.json() as GitHubRelease[];
     if (!Array.isArray(batch)) throw new Error('GitHub releases response must be an array');

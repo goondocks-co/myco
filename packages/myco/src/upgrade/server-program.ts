@@ -194,7 +194,15 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
       return { stop: true };
     }
     if (mode === 'manual' && db.forward && receipt?.stage !== 'failed' && receipt?.stage !== 'abandoned') {
-      const releases = await (options.releases ?? fetchMycoReleases)();
+      let releases;
+      try { releases = await (options.releases ?? fetchMycoReleases)(); }
+      catch (error) {
+        if (!job || !await verifiedProgram(options, job)) {
+          throw new Error(`Cannot read the release list (${String(error)}) or verify the staged ${held.release}. Run myco server update --target cloudflare when the list is available.`, { cause: error });
+        }
+        (options.report ?? console.warn)(`Cannot read the release list (${String(error)}). Resuming accepted release ${held.release}.`);
+        return { stop: true, job };
+      }
       const latest = resolve(releases, held.channel);
       if (latest && updateEligibility(latest.targetVersion, held.release, held.channel) === 'newer') {
         if (await db.forward(receipt) === 'restart') {

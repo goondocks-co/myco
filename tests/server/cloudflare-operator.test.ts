@@ -15,6 +15,7 @@ import { createRunnerUpdateController, outsideRunnerUpdate } from '@myco/runner/
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
+import { fetchMycoReleases } from '@myco/upgrade/release-resolver.js';
 import { kickOperator } from '@myco/upgrade/operator-kick.js';
 import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
 import { operatorTarget } from '@myco/server/cloudflare-operator.js';
@@ -497,6 +498,18 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       expect(stuck.one(claim)).toBeUndefined();
       expect(stuck.one('SELECT serving_release value FROM server_operator')).toBe('2.1.0');
     }
+
+    const offline = begin('offline', SERVER_SCHEMA_VERSION - 1);
+    const operator = offline.operator('one');
+    await operateServer(operator, 'setup');
+    fs.writeFileSync(offline.file('lost'), '');
+    await expect(operateServer(operator, 'manual')).rejects.toThrow('interrupted');
+    expect(offline.one(claim)).toBeTruthy();
+    const messages: string[] = [];
+    await operateServer({ ...operator, report: line => messages.push(line),
+      releases: () => fetchMycoReleases(async () => new Response(null, { status: 429 })) }, 'manual');
+    expect(messages.join(' ')).toContain('429');
+    expect([offline.one(claim), offline.one('SELECT result value FROM server_update_requests')]).toEqual([undefined, 'updated']);
 
     const automatic = begin('automatic');
     const one = automatic.operator('one');

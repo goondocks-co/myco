@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import { servingRelease } from '@goondocks/myco-shared/server-update';
 import { getPluginVersion } from '../version.js';
-import { ensureLocalProgram, inspectLocalProgram, selectLocalProgram } from './local-program.js';
+import { readBinaryVersion } from '../runtime/binary-version.js';
+import { captureExecutableIdentity } from '../runtime/binary-resolution.js';
+import { operatorRelease } from './cloudflare-operator.js';
+import { ensureLocalProgram, inspectLocalProgram, ownsService, selectLocalProgram } from './local-program.js';
 import { admitNativeUpgrade, stampedSchemaVersion } from '@goondocks/myco-server/native';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { assertRecordServable, peekLocalPaths, readLocalRecord, updateLocalDeployment } from './local.js';
-import { localServiceSpec, startLocalService, waitForLocalStop, type LocalPrepareDeps } from './local-lifecycle.js';
+import { LOCAL_HEALTH_TIMEOUT_MS, liveServeHolder, localServiceSpec, startLocalService, waitForLocalStop, type LocalPrepareDeps } from './local-lifecycle.js';
 import { serverProgramPath } from '../paths/server-program.js';
-import { defaultSpec, pauseForServerUpdate, completeServerTaskUpdate, assertServiceTargetHome, statusOfService, UNIT_NOT_HELD } from './service.js';
+import { defaultSpec, installedServiceProgram, pauseForServerUpdate, completeServerTaskUpdate, assertServiceTargetHome, statusOfService, UNIT_NOT_HELD } from './service.js';
 import { LocalVolume } from './local-volume.js';
 
 function admitUpdate(databasePath: string, deps: LocalPrepareDeps): number {
@@ -36,6 +39,31 @@ export interface LocalChange {
 
 const forward = 'When a fixed release is published, run myco server update --target local.';
 
+async function previousService(home: string, deps: LocalPrepareDeps, url: string, change?: LocalChange) {
+  const proof = (program: string, release: string | null) => ({
+    program, release, unchanged: captureExecutableIdentity(program),
+  });
+  if (change?.restart) {
+    if (!change.predecessor || change.beforeSchema === undefined) return;
+    const program = serverProgramPath(home, 'local', change.predecessor);
+    return fs.existsSync(program) ? proof(program, change.predecessor) : undefined;
+  }
+  const spec = localServiceSpec(home, deps);
+  const holder = liveServeHolder(peekLocalPaths(home).root);
+  if (!holder || !ownsService(spec, holder.pid, deps.service)) return;
+  const program = installedServiceProgram(spec, deps.service);
+  if (!program || !fs.existsSync(program)) return;
+  try {
+    const reported = change?.predecessor ?? await operatorRelease(url, deps.fetchImpl, LOCAL_HEALTH_TIMEOUT_MS);
+    if (!reported) return;
+    const version = servingRelease(reported);
+    if (program === serverProgramPath(home, 'local', version)) return proof(program, version);
+    if (!change && servingRelease(readBinaryVersion(program, LOCAL_HEALTH_TIMEOUT_MS)) === version) return proof(program, null);
+  } catch (error) {
+    (deps.log ?? console.warn)(`Could not verify the previous service for rollback: ${String(error)}`);
+  }
+}
+
 /** Admit while serving, migrate while stopped, and restore only a schema the previous service can serve. */
 export async function updateLocalService(home: string, deps: LocalPrepareDeps, change?: LocalChange, { check, accepted }: { check?: () => void; accepted?: boolean } = {}) {
   const spec = localServiceSpec(home, deps);
@@ -45,7 +73,7 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps, c
   assertRecordServable(record);
   const url = `http://127.0.0.1:${record.port}`;
   const pin = inspectLocalProgram(home);
-  const previous = change?.predecessor;
+  let previous: Awaited<ReturnType<typeof previousService>>;
   const serviceSpec = (binary: string) => defaultSpec(binary, spec.home, deps.service?.platform, home);
   let before: number | undefined;
   let published: string | undefined;
@@ -60,6 +88,7 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps, c
       }
       const managed = change || accepted || pin || service.installed || service.loaded || service.running;
       const release = managed && (change?.release ?? servingRelease(getPluginVersion()));
+      if (release) previous = await previousService(home, deps, url, change);
       check?.();
       return { release, schema };
     }, async ({ release, schema }) => {
@@ -86,11 +115,9 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps, c
       check?.();
       const reached = stampedSchemaVersion(paths.databasePath, deps.native);
       if (reached !== before) throw new Error(`schema advanced from ${before} to ${reached}`);
-      if (!previous || previous === published || (change?.restart && change.beforeSchema === undefined)) throw new Error('No proven previous program is available');
-      const program = serverProgramPath(home, 'local', previous);
-      if (!fs.existsSync(program)) throw new Error('No previous program is available');
-      selectLocalProgram(home, previous);
-      await startLocalService(serviceSpec(program), url, deps, 'replace');
+      if (!previous || !previous.unchanged(previous.program)) throw new Error('No proven previous program is available');
+      selectLocalProgram(home, previous.release);
+      await startLocalService(serviceSpec(previous.program), url, deps, 'replace');
     } catch (recovery) {
       throw new LocalUpdateStopped('recovery', new AggregateError([cause, recovery],
         `Native update failed (${reason}). ${recovery instanceof Error ? recovery.message : String(recovery)}. ${forward}`));
