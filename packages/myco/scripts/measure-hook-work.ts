@@ -158,7 +158,11 @@ try {
   if (fs.existsSync(home)) {
     removeHelperFolder({ projectId: PROJECT, serverUrl: DEPLOYMENT, mycoHome: home, timeoutMs: 15_000 }, (remove) => remove());
   }
-  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // Windows deletes no folder a process still runs in, and the helper ends just after it lets go. Bun's own `maxRetries` tries once.
+  for (const deadline = Date.now() + 10_000; ;) {
+    try { fs.rmSync(scratch, { recursive: true, force: true }); break; }
+    catch (error) { if (Date.now() >= deadline) throw error; Bun.sleepSync(200); }
+  }
 }
 if (failed) {
   const breach = '[hook-work] a hook is over its budget';
