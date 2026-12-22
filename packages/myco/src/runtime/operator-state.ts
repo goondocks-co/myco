@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { isProcessAlive } from '@goondocks/myco-shared';
+import { presenceOf } from '../utils/process-presence.js';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { releaseKey } from '../../scripts/release-policy.mjs';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -75,7 +75,7 @@ export function pruneLocalHandoffs(home: string) {
   for (const id of fs.readdirSync(root)) {
     const handoff = localHandoff(home, id);
     const saved = handoff.read();
-    if (!saved || !isProcessAlive(saved.parent)) handoff.clear();
+    if (!saved || presenceOf(saved.parent) === 'absent') handoff.clear();
   }
 }
 

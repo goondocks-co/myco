@@ -104,7 +104,7 @@ export function localDatabase(home: string, deps: LocalPrepareDeps) {
       return { registered, serving, answering: !!health };
     },
     async replace(accepted: boolean) {
-      const applied = await updateLocalService(home, deps, undefined, { check, restart: accepted });
+      const applied = await updateLocalService(home, deps, undefined, { check, accepted });
       const selected = ownedPin();
       if (selected || accepted || installedServiceProgram(localServiceSpec(home, deps), deps.service)) {
         if (!selected || selected.release !== servingRelease(getPluginVersion())) {

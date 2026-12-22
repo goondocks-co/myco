@@ -37,7 +37,7 @@ export interface LocalChange {
 const forward = 'When a fixed release is published, run myco server update --target local.';
 
 /** Admit while serving, migrate while stopped, and restore only a schema the previous service can serve. */
-export async function updateLocalService(home: string, deps: LocalPrepareDeps, change?: LocalChange, { check, restart }: { check?: () => void; restart?: boolean } = {}) {
+export async function updateLocalService(home: string, deps: LocalPrepareDeps, change?: LocalChange, { check, accepted }: { check?: () => void; accepted?: boolean } = {}) {
   const spec = localServiceSpec(home, deps);
   assertServiceTargetHome(spec, deps.service);
   const paths = peekLocalPaths(home);
@@ -58,7 +58,7 @@ export async function updateLocalService(home: string, deps: LocalPrepareDeps, c
       if (service.installed && service.detail && !service.loaded && !service.running && service.detail !== UNIT_NOT_HELD) {
         throw new Error(service.detail);
       }
-      const managed = change || restart || pin || service.installed || service.loaded || service.running;
+      const managed = change || accepted || pin || service.installed || service.loaded || service.running;
       const release = managed && (change?.release ?? servingRelease(getPluginVersion()));
       check?.();
       return { release, schema };
