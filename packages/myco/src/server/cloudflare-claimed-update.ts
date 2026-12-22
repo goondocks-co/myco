@@ -177,7 +177,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     options.reportActivation('attempted; outcome unknown');
     if (traffic.versionId !== candidate) {
       checkpoint({ stage: 'activating', activationSent: true });
-      await worker.deploy(candidate, (receipt.requestId || receipt.source) ? { workerName: record.workerName, predecessor: traffic.versionId! } : undefined);
+      await worker.deploy(candidate, { workerName: record.workerName, predecessor: traffic.versionId! });
     }
     const after = await confirmCloudflareActivation(bound, {
       workerName: record.workerName, versionId: candidate, schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: !receipt.codeOnly,

@@ -51,7 +51,7 @@ import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloud
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
 import { readOperator } from './cloudflare-operator.js';
-import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
+import { REQUEST_SCHEMA, updateEligibility } from '@goondocks/myco-shared/server-update';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyCloudflareSchema, migrationRefused } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
@@ -550,17 +550,23 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
       receipt = undefined;
     }
+    // Saved as closed only with the attempt that follows it, or once this program serves: until then a rerun must still find it.
+    let superseded: CloudflareUpdateReceipt | undefined;
     const changedBuild = receipt && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION);
-    const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission);
+    // The server holds no request for a first update by hand, so a newer program takes over its attempt itself.
+    const newer = !!receipt && updateEligibility(summary.releaseTarget, receipt.release, 'alpha') === 'newer';
+    const replaceClaimed = changedBuild && checked.claim !== null && (receipt?.source || admission || newer);
     if (receipt && changedBuild && !replaceClaimed) {
-      if (!receipt.source && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
+      // With no write hold and a schema at either end, nothing is part way: the newer program starts afresh.
+      const free = newer && checked.claim === null && [receipt.start, receipt.target].includes(checked.schema);
+      if (!receipt.source && !free && (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage))) {
         if (checked.claim !== null && checked.schema === receipt.start) {
           throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
         }
-        throw new CloudflareMaintenanceRefused(`This update must finish with Myco ${receipt.release} serving schema ${receipt.target}. With that release, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+        throw new CloudflareMaintenanceRefused(`This update needs Myco ${receipt.release} or a newer release, and this machine runs ${summary.releaseTarget}. Run myco update, then ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       requireCloudflareUpdateDatabase(checked, record, receipt);
-      persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
+      superseded = { ...receipt, stage: ['serving', 'released'].includes(receipt.stage) ? 'completed' : 'abandoned' };
       receipt = undefined;
     }
     if (receipt?.stage === 'rollback-serving' && receipt.migrationSent && checked.claim?.owner === receipt.owner
@@ -593,7 +599,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
           && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
           receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
         }
-        persist(saveCloudflareUpdate(record, receipt));
+        persist(saveCloudflareUpdate(superseded ? saveCloudflareUpdate(record, superseded) : record, receipt));
       }
     }
     if (options.sourceDeploy && !receipt) throw new Error('Source deployment needs a confirmed predecessor.');
@@ -673,6 +679,7 @@ const update = lifecycleOperation('update', async (options: LifecycleOptions & {
       }, uploadedVersion));
       summary.record = 'updated';
       await worker.triggers();
+      if (superseded) persist(saveCloudflareUpdate(record, superseded));
     }
     const backupCheck = backupCredentialNotice(await backupCredentialObservation({ ...bareCommand(options), workerName: record.workerName, readRetry: options.readRetry }), 'update');
     if (backupCheck !== null) options.report?.(backupCheck);

@@ -101,6 +101,8 @@ export async function operatorCommand(args: string[]) {
       return operateServer({ ...optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log }), replacement: attempt }, 'manual');
     case 'apply': return runServerProgram(options(), attempt ?? '');
     case 'daily': case 'contact': case 'hint': case 'recover': {
+      // Only a run that starts by itself needs the remembered folders: what a person starts keeps that person's own PATH.
+      if (kind === 'cloudflare') operatorState(kind).restorePath(home);
       if (attempt !== undefined) {
         const { operatorKick, operatorLog } = operatorState(kind);
         const claimed = withOperatorLock(home, kind, () => {

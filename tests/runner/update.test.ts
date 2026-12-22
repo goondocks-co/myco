@@ -596,7 +596,7 @@ it('restores the exact source marker and binary when the next local build fails 
   });
 });
 
-it('rejects a queued local journal digest with a trailing newline', () => {
+it('rejects a queued local journal digest with a trailing newline', async () => {
   const f = localFixture('local-digest-journal');
   f.queue();
   const file = path.join(f.home, 'runner', 'update.json');
@@ -604,6 +604,7 @@ it('rejects a queued local journal digest with a trailing newline', () => {
   state.requests['https://deployment.invalid'].localCandidate.sha256 += '\n';
   fs.writeFileSync(file, JSON.stringify(state));
   expect(readRunnerUpdateState(f.home).metadataFailure?.reason).toContain('Invalid runner update record');
+  expect(await outsideRunnerUpdate(f.home, async () => 'started')).toBe('started');
   expect(readRunnerUpdateState(f.home).requests).toBeUndefined();
 });
 

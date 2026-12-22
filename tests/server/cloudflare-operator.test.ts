@@ -531,6 +531,28 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       }
     }
 
+    // A first update by hand has no request on the server, so the newer program itself takes over what the older one left.
+    for (const left of ['broken', 'triggers', 'cleared']) {
+      const stuck = begin('first-' + left, SERVER_SCHEMA_VERSION - 1), said: string[] = [];
+      stuck.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
+      const hand = { ...stuck.operator('one'), report: (line: string) => said.push(line) };
+      fs.writeFileSync(stuck.file(left === 'triggers' ? left : 'broken'), '');
+      await expect(operateServer(hand, 'manual')).rejects.toThrow();
+      expect(said.join(' ')).toContain('run myco update on this machine');
+      const prior = readDeploymentRecord(hand.mycoHome)!.updateReceipts!.at(-1)!;
+      if (left === 'cleared') stuck.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+      setPluginVersion('1.9.0');
+      await expect(operateServer(hand, 'manual')).rejects.toThrow('or a newer release');
+      setPluginVersion('2.1.0');
+      fs.writeFileSync(stuck.file('upload'), '');
+      await expect(operateServer(hand, 'manual')).rejects.toThrow();
+      fs.rmSync(stuck.file('upload'), { force: true });
+      await operateServer(hand, 'manual');
+      setPluginVersion(release);
+      expect([stuck.one(claim), stuck.one(version), fs.readFileSync(stuck.file('probe'), 'utf8')]).toEqual([undefined, String(SERVER_SCHEMA_VERSION), '2.1.0']);
+      if (left === 'broken') expect(readDeploymentRecord(hand.mycoHome)?.updateReceipts).toMatchObject([{ owner: prior.owner, point: prior.point, predecessor: old, release: '2.1.0', stage: 'completed' }]);
+    }
+
     const offline = begin('offline', SERVER_SCHEMA_VERSION - 1);
     const operator = offline.operator('one');
     await operateServer(operator, 'setup');
@@ -588,6 +610,31 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     fs.rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+it.skipIf(process.platform === 'win32')('an unattended update finds Node where the person who set it up had it', async () => {
+  const root = allocateOwnedFixture('operator-path-');
+  const before = process.env.PATH;
+  const db = schemaSqlite();
+  process.env.CLOUDFLARE_API_TOKEN = 'fixture';
+  try {
+    const options = fixtureOptions(root, path.join(root, 'home'), db);
+    const [tools, empty, project, open] = ['tools', 'empty', 'node_modules/.bin', 'open'].map(name => path.join(root, name)) as [string, string, string, string];
+    for (const folder of [tools, empty, project, open]) fs.mkdirSync(folder, { recursive: true });
+    fs.chmodSync(open, 0o777);
+    fs.writeFileSync(path.join(tools, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(root, 'loop'), path.join(root, 'loop'));
+    process.env.PATH = [project, open, path.join(root, 'loop'), tools, before].join(path.delimiter);
+    await operateServer(options, 'setup');
+    process.env.PATH = empty;
+    await expect(operatorCommand(['daily', options.mycoHome])).rejects.toThrow('Node.js version check failed');
+    expect(process.env.PATH!.split(path.delimiter)[0]).toBe(tools);
+  } finally {
+    process.env.PATH = before;
+    delete process.env.CLOUDFLARE_API_TOKEN;
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('backs off before discovery and clears the delay on a successful detached kick', async () => {
   const home = allocateOwnedFixture('kick-');
