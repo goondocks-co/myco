@@ -132,6 +132,7 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
     if (!binding?.automaticPickup) return null;
   }
   const db = settled.db ?? await preflight(operator, options);
+  if (!options.local && (mode === 'manual' || mode === 'setup')) stateFor(options).rememberPath(home);
   if (mode === 'manual' && !binding && db.bootstrap && await outsideRunnerUpdate(home, db.bootstrap)) {
     if (options.ask && await consent(options.ask)) {
       const current = operatorFor(options);

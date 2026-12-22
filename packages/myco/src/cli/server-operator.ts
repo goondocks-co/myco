@@ -89,6 +89,7 @@ export async function operatorCommand(args: string[]) {
   const kind = args[0] === 'local' ? 'local' : 'cloudflare';
   const [action, home, attempt] = kind === 'local' ? args.slice(1) : args;
   if (!home || !path.isAbsolute(home)) throw new Error('Missing operator home.');
+  if (kind === 'cloudflare') operatorState(kind).restorePath(home);
   const options = () => {
     if (kind === 'local') return optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log });
     const record = peekDeploymentRecord(home);

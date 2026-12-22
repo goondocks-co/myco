@@ -589,6 +589,29 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
   }
 }, 60_000);
 
+it.skipIf(process.platform === 'win32')('an unattended update finds Node where the person who set it up had it', async () => {
+  const root = allocateOwnedFixture('operator-path-');
+  const before = process.env.PATH;
+  const db = schemaSqlite();
+  process.env.CLOUDFLARE_API_TOKEN = 'fixture';
+  try {
+    const options = fixtureOptions(root, path.join(root, 'home'), db);
+    const tools = path.join(root, 'tools'), empty = path.join(root, 'empty'), ran = path.join(root, 'ran');
+    for (const folder of [tools, empty]) fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(tools, 'node'), `#!/bin/sh\necho ran >> '${ran}'\nexit 1\n`, { mode: 0o755 });
+    process.env.PATH = [tools, before].join(path.delimiter);
+    await operateServer(options, 'setup');
+    process.env.PATH = empty;
+    await expect(operatorCommand(['daily', options.mycoHome])).rejects.toThrow('Node.js version check failed');
+    expect(fs.existsSync(ran)).toBe(true);
+  } finally {
+    process.env.PATH = before;
+    delete process.env.CLOUDFLARE_API_TOKEN;
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('backs off before discovery and clears the delay on a successful detached kick', async () => {
   const home = allocateOwnedFixture('kick-');
   fs.mkdirSync(path.dirname(operatorKick.file(home)), { recursive: true });

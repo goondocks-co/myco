@@ -240,7 +240,7 @@ Run `myco server update --target local` as the user who runs the local service. 
 
 If you run the server in a terminal without an installed service, stop it with Ctrl-C. Run `myco server update --target local` to migrate the volume with this machine’s program, then restart it with `myco server run --target local`.
 
-For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
+For Cloudflare, run `myco server update --target cloudflare`. It installs the newest release on the server's channel, whichever version this machine runs. The first run binds this machine as the server's operator, so run it at a terminal; a script can run it once the machine is bound. Each run at a terminal also records where Node and Wrangler are, so updates that start by themselves use the same ones. If you move either, run the command once more. Updating this machine alone does not update the Deployment. See [Updating Myco](upgrade.md) for member and runner updates.
 
 **Before a local storage-format change, make and verify a full backup and keep its recovery credentials.** An older binary refuses newer storage. Local storage has no D1 Time Travel; recover into a fresh directory with a compatible backup or apply a forward fix.
 

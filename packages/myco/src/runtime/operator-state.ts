@@ -129,6 +129,7 @@ export function operatorState(kind: Target) {
     time: z.number(), pid: z.number().int().positive(), failed: z.boolean().optional(),
   }), operatorHome);
   const bindingFile = localFile('operator.json', binding, operatorHome);
+  const operatorPath = localFile('operator-path.json', z.object({ path: word }), operatorHome);
   const stagedProgram = (release: string) => localFile('staged.json', z.object({ attempt: word, digest: word }),
     home => path.dirname(operatorProgram(home, release)));
   const attemptFile = localFile('attempt.json', journal, operatorHome);
@@ -139,6 +140,21 @@ export function operatorState(kind: Target) {
     const file = path.join(operatorHome(home), 'operator.log');
     const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trimEnd().split('\n').slice(1 - OPERATOR_LOG_LINES) : [];
     atomicWriteFileSync(file, [...previous, new Date().toISOString() + ' ' + event, ''].join('\n'), { mode: 0o600 });
+  }
+
+  /** Keep the `PATH` of a run that a person started and that reached the provider. */
+  const rememberPath = (home: string) => {
+    const folders = (process.env.PATH ?? '').split(path.delimiter).filter(folder => path.isAbsolute(folder));
+    if (folders.length > 0) operatorPath.write(home, { path: folders.join(path.delimiter) });
+  };
+
+  /** A desktop app or a service starts an unattended run with a short `PATH`: look where that person's tools were first. */
+  function restorePath(home: string) {
+    let known;
+    try { known = operatorPath.read(home)?.path; }
+    catch (error) { console.warn('Could not read where this machine’s update tools are:', error); }
+    if (!known) return;
+    process.env.PATH = [...new Set([known, process.env.PATH ?? ''].flatMap(value => value.split(path.delimiter)).filter(Boolean))].join(path.delimiter);
   }
 
   function recoveryBlocked(home: string) {
@@ -178,5 +194,5 @@ export function operatorState(kind: Target) {
   }
   const command = ['server', '__operator', ...(kind === 'local' ? ['local'] : [])];
   return { command, kind, operatorRecovery, operatorHome, operatorProgram, stagedProgram, bindingFile, attemptFile, operatorNotice, operatorKick, operatorLog,
-    recoveryBlocked, readAttempt, pruneOperatorPrograms };
+    rememberPath, restorePath, recoveryBlocked, readAttempt, pruneOperatorPrograms };
 }
