@@ -145,11 +145,11 @@ const UNCHECKED_ON_DATABASE: readonly ServerReadName[] = [SERVER_READS.storeChec
 
 /**
  * What the store checks, stored keys and automatic backups say about one line, and which of their reads failed. A key
- * runners work around stays in What needs you.
+ * runners work around, and a server update, stay in What needs you.
  */
 function serverFacts(key: LineKey, { server, unchecked, checking }: HealthFacts): Fact[] {
   const found = server.flatMap((item) => {
-    const on: LineKey | null = item.kind === 'stored_key' ? (item.waits ? 'runners' : null) : 'database';
+    const on: LineKey | null = item.kind === 'stored_key' ? (item.waits ? 'runners' : null) : item.kind === 'server_update' ? null : 'database';
     if (on !== key) return [];
     return [fact('attention', NEEDS_A_LOOK, `${serverItemWords(item).title}.`)];
   });

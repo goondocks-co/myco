@@ -4,11 +4,12 @@ import { ActionLink, Button, Disclosure, ErrorState, Link, LoadingState, ShowMor
 import { useInvitations, useManagedMembers, useMembers } from '../../../hooks/use-access';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useRunnerPages } from '../../../hooks/use-fleet';
+import { useStatus } from '../../../hooks/use-status';
 import type { RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { machinePath, PLACEMENT_PATH, runnerMachinePath, SETTINGS_SECTIONS } from '../../../routes/nav';
 import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
-import { useMachines, type Machine } from '../machines';
+import { releaseAge, reportedReleases, useMachines, type Machine } from '../machines';
 import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
@@ -67,8 +68,14 @@ function WhoIsHere() {
   );
 }
 
+/** That a machine is behind the server, for its line; null when it is not, or when what it runs is not known. */
+function behindWords(reported: readonly string[], serving: string | undefined): string | null {
+  const age = releaseAge(reported, serving);
+  return typeof age === 'object' ? `runs ${age.older}, older than this server’s ${serving}` : null;
+}
+
 /** One machine: what it captures, whether it also runs Myco's work, its verdict, and Manage, which opens its page. */
-function MachineRow({ machine, runners, runnersKnown, owner }: { machine: Machine; runners: readonly RunnerRow[]; runnersKnown: boolean; owner: string | null }) {
+function MachineRow({ machine, runners, runnersKnown, owner, serving }: { machine: Machine; runners: readonly RunnerRow[]; runnersKnown: boolean; owner: string | null; serving: string | undefined }) {
   const nameOf = useMemberNames();
   const verdict = machineVerdict(machine, runners, Date.now(), nameOf);
   const live = runners.filter((runner) => runner.state !== 'removed');
@@ -76,6 +83,7 @@ function MachineRow({ machine, runners, runnersKnown, owner }: { machine: Machin
     owner,
     machine.standing !== 'allowed' ? 'stopped capturing' : machine.capturedAgents.length === 0 ? 'has not captured an agent lately' : `captures ${machine.capturedAgents.map(harnessLabel).join(', ')}`,
     !runnersKnown ? 'whether it runs Myco’s work is unknown' : live.length > 0 ? `runs Myco’s work as ${live.map((runner) => runner.name).join(' and ')}` : null,
+    machine.standing === 'allowed' || live.length > 0 ? behindWords(reportedReleases(machine.release, live), serving) : null,
   ].filter(Boolean).join(' · ');
   return (
     <ListRow id={machine.machineId === null ? undefined : `machine-${machine.machineId}`} data="machine" name={machine.name} line={line.charAt(0).toUpperCase() + line.slice(1)}>
@@ -95,6 +103,7 @@ function Machines({ onAdd }: { onAdd: () => void }) {
   const isAdmin = permissionOf(me.data, 'people').allowed;
   const nameOf = useMemberNames();
   const machines = useMachines();
+  const serving = useStatus().data?.release;
   const runners = useRunnerPages({ all: true });
   const runnersKnown = runners.query.isSuccess && !runners.query.hasNextPage;
   const runnersOf = (machine: Machine) => runners.runners.filter((runner) => machine.machineId !== null && runner.machineId === machine.machineId);
@@ -108,7 +117,7 @@ function Machines({ onAdd }: { onAdd: () => void }) {
   // Runners on machines nobody signed in on: one row per bound machine, and one per registration with none bound.
   const unclaimed = isAdmin && allRead && runnersKnown ? runners.runners.filter((runner) => runner.machineId === null || !claimed.has(runner.machineId)) : [];
   const ownOnly = [...new Map(unclaimed.map((runner) => [runner.machineId ?? `runner:${runner.id}`, unclaimed.filter((other) => runner.machineId !== null && other.machineId === runner.machineId).concat(runner.machineId === null ? [runner] : [])])).entries()];
-  const row = (machine: Machine) => <MachineRow key={machine.key} machine={machine} runners={runnersOf(machine)} runnersKnown={runnersKnown} owner={owner(machine)} />;
+  const row = (machine: Machine) => <MachineRow key={machine.key} machine={machine} runners={runnersOf(machine)} runnersKnown={runnersKnown} owner={owner(machine)} serving={serving} />;
   return (
     <AdminSection id={PEOPLE_ANCHORS.machines} title={isAdmin ? 'Machines' : 'Your machines'} description={isAdmin ? 'Each machine that signed in or runs Myco’s work, whose it is, and what it is doing.' : 'The machines you signed in from, and what each is doing.'}>
       {machines.error != null && <ErrorState error={machines.error} onRetry={machines.retry} />}
@@ -119,9 +128,10 @@ function Machines({ onAdd }: { onAdd: () => void }) {
         {ownOnly.map(([key, group]) => {
           const verdict = machineVerdict(null, group);
           const first = group[0]!;
+          const behind = behindWords(reportedReleases(null, group), serving);
           return (
             <ListRow key={key} id={first.machineId === null ? `runner-${first.id}` : `machine-${first.machineId}`} data="runner-machine" name={group.map((runner) => runner.name).join(' and ')}
-              line={`Runs Myco’s work${group.length > 1 ? ` as ${group.length} runners` : ''}; nobody signed in on it to capture`}>
+              line={`Runs Myco’s work${group.length > 1 ? ` as ${group.length} runners` : ''}; nobody signed in on it to capture${behind === null ? '' : `; ${behind}`}`}>
               <StatusChip tone={VERDICT_TONE[verdict.tone] ?? 'neutral'}>{verdict.label}</StatusChip>
               <ActionLink to={first.machineId === null ? runnerMachinePath(first) : machinePath(first.machineId)}>Manage</ActionLink>
             </ListRow>

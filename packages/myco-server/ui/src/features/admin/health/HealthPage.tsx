@@ -12,12 +12,13 @@ import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, STORAGE_ADDRESS, UPKEEP
 import { NeedsYouPanel } from '../../today/NeedsYou';
 import { needsItems } from '../../today/server-items';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
+import { ServerUpdates } from './ServerUpdates';
 import { ServerWell } from './ServerWell';
 import type { HealthFacts } from './verdict';
 
 /**
- * `/status/health`: two questions. Is the server well, as one verdict over five lines; and what needs you, each item
- * with a way to finish it. The diagnostics file for an issue is at the foot. What Myco is doing is on Myco's work;
+ * `/status/health`: is the server well, as one verdict over five lines; which release it runs and how it is updated;
+ * and what needs you, each item with a way to finish it. The diagnostics file for an issue is at the foot. What Myco is doing is on Myco's work;
  * backups and upkeep are under Settings › Advanced, and whether Myco is helping has its own page.
  */
 export function HealthPage() {
@@ -51,6 +52,7 @@ export function HealthPage() {
       actions={<ActionLink to={WORK_SUFFIX}>What Myco is doing, and its runners →</ActionLink>}
     >
       <ServerWell facts={facts} reading={status.pending} onRetry={retry} />
+      <ServerUpdates now={now} />
       <section id={HEALTH_ANCHORS.needsYou} aria-label="What needs you" className="scroll-mt-s6">
         <NeedsYouPanel {...needsYou} title="What needs you" />
       </section>

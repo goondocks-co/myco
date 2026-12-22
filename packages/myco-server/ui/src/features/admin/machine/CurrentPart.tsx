@@ -2,9 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { Button, ErrorState } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
+import { useStatus } from '../../../hooks/use-status';
 import { postJson, type RunnerRow } from '../../../lib/api';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
-import type { Machine } from '../machines';
+import { releaseAge, type Machine } from '../machines';
 import { MachineUpdates } from '../people/MachineUpdates';
 import { refreshFleet } from '../runners/refresh-fleet';
 
@@ -17,11 +18,14 @@ const RESULT_WORDS = { updated: 'Updated', no_update: 'Already current', rolled_
 export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | null; runners: readonly RunnerRow[]; viewerId: string | null }) {
   const signedIn = claim !== null && claim.standing === 'allowed' && claim.machineId !== null;
   const running = runners.filter((runner) => runner.state !== 'removed');
+  const serving = useStatus().data?.release;
   if (!signedIn && running.length === 0) return null;
   return (
     <AdminSection id="current" title="How does it stay current?">
       <RowCard label="How does it stay current?">
-        {running.map((runner) => <RunnerRelease key={runner.id} runner={runner} />)}
+        {running.map((runner) => <RunnerRelease key={runner.id} runner={runner} serving={serving} />)}
+        {signedIn && <SettingRow setting="machine-release" label={claim.release === null ? 'Its release is unknown' : `Its Myco is on ${claim.release}`}
+          note={claim.release === null ? 'It has not reported the release it runs.' : behindNote(claim.release, serving) ?? undefined} control={<span />} />}
         {signedIn && (claim.memberId === viewerId
           ? <SettingRow stacked setting="machine-updates" label="Its updates" note="What it last reported, and a change for it to pick up." control={<MachineUpdates machineId={claim.machineId!} name={claim.name} />} />
           : <SettingRow setting="machine-updates" label="Its updates" note="Whether it updates itself, and from which releases, is for its member to change." control={<span />} />)}
@@ -30,8 +34,12 @@ export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | nul
   );
 }
 
+/** That a release is behind the server's, or null when it is not or cannot be compared. */
+const behindNote = (release: string, serving: string | undefined): string | null =>
+  (typeof releaseAge([release], serving) === 'object' ? `Older than this server, which runs ${serving}. Run myco update on it.` : null);
+
 /** The release its runner reported, whether a newer one is out, and a way to update it between runs. */
-function RunnerRelease({ runner }: { runner: RunnerRow }) {
+function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string | undefined }) {
   const admin = useIsAdmin();
   const client = useQueryClient();
   const update = useMutation({ mutationFn: () => postJson(`/api/runners/${encodeURIComponent(runner.id)}/update`, {}), onSuccess: () => refreshFleet(client) });
@@ -39,6 +47,7 @@ function RunnerRelease({ runner }: { runner: RunnerRow }) {
   const state = runner.updateState;
   const blocked = runner.blockedVersion;
   const lines = [
+    runner.version === null ? null : behindNote(runner.version, serving),
     runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `It follows the ${runner.channel} releases and updates between runs.`,
     runner.updateAvailable === true ? `A newer release, ${runner.latestVersion}, is out.` : runner.updateMetadataUnavailable ? 'Whether a newer release is out is unknown.' : null,
     runner.lastCheckAt === null ? null : `It last checked for an update ${agoWords(runner.lastCheckAt)}.`,

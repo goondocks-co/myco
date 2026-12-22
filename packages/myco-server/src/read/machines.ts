@@ -18,6 +18,8 @@ export interface MachineRow {
   name: string | null;
   live: boolean;
   member: { id: string; label: string | null; revoked: boolean };
+  /** The Myco release its member last reported, or null while it has reported none. */
+  release: string | null;
   claimedAt: number;
   credentialCount: number;
   liveCredentialCount: number;
@@ -88,6 +90,7 @@ async function summarize(db: RelationalStore, nowMs: number, visible: readonly C
       machineId, name: row.label ?? cred?.live_label ?? null,
       live: liveCredentialCount > 0,
       member: { id: row.member_id, label: row.member_label, revoked: row.member_revoked_at != null },
+      release: row.release,
       claimedAt: row.claimed_at, credentialCount: Number(cred?.credential_count ?? 0), liveCredentialCount,
       ...(volume ? { bytesWritten: Number(cred?.bytes_written ?? 0) } : {}), firstSeenAt: Number(cred?.first_seen_at ?? row.claimed_at), standing,
       stoppedBy: standing === 'stopped' && cred?.newest_revoked_at != null && cred.newest_revoked_by != null ? String(cred.newest_revoked_by) : null,

@@ -1,7 +1,7 @@
 import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
+import { ApiError, deleteJson, fetchJson, isServerUpdating, patchJson, postJson, putJson } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList, QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
@@ -9,6 +9,7 @@ import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/m
 import type { SecretRow, SettingsAnswer, SecretsAnswer, TitlingBackfillProgress } from '../features/admin/settings/wire';
 import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer, RepositoryRow } from '../features/admin/project/wire';
 import { live } from '../lib/live';
+import { SERVER_UPDATE_KEY } from './use-server-update';
 export type { LeafRow, SecretRow } from '../features/admin/settings/wire';
 export type { RepositoryRow } from '../features/admin/project/wire';
 
@@ -66,6 +67,7 @@ export const isSettingsConflict = (error: unknown): error is ApiError => error i
 
 /** What the server said when it refused a settings change, in the person's words. */
 export function settingsRefusalText(err: unknown): string {
+  if (isServerUpdating(err)) return 'The server is updating. Try again when it finishes.';
   if (err instanceof ApiError) {
     const body = err.body as { error?: unknown; reason?: unknown; detail?: unknown } | null;
     if (body?.error === settingsWriteRefusal.key.conflict) return 'This changed since the page read it. Refresh before saving again.';
@@ -106,7 +108,8 @@ export function switchRefusalText(err: unknown): string {
 
 /** One mutation per settings act. A mutation that carries a secret keeps no copy once it has answered. */
 /** The other reads one setting's value changes. */
-const readsMovedBy = (leaf: string): string[] => leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress'] : [];
+const readsMovedBy = (leaf: string): string[] => leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress']
+  : leaf.startsWith('server.update.') ? [SERVER_UPDATE_KEY[0]] : [];
 
 export function useSettingsActions() {
   const client = useQueryClient();

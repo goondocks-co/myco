@@ -3,6 +3,7 @@ import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { first, read, readSet } from '../index.js';
 import { credentialLive } from '../liveness.js';
+import { memberRelease } from '../server-updates/requests.js';
 import { notTombstonedSql } from '../session-read-model.js';
 
 export interface ClaimRow {
@@ -12,9 +13,10 @@ export interface ClaimRow {
   label: string | null;
   member_label: string | null;
   member_revoked_at: number | null;
+  release: string | null;
 }
 
-const CLAIM_COLUMNS = 'mc.machine_id, mc.member_id, mc.claimed_at, mc.label, m.label AS member_label, m.revoked_at AS member_revoked_at';
+const CLAIM_COLUMNS = `mc.machine_id, mc.member_id, mc.claimed_at, mc.label, m.label AS member_label, m.revoked_at AS member_revoked_at, ${memberRelease('mc')} AS release`;
 const AFTER = (at: string, id: string): string => `AND (mc.claimed_at < ${at} OR (mc.claimed_at = ${at} AND mc.machine_id > ${id}))`;
 const ORDER = 'ORDER BY mc.claimed_at DESC, mc.machine_id ASC';
 

@@ -32,9 +32,9 @@ const holds = assertion<[version: string]>({
   detail: `CASE WHEN ${CLAIMED} THEN 'maintenance_claim' WHEN ${STAMP} IS NULL THEN 'schema_missing' ELSE 'schema_version' END`,
 }).bind(String(SERVER_SCHEMA_VERSION));
 
-const state = read<[], { version: string | null; claimed: number; deployment_id: string | null }>({
+const state = read<[], { version: string | null; claim: string | null; deployment_id: string | null }>({
   name: 'meta.writeFenceState',
-  sql: `SELECT ${STAMP} AS version, ${CLAIMED} AS claimed, (SELECT value FROM schema_meta WHERE key='deployment_id') AS deployment_id`,
+  sql: `SELECT ${STAMP} AS version, (SELECT value FROM schema_meta WHERE key='${MAINTENANCE_CLAIM_KEY}') AS claim, (SELECT value FROM schema_meta WHERE key='deployment_id') AS deployment_id`,
 });
 
 const REASONS: ReadonlySet<string> = new Set<FenceReason>(['schema_version', 'maintenance_claim', 'schema_missing']);
@@ -58,13 +58,14 @@ export function fenceOf(version: string | null, claimed: boolean): WriteFence {
   return { fenced: false };
 }
 
-/** One read of the stamp, the claim and the Deployment's identity; a store without `schema_meta` reads as fenced. */
-export async function readDeploymentFence(db: RelationalStore): Promise<{ fence: WriteFence; deploymentId: string | null }> {
+/** One read of the stamp, the claim as stored and the Deployment's identity; a store without `schema_meta` reads as fenced. */
+export async function readDeploymentFence(db: RelationalStore): Promise<{ fence: WriteFence; claim: string | null; deploymentId: string | null }> {
   try {
     const row = await first(db, state.bind());
-    return { fence: fenceOf(row?.version ?? null, row?.claimed === 1), deploymentId: row?.deployment_id ?? null };
+    const claim = row?.claim ?? null;
+    return { fence: fenceOf(row?.version ?? null, claim !== null), claim, deploymentId: row?.deployment_id ?? null };
   } catch (error) {
-    if (schemaMetaMissing(error)) return { fence: fenceOf(null, false), deploymentId: null };
+    if (schemaMetaMissing(error)) return { fence: fenceOf(null, false), claim: null, deploymentId: null };
     throw error;
   }
 }

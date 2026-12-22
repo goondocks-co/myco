@@ -6,6 +6,7 @@ import {
   Sidebar, StatusChip, useNavRail, useSearchShortcut, useShellMenu,
 } from '../design';
 import { Search as SearchPanel } from '../features/search/Search';
+import { ServerUpdatingNotice } from '../components/server-updating';
 import { useAttention } from '../hooks/use-attention';
 import { useUncaptured } from '../hooks/use-uncaptured';
 import { needsYouCount } from '../features/today/NeedsYou';
@@ -104,6 +105,7 @@ export function Shell() {
       {/* The page starts its own reads at once, beside the projects' read, rather than after it: a page that needs a
           project's name shows it when the list arrives, and one whose project the list lacks says not found then. */}
       <LiveRefresh projectId={current?.projectId ?? null} enabled={inPath === null || projects.data !== undefined} />
+      <ServerUpdatingNotice admin={admin} />
       {projects.isError ? <ErrorState error={projects.error} onRetry={() => void projects.refetch()} /> : <Outlet />}
     </AppShell>
   );

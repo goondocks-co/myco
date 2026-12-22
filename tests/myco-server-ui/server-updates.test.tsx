@@ -1,0 +1,162 @@
+/**
+ * Server updates on the dashboard: every word the contract can send has a sentence, an update is asked for and taken
+ * back in one place, and an update that holds the server is said once for the page, which then recovers by itself.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
+import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, serverUpdateContract, type ServerUpdateState, type UpdateConflict, type UpdateReason } from '@goondocks/myco-shared/server-update';
+import App from '../../packages/myco-server/ui/src/App';
+import { releaseAge, reportedReleases } from '../../packages/myco-server/ui/src/features/admin/machines';
+import { requestWords, updateRefusal } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
+import { serverUpdateItems } from '../../packages/myco-server/ui/src/features/today/server-items';
+import { receiveServerUpdate } from '../../packages/myco-server/ui/src/hooks/use-server-update';
+import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
+import { createQueryClient } from '../../packages/myco-server/ui/src/lib/query-client';
+import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
+import { dashboardMe } from '../helpers/dashboard-permissions';
+import { serverUpdate, updateRequest } from '../helpers/server-update';
+
+const NOW = Date.now();
+const names = { machine: 'Studio', lastSeenAt: NOW - 3 * 3_600_000, now: NOW, member: () => 'you' };
+/** The state as this page decodes it, which is as the shared contract's receiver does. */
+const receive = (sent: ServerUpdateState) => {
+  const state = receiveServerUpdate(sent);
+  expect(state).toEqual(serverUpdateContract.receive.parse(sent));
+  return state;
+};
+/** A last request with any words a server might send. */
+const received = (over: Record<string, unknown>) => receive(serverUpdate(NOW, { lastRequest: { ...updateRequest(NOW), ...over } as never })).lastRequest!;
+const CODE = /[a-z]_[a-z]/;
+
+describe('an update in words', () => {
+  it('gives every state, result and reason its own plain sentence, with the server’s next step', () => {
+    const sentences = [
+      ...SERVER_UPDATE_STATES.filter((state) => state !== 'settled').map((state) => received({ state })),
+      ...SERVER_UPDATE_RESULTS.map((result) => received({ state: result === 'recovery_needed' ? 'accepted' : 'settled', result })),
+      ...(Object.keys(SERVER_UPDATE_STEPS) as UpdateReason[]).map((reason) => received({ state: 'settled', result: 'refused', reason, nextStep: SERVER_UPDATE_STEPS[reason] })),
+    ].map((request) => ({ request, words: requestWords(request, names) }));
+    for (const { request, words } of sentences) {
+      expect(`${words.answer} ${words.title} ${words.detail}`).not.toMatch(CODE);
+      if (typeof request.nextStep === 'string') expect(words.detail).toContain(request.nextStep);
+    }
+    expect(new Set(sentences.map(({ words }) => `${words.title} ${words.detail}`)).size).toBe(sentences.length);
+    expect(requestWords(received({}), names)).toMatchObject({ tone: 'neutral', detail: 'Waiting for Studio, last seen 3 h ago. The update starts when that machine is next in contact. You asked for it 1 min ago.' });
+    expect(requestWords(received({ requestedBy: null }), names).detail).toContain('Automatic updates asked for it 1 min ago.');
+  });
+
+  it('gives a state, result, reason or refusal it does not know a general sentence', () => {
+    for (const over of [{ state: 'on_hold' }, { state: 'settled', result: 'half_done' }, { state: 'settled', result: 'failed', reason: 'moon_phase' }]) {
+      const words = requestWords(received(over), names);
+      expect(words.detail).toMatch(/this page (?:knows|doesn’t know)/);
+      expect(`${words.answer} ${words.title} ${words.detail}`).not.toMatch(CODE);
+    }
+    expect(updateRefusal(new ApiError(409, { error: 'update_conflict', cause: 'moon_phase' }))).toBe('The server would not do that now. Look at what is shown now, then try again.');
+  });
+
+  it('words every refusal, showing the next step the server sends', () => {
+    const causes: Record<UpdateConflict['cause'], true> = {
+      manual_update: true, invalid_release: true, wrong_channel: true, invalid_serving_release: true, older_release: true,
+      no_operator: true, request_open: true, serving_mismatch: true, not_pending: true, observation_changed: true,
+    };
+    const said = Object.keys(causes).map((cause) => updateRefusal(new ApiError(409, { error: 'update_conflict', cause, nextStep: 'Do this next.' })));
+    expect(new Set(said).size).toBe(said.length);
+    for (const words of said) { expect(words).not.toMatch(CODE); expect(words).toContain('Do this next.'); }
+    expect(updateRefusal(new ApiError(503, { error: 'unavailable', reasonCode: SERVER_UPDATING }))).toBe('The server is updating.');
+  });
+
+  it('needs an administrator only while the last request failed or waits for recovery', () => {
+    const needs = (over: Record<string, unknown>, release = '2.0.0-alpha.44') => serverUpdateItems(receive(serverUpdate(NOW, { release, lastRequest: { ...updateRequest(NOW), ...over } as never }))).length;
+    expect([needs({ state: 'accepted', result: 'recovery_needed' }), needs({ state: 'settled', result: 'failed' })]).toEqual([1, 1]);
+    // An update run by command leaves the failed request as the last one; the server having reached its release ends it.
+    expect([needs({ state: 'settled', result: 'failed' }, '2.0.0-alpha.45'), needs({ state: 'accepted', result: 'recovery_needed' }, '2.0.0-alpha.45')]).toEqual([0, 1]);
+    expect([needs({}), needs({ state: 'settled', result: 'updated' }), needs({ state: 'settled', result: 'refused' }), serverUpdateItems(serverUpdate(NOW)).length]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('calls a machine older only by a release it reported', () => {
+    const runner = (version: string | null, state: 'enabled' | 'removed' = 'enabled') => ({ version, state });
+    expect(releaseAge(reportedReleases('2.0.0-alpha.9', []), '2.0.0-alpha.44')).toEqual({ older: '2.0.0-alpha.9' });
+    expect(releaseAge(reportedReleases('2.0.0-alpha.44', [runner('2.0.0-alpha.43')]), '2.0.0-alpha.44')).toEqual({ older: '2.0.0-alpha.43' });
+    expect(releaseAge(reportedReleases('2.0.0', [runner('2.0.0-alpha.43', 'removed')]), '2.0.0-alpha.44')).toBe('current');
+    for (const [release, serving] of [[null, '2.0.0'], ['source', '2.0.0'], ['0.0.0-dev', '2.0.0'], ['nonsense', '2.0.0'], ['2.0.0', 'source'], ['2.0.0', undefined]] as const) {
+      expect(releaseAge(reportedReleases(release, []), serving)).toBe('unknown');
+    }
+  });
+});
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
+
+const ADMIN = { sub: '1', login: 'ada', member: { id: 'mem_q3Vb8xRk2LmT7wYz', label: 'Ada', role: 'admin' as const } };
+const UPDATING = () => Response.json({ error: 'unavailable', reasonCode: SERVER_UPDATING }, { status: 503, headers: { 'retry-after': '60' } });
+
+/** Health over a server whose update state the test holds, answering through `held` while it returns something. */
+function health(state: () => ServerUpdateState, post: (path: string, body: unknown) => Response, held: () => Response | null = () => null) {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'https://s');
+    const refused = held();
+    if (refused !== null) return refused;
+    if (init?.method === 'POST') return post(pathname, JSON.parse(String(init.body)));
+    if (pathname === '/auth/me') return Response.json(dashboardMe(ADMIN));
+    if (pathname === '/api/server/update') return Response.json(state());
+    if (pathname === '/api/projects') return Response.json({ projects: [] });
+    if (pathname === '/api/machines') return Response.json({ machines: [], cursor: null });
+    if (pathname === '/api/runners') return Response.json({ observedAt: NOW, runners: [], cursor: null });
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  const client = createQueryClient({ retryDelay: 5 });
+  render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={['/status/health']}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+  return client;
+}
+const part = () => screen.findByRole('group', { name: 'Server updates' });
+
+describe('Server updates on Health', () => {
+  it('asks for the newer release, then takes the waiting request back after saying what cancelling means', async () => {
+    let state = serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', automatic: true });
+    const posts: unknown[] = [];
+    health(() => state, (path, body) => {
+      posts.push([path, body]);
+      state = { ...state, lastRequest: updateRequest(NOW, path.endsWith('/cancel') ? { state: 'cancelled', cancelledAt: NOW, cancelledBy: ADMIN.member.id } : {}) };
+      return Response.json({ id: 'up_1' });
+    });
+    const updates = await part();
+    expect(updates.textContent).toContain('2.0.0-alpha.45 is available.');
+    fireEvent.click(within(updates).getByRole('button', { name: 'Update now' }));
+    await within(updates).findByText(/^Waiting for the machine that keeps this server up to date, last seen 3 h ago\./);
+    expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();
+    fireEvent.click(within(updates).getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('This means not now');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel the update' }));
+    await within(updates).findByText(/^You cancelled it just now\./);
+    expect(posts).toEqual([['/api/server/update', { release: '2.0.0-alpha.45', channel: 'alpha' }], ['/api/server/update/cancel', { id: 'up_1' }]]);
+  });
+
+  it('offers no Update now to a server that cannot update itself, and shows the server’s own sentence', async () => {
+    health(() => serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', manualUpdate: SERVER_UPDATE_STEPS.manual_update }), () => new Response(null, { status: 404 }));
+    const updates = await part();
+    expect(updates.textContent).toContain(SERVER_UPDATE_STEPS.manual_update);
+    expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();
+  });
+
+  it('says once that the server is updating, keeps what it read, and recovers by itself; no other 503 is an update', async () => {
+    let held: (() => Response) | null = null;
+    const client = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);
+    const updates = await part();
+    const failures = screen.queryAllByRole('alert').length;
+    held = UPDATING;
+    void client.refetchQueries({ type: 'active' });
+    await screen.findByText('The server is updating');
+    expect(screen.getAllByText('The server is updating')).toHaveLength(1);
+    expect(updates.textContent).toContain('This server runs 2.0.0-alpha.44');
+    expect(screen.queryAllByRole('alert').length).toBeLessThanOrEqual(failures);
+    held = null;
+    await waitFor(() => expect(screen.queryByText('The server is updating')).toBeNull());
+    held = () => Response.json({ error: 'unavailable' }, { status: 503 });
+    await client.refetchQueries({ queryKey: ['server-update'] });
+    await within(document.querySelector('section#updates') as HTMLElement).findByRole('alert');
+    expect(screen.queryByText('The server is updating')).toBeNull();
+  });
+});

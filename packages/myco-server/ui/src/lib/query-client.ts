@@ -1,5 +1,6 @@
 import { focusManager, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
-import { ApiError, SignedOutError } from './api';
+import { ApiError, isServerUpdating, SignedOutError } from './api';
+import { MOVING_MS } from './live';
 
 /** The query key the auth gate reads; every other query's 401 hands the view back to it. */
 export const ME_KEY = ['me'] as const;
@@ -27,13 +28,19 @@ export const viewerOf = ({ sub, owner, member, viewerScope }: Viewer): string =>
  * twice more while the tab is in view. A retry waits for the tab to be in view,
  * so one asked from a hidden tab would hold its page on the loading state for
  * as long as the tab stays hidden: there the failure is rendered at once, and
- * the refetch a returning tab makes asks again.
+ * the refetch a returning tab makes asks again. A server that says it is
+ * updating is asked until it answers, and a hidden tab waits: its reads keep
+ * what they held, and none of them fails.
  */
 export function shouldRetry(count: number, error: unknown): boolean {
+  if (isServerUpdating(error)) return true;
   if (error instanceof ApiError && error.status < 500) return false;
   if (!focusManager.isFocused()) return false;
   return count < 2;
 }
+
+/** How long before a failed read is asked again: an update at a steady pace, anything else after a growing wait. */
+const retryWait = (count: number, error: unknown): number => (isServerUpdating(error) ? MOVING_MS : Math.min(1_000 * 2 ** count, 30_000));
 
 export function createQueryClient(overrides: { retryDelay?: number } = {}): QueryClient {
   let viewer: string | null = null;
@@ -43,8 +50,13 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
   const askAgain = (error: unknown) => {
     if (error instanceof SignedOutError || (error instanceof ApiError && error.code === 'not_admin')) void client.invalidateQueries({ queryKey: ME_KEY });
   };
+  // A change an update refused starts the heartbeat's read, which meets the update too and says so for the whole page.
+  const refused = (error: unknown) => {
+    if (isServerUpdating(error)) void client.invalidateQueries({ queryKey: [WORK_NOW_KEY] });
+    else askAgain(error);
+  };
   const client: QueryClient = new QueryClient({
-    mutationCache: new MutationCache({ onError: askAgain }),
+    mutationCache: new MutationCache({ onError: refused }),
     queryCache: new QueryCache({
       onSuccess: (data, query) => {
         if (query.queryKey[0] === WORK_NOW_KEY) {
@@ -68,7 +80,7 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
       queries: {
         staleTime: 30_000,
         retry: shouldRetry,
-        ...(overrides.retryDelay === undefined ? {} : { retryDelay: overrides.retryDelay }),
+        retryDelay: overrides.retryDelay ?? retryWait,
       },
     },
   });

@@ -64,14 +64,16 @@ const request = async (env: unknown, sub: string | null, method: string, path: s
 };
 const ADMIN = '583231';
 
-type Machine = { machineId: string; name: string | null; live: boolean; member: { id: string }; capture: Array<{ agent: string | null; projectId: string }>; lastCaptureAt: number | null };
+type Machine = { release: string | null; machineId: string; name: string | null; live: boolean; member: { id: string }; capture: Array<{ agent: string | null; projectId: string }>; lastCaptureAt: number | null };
 const machines = async (env: unknown, sub: string): Promise<Machine[]> => ((await (await request(env, sub, 'GET', '/api/machines')).json()) as { machines: Machine[] }).machines;
 
 describe('the machines a member reads', () => {
   it('shows an admin every machine with its newest live credential label and recent captures', async () => {
-    const { env, now } = await seeded();
+    const { env, now, sqlite } = await seeded();
+    sqlite.run(`UPDATE machine_claims SET settings_cached_values = ? WHERE machine_id = 'm_admin'`, [JSON.stringify({ $updates: { release: '2.0.0-alpha.44' } })]);
     const read = await machines(env, ADMIN);
     expect(read.map((m) => m.machineId)).toEqual(['m_admin', 'm_gone', 'm_member']);
+    expect(read.map((m) => m.release)).toEqual(['2.0.0-alpha.44', null, null]);
     const admin = read.find((m) => m.machineId === 'm_admin')!;
     const member = read.find((m) => m.machineId === 'm_member')!;
     const gone = read.find((m) => m.machineId === 'm_gone')!;

@@ -1,7 +1,7 @@
 import type { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import type { BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import type { FleetQueue, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
-import { AUTOMATIC_HEADER, PRESENCE_PATH } from '@goondocks/myco-shared/live-marks';
+import { AUTOMATIC_HEADER, PRESENCE_PATH, SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
 
 /** A machine's reported harness wiring on Health. */
 export interface MachineHarnessHealth {
@@ -49,6 +49,10 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** Whether the server refused because an update holds its writes. No other failure says this, a 503 included. */
+export const isServerUpdating = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === 503 && error.reasonCode === SERVER_UPDATING;
 
 /** The server answered 401: there is no dashboard session. */
 export class SignedOutError extends ApiError {
@@ -146,6 +150,8 @@ export interface StatusResponse {
   /** How far the move of existing sessions to the current view format has come. */
   harnesses?: MachineHarnessHealth[];
   database?: { readable: boolean };
+  /** The Myco release this server runs, or `source` for a development build. */
+  release?: string;
   schema: { expected: number; found: number | null; matches: boolean };
   /** The target this Deployment runs on, as it names itself (`cloudflare`, `bun`), or null when it has no platform descriptor. */
   target: string | null;

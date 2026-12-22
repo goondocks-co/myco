@@ -10,6 +10,7 @@ import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
  */
 import { importNoteWords, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { dashboardMe } from '../helpers/dashboard-permissions';
+import { serverUpdate } from '../helpers/server-update';
 import { hostedStorage, ROOMY_STORAGE } from '../helpers/storage-answer';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -79,6 +80,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
   '/api/recovery/exports': () => Response.json({ supported: false, reason: 'this Deployment runs no hosted recovery producer', schedule: { unreadable: 'not read' } }),
   '/api/work': () => Response.json({ window: { since: 0, until: 0 }, state: 'ready', summary: [], timeline: [], hasMore: false, cursor: null, maps: [], upkeep: { task: 'embedding-reconcile', lastSuccessAt: NOW - 3_600_000, failedInWindow: 2, unrecovered: null } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
+  '/api/server/update': () => Response.json(serverUpdate(NOW)),
   '/api/work/now': () => Response.json({ observedAt: NOW, scope: 'deployment', unavailable: [], marks: { runs: 'r', sessions: 's', knowledge: 'k', recovery: 'b', fleet: 'f' }, projects: { read: 1, total: 1, hasMore: false, cursor: null }, runningTotal: 1, runningHasMore: false,
     running: [{ runId: 'run_4f1c9a2e7b', projectId: MYCO, task: 'extract-curate', what: 'Learn from sessions', machine: 'homelab-mini', runnerId: null, heardAt: null, harness: 'codex', model: null, startedAt: NOW - 60_000, step: { words: 'Read session cards', at: NOW - 5_000 } }],
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
@@ -155,7 +157,7 @@ describe('Health', () => {
     mount();
     expect(await screen.findByRole('heading', { level: 1, name: 'Health' })).toBeTruthy();
     const page = document.querySelector('[data-admin-page="health"]')!;
-    expect([...page.querySelectorAll(':scope > section')].map((s) => s.id)).toEqual(['status', 'needs-you']);
+    expect([...page.querySelectorAll(':scope > section')].map((s) => s.id)).toEqual(['status', 'updates', 'needs-you']);
     expect((await screen.findByTestId('download-diagnostics')).getAttribute('href')).toBe('/api/diagnostics');
     const moved = page.querySelector('[data-health-moved]')!;
     expect([...moved.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([

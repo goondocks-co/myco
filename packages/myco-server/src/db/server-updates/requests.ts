@@ -31,10 +31,13 @@ export const requestServerUpdate = (db: RelationalStore, actor: string, now: num
 export const cancelServerUpdate = (db: RelationalStore, actor: string, now: number, id: string) =>
   first(db, cancel.bind(id, now, actor));
 
+/** The Myco release a machine's member last reported, off its claim under `alias`. */
+export const memberRelease = (alias: string): string => `json_extract(${alias}.settings_cached_values,'$."$updates".release')`;
+
 const operator = read<[], NonNullable<ServerUpdateState['operator']> & { newestRelease: string | null }>({
   name: 'serverUpdates.operator', sql: `SELECT o.machine_id machineId,o.member_id memberId,o.bound_at boundAt,
     o.last_seen_at lastSeenAt,o.newest_release newestRelease,
-    json_extract(c.settings_cached_values,'$."$updates".release') memberRelease
+    ${memberRelease('c')} memberRelease
     FROM server_operator o LEFT JOIN machine_claims c ON c.machine_id=o.machine_id AND c.member_id=o.member_id`,
 });
 const last = read<[], NonNullable<ServerUpdateState['lastRequest']>>({
