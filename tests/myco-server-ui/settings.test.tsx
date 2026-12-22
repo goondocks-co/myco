@@ -825,7 +825,7 @@ describe('Settings, in seven sections', () => {
     }));
     mount('/settings?tab=records');
 
-    const window = await screen.findByLabelText('Keep raw transcripts in active storage for');
+    const window = await screen.findByLabelText('Keep captured event text in the database for');
     expect((window as HTMLInputElement).value).toBe('30');
     fireEvent.change(window, { target: { value: '60' } });
     fireEvent.blur(window);
@@ -833,7 +833,7 @@ describe('Settings, in seven sections', () => {
     expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/retention.raw_days', body: { value: 60 } });
     expect(Object.keys(sent[0]!.body as object)).toEqual(['value']);
 
-    await waitFor(() => expect((screen.getByLabelText('Keep raw transcripts in active storage for') as HTMLInputElement).value).toBe('60'));
+    await waitFor(() => expect((screen.getByLabelText('Keep captured event text in the database for') as HTMLInputElement).value).toBe('60'));
     for (const [groupLabel, label, leaf] of [
       ['What sessions receive', 'Session-start instructions', 'instructions.template'],
       ['Importing past sessions', 'Reach back at most', 'import.window_days'],
@@ -1225,7 +1225,7 @@ describe('Advanced', () => {
     });
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('A scheduled backup pauses the dashboard while it runs');
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('Cloudflare can also put the database back to a recent point without one.');
-    expect(document.querySelector('[data-fold="kept"]')!.textContent).toContain('Raw transcripts move to archive after 30 days.');
+    expect(document.querySelector('[data-fold="kept"]')!.textContent).toContain('Captured event text moves to archive after 30 days.');
     expect(screen.queryByLabelText('Small jobs model')).toBeNull();
     cleanup();
     server(base({ '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }])) }));

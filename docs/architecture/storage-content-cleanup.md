@@ -16,7 +16,7 @@ Cleanup publishes only when removed inline bytes exceed projected metadata by mo
 
 Admins and the owner use `GET /api/storage-cleanup` for persisted state and retained-inline counts over one bounded omission page, and `PATCH /api/storage-cleanup` with `{"paused":true}` or `{"paused":false}` to control the job. The `retainedInlinePage` response names the examined count and next cursor. Pass its JSON cursor URL-encoded as `retainedAfter` to examine the next page; counts apply to that page. Both declarations use the shared RBAC engine; the pipeline's atomic admin write guard rechecks a mutation at execution. Pause increments the state revision and is checked at identity-page boundaries and before publication/adoption. It leaves the saved cursor, phase, counters, existing bundles and inline sources intact. Resume starts from that cursor. Capture and the other wake jobs continue while cleanup is paused. No member or run MCP administrative operation is added.
 
-`retention.raw_days` controls the hot raw window: default 30 days, range 1–3650. Existing finite `retention.transcripts` values remain effective, and an explicitly stored legacy zero holds archival. Settings authority guards policy changes. Raw events and parsed transcript segments remain readable after archival. Unparsed transcript bytes, continuations and open recovery holds delay hot release. Processed rows and archived bytes remain retained indefinitely.
+`retention.raw_days` controls the hot raw window: default 30 days, range 1–3650. Existing finite `retention.transcripts` values remain effective, and an explicitly stored legacy zero holds archival. Settings authority guards policy changes. Raw events remain readable after archival. Transcript pieces are not archived: each is an object in blob storage from the moment it is received, with one `transcript_segments` row, so there is nothing to move out of the database. Pieces archived by servers before schema 910 keep their `raw_archive_refs` row and stay readable. Processed rows and archived bytes remain retained indefinitely.
 
 | Reader | Archived representation |
 | --- | --- |
@@ -24,7 +24,7 @@ Admins and the owner use `GET /api/storage-cleanup` for persisted state and reta
 | Raw event capability | Exact entry after historical uploader and current membership admission; internal bundle objects are refused by generic raw blob routes |
 | Processed full-input API | Verified complete bundle entry or supported legacy inline/proved-blob representation |
 | Tool children and dashboard | Byte-safe prefix, full UTF-8 byte count, truncation and Full input link |
-| Raw transcript API | Uploader-only admission and private/no-store policy for hot or archived segments |
+| Raw transcript API | Uploader-only admission and private/no-store policy for every segment, including those an earlier server archived |
 | Search, turns, KPIs and release provenance | Existing processed text, identities, counts, classifications and file facts |
 | Additive backup/restore | Bundle/proof closure, exact object and entry verification, ID remapping and atomic adoption |
 | Full recovery | Snapshot and complete verified bundle/receipt object inventory, independent of the source store |
