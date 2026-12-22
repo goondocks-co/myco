@@ -1,8 +1,9 @@
 import { archiveRawSources } from '../core/raw-archive.js';
 import { measuredContentEnv, remainingContentBudget } from '../core/content-budget.js';
 /**
- * Raw retention archives eligible event bodies and parsed transcript segments
- * before clearing hot rows. The orphan audit releases aged objects only after
+ * Raw retention archives eligible event bodies before clearing them from their
+ * rows. A transcript piece is already an object with one small row, so it has
+ * nothing to move. The orphan audit releases aged objects only after
  * the shared reference catalogue proves that no surviving row names them.
  */
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
@@ -49,7 +50,7 @@ export async function observeTranscriptRetention(db: RelationalStore) {
 
 /**
  * Runs one bounded orphan page and one bounded raw archive page under the
- * effective age policy. Derived rows and unread transcript bytes remain held.
+ * effective age policy. Derived rows and transcript pieces are never touched.
  */
 /** A pass with more to archive is followed this long after, so a draining backlog stays a small share of a day's database reads. */
 export const RAW_RETENTION_CONTINUE_MS = 30_000;

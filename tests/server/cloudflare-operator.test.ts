@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, SERVER_UPDATE_PROTOCOL, type Observation,
+  acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
@@ -415,6 +415,7 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     const at = path.join(root, name);
     fs.mkdirSync(at);
     const file = (part: string) => path.join(at, part);
+    if (schema < REQUEST_SCHEMA) fs.writeFileSync(file('predecessor-schema'), String(schema));
     let live = db = budgetD1Database(file('database'));
     live.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
     const operator = (home: string) => {
@@ -446,7 +447,8 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     expect(equal.one('SELECT result value FROM server_update_requests')).toBe('no_update');
 
     for (const first of [true, false]) {
-      const server = begin(first ? 'first' : 'later', SERVER_SCHEMA_VERSION - 1);
+      const beforeSchema = first ? REQUEST_SCHEMA - 1 : SERVER_SCHEMA_VERSION - 1;
+      const server = begin(first ? 'first' : 'later', beforeSchema);
       if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
       const before = server.operator('one');
       if (!first) await operateServer(before, 'setup');
@@ -456,7 +458,7 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       expect(server.one(claim)).toBeTruthy();
       if (!first) await expect(operateServer(one, 'manual')).rejects.toThrow('Finish rollback');
       await rollbackServer(one);
-      expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(SERVER_SCHEMA_VERSION - 1)]);
+      expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(beforeSchema)]);
       await operateServer(one, 'manual');
       expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
     }
@@ -533,7 +535,7 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
 
     // A first update by hand has no request on the server, so the newer program itself takes over what the older one left.
     for (const left of ['broken', 'triggers', 'cleared']) {
-      const stuck = begin('first-' + left, SERVER_SCHEMA_VERSION - 1), said: string[] = [];
+      const stuck = begin('first-' + left, REQUEST_SCHEMA - 1), said: string[] = [];
       stuck.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
       const hand = { ...stuck.operator('one'), report: (line: string) => said.push(line) };
       fs.writeFileSync(stuck.file(left === 'triggers' ? left : 'broken'), '');

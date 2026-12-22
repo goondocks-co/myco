@@ -36,7 +36,6 @@ describe('hot event archive due work', () => {
     await withDocumentStores(async (db, adapter) => {
       const blobs = memoryBlobStore();
       await captureDocumentSession(db, 'project', 'fresh', { blobs });
-      await db.prepare('UPDATE raw_archive_state SET phase=2 WHERE id=1').run();
       const count = ARCHIVE_BUNDLE_ENTRIES + 3;
       await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
         INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision)
@@ -93,7 +92,6 @@ describe('hot event archive due work', () => {
     try {
       await setStorageCleanupPaused(f.db, true, NOW);
       f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
-      f.sqlite.run('UPDATE raw_archive_state SET phase=2 WHERE id=1');
       sessionOf(f, 'held');
       for (let i = 0; i < 1000; i++) eventOf(f, `held-${i}`, 'held', OLD - 1);
       const pacer = tickPacer();
@@ -131,7 +129,6 @@ describe('hot event archive due work', () => {
 
   it('archives a due event in the first pass no matter how many young rows sit before it in session order', async () => {
     const f = sqliteEnv();
-    f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 'aaa-young');
     sessionOf(f, 'zzz-due');
     for (let index = 0; index < 400; index += 1) eventOf(f, `young-${index}`, 'aaa-young', NOW);
@@ -146,7 +143,6 @@ describe('hot event archive due work', () => {
 
   it('passes by a session being deleted, archives the session behind it, and leaves its hot events to the deletion job', async () => {
     const f = sqliteEnv();
-    f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 'deleted');
     sessionOf(f, 'kept');
     for (let index = 0; index < 3; index += 1) eventOf(f, `deleted-${index}`, 'deleted', OLD);
@@ -165,7 +161,6 @@ describe('hot event archive due work', () => {
 
   it('refuses a bundle whose session is deleted after the pass selected it, and the event stays for the job', async () => {
     const f = sqliteEnv();
-    f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 'late');
     eventOf(f, 'late-1', 'late', OLD);
     const db = f.db;
@@ -185,7 +180,6 @@ describe('hot event archive due work', () => {
 
   it('never archives a body already held whole in the object store, which stays readable', async () => {
     const f = sqliteEnv();
-    f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 's');
     eventOf(f, 'stored', 's', OLD);
     f.sqlite.run(`UPDATE events SET payload_format='blob' WHERE event_id='stored'`);
@@ -196,7 +190,6 @@ describe('hot event archive due work', () => {
 
   it('passes a held session by the cursor and archives it after the cursor wraps', async () => {
     const f = sqliteEnv();
-    f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 'held');
     sessionOf(f, 'free');
     eventOf(f, 'held-1', 'held', OLD - 1);
@@ -223,7 +216,6 @@ describe('hot event archive due work', () => {
         const db = await mf.getD1Database(fixtures[i]!);
         await db.batch([
           db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?, ?, 1)').bind(PROJECT, PROJECT),
-          db.prepare('UPDATE raw_archive_state SET phase=2 WHERE id=1'),
           db.prepare("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')"),
         ]);
         await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?2)

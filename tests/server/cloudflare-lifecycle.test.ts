@@ -27,6 +27,7 @@ import { deployedWorkerSecretNames, ensureSecretsStore, findSecretsStore, readDe
 import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_INDEX_NAME, VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { MAINTENANCE_CLAIM_KEY } from '@myco-server-worker/db/meta/write-fence.js';
 import { operatorIdentity } from './helpers/wrangler.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
@@ -62,7 +63,7 @@ const storeSecretPage = (args: readonly string[]): CommandResult => {
   const table = ['┌──┬──┐', '│ Name │ ID │ Comment │ Scopes │', '├──┼──┤', ...rows.map((name) => `│ ${name} │ ${'e'.repeat(32)} │  │ workers │`), '└──┴──┘'];
   return { code: 0, stdout: `🔐 Listing secrets... (page: ${page})\n${table.join('\n')}`, stderr: '' };
 };
-const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunner => ({
+const runner = (over: Record<string, Partial<CommandResult>> = {}, initialSchema = SERVER_SCHEMA_VERSION - 1): CommandRunner => ({
   async run(_command, args, options) {
     if (_command === 'node') return { code: 0, stdout: 'v26.0.0', stderr: '' };
     const opts = options as { input?: string; cwd?: string } | undefined;
@@ -86,7 +87,7 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
       const answer = over['d1 execute'];
       if (answer?.code) return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' };
       const value = answer?.stdout === undefined
-        ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1)
+        ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : initialSchema)
         : JSON.parse(answer.stdout)[0].results[0]?.value;
       const claim = budgetDb.query('SELECT value FROM schema_meta WHERE key = ?').get(MAINTENANCE_CLAIM_KEY) as { value: string } | null;
       return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null, deploymentId: (budgetDb.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string }).value }]), stderr: '' };
@@ -241,10 +242,11 @@ it('resumes create after a CPU refusal and carries the account fact through crea
     expect(retry.printed).toContain('still refuses');
     paid = true;
     // First hand-run update on a database that still needs the request tables.
+    calls = [];
     fake = runner({
       'whoami --json': { stdout: JSON.stringify(operatorIdentity(ACCOUNT)) },
       'd1 list --json': { stdout: JSON.stringify([{ name: 'myco-server', uuid: DB_ID }]) },
-    });
+    }, REQUEST_SCHEMA - 1);
     const applied = await drive(['update', '--target', 'cloudflare', '--cpu-limit'], provider);
     expect(applied.exited, applied.printed).toBe(false);
   } finally {

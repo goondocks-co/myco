@@ -107,8 +107,6 @@ export const storageCleanupParity: ParityScenario = {
       expect(afterPause.state[field]).toEqual(pausedState[field]);
     await control(false);
     // The fixture represents a processed transcript and an old raw source while keeping real HTTP upload provenance.
-    await ageRows(target, { table: 'transcript_segments', column: 'received_at', byMs: 2 * DAY_MS, match: { project_id: target.projectId, transcript_id: transcriptId } });
-    for (const column of ['received_at', 'eligible_at']) await ageRows(target, { table: 'raw_archive_refs', column, byMs: 2 * DAY_MS, match: { project_id: target.projectId, source_kind: 'transcript', transcript_id: transcriptId } });
     expect((await putSetting(target, 'retention.raw_days', 1)).status).toBe(200);
 
     // Stored source preservation: archival clears the hot payload only after retaining the response identity.
@@ -116,10 +114,8 @@ export const storageCleanupParity: ParityScenario = {
     let done = false;
     for (let pass = 0; pass < 16; pass += 1) {
       await wake();
-      const response = await rawGet(transcriptPath);
-      const state = await response.json() as { transcripts: Array<{ segments: Array<{ availability: string }> }> };
       const source = await eventState();
-      done = state.transcripts.some(row => row.segments.some(segment => segment.availability === 'archived')) && source?.payload_format === 'archived' && source.payload_bytes === 0;
+      done = source?.payload_format === 'archived' && source.payload_bytes === 0;
       if (done) break;
     }
     expect(done).toBe(true);
@@ -142,7 +138,7 @@ export const storageCleanupParity: ParityScenario = {
 
     const uploaderTranscript = await rawGet(transcriptPath);
     expect(uploaderTranscript.status).toBe(200);
-    expect(await uploaderTranscript.json()).toMatchObject({ transcripts: [{ transcriptId, segments: [{ blobKey: rawKey, availability: 'archived' }] }] });
+    expect(await uploaderTranscript.json()).toMatchObject({ transcripts: [{ transcriptId, segments: [{ blobKey: rawKey, availability: 'hot' }] }] });
     expect((await ownerGet(transcriptPath)).status).toBe(404);
     expect(await (await rawGet(rawPath)).text()).toBe(rawText);
     expect((await ownerGet(rawPath)).status).toBe(404);

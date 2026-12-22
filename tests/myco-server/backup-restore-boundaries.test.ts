@@ -137,8 +137,8 @@ test('a backup whose index write fails retains durable release ownership for the
   });
 });
 
-test('restoring a hot transcript range after archival keeps one selected range', async () => {
-  const { archiveRawSources } = await import('@myco-server-worker/core/raw-archive.js');
+test('restoring a transcript piece an earlier server had archived keeps one selected range', async () => {
+  const { archiveRawSources: earlierArchive } = await import('../fixtures/vault-evolution/pre-pause-archive.js');
   const { pageSegments } = await import('@myco-server-worker/read/transcript.js');
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), now = Date.now();
@@ -151,9 +151,10 @@ test('restoring a hot transcript range after archival keeps one selected range',
       SELECT t.project_id,t.transcript_id,d.generation,t.session_id,?,'source-record-v1',1,'active',? FROM transcripts t
       JOIN session_documents d ON d.project_id=t.project_id AND d.session_id=t.session_id WHERE t.transcript_id=?`)
       .bind(text.length, now, transcript).run();
+    await db.prepare('UPDATE transcripts SET parsed_offset=? WHERE transcript_id=?').bind(text.length, transcript).run();
     const clock = spyOn(Date, 'now').mockReturnValue(now);
     try {
-      for (let pass = 0; pass < 8; pass++) await archiveRawSources(env, now + 100 * 86_400_000,30);
+      for (let pass = 0; pass < 8; pass++) await earlierArchive(env, now + 100 * 86_400_000,30);
     } finally { clock.mockRestore(); }
     expect(await db.prepare('SELECT COUNT(*) n FROM transcript_segments').first(), target).toEqual({ n: 0 });
     const { planKind } = await import('@myco-server-worker/ingest/projections.js');

@@ -91,7 +91,6 @@ export async function documentBackup(): Promise<DocumentBackup> {
 export async function bundledBackup(sessions: number): Promise<DocumentBackup> {
   const source = sqliteEnv();
   try {
-    source.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     source.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_rs', 'restore', 1)`);
     for (let i = 0; i < sessions; i++) {
       const id = `ev_${String(i).padStart(5, '0')}`;

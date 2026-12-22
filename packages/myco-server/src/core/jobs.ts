@@ -206,7 +206,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   {
     name: RAW_RETENTION_JOB,
     runsThrough: 'idle',
-    converges: 'no raw transcript segment behind the parse cursor outlives the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; a segment inside the window or ahead of the cursor, and every derived row, is never pruned',
+    converges: 'no captured event keeps its text inside its row past the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; an event inside the window or held for learning, every transcript piece and every derived row are never pruned',
   },
   {
     name: SESSION_PACK_JOB,

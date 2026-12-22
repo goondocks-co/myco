@@ -14,6 +14,7 @@ import { cloudflareCredentialSource, deploymentRecordPath, readDeploymentRecord,
 import { THIN_LEARNING_ADMISSION_SQL } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { getPluginVersion } from '@myco/version.js';
+import { REQUEST_SCHEMA } from '@goondocks/myco-shared/server-update';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import type { CommandRunner, RunOptions } from '@myco/server/runner.js';
 import { budgetD1Database,budgetD1Reply } from '../server/helpers/budget-d1.js';
@@ -28,6 +29,8 @@ const LIVE = '22222222-2222-4333-8444-555555555555';
 const BOOKMARK = '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683';
 const PRIVATE_TOKEN = 'q7Zp9Kv2Mx8Rn5Wy3Hd6Ts4Ua1Bc0LfQ';
 const AUTH_ERROR = 'Authentication error [code: 10000]';
+const LEGACY_UPDATE_SCHEMA = REQUEST_SCHEMA - 1;
+const LEGACY_MULTI_STEP_SCHEMA = Math.min(LEGACY_UPDATE_SCHEMA, SERVER_SCHEMA_VERSION - 2);
 let root: string;
 let previous: Record<string, string | undefined>;
 let cwd: string;
@@ -129,7 +132,7 @@ beforeEach(() => {
   }
   cwd = process.cwd();
   process.chdir(root);
-  schema = SERVER_SCHEMA_VERSION - 1;
+  schema = LEGACY_UPDATE_SCHEMA;
   worker = RECORDED;
   failure = undefined;
   createVector = false;
@@ -368,7 +371,7 @@ Private debug: ${PRIVATE_TOKEN}`;
   it('allows a CI token with the required permissions and records applied schema and release', async () => {
     process.env.CLOUDFLARE_API_TOKEN = PRIVATE_TOKEN;
     const text = await drive('update');
-    expect(text).toContain(`from 2.0.0-alpha.1/${SERVER_SCHEMA_VERSION - 1} to ${getPluginVersion()}/${SERVER_SCHEMA_VERSION}`);
+    expect(text).toContain(`from 2.0.0-alpha.1/${LEGACY_UPDATE_SCHEMA} to ${getPluginVersion()}/${SERVER_SCHEMA_VERSION}`);
     expect(text).toContain('Schema: applied');
     expect(text).toContain('Worker: applied');
     expect(text).toContain('Local deployment record: updated');
@@ -422,10 +425,10 @@ Private debug: ${PRIVATE_TOKEN}`;
     expect(exitCode).toBe(1);
   });
 
-  for (const steps of [1, 2]) {
+  for (const before of [LEGACY_UPDATE_SCHEMA, LEGACY_UPDATE_SCHEMA - 1]) {
+    const steps = SERVER_SCHEMA_VERSION - before;
     it(`continues after a failed ${steps}-step migration apply when live schema confirms the target`, async () => {
-      schema = SERVER_SCHEMA_VERSION - steps;
-      const before = schema;
+      schema = before;
       failure = 'd1 migrations';
       failureMessage = 'D1 DB storage operation exceeded timeout which caused object to be reset. [code: 7429]';
       schemaOnMigrationFailure = SERVER_SCHEMA_VERSION;
@@ -446,8 +449,7 @@ Private debug: ${PRIVATE_TOKEN}`;
     });
 
     it(`reports a failed ${steps}-step apply with nothing applied when live schema is unchanged`, async () => {
-      schema = SERVER_SCHEMA_VERSION - steps;
-      const before = schema;
+      schema = before;
       failure = 'd1 migrations';
       failureMessage = 'internal error [code: 7500]';
       const text = await drive('update');
@@ -470,8 +472,8 @@ Private debug: ${PRIVATE_TOKEN}`;
   }
 
   for (const reached of [SERVER_SCHEMA_VERSION - 1, SERVER_SCHEMA_VERSION + 1]) {
-    it(`keeps a two-step apply outcome unknown when live schema reaches ${reached}`, async () => {
-      schema = SERVER_SCHEMA_VERSION - 2;
+    it(`keeps the apply outcome unknown when live schema reaches ${reached}`, async () => {
+      schema = LEGACY_MULTI_STEP_SCHEMA;
       const before = schema;
       failure = 'd1 migrations';
       failureMessage = 'internal error [code: 7500]';
@@ -495,7 +497,7 @@ Private debug: ${PRIVATE_TOKEN}`;
   }
 
   it('keeps an observed intermediate schema unknown even when the migration reports an authentication refusal', async () => {
-    schema = SERVER_SCHEMA_VERSION - 2;
+    schema = LEGACY_MULTI_STEP_SCHEMA;
     failure = 'd1 migrations';
     schemaOnMigrationFailure = SERVER_SCHEMA_VERSION - 1;
     const text = await drive('update');
@@ -523,7 +525,7 @@ Private debug: ${PRIVATE_TOKEN}`;
   it('reports the applied schema separately from a permanent activation refusal', async () => {
     failure = 'versions deploy';
     const text = await drive('update');
-    expect(text).toContain(`from 2.0.0-alpha.1/${SERVER_SCHEMA_VERSION - 1} to unknown/${SERVER_SCHEMA_VERSION}`);
+    expect(text).toContain(`from 2.0.0-alpha.1/${LEGACY_UPDATE_SCHEMA} to unknown/${SERVER_SCHEMA_VERSION}`);
     expect(text).toContain('Schema: applied');
     expect(text).toContain('Worker: stopped: Worker refused');
     expect(text).toContain('Workers Scripts Edit');

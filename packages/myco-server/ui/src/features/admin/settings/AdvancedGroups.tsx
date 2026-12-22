@@ -115,7 +115,7 @@ function keptSummary(rows: ReadonlyMap<string, LeafRow>): string {
   const raw = numberOf(rows, 'retention.raw_days');
   const runs = numberOf(rows, 'agent.run_retention_days');
   return [
-    raw === null ? 'Raw transcripts stay where they are.' : `Raw transcripts move to archive after ${plural(raw, 'day')}.`,
+    raw === null ? 'Captured event text stays in the database.' : `Captured event text moves to archive after ${plural(raw, 'day')}.`,
     runs === null ? null : `The record of each task Myco ran is kept for ${plural(runs, 'day')}.`,
     'Sessions, knowledge and plans are kept for good.',
   ].filter((line) => line !== null).join(' ');
