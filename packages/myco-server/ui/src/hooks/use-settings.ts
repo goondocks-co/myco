@@ -357,7 +357,7 @@ export function useSetTitlingBackfill() {
       if (revision === undefined) throw new Error('Read settings before changing titling');
       return putJson<TitlingBackfillProgress>('/api/titling-backfill', { enabled }, { 'if-match': String(revision) });
     },
-    onError: async () => { await Promise.all(['settings', 'titling-backfill'].map(key => client.invalidateQueries({ queryKey: [key] }))); },
+    onError: () => { for (const key of ['settings', 'titling-backfill']) void client.invalidateQueries({ queryKey: [key] }); },
     onSuccess: (data) => { client.setQueryData([...TITLING_KEY], data); void client.invalidateQueries({ queryKey: ['settings'] }); },
   });
 }

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseMutationOptions } from '
 import { ApiError, fetchJson, SignedOutError } from '../lib/api';
 import { ME_KEY } from '../lib/query-client';
 import { live } from '../lib/live';
+import { unlessUpdating } from '../lib/update-wait';
 
 /** `GET /auth/me`: the signed-in account and the member it is linked to, or null. A 401 is the signed-out state. */
 export interface Me {
@@ -59,7 +60,7 @@ export function useIsAdmin(): boolean {
   return permissionOf(useMe().data, 'settings').allowed;
 }
 
-/** Identity-changing writes retain their outcome while the shared identity owns refresh failure. */
+/** Identity-changing writes retain their outcome while the shared identity owns refresh failure, and do not wait for it through an update. */
 export function useIdentityMutation<TData, TVariables>(options: Omit<UseMutationOptions<TData, Error, TVariables>, 'mutationFn'> & { mutationFn: (variables: TVariables) => Promise<TData> }) {
   const client = useQueryClient();
   return useMutation({
@@ -68,7 +69,7 @@ export function useIdentityMutation<TData, TVariables>(options: Omit<UseMutation
       const result = await options.mutationFn(variables);
       await client.cancelQueries({ queryKey: ME_KEY, exact: true });
       try {
-        await client.fetchQuery({ queryKey: ME_KEY, queryFn: ({ signal }) => fetchJson<Me>('/auth/me', signal), staleTime: 0 });
+        await unlessUpdating(client.fetchQuery({ queryKey: ME_KEY, queryFn: ({ signal }) => fetchJson<Me>('/auth/me', signal), staleTime: 0 }));
       } catch {
         await client.invalidateQueries({ queryKey: ME_KEY, exact: true, refetchType: 'none' });
       }

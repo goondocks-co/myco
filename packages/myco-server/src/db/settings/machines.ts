@@ -3,6 +3,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound, type Statement } from '../index.js';
+import { moveMachines } from '../meta/marks.js';
 import { CONNECT_ROOTS_LEAF, rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
 /** The machine's claimant is still the actor and still a live member: a claim revoked mid-request never writes. */
@@ -165,9 +166,10 @@ const consumeUpdate = write<[machine: string, member: string, report: string, or
       AND json_extract(settings_cached_values,'$."$updates".order')=?4
       AND json_extract(settings_cached_values,'$."$updates".requests."'||?5||'".id')=json_extract(?3,'$.requests."'||?5||'".id'))` });
 
-/** Keep an ordered report and consume only the requests that the accepted report confirms. */
-export const reportMachineUpdates = (db: RelationalStore, input: { machine: string; member: string; report: string; order: number }) =>
+/** Keep an ordered report and consume only the requests that the accepted report confirms. `moved` says it names another release than the last one. */
+export const reportMachineUpdates = (db: RelationalStore, input: { machine: string; member: string; report: string; order: number; moved: boolean }) =>
   commit(db, reportUpdates.bind(input.machine, input.member, input.report, input.order),
+    ...(input.moved ? [moveMachines.bind()] : []),
     ...MACHINE_UPDATE_LEAVES.map(leaf => consumeUpdate.bind(input.machine, input.member, input.report, input.order, leaf)));
 
 const LEAF_MOVED = refusalCode('machine_leaf_moved');

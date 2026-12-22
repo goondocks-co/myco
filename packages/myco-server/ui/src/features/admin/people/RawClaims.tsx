@@ -70,9 +70,9 @@ export function RawClaims({ nested = false }: { nested?: boolean }) {
       client.setQueryData(CLAIM_KEY, outcome.preview);
       await Promise.all([CLAIM_KEY[0], ...RAW_READS].map((key) => client.invalidateQueries({ queryKey: [key] })));
     },
-    onError: async () => {
+    onError: () => {
       setConfirmed(false);
-      await client.invalidateQueries({ queryKey: CLAIM_KEY });
+      void client.invalidateQueries({ queryKey: CLAIM_KEY });
     },
   });
   const total = preview.data?.projects.reduce((sum, project) => sum + project.kinds.reduce((n, kind) => n + kind.count, 0), 0) ?? 0;

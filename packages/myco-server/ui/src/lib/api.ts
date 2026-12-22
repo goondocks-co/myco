@@ -2,6 +2,7 @@ import type { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import type { BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import type { FleetQueue, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { AUTOMATIC_HEADER, PRESENCE_PATH, SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
+import { serverTarget } from '@goondocks/myco-shared/server-update-words';
 import { PROBE_MS, waitForUpdate } from './update-wait';
 
 /** A machine's reported harness wiring on Health. */
@@ -88,7 +89,7 @@ async function answered(path: string, init: RequestInit): Promise<Response> {
   if (!res.ok) {
     const after = Number(res.headers.get('retry-after') ?? Number.NaN);
     const error = new ApiError(res.status, await bodyOf(res), Number.isFinite(after) ? after * 1_000 : null);
-    if (isServerUpdating(error)) void waitForUpdate(error.retryAfterMs ?? PROBE_MS, stillUpdating);
+    if (isServerUpdating(error)) void waitForUpdate(error.retryAfterMs ?? PROBE_MS, stillUpdating, serverTarget(Reflect.get(Object(error.body), 'target')));
     throw error;
   }
   return res;

@@ -10,6 +10,7 @@ import { useIsAdmin } from '../../../hooks/use-me';
 import { settingsRefusalText, useSecrets, useSettingsActions } from '../../../hooks/use-settings';
 import { ApiError, fetchJson, postJson } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
+import { thenRead } from '../../../lib/query-client';
 import { refreshFleet } from '../runners/refresh-fleet';
 import { RunnerFallbackStatus } from '../RunnerFallbackStatus';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
@@ -133,7 +134,7 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
   const value = choices.length === 0 ? 'own' : choices.every((choice) => choice === choices[0]) && choices[0] !== null ? choices[0]! : '';
   const set = useMutation({
     mutationFn: (choice: RunnerCredentialChoice) => postJson('/api/runners/sign-in', { agent, choice }),
-    onSettled: () => refreshFleet(client),
+    ...thenRead(() => refreshFleet(client)),
   });
   const choose = (choice: string) => {
     setError(null);

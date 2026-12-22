@@ -229,7 +229,8 @@ export async function machineBlockFor(
   if (support.machineUpdateReport !== undefined) {
     const previous = claim.settings_cached_values === null ? null : machineUpdateReport(JSON.parse(claim.settings_cached_values)?.['$updates']);
     if (support.machineUpdateReport.order > (previous?.order ?? -1)) {
-      await reportMachineUpdates(db, { machine: machineId, member: memberId, report: JSON.stringify(support.machineUpdateReport), order: support.machineUpdateReport.order });
+      await reportMachineUpdates(db, { machine: machineId, member: memberId, report: JSON.stringify(support.machineUpdateReport), order: support.machineUpdateReport.order,
+        moved: support.machineUpdateReport.release !== previous?.release });
       changed = true;
     }
   }

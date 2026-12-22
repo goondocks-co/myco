@@ -14,6 +14,7 @@ import { useServerItems } from '../hooks/use-needs-you';
 import { LiveRefresh } from '../hooks/use-live';
 import { useIsAdmin, useMe } from '../hooks/use-me';
 import { useProjects } from '../hooks/use-projects';
+import { useNow } from '../hooks/use-today';
 import { readLastProject, rememberProject } from '../lib/project-memory';
 import { memberDisplayName } from '../lib/member-name';
 import { signOut } from '../lib/session';
@@ -167,7 +168,7 @@ function ShellSidebar({ pages, admin, account, onSearch }: ShellSidebarProps) {
 function NeedsYouCount() {
   const attention = useAttention({ enabled: true });
   const repositories = useUncaptured({ enabled: true });
-  const server = useServerItems({ enabled: true });
+  const server = useServerItems({ enabled: true, now: useNow() });
   const count = needsYouCount(attention.data, repositories.data?.items, server.items);
   if (count === 0) return null;
   return (

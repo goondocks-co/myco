@@ -120,8 +120,9 @@ interface WorkNowAnswer {
    * any session receives capture or closes unlearned; `knowledge` when a spore is written, edited, retired or deleted
    * (the per-Project spore revision the spore triggers keep) or a plan changes; `recovery` when a backup attempt starts,
    * advances or settles, `attention` when a notice of the server's appears or clears and `updates` when a server update is
-   * asked for, moves or ends, a release is seen, or the channel or automatic switch changes, all told to an administrator
-   * alone; `fleet` when a runner comes, goes, pauses or takes a run. A member's move only for the Projects they may see.
+   * asked for, moves or ends, a release is seen, the channel or automatic switch changes, or the operator's last contact is ten minutes on, all told to an administrator
+   * alone; `fleet` when a runner comes, goes, pauses, takes a run or reports another release, and for an administrator
+   * when any machine does. A member's move only for the Projects they may see.
    * The dashboard re-reads a page's other reads only when the mark they follow moves.
    */
   marks: Marks;
@@ -437,7 +438,8 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
       ...(marks.attention === undefined ? {} : { attention: marks.attention }),
       ...(updates === null ? {} : { updates }),
       ...(admin ? { recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}` } : {}),
-      fleet: fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}`).join('|'),
+      fleet: [...(marks.machines === undefined ? [] : [marks.machines]),
+        ...fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}:${row.runnerDetails?.version ?? ''}`)].join('|'),
     },
   };
 }

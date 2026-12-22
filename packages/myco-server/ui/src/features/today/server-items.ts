@@ -3,11 +3,11 @@
  * stored key that was rejected, an automatic backup attempt that failed, and a server update that did not go through.
  * Each is said as one "Needs you" item with a way to finish it and, where the product has one, a way to decline it.
  */
-import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
+import { olderThanServing, serverCommand, serverTarget } from '@goondocks/myco-shared/server-update-words';
 import { storedKeyFailureTitle, type RunnerFallbackReason } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
-import { UPDATE_COMMAND } from '../admin/health/update-words';
+import { possiblyStuck } from '../admin/health/update-words';
 import type { CheckStatus, MaintenanceAnswer, MaintenanceOutcome, RecoveryStatus, ServerUpdateState } from '../admin/health/wire';
 import { attemptWords, CHECK_TITLES, findingWords, latestWords, outcomeWords } from '../admin/health/words';
 import type { StatusResponse } from '../../lib/api';
@@ -24,7 +24,7 @@ export type ServerItem =
   | { kind: 'stored_key'; tone: 'bad'; slot: SecretSlotName; failure: RunnerFallbackReason; runners: Array<{ id: string; name: string }>; waits: boolean }
   /** `overdue` is the attention answer's overdue backup, said with the failure as one item. */
   | { kind: 'backup_failed'; tone: 'bad'; recovery: Producer; overdue?: Overdue }
-  | { kind: 'server_update'; tone: 'bad'; release: string; recovery: boolean };
+  | { kind: 'server_update'; tone: 'bad' | 'warn'; release: string; standing: 'failed' | 'recovery' | 'stuck'; command: string };
 
 /** The reads the server-side items come from, by what each checks, as "Needs you" names them. */
 export const SERVER_READS = { storeChecks: 'store checks', storedKeys: 'stored keys', backups: 'automatic backups', updates: 'server updates' } as const;
@@ -86,16 +86,16 @@ export function backupFailedItems(answer: RecoveryStatus | undefined): ServerIte
 }
 
 /**
- * The last server update, when it failed or waits for recovery. The server names only its newest request, so a later one
- * replaces it, an update run by command included; a failure is also past once the server runs a newer release than it named.
+ * The last server update, when it failed, waits for recovery or was accepted so long ago that it may be stuck. The
+ * server names only its newest request, so a later one replaces it, an update run by command included; a failure is also past once the server runs a newer release than it named.
  * Running the very release that failed proves nothing: an update of the same release can fail too.
  */
-export function serverUpdateItems(state: ServerUpdateState | undefined): ServerItem[] {
+export function serverUpdateItems(state: ServerUpdateState | undefined, now: number): ServerItem[] {
   const last = state?.lastRequest;
   if (!state || !last) return [];
-  const recovery = last.result === 'recovery_needed';
-  if (!recovery && (last.result !== 'failed' || olderThanServing(last.release, state.release) === true)) return [];
-  return [{ kind: 'server_update', tone: 'bad', release: last.release, recovery }];
+  const standing = last.result === 'recovery_needed' ? 'recovery' : possiblyStuck(last, now) ? 'stuck'
+    : last.result === 'failed' && olderThanServing(last.release, state.release) !== true ? 'failed' : null;
+  return standing === null ? [] : [{ kind: 'server_update', tone: standing === 'stuck' ? 'warn' : 'bad', release: last.release, standing, command: serverCommand('update', serverTarget(state.target)) }];
 }
 
 /** Whether the automatic backup's schedule could not be read, so whether it is overdue or failing is not known. */
@@ -120,6 +120,13 @@ const listed = (names: readonly string[]): string => (names.length <= 1 ? names.
 const payerLink = (runners: ReadonlyArray<{ id: string; name: string }>) => (runners.length === 1
   ? { label: `Change who pays on ${runners[0]!.name}`, to: runnerPath(runners[0]!.id) }
   : { label: 'Change who pays on Runners', to: RUNNERS_PATH });
+
+/** A server update that needs someone, by how it stands: its title, and what became of it. */
+const UPDATE_STANDINGS = {
+  failed: ['The last server update failed', 'didn’t finish'],
+  recovery: ['A server update needs recovery', 'stopped part way'],
+  stuck: ['A server update may be stuck', 'started, and nothing has been heard of it since'],
+} as const;
 
 export function serverItemWords(item: ServerItem): NeedsYouWords {
   switch (item.kind) {
@@ -159,8 +166,8 @@ export function serverItemWords(item: ServerItem): NeedsYouWords {
     }
     case 'server_update':
       return {
-        title: item.recovery ? 'A server update needs recovery' : 'The last server update failed',
-        detail: `The update to ${item.release} ${item.recovery ? 'stopped part way' : 'didn’t finish'}. Run ${UPDATE_COMMAND} on the machine that keeps this server up to date.`,
+        title: UPDATE_STANDINGS[item.standing][0],
+        detail: `The update to ${item.release} ${UPDATE_STANDINGS[item.standing][1]}. Run ${item.command} on the machine that keeps this server up to date.`,
         action: { label: 'See the update, on Health', to: SERVER_UPDATES_ADDRESS },
       };
   }

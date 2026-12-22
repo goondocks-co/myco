@@ -1,4 +1,5 @@
 /** The words of a server update and how two releases compare, with no schema library, so the dashboard's bundle can carry them. */
+import type { OperatorTarget } from './github-app-setup.js';
 import { compareReleaseKeys, isDevelopmentVersion, releaseKey } from './release-policy.mjs';
 
 export const SERVER_UPDATE_STATES = ['pending', 'accepted', 'cancelled', 'settled'] as const;
@@ -19,6 +20,24 @@ export const SERVER_UPDATE_STEPS = {
   abandoned: 'Run myco server update on the operator machine to update again.',
 } as const;
 export type UpdateReason = keyof typeof SERVER_UPDATE_STEPS;
+
+export const SERVER_TARGETS = ['local', 'cloudflare'] as const satisfies readonly OperatorTarget[];
+/** The target a server says it is, or null where it says none this build knows. */
+export const serverTarget = (said: unknown): OperatorTarget | null => SERVER_TARGETS.find((target) => target === said) ?? null;
+/** A server command as it is typed on the operator machine, bare only where the target is not known. */
+export const serverCommand = (verb: 'update' | 'status', target: OperatorTarget | null): string => `myco server ${verb}${target === null ? '' : ` --target ${target}`}`;
+/** A stored next step as the server answers it, its command naming the target: a machine that keeps two servers refuses the bare one. */
+export const targetedStep = (step: string, target: OperatorTarget | null): string =>
+  step.replace(serverCommand('update', null), serverCommand('update', target));
+/** Every next step a server can send. */
+export const SERVER_UPDATE_STEP_WORDS: readonly string[] = [...new Set(Object.values(SERVER_UPDATE_STEPS)
+  .flatMap((step) => [null, ...SERVER_TARGETS].map((target) => targetedStep(step, target))))];
+/**
+ * How long an accepted update may go without a result before it is said to be possibly stuck: about a minute of work,
+ * up to three waiting for runners and up to ten of Worker retries.
+ */
+export const UPDATE_OVERDUE_MS = 15 * 60_000;
+
 export const servingRelease = (version: string) => isDevelopmentVersion(version) ? 'source' : version;
 
 /** Whether a release a machine reported is older than the serving one, or null where either names no release to compare. */

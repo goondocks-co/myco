@@ -18,7 +18,7 @@ import { useUncaptured } from './use-uncaptured';
  * a failed automatic backup and a server update that did not go through. A failed refresh keeps what was read and names the read; a store check's finding
  * stays while a new run of it is under way.
  */
-export function useServerItems({ enabled }: { enabled: boolean }): ServerItemsRead & { refetch: () => void } {
+export function useServerItems({ enabled, now }: { enabled: boolean; now: number }): ServerItemsRead & { refetch: () => void } {
   const statusQuery = useStatus({ enabled });
   const maintenanceQuery = useMaintenance({ enabled });
   const recoveryQuery = useRecovery({ enabled });
@@ -44,7 +44,7 @@ export function useServerItems({ enabled }: { enabled: boolean }): ServerItemsRe
       ...storeCheckItems(maintenance.data, findings.current),
       ...storedKeyItems(status.data),
       ...backupFailedItems(recovery.data),
-      ...serverUpdateItems(update.data),
+      ...serverUpdateItems(update.data, now),
     ],
     checking: [
       ...(maintenance.data === undefined && maintenance.pending ? [SERVER_READS.storeChecks] : []),
@@ -72,7 +72,7 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
   const admin = permissionOf(me.data, 'settings').allowed;
   const attentionQuery = useAttention({ enabled: admin });
   const attention = useHeldRead(attentionQuery);
-  const server = useServerItems({ enabled: admin });
+  const server = useServerItems({ enabled: admin, now });
   const repositoriesQuery = useUncaptured({ enabled: signedIn });
   const repositories = useHeldRead(repositoriesQuery);
   const projects = useProjects();

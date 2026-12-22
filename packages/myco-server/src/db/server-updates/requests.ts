@@ -54,12 +54,14 @@ export async function readServerUpdates(db: RelationalStore) {
   return { newestRelease, operator: binding, lastRequest };
 }
 
+/** The operator's last contact counts by this step, so a page showing it is read again now and then, not at every contact. */
+const CONTACT_STEP_MS = 10 * 60_000;
 const changes = read<[], Record<string, string | number | null>>({
-  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at
+  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.last_seen_at/${CONTACT_STEP_MS} AS contact,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at
     FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
     LEFT JOIN server_update_requests r ON r.rowid=(SELECT MAX(rowid) FROM server_update_requests)`,
 });
-/** What an administrator's reads of server updates answer from, as one text that differs once any of it does; a machine's contact alone changes nothing. */
+/** What an administrator's reads of server updates answer from, as one text that differs once any of it does. */
 export const serverUpdateChanges = async (db: RelationalStore): Promise<string> => JSON.stringify(Object.values(await first(db, changes.bind()) ?? {}));
 
 const contact = (name: string, predicate: string) => ({

@@ -5,6 +5,7 @@ import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, Per
 import { useIdentityMutation, useIsAdmin } from './use-me';
 import { MACHINE_LIST_KEY } from '../features/admin/machines';
 import { live } from '../lib/live';
+import { thenRead } from '../lib/query-client';
 export { usePaged } from './use-paged';
 
 export type { ActivityRow, CredentialRow, InvitationRow, MemberRow } from '../features/admin/wire';
@@ -83,7 +84,7 @@ export interface RevokeOutcome {
 /** The reads a machine's name appears in, by the first part of their query key. */
 export const MACHINE_NAME_READS = [MACHINE_LIST_KEY[0], 'status', 'today', 'sessions', 'session', 'work', 'runs', 'run'] as const;
 
-/** One mutation per access act; each refreshes the lists it changes. */
+/** One mutation per access act; each refreshes the lists it changes. One that answers a key or an outcome to read shows it at once. */
 export function useAccessActions() {
   const client = useQueryClient();
   const refresh = (...keys: string[]) => Promise.all(keys.map((k) => client.invalidateQueries({ queryKey: [k] })));
@@ -92,15 +93,15 @@ export function useAccessActions() {
     changeRole: useIdentityMutation({
       mutationFn: ({ memberId, role, expectedRevision }: { memberId: string; role: 'admin' | 'member'; expectedRevision: string }) =>
         postJson<{ memberId: string; role: 'admin' | 'member'; roleRevision: string }>(`/api/members/${encodeURIComponent(memberId)}/role`, { member_id: memberId, role, expected_revision: expectedRevision }),
-      onSettled: () => refresh('members', 'ownership'),
+      ...thenRead(() => refresh('members', 'ownership')),
     }),
     addToProject: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) => putJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`, {}),
-      onSettled: () => refresh('members', 'memberships', 'projects'),
+      ...thenRead(() => refresh('members', 'memberships', 'projects')),
     }),
-    dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), onSettled: () => refresh('placement', 'attention') }),
+    dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'attention')) }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.
-    mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => refresh('invitations') }),
+    mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => { void refresh('invitations'); } }),
     // The link's key lives only in the page's own state, as an invitation's does.
     linkGithub: useMutation({ gcTime: 0, mutationFn: (memberId: string) => postJson<{ key: string; expiresAt: number }>(`/api/members/${encodeURIComponent(memberId)}/link-github`) }),
     revokeInvitation: useMutation({ mutationFn: (id: string) => postJson<{ revoked: boolean }>(`/api/enrollment/${encodeURIComponent(id)}/revoke`), onSuccess: () => refresh('invitations') }),
@@ -122,11 +123,11 @@ export function useAccessActions() {
         }
         return outcome;
       },
-      onSettled: () => refresh('credentials', 'members'),
+      onSettled: () => { void refresh('credentials', 'members'); },
     }),
     stopMachine: useIdentityMutation({
       mutationFn: (machineId: string) => postJson<{ revoked: number; revokedBy: string }>(`/api/machines/${encodeURIComponent(machineId)}/stop`),
-      onSettled: () => refresh('machines', 'members', 'status'),
+      onSettled: () => { void refresh('machines', 'members', 'status'); },
     }),
     /**
      * Renames a machine, then refreshes every read that names it: the machine

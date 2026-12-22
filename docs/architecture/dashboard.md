@@ -33,9 +33,9 @@ the shell, for the page's scope: the project in the path, or every project. It i
 - `sessions` moves when capture arrives.
 - `knowledge` moves when a spore is written, edited, retired or deleted (the per-project spore revision the spore triggers keep in `spore_curation_changes`, one row per project) or a plan changes.
 - `recovery` moves when a backup attempt starts, advances or settles (the producer status the heartbeat already reads for the backup wait).
-- `fleet` moves when a runner comes, goes, pauses or takes a run.
+- `fleet` moves when a runner comes, goes, pauses, takes a run or reports another release. For an administrator it also moves when any machine reports another release, through one revision the report itself advances, so the heartbeat reads no machine for it.
 - `attention` moves when one of the server's own notices appears or clears.
-- `updates` moves when a server update is asked for, moves or ends, a release is seen, or the channel or automatic switch changes. An administrator's alone, as `recovery` and `attention` are.
+- `updates` moves when a server update is asked for, moves or ends, a release is seen, or the channel or automatic switch changes, and at most every ten minutes for the operator machine's contact. An administrator's alone, as `recovery` and `attention` are.
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
 
@@ -47,7 +47,13 @@ It also names the `release` that answers. When that changes, every open read but
 **While an update holds the server**, a signed-in request is answered 503 with the reason code `server_updating`. Every
 read made with `fetchJson` or `fetchText` that meets it waits in one place (`ui/src/lib/update-wait.ts`), whatever its own retry rule:
 one probe asks for the whole tab, at the pace `Retry-After` names and only in view, and the reads ask again once the
-server answers. A change is refused at once and never sent again. No other 503 is treated as an update.
+server answers. A change is refused at once and never sent again. No other 503 is treated as an update. Once the wait
+ends, every other open read but the heavy ones is read again too, whether or not the release changed. The 503 names the
+server's target, so the page's notice gives the exact command to run.
+
+**After a change**, the reads it moves are asked again. A change that was made waits for them, so the page does not show
+the value it replaced; that wait ends as soon as an update holds the server. A refusal never waits, and neither does an
+answer shown once, such as a new key. `thenRead` (`ui/src/lib/query-client.ts`) is that rule for one change.
 
 **Per-tick read budget.** A visible page makes one heartbeat read per tick. That read is a set of bounded seeks with
 tested ceilings (`tests/myco-server/work-now-read-ceilings.test.ts`). Measured on a store with 25,000 finished runs,

@@ -4,7 +4,7 @@ type LastRequest = NonNullable<ServerUpdateState['lastRequest']>;
 
 /** `GET /api/server/update` as a hosted server on a published release answers it: up to date, kept by one machine, nothing asked for yet. */
 export const serverUpdate = (now: number, over: Partial<ServerUpdateState> = {}): ServerUpdateState => ({
-  release: '2.0.0-alpha.44', channel: 'alpha', automatic: false, policyRevision: 0, newestRelease: '2.0.0-alpha.44', lastRequest: null,
+  release: '2.0.0-alpha.44', target: 'cloudflare', channel: 'alpha', automatic: false, policyRevision: 0, newestRelease: '2.0.0-alpha.44', lastRequest: null,
   operator: { machineId: 'ada_5a2d54af', memberId: 'mem_q3Vb8xRk2LmT7wYz', boundAt: now - 86_400_000, lastSeenAt: now - 3 * 3_600_000, memberRelease: '2.0.0-alpha.44' },
   ...over,
 });

@@ -31,12 +31,12 @@ export function Ownership({ isOwner, nameOfCandidate, nested = false }: { isOwne
       client.setQueryData(OWNERSHIP_KEY, outcome);
       await client.invalidateQueries({ queryKey: OWNERSHIP_KEY });
     },
-    onError: async (failure) => {
+    onError: (failure) => {
       setConfirmed(false);
       setError(failure instanceof ApiError && failure.code === 'revision_conflict'
         ? 'Nothing changed: ownership changed while this was open. Close this, review the refreshed owner and choose again.'
         : 'Nothing changed: the server could not change the owner. Close this and review the refreshed ownership before trying again.');
-      await client.invalidateQueries({ queryKey: OWNERSHIP_KEY });
+      void client.invalidateQueries({ queryKey: OWNERSHIP_KEY });
     },
   });
   const preview = ownership.data;

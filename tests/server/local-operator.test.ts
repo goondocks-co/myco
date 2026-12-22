@@ -150,7 +150,7 @@ it('a server outside the operator account explains and refuses unattended update
   } });
   const env = serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer });
   const admin = { env, memberId: 'admin', now: Date.now() };
-  const nextStep = 'Update this server with myco server update on its machine.';
+  const nextStep = 'Update this server with myco server update --target local on its machine.';
   expect((await serverUpdates.serverUpdate(admin)).manualUpdate).toBe(nextStep);
   expect(await serverUpdates.requestUpdate(admin, { release: '2.1.0', channel: 'stable' })).toMatchObject({ cause: 'manual_update', nextStep });
   expect((await serverUpdates.serverUpdate(admin)).lastRequest).toBeNull();

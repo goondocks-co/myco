@@ -9,7 +9,7 @@ import type { RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { machinePath, PLACEMENT_PATH, runnerMachinePath, SETTINGS_SECTIONS } from '../../../routes/nav';
 import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
-import { releaseAge, reportedReleases, useMachines, type Machine } from '../machines';
+import { releaseAge, reportedReleases, runnersByMachine, useMachines, type Machine } from '../machines';
 import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
@@ -106,7 +106,8 @@ function Machines({ onAdd }: { onAdd: () => void }) {
   const serving = useStatus().data?.release;
   const runners = useRunnerPages({ all: true });
   const runnersKnown = runners.query.isSuccess && !runners.query.hasNextPage;
-  const runnersOf = (machine: Machine) => runners.runners.filter((runner) => machine.machineId !== null && runner.machineId === machine.machineId);
+  const byMachine = runnersByMachine(runners.runners);
+  const runnersOf = (machine: Machine) => (machine.machineId === null ? [] : byMachine.get(machine.machineId) ?? []);
   const owner = (machine: Machine) => (machine.memberId === viewerId ? null : `${nameOf(machine.memberId) ?? 'a teammate'}’s`);
   // A machine whose sign-ins stopped stays among the live ones while a runner on it still takes work.
   const live = machines.machines.filter((machine) => machine.standing === 'allowed' || runnersOf(machine).length > 0);
@@ -115,8 +116,7 @@ function Machines({ onAdd }: { onAdd: () => void }) {
   const read = !machines.isPending && machines.error == null;
   const allRead = read && !machines.hasMore;
   // Runners on machines nobody signed in on: one row per bound machine, and one per registration with none bound.
-  const unclaimed = isAdmin && allRead && runnersKnown ? runners.runners.filter((runner) => runner.machineId === null || !claimed.has(runner.machineId)) : [];
-  const ownOnly = [...new Map(unclaimed.map((runner) => [runner.machineId ?? `runner:${runner.id}`, unclaimed.filter((other) => runner.machineId !== null && other.machineId === runner.machineId).concat(runner.machineId === null ? [runner] : [])])).entries()];
+  const ownOnly = isAdmin && allRead && runnersKnown ? [...byMachine].filter(([key]) => !claimed.has(key)) : [];
   const row = (machine: Machine) => <MachineRow key={machine.key} machine={machine} runners={runnersOf(machine)} runnersKnown={runnersKnown} owner={owner(machine)} serving={serving} />;
   return (
     <AdminSection id={PEOPLE_ANCHORS.machines} title={isAdmin ? 'Machines' : 'Your machines'} description={isAdmin ? 'Each machine that signed in or runs Myco’s work, whose it is, and what it is doing.' : 'The machines you signed in from, and what each is doing.'}>

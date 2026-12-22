@@ -10,6 +10,7 @@ import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { UNSIGNED_APP } from './helpers/github-app.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import worker from '@myco-server-worker/index.js';
+import { machineBlockFor } from '@myco-server-worker/core/machine-settings.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
@@ -354,14 +355,38 @@ describe('Myco’s work now', () => {
     }
   });
 
-  it('tells an administrator when a server update, a seen release or the update policy moves, never for a contact alone', async () => {
+  it('moves the fleet mark when a runner or, for an administrator, a machine reports another release, and for no other report', async () => {
+    const h = harness();
+    h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini','[]','[]','idle',?1,?1)", [NOW]);
+    h.sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m1','mem_machine_1',1)");
+    const member = { kind: 'mine', memberId: 'mem_machine_2' } as const;
+    const marks = async () => [(await h.read()).marks.fleet, (await readWorkNow(h.fixture.serverEnv as never, member, member, NOW, false)).marks.fleet];
+    const report = (order: number, release: string, automatic = true) => machineBlockFor(h.fixture.db, { machineId: 'm1', memberId: 'mem_machine_1', admitted: { kind: 'unrestricted' }, now: NOW } as never,
+      { machineSettingsFeature: true, machineUpdateReport: { order, release, requests: {}, values: { 'update.automatic': automatic } } });
+    let before = await marks();
+    for (const [change, moved] of [
+      [() => h.sqlite.run("UPDATE runner_contacts SET version='2.0.1'"), [true, true]],
+      [() => report(1, '2.0.1'), [true, false]],
+      [() => report(2, '2.0.1', false), [false, false]],
+      [() => report(1, '2.0.0'), [false, false]],
+      [() => report(3, '2.0.2'), [true, false]],
+    ] as const) {
+      await change();
+      const after = await marks();
+      expect(after.map((mark, i) => mark !== before[i])).toEqual([...moved]);
+      before = after;
+    }
+  });
+
+  it('tells an administrator when a server update, a seen release or the update policy moves, and for a contact at most every ten minutes', async () => {
     const h = harness();
     const mark = async () => (await h.read()).marks.updates;
-    h.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release) VALUES(1,'m1','mem_machine_1',1,'g','f','v1','2.0.0')`);
+    h.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release,last_seen_at) VALUES(1,'m1','mem_machine_1',1,'g','f','v1','2.0.0',1)`);
     let before = await mark();
-    h.sqlite.run('UPDATE server_operator SET last_seen_at=5');
+    h.sqlite.run('UPDATE server_operator SET last_seen_at=599999');
     expect(await mark()).toBe(before);
     for (const change of [
+      'UPDATE server_operator SET last_seen_at=600000',
       `UPDATE server_operator SET newest_release='2.0.1'`,
       `UPDATE server_operator SET serving_release='2.0.1'`,
       `INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up_1',1,'2.0.1','stable',1,'mem_machine_1',0,'pending')`,

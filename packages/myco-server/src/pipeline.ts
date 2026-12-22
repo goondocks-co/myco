@@ -50,6 +50,7 @@ import { sha256Hex } from './hash.js';
 import { readBoundedBody, blobCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from './ingest/body.js';
 import { PROJECT_ARCHIVED } from './db/storage/project-archive.js';
 import { classify, emit, SchemaMismatchError, UNAVAILABLE, WriteFencedError, type Classifier } from './telemetry.js';
+import { operatorTarget } from './core/server-updates.js';
 import { heldForUpdate } from './db/meta/maintenance-claim.js';
 import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
@@ -106,8 +107,8 @@ const unauthorized = (details?: { code: typeof RUNNER_REMOVED_CODE; removedAt: n
 /** A 401 to a credential a replay revocation ended, naming why. Like every 401 before authentication it carries no protocol header, so a member reads it as a refusal of its credential. */
 const replayRevoked = () => Response.json({ error: 'unauthorized', code: LINEAGE_REPLAYED_CODE }, { status: 401, headers: { 'www-authenticate': 'Bearer realm="myco"' } });
 const unavailable = () => Response.json({ error: UNAVAILABLE }, { status: 503, headers: RETRY_AFTER });
-/** What a signed-in request meets while an update holds the writes: as retryable as any fault, and named. */
-const updating = () => Response.json({ error: UNAVAILABLE, reasonCode: SERVER_UPDATING }, { status: 503, headers: { 'retry-after': String(UPDATING_RETRY_AFTER_SECONDS) } });
+/** What a signed-in request meets while an update holds the writes: as retryable as any fault, and named, with the target its command takes. */
+const updating = (env: ServerEnv) => Response.json({ error: UNAVAILABLE, reasonCode: SERVER_UPDATING, target: operatorTarget(env) }, { status: 503, headers: { 'retry-after': String(UPDATING_RETRY_AFTER_SECONDS) } });
 /** The record of a request refused because the stamp differs from this build's or a maintenance claim fences writes. */
 const emitSchemaMismatch = (err: SchemaMismatchError): void =>
   emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found, ...(err instanceof WriteFencedError ? { fence: err.reason } : {}) });
@@ -385,7 +386,7 @@ export function createServer(deps: ServerDeps) {
       } catch (err) {
         if (err instanceof SchemaMismatchError) emitSchemaMismatch(err);
         else emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
-        return signedInDuringUpdate ? updating() : unavailable();
+        return signedInDuringUpdate ? updating(env) : unavailable();
       }
       if (matched.route.auth === 'auth') {
         const { authorization, handler } = matched.route;
@@ -459,7 +460,7 @@ export function createServer(deps: ServerDeps) {
         if (err instanceof SchemaMismatchError) {
           emitSchemaMismatch(err);
           // An update that took its claim after the first check is named to this session as it is there.
-          return await readDeploymentFence(env.db).then(({ claim }) => heldForUpdate(claim), () => false) ? updating() : unavailable();
+          return await readDeploymentFence(env.db).then(({ claim }) => heldForUpdate(claim), () => false) ? updating(env) : unavailable();
         }
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();

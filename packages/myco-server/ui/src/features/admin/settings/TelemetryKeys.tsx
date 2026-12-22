@@ -135,7 +135,8 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
     mutationFn: (label: string) => prior
       ? postJson<IssuedTelemetryKey>(`${PATH}/${encodeURIComponent(prior.id)}/rotate`)
       : postJson<IssuedTelemetryKey>(PATH, { label, expires_in_days: Number(days) }),
-    onSuccess: () => client.invalidateQueries({ queryKey: QUERY }),
+    // The key is shown once, so nothing holds it back.
+    onSuccess: () => { void client.invalidateQueries({ queryKey: QUERY }); },
   });
   const [label, setLabel] = useState('');
   const [revealed, setRevealed] = useState<IssuedTelemetryKey | null>(null);

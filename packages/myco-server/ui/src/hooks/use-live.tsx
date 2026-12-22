@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type InvalidateOptions, type QueryClient } from '@tanstack/react-query';
 import { fetchJson, reportPresence } from '../lib/api';
 import { followedMarks, heartbeat, MARKS, watchPresence, type Mark } from '../lib/live';
 import { WORK_NOW_KEY } from '../lib/query-client';
 import type { WorkNowAnswer } from '../features/now/wire';
+import { useServerUpdating } from './use-server-updating';
 
 export type { WorkNowAnswer } from '../features/now/wire';
 
@@ -33,6 +34,10 @@ export function movedMarks(before: WorkNowAnswer['marks'], after: WorkNowAnswer[
   return MARKS.filter((mark) => before[mark] !== after[mark]);
 }
 
+/** Reads every open query again but the heartbeat, which keeps its own time, and the heavy measures, which wait for a person. */
+const readEverything = (client: QueryClient, options?: InvalidateOptions) =>
+  client.invalidateQueries({ predicate: ({ queryKey, meta }) => queryKey[0] !== WORK_NOW_KEY && meta?.heavy !== true }, options);
+
 /**
  * The dashboard's live refresh: reads the heartbeat for the page's scope every tick, and when a mark moves re-reads
  * only the open queries that follow it. Mounted once, in the shell, for a signed-in member, with the project the
@@ -55,12 +60,18 @@ export function LiveRefresh({ projectId, enabled = true }: { projectId: string |
     if (moved.length === 0) return;
     void client.invalidateQueries({ predicate: (query) => followedMarks(query).some((mark) => moved.includes(mark)) });
   }, [client, projectId, marks?.runs, marks?.sessions, marks?.knowledge, marks?.recovery, marks?.fleet, marks?.attention, marks?.updates]);
-  // Another release serves this tab: whatever it holds was read from the one before. Heavy measures still wait for a person.
+  // Another release serves this tab, or an update let the server go: what it holds may be from before.
+  const updating = useServerUpdating() !== null;
+  const held = useRef(false);
   useEffect(() => {
-    if (release === undefined) return;
     const before = served.current;
-    served.current = release;
-    if (before !== undefined && before !== release) void client.invalidateQueries({ predicate: ({ queryKey, meta }) => queryKey[0] !== WORK_NOW_KEY && meta?.heavy !== true });
+    served.current = release ?? before;
+    if (before !== undefined && before !== served.current) void readEverything(client);
   }, [client, release]);
+  useEffect(() => {
+    // The reads that waited are asking again already.
+    if (held.current && !updating) void readEverything(client, { cancelRefetch: false });
+    held.current = updating;
+  }, [client, updating]);
   return null;
 }

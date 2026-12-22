@@ -1,5 +1,6 @@
 import { focusManager, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { ApiError, SignedOutError } from './api';
+import { unlessUpdating } from './update-wait';
 
 /** The query key the auth gate reads; every other query's 401 hands the view back to it. */
 export const ME_KEY = ['me'] as const;
@@ -35,6 +36,19 @@ export function shouldRetry(count: number, error: unknown): boolean {
   return count < 2;
 }
 
+/**
+ * Marks reads to be asked again. A change that waits for them, so its new value is what shows, stops waiting once an
+ * update holds the server: the reads go on waiting by themselves, and the change is finished.
+ */
+class DashboardClient extends QueryClient {
+  override async invalidateQueries(...args: Parameters<QueryClient['invalidateQueries']>): Promise<void> {
+    await unlessUpdating(super.invalidateQueries(...args));
+  }
+}
+
+/** The reads a change moves, asked again however it ends: a change that was made waits for them, a refusal never does. */
+export const thenRead = (read: () => Promise<unknown>) => ({ onSuccess: read, onError: () => { void read(); } });
+
 export function createQueryClient(overrides: { retryDelay?: number } = {}): QueryClient {
   let viewer: string | null = null;
   let scope: string | null | undefined;
@@ -43,7 +57,7 @@ export function createQueryClient(overrides: { retryDelay?: number } = {}): Quer
   const askAgain = (error: unknown) => {
     if (error instanceof SignedOutError || (error instanceof ApiError && error.code === 'not_admin')) void client.invalidateQueries({ queryKey: ME_KEY });
   };
-  const client: QueryClient = new QueryClient({
+  const client: QueryClient = new DashboardClient({
     mutationCache: new MutationCache({ onError: askAgain }),
     queryCache: new QueryCache({
       onSuccess: (data, query) => {

@@ -22,7 +22,7 @@ import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 
 const CLAIM = JSON.stringify({ owner: 'tok_fixture', operation: 'update', claimed_at: 1 });
 const RETRYABLE = { status: 503, retryAfter: true, body: { error: 'unavailable' } };
-const UPDATING = { ...RETRYABLE, body: { error: 'unavailable', reasonCode: SERVER_UPDATING } };
+const UPDATING = { ...RETRYABLE, body: { error: 'unavailable', reasonCode: SERVER_UPDATING, target: 'cloudflare' } };
 const server = createServer({ now: () => Date.now(), sourceOf: () => '1.2.3.4', fetchImpl: () => { throw new Error('sign-in start makes no outbound call'); } });
 
 const targets: [string, () => { env: ServerEnv; sqlite: Database }][] = [
@@ -32,14 +32,14 @@ const targets: [string, () => { env: ServerEnv; sqlite: Database }][] = [
 const answer = async (response: Response) => ({ status: response.status, retryAfter: response.headers.has('retry-after'), body: await response.json() });
 const claim = (sqlite: Database) => sqlite.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, CLAIM]);
 
-it.each(targets)('on %s, a claim refuses a dashboard session route, a sign-in start and an enrolment as retryable, storing nothing', async (_name, build) => {
+it.each(targets)('on %s, a claim refuses a dashboard session route, a sign-in start and an enrolment as retryable, storing nothing', async (name, build) => {
   const { env, sqlite } = build();
   const send = (path: string, init?: RequestInit) => server.handleRequest(new Request(`https://s${path}`, init), env).then(answer);
   claim(sqlite);
   expect({ session: await send('/api/status', { headers: { cookie: await ownerCookie(env.db) } }), signIn: await send('/auth/login'), enrol: await send('/auth/device/start', {
     method: 'POST', headers: { origin: 'https://s', 'content-type': 'application/json' }, body: JSON.stringify({ machineId: 'fenced_device', machineName: 'Laptop', os: 'linux' }) }),
   requests: (sqlite.query('SELECT COUNT(*) AS n FROM device_requests').get() as { n: number }).n })
-    .toEqual({ session: UPDATING, signIn: RETRYABLE, enrol: RETRYABLE, requests: 0 });
+    .toEqual({ session: { ...UPDATING, body: { ...UPDATING.body, target: name === 'cloudflare' ? name : 'local' } }, signIn: RETRYABLE, enrol: RETRYABLE, requests: 0 });
   // A session another secret signed, and a claim another operation holds, meet the bare refusal.
   const forged = `${SESSION_COOKIE}=${await signSession('another-session-secret-of-sufficient-length', { aud: 'x', sub: '1', login: 'x', iat: 0, exp: Date.now() + 60_000 })}`;
   expect(await send('/api/status', { headers: { cookie: forged } })).toEqual(RETRYABLE);
