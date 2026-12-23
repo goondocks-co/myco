@@ -159,7 +159,7 @@ describe('stored settings that do not apply', () => {
       const answer = await storedTaskDocument(r, { 'title-summary': { harness: 'vanished-harness' } });
       expect(answer).toMatchObject({ storedApplies: false, reason: expect.stringContaining('vanished-harness') });
       expect(answer.effective).toEqual({ 'title-summary': { harness: null } });
-      expect(await selected(r)).toMatchObject({ selected: { harness: 'claude-code' }, passed: [{ reason: 'agent_not_listed:vanished-harness' }] });
+      expect(await selected(r)).toMatchObject({ selected: null, passed: [{ reason: 'agent_missing:vanished-harness' }] });
     });
 
     it(`reports an unknown accelerator while the extraction clock keeps its ordinary interval on ${target}`, async () => {

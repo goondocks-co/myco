@@ -172,6 +172,11 @@ describe('a test of a login', () => {
     }
     expect((await r.list()).runners).toMatchObject([{ name: 'mini', connected: true, standings: [{ problem: null }, { problem: null }] }]);
     expect(await r.start({ id: 'lg_own_codex' }, 'codex')).toMatchObject({ status: 200, body: { state: 'waiting' } });
+    await r.report(id, { done: TEST_STEPS, state: 'worked' });
+    const { test } = await r.claim();
+    expect(test).toMatchObject({ agent: 'codex', login: { id: 'lg_own_codex', kind: 'machine-sign-in' } });
+    await r.report(test.testId, { done: TEST_STEPS, state: 'worked' });
+    expect((await r.list()).runners[0].standings).toMatchObject([{ state: 'untested' }, { state: 'ready' }]);
   });
 
   it('keeps a pasted value as a draft no work can use, and deletes it when it is not saved in time', async () => {
