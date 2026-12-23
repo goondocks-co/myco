@@ -119,6 +119,7 @@ function refusalsOf(result: Record<string, unknown>): { tool: string; id: string
  */
 function claudeLaunch(spec: LaunchSpec): Launch {
   return {
+    program: { command: harnessById('claude-code')!.binary },
     env: { ...spec.credentialEnv },
     omitInherited: [...(harnessById('claude-code')!.omitInherited ?? []), ...(Object.keys(spec.credentialEnv).length > 0 ? INHERITED_CREDENTIAL_OVERRIDES : [])],
   };
@@ -136,7 +137,7 @@ export const claudeCodeDriver: Driver = {
     const launch = claudeLaunch(spec);
     const omitInherited = launch.omitInherited;
     const harnessEnv = { ...launch.env, ...env, ...(spec.singleAnswer ? { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(shellSetup === null ? {} : { [SHELL_SETUP_VARIABLE]: shellSetup }) };
-    const started = permissions.source === null ? startHarness(harness.binary, [
+    const started = permissions.source === null ? startHarness(launch.program.command, [
       '-p',
       ...(spec.profile === undefined ? [] : ['--model', spec.profile.model, ...(spec.profile.effort === null ? [] : ['--effort', spec.profile.effort])]),
       '--setting-sources', spec.singleAnswer ? '' : 'project,local',

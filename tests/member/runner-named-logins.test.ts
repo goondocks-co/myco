@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { join, resolve } from 'node:path';
+import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
+import { codexDriver } from '@myco/runner/drivers/codex.js';
+import { listHarnessModels } from '@myco/runner/models.js';
+import { runnerLogins } from '@myco/runner/runner-logins.js';
+import { signInTurns } from '@myco/runner/sign-in-turns.js';
+import { agentTest, codexRunner, job } from '../helpers/codex-stand-in.js';
+import { existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+
+const OWN = { id: 'login_own', kind: 'runner-sign-in' };
+const MACHINE = { id: 'login_machine', kind: 'machine-sign-in' };
+const SIGNED_OUT = 'the harness stopped: error (login_missing)';
+const PERSON = '{"tokens":"the-person"}';
+
+describe('the login a job names', () => {
+  it('is the runner\'s own sign-in, with nothing of the person\'s beside it', async () => {
+    const runner = codexRunner();
+    const folder = runner.hold('login_own');
+    await runner.serve([job(OWN)]);
+    const [start] = runner.starts();
+    expect(start).toMatchObject({ login: '{"tokens":"runner-own"}', inherited: [] });
+    expect(start!.config).toContain('cli_auth_credentials_store = "file"');
+    expect(start!.config).not.toContain('the-persons-provider');
+    expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
+    expect(readFileSync(join(folder, 'auth.json'), 'utf8')).toBe('{"tokens":"runner-own"}');
+  });
+
+  it('is the sealed key it came with, or the machine\'s sign-in', async () => {
+    const runner = codexRunner();
+    await runner.serve([job({ id: 'login_key', kind: 'api-key' }, { OPENAI_API_KEY: 'sealed' }), job(MACHINE)]);
+    expect(runner.starts().map(({ login, inherited }) => ({ login: JSON.parse(login), inherited }))).toEqual([
+      { login: { OPENAI_API_KEY: 'sealed' }, inherited: ['OPENAI_API_KEY'] }, { login: JSON.parse(PERSON), inherited: ['CODEX_API_KEY'] },
+    ]);
+  });
+
+  it('never falls to the person\'s where it can\'t be used', async () => {
+    const runner = codexRunner();
+    await runner.serve([OWN, { id: 'login_key', kind: 'api-key' }, { id: 'login_new', kind: 'a-later-kind' }].map((login) => job(login)));
+    expect(runner.starts()).toEqual([]);
+    expect(runner.ends().map(({ status, error }) => ({ status, error }))).toEqual(Array(3).fill({ status: 'failed', error: SIGNED_OUT }));
+    expect((runner.claims.at(-1)!.harnesses as { authenticated: boolean }[])[0]!.authenticated).toBe(true);
+  });
+
+  it('is the machine\'s where an older server names none, and its folders stay', async () => {
+    const runner = codexRunner();
+    const folder = runner.hold('login_own');
+    await runner.serve([job()]);
+    expect(runner.starts()[0]).toMatchObject({ login: PERSON, inherited: ['CODEX_API_KEY'] });
+    expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
+    expect(existsSync(folder)).toBe(true);
+  });
+});
+
+it('waits its turn on a sign-in another process holds, and goes on when that process is killed', async () => {
+  const runner = codexRunner();
+  const locks = runner.at('locks', 'sign-ins');
+  const login = runner.at('home', '.codex', 'auth.json');
+  writeFileSync(runner.at('holder.ts'), `import { signInTurns } from ${JSON.stringify(resolve('packages/myco/src/runner/sign-in-turns.ts'))};
+await signInTurns(${JSON.stringify(locks)})(${JSON.stringify(login)}, new AbortController().signal);
+console.log('held'); setInterval(() => {}, 1000);`);
+  const holder = spawn(process.execPath, ['--no-env-file', runner.at('holder.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const gone = once(holder, 'close');
+  try {
+    await once(holder.stdout, 'data');
+    const listing = new AbortController();
+    const listed = await runner.asRunner(() => listHarnessModels('codex', runner.at('runner', 'runs'), listing.signal, Date.now, (file, signal) => signInTurns(locks)(file, signal, () => listing.abort())));
+    expect(listed).toMatchObject({ ok: false });
+    let startsWhileHeld = -1;
+    await runner.serve([job(MACHINE)], { log: (line) => { if (line.includes('waits for its turn')) { startsWhileHeld = runner.starts().length; holder.kill('SIGKILL'); } } });
+    expect(startsWhileHeld).toBe(0);
+    expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
+  } finally { holder.kill('SIGKILL'); await gone; }
+});
+
+describe('a claimed test', () => {
+  it('runs as a job does and says each step', async () => {
+    const runner = codexRunner();
+    await runner.serve([agentTest(MACHINE)]);
+    expect(runner.reports('test_1')).toEqual([
+      { done: [], state: 'running' }, { done: ['agent'], state: 'running' }, { done: ['agent', 'login'], state: 'running' },
+      { done: ['agent', 'login', 'job'], state: 'worked', approve: null },
+    ]);
+    const [start] = runner.starts();
+    expect(start).toMatchObject({ login: PERSON, program: runner.at('installed', 'codex') });
+    expect(start!.config).toContain('model = "gpt-6.2-sol"');
+    expect(start!.config).toContain('approval_policy = "never"');
+    expect(start!.config).not.toContain('fixture.invalid');
+    expect(runner.claims[0]!.capabilities).toEqual(expect.arrayContaining([NAMED_LOGIN_CAPABILITY, AGENT_TEST_CAPABILITY]));
+  });
+
+  it('that works brings back a machine sign-in a job found ended', async () => {
+    const runner = codexRunner({ refused: true });
+    const offered = (claim: Record<string, unknown>): boolean => (claim.harnesses as { authenticated: boolean }[])[0]!.authenticated;
+    await runner.serve([job(MACHINE), agentTest(MACHINE)], { when: (claim) => {
+      if (runner.ends().length === 0) return true;
+      runner.setPlan({});
+      return !offered(claim);
+    } });
+    expect(offered(runner.claims.at(-1)!)).toBe(true);
+  });
+
+  it('fails at the step that failed, with a job\'s coded reason', async () => {
+    const refused = codexRunner({ refused: true });
+    await refused.serve([agentTest(MACHINE)]);
+    expect(refused.reports('test_1').at(-1)).toEqual({ done: ['agent'], state: 'failed', approve: null, problem: SIGNED_OUT });
+    const wrong = codexRunner({ answer: '142' });
+    await wrong.serve([agentTest(MACHINE)]);
+    expect(wrong.reports('test_1').at(-1)).toMatchObject({ done: ['agent', 'login'], state: 'failed', problem: 'the harness stopped: error (harness_error)' });
+    const absent = codexRunner();
+    await absent.serve([{ test: { ...(agentTest(MACHINE).test as object), agent: 'claude-code' } }]);
+    expect(absent.reports('test_1').at(-1)).toMatchObject({ done: [], state: 'failed', problem: 'the worker could not start the run (harness_not_offered: claude-code)' });
+  });
+});
+
+describe('a sign-in of the runner\'s own', () => {
+  const canSignIn = (claim: Record<string, unknown>): boolean => (claim.capabilities as string[]).includes(RUNNER_SIGN_IN_CAPABILITY);
+
+  it('says what to approve, keeps the login in its folder alone, and tests it', async () => {
+    const runner = codexRunner();
+    await runner.serve([agentTest(OWN, true)], { when: canSignIn });
+    const reports = runner.reports('test_1');
+    expect(reports.find(({ approve }) => approve)).toEqual({ done: ['agent'], state: 'running', approve: { url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234', endsAt: runner.now() + 15 * 60_000 } });
+    expect(reports.at(-1)).toEqual({ done: ['agent', 'login', 'job'], state: 'worked', approve: null });
+    const folder = runner.at('runner', 'logins', 'codex', 'login_own');
+    expect(runner.starts()).toMatchObject([
+      { command: 'app-server', home: folder, program: runner.at('installed', 'codex'), inherited: [], args: ['-c', 'cli_auth_credentials_store="file"', 'app-server'] },
+      { command: 'exec', login: '{"tokens":"runner-own"}' },
+    ]);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(readFileSync(runner.at('home', '.codex', 'auth.json'), 'utf8')).toBe(PERSON);
+    expect(runner.claims.at(-1)!.signIns).toEqual([{ loginId: 'login_own', agent: 'codex', signedIn: true }]);
+    expect(runner.lines.join('\n')).not.toMatch(/ABCD-1234|raw-sign-in-output/);
+  });
+
+  it('leaves nothing behind where it was not approved, and never says what the program wrote', async () => {
+    const runner = codexRunner({ approved: false });
+    await runner.serve([agentTest(OWN, true)], { when: canSignIn, diagnosticRoot: runner.at('diagnostics') });
+    expect(runner.reports('test_1').at(-1)).toEqual({ done: ['agent'], state: 'failed', approve: null, problem: SIGNED_OUT });
+    expect(runner.claims.at(-1)!.signIns).toEqual([]);
+    expect(existsSync(runner.at('diagnostics'))).toBe(false);
+    expect(JSON.stringify([runner.lines, runner.reports('test_1')])).not.toContain('raw-sign-in-output');
+  });
+
+  it('is offered only by a Codex that has one, on a system that keeps the folder private', () => {
+    const offered = (version: string | undefined, platform: NodeJS.Platform = 'linux') => codexDriver.signIn!.offered(version, platform);
+    expect(['0.118.0', '0.179.0', '1.0.0'].map((version) => offered(version))).toEqual([true, true, true]);
+    expect([offered('0.117.9'), offered('0.118.0-alpha.2'), offered(undefined), offered('0.179.0', 'win32')]).toEqual([false, false, false, false]);
+  });
+});
+
+describe('the sign-ins a runner reports', () => {
+  it('say which has ended, until it works again', async () => {
+    const runner = codexRunner({ refused: true });
+    runner.hold('login_own');
+    runner.hold('login_two');
+    await runner.serve([job(OWN)]);
+    const signedIn = (): Record<string, boolean> => Object.fromEntries((runner.claims.at(-1)!.signIns as { loginId: string; signedIn: boolean }[]).map((held) => [held.loginId, held.signedIn]));
+    expect(signedIn()).toEqual({ login_own: false, login_two: true });
+    expect((runner.claims.at(-1)!.harnesses as { authenticated: boolean }[])[0]!.authenticated).toBe(true);
+    runner.setPlan({});
+    await runner.serve([agentTest(OWN)]);
+    expect(signedIn()).toEqual({ login_own: true, login_two: true });
+  });
+
+  it('go with the login the server removed, and nothing else does', async () => {
+    const runner = codexRunner();
+    const [gone, kept] = [runner.hold('login_own'), runner.hold('login_two')];
+    symlinkSync(kept, runner.at('runner', 'logins', 'codex', 'login_link'));
+    await runner.serve([{ claimed: false, reason: 'no_work', removedLogins: ['login_own', 'login_link', '..', '.', '../../runs', 7] }]);
+    expect(existsSync(gone)).toBe(false);
+    expect([kept, runner.at('runner', 'runs'), runner.at('home', '.codex', 'auth.json')].map((path) => existsSync(join(path)))).toEqual([true, true, true]);
+    expect(() => runnerLogins(runner.at('runner', 'logins')).prepare('codex', '..')).toThrow();
+  });
+});

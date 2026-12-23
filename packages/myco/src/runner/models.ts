@@ -14,7 +14,10 @@
 import nodeFs from 'node:fs';
 const { mkdirSync } = nodeFs;
 import { parseModelCatalog, type ModelCatalog } from '@goondocks/myco-shared/execution-profile';
-import { harnessById, type ModelListing } from './harnesses.js';
+import type { Driver } from './events.js';
+import { harnessById, type Harness, type ModelListing } from './harnesses.js';
+import { sharedLoginFile } from './run-login.js';
+import type { TakeTurn } from './sign-in-turns.js';
 import { driverFor } from './drivers/registry.js';
 import { launchEnvironment, recordOf } from './drivers/stream.js';
 import { spawnOwnedGroup } from './process-group.js';
@@ -22,6 +25,9 @@ import { allocateRunDirectory, discardOwnedRunDirectory } from './run-directory.
 
 /** How long one harness's listing may take before it is stopped and reported as failed. */
 export const MODEL_LISTING_TIMEOUT_MS = 30_000;
+
+/** Why a listing the worker gave up is not answered. */
+const STOPPED = 'the worker stopped';
 
 /** The most output a listing is read for; a harness writing more is stopped and its listing fails. */
 const MAX_LISTING_OUTPUT_CHARS = 8 * 1024 * 1024;
@@ -84,7 +90,7 @@ function withValueAt(message: Readonly<Record<string, unknown>>, at: string, val
 }
 
 /** What a listing process is given: where it runs, the environment it is started under, and what bounds it. */
-export interface ListingOptions { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs?: number }
+export interface ListingOptions { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs?: number; /** The name the program is called by, where it is started by its path. */ argv0?: string }
 
 /**
  * Run one listing and answer the raw entries it listed, or throw saying why it could not. The process leads a group
@@ -98,6 +104,7 @@ export async function runListing(binary: string, listing: ModelListing, options:
     cwd: options.cwd,
     env: options.env,
     stdio: [listing.kind === 'exchange' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    ...(options.argv0 === undefined ? {} : { argv0: options.argv0 }),
   }, deadline);
   const { child } = owned;
   let errors = '';
@@ -146,7 +153,7 @@ export async function runListing(binary: string, listing: ModelListing, options:
           at = held.indexOf('\n');
         }
       });
-      expired = (): void => reject(new Error(options.signal.aborted ? 'the worker stopped' : `it did not answer within ${timeoutMs / 1000}s`));
+      expired = (): void => reject(new Error(options.signal.aborted ? STOPPED : `it did not answer within ${timeoutMs / 1000}s`));
       if (deadline.aborted) expired();
       else deadline.addEventListener('abort', expired, { once: true });
       child.once('error', (error) => reject(new Error(`it could not be started: ${error.message}`)));
@@ -174,19 +181,30 @@ export interface Listed { entries: Record<string, unknown>[]; truncated: boolean
 /** The models one harness listed, as a catalog keeps them, or why it could not list them. */
 export type HarnessListing = { ok: true; catalog: ModelCatalog } | { ok: false; harness: string; reason: string };
 
-/** List one harness's models through its manifest's declaration, in a directory of the listing's own under `root`. */
-export async function listHarnessModels(id: string, root: string, signal: AbortSignal, clock: () => number = Date.now): Promise<HarnessListing | null> {
+/**
+ * List one harness's models through its manifest's declaration, in a directory of the listing's own under `root`, on its
+ * turn where the machine's login is used one at a time.
+ */
+export async function listHarnessModels(id: string, root: string, signal: AbortSignal, clock: () => number = Date.now, takeTurn?: TakeTurn): Promise<HarnessListing | null> {
   const harness = harnessById(id);
   if (harness?.models === undefined) return null;
   const listing = harness.models;
   const driver = driverFor(id);
   if (driver === null) return null;
+  const login = sharedLoginFile(harness);
+  const release = login === null || takeTurn === undefined ? () => {} : await takeTurn(login, signal);
+  if (release === null) return { ok: false, harness: id, reason: STOPPED };
+  try { return await listInTurn(harness, listing, driver, root, signal, clock); } finally { release(); }
+}
+
+async function listInTurn(harness: Harness, listing: ModelListing, driver: Driver, root: string, signal: AbortSignal, clock: () => number): Promise<HarnessListing> {
+  const { id } = harness;
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const cwd = allocateRunDirectory(root, { purpose: 'model-listing', harnessId: id });
   try {
     // Started as a run on the machine's own login is: the same isolation, home and omitted variables.
     const launch = driver.launch({ scratchDir: cwd, credentialEnv: {} });
-    const { entries, truncated } = await runListing(harness.binary, listing, { cwd, env: launchEnvironment(launch.env, launch.omitInherited), signal });
+    const { entries, truncated } = await runListing(launch.program.command, listing, { cwd, env: launchEnvironment(launch.env, launch.omitInherited), signal, argv0: launch.program.argv0 });
     const catalog = parseModelCatalog({
       harness: id, source: { kind: listing.kind, command: [harness.binary, ...listing.args].join(' ') }, signIn: 'worker-login',
       fetchedAt: clock(), models: entries, truncated,
@@ -201,11 +219,11 @@ export async function listHarnessModels(id: string, root: string, signal: AbortS
 }
 
 /** Every listing of `harnesses` whose manifest declares one, each in turn: one harness's failure never stops another's. */
-export async function listModels(harnesses: readonly string[], root: string, signal: AbortSignal, clock: () => number = Date.now): Promise<HarnessListing[]> {
+export async function listModels(harnesses: readonly string[], root: string, signal: AbortSignal, clock: () => number = Date.now, takeTurn?: TakeTurn): Promise<HarnessListing[]> {
   const out: HarnessListing[] = [];
   for (const id of harnesses) {
     if (signal.aborted) break;
-    const listed = await listHarnessModels(id, root, signal, clock);
+    const listed = await listHarnessModels(id, root, signal, clock, takeTurn);
     if (listed !== null) out.push(listed);
   }
   return out;

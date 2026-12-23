@@ -64,7 +64,7 @@ const BOUNDED_TIMERS: Readonly<Record<string, { calls: number; form: 'cleared' |
     calls: 1, form: 'awaited', bound: 'the sleep between polls of one join code, injectable by a caller',
   },
   'packages/myco/src/runner/loop.ts': {
-    calls: 6, form: 'cleared', bound: "one claimed run's budget, lease heartbeat, accepted lease expiry, canceled read and cleanup bound, and the sleep between empty claims",
+    calls: 7, form: 'cleared', bound: "one claimed run's budget, lease heartbeat, accepted lease expiry, canceled read and cleanup bound, one claimed test's heartbeat, and the sleep between empty claims",
   },
   'packages/myco/src/upgrade/apply-binary.ts': {
     calls: 1, form: 'cleared', bound: 'one release download idle deadline resets on response progress and clears when the download settles',

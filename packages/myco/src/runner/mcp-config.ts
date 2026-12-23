@@ -76,6 +76,19 @@ export function writeRunDir(root: string, runId: string, connection: RunConnecti
   }
 }
 
+/** A test's directory: a configuration that names no server, so the harness is given no tool of Myco's. */
+export function writeTestDir(root: string, testId: string): { scratchDir: string; mcpConfigPath: string } {
+  const scratchDir = allocateRunDirectory(root, { purpose: 'agent-test', testId });
+  try {
+    const mcpConfigPath = join(scratchDir, 'mcp.json');
+    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), { mode: 0o600 });
+    return { scratchDir, mcpConfigPath };
+  } catch (error) {
+    discardRunDir(scratchDir);
+    throw error;
+  }
+}
+
 /** Remove a run's directory and the credential it holds. */
 export function discardRunDir(scratchDir: string): void {
   discardOwnedRunDirectory(scratchDir);

@@ -769,9 +769,9 @@ const RunnerWorkerSchema = z.object({
     z.object({ kind: z.literal('subcommand'), args: Strings }).strict(),
     z.object({ kind: z.literal('sidecar'), binary: z.string().min(1) }).strict(),
   ]),
-  /** Where the harness keeps its login: a file or a command that answers. */
+  /** Where the harness keeps its login: a file or a command that answers. A file marked `oneAtATime` is used by one process of a machine's at a time. */
   login: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('file'), path: z.string().min(1), requires: Strings }).strict(),
+    z.object({ kind: z.literal('file'), path: z.string().min(1), requires: Strings, oneAtATime: z.boolean().optional() }).strict(),
     z.object({ kind: z.literal('command'), args: Strings }).strict(),
   ]),
   isolation: z.discriminatedUnion('kind', [

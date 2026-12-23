@@ -43,9 +43,12 @@ export type LaunchShape =
   | { kind: 'subcommand'; args: readonly string[] }
   | { kind: 'sidecar'; binary: string };
 
-/** Where a harness keeps its login, and how a probe reads it without printing it. */
+/**
+ * Where a harness keeps its login, and how a probe reads it without printing it. A file marked `oneAtATime` is renewed in
+ * place by the harness, so everything on the machine that starts the harness on it takes turns (`sign-in-turns.ts`).
+ */
 export type CredentialProbe =
-  | { kind: 'file'; path: string; requires: readonly string[] }
+  | { kind: 'file'; path: string; requires: readonly string[]; oneAtATime?: boolean }
   | { kind: 'command'; args: readonly string[] };
 
 /**
