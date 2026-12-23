@@ -172,6 +172,7 @@
         "core/wake-policy.ts",
         "core/worker-lease.ts",
         "db/project-id.ts",
+        "db/schema-vNEXT-agents-list.ts",
         "db/schema-vNEXT-attention.ts",
         "db/schema-vNEXT-curation-answer.ts",
         "db/schema-vNEXT-curation-undo.ts",

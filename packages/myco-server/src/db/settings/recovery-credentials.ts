@@ -13,10 +13,11 @@ const discard = write<[], { name: string }>({
   name: 'settings.discardRecoveredCredentials',
   sql: 'DELETE FROM deployment_secrets RETURNING name',
 });
+const discardLogins = write<[]>({ name: 'settings.discardRecoveredLogins', sql: 'DELETE FROM logins' });
 
-/** Describe the recorded credential references and remove their sealed rows in the unpublished recovery copy. */
+/** Describe the recorded credential references and remove their sealed rows, and every login, in the unpublished recovery copy. */
 export async function discardRecoveredCredentials(db: RelationalStore): Promise<RecoveryCredential[]> {
-  const [described] = await commit(db, descriptions.bind(null), discard.bind());
+  const [described] = await commit(db, descriptions.bind(null), discard.bind(), discardLogins.bind());
   return described.results;
 }
 
