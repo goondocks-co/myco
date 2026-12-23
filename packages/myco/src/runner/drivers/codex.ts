@@ -547,7 +547,8 @@ export function codexDriverWith(probe: DeveloperDirProbe, log: (line: string) =>
  * credential; and the program to start: the physical executable the installation verdict checked, never the name PATH
  * resolves. Codex starts its own sandbox helper again by the path it was started with, and inside the sandbox a link
  * on that path (Homebrew's bin link, or the standalone installer's bin link and its `current` link) can't be followed,
- * so a run started by name fails before its first turn.
+ * so a run started by name fails before its first turn. It is still called by its own name (`argv0`): a version
+ * manager's link leads to one program that serves many tools and picks which to run by the name it was called.
  */
 function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: string) => void): { launch: Launch; home: string; program: string } {
   const harness = harnessById('codex')!;
@@ -572,7 +573,8 @@ async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDir
     '-c', `model=${JSON.stringify(launched.primary.model)}`,
     ...(launched.primary.provider === undefined ? [] : ['-c', `model_provider=${JSON.stringify(launched.primary.provider)}`]),
   ];
-  const started = startHarness(program, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal });
+  const started = startHarness(program, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal,
+    ...(process.platform === 'win32' ? {} : { argv0: harness.binary }) });
 
   try {
     let terminal: Extract<RunEvent, { kind: 'ended' }> | null = null;

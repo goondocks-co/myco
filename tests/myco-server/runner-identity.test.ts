@@ -1974,6 +1974,10 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       const contact = (codexSignedIn: boolean) => r.json(r.asRunner(token, '/worker/claim', { capabilities: WORKER_CAPABILITIES,
         harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }, { ...offeredHarness('codex'), authenticated: codexSignedIn }] }));
       await contact(true);
+      const chosen = async () => ((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen as Json[]).map((entry) => [entry.agent, entry.can]);
+      // A task pinned to Claude Code still falls back to Codex, so Codex reads as able to take over.
+      await writer.setLeaf('agent.tasks', { 'extract-curate': { harness: 'claude-code' } }, OWNER, r.now());
+      expect(await chosen()).toEqual([['claude-code', false], ['codex', true]]);
       // Forty runs a minute apart, each moved from Claude Code to Codex: more than one page of the runner's attempts.
       for (let minute = 40; minute >= 1; minute -= 1) {
         const id = `run_moved_${minute}`, at = r.now() - minute * 60_000;
@@ -1983,6 +1987,11 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       }
       const tookOver = async () => ((await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[]).filter((item) => item.kind === 'agent_took_over');
       expect(await tookOver()).toEqual([expect.objectContaining({ from: 'claude-code', to: 'codex', payer: 'own', since: null, tasks: ['extract-curate'] })]);
+      // One moved run among other work is not yet a take-over, however full the page.
+      r.e.sqlite.run(`UPDATE agent_run_attempts SET runner_fallback_reason = NULL WHERE run_id <> 'run_moved_1'`);
+      expect(await tookOver()).toEqual([]);
+      r.e.sqlite.run(`UPDATE agent_run_attempts SET runner_fallback_reason = 'moved:agent_signed_out:claude-code'`);
+      expect(await tookOver()).toHaveLength(1);
       // Codex signs out too: nothing takes learning there now, so no item says Codex does it.
       await contact(false);
       expect(await tookOver()).toEqual([]);

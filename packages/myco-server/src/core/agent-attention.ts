@@ -88,7 +88,8 @@ function movedNow(row: WorkerFleetRow): Array<{ task: string; to: string; from: 
 /**
  * Kinds of work a runner moves now from the agent chosen first, and has run on the later agent for `AGENT_WAIT_MS`,
  * joined where the move is the same. The current standing names who does the work and who pays; the runner's newest
- * attempts say since when. A run of moved attempts that fills the page read is a take-over whose start is not known.
+ * attempts say since when. A page read that holds nothing but attempts moved from that agent is a take-over whose start
+ * is not known; one that also holds other work says nothing about how long.
  */
 async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[], now: number): Promise<AgentTookOverItem[]> {
   const items: AgentTookOverItem[] = [];
@@ -97,16 +98,18 @@ async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[],
     if (moves.length === 0) continue;
     const attempts = await runnerAttempts(env.db, { kind: 'unrestricted' }, row.runner!.id, MOVE_ATTEMPTS);
     const full = attempts.length === MOVE_ATTEMPTS;
+    const from = attempts.map(attempt => holdAgent(parseRunFallback(attempt.runner_fallback_reason).movedFrom ?? ''));
     const joined = new Map<string, AgentTookOverItem>();
     for (const move of moves) {
       const ofTask = attempts.filter(attempt => attempt.task === move.task);
       const streak = ofTask.findIndex(attempt => attempt.harness !== move.to || holdAgent(parseRunFallback(attempt.runner_fallback_reason).movedFrom ?? '') !== move.from);
       const length = streak < 0 ? ofTask.length : streak;
       if (length === 0) continue;
-      const since = streak < 0 && full ? null : ofTask[length - 1]!.claimed_at;
-      if (since !== null && now - since < AGENT_WAIT_MS) continue;
+      const oldest = ofTask[length - 1]!.claimed_at;
+      if (now - oldest < AGENT_WAIT_MS && !(full && from.every(agent => agent === move.from))) continue;
+      const since = streak < 0 && full ? null : oldest;
       const words = move.standing.passed.find(candidate => candidate.agent === move.from)?.words ?? '';
-      const key = JSON.stringify([move.from, move.to, move.reason]);
+      const key = JSON.stringify([move.from, move.to, move.reason, move.standing.payer]);
       const known = joined.get(key);
       if (known === undefined) joined.set(key, { kind: 'agent_took_over', tone: 'warn', runnerId: row.runner!.id, runnerName: row.runner!.name,
         from: move.from, to: move.to, reason: move.reason, words, since, runs: length, tasks: [move.task], payer: move.standing.payer ?? null });

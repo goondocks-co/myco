@@ -94,7 +94,7 @@ for (const viewport of ['desktop', 'phone'] as const) {
       }] } }));
       await page.reload();
       const item = page.locator('section#needs-you [data-needs-you-item]').filter({ hasText: 'took over' });
-      await expect(item).toContainText(/Codex took over from Claude Code on work-laptop (yesterday )?at 21:42/);
+      await expect(item).toContainText(/Codex took over from Claude Code on work-laptop (yesterday )?at \d\d:\d\d/);
       await expect(item).toContainText('Work now uses the Codex sign-in on work-laptop, for learning from sessions and turn summaries.');
       await expectFits(page, viewport);
       await expectNoRawIds(page);

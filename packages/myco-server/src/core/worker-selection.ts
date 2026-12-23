@@ -148,7 +148,11 @@ export interface RunnerFacts {
   models?: Readonly<Record<string, readonly string[]>>;
 }
 
-/** The capability a runner must report before it is handed an agent's default models, for agents whose defaults need one. */
+/**
+ * The capability a runner must report before it is handed an agent's default models, for agents whose defaults need one.
+ * Those agents' defaults are exact ids, so a runner's own complete list also settles whether it has one; another agent's
+ * default may be a family alias a list never names, and is left to the agent.
+ */
 const DEFAULTS_NEED_CAPABILITY: Readonly<Record<string, string>> = { codex: CODEX_DEFAULTS_CAPABILITY };
 
 /** The first capability `task` needs that a runner reporting `capabilities` lacks; null where it has them all or they are not known. */
@@ -213,7 +217,7 @@ export async function evaluateExecution<L>(task: string, offers: readonly Offere
     const listed = facts.models?.[harness];
     // The runner's own sign-in, however it is reached: signed in, and given a default model its own list names.
     const ownRefusal = (): string | null => !runnerOwnSignInReady(offer) ? agentSignedOut(harness)
-      : defaults && listed !== undefined && !listed.includes(resolved.profile.model) ? modelNotOffered(harness, resolved.profile.model) : null;
+      : defaults && needed !== undefined && listed !== undefined && !listed.includes(resolved.profile.model) ? modelNotOffered(harness, resolved.profile.model) : null;
     const own = async (): Promise<{ login: L } | { reason: string }> => {
       const refused = ownRefusal();
       return refused === null ? login(harness, { kind: 'worker-login' }) : { reason: refused };

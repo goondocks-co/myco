@@ -34,11 +34,12 @@ export function launchEnvironment(env: Record<string, string>, omitInherited: re
   return { ...withoutOmitted(process.env, omitInherited), ...env };
 }
 
-export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[] }): Started {
+export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[]; argv0?: string }): Started {
   const owner = spawnOwnedGroup(command, args, {
     cwd: options.cwd,
     env: launchEnvironment(options.env, options.omitInherited),
     stdio: [options.prompt === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    ...(options.argv0 === undefined ? {} : { argv0: options.argv0 }),
   }, options.signal);
   const { child, exit, dispose } = owner;
   let errors = '';

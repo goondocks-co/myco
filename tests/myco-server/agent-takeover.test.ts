@@ -95,6 +95,9 @@ it('gives a coded reason, not a failing run, when the runner’s own model list 
   const keyRefused = async (_agent: string, plan: { kind: string }) => plan.kind === 'deployment' ? { reason: 'credential_unavailable:codex' } : { login: {} };
   expect(await evaluateExecution('extract-curate', offers, new Map(), keyRefused, { codex: 'stored-first' }, undefined, facts)).toEqual({ selected: null, passed: [
     { agent: 'codex', login: 'stored', reason: 'credential_unavailable:codex' }, { agent: 'codex', login: 'own', reason: 'model_not_offered:codex:gpt-6.2-sol' }] });
+  // Claude Code's default is a family name, which a list of dated ids never holds: it still runs.
+  expect((await evaluateExecution('extract-curate', [{ ...offers[0]!, id: 'claude-code' }], new Map(), login, undefined, undefined,
+    { ...facts, models: { 'claude-code': ['claude-sonnet-5-5'] } })).selected).toMatchObject({ harness: 'claude-code' });
   const chosen = new Map([['agent.reasoning_map.codex.default', '"gpt-6.1-sol"']]);
   expect((await evaluateExecution('extract-curate', offers, chosen, login, undefined, undefined, facts)).selected).toMatchObject({ harness: 'codex', profile: { model: 'gpt-6.1-sol' } });
 });

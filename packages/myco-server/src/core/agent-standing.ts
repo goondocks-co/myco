@@ -9,6 +9,7 @@ import { harnessName } from '@goondocks/myco-shared/execution-profile';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { signInHold } from '@goondocks/myco-shared/run-holds';
 import { runnerDisplay, type RunnerFleetRecord, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { taskOverride } from './execution-profile.js';
 import { EXTRACTION_TASK } from './task-catalogue.js';
 import type { WorkerFleetRow } from './worker-contacts.js';
 import { evaluateExecution, type LoginStep } from './worker-selection.js';
@@ -45,7 +46,8 @@ export async function agentsOnRunner(row: WorkerFleetRow, agents: readonly strin
   const place = { runner: row.runner?.name ?? 'this runner', os: row.runnerDetails?.os ?? null };
   return Promise.all(agents.map(async (agent): Promise<AgentOnRunner> => {
     const alone = new Map(settings);
-    alone.set('worker.harness', JSON.stringify(agent));
+    // The agent takes the task's own pin as well, so a task pinned to another agent does not answer for this one.
+    alone.set('agent.tasks', JSON.stringify({ [EXTRACTION_TASK]: { ...taskOverride(settings, EXTRACTION_TASK), harness: agent } }));
     alone.set('worker.harness_fallback', '[]');
     const { selected, passed } = await evaluateExecution(EXTRACTION_TASK, row.offers ?? [], alone, login, row.runnerDetails?.credentialChoices ?? {}, undefined,
       { capabilities: row.capabilities ?? [], models: lists.get(row.credentialId) ?? {} });
