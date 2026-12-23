@@ -137,7 +137,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
         open={removing !== null}
         onOpenChange={(open) => { if (!open) closeRemove(); }}
         title={`Remove the ${removing === null ? '' : keyLabel(removing.name)}?`}
-        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}${harnessesReading(removing.name as SecretSlotName).length === 0 ? '' : ` A runner set to “${RUNNER_PAYER_LABELS['stored-first']}” that is signed in itself carries on with its own sign-in, billed to the account it signed in with; one that isn’t signed in waits too.`}`}
+        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}${harnessesReading(removing.name as SecretSlotName).length === 0 ? '' : ` A runner set to “${RUNNER_PAYER_LABELS['stored-first']}” that is signed in itself carries on with its own sign-in, on the account it signed in with; one that isn’t signed in waits too.`}`}
         confirmLabel="Remove key"
         pending={actions.deleteSecret.isPending}
         error={actions.deleteSecret.error ? settingsRefusalText(actions.deleteSecret.error) : null}

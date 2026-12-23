@@ -4,9 +4,11 @@
  * with its reason. A runner whose machine is ready but that can run none of that work reads as not ready, naming each
  * agent tried and why.
  */
-import { AGENT_WORK_TASKS, passedAgent, type AgentWorkStanding } from '@goondocks/myco-shared/agent-work';
+import { AGENT_WORK_TASKS, passedAgent, type AgentOnRunner, type AgentWorkStanding } from '@goondocks/myco-shared/agent-work';
 import { harnessName } from '@goondocks/myco-shared/execution-profile';
-import { runnerDisplay, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
+import { signInHold } from '@goondocks/myco-shared/run-holds';
+import { runnerDisplay, type RunnerFleetRecord, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { EXTRACTION_TASK } from './task-catalogue.js';
 import type { WorkerFleetRow } from './worker-contacts.js';
 import { evaluateExecution, type LoginStep } from './worker-selection.js';
@@ -27,10 +29,29 @@ export async function runnerStandings(row: WorkerFleetRow, settings: ReadonlyMap
       { capabilities: row.capabilities ?? [], models: lists.get(row.credentialId) ?? {} });
     const words = passed.filter(candidate => candidate.agent !== selected?.harness).map(candidate => passedAgent(candidate.reason, place));
     return {
-      task, next: selected?.harness ?? null, passed: words,
+      task, next: selected?.harness ?? null, passed: words, ...(selected?.movedFrom === undefined ? {} : { moved: selected.movedFrom }),
       ...(busy?.task === task && row.busyAgent != null ? { running: row.busyAgent } : {}),
       ...(includeSignIn && selected !== null ? { payer: selected.payer } : {}),
     };
+  }));
+}
+
+/**
+ * Whether each of `agents` could take learning on one runner if it were the only agent chosen: the same evaluator, given
+ * that agent alone, so a backup that could not take over is seen before it is needed.
+ */
+export async function agentsOnRunner(row: WorkerFleetRow, agents: readonly string[], settings: ReadonlyMap<string, string>, login: LoginStep<true>,
+  lists: RunnerModelLists, includeSignIn: boolean): Promise<AgentOnRunner[]> {
+  const place = { runner: row.runner?.name ?? 'this runner', os: row.runnerDetails?.os ?? null };
+  return Promise.all(agents.map(async (agent): Promise<AgentOnRunner> => {
+    const alone = new Map(settings);
+    alone.set('worker.harness', JSON.stringify(agent));
+    alone.set('worker.harness_fallback', '[]');
+    const { selected, passed } = await evaluateExecution(EXTRACTION_TASK, row.offers ?? [], alone, login, row.runnerDetails?.credentialChoices ?? {}, undefined,
+      { capabilities: row.capabilities ?? [], models: lists.get(row.credentialId) ?? {} });
+    const can = selected?.harness === agent;
+    return { agent, can, ...(can && includeSignIn ? { payer: selected!.payer } : {}),
+      passed: can ? [] : passed.map(candidate => passedAgent(candidate.reason, place)) };
   }));
 }
 
@@ -65,4 +86,23 @@ export async function applyAgentStandings(fleet: readonly WorkerFleetRow[], sett
       : { ...details.readiness, reason: readyWords(learning) };
     details.display = runnerDisplay(details);
   }));
+}
+
+/** A readiness that names a stored key or its state. */
+const keyReadiness = (code: string | undefined): boolean => code === 'credential_unavailable' || isStoredKeyFailure(code);
+
+/**
+ * A runner as a member reads it: the administrator's answer, judged with the real sign-in choices, less what tells of
+ * a sign-in or a key. Who pays, the choices themselves, and why an agent's sign-in or key could not be used are left
+ * out; who would take each kind of work, and whether the runner is ready, are the same.
+ */
+export function memberRunner(runner: RunnerFleetRecord): RunnerFleetRecord {
+  const { credentialChoices: _choices, credentialChoiceTimes: _times, fallbackNotices: _fallbacks, storedKeyFailures: _failures, ...rest } = runner;
+  const agentWork = runner.agentWork?.map(({ payer: _payer, moved, ...standing }) => ({ ...standing, ...(moved === undefined || signInHold(moved) ? {} : { moved }),
+    passed: standing.passed.filter(candidate => !signInHold(candidate.reason)) }));
+  const learning = agentWork?.find(standing => standing.task === EXTRACTION_TASK);
+  const said = (learning?.passed ?? []).map(candidate => candidate.words).join(' ');
+  const hidden = runner.readiness.code === 'agent_unavailable' || keyReadiness(runner.readiness.code);
+  const readiness = hidden ? { ...runner.readiness, code: 'agent_unavailable' as const, reason: said === '' ? 'No agent chosen can run here.' : said } : runner.readiness;
+  return { ...rest, ...(agentWork === undefined ? {} : { agentWork }), readiness };
 }

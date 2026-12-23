@@ -837,12 +837,15 @@ async function recordCapabilityHolds(env: ServerEnv, reported: readonly string[]
 type SelectedExecution = { harness: string; profile: ExecutionProfile } & ClaimLogin & LoginEvidence;
 
 /** Resolve a task against one worker's offers in preference order, opening the chosen agent's login. */
-export async function selectWorkerExecution(env: ServerEnv, task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, worker?: WorkerPrincipal, capabilities?: readonly string[]): Promise<{ selected: SelectedExecution | null; reason: string | null }> {
-  return workerSelector(env, offers, Date.now(), worker, capabilities)(task, settings);
+export async function selectWorkerExecution(env: ServerEnv, task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, principal: WorkerPrincipal | undefined, capabilities: readonly string[]): Promise<{ selected: SelectedExecution | null; reason: string | null }> {
+  return workerSelector(env, { harnesses: offers, capabilities, now: Date.now(), ...(principal === undefined ? {} : { principal }) })(task, settings);
 }
 
+/** The worker a claim selects for: what it offers and the capabilities it reported, which every selection checks. */
+type SelectingWorker = { principal?: WorkerPrincipal; harnesses: readonly OfferedHarness[]; capabilities: readonly string[]; now: number };
+
 /** Selects executions for one worker's claim, reading a runner's credential choices and model lists at the first selection and only then. */
-function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: number, worker?: WorkerPrincipal, capabilities?: readonly string[]) {
+function workerSelector(env: ServerEnv, { principal: worker, harnesses: offers, capabilities, now }: SelectingWorker) {
   let choices: Promise<Awaited<ReturnType<typeof runnerCredentialChoices>> | undefined> | undefined;
   let facts: Promise<RunnerFacts> | undefined;
   const login = claimLogin(env, now);
@@ -896,7 +899,8 @@ export async function claimNextRun(
   const unmet = REPOSITORY_TASKS.filter((task) => !capabilitiesRequiredBy(task).every((c) => reported.includes(c)));
   const policy=await observedSettingsGuard(env.db,[...CLAIM_SETTING_LEAVES,...Object.values(LIMIT_LEAVES)],true);
   const settings = await claimSettings({...env,db:policy.view});
-  const select = workerSelector(env, worker.harnesses, worker.now, worker.principal, worker.capabilities ?? []);
+  const selecting = { ...worker, capabilities: worker.capabilities ?? [] };
+  const select = workerSelector(env, selecting);
   // Holds name why queued rows wait, so a claim with no unclaimed queued row records none and seeks no head.
   const queued = await unclaimedQueued(env.db);
   if (queued) {
@@ -978,7 +982,7 @@ export async function claimNextRun(
     candidate = await next();
   }
   const pull = async (): Promise<ClaimOutcome | null> => {
-    const pulled = activation.active ? await pullAtClaim(env, worker, excluded, select, { policy, settings, limits: claimLimits, activation }) : null;
+    const pulled = activation.active ? await pullAtClaim(env, selecting, excluded, select, { policy, settings, limits: claimLimits, activation }) : null;
     return pulled === 'queued' ? retries<2 ? claimNextRun(env,worker,retries+1) : { claimed:false,reason:'lost_race' } : pulled;
   };
   if (candidate === null || chosen === null) {
@@ -1093,7 +1097,7 @@ export async function claimNextRun(
  */
 async function pullAtClaim(
   env: ServerEnv,
-  worker: { principal: WorkerPrincipal; harnesses: readonly OfferedHarness[]; capabilities?: readonly string[]; now: number },
+  worker: SelectingWorker & { principal: WorkerPrincipal },
   excluded: readonly string[],
   select: Awaited<ReturnType<typeof workerSelector>>,
   read: { policy: Awaited<ReturnType<typeof observedSettingsGuard>>; settings: ReadonlyMap<string, string>; limits: DispatchLimits; activation: Awaited<ReturnType<typeof budgetActivation>> },
@@ -1101,7 +1105,7 @@ async function pullAtClaim(
   const stages = (await switchedOnStages(env.db, pulledStages())).filter((stage) => !excluded.includes(stage.task));
   if (stages.length === 0) return null;
   for (let attempt = 0; attempt < PULL_RESELECTIONS; attempt += 1) {
-    if (attempt > 0) select = workerSelector(env, worker.harnesses, worker.now, worker.principal);
+    if (attempt > 0) select = workerSelector(env, worker);
     const policy = attempt === 0 ? read.policy : await observedSettingsGuard(env.db, [...CLAIM_SETTING_LEAVES, ...Object.values(LIMIT_LEAVES)], true);
     const settings = attempt === 0 ? read.settings : await claimSettings({ ...env, db: policy.view });
     const executions = new Map<string, SelectedExecution>();

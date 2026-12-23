@@ -9,7 +9,7 @@
  * Kinds of work are judged one by one, so one that waits never hides one that moved, and one recovering clears only
  * its own item. A runner that is out of contact, paused, updating or settling is not counted.
  */
-import { AGENT_WORK_TASKS, type PassedAgent } from '@goondocks/myco-shared/agent-work';
+import { AGENT_WORK_TASKS, type AgentWorkStanding, type PassedAgent } from '@goondocks/myco-shared/agent-work';
 import { holdAgent } from '@goondocks/myco-shared/run-holds';
 import { parseRunFallback, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
@@ -36,7 +36,8 @@ export interface AgentWorkStoppedItem {
 export interface AgentTookOverItem {
   kind: 'agent_took_over'; tone: 'warn';
   runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string;
-  since: number; runs: number; tasks: string[]; payer: RunnerSignInSource | null;
+  /** When the later agent began taking this work there; null where its runs go back further than the attempts read. */
+  since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null;
 }
 
 /** Runners that count: enabled, able to take work by their registration, in contact, and not held by a pause, an update or a wake. */
@@ -75,33 +76,41 @@ function stoppedItems(runners: readonly WorkerFleetRow[], waits: ReadonlyMap<str
   return [...items.values()];
 }
 
-/** Kinds of work a runner moved to a later agent and still cannot move back, joined where the move is the same. */
+/** The kinds of work a runner's standing moves now from the agent chosen first, with that agent; none where the first is not installed there. */
+function movedNow(row: WorkerFleetRow): Array<{ task: string; to: string; from: string; reason: string; standing: AgentWorkStanding }> {
+  return (row.runnerDetails?.agentWork ?? []).flatMap(standing => {
+    const from = standing.moved === undefined ? null : holdAgent(standing.moved);
+    return standing.next === null || standing.moved === undefined || from === null || standing.moved.startsWith(NOT_INSTALLED) ? []
+      : [{ task: standing.task, to: standing.next, from, reason: standing.moved, standing }];
+  });
+}
+
+/**
+ * Kinds of work a runner moves now from the agent chosen first, and has run on the later agent for `AGENT_WAIT_MS`,
+ * joined where the move is the same. The current standing names who does the work and who pays; the runner's newest
+ * attempts say since when. A run of moved attempts that fills the page read is a take-over whose start is not known.
+ */
 async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[], now: number): Promise<AgentTookOverItem[]> {
   const items: AgentTookOverItem[] = [];
   for (const row of runners) {
+    const moves = movedNow(row);
+    if (moves.length === 0) continue;
     const attempts = await runnerAttempts(env.db, { kind: 'unrestricted' }, row.runner!.id, MOVE_ATTEMPTS);
+    const full = attempts.length === MOVE_ATTEMPTS;
     const joined = new Map<string, AgentTookOverItem>();
-    for (const task of AGENT_WORK_TASKS) {
-      const ofTask = attempts.filter(attempt => attempt.task === task);
-      const streak: typeof ofTask = [];
-      for (const attempt of ofTask) {
-        if (parseRunFallback(attempt.runner_fallback_reason).movedFrom === undefined) break;
-        streak.push(attempt);
-      }
-      const latest = streak[0];
-      const moved = latest === undefined ? undefined : parseRunFallback(latest.runner_fallback_reason).movedFrom;
-      const from = moved === undefined ? null : holdAgent(moved);
-      const since = streak.at(-1)?.claimed_at;
-      if (latest === undefined || from === null || latest.harness === null || since === undefined || moved!.startsWith(NOT_INSTALLED) || now - since < AGENT_WAIT_MS) continue;
-      const standing = row.runnerDetails!.agentWork!.find(entry => entry.task === task);
-      const still = standing?.passed.find(candidate => candidate.agent === from);
-      if (standing === undefined || standing.next === from || still === undefined) continue;
-      const key = JSON.stringify([from, latest.harness, still.reason]);
-      const payer = latest.runner_payer === 'own' || latest.runner_payer === 'stored' ? latest.runner_payer : null;
+    for (const move of moves) {
+      const ofTask = attempts.filter(attempt => attempt.task === move.task);
+      const streak = ofTask.findIndex(attempt => attempt.harness !== move.to || holdAgent(parseRunFallback(attempt.runner_fallback_reason).movedFrom ?? '') !== move.from);
+      const length = streak < 0 ? ofTask.length : streak;
+      if (length === 0) continue;
+      const since = streak < 0 && full ? null : ofTask[length - 1]!.claimed_at;
+      if (since !== null && now - since < AGENT_WAIT_MS) continue;
+      const words = move.standing.passed.find(candidate => candidate.agent === move.from)?.words ?? '';
+      const key = JSON.stringify([move.from, move.to, move.reason]);
       const known = joined.get(key);
       if (known === undefined) joined.set(key, { kind: 'agent_took_over', tone: 'warn', runnerId: row.runner!.id, runnerName: row.runner!.name,
-        from, to: latest.harness, reason: still.reason, words: still.words, since, runs: streak.length, tasks: [task], payer });
-      else { known.tasks.push(task); known.runs += streak.length; known.since = Math.min(known.since, since); }
+        from: move.from, to: move.to, reason: move.reason, words, since, runs: length, tasks: [move.task], payer: move.standing.payer ?? null });
+      else { known.tasks.push(move.task); known.runs += length; known.since = known.since === null || since === null ? null : Math.min(known.since, since); }
     }
     items.push(...joined.values());
   }

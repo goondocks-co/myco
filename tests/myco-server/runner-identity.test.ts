@@ -22,7 +22,7 @@ import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
  */
 import { describe, expect, it, spyOn } from 'bun:test';
 import { failingStatement } from './helpers/store-faults.js';
-import { CODEX_DEFAULTS_CAPABILITY, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { CODEX_DEFAULTS_CAPABILITY, REPOSITORY_CHECKOUT_CAPABILITY, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID, PROJECT_HEADER, SERVER_SCHEMA_VERSION, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
@@ -1560,7 +1560,7 @@ describe('runner agent sign-in choice', () => {
       const openrouter = await fleetExecution(r.e.serverEnv, 'title-summary', [{ offers: [offeredHarness('opencode')],
         capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { opencode: 'stored' } }], models);
       expect(openrouter.selected).toMatchObject({ harness: 'opencode', profile: { model: 'openrouter/~anthropic/claude-haiku-latest' } });
-      const execution = await selectWorkerExecution(r.e.serverEnv, 'title-summary', [offeredHarness('opencode')], models);
+      const execution = await selectWorkerExecution(r.e.serverEnv, 'title-summary', [offeredHarness('opencode')], models, undefined, WORKER_CAPABILITIES);
       expect(execution.selected?.credentialEnv).toEqual({});
       // Codex, signed in and on its default model, takes the queued titling while the stored key waits.
       const byCodex = await r.json(r.asRunner(token, '/worker/claim', { harnesses: [...OFFERED, offeredHarness('codex')], capabilities: WORKER_CAPABILITIES }));
@@ -1716,7 +1716,8 @@ describe('runner agent sign-in choice', () => {
       expect(admin.runners[0].readiness.code).toBe('credential_unavailable');
       expect(admin.queue.reasons).toContainEqual({ reason: 'credential_unavailable', count: 1 });
       const member = await r.json(r.asSession('/api/runners', {}, MEMBER_SUB, 'GET'));
-      expect(member.runners[0].readiness.code).toBe('ready');
+      // Not ready, as the administrator reads it, without saying it is a key that is missing.
+      expect([member.runners[0].readiness.state, member.runners[0].readiness.code]).toEqual([admin.runners[0].readiness.state, 'agent_unavailable']);
       for (const fact of ['credentialChoices', 'credential_unavailable', 'storedCredentials', 'queue']) expect(JSON.stringify(member)).not.toContain(fact);
       for (const route of ['/api/tasks/start?project=proj_1&task=canopy-map', '/api/projects/proj_1/runs', `/api/projects/proj_1/runs/${id}`]) {
         const memberResponse = await r.asSession(route, {}, MEMBER_SUB, 'GET');
@@ -1942,6 +1943,11 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       expect(runner.readiness).toMatchObject({ state: 'unknown', code: 'agent_unavailable' });
       expect(runner.readiness.reason).toContain('The background service on mini has no working sign-in for Claude Code. A terminal there can still look signed in.');
       expect(runner.readiness.reason).toContain('The Myco on mini is too old to run Codex with its default models.');
+      // Each chosen agent, judged by itself: neither could take over there, each for its own reason.
+      expect((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen).toEqual([
+        { agent: 'claude-code', can: false, passed: [expect.objectContaining({ reason: 'agent_signed_out:claude-code' })] },
+        { agent: 'codex', can: false, passed: [expect.objectContaining({ reason: 'runner_update_needed:codex' })] },
+      ]);
       r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context,dispatch_spec)
         VALUES ('proj_1','run_learn','myco-agent','extract-curate','queued',?,'worker','learn','{}','{"actor":"clock"}')`, [r.now()]);
       await contact(older);
@@ -1955,6 +1961,74 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       await commit(r.e.db, runnerContactWrite(r.e.db, { runnerId: reporter.runnerId, machineId: reporter.machineId, offers, capabilities: WORKER_CAPABILITIES, now: r.now() }));
       expect((await attention()).filter((item) => item.kind === 'agent_work_stopped')).toEqual([]);
       expect(r.row(`SELECT status FROM agent_runs WHERE id = 'run_learn'`)).toEqual({ status: 'queued' });
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('raises a take-over from a steady run of moved work, and drops it once the later agent no longer does that work', async () => {
+    const r = rig();
+    try {
+      const writer = settingsWriter(r.e.db);
+      await writer.setLeaf('worker.harness', 'claude-code', OWNER, r.now());
+      await writer.setLeaf('worker.harness_fallback', ['codex'], OWNER, r.now());
+      const { token, runnerId } = await r.register();
+      const contact = (codexSignedIn: boolean) => r.json(r.asRunner(token, '/worker/claim', { capabilities: WORKER_CAPABILITIES,
+        harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }, { ...offeredHarness('codex'), authenticated: codexSignedIn }] }));
+      await contact(true);
+      // Forty runs a minute apart, each moved from Claude Code to Codex: more than one page of the runner's attempts.
+      for (let minute = 40; minute >= 1; minute -= 1) {
+        const id = `run_moved_${minute}`, at = r.now() - minute * 60_000;
+        r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,completed_at,instruction,run_context) VALUES ('proj_1',?,'myco-agent','extract-curate','completed',?,?,'learn','{}')`, [id, at, at]);
+        r.e.sqlite.run(`INSERT INTO agent_run_attempts (project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id,profile_json,runner_payer,runner_fallback_reason)
+          VALUES ('proj_1',?,'att_moved','c',?,'runner',?,'{"harness":"codex"}','own','moved:agent_signed_out:claude-code')`, [id, at, runnerId]);
+      }
+      const tookOver = async () => ((await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[]).filter((item) => item.kind === 'agent_took_over');
+      expect(await tookOver()).toEqual([expect.objectContaining({ from: 'claude-code', to: 'codex', payer: 'own', since: null, tasks: ['extract-curate'] })]);
+      // Codex signs out too: nothing takes learning there now, so no item says Codex does it.
+      await contact(false);
+      expect(await tookOver()).toEqual([]);
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('answers a member the administrator’s standing, without whose sign-in or key it uses', async () => {
+    const r = rig();
+    try {
+      await r.storeKey();
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
+      const { token } = await r.register();
+      await r.queueTitling();
+      await r.json(r.asRunner(token, '/worker/claim', { harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }], capabilities: WORKER_CAPABILITIES }));
+      const held = async (sub: string) => ((await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, sub, 'GET'))).rows as Json[])[0]?.heldBy;
+      expect([await held(OWNER_SUB), await held(MEMBER_SUB)]).toEqual(['agent_signed_out:claude-code', 'worker']);
+      const read = async (sub: string) => ((await r.json(r.asSession('/api/runners', {}, sub, 'GET'))).runners as Json[])[0]!;
+      const learning = (runner: Json) => (runner.agentWork as Json[]).find((standing) => standing.task === 'extract-curate');
+      // Signed out on its own sign-in: the administrator reads why; a member reads the same answer without it.
+      const owner = await read(OWNER_SUB), member = await read(MEMBER_SUB);
+      expect(learning(owner)?.passed).toEqual([expect.objectContaining({ reason: 'agent_signed_out:claude-code' })]);
+      expect([member.readiness.state, member.readiness.code, learning(member)?.next, learning(member)?.passed]).toEqual([owner.readiness.state, owner.readiness.code, null, []]);
+      expect(JSON.stringify(member.agentWork)).not.toMatch(/sign-in|signed_out|stored/);
+      // Paid by the stored key, it can run: both read it ready, and only the administrator reads who pays.
+      expect((await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
+      expect([(await read(OWNER_SUB)).readiness.state, learning(await read(OWNER_SUB))]).toEqual(['ready', expect.objectContaining({ next: 'claude-code', payer: 'stored' })]);
+      const paid = await read(MEMBER_SUB);
+      expect([paid.readiness.state, learning(paid)?.next, learning(paid)?.payer, paid.credentialChoices]).toEqual(['ready', 'claude-code', undefined, undefined]);
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('counts a runner that can’t read repositories as unable to map code, so it raises the item rather than hiding it', async () => {
+    const r = rig();
+    try {
+      const { token } = await r.register();
+      const contact = () => r.json(r.asRunner(token, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: [] }));
+      r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context,dispatch_spec)
+        VALUES ('proj_1','run_map','myco-agent','canopy-map','queued',?,'worker','map','{}','{"actor":"clock"}')`, [r.now()]);
+      await contact();
+      const today = (await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0];
+      expect(today.work.find((standing: Json) => standing.task === 'canopy-map')).toMatchObject({ next: null,
+        passed: [{ agent: null, reason: REPOSITORY_CHECKOUT_CAPABILITY, words: 'mini can’t read the repository, so it can’t do this.' }] });
+      r.advance(31 * 60_000);
+      await contact();
+      const items = (await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[];
+      expect(items).toContainEqual(expect.objectContaining({ kind: 'agent_work_stopped', tasks: ['canopy-map'] }));
     } finally { r.e.sqlite.close(); }
   });
 });

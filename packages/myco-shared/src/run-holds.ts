@@ -54,6 +54,12 @@ export const HELD_BY_WORDS: Readonly<Record<HeldBy, string>> = {
   [REPOSITORY_DIGESTS_CAPABILITY]: 'Waiting for an up-to-date machine. The machines that checked in lately run a Myco too old to run it, so update Myco there.',
 };
 
+/** A capability hold on one runner, said of that runner. */
+const PLACED_CAPABILITY_WORDS: Readonly<Record<CapabilityHold, (runner: string) => string>> = {
+  [REPOSITORY_CHECKOUT_CAPABILITY]: (runner) => `${runner} can’t read the repository, so it can’t do this.`,
+  [REPOSITORY_DIGESTS_CAPABILITY]: (runner) => `${runner} runs a Myco too old for this. Update Myco there.`,
+};
+
 /** Whether an agent lets a run choose its model at all. */
 const choosesModel = (harness: string): boolean => (PROFILE_HARNESSES[harness]?.allowedEfforts.length ?? 0) > 0;
 
@@ -94,12 +100,15 @@ export interface HoldPlace { runner?: string; os?: string | null }
 
 const onRunner = (place: HoldPlace | undefined): string => place?.runner === undefined ? 'its runner' : place.runner;
 
-/** The sign-in step an agent's manifest gives, for the runner's system where it gives one. */
-export function agentSignInStep(harness: string, os?: string | null): string | null {
+/** The sign-in step an agent's manifest gives, for the runner's system where it gives one, naming the runner where it is known. */
+export function agentSignInStep(harness: string, place?: HoldPlace): string | null {
   const hint = RUNNER_HARNESSES.find((entry) => entry.id === harness)?.signInHint as { default: string; darwin?: string } | undefined;
   if (hint === undefined) return null;
-  return (os === 'darwin' ? hint.darwin : undefined) ?? hint.default;
+  return ((place?.os === 'darwin' ? hint.darwin : undefined) ?? hint.default).replaceAll('{runner}', place?.runner ?? 'this runner');
 }
+
+/** Where an agent's payment is chosen: the one place that asks for a key and applies the choice. */
+export const PAID_BY_PLACE = 'Settings → Models → Paid by';
 
 /**
  * Why an agent is not signed in on a runner's own sign-in, in words that a working terminal there does not contradict:
@@ -107,8 +116,8 @@ export function agentSignInStep(harness: string, os?: string | null): string | n
  * the agent takes one.
  */
 export function agentSignedOutWords(harness: string, place?: HoldPlace): string {
-  const step = agentSignInStep(harness, place?.os);
-  const key = agentHasStoredKey(harness) ? ' Or store a key for it in Settings → Connections, which does not run out the way a sign-in can.' : '';
+  const step = agentSignInStep(harness, place);
+  const key = agentHasStoredKey(harness) ? ` Or have Myco pay with a stored key instead, under ${PAID_BY_PLACE}.` : '';
   return `The background service on ${onRunner(place)} has no working sign-in for ${harnessName(harness)}. A terminal there can still look signed in.${step === null ? '' : ` ${step}`}${key}`;
 }
 
@@ -172,11 +181,17 @@ export function credentialHoldSlot(holder: string | null) {
 
 /** Stored sign-in holds are visible only to readers allowed to administer agent sign-in. */
 export function visibleRunHolder(holder: string | null, includeSignIn: boolean): string | null {
-  return !includeSignIn && holder?.startsWith(CREDENTIAL_HOLD_PREFIX) ? 'worker' : holder;
+  return !includeSignIn && signInHold(holder) ? 'worker' : holder;
+}
+
+/** Whether a holder tells of a sign-in or a stored key: what only an administrator reads. */
+export function signInHold(holder: string | null): boolean {
+  return holder !== null && (holder.startsWith(CREDENTIAL_HOLD_PREFIX) || holder.startsWith(`${agentSignedOutHold.key}:`));
 }
 
 /** The sentence for a holder a run names, or null when it names none this Deployment knows. */
 export function holdSentence(holder: string | null, place?: HoldPlace): string | null {
+  if (holder !== null && place?.runner !== undefined && Object.hasOwn(PLACED_CAPABILITY_WORDS, holder)) return PLACED_CAPABILITY_WORDS[holder as CapabilityHold](place.runner);
   if (holder !== null) {
     for (const hold of PROFILE_HOLDS) {
       const prefix = prefixOf(hold);

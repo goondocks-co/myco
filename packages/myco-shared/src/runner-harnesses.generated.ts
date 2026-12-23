@@ -75,8 +75,8 @@ export const RUNNER_HARNESSES = [
       }
     ],
     "signInHint": {
-      "default": "Run claude, then /login on this runner.",
-      "darwin": "Open a GUI Terminal on this Mac, run claude, then /login."
+      "default": "Run claude, then /login on {runner}.",
+      "darwin": "Open Terminal on {runner}, run claude, then /login."
     }
   },
   {
@@ -141,7 +141,7 @@ export const RUNNER_HARNESSES = [
       }
     ],
     "signInHint": {
-      "default": "Run codex login on this runner."
+      "default": "Run codex login on {runner}."
     }
   },
   {
@@ -236,7 +236,7 @@ export const RUNNER_HARNESSES = [
       }
     ],
     "signInHint": {
-      "default": "Run opencode auth login on this runner."
+      "default": "Run opencode auth login on {runner}."
     }
   },
   {
@@ -287,7 +287,7 @@ export const RUNNER_HARNESSES = [
       }
     ],
     "signInHint": {
-      "default": "Open Antigravity on this runner and complete its sign-in."
+      "default": "Open Antigravity on {runner} and complete its sign-in."
     }
   }
 ] as const;

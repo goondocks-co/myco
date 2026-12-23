@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { agentHasStoredKey, isRunnerCredentialChoice, retiredChoiceHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
-import { agentRuleWords, agentWorkKind, passedOnce, standingLines, type FixedAgentWork, type PassedAgent } from '@goondocks/myco-shared/agent-work';
+import { agentRuleWords, agentWorkKind, passedOnce, payerWords, standingLines, type FixedAgentWork, type PassedAgent } from '@goondocks/myco-shared/agent-work';
 import { Button, ErrorState, Select } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
@@ -17,7 +17,7 @@ import { RunnerFallbackStatus } from '../RunnerFallbackStatus';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { keyKindWords } from './Credentials';
 import { KeyDialog, keyLabel } from './KeyDialog';
-import { LeafControl } from './LeafControl';
+import { AgentListField, agentListRefusal } from './LeafControl';
 import type { LeafGroup } from './catalogue';
 import type { LeafRow } from './wire';
 
@@ -49,17 +49,20 @@ export function checkWords(check: AgentWorkCheck): string {
   return [answer, ...blocked].join(' ');
 }
 
-/** The help under the agent choice: the rule that moves work between agents, and the work no other agent can take. */
-function agentNote(preferred: string | null, next: readonly string[], fixedWork: readonly FixedAgentWork[]): string {
+/**
+ * The help under the agent choice, said once for the whole card: the rule that moves work between agents, which backup
+ * can't take over on any runner now, and the work no other agent can take.
+ */
+function agentNote(preferred: string | null, next: readonly string[], fixedWork: readonly FixedAgentWork[], unable: readonly string[]): string {
   const order = preferred === null ? next : [preferred, ...next];
   const fixed = fixedWork.filter(({ agent }) => order.some((item) => item !== agent));
-  return [agentRuleWords(order), ...fixed.map(({ agent, tasks }) => `${capitalized(tasks.map(agentWorkKind).join(' and '))} always use ${harnessLabel(agent)}; another agent can’t take them over.`)].join(' ');
+  return [agentRuleWords(order, unable), ...fixed.map(({ agent, tasks }) => `${capitalized(tasks.map(agentWorkKind).join(' and '))} always use ${harnessLabel(agent)}; another agent can’t take them over.`)].join(' ');
 }
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Who does each kind of agent work on each runner now, and why an earlier agent was passed over, as the server's evaluator answers it. */
-function WhoWorks({ today }: { today: AgentPayersAnswer['today'] }) {
+function WhoWorks({ today, fixed }: { today: AgentPayersAnswer['today']; fixed: readonly FixedAgentWork[] }) {
   const listed = today.filter((runner) => runner.work !== undefined && runner.work.length > 0);
   if (listed.length === 0) return null;
   return (
@@ -68,15 +71,32 @@ function WhoWorks({ today }: { today: AgentPayersAnswer['today'] }) {
         <li key={runner.id} className="flex flex-col gap-s1">
           <span className="font-medium">{runner.connected === false ? `${runner.name} · out of contact` : runner.name}</span>
           <ul className="flex flex-col gap-s1 text-faint">
-            {standingLines(runner.work ?? [], runner.name).map((line) => (
+            {standingLines(runner.work ?? [], runner.name, fixed).map((line) => (
               <li key={line.tasks.join()} data-standing={line.agent ?? 'waits'}>{`${capitalized(line.tasks.map(agentWorkKind).join(', '))}: ${line.text}`}</li>
             ))}
             {passedOnce(runner.work ?? []).map((candidate) => (
-              <li key={candidate.reason} data-passed={candidate.reason}>{`Not ${harnessLabel(candidate.agent)}: ${candidate.words}`}</li>
+              <li key={candidate.reason} data-passed={candidate.reason}>{candidate.agent === null ? candidate.words : `Not ${harnessLabel(candidate.agent)}: ${candidate.words}`}</li>
             ))}
           </ul>
         </li>
       ))}
+    </ul>
+  );
+}
+
+/** Whether a backup could take over on each runner in contact now, and if not, why and what fixes it. */
+function CanTakeOver({ agent, today }: { agent: string; today: AgentPayersAnswer['today'] }) {
+  const lines = today.flatMap((runner) => {
+    const on = runner.chosen?.find((entry) => entry.agent === agent);
+    if (on === undefined) return [];
+    const text = on.can ? `${runner.name}: could take over now${on.payer === undefined ? '' : `, using ${payerWords(agent, on.payer, runner.name)}`}.`
+      : `${runner.name}: can’t take over. ${on.passed.map((candidate) => candidate.words).join(' ') || `${harnessLabel(agent)} can’t run there.`}`;
+    return [{ id: runner.id, can: on.can, text }];
+  });
+  if (lines.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-s1 px-s3 t-meta" aria-label={`Whether ${harnessLabel(agent)} could take over`}>
+      {lines.map((line) => <li key={line.id} className={line.can ? 'text-faint' : 'text-bad'} data-takes-over={line.can ? 'yes' : 'no'}>{line.text}</li>)}
     </ul>
   );
 }
@@ -119,10 +139,24 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
   const payingFor = retirement === null ? preferred ?? todayAgent ?? attentionAgent : null;
 
   const backup = group.leaves.find((field) => field.leaf === 'worker.harness_fallback');
+  const fixed = payers.data?.fixed ?? [];
+  // A backup no runner in contact could run by itself now is named as such, and the rule promises it nothing.
+  const connected = today.filter((runner) => runner.connected !== false && runner.chosen !== undefined);
+  const unable = next.filter((agent) => connected.length > 0 && connected.every((runner) => runner.chosen?.find((entry) => entry.agent === agent)?.can !== true));
+  const chosen = preferred === null ? next : [preferred, ...next];
+  const paying = retirement !== null ? [] : chosen.length > 0 ? chosen : payingFor === null ? [] : [payingFor];
 
   const save = (value: string) => {
     setError(null);
     actions.setLeaf.mutate({ leaf: 'worker.harness', value: value === NO_PREFERENCE ? null : value }, { onError: (failure) => setError(settingsRefusalText(failure)) });
+  };
+  const [backupError, setBackupError] = useState<string | null>(null);
+  // Removing the last backup saves an empty list: no backup.
+  const saveBackups = (agents: string[]) => {
+    const refusal = agentListRefusal(agents);
+    if (refusal !== null) { setBackupError(refusal); return; }
+    setBackupError(null);
+    actions.setLeaf.mutate({ leaf: 'worker.harness_fallback', value: agents }, { onError: (failure) => setBackupError(settingsRefusalText(failure)) });
   };
 
   return (
@@ -133,16 +167,26 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
           setting="worker.harness"
           label="Agent"
           htmlFor="agent-work-agent"
-          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next, payers.data?.fixed ?? [])}</span>}
-          details={retirement === null ? <WhoWorks today={today} /> : undefined}
+          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next, fixed, unable)}</span>}
+          details={retirement === null ? <WhoWorks today={today} fixed={fixed} /> : undefined}
           status={error ?? (payers.isSuccess && offered.length === 0 ? 'No runner offers an agent yet. Add a runner under Myco’s work → Runners.' : undefined)}
           refused={error !== null}
           control={<Select id="agent-work-agent" label="Agent" value={preferred ?? NO_PREFERENCE} disabled={!admin || actions.setLeaf.isPending} options={options} onValueChange={save} />}
         />
-        {backup !== undefined && <LeafControl field={backup} row={rows.get(backup.leaf)} />}
-        {payingFor !== null && payers.data !== undefined && (
-          <PaidBy agent={payingFor} forToday={preferred === null && payingFor === todayAgent} agents={payers.data.agents} />
+        {backup !== undefined && (
+          <SettingRow
+            setting={backup.leaf}
+            label={backup.label}
+            stacked
+            status={backupError ?? undefined}
+            refused={backupError !== null}
+            control={<AgentListField label={backup.label} none={backup.none} agents={Array.isArray(fallback) ? fallback : []} readOnly={!admin} pending={actions.setLeaf.isPending}
+              onSave={saveBackups} detail={(agent) => <CanTakeOver agent={agent} today={connected} />} />}
+          />
         )}
+        {payers.data !== undefined && paying.map((agent, index) => (
+          <PaidBy key={agent} agent={agent} first={index === 0} forToday={preferred === null && agent === todayAgent} agents={payers.data!.agents} />
+        ))}
         <CheckRow />
       </RowCard>
     </AdminSection>
@@ -153,7 +197,7 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
  * Who pays for an agent's work: one choice the server sets on every registered runner that offers the agent, all or
  * nothing, with one line per runner on what it uses now. A stored key with none usable saves nothing and offers to add one.
  */
-function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean; agents: AgentPayersAnswer['agents'] }) {
+function PaidBy({ agent, first = true, forToday, agents }: { agent: string; first?: boolean; forToday: boolean; agents: AgentPayersAnswer['agents'] }) {
   const entry = agents.find(candidate => candidate.agent === agent);
   const admin = useIsAdmin();
   const client = useQueryClient();
@@ -185,7 +229,10 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
   };
   const kind = slot === null || secret === undefined ? null : keyKindWords(slot, secret.kind);
   const label = harnessLabel(agent);
-  const lead = forToday ? `For ${label}, the agent your runners use today. ` : '';
+  // The first agent's row is "Paid by"; each backup has its own, so a backup's payment is set where its words point.
+  const rowLabel = first ? 'Paid by' : `Paid by for ${label}`;
+  const selectId = first ? 'agent-work-payer' : `agent-work-payer-${agent}`;
+  const lead = forToday ? `For ${label}, the agent your runners use today. ` : first ? '' : `For ${label}, if it takes over. `;
   const fallbacks = agents.flatMap(candidate => (candidate.fallbacks ?? []).map(notice => ({
     ...notice, runnerName: candidate.runners.find(runner => runner.id === notice.runnerId)?.name ?? 'A runner',
   })));
@@ -194,16 +241,16 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
   const waitingStatus = waiting === undefined ? undefined : `${waitingNames.join(', ')} · ${storedKeyFailureWords(waiting.failure, waiting.slot)}`;
   const fallbackStatus = fallbacks.length === 0 ? undefined : 'Using runners’ own sign-in while the key is unavailable.';
   const payerNote = value === 'stored'
-    ? `${slot === null ? 'A stored key' : `${keyLabel(slot)}${secret?.maskedValue == null ? '' : ` ${secret.maskedValue}`}`}, billed to that account. If it stops working, the work waits; it never falls back to a runner’s own sign-in.`
+    ? `${slot === null ? 'A stored key' : `${keyLabel(slot)}${secret?.maskedValue == null ? '' : ` ${secret.maskedValue}`}`}, stored on this server. If it stops working, the work waits; it never falls back to a runner’s own sign-in.`
     : value === 'stored-first' ? 'The runner uses a stored key when it works and its own sign-in while the key is unavailable.'
     : value === 'own' ? `Each runner pays with its own sign-in to ${label}.` : 'Runners differ. Choose one to set it on every runner.';
   return (
     <>
       <SettingRow
         stacked
-        setting="paid-by"
-        label="Paid by"
-        htmlFor="agent-work-payer"
+        setting={first ? 'paid-by' : `paid-by-${agent}`}
+        label={rowLabel}
+        htmlFor={selectId}
         notice={<RunnerFallbackStatus notices={fallbacks} />}
         note={<>
           <span>{`${lead}${payerNote}`}</span>
@@ -225,8 +272,8 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
         </>}
         control={(
           <Select
-            id="agent-work-payer"
-            label="Paid by"
+            id={selectId}
+            label={rowLabel}
             wrap
             className="max-w-measure"
             value={value}

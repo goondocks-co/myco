@@ -151,6 +151,11 @@ export interface RunnerFacts {
 /** The capability a runner must report before it is handed an agent's default models, for agents whose defaults need one. */
 const DEFAULTS_NEED_CAPABILITY: Readonly<Record<string, string>> = { codex: CODEX_DEFAULTS_CAPABILITY };
 
+/** The first capability `task` needs that a runner reporting `capabilities` lacks; null where it has them all or they are not known. */
+export function missingCapability(task: string, capabilities: readonly string[] | undefined): string | null {
+  return capabilities === undefined ? null : capabilitiesRequiredBy(task).find(capability => !capabilities.includes(capability)) ?? null;
+}
+
 /** One way a job could run on a runner: an agent and the login it would use. A stored key tried first is its own candidate. */
 export interface Candidate { agent: string; login: RunnerSignInSource }
 /** A candidate passed over, with the coded reason (a holder `holdSentence` words). */
@@ -185,6 +190,9 @@ export async function evaluateExecution<L>(task: string, offers: readonly Offere
   const preference = harnessPreference(settings, task);
   const passed: PassedCandidate[] = [];
   if (preference.retiredHold !== null) return { selected: null, passed: [{ agent: preference.override ?? preference.preferred ?? '', login: 'own', reason: preference.retiredHold }] };
+  // A runner without what the task needs can't take it on any agent.
+  const lacking = missingCapability(task, facts.capabilities);
+  if (lacking !== null) return { selected: null, passed: [{ agent: '', login: 'own', reason: lacking }] };
   for (const harness of candidateAgents(task, settings, offers)) {
     const pass = (reason: string, using: RunnerSignInSource = firstLogin(harness, choices)) => { passed.push({ agent: harness, login: using, reason }); };
     const offer = offers.find(entry => entry.id === harness);
@@ -203,19 +211,21 @@ export async function evaluateExecution<L>(task: string, offers: readonly Offere
     const needed = DEFAULTS_NEED_CAPABILITY[harness];
     if (defaults && needed !== undefined && facts.capabilities !== undefined && !facts.capabilities.includes(needed)) { pass(runnerUpdateNeeded(harness)); continue; }
     const listed = facts.models?.[harness];
-    if (defaults && !('reason' in plan) && plan.kind === 'worker-login' && listed !== undefined && !listed.includes(resolved.profile.model)) {
-      pass(modelNotOffered(harness, resolved.profile.model), 'own');
-      continue;
-    }
-    const ownReady = runnerOwnSignInReady(offer);
-    let opened = 'reason' in plan ? plan : plan.kind === 'worker-login' && !ownReady ? { reason: agentSignedOut(harness) } : await login(harness, plan);
+    // The runner's own sign-in, however it is reached: signed in, and given a default model its own list names.
+    const ownRefusal = (): string | null => !runnerOwnSignInReady(offer) ? agentSignedOut(harness)
+      : defaults && listed !== undefined && !listed.includes(resolved.profile.model) ? modelNotOffered(harness, resolved.profile.model) : null;
+    const own = async (): Promise<{ login: L } | { reason: string }> => {
+      const refused = ownRefusal();
+      return refused === null ? login(harness, { kind: 'worker-login' }) : { reason: refused };
+    };
+    let opened = 'reason' in plan ? plan : plan.kind === 'worker-login' ? await own() : await login(harness, plan);
     const fallback = !('reason' in plan) && plan.kind === 'deployment' && plan.fallback;
     const refusal = 'reason' in opened ? opened.reason : null;
     const failure = credentialHoldReason(refusal);
-    const useFallback = fallback && refusal !== null && ownReady;
+    const useFallback = fallback && refusal !== null;
     if (useFallback) {
       pass(refusal, 'stored');
-      opened = await login(harness, { kind: 'worker-login' });
+      opened = await own();
     }
     if ('login' in opened) {
       const payer = !('reason' in plan) && plan.kind === 'deployment' && !useFallback ? 'stored' : 'own';
@@ -257,10 +267,10 @@ type ReportLogin<L> = (report: FleetReport) => LoginStep<L>;
 export async function fleetSelection<L>(task: string, reports: readonly FleetReport[], settings: ReadonlyMap<string, string>, login: ReportLogin<L>): Promise<{ selected: Selected<L> | null; holder: string }> {
   const hold = taskExecutionHold(task, settings);
   if (hold !== null) return { selected: null, holder: hold };
-  const required = capabilitiesRequiredBy(task);
   const reasons: string[] = [];
   for (const report of reports) {
-    if (!required.every((capability) => report.capabilities.includes(capability))) continue;
+    // A runner without the task's capabilities is not asked: capability holds are recorded beside the queue.
+    if (missingCapability(task, report.capabilities) !== null) continue;
     const result = await selectExecution(task, report.offers, settings, login(report), report.runner ? report.credentialChoices ?? {} : undefined, undefined, reportFacts(report));
     if (result.selected !== null) return { selected: result.selected, holder: 'worker' };
     if (result.reason !== null) reasons.push(result.reason);
@@ -286,7 +296,7 @@ export async function previewSelection(task: string, reports: readonly PreviewRe
   if (hold !== null) return { executions: [], heldBy: hold };
   if (reports.length === 0) return { executions: [], heldBy: 'worker' };
   const required = capabilitiesRequiredBy(task);
-  const able = reports.filter((report) => required.every((capability) => report.capabilities.includes(capability)));
+  const able = reports.filter((report) => missingCapability(task, report.capabilities) === null);
   if (able.length === 0) {
     const missing = CAPABILITY_HOLDS.find((hold) => required.includes(hold) && !reports.some((report) => report.capabilities.includes(hold)));
     return { executions: [], heldBy: missing ?? 'worker' };

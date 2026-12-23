@@ -7,19 +7,20 @@ import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import type { ServerEnv } from '../../core/adapters.js';
 import { readWorkerFleet, fleetReports, type WorkerFleetRow } from '../../core/worker-contacts.js';
 import { availableLogin, claimSettings, harnessPreference, previewSelection } from '../../core/worker-selection.js';
-import { harnessKeyState, type RunnerKeyState } from '../../core/secrets.js';
+import { harnessKeyRecord, harnessKeyState, type RunnerKeyState } from '../../core/secrets.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
 import { read, readSet } from '../index.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
 import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
-import { applyAgentStandings } from '../../core/agent-standing.js';
+import { applyAgentStandings, memberRunner } from '../../core/agent-standing.js';
 import { runnerModelLists } from '../../core/model-catalogs.js';
 
 /** One fleet request shares stored-slot availability only when its viewer may administer sign-in. */
-export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now()) {
-  const keyState = includeSignIn ? harnessKeyState(env.db, env.wrappingKey, now)
+export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now(), member = false) {
+  // A member's read judges stored keys by their records and never opens one.
+  const keyState = member ? harnessKeyRecord(env.db, now) : includeSignIn ? harnessKeyState(env.db, env.wrappingKey, now)
     : async (): Promise<RunnerKeyState> => ({ availability: false, since: null, probeDue: false });
   const available = async (agent: string, fallback = false) => {
     const key = await keyState(agent);
@@ -179,9 +180,11 @@ const runnersOf = (fleet: readonly WorkerFleetRow[]) => fleet.flatMap(row => row
 
 /** Every active runner as a member reads it, with the runs of the admitted Projects. The queue and the stored sign-ins are the server's, so neither is read. */
 export async function readRunners(env: ServerEnv, admitted: AdmittedProjects, now: number) {
-  const fleet = await readWorkerFleet(env.db, admitted, now, false, true);
-  await applyFleetStanding(env, fleet, now);
-  return { observedAt: now, runners: runnersOf(fleet) };
+  // Judged as the administrator's read is, so a member reads the same standing; sign-in detail is removed after.
+  const selection = fleetSelectionContext(env, true, now, true);
+  const fleet = await readWorkerFleet(env.db, admitted, now, true, true);
+  await applyFleetStanding(env, fleet, now, selection);
+  return { observedAt: now, runners: runnersOf(fleet).map(memberRunner) };
 }
 
 /** The same for an administrator: one fleet read supplies every active runner with its last runs, its sign-ins and the server's queue readiness. */

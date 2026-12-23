@@ -336,6 +336,24 @@ export function harnessKeyState(db: RelationalStore, wrappingKey: SecretWrapping
   };
 }
 
+/**
+ * Each agent's stored key as its record says, without opening it: stored or not, and what its provider last answered.
+ * A member's read judges by this, so it never opens a credential; unlike `harnessKeyState` it cannot tell a stored
+ * value of a kind its agent does not take, which an administrator's read refuses.
+ */
+export function harnessKeyRecord(db: RelationalStore, now = 0): (harness: string) => Promise<RunnerKeyState> {
+  const slots = new Map<string, ReturnType<typeof readRunnerSecret>>();
+  return async harness => {
+    const slot = HARNESS_CREDENTIALS[harness]?.slot;
+    if (slot == null) return { availability: false, since: null, probeDue: false };
+    let read = slots.get(slot);
+    if (read === undefined) { read = readRunnerSecret(db, slot, now); slots.set(slot, read); }
+    const row = await read;
+    if (row === null) return { availability: false, since: await readRunnerKeyRemoval(db, slot), probeDue: false };
+    return { availability: row.failure ?? true, since: row.failureSince, probeDue: row.probeDue === 1 };
+  };
+}
+
 export function harnessCredentialAvailability(db: RelationalStore, wrappingKey: SecretWrappingKey): (harness: string) => Promise<RunnerSecretAvailability> {
   const state = harnessKeyState(db, wrappingKey);
   return async (harness) => (await state(harness)).availability;

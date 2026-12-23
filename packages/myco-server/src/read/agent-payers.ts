@@ -2,7 +2,9 @@ import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { offersAgentInstalled, type RunnerCredentialChoice, type RunnerFallbackNotice, type StoredKeyFailureNotice } from '@goondocks/myco-shared/runner-fleet';
 import type { ServerEnv } from '../core/adapters.js';
 import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
-import type { AgentWorkStanding, FixedAgentWork } from '@goondocks/myco-shared/agent-work';
+import type { AgentOnRunner, AgentWorkStanding, FixedAgentWork } from '@goondocks/myco-shared/agent-work';
+import { agentsOnRunner } from '../core/agent-standing.js';
+import { claimSettings, harnessPreference } from '../core/worker-selection.js';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { readWorkerFleet, type WorkerFleetRow } from '../core/worker-contacts.js';
 import { EXTRACTION_TASK, TASK_EXECUTION_PROFILES } from '../core/task-catalogue.js';
@@ -18,7 +20,9 @@ export interface AgentPayers {
    * Each registered runner in contact or not, with the agent that would take learning from sessions there next (null
    * where it waits) and its standing for every kind of agent work, from the evaluator the claim uses.
    */
-  today: Array<{ id: string; name: string; connected: boolean; agent: string | null; work: AgentWorkStanding[] }>;
+  today: Array<{ id: string; name: string; connected: boolean; agent: string | null; work: AgentWorkStanding[];
+    /** Each agent chosen in Settings, first and backups, as it would do on this runner by itself. */
+    chosen: AgentOnRunner[] }>;
   /** The kinds of agent work fixed to one agent, which no other agent takes over. */
   fixed: FixedAgentWork[];
 }
@@ -47,11 +51,15 @@ export async function readAgentPayers(env: ServerEnv, now: number): Promise<Agen
   const fleet = await readWorkerFleet(env.db, { kind: 'unrestricted' }, now, true);
   const selection = fleetSelectionContext(env, true, now);
   await applyFleetStanding(env, fleet, now, selection);
-  const today = fleet.flatMap((row) => {
+  const [settings, lists] = await Promise.all([claimSettings(env), selection.lists()]);
+  const { preferred, fallback } = harnessPreference(settings, EXTRACTION_TASK);
+  const order = [...new Set([preferred, ...fallback].filter((agent): agent is string => agent !== null))];
+  const today = (await Promise.all(fleet.map(async (row) => {
     const work = row.runnerDetails?.agentWork;
     if (row.runner === null || row.runner.state === 'removed' || work === undefined) return [];
-    return [{ id: row.runner.id, name: row.runner.name, connected: row.recent, agent: work.find(standing => standing.task === EXTRACTION_TASK)?.next ?? null, work }];
-  }).sort((a, b) => a.name.localeCompare(b.name));
+    const chosen = await agentsOnRunner(row, order, settings, selection.login, lists, true);
+    return [{ id: row.runner.id, name: row.runner.name, connected: row.recent, agent: work.find(standing => standing.task === EXTRACTION_TASK)?.next ?? null, work, chosen }];
+  }))).flat().sort((a, b) => a.name.localeCompare(b.name));
   const agents = await Promise.all(Object.keys(HARNESS_CREDENTIALS).map(async (agent) => {
     const runners = runnersOffering(fleet, agent).sort((a, b) => a.name.localeCompare(b.name));
     if (runners.length === 0) return null;

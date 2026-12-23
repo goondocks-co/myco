@@ -7,8 +7,8 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "id": "claude-code",
     "name": "Claude Code",
     "signInHint": {
-      "default": "Run claude, then /login on this runner.",
-      "darwin": "Open a GUI Terminal on this Mac, run claude, then /login."
+      "default": "Run claude, then /login on {runner}.",
+      "darwin": "Open Terminal on {runner}, run claude, then /login."
     },
     "retryFirstLoginMissing": true,
     "binary": "claude",
@@ -242,7 +242,7 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "id": "codex",
     "name": "Codex",
     "signInHint": {
-      "default": "Run codex login on this runner."
+      "default": "Run codex login on {runner}."
     },
     "binary": "codex",
     "launch": {
@@ -362,7 +362,7 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "id": "opencode",
     "name": "OpenCode",
     "signInHint": {
-      "default": "Run opencode auth login on this runner."
+      "default": "Run opencode auth login on {runner}."
     },
     "binary": "opencode",
     "launch": {
@@ -512,7 +512,7 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
     "id": "antigravity",
     "name": "Google Antigravity",
     "signInHint": {
-      "default": "Open Antigravity on this runner and complete its sign-in."
+      "default": "Open Antigravity on {runner} and complete its sign-in."
     },
     "binary": "agy",
     "launch": {

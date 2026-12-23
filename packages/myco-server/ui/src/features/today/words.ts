@@ -325,14 +325,15 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const reasons = item.runners.map((runner) => runner.passed.map((candidate) => candidate.words).join(' ') || `No agent this server uses can run on ${runner.name}.`);
       return {
         title: `${capitalized(listed(item.tasks.map(agentWorkKind)))} can’t run on any runner`,
-        detail: `${item.runs > 0 ? `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting` : 'Work is waiting'} since ${clockOrDay(item.since, now)}. ${reasons.join(' ')}`,
+        detail: `${item.runs > 0 ? `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting` : 'Work is waiting'} ${sinceWords(item.since, now)}. ${reasons.join(' ')}`,
         action: item.runners.length === 1 && only !== undefined && only.passed.every((candidate) => candidate.reason.startsWith('agent_signed_out:'))
           ? { label: `Open ${only.name}`, to: runnerPath(only.id) } : { label: 'Open agent settings', to: AGENT_PAYER_ADDRESS },
       };
     }
     case 'agent_took_over':
       return {
-        title: `${harnessLabel(item.to)} took over from ${harnessLabel(item.from)} on ${item.runnerName} at ${clockOrDay(item.since, now)}`,
+        title: item.since === null ? `${harnessLabel(item.to)} has taken over from ${harnessLabel(item.from)} on ${item.runnerName}`
+          : `${harnessLabel(item.to)} took over from ${harnessLabel(item.from)} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
         detail: `${item.words} Work now uses ${item.payer === null ? `${harnessLabel(item.to)} on ${item.runnerName}` : payerWords(item.to, item.payer, item.runnerName)}, for ${listed(item.tasks.map(agentWorkKind))}.`,
         action: { label: `Open ${item.runnerName}`, to: runnerPath(item.runnerId) },
       };

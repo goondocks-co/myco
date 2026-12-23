@@ -61,7 +61,7 @@ it('takes learning to Codex from its standalone install when Claude Code is sign
     if (!learn.claimed) return;
     const row = (await db.prepare('SELECT runner_payer AS payer, runner_fallback_reason AS moved FROM agent_run_attempts WHERE run_id = ?').bind(learn.run.id).first<{ payer: string; moved: string }>())!;
     expect(parseRunFallback(row.moved).movedFrom).toBe('agent_signed_out:claude-code');
-    expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or store a key for it in Settings → Connections, which does not run out the way a sign-in can.');
+    expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.');
   });
 });
 
@@ -81,6 +81,10 @@ it('gives a coded reason, not a failing run, when the runner’s own model list 
   const login = async () => ({ login: {} });
   expect((await evaluateExecution('extract-curate', offers, new Map(), login, undefined, undefined, facts)).passed)
     .toEqual([{ agent: 'codex', login: 'own', reason: 'model_not_offered:codex:gpt-6.2-sol' }]);
+  // Reached after a refused stored key, the runner's own sign-in meets the same model check.
+  const keyRefused = async (_agent: string, plan: { kind: string }) => plan.kind === 'deployment' ? { reason: 'credential_unavailable:codex' } : { login: {} };
+  expect(await evaluateExecution('extract-curate', offers, new Map(), keyRefused, { codex: 'stored-first' }, undefined, facts)).toEqual({ selected: null, passed: [
+    { agent: 'codex', login: 'stored', reason: 'credential_unavailable:codex' }, { agent: 'codex', login: 'own', reason: 'model_not_offered:codex:gpt-6.2-sol' }] });
   const chosen = new Map([['agent.reasoning_map.codex.default', '"gpt-6.1-sol"']]);
   expect((await evaluateExecution('extract-curate', offers, chosen, login, undefined, undefined, facts)).selected).toMatchObject({ harness: 'codex', profile: { model: 'gpt-6.1-sol' } });
 });

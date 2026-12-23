@@ -91,7 +91,7 @@ export interface ListingOptions { cwd: string; env: NodeJS.ProcessEnv; signal: A
  * of its own, and the whole group is stopped once it answers, on the timeout, or when `signal` aborts,
  * and is gone before this answers.
  */
-export async function runListing(binary: string, listing: ModelListing, options: ListingOptions): Promise<Record<string, unknown>[]> {
+export async function runListing(binary: string, listing: ModelListing, options: ListingOptions): Promise<Listed> {
   const timeoutMs = options.timeoutMs ?? MODEL_LISTING_TIMEOUT_MS;
   const deadline = AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]);
   const owned = spawnOwnedGroup(binary, listing.args, {
@@ -107,7 +107,7 @@ export async function runListing(binary: string, listing: ModelListing, options:
   let expired: (() => void) | undefined;
   try {
     owned.assertStarted();
-    return await new Promise<Record<string, unknown>[]>((resolve, reject) => {
+    return await new Promise<Listed>((resolve, reject) => {
       let held = '';
       let read = 0;
       let pages = 0;
@@ -124,11 +124,14 @@ export async function runListing(binary: string, listing: ModelListing, options:
         listed.push(...list.map((item) => entryOf(item, listing)));
         pages += 1;
         const cursor = listing.page === undefined ? undefined : valuesAt(message, listing.page.cursor)[0];
-        if (listing.page !== undefined && typeof cursor === 'string' && cursor !== '' && pages < MAX_LISTING_PAGES) {
-          send(withValueAt(listing.send.at(-1)!, listing.page.param, cursor));
+        const page = listing.page;
+        const more = page !== undefined && typeof cursor === 'string' && cursor !== '';
+        if (more && pages < MAX_LISTING_PAGES) {
+          send(withValueAt(listing.send.at(-1)!, page.param, cursor));
           return;
         }
-        resolve(listed);
+        // A page bound reached with a next page still offered leaves the list incomplete.
+        resolve({ entries: listed, truncated: more });
       };
       child.stdout?.setEncoding('utf8');
       child.stdout?.on('data', (chunk: string) => {
@@ -151,7 +154,7 @@ export async function runListing(binary: string, listing: ModelListing, options:
         if (held.trim().length > 0) onLine(held.trim());
         held = '';
         if (listing.kind === 'command' && code === 0) {
-          resolve(lines.map((id) => ({ id, ...providerOf(id, listing.provider) })));
+          resolve({ entries: lines.map((id) => ({ id, ...providerOf(id, listing.provider) })), truncated: false });
           return;
         }
         const said = errors.trim().split('\n').slice(-3).join(' ').slice(0, 300);
@@ -164,6 +167,9 @@ export async function runListing(binary: string, listing: ModelListing, options:
     await owned.dispose();
   }
 }
+
+/** What a listing read: its entries, and whether a next page was left unread. */
+export interface Listed { entries: Record<string, unknown>[]; truncated: boolean }
 
 /** The models one harness listed, as a catalog keeps them, or why it could not list them. */
 export type HarnessListing = { ok: true; catalog: ModelCatalog } | { ok: false; harness: string; reason: string };
@@ -180,10 +186,10 @@ export async function listHarnessModels(id: string, root: string, signal: AbortS
   try {
     // Started as a run on the machine's own login is: the same isolation, home and omitted variables.
     const launch = driver.launch({ scratchDir: cwd, credentialEnv: {} });
-    const entries = await runListing(harness.binary, listing, { cwd, env: launchEnvironment(launch.env, launch.omitInherited), signal });
+    const { entries, truncated } = await runListing(harness.binary, listing, { cwd, env: launchEnvironment(launch.env, launch.omitInherited), signal });
     const catalog = parseModelCatalog({
       harness: id, source: { kind: listing.kind, command: [harness.binary, ...listing.args].join(' ') }, signIn: 'worker-login',
-      fetchedAt: clock(), models: entries, truncated: false,
+      fetchedAt: clock(), models: entries, truncated,
     });
     if (catalog === null) return { ok: false, harness: id, reason: 'its settings take no model, so it has none to list' };
     return { ok: true, catalog };

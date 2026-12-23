@@ -775,10 +775,15 @@ describe('Settings, in seven sections', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Move Claude Code up' }));
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toMatchObject({ body: { value: ['claude-code', 'codex'] } });
-    fireEvent.click(screen.getByRole('button', { name: 'No backup' }));
+    // Removing the last one is no backup; the row shows the list and nothing about stored values.
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Claude Code' }));
     await waitFor(() => expect(sent).toHaveLength(4));
-    expect(sent[3]).toMatchObject({ body: { value: [] } });
-    expect((await screen.findByRole('list', { name: 'Backup agents' })).textContent).toBe('No backup: when the agent above can’t run, work waits and Myco tells you.');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove Claude Code' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Codex' }));
+    await waitFor(() => expect(sent).toHaveLength(5));
+    expect(sent[4]).toMatchObject({ body: { value: [] } });
+    expect((await screen.findByRole('list', { name: 'Backup agents' })).textContent).toBe('No backup.');
+    expect((list.closest('[data-setting]') as HTMLElement).textContent).not.toMatch(/stored value|Clear|restores/i);
   });
 
   it('refuses a fallback list with an unknown agent or one listed twice, by the same agents the server opens a key for', () => {
@@ -1114,6 +1119,22 @@ describe('Models', () => {
     expect(screen.queryByLabelText(/^Cloudflare model(?::|$)/)).toBeNull();
   });
 
+  it('shows a backup that couldn’t take over on any runner, why, and where to set what pays for it', async () => {
+    const signedOut = 'The background service on homelab-mini has no working sign-in for Codex. A terminal there can still look signed in. Run codex login on homelab-mini. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.';
+    const answer = payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }, { agent: 'codex', runners: [['rn_mini', 'homelab-mini', 'own']] }]);
+    server(base({
+      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' }, 'worker.harness_fallback': { value: ['codex'] } })),
+      '/api/runners/agents': () => Response.json({ ...answer, today: [{ id: 'rn_mini', name: 'homelab-mini', connected: true, agent: 'claude-code', work: [], chosen: [
+        { agent: 'claude-code', can: true, payer: 'own', passed: [] },
+        { agent: 'codex', can: false, passed: [{ agent: 'codex', reason: 'agent_signed_out:codex', words: signedOut }] },
+      ] }] }),
+    }));
+    mount('/settings/models#workers');
+    await waitFor(() => expect(document.querySelector('[data-agent-note]')?.textContent).toBe('Myco uses Claude Code. If it can’t run, work waits and Myco tells you. Codex can’t run on any runner now. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
+    expect(screen.getByRole('list', { name: 'Whether Codex could take over' }).textContent).toBe(`homelab-mini: can’t take over. ${signedOut}`);
+    expect(screen.getByLabelText(/^Paid by for Codex(?::|$)/)).toBeTruthy();
+  });
+
   it('says with no agent chosen which agent each runner uses today, offers only agents runners report, and clears a choice back to no preference', async () => {
     let held: string | null = null;
     const { sent } = server(base({
@@ -1288,7 +1309,7 @@ describe('Connections', () => {
     for (const el of document.querySelectorAll('input, textarea')) expect((el as HTMLInputElement).value).not.toBe(SECRET);
     fireEvent.click(within(connection('Anthropic key')).getByRole('button', { name: 'Remove' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toContain('Work that needs this key waits until one is stored. A runner set to “A stored key first, then the runner’s own sign-in” that is signed in itself carries on with its own sign-in, billed to the account it signed in with; one that isn’t signed in waits too.');
+    expect(dialog.textContent).toContain('Work that needs this key waits until one is stored. A runner set to “A stored key first, then the runner’s own sign-in” that is signed in itself carries on with its own sign-in, on the account it signed in with; one that isn’t signed in waits too.');
     expect(sent).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(sent).toHaveLength(2));

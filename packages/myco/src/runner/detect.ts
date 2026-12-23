@@ -337,7 +337,7 @@ export function offerOf(detected: readonly DetectedHarness[]): { offered: Offere
       const harness = harnessById(found.id);
       return harness !== null && offerable(harness) ? [{ id: found.id, installed: found.installed, authenticated: found.authenticated, ...(found.version === undefined ? {} : { version: found.version }), ...(found.unavailableReason === undefined ? {} : { unavailableReason: found.unavailableReason, signInFailure: {
         name: harness.name, source: found.signInSource ?? 'own', hint: found.unavailableReason === 'installation_refused' ? (found.installationRefusal ?? '').slice(0, MAX_SIGN_IN_HINT_CHARS) : found.signInSource === 'stored'
-          ? STORED_SIGN_IN_HINT : (process.platform === 'darwin' ? harness.signInHint.darwin : undefined) ?? harness.signInHint.default,
+          ? STORED_SIGN_IN_HINT : ((process.platform === 'darwin' ? harness.signInHint.darwin : undefined) ?? harness.signInHint.default).replaceAll('{runner}', 'this runner'),
       } }), profile: harness.profile }] : [];
     }),
     withheld: detected.filter((found) => found.authenticated && !holdable(found)).map((found) => found.id),
