@@ -15,10 +15,10 @@ import type { ServerEnv } from './adapters.js';
 import { capabilitiesRequiredBy, CODEX_DEFAULTS_CAPABILITY, REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { agentMissing, agentNotListed, agentSignedOut, CAPABILITY_HOLDS, credentialUnavailable, installationRefused, loginFailed, loginNeedsUpdate, modelNotOffered, modelRefusedHere, profileUnsupported, runnerUpdateNeeded, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
+import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
 import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import { PROFILE_HARNESSES, HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
-import { offersAgentInstalled, retiredRunnerHarness, retiredRunnerHold, runnerOwnSignInReady, type RetiredRunnerHold, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
+import { offersAgentInstalled, retiredRunnerHold, runnerOwnSignInReady, type RetiredRunnerHold, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { isSealed, lastWorked, loginFitsAgent, proofOf, recheckDue, signInSource, standingDown, stillTried, type ListEntry, type RunnerList, type TriedEntry } from './agent-list.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';
 import { enabledCapabilities, settingTexts, type ProjectCapability } from './settings.js';
@@ -130,6 +130,13 @@ export function candidateEntries(task: string, settings: ReadonlyMap<string, str
   return { entries: fixed !== null ? own : [...own, ...entries.filter(entry => entry.agent !== wanted)], missing: own.length === 0 ? wanted : null };
 }
 
+/** Whether a job may go back to an entry it failed on as the hourly recheck of its login: only on a runner that can't run a test instead. */
+function ownRecheck(entry: ListEntry, list: RunnerList, capabilities: readonly string[] | undefined): boolean {
+  if (!list.rechecks || capabilities === undefined || capabilities.includes(AGENT_TEST_CAPABILITY)) return false;
+  const failing = standingDown(list, entry.login);
+  return failing !== null && recheckDue(failing, list.now);
+}
+
 /** Why a login can't be used on this runner before it is opened, or null where it can. */
 function loginRefusal(entry: ListEntry, offer: OfferedHarness, list: RunnerList, capabilities: readonly string[] | undefined): string | null {
   const { agent, login } = entry;
@@ -147,11 +154,13 @@ function loginRefusal(entry: ListEntry, offer: OfferedHarness, list: RunnerList,
  */
 export async function judgeEntry<L>(task: string, entry: ListEntry, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, list: RunnerList, login: LoginStep<L>, facts: RunnerFacts = {}, tried: readonly TriedEntry[] = []): Promise<Selected<L> | { reason: string }> {
   const harness = entry.agent;
+  const retired = retiredRunnerHold(harness);
+  if (retired !== null) return { reason: retired };
   const offer = offers.find(offered => offered.id === harness);
-  if (offer === undefined || !offersAgentInstalled(offer, harness) || retiredRunnerHarness(harness)) return { reason: agentMissing(harness) };
+  if (offer === undefined || !offersAgentInstalled(offer, harness)) return { reason: agentMissing(harness) };
   if (offer.unavailableReason === 'installation_refused') return { reason: installationRefused(harness) };
   const before = stillTried(tried, list, entry);
-  if (before !== null) return { reason: before.reason };
+  if (before !== null && !ownRecheck(entry, list, facts.capabilities)) return { reason: before.reason };
   const refusal = loginRefusal(entry, offer, list, facts.capabilities);
   if (refusal !== null) return { reason: refusal };
   if (REQUIRED_REPOSITORY_TASKS.some(needing => needing === task) && !canReadSource(HARNESS_ASKING[harness])) return { reason: sourceReadUnavailable(harness) };

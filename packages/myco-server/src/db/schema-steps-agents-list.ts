@@ -136,6 +136,12 @@ export const AGENTS_LIST_STEP: SchemaStep = {
     'DROP TRIGGER IF EXISTS runner_secret_replaced',
     'DROP TRIGGER IF EXISTS runner_secret_failure_since',
   ],
+  deploymentIndexes: [
+    { index: 'idx_work_entries_list', read: 'every claim and reader takes the server\'s list and each runner\'s own whole' },
+    { index: 'idx_agent_tests_open', read: 'a claim seeks the oldest test waiting for its runner' },
+    { index: 'idx_agent_tests_claimed', read: 'the work budget sums the tests claimed in its window' },
+    { index: 'idx_agent_tests_created', read: 'the sweep removes the tests older than that window' },
+  ],
   retires: [
     ...retiring('trigger', ['runner_secret_end', 'runner_secret_replaced', 'runner_secret_failure_since'], 'A login’s failures are kept beside it, for a sign-in on a runner as for a stored key.'),
     ...retiring('trigger', ['card_run_retry', 'agent_run_login_retry', 'curation_runner_secret_retry'], 'An attempt whose login or model failed is not counted against its work, whichever way it failed.'),

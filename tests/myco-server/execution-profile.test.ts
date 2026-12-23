@@ -1,3 +1,4 @@
+import { setAgents } from './helpers/agents-list.js';
 import { effectiveSettings } from '@myco-server-worker/core/settings-policies.js';
 import { queuedWaits } from '@myco-server-worker/db/runs/queue.js';
 import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
@@ -12,7 +13,7 @@ import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { handleAgent } from '@myco-server-worker/mcp/tools/agent.js';
 import { recordTaskHolder } from '@myco-server-worker/db/runs/queue.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
-import { agentMissing, agentSignedOut, installationRefused, modelNotOffered, runnerUpdateNeeded, PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
+import { agentMissing, agentNotListed, agentSignedOut, loginFailed, loginNeedsUpdate, modelRefusedHere, installationRefused, modelNotOffered, runnerUpdateNeeded, PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { resolveExecutionProfile } from '@myco-server-worker/core/execution-profile.js';
 import { MODEL_CATALOG_FRESH_MS, PROFILE_HARNESSES, REASONING_TIERS, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
@@ -61,17 +62,22 @@ describe('task execution profiles', () => {
     const cases = [
       ['unsupported', profileUnsupported('claude-code'), 'That machine’s Myco is too old to use the chosen model with Claude Code. Update it.'],
       ['invalid_tier', invalidTaskTier('vault-seed'), 'This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.'],
-      ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for the high tier. Choose one in Settings.'],
-      ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code has no sign-in this server can use. Add one in Settings.'],
+      ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for the high tier. Choose one under Settings → Agents.'],
+      ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code needs a login this server can open. Give it one under Settings → Agents.'],
       ['unbounded_source', sourceReadUnavailable('antigravity'), 'Google Antigravity cannot safely read repository source. Choose another agent for this task.'],
       ['retired_agent', retiredRunnerHold('cursor')!, 'Cursor is no longer a runner: choose another agent.'],
-      ['agent_missing', agentMissing('codex'), 'Codex isn’t installed on its runner. Install it there, or choose another agent in Settings.'],
-      ['signed_out', agentSignedOut('claude-code'), 'The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.'],
+      ['agent_missing', agentMissing('codex'), 'Codex isn’t installed on its runner. Install it there, or put another agent on the list under Settings → Agents.'],
+      ['signed_out', agentSignedOut('claude-code'), 'The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.'],
       ['install_refused', installationRefused('codex'), 'Myco won’t run Codex from where it is installed on its runner. Install it somewhere narrower, then check myco runner status there.'],
-      ['model_unlisted', modelNotOffered('codex', 'gpt-6.2-sol'), 'Codex on its runner doesn’t list gpt-6.2-sol, the model Myco uses for it by default. Choose a model for Codex in Settings.'],
+      ['model_unlisted', modelNotOffered('codex', 'gpt-6.2-sol'), 'Codex on its runner doesn’t list gpt-6.2-sol, the model Myco uses for it by default. Choose a model for Codex under Settings → Agents.'],
       ['runner_old', runnerUpdateNeeded('codex'), 'The Myco on its runner is too old to run Codex with its default models. Update Myco there, or choose a model for Codex in Settings.'],
+      ['model_refused', modelRefusedHere('codex', 'gpt-9'), 'Codex on its runner refused the model gpt-9. Choose another model for it under Settings → Agents.'],
+      ['login_failed', loginFailed('codex', 'api-key', 'invalid_key'), 'The login Codex uses was rejected. Give it a new one under Settings → Agents.'],
+      ['login_old_runner', loginNeedsUpdate('codex'), 'Update this runner. The Myco on its runner is too old to use this login for Codex.'],
+      ['not_listed', agentNotListed('claude-code'), 'Only Claude Code can do this, and it is not on the list. Add it under Settings → Agents.'],
     ] as const;
-    expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length);
+    // A test's own two reasons are never a run's.
+    expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length + 2);
     for (const [id, holder, words] of cases) {
       r.queue(id);
       r.sqlite.run('UPDATE agent_runs SET held_by=? WHERE id=?', [holder, id]);
@@ -84,7 +90,7 @@ describe('task execution profiles', () => {
     }
   });
 
-  it('keeps both explicit retired choices held after upgrading even when a supported runner offers work', async () => {
+  it('drops a retired agent from the list when upgrading, and keeps a task pinned to one held', async () => {
     const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
     sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
     for (const [leaf, value] of Object.entries({
@@ -96,27 +102,22 @@ describe('task execution profiles', () => {
     }
     await applySchemaSteps(sqliteD1(sqlite));
     const r = await rig(true, sqlite);
-    r.queue('deployment_choice');
     r.queue('task_pin', 'canopy-map');
     const detail = (id: string) => getRunDetail(r.db, { projectId: 'proj_1' }, id, NOW, 'mem_worker');
     const runs = await handleAgent({ op: 'runs' }, {
       db: r.db, key: { projectId: 'proj_1' }, now: NOW, viewer: 'mem_worker', content: { db: r.db, blobs: r.bucket },
     });
     expect(runs).toMatchObject({ ok: true, data: { runs: expect.arrayContaining([
-      expect.objectContaining({ id: 'deployment_choice', wait_reason_note: 'Cursor is no longer a runner: choose another agent.' }),
       expect.objectContaining({ id: 'task_pin', wait_reason_note: 'Grok Build is no longer a runner: choose another agent.' }),
     ]) } });
     expect(await r.claim()).toMatchObject({ claimed: false });
-    expect(await holds(r, ['deployment_choice', 'task_pin'])).toEqual([
-      { id: 'deployment_choice', held_by: 'retired_runner:cursor' },
-      { id: 'task_pin', held_by: 'retired_runner:grok-build' },
-    ]);
-    expect(await r.writer.setLeaf('worker.harness', 'claude-code', 'mem_worker', NOW)).toEqual({ applied: true });
+    expect(await hold(r, 'task_pin')).toEqual({ held_by: 'retired_runner:grok-build' });
+    r.queue('deployment_choice');
     expect((await detail('task_pin'))?.run.waitReasonNote).toBe('Grok Build is no longer a runner: choose another agent.');
     expect(await r.claim()).toMatchObject({ claimed: true, run: { id: 'deployment_choice', harness: 'claude-code' } });
   });
 
-  it('holds work on a fallback order of retired agents only, after upgrading, instead of sending it to any agent', async () => {
+  it('holds work after upgrading a server that named only retired agents, instead of sending it to any agent', async () => {
     const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
     sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
     sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('worker.harness_fallback',?,1,'fixture')", [JSON.stringify(['cursor', 'grok-build'])]);
@@ -124,24 +125,11 @@ describe('task execution profiles', () => {
     const r = await rig(true, sqlite);
     r.queue('fallback_only');
     expect(await r.claim()).toMatchObject({ claimed: false });
-    expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'retired_runner:cursor' });
-    expect((await effectiveSettings(r.serverEnv)).get('worker.harness')).toMatchObject({ state: 'inactive', reason: 'Cursor is no longer a runner: choose another agent.' });
+    expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'agent_not_listed:' });
   });
 
-  it('holds on a retired choice only where the task would use it', () => {
-    const stored = (leaves: Record<string, unknown>) => new Map(Object.entries(leaves).map(([leaf, value]) => [leaf, JSON.stringify(value)]));
-    const retiredPreference = stored({ 'worker.harness': 'cursor' });
-    expect(taskExecutionHold(catalogue.CURATION_TASK, retiredPreference)).toBeNull();
-    expect(taskExecutionHold(catalogue.PLAN_CURATION_TASK, retiredPreference)).toBeNull();
-    expect(taskExecutionHold('vault-seed', retiredPreference)).toBe('retired_runner:cursor');
-    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['grok-build', 'cursor'] }))).toBe('retired_runner:grok-build');
-    expect(taskExecutionHold('vault-seed', stored({ 'worker.harness_fallback': ['cursor', 'codex'] }))).toBeNull();
-  });
-
-  it('holds corrupt stored profile settings and task overrides instead of inheriting a default', async () => {
+  it('holds corrupt task overrides instead of inheriting a default', async () => {
     for (const [leaf, value] of [
-      ['agent.reasoning_map.claude-code.default', '{bad'],
-      ['agent.effort_map.claude-code.default', '{bad'],
       ['agent.tasks', '{bad'],
       ['agent.tasks', JSON.stringify({ 'vault-seed': 'high' })],
     ]) {
@@ -149,9 +137,7 @@ describe('task execution profiles', () => {
       r.sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,0,'test')`, [leaf, value]);
       r.queue('corrupt');
       expect(await r.claim()).toMatchObject({ claimed: false });
-      const held = String((await hold(r,'corrupt') as { held_by: string }).held_by);
-      if (leaf === 'agent.tasks') expect(held).toBe('invalid_task_tier:vault-seed');
-      else expect(held).toMatch(/^(profile_unsupported|no_model_for_tier):/);
+      expect(await hold(r,'corrupt')).toEqual({ held_by: 'invalid_task_tier:vault-seed' });
     }
   });
 
@@ -168,18 +154,17 @@ describe('task execution profiles', () => {
         expect(claimed.run.credentialEnv).toEqual({});
         continue;
       }
-      if (configured) r.sqlite.run("UPDATE runners SET credential_choices=json_object('claude-code','stored') WHERE id=?", [r.token.principal.runnerId]);
+      await setAgents(r.db, [{ agent: 'claude-code', slot: 'anthropic' }], NOW);
       r.queue('missing_credential');
       expect(await r.claim()).toMatchObject({ claimed: false });
       expect(await hold(r,'missing_credential')).toEqual({ held_by: 'credential_unavailable:claude-code' });
-      r.sqlite.run("UPDATE runners SET credential_choices='{}' WHERE id=?", [r.token.principal.runnerId]);
+      await setAgents(r.db, [{ agent: 'claude-code' }], NOW);
       expect(await r.claim()).toMatchObject({ claimed: true, run: { credentialEnv: {} } });
     }
     const r = await rig(false);
     r.env.SECRET_WRAP_KEY = { get: async () => btoa('p'.repeat(32)) };
     await deploymentSecretStore(r.db, r.serverEnv.wrappingKey).put('anthropic', 'sk-ant-oat01-fixture', 'mem_worker', NOW);
-    await r.writer.setLeaf('agent.reasoning_map.opencode.default', 'anthropic/claude-sonnet-fixture', 'mem_worker', NOW);
-    r.sqlite.run("UPDATE runners SET credential_choices=json_object('opencode','stored') WHERE id=?", [r.token.principal.runnerId]);
+    await setAgents(r.db, [{ agent: 'opencode', slot: 'anthropic', models: { default: 'anthropic/claude-sonnet-fixture' } }], NOW);
     r.queue('unsupported_login');
     const open = { id: 'opencode', authenticated: true, profile: { model: 'config' as const, efforts: ['medium'] } };
     expect(await r.claim([open])).toMatchObject({ claimed: false });
@@ -197,7 +182,7 @@ describe('task execution profiles', () => {
   it('does not apply a named model pin to a fallback agent', async () => {
     const r = await rig();
     await r.writer.setLeaf('agent.tasks', { 'vault-seed': { harness: 'opencode', model: 'anthropic/claude-pinned', reasoningLevel: 'high' } }, 'mem_worker', NOW);
-    await r.writer.setLeaf('worker.harness_fallback', ['claude-code'], 'mem_worker', NOW);
+    await setAgents(r.db, [{ agent: 'claude-code' }], NOW);
     r.queue('fallback');
     expect(await r.claim()).toMatchObject({ claimed: true, run: { harness: 'claude-code', profile: { tier: 'high', model: 'opus', effort: 'high', sources: { model: 'default' } } } });
   });
@@ -220,7 +205,7 @@ describe('task execution profiles', () => {
   it('records no mismatch for an OpenCode run that reports the claimed model from the claimed provider (#1608)', async () => {
     for (const [reported, warned] of [[{ model: 'gpt-5.5', provider: 'openai' }, false], [{ model: 'big-pickle', provider: 'opencode' }, true]] as const) {
       const r = await rig();
-      await r.writer.setLeaf('agent.reasoning_map.opencode.default', 'openai/gpt-5.5', 'mem_worker', NOW);
+      await setAgents(r.db, [{ agent: 'opencode', models: { default: 'openai/gpt-5.5' } }], NOW);
       r.queue('opencode_run');
       const claim = await r.claim([{ id: 'opencode', authenticated: true, profile: { model: 'config', efforts: ['medium'] } }]);
       if (!claim.claimed) throw new Error('claim refused');
@@ -245,7 +230,7 @@ describe('task execution profiles', () => {
     ];
     for (const { listed, reported, warning } of cases) {
       const r = await rig();
-      await r.writer.setLeaf('agent.reasoning_map.opencode.default', alias, 'mem_worker', NOW);
+      await setAgents(r.db, [{ agent: 'opencode', models: { default: alias } }], NOW);
       if (listed !== null) {
         await recordModelCatalog(r.db, { owner: { kind: 'runner', runnerId: r.token.principal.runnerId }, now: NOW, catalog: {
           harness: 'opencode', source: { kind: 'command', command: 'opencode models' }, signIn: 'worker-login', observedOrder: 1, fetchedAt: NOW,
@@ -284,9 +269,9 @@ describe('task execution profiles', () => {
   it('never claims an effort for an agent whose manifest allows none, so its runs never read as an effort skipped (#1608)', () => {
     const effortless = Object.entries(PROFILE_HARNESSES).filter(([, spec]) => spec.allowedEfforts.length === 0).map(([id]) => id);
     expect(effortless.length).toBeGreaterThan(0);
-    const settingsFor = (harness: string, tier: string) => new Map([[`agent.reasoning_map.${harness}.${tier}`, JSON.stringify('provider/model')], ['agent.tasks', JSON.stringify({ 'vault-seed': { reasoningLevel: tier } })]]);
+    const settingsFor = (tier: string) => new Map([['agent.tasks', JSON.stringify({ 'vault-seed': { reasoningLevel: tier } })]]);
     const effortOf = (harness: string, capability: ProfileCapability, tier: string) => {
-      const resolved = resolveExecutionProfile('vault-seed', harness, capability, settingsFor(harness, tier));
+      const resolved = resolveExecutionProfile('vault-seed', harness, capability, settingsFor(tier), { models: { [tier]: 'provider/model' }, efforts: {} });
       return 'profile' in resolved ? resolved.profile.effort : 'not claimed';
     };
     for (const tier of REASONING_TIERS) {
@@ -318,10 +303,9 @@ describe('task execution profiles', () => {
     expect(JSON.parse(String(row.execution_overrides))).toMatchObject({ requested: (result.run as unknown as { profile: unknown }).profile, harness: 'claude-code' });
   });
 
-  it('reads changed Settings at the next claim and applies a task tier override', async () => {
+  it('reads a changed list at the next claim and applies a task tier override', async () => {
     const r = await rig();
-    expect(await r.writer.setLeaf('agent.reasoning_map.claude-code.low', 'claude-fixture-low', 'mem_worker', NOW)).toEqual({ applied: true });
-    expect(await r.writer.setLeaf('agent.effort_map.claude-code.low', 'high', 'mem_worker', NOW)).toEqual({ applied: true });
+    await setAgents(r.db, [{ agent: 'claude-code', models: { low: 'claude-fixture-low' }, efforts: { low: 'high' } }], NOW);
     expect(await r.writer.setLeaf('agent.tasks', { 'vault-seed': { reasoningLevel: 'low' } }, 'mem_worker', NOW)).toEqual({ applied: true });
     r.queue('run_override');
     const first = await r.claim();
@@ -330,7 +314,7 @@ describe('task execution profiles', () => {
     expect(await endLeasedRun(r.serverEnv, { principal: r.token.principal, now: NOW + 1 }, {
       projectId: 'proj_1', runId: first.run.id, attemptId: first.run.attemptId, status: 'failed',
     })).toMatchObject({ ended: true });
-    expect(await r.writer.setLeaf('agent.reasoning_map.claude-code.low', 'haiku', 'mem_worker', NOW + 1)).toEqual({ applied: true });
+    await setAgents(r.db, [{ agent: 'claude-code', models: { low: 'haiku' } }], NOW + 1);
     r.queue('run_changed');
     expect(await r.claim()).toMatchObject({ claimed: true, run: { profile: { model: 'haiku' } } });
   });

@@ -23,7 +23,7 @@ import {
 import { STAGING_RETENTION_JOB } from '@myco-server-worker/core/jobs.js';
 import { taskFactsKey } from '@myco-server-worker/db/runs/task-facts.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
-import { dispatchTask, selectWorkerExecution } from '@myco-server-worker/core/harness.js';
+import { dispatchTask } from '@myco-server-worker/core/harness.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import {
   CLAIM_SETTING_LEAVES,
@@ -153,11 +153,6 @@ interface BehaviorCase {
   observe(r: Rig): Promise<unknown>;
 }
 
-const offer = (id: string): OfferedHarness => ({ id, authenticated: true, profile: { model: 'flag', efforts: [...PROFILE_HARNESSES[id]!.allowedEfforts] } });
-const selection = async (r: Rig, task: string, offers: OfferedHarness[]) => {
-  const { selected, reason } = await selectWorkerExecution(r.env, task, offers, await settingTexts(r.env.db, CLAIM_SETTING_LEAVES), undefined, WORKER_CAPABILITIES);
-  return selected === null ? { reason } : { harness: selected.harness, model: selected.profile.model, effort: selected.profile.effort, env: Object.keys(selected.credentialEnv) };
-};
 const at = (module: string, fn: (...args: never[]) => unknown): Consumer => ({ module, fn });
 
 /** The extraction schedule a Project twenty days quiet meets, decided against the leaves as the clock reads them. */
@@ -207,34 +202,6 @@ async function memberStatus(r: Rig): Promise<unknown> {
   return ((await json(await r.fetch(memberPost(token, {}, '/members/status')))).retention as Record<string, unknown>).transcripts;
 }
 
-const taskTier = (tier: ReasoningTier): Array<[string, unknown]> => [['agent.tasks', { 'title-summary': { reasoningLevel: tier } }]];
-const MODEL_SAMPLES: Readonly<Record<string, string>> = { 'claude-code': 'claude-contract-test', codex: 'gpt-5-contract', opencode: 'anthropic/claude-contract-test' };
-const modelFor = (harness: string, tier: ReasoningTier): Array<[string, unknown]> =>
-  PROFILE_HARNESSES[harness]!.models[tier] === null ? [[`agent.reasoning_map.${harness}.${tier}`, MODEL_SAMPLES[harness]!]] : [];
-const harnessModule = 'core/harness.ts';
-const selectHarness = at(harnessModule, selectWorkerExecution);
-
-function profileCases(): Record<string, BehaviorCase> {
-  const out: Record<string, BehaviorCase> = {};
-  for (const harness of CONFIGURABLE_PROFILE_HARNESSES) {
-    const observe = (r: Rig) => selection(r, 'title-summary', [offer(harness)]);
-    for (const tier of REASONING_TIERS) {
-      out[`agent.reasoning_map.${harness}.${tier}`] = {
-        consumer: selectHarness, invalidHolds: true, observe,
-        setup: () => taskTier(tier),
-        value: () => MODEL_SAMPLES[harness]!, invalid: () => '!! not a model',
-      };
-      const efforts = PROFILE_HARNESSES[harness]!.allowedEfforts;
-      out[`agent.effort_map.${harness}.${tier}`] = {
-        consumer: selectHarness, invalidHolds: true, observe,
-        setup: () => [...taskTier(tier), ...modelFor(harness, tier)],
-        value: () => efforts.find((e) => e !== PROFILE_HARNESSES[harness]!.efforts[tier])!, invalid: () => 'warp',
-      };
-    }
-  }
-  return out;
-}
-
 /** Every live Deployment leaf's consumer and behavior case. Each invalid sample changes the result a read that ignored the leaf's rule would act on. */
 const CASES: Readonly<Record<string, BehaviorCase>> = {
   'agent.scheduled_tasks_enabled': { consumer: at('core/scheduled-tasks.ts', runScheduledTasks), value: () => true, invalid: () => 1, observe: async (r) => (await scheduleLeaves(r.env)).enabled },
@@ -267,14 +234,6 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
   ...Object.fromEntries((['concurrent_runs', 'task_concurrent_runs', 'task_runs_per_hour'] as const).map((limit) => [`agent.limits.${limit}`, {
     consumer: at('core/harness.ts', dispatchTask), value: () => 1, invalid: () => 1.5, observe: heldDispatch,
   } satisfies BehaviorCase])),
-  'worker.harness': {
-    consumer: selectHarness, setup: () => modelFor('codex', 'default'),
-    value: () => 'codex', invalid: () => 'nobody', observe: (r) => selection(r, 'title-summary', [offer('claude-code'), offer('codex')]),
-  },
-  'worker.harness_fallback': {
-    consumer: selectHarness, setup: () => [['worker.harness', 'opencode'], ...modelFor('codex', 'default')],
-    value: () => ['codex'], invalid: () => ['codex', 'codex'], observe: (r) => selection(r, 'title-summary', [offer('claude-code'), offer('codex')]),
-  },
   'instructions.template': {
     consumer: at('core/recall.ts', composeSessionContext), value: () => 'Use the house style.', invalid: () => 'a\u0001b', observe: (r) => sessionParts(r, 'start'),
   },
@@ -394,7 +353,6 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     consumer: at('core/embedding/jobs.ts', embeddingKeepsAwake), setup: (target) => target === 'bun' ? [['embedding.provider', 'ollama']] : [],
     value: () => false, invalid: () => 0, observe: (r) => embeddingKeepsAwake(r.env, NOW),
   },
-  ...profileCases(),
 };
 
 /** What the dispatcher answers for an extraction while one run of it is live: the limit it is held by, if any. */
@@ -450,4 +408,4 @@ async function completionObservation(r: Rig, field: 'model' | 'url'): Promise<un
   return field === 'model' ? answer.text : url;
 }
 
-export { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, modelFor, CASES, providerKey };
+export { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, extractionDecision, CASES, providerKey };

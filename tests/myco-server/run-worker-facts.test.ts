@@ -1,4 +1,5 @@
 /** Current worker leases and credential purpose through canonical reads. */
+import { claimedEntry } from './helpers/agents-list.js';
 import { runnerCredential } from './helpers/worker-principal.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
@@ -34,7 +35,7 @@ async function rig() {
   const workerCredential = await issueMemberToken(fixture.db, { memberId: 'mem_worker', machineId: 'sirkirby-mbp' }, NOW);
   const runCredential = {tokenId:''};
   const claim = async () => { const result=await claimQueuedRun(fixture.serverEnv, CANDIDATE, {
-    worker: runner.principal, leaseExpiresAt: LEASE_UNTIL, harness: 'codex', now: NOW,
+    worker: runner.principal, leaseExpiresAt: LEASE_UNTIL, harness: 'codex', entry: claimedEntry('codex'), now: NOW,
     profile: { tier: 'low', model: 'gpt-fixture', effort: 'low', sources: { tier: 'task', model: 'configured' } },
   }); if(result!==null)runCredential.tokenId=result.issued.tokenId; return result?.row ?? null; };
   const get = async (path: string): Promise<Record<string, unknown>> => {

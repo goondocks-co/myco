@@ -1,3 +1,5 @@
+import { selectionFor } from './helpers/agents-list.js';
+import { offeredHarness } from './helpers/offered-harness.js';
 import { configuredCompletionProvider } from '@myco-server-worker/core/completion/configured-provider.js';
 import { describe, expect, it } from 'bun:test';
 import { DEPLOYMENT_TARGETS } from '@goondocks/myco-shared/settings-contract';
@@ -9,14 +11,16 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { cacheMachineSettings, machineAutoJoinLeaves, machinePlanDirs, machinePromptFileRoots } from '@myco/member/machine-settings.js';
 import { memberPost } from './helpers/fixtures.js';
 import { asOwnerPost, asOwnerPut } from './helpers/owner.js';
-import { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, modelFor, CASES, providerKey } from '../meta/boundaries/settings-contract-fixture.js';
+import { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, extractionDecision, CASES, providerKey } from '../meta/boundaries/settings-contract-fixture.js';
+
+/** What a runner with Claude Code signed in would name a session with now. */
+const selected = (r: Rig) => selectionFor(r.env, 'title-summary', [offeredHarness('claude-code')]);
 
 describe('the settings contract', () => {
   it('binds every live leaf to exactly one policy, and every policy leaf is live', () => {
     const bound = SETTING_POLICIES.flatMap((policy) => policy.leaves);
     expect([...bound].sort()).toEqual([...LIVE_LEAVES].sort());
     expect(new Set(bound).size).toBe(bound.length);
-    expect(SETTING_POLICIES.find((policy) => policy.id === 'execution-profiles')?.owners).toContain('core/worker-selection.ts');
   });
 
   it('gives every Deployment leaf a typed rule and a behavior case', () => {
@@ -126,15 +130,12 @@ describe('stored settings that do not apply', () => {
   for (const target of DEPLOYMENT_TARGETS) {
     it(`a malformed task document holds worker selection on ${target} while the clock keeps declared schedules`, async () => {
       const r = rigFor(target);
-      for (const [leaf, value] of modelFor('claude-code', 'low')) {
-        expect((await put(r, leaf, value)).status).toBe(200);
-      }
-      const before = await selection(r, 'title-summary', [offer('claude-code')]);
-      expect(before).toMatchObject({ harness: 'claude-code' });
+      const before = await selected(r);
+      expect(before.selected).toMatchObject({ harness: 'claude-code' });
       const clockBefore = scheduledTasks((await scheduleLeaves(r.env)).overrides).map(({ task, schedule }) => ({ task, schedule }));
       storedRaw(r, 'agent.tasks', JSON.stringify([]));
       expect(await row(r, 'agent.tasks')).toMatchObject({ storedApplies: false, effective: null, state: 'invalid', reason: expect.any(String) });
-      expect(await selection(r, 'title-summary', [offer('claude-code')])).toMatchObject({ reason: expect.any(String) });
+      expect(await selected(r)).toMatchObject({ selected: null, passed: [{ reason: 'invalid_task_tier:title-summary' }] });
       expect(scheduledTasks((await scheduleLeaves(r.env)).overrides).map(({ task, schedule }) => ({ task, schedule }))).toEqual(clockBefore);
     });
 
@@ -158,8 +159,7 @@ describe('stored settings that do not apply', () => {
       const answer = await storedTaskDocument(r, { 'title-summary': { harness: 'vanished-harness' } });
       expect(answer).toMatchObject({ storedApplies: false, reason: expect.stringContaining('vanished-harness') });
       expect(answer.effective).toEqual({ 'title-summary': { harness: null } });
-      const selected = await selection(r, 'title-summary', [offer('claude-code')]);
-      expect(selected).toMatchObject({ reason: expect.any(String) });
+      expect(await selected(r)).toMatchObject({ selected: { harness: 'claude-code' }, passed: [{ reason: 'agent_not_listed:vanished-harness' }] });
     });
 
     it(`reports an unknown accelerator while the extraction clock keeps its ordinary interval on ${target}`, async () => {

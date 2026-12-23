@@ -974,8 +974,7 @@ it('preserves explicit runner choices and archives the fallback list before remo
   expect(await startDeviceRequest(db, {
     id: 'pending', deviceHash: 'device', userHash: 'code', machineId: 'machine', machineName: 'Test machine',
     os: 'linux', source: 'fixture', now: 1, expiresAt: 600_000, intervalSeconds: 5,
-    runner: { name: 'runner', candidateHash: 'candidate', replacingId: null,
-      credentialChoices: JSON.stringify({ cursor: 'stored', 'grok-build': 'own', codex: 'own' }) },
+    runner: { name: 'runner', candidateHash: 'candidate', replacingId: null },
     limits: { pending: 2, perWindow: 5, windowStart: 0 },
   })).toBe(true);
   await applySchemaSteps(db);
@@ -988,6 +987,5 @@ it('preserves explicit runner choices and archives the fallback list before remo
   });
   const pending = await runnerPollRow(db, 'device');
   expect(pending?.decision).toBeNull();
-  expect(JSON.parse(pending!.runner_credential_choices)).toEqual({});
   expect(sqlite.query('SELECT name FROM deployment_secrets').all()).toEqual([{ name: 'codex' }]);
 });

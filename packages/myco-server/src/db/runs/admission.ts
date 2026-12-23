@@ -200,7 +200,8 @@ const parts = (where: '1', floor: string) => `SELECT project_id,origin,${MONEY.m
   UNION ALL SELECT '','manual',cost_usd,0,0,0 FROM agent_tests WHERE claimed_at>${floor} AND cost_usd>0`;
 /**
  * Rolling spend in dollars at the floor slot: the rollup minus the due rows not yet retired.
- * Reads the Project/origin rollup rows and at most one page of due rows; callers pair it with `spendReadySql`.
+ * Reads the Project/origin rollup rows and at most one page of due rows; callers pair it with `spendReadySql`. The
+ * floor stands twice in it, so an unnumbered slot is bound twice.
  */
 export function spentUsdSql(floor: string): string {
   return `(SELECT COALESCE(SUM(usd),0) FROM (${parts('1', floor)}))`;

@@ -1,3 +1,4 @@
+import { claimedEntry } from './helpers/agents-list.js';
 import { expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
@@ -29,7 +30,7 @@ async function fixture(options: Parameters<typeof sqliteEnv>[0] = {}) {
     [id, task, NOW, JSON.stringify({ serverUrl: 'https://example.test', params: { session_id: 'session', mode: 'claim' } })]);
   const claimThin = async () => {
     const claimed = await claimQueuedRun(f.serverEnv, (await nextClaimable(f.db, []))!, {
-      worker: principal, harness: 'claude-code', now: NOW + 1, leaseExpiresAt: NOW + 1 + WORKER_LEASE_MS, profile: PROFILE,
+      worker: principal, harness: 'claude-code', entry: claimedEntry('claude-code'), now: NOW + 1, leaseExpiresAt: NOW + 1 + WORKER_LEASE_MS, profile: PROFILE,
     });
     return claimed === null ? { claimed: false as const } : { claimed: true as const, run: { attemptId: claimed.issued.tokenId } };
   };

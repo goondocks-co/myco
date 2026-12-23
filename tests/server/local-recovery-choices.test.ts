@@ -1,8 +1,9 @@
+import { machineEntry } from '../myco-server/helpers/agents-list.js';
 import { prepareDispatch } from '@myco-server-worker/core/harness.js';
 import { run as serverCommand } from '@myco/cli/server.js';
 import { releaseProvenance } from '@myco-server-worker/core/release-provenance.js';
 import { providerCredentialReady, openCompletionCredential } from '@myco-server-worker/core/provider-credentials.js';
-import { harnessCredentialAvailable } from '@myco-server-worker/core/secrets.js';
+import { sealedLoginUsable } from '@myco-server-worker/core/secrets.js';
 import { serve } from '@myco-server-worker/entry/bun.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -132,10 +133,13 @@ for (const tenantMode of ['replacement', 'fork'] as const) {
   });
 }
 
+/** Claude Code on the key stored as `anthropic`. */
+const STORED = { ...machineEntry('claude-code'), login: { ...machineEntry('claude-code').login, kind: null, sealedName: 'anthropic' } };
+
 it('restores without held wrapping material, starts the server and names each credential to enter again', async () => {
   const f = await fixture('local', { credentialConsumers: true });
   try {
-    expect(await harnessCredentialAvailable(f.source.db, f.key, 'claude-code')).toBe(true);
+    expect(await sealedLoginUsable(f.source.db, f.key)(STORED)).toBe(true);
     await expect(restoreLocalDeployment({ sourceRetired: true, source: f.artifact, paths: f.paths, secretsFile: f.secretsFile, newCredentials: true })).rejects.toThrow('both --new-credentials and SECRET_WRAP_KEY');
     fs.writeFileSync(f.secretsFile, Object.entries(f.secrets).filter(([name]) => name !== 'SECRET_WRAP_KEY').map(([name, value]) => `${name}=${value}`).join('\n'));
     await expect(f.restore()).rejects.toThrow('--new-credentials');
@@ -160,8 +164,7 @@ it('restores without held wrapping material, starts the server and names each cr
       expect(await prepareDispatch(server.env, 'canopy-map', 'proj_1')).toEqual({ ok: false, refusal: 'repository_unavailable' });
       expect((await releaseProvenance(server.env.db).describe('proj_1')).repository).toEqual({ url: 'https://github.com/example/source', branch: 'main' });
       expect(await providerCredentialReady(server.env.db, key, 'openai')).toBe(false);
-      expect(await store.runnerKey('anthropic', Date.now())).toBeNull();
-      expect(await harnessCredentialAvailable(server.env.db, key, 'claude-code')).toBe(false);
+      expect(await sealedLoginUsable(server.env.db, key)(STORED)).toBe(false);
       expect(await openCompletionCredential(server.env.db, key)).toBeNull();
       expect(lines.join('\n')).toContain('OpenAI: Settings → Connections');
       expect(lines.join('\n')).not.toMatch(/repository:|release-provenance:|proj_1/);

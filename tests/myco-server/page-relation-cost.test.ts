@@ -16,7 +16,6 @@ import { endedRuns } from '@myco-server-worker/db/runs/hour-reads.js';
 import { runnerAttempts } from '@myco-server-worker/db/runners/recent-runs.js';
 import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
-import { listAgents } from '@myco-server-worker/db/runs/state.js';
 import { sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
 import { sessions_listProjects as listProjects } from '@myco-server-worker/read/catalog/sessions.js';
 import { readRunHours } from '@myco-server-worker/read/run-hours.js';
@@ -124,12 +123,11 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['Project directory', db => listProjects(db, admitted)],
     ['fleet', db => readWorkerFleet(db, admitted, T)],
     // The runner's newest runs are the archived Project's, so a reader of one Project seeks the newest of theirs.
-    ['fleet with its last runs', async db => expect((await readWorkerFleet(db, admitted, T, false, true))[0]!.runnerDetails!.lastFailed!.projectId).toBe(admitted.kind === 'mine' ? 'a' : 'h')],
+    ['fleet with its last runs', async db => expect((await readWorkerFleet(db, admitted, T, true))[0]!.runnerDetails!.lastFailed!.projectId).toBe(admitted.kind === 'mine' ? 'a' : 'h')],
     ['machines and their capture', async db => expect((await listMachines(db, T, { all: false, memberId: 'mem_machine_1' }, admitted)).machines[0]!.capture.map(row => row.projectId)).toEqual([admitted.kind === 'mine' ? 'a' : 'h'])],
     ['marks', db => todayMarks(db, admitted)],
   ];
   // Every Project's agents include the archived one's access keys, so its list grows with them.
-  if (admitted.kind === 'mine') reads.push(['agents', db => listAgents(db, admitted)]);
   return reads.map(([name, run]) => ({ name: `${label}: ${name}`, run }));
 }
 

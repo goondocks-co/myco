@@ -15,7 +15,7 @@ const held = { projectId: 'proj_walk', word: 'walk', sessions: ids('sess'), prom
   transcriptSession: 'sess-t', importedSession: 'sess-i', deletedSession: 'sess-d', curationRun: 'run-c', remote: 'github.com/example/walk', unit: { id: 'unit', sporeId: 'spore-u' }, grant: { id: 'grant', key: 'key' },
   runs: { finished: 'run-1', failed: 'run-2', held: 'run-3', queued: 'run-4' }, work: { learnedSession: 'sess-l', learnedTurn: 'turn-l', cardTurn: 'turn-c', stalePlan: 'plan-s', group: ids('spore') } };
 const own = { memberId: 'mem_walk', machineId: 'machine_walk', tokenId: 'mt_walk', rootKey: 'a'.repeat(16), blobKey: 'b'.repeat(64), transcriptSession: 'sess-o' };
-const at = { runnerId: 'runner', telemetryKeyId: 'key', backupId: 'backup-1', restoreId: 'restore-1', rereadJobId: 'job-1', installationId: '41', accountId: '9001', switchId: 'sw_1' };
+const at = { runnerId: 'runner', telemetryKeyId: 'key', backupId: 'backup-1', restoreId: 'restore-1', rereadJobId: 'job-1', installationId: '41', accountId: '9001', switchId: 'sw_1', testId: 'at_1' };
 const asked = { target: { projectId: 'proj_walk' } as ParityTarget, project: 'proj_walk', held, persona: { name: 'owner', own } as unknown as Persona, at, now: Date.now() } as unknown as Asked;
 /** Whatever a write was given, by any name. */
 const needed = new Proxy({} as Needed, { get: (_, name) => String(name) });

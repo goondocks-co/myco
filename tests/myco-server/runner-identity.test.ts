@@ -3,8 +3,6 @@ let updateOrder = 0;
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { credentialEnvFor } from '@goondocks/myco-shared/harness-providers';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
-import { fleetExecution } from '@myco-server-worker/core/fleet-execution.js';
-import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
 import { readTaskStartPreview } from '@myco-server-worker/read/task-start.js';
 import { readFleetProjection } from '@myco-server-worker/db/runs/fleet.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
@@ -28,7 +26,7 @@ import { ROUTES } from '@myco-server-worker/routes.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID, PROJECT_HEADER, SERVER_SCHEMA_VERSION, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
 import { RUNNER_TOKEN_REFRESH_WINDOW_MS } from '@myco-server-worker/auth/runners.js';
-import { claimNextRun, expireLeases, selectWorkerExecution } from '@myco-server-worker/core/harness.js';
+import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
@@ -50,6 +48,7 @@ import { capture, GOTCHAS } from './helpers/learning-stages.ts';
 import { insertFixtureEvents, PROTOCOL, publishFixture, memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { offeredHarness } from './helpers/offered-harness.js';
+import { setAgents, type Listed } from './helpers/agents-list.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { mkdtempSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
@@ -67,6 +66,8 @@ const MEMBER_SUB = '770001';
 const ADMIN_SUB = '770003';
 const OFFERED = [offeredHarness('claude-code')];
 type Json = Record<string, any>;
+/** A stored key first, then the runner's own sign-in, both for Claude Code. */
+const KEY = { agent: 'claude-code', slot: 'anthropic' }, OWN = { agent: 'claude-code' };
 const NO_CREDIT = { status: 'failed', error: 'Your credit balance is too low to access the Anthropic API.' };
 
 const bearer = (): string => `mycorun_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
@@ -94,11 +95,11 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
   };
   const asRunner = (token: string, path: string, body: unknown = {}) => post(path, body, { authorization: `Bearer ${token}`, ...PROTOCOL });
   const json = async (res: Response | Promise<Response>): Promise<Json> => await (await res).json() as Json;
-  const start = async (name = 'mini', candidate = bearer(), replace = false, credentialChoices?: Record<string, string>): Promise<Json> => ({ candidate, ...await json(post('/auth/runner/start', { name, machineId: `rm_${crypto.randomUUID()}`, machineName: 'Mac mini', os: 'darwin', candidate, ...(credentialChoices === undefined ? {} : { credentialChoices }), ...(replace ? { replace: true } : {}) })) });
+  const start = async (name = 'mini', candidate = bearer(), replace = false): Promise<Json> => ({ candidate, ...await json(post('/auth/runner/start', { name, machineId: `rm_${crypto.randomUUID()}`, machineName: 'Mac mini', os: 'darwin', candidate, ...(replace ? { replace: true } : {}) })) });
   const poll = (deviceCode: string) => json(post('/auth/runner/poll', { device_code: deviceCode }));
   /** Start, approve as the owner and poll: a registered runner and its bearer. */
-  const register = async (name = 'mini', credentialChoices?: Record<string, string>) => {
-    const started = await start(name, undefined, false, credentialChoices);
+  const register = async (name = 'mini') => {
+    const started = await start(name);
     const approved = await json(asSession('/api/device/approve-runner', { user_code: started.user_code }));
     expect(approved).toMatchObject({ approved: true });
     now += 5000;
@@ -129,6 +130,8 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
   const row = (sql: string, ...params: unknown[]) => e.sqlite.query(sql).get(...(params as never[])) as Json | null;
   return {
     e, env, post, asSession, asRunner, json, start, poll, register, publishForTitle, queueTitling, claim, end, asRun, row,
+    /** The server's list, in this order. */
+    setAgents: (...listed: Listed[]) => setAgents(e.db, listed, now),
     storeKey: () => deploymentSecretStore(e.db, e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture', OWNER, now),
     now: () => now, advance: (ms: number) => { now += ms; }, at: (instant: number) => { now = instant; },
     arm: (fn: ((sql: string) => void) | undefined) => { hook = fn; },
@@ -304,7 +307,7 @@ describe('a runner-only machine', () => {
       const { token, runnerId } = await r.register('mini');
       await r.queueTitling();
       const opened: string[] = [];
-      r.arm((sql) => { if (/deployment_secrets/.test(sql)) opened.push(sql); });
+      r.arm((sql) => { if (/ciphertext/.test(sql)) opened.push(sql); });
       const claimed = await r.claim(token);
       r.arm(undefined);
       expect(opened).toEqual([]);
@@ -346,7 +349,7 @@ describe('what a runner credential reaches', () => {
       }
       expect(reached.map((entry) => entry.replace(/^GET /, 'POST ')).sort()).toEqual([
         'POST /runners/contact:200', 'POST /runners/rotate:200',
-        'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
+        'POST /worker/agent-tests/{testId}:200', 'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
       ]);
       for (const path of ['/runners/contact', '/runners/rotate']) {
         expect((await r.post(path, {}, { authorization: `Bearer ${member.token}`, ...PROTOCOL })).status).toBe(401);
@@ -691,7 +694,7 @@ describe('the guards that decide a runner\'s authority', () => {
         const inputs = r.e.sqlite.query('SELECT id, instruction, run_context FROM agent_runs ORDER BY id').all();
         const contacts = r.e.sqlite.query('SELECT * FROM runner_contacts ORDER BY runner_id').all();
         let busyRun: string | null = null;
-        const at = late === 'clock' ? /SELECT credential_choices FROM runners/ : /SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/;
+        const at = late === 'clock' ? /FROM work_entries/ : /SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/;
         r.arm((sql) => {
           if (!at.test(sql)) return;
           r.arm(undefined);
@@ -1329,88 +1332,15 @@ describe('shared runner fleet projection', () => {
   });
 });
 
-describe('runner agent sign-in choice', () => {
-  it('queues an exhausted stored-first run once, records its own-sign-in retry, and returns to the key after a recheck', async () => {
-    const r = rig();
-    try {
-      await enterProjects(r.e.db, MEMBER, 'proj_1');
-      const { runnerId, token } = await r.register('mini', { 'claude-code': 'stored-first' });
-      const read = (path: string) => r.json(r.asSession(path, {}, OWNER_SUB, 'GET'));
-      const end = (run: Json, status: string, error?: string) => r.end(token, run, { status, error }), exhausted = NO_CREDIT.error;
-      expect((await read('/api/runners')).runners[0].credentialChoices).toEqual({ 'claude-code': 'stored-first' });
-      expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'antigravity', choice: 'stored-first' })).status).toBe(400);
-      await r.queueTitling();
-      const withoutKey = (await r.claim(token)).run;
-      expect(withoutKey.credentialEnv).toEqual({});
-      expect((await read(`/api/projects/proj_1/runs/${withoutKey.id}`)).run.payment).toEqual({ payer: 'own', fallbackReason: 'no_key' });
-      await end(withoutKey, 'completed');
-      expect((await read('/api/runners/check')).takers).toMatchObject([{ runners: [{ id: runnerId, payer: 'own' }] }]);
-      expect((await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored-first' })).status).toBe(200);
-
-      await r.storeKey();
-      const target = await r.queueTitling();
-      const first = (await r.claim(token)).run;
-      expect(Object.keys(first.credentialEnv)).toHaveLength(1);
-      const since = r.now();
-      await Promise.all([end(first, 'failed', exhausted), end(first, 'failed', exhausted)]);
-      expect((await read(`/api/projects/proj_1/runs/${first.id}`)).run).toMatchObject({
-        errorCode: 'stored_key_out_of_credit', payment: { payer: 'stored' }, fallbackQueued: true,
-      });
-      expect((await read('/api/projects/proj_1/runs?status=queued')).rows).toHaveLength(1);
-      expect((await read('/api/runners/agents')).agents[0]).toMatchObject({
-        storedFailure: 'out_of_credit', fallbacks: [{ runnerId, reason: 'out_of_credit', since }],
-      });
-      expect((await read('/api/work/now')).needsYou).toContainEqual(expect.objectContaining({ information: true, at: since }));
-      expect((await read('/api/status')).workers.fleet[0].runnerDetails.fallbackNotices[0]).toMatchObject({ reason: 'out_of_credit', since });
-      const signedOut = { ...offeredHarness('claude-code'), authenticated: false, unavailableReason: 'login_missing' };
-      expect(await r.json(r.asRunner(token, '/worker/claim', { harnesses: [signedOut], capabilities: WORKER_CAPABILITIES }))).toMatchObject({ claimed: false });
-      const waiting = (await read('/api/runners')).runners[0];
-      expect(waiting.readiness.reason).toContain('Work that needs this key waits.');
-      expect(waiting.storedKeyFailures).toMatchObject([{ failure: 'out_of_credit' }]);
-      expect(waiting.fallbackNotices).toBeUndefined();
-      expect((await read('/api/runners/agents')).agents[0].waiting).toMatchObject([{ runnerId, failure: 'out_of_credit' }]);
-      expect((await read('/api/work')).summary.find((outcome: Json) => outcome.task === 'title-summary')).toMatchObject({ failed: 1, handedOn: 1, failure: { runs: 1, latestRunId: withoutKey.id, unresolved: true } });
-      const retry = (await r.claim(token)).run;
-      expect(retry.credentialEnv).toEqual({});
-      expect((await read(`/api/projects/proj_1/runs/${retry.id}`)).run).toMatchObject({
-        targetSessionId: target, payment: { payer: 'own', fallbackReason: 'out_of_credit' },
-      });
-      const memberDetail = await r.asSession(`/api/projects/proj_1/runs/${retry.id}`, {}, MEMBER_SUB, 'GET');
-      expect(memberDetail.status).toBe(200);
-      expect((await r.json(memberDetail)).run.payment).toBeUndefined();
-      await end(retry, 'failed', exhausted);
-      expect((await r.claim(token)).claimed).toBe(false);
-
-      r.advance(60 * 60_000);
-      await r.queueTitling();
-      const probe = (await r.claim(token)).run;
-      expect(Object.keys(probe.credentialEnv)).toHaveLength(1);
-      await end(probe, 'failed', '401 authentication_error: invalid x-api-key');
-      expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'own' })).status).toBe(200);
-      const afterProbe = (await r.claim(token)).run;
-      expect(afterProbe.credentialEnv).toEqual({});
-      expect((await read(`/api/projects/proj_1/runs/${afterProbe.id}`)).run.payment).toEqual({ payer: 'own' });
-      expect((await read('/api/runners/agents')).agents[0]).toMatchObject({ storedFailure: 'invalid_key' });
-      await end(afterProbe, 'completed');
-      expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored-first' })).status).toBe(200);
-      r.advance(60 * 60_000);
-      await r.queueTitling();
-      const recovered = (await r.claim(token)).run;
-      expect(Object.keys(recovered.credentialEnv)).toHaveLength(1);
-      await end(recovered, 'completed');
-      expect((await read('/api/runners/agents')).agents[0].fallbacks).toBeUndefined();
-      await r.queueTitling();
-      expect(Object.keys((await r.claim(token)).run.credentialEnv)).toHaveLength(1);
-    } finally { r.e.sqlite.close(); }
-  });
-
+describe('the logins a runner uses from the list', () => {
   describe('a stored-key failure and its fallback, as a member and an administrator read them', () => {
     /** The stored key's failed run and the fallback's own failure, with the codes run detail shows each reader. */
     const failedTwice = async () => {
       const r = rig(), ids: string[] = [];
       await enterProjects(r.e.db, MEMBER, 'proj_1');
       await r.storeKey();
-      const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
+      const { token } = await r.register();
+      await r.setAgents(KEY, OWN);
       await r.queueTitling();
       for (const _ of ['stored key', 'fallback']) { const { run } = await r.claim(token); ids.push(run.id); await r.end(token, run, NO_CREDIT); }
       const as = (sub: string) => (path: string): Promise<Json> => r.json(r.asSession(path, {}, sub, 'GET'));
@@ -1435,34 +1365,36 @@ describe('runner agent sign-in choice', () => {
       for (const [id, code] of adminSees) expect(await finished(admin, `cause=${code}`)).toEqual([[id, code]]);
     });
     it('tells only the administrator that work was handed to a fallback', async () => {
-      const { ids: [first], member, admin, memberSees, adminSees } = await failedTwice();
-      for (const [read, sees, failed, handedOn] of [[member, memberSees, 2, undefined], [admin, adminSees, 1, 1]] as const) {
+      const { member, admin, memberSees, adminSees } = await failedTwice();
+      for (const [read, sees, failed, handedOn] of [[member, memberSees, 2, undefined], [admin, adminSees, 0, 2]] as const) {
         const { summary: [titles], timeline } = await read('/api/work');
-        expect([titles.failed, titles.failure.runs, titles.handedOn]).toEqual([failed, failed, handedOn]);
+        expect([titles.failed, titles.failure?.runs ?? 0, titles.handedOn]).toEqual([failed, failed, handedOn]);
         const told = timeline.filter((run: Json) => run.failure !== null).map((run: Json) => [run.id, [run.failure.code, run.failure.fallbackQueued]]);
-        expect(new Map(told)).toEqual(new Map(sees.map(([id, code]) => [id, [code, id === first ? handedOn && true : undefined]])));
+        expect(new Map(told)).toEqual(new Map(sees.map(([id, code]) => [id, [code, handedOn && true]])));
       }
     });
   });
 
-  it('takes a queued retry on the newly chosen stored key and settles a second refusal without requeueing', async () => {
+  it('takes a queued retry on the newly chosen stored key and keeps the work waiting after a second refusal', async () => {
     const r = rig();
     try {
       const store = deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey);
       await store.put('anthropic', 'sk-ant-api-fixture-initial', OWNER, r.now());
-      const { runnerId, token } = await r.register('mini', { 'claude-code': 'stored-first' });
+      const { runnerId, token } = await r.register();
+      await r.setAgents(KEY, OWN);
       const end = (run: Json) => r.end(token, run, NO_CREDIT);
       await r.queueTitling();
       await end((await r.claim(token)).run);
-      expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
+      await r.setAgents(KEY);
       expect((await r.claim(token)).claimed).toBe(false);
       await store.put('anthropic', 'sk-ant-api-fixture-replacement', OWNER, r.now());
       const retry = (await r.claim(token)).run;
       expect(Object.keys(retry.credentialEnv)).toHaveLength(1);
       const detail = await r.json(r.asSession(`/api/projects/proj_1/runs/${retry.id}`, {}, OWNER_SUB, 'GET'));
-      expect(detail.run.payment).toEqual({ payer: 'stored' });
+      expect(detail.run.payment).toEqual({ payer: 'stored', login: { name: 'anthropic', pays: 'use' } });
       await end(retry);
-      expect((await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'))).rows).toHaveLength(0);
+      expect((await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'))).rows).toHaveLength(1);
+      expect((await r.claim(token)).claimed).toBe(false);
     } finally { r.e.sqlite.close(); }
   });
 
@@ -1470,18 +1402,16 @@ describe('runner agent sign-in choice', () => {
     const r = rig();
     try {
       await r.storeKey();
-      const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
+      const { token } = await r.register();
+      await r.setAgents(KEY, OWN);
       await r.queueTitling();
       const first = (await r.claim(token)).run;
       await r.end(token, first, NO_CREDIT);
-      const settings = settingsWriter(r.e.db);
-      await settings.setLeaf('worker.harness', 'codex', OWNER, r.now());
-      await settings.setLeaf(`agent.reasoning_map.codex.${TASK_TIERS['title-summary']}`, 'gpt-5.5', OWNER, r.now());
+      await r.setAgents(KEY, { agent: 'codex', models: { [TASK_TIERS['title-summary']]: 'gpt-5.5' } });
       const { run: retry } = await r.json(r.asRunner(token, '/worker/claim', { harnesses: [offeredHarness('codex')], capabilities: WORKER_CAPABILITIES }));
       expect(retry).toMatchObject({ harness: 'codex', credentialEnv: {} });
       const detail = await r.json(r.asSession(`/api/projects/proj_1/runs/${retry.id}`, {}, OWNER_SUB, 'GET'));
-      expect(detail.run.payment).toEqual({ payer: 'own' });
-      expect(detail.run.retryKeyReason).toBe('out_of_credit');
+      expect(detail.run.payment).toEqual({ payer: 'own', login: { name: 'Sign-in on the machine', pays: 'unknown' }, movedFrom: 'agent_missing:claude-code' });
     } finally { r.e.sqlite.close(); }
   });
 
@@ -1489,7 +1419,8 @@ describe('runner agent sign-in choice', () => {
     const r = rig();
     try {
       await r.storeKey();
-      const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
+      const { token } = await r.register();
+      await r.setAgents(KEY, OWN);
       await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, OWNER, r.now());
       await capture(r.e.db, 'cards-for-retry', GOTCHAS, 'proj_1', undefined, r.e.serverEnv.wrappingKey);
       await publishFixture(r.e);
@@ -1500,7 +1431,7 @@ describe('runner agent sign-in choice', () => {
       const retry = (await r.claim(token)).run;
       expect(retry).toMatchObject({ task: 'turn-cards', credentialEnv: {} });
       expect(await r.json(r.asSession(`/api/projects/proj_1/runs/${retry.id}`, {}, OWNER_SUB, 'GET'))).toMatchObject({
-        run: { targetSessionId: 'cards-for-retry', payment: { payer: 'own', fallbackReason: 'out_of_credit' } },
+        run: { targetSessionId: 'cards-for-retry', payment: { payer: 'own', movedFrom: 'login_failed:claude-code:api-key:out_of_credit' } },
       });
     } finally { r.e.sqlite.close(); }
   });
@@ -1510,7 +1441,9 @@ describe('runner agent sign-in choice', () => {
       const r = rig();
       try {
         await r.storeKey();
-        const { token } = await r.register('mini', { 'claude-code': chosen === 'own' ? 'stored' : 'own' });
+        const { token } = await r.register();
+        await r.setAgents(chosen === 'own' ? KEY : OWN);
+        r.e.sqlite.run("INSERT OR IGNORE INTO logins(id,provider,kind,name,agent,sealed_name,created_at,created_by) VALUES('lg_own_claude-code','anthropic','machine-sign-in','own','claude-code',NULL,1,'t'),('lg_anthropic','anthropic',NULL,'key',NULL,'anthropic',1,'t')");
         if (work === 'queued') await r.queueTitling();
         else {
           await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, OWNER, r.now());
@@ -1520,8 +1453,8 @@ describe('runner agent sign-in choice', () => {
         r.env.blobs = new Proxy(r.env.blobs, { get: () => { throw new Error('the claim opened a stored object'); } });
         let read = false;
         r.arm((sql) => {
-          if (read) { r.arm(undefined); r.e.sqlite.run('UPDATE runners SET credential_choices = ?, revision = revision + 1', [JSON.stringify({ 'claude-code': chosen })]); }
-          read = /SELECT credential_choices FROM runners/.test(sql);
+          if (read) { r.arm(undefined); r.e.sqlite.run('UPDATE work_entries SET login_id=?', [chosen === 'own' ? 'lg_own_claude-code' : 'lg_anthropic']); r.e.sqlite.run('UPDATE work_lists SET revision=revision+1'); }
+          read = /FROM work_entries/.test(sql);
         });
         const { run } = await r.claim(token);
         expect({ work, chosen, task: run?.task, keys: Object.keys(run?.credentialEnv ?? {}).length }).toEqual({ work, chosen, task: work === 'queued' ? 'title-summary' : 'turn-cards', keys: chosen === 'own' ? 0 : 1 });
@@ -1529,102 +1462,18 @@ describe('runner agent sign-in choice', () => {
     }
   });
 
-  it('holds an exhausted stored key and resumes queued work after a successful recheck', async () => {
-    const r = rig();
-    try {
-      await r.storeKey();
-      const { runnerId, token } = await r.register();
-      expect((await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
-      await r.queueTitling();
-      const first = (await r.claim(token)).run;
-      const end = (run: Json, fields: Json, owner = token) => r.json(r.asRunner(owner, '/worker/end', {
-        projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, ...fields,
-      }));
-      await end(first, { status: 'failed', error: 'Your credit balance is too low to access the Anthropic API.',
-        usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.01 } });
-      const detail = await r.json(r.asSession(`/api/projects/proj_1/runs/${first.id}`, {}, OWNER_SUB, 'GET'));
-      expect(detail.run).toMatchObject({ status: 'failed', errorCode: 'stored_key_out_of_credit', costUsd: 0.01 });
-      await r.queueTitling();
-      r.advance(5 * 60_000);
-      expect((await r.claim(token)).claimed).toBe(false);
-      const fleet = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(fleet.runners[0].readiness.code).toBe('out_of_credit');
-      expect(fleet.runners[0].readiness.reason).toContain('The Anthropic key ran out of API credit.');
-      const health = await r.json(r.asSession('/api/status', {}, OWNER_SUB, 'GET'));
-      expect(health.workers.queue.reasons).toContainEqual({ reason: 'out_of_credit', keySlot: 'anthropic', count: 1 });
-      const waiting = await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'));
-      expect(holdSentence(waiting.rows[0].waitReason)).toBe(fleet.runners[0].readiness.reason);
-      const models = await claimSettings(r.e.serverEnv);
-      models.set('worker.harness', '"opencode"');
-      models.set('agent.reasoning_map.opencode.low', '"openrouter/~anthropic/claude-haiku-latest"');
-      const openrouter = await fleetExecution(r.e.serverEnv, 'title-summary', [{ offers: [offeredHarness('opencode')],
-        capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { opencode: 'stored' } }], models);
-      expect(openrouter.selected).toMatchObject({ harness: 'opencode', profile: { model: 'openrouter/~anthropic/claude-haiku-latest' } });
-      const execution = await selectWorkerExecution(r.e.serverEnv, 'title-summary', [offeredHarness('opencode')], models, undefined, WORKER_CAPABILITIES);
-      expect(execution.selected?.credentialEnv).toEqual({});
-      // Codex, signed in and on its default model, takes the queued titling while the stored key waits.
-      const byCodex = await r.json(r.asRunner(token, '/worker/claim', { harnesses: [...OFFERED, offeredHarness('codex')], capabilities: WORKER_CAPABILITIES }));
-      expect(byCodex).toMatchObject({ claimed: true, run: { id: waiting.rows[0].id, harness: 'codex' } });
-      const mixed = (await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'))).runners[0];
-      expect(mixed).toMatchObject({ display: 'Busy', storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] });
-      await end(byCodex.run, { status: 'completed' });
-      const now = await r.json(r.asSession('/api/work/now', {}, OWNER_SUB, 'GET'));
-      expect(now.needsYou).toContainEqual(expect.objectContaining({ what: 'The Anthropic key ran out of API credit' }));
-      const second = await r.register('second');
-      const setChoice = (id: string, choice: 'own' | 'stored') => r.asSession(`/api/runners/${id}/sign-in`, { agent: 'claude-code', choice });
-      expect((await setChoice(second.runnerId, 'stored')).status).toBe(200);
-      await r.queueTitling();
-      r.advance(55 * 60_000);
-      const queued = await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'));
-      const tokens = [token, second.token];
-      const claims = await Promise.all(tokens.map(r.claim));
-      expect(claims.filter(claim => claim.claimed)).toHaveLength(1);
-      const winner = claims.findIndex(claim => claim.claimed);
-      expect(claims[winner].run.id).toBe(queued.rows[0].id);
-      await end(claims[winner].run, { status: 'completed' }, tokens[winner]);
-      await r.queueTitling();
-      const resumed = await r.claim(token);
-      expect(resumed.claimed).toBe(true);
-      await end(resumed.run, { status: 'failed', error: '401 authentication_error: invalid x-api-key' });
-      await r.queueTitling();
-      expect((await r.claim(token)).claimed).toBe(false);
-      expect((await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'))).runners[0].readiness.code).toBe('invalid_key');
-      expect((await setChoice(second.runnerId, 'own')).status).toBe(200);
-      const own = await r.claim(second.token);
-      expect(own).toMatchObject({ claimed: true, run: { credentialEnv: {} } });
-      await end(own.run, { status: 'completed' }, second.token);
-      await r.asSession(`/api/runners/${second.runnerId}/remove`, {});
-      await r.queueTitling();
-      expect((await r.claim(token)).claimed).toBe(false);
-      const held = await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'));
-      expect(holdSentence(held.rows[0].waitReason)).toContain('The Anthropic key was rejected.');
-      await r.asSession(`/api/runners/${runnerId}/pause`, {});
-      r.advance(QUEUE_MAX_AGE_MS);
-      await runStaleSweep(r.env, r.now());
-      const expired = await r.json(r.asSession(`/api/projects/proj_1/runs/${held.rows[0].id}`, {}, OWNER_SUB, 'GET'));
-      expect(expired.run).toMatchObject({ status: 'failed', errorCode: 'machine_did_not_start' });
-      await r.queueTitling();
-      await r.storeKey();
-      await r.asSession(`/api/runners/${runnerId}/resume`, {});
-      expect((await r.claim(token)).claimed).toBe(true);
-    } finally { r.e.sqlite.close(); }
-  });
-
   it('uses stored credentials for a signed-out agent once the runner chooses them', async () => {
     const r = rig();
     try {
       const key = 'sk-ant-api-fixture-runner-only';
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', key, OWNER, r.now());
-      const { runnerId, token } = await r.register();
-      expect(r.row('SELECT credential_choices FROM runners WHERE id = ?', runnerId)).toEqual({ credential_choices: '{}' });
+      const { token } = await r.register();
       await r.queueTitling();
       const own = await r.claim(token);
       expect(own.claimed).toBe(true);
       expect(own.run.credentialEnv).toEqual({});
       await expireLeases(r.e.serverEnv, r.now() + WORKER_LEASE_MS + 1);
-      const change = await r.asSession(`/api/runners/${runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' });
-      expect(change.status).toBe(200);
-      expect(await change.json()).toMatchObject({ credentialChoices: { 'claude-code': 'stored' } });
+      await r.setAgents(KEY);
       await r.queueTitling();
       const absent = OFFERED.map(offer => ({ ...offer, authenticated: false, installed: false }));
       const absentClaim = await r.json(r.asRunner(token, '/worker/claim', { harnesses: absent, capabilities: WORKER_CAPABILITIES }));
@@ -1636,37 +1485,10 @@ describe('runner agent sign-in choice', () => {
       expect(answer.run.credentialEnv).toEqual(credentialEnvFor('claude-code', key));
       // Back to the runner's own sign-in while a claim still holds the key it opened: the claim is lost, and the key stays here.
       await expireLeases(r.e.serverEnv, r.now() + WORKER_LEASE_MS + 1);
-      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET credential_choices = '{}' WHERE id = ?`, [runnerId]); });
+      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) r.e.sqlite.run('UPDATE work_lists SET revision=revision+1'); });
       const switched = await r.json(r.asRunner(token, '/worker/claim', { harnesses: signedOut, capabilities: WORKER_CAPABILITIES }));
       r.arm(undefined);
       expect({ claimed: switched.claimed, keyed: JSON.stringify(switched).includes(key), running: r.row("SELECT COUNT(*) AS n FROM agent_runs WHERE status = 'running'") }).toEqual({ claimed: false, keyed: false, running: { n: 0 } });
-      const report = { offers: signedOut, capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { 'claude-code': 'stored' as const } };
-      const fleet = await fleetExecution(r.e.serverEnv, 'title-summary', [report], await claimSettings(r.e.serverEnv));
-      expect(fleet.holder).toBe('worker');
-      expect(fleet.selected?.login).toBe(true);
-      expect(fleet.selected).not.toHaveProperty('credentialEnv');
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('sets who pays for one agent on every runner that offers it installed, all or nothing, and reads those runners back', async () => {
-    const r = rig();
-    try {
-      const [mini, win, other] = [await r.register('mini'), await r.register('win'), await r.register('other')];
-      const report = (token: string, harnesses: unknown[]) => r.json(r.asRunner(token, '/worker/claim', { harnesses, capabilities: WORKER_CAPABILITIES }));
-      await report(mini.token, OFFERED);
-      await report(win.token, OFFERED);
-      await report(other.token, [offeredHarness('codex'), { ...offeredHarness('claude-code'), installed: false }]);
-      const refused = await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored' });
-      expect({ status: refused.status, body: await refused.json() }).toEqual({ status: 409, body: { error: 'credential_unavailable' } });
-      expect(r.row("SELECT COUNT(*) AS n FROM runners WHERE credential_choices <> '{}'")).toEqual({ n: 0 });
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-api-fixture-runner-only', OWNER, r.now());
-      const set = await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored' });
-      expect(set.status).toBe(200);
-      const answer = await set.json() as { agents: Array<{ agent: string; storedUsable: boolean; runners: Array<{ name: string; choice: string }> }> };
-      expect(answer.agents.find((entry) => entry.agent === 'claude-code')).toMatchObject({ storedUsable: true, runners: [{ name: 'mini', choice: 'stored' }, { name: 'win', choice: 'stored' }] });
-      expect([mini, win, other].map(({ runnerId }) => r.row('SELECT credential_choices AS c FROM runners WHERE id = ?', runnerId)?.c))
-        .toEqual(['{"claude-code":"stored"}', '{"claude-code":"stored"}', '{}']);
-      expect((await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'own' }, MEMBER_SUB)).status).toBe(403);
     } finally { r.e.sqlite.close(); }
   });
 
@@ -1674,10 +1496,9 @@ describe('runner agent sign-in choice', () => {
     for (const state of ['missing', 'incompatible', 'unreadable'] as const) {
       const r = rig();
       try {
-        const { runnerId, token } = await r.register();
+        const { token } = await r.register();
         const agent = state === 'incompatible' ? 'opencode' : 'claude-code';
-        await settingsWriter(r.e.db).setLeaf('agent.reasoning_map.opencode.low', 'anthropic/claude-fixture', OWNER, r.now());
-        r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ [agent]: 'stored' }), runnerId]);
+        await r.setAgents({ agent, slot: 'anthropic', models: agent === 'opencode' ? { low: 'anthropic/claude-fixture' } : {} });
         if (state !== 'missing') await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
           .put('anthropic', state === 'incompatible' ? 'sk-ant-oat-fixture' : 'sk-ant-api-fixture', OWNER, r.now());
         const session = await r.publishForTitle();
@@ -1688,14 +1509,11 @@ describe('runner agent sign-in choice', () => {
           .toMatchObject({ claimed: false, reason: 'no_harness' });
         const held = `credential_unavailable:${agent}`;
         expect(r.row("SELECT held_by FROM agent_runs WHERE status = 'queued'")).toEqual({ held_by: held });
-        expect(await fleetExecution(r.e.serverEnv, 'title-summary',
-          [{ offers, capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { [agent]: 'stored' } }],
-          await claimSettings(r.e.serverEnv))).toEqual({ selected: null, holder: held });
         const preview = await readTaskStartPreview(r.env, { kind: 'unrestricted' }, 'proj_1', 'title-summary', OWNER, r.now(), true);
         expect(JSON.stringify(preview)).toContain(held);
         const response = await r.asSession('/api/runners', {}, OWNER_SUB, 'GET');
         const projection = await response.json() as { runners: Array<{ readiness: { code: string } }> };
-        expect(projection.runners[0]?.readiness.code).toBe('credential_unavailable');
+        expect(projection.runners[0]?.readiness.code).toBe('agent_unavailable');
         expect(JSON.stringify(projection)).not.toContain('sk-ant-');
       } finally { r.e.sqlite.close(); }
     }
@@ -1705,20 +1523,19 @@ describe('runner agent sign-in choice', () => {
     const r = rig();
     try {
       await enterProjects(r.e.db, MEMBER, 'proj_1');
-      const { runnerId, token } = await r.register();
-      r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ 'claude-code': 'stored' }), runnerId]);
+      const { token } = await r.register();
+      await r.setAgents(KEY);
       await r.queueTitling();
       await r.claim(token);
       const id = String(r.row("SELECT id FROM agent_runs WHERE status = 'queued'")!.id);
       const held = 'credential_unavailable:claude-code';
       const admin = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(admin.runners[0].credentialChoices).toEqual({ 'claude-code': 'stored' });
-      expect(admin.runners[0].readiness.code).toBe('credential_unavailable');
+      expect(admin.runners[0].readiness.reason).toContain('needs a login this server can open');
       expect(admin.queue.reasons).toContainEqual({ reason: 'credential_unavailable', count: 1 });
       const member = await r.json(r.asSession('/api/runners', {}, MEMBER_SUB, 'GET'));
       // Not ready, as the administrator reads it, without saying it is a key that is missing.
       expect([member.runners[0].readiness.state, member.runners[0].readiness.code]).toEqual([admin.runners[0].readiness.state, 'agent_unavailable']);
-      for (const fact of ['credentialChoices', 'credential_unavailable', 'storedCredentials', 'queue']) expect(JSON.stringify(member)).not.toContain(fact);
+      for (const fact of ['credential_unavailable', 'anthropic', 'queue']) expect(JSON.stringify(member)).not.toContain(fact);
       for (const route of ['/api/tasks/start?project=proj_1&task=canopy-map', '/api/projects/proj_1/runs', `/api/projects/proj_1/runs/${id}`]) {
         const memberResponse = await r.asSession(route, {}, MEMBER_SUB, 'GET');
         expect(memberResponse.status).toBe(200);
@@ -1739,10 +1556,6 @@ describe('runner agent sign-in choice', () => {
       }
       for (const row of await queuedRows(OWNER_SUB)) expect({ heldBy: row.heldBy, waitReason: row.waitReason }).toEqual({ heldBy: held, waitReason: held });
       expect((await r.asSession('/api/diagnostics', {}, MEMBER_SUB, 'GET')).status).toBe(403);
-      const pending = await r.start('approval-mini', undefined, false, { 'claude-code': 'stored' });
-      const preview = { user_code: pending.user_code };
-      expect(await r.json(r.asSession('/api/device/preview', preview, OWNER_SUB))).toHaveProperty('credentialChoices');
-      expect(await r.json(r.asSession('/api/device/preview', preview, MEMBER_SUB))).not.toHaveProperty('credentialChoices');
     } finally { r.e.sqlite.close(); }
   });
 
@@ -1766,44 +1579,13 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('ignores unknown persisted agents without blocking another runner or the fleet', async () => {
-    const r = rig();
-    try {
-      const stale = await r.register('future-mini');
-      await r.claim(stale.token);
-      r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ kiro: 'stored', 'claude-code': 'future-source' }), stale.runnerId]);
-      const current = await r.register('current-mini');
-      await r.queueTitling();
-      const response = await r.asRunner(current.token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES });
-      expect(response.status).toBe(200);
-      const claimed = await response.json() as Json;
-      expect(claimed.claimed).toBe(true);
-      expect(claimed.run.credentialEnv).toEqual({});
-      const fleet = await r.asSession('/api/runners', {}, OWNER_SUB, 'GET');
-      expect(fleet.status).toBe(200);
-      const rows = await fleet.json() as Json;
-      expect(rows.runners.find((row: Json) => row.id === stale.runnerId).credentialChoices).toEqual({ 'claude-code': null });
-      await r.queueTitling();
-      const staleClaim = await r.claim(stale.token);
-      expect(staleClaim.claimed).toBe(false);
-      const replacement = await r.start('future-mini', undefined, true);
-      expect((await r.asSession('/api/device/approve-runner', { user_code: replacement.user_code })).status).toBe(200);
-      expect(JSON.parse(String(r.row('SELECT credential_choices FROM runners WHERE id = ?', stale.runnerId)!.credential_choices))).toEqual({ 'claude-code': 'own' });
-      r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ 'claude-code': 'future-source' }), stale.runnerId]);
-      expect((await r.asSession(`/api/runners/${stale.runnerId}/sign-in`, { agent: 'claude-code', choice: 'own' })).status).toBe(200);
-      expect(JSON.parse(String(r.row('SELECT credential_choices FROM runners WHERE id = ?', stale.runnerId)!.credential_choices))).toEqual({ 'claude-code': 'own' });
-      expect((await r.asSession(`/api/runners/${stale.runnerId}/sign-in`, { agent: 'kiro', choice: 'stored' })).status).toBe(400);
-      expect(await r.start('invalid-choice', undefined, false, { kiro: 'stored' })).toHaveProperty('error');
-    } finally { r.e.sqlite.close(); }
-  });
-
   it('memoizes slot availability for a fleet request and opens no fleet credentials for members', async () => {
     const r = rig();
     try {
       await r.storeKey();
       for (const name of ['stored-a', 'stored-b']) {
         const runner = await r.register(name);
-        await r.asSession(`/api/runners/${runner.runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' });
+        await setAgents(r.e.db, [KEY], r.now(), runner.runnerId);
         await r.json(r.asRunner(runner.token, '/worker/claim', { harnesses: OFFERED.map(offer => ({ ...offer, authenticated: false })), capabilities: WORKER_CAPABILITIES }));
       }
       expect((await readSetupProgress(r.e.serverEnv, { all: true }, { kind: 'unrestricted' }, r.now())).runnersReady).toBe(2);
@@ -1830,73 +1612,6 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('admits only administrators, refuses unusable stored choices and records an attributed change without key material', async () => {
-    const r = rig();
-    try {
-      const { runnerId } = await r.register();
-      const path = `/api/runners/${runnerId}/sign-in`;
-      const body = { agent: 'claude-code', choice: 'stored' };
-      expect((await r.asSession(path, body, MEMBER_SUB)).status).toBe(403);
-      expect((await r.asSession(path, body)).status).toBe(409);
-      expect((await r.asSession(path, { ...body, choice: 'automatic' })).status).toBe(400);
-      expect((await r.asSession(path, { agent: 'unknown', choice: 'own' })).status).toBe(400);
-      await r.storeKey();
-      const before = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(before.storedCredentials).toMatchObject({ 'claude-code': true, opencode: true, codex: false });
-      expect((await r.asSession(path, body, ADMIN_SUB)).status).toBe(200);
-      expect(r.row('SELECT actor_member,agent,choice,revision FROM runner_signin_audit WHERE runner_id = ?', runnerId))
-        .toEqual({ actor_member: ADMIN, agent: 'claude-code', choice: 'stored', revision: 2 });
-      expect((await r.asSession(path, body)).status).toBe(200);
-      expect(r.row('SELECT COUNT(*) AS n FROM runner_signin_audit')).toEqual({ n: 1 });
-      await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', 'sk-ant-oat-fixture', OWNER, r.now());
-      const after = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
-      expect(after.storedCredentials).toMatchObject({ 'claude-code': true, opencode: false, codex: false });
-      for (const route of ['/api/runners', '/api/status']) {
-        const memberRead = await r.json(r.asSession(route, {}, MEMBER_SUB, 'GET'));
-        expect(JSON.stringify(memberRead)).not.toContain('storedCredentials');
-      }
-      expect(JSON.stringify(after)).not.toContain('sk-ant-');
-      expect((await r.asSession(path, { ...body, choice: 'own' })).status).toBe(200);
-    } finally { r.e.sqlite.close(); }
-  });
-});
-
-it('approves registration sign-ins together, displays the requested sources and refuses every choice when one key is unavailable', async () => {
-  const r = rig();
-  try {
-    await r.storeKey();
-    const choices = { 'claude-code': 'stored', codex: 'stored' };
-    const started = await r.start('stored-mini', undefined, false, choices);
-    const preview = await r.json(r.asSession('/api/device/preview', { user_code: started.user_code }));
-    expect(preview.credentialChoices).toEqual(choices);
-    const refused = await r.asSession('/api/device/approve-runner', { user_code: started.user_code });
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ error: 'credential_unavailable' });
-    expect(r.row("SELECT COUNT(*) AS n FROM runners")).toEqual({ n: 0 });
-    expect(r.row("SELECT COUNT(*) AS n FROM runner_signin_audit")).toEqual({ n: 0 });
-    await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('codex', 'sk-openai-fixture', OWNER, r.now());
-    const approved = await r.json(r.asSession('/api/device/approve-runner', { user_code: started.user_code }));
-    expect(approved.approved).toBe(true);
-    expect(r.row('SELECT credential_choices,revision FROM runners WHERE id = ?', approved.runnerId))
-      .toEqual({ credential_choices: JSON.stringify(choices), revision: 3 });
-    expect(r.e.sqlite.query('SELECT agent,choice,actor_member FROM runner_signin_audit ORDER BY revision').all())
-      .toEqual([{ agent: 'claude-code', choice: 'stored', actor_member: OWNER }, { agent: 'codex', choice: 'stored', actor_member: OWNER }]);
-    const retained = await r.start('stored-mini', undefined, true, choices);
-    expect((await r.asSession('/api/device/approve-runner', { user_code: retained.user_code })).status).toBe(200);
-    expect(r.row('SELECT credential_choices FROM runners WHERE id = ?', approved.runnerId))
-      .toEqual({ credential_choices: JSON.stringify(choices) });
-    expect(r.e.sqlite.query('SELECT agent,choice FROM runner_signin_audit WHERE runner_id = ? ORDER BY revision DESC LIMIT 2').all(approved.runnerId))
-      .toEqual([{ agent: 'codex', choice: 'stored' }, { agent: 'claude-code', choice: 'stored' }]);
-    const next = await r.start('stored-mini', undefined, true);
-    const approval = await r.json(r.asSession('/api/device/approve-runner', { user_code: next.user_code }));
-    expect(approval.runnerId).toBe(approved.runnerId);
-    expect(r.row('SELECT credential_choices FROM runners WHERE id = ?', approved.runnerId))
-      .toEqual({ credential_choices: JSON.stringify({ 'claude-code': 'own', codex: 'own' }) });
-    await r.queueTitling();
-    const replacement = await r.claim(next.candidate);
-    expect(replacement.claimed).toBe(true);
-    expect(replacement.run.credentialEnv).toEqual({});
-  } finally { r.e.sqlite.close(); }
 });
 
 it('carries a launch sign-in failure through contact, selection and dashboard readiness', async () => {
@@ -1918,8 +1633,7 @@ it('carries a launch sign-in failure through contact, selection and dashboard re
     const projection = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
     expect(projection.runners[0].offers).toEqual(signedOut);
     expect(projection.runners[0].readiness).toMatchObject({ code: 'not_signed_in' });
-    expect(projection.runners[0].readiness.reason).toContain('Claude Code could not sign in at launch');
-    expect(projection.runners[0].readiness.reason).toContain('GUI Terminal');
+    expect(projection.runners[0].readiness.reason).toContain('no working sign-in for Claude Code');
     expect(projection.runners[0].readiness.reason).toContain('claude, then /login');
     expect((await r.claim(token)).claimed).toBe(true);
   } finally { r.e.sqlite.close(); }
@@ -1929,9 +1643,7 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
   it('reads not ready, says so after half an hour, and clears once a runner can take it', async () => {
     const r = rig();
     try {
-      const writer = settingsWriter(r.e.db);
-      await writer.setLeaf('worker.harness', 'claude-code', OWNER, r.now());
-      await writer.setLeaf('worker.harness_fallback', ['codex'], OWNER, r.now());
+      await r.setAgents(OWN, { agent: 'codex' });
       const { token } = await r.register();
       const offers = [{ ...offeredHarness('claude-code'), authenticated: false }, offeredHarness('codex')];
       const older = WORKER_CAPABILITIES.filter((capability) => capability !== CODEX_DEFAULTS_CAPABILITY);
@@ -1943,11 +1655,6 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       expect(runner.readiness).toMatchObject({ state: 'unknown', code: 'agent_unavailable' });
       expect(runner.readiness.reason).toContain('The background service on mini has no working sign-in for Claude Code. A terminal there can still look signed in.');
       expect(runner.readiness.reason).toContain('The Myco on mini is too old to run Codex with its default models.');
-      // Each chosen agent, judged by itself: neither could take over there, each for its own reason.
-      expect((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen).toEqual([
-        { agent: 'claude-code', can: false, passed: [expect.objectContaining({ reason: 'agent_signed_out:claude-code' })] },
-        { agent: 'codex', can: false, passed: [expect.objectContaining({ reason: 'runner_update_needed:codex' })] },
-      ]);
       r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context,dispatch_spec)
         VALUES ('proj_1','run_learn','myco-agent','extract-curate','queued',?,'worker','learn','{}','{"actor":"clock"}')`, [r.now()]);
       await contact(older);
@@ -1956,6 +1663,14 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       await contact(older);
       expect(await attention()).toContainEqual(expect.objectContaining({ kind: 'agent_work_stopped', tasks: ['extract-curate'], runs: 1, runners: [expect.objectContaining({
         name: 'mini', passed: [expect.objectContaining({ reason: 'agent_signed_out:claude-code' }), expect.objectContaining({ reason: 'runner_update_needed:codex' })] })] }));
+      // An administrator's next session is told in one line; a member's is told nothing.
+      await enterProjects(r.e.db, MEMBER, 'proj_1');
+      const told = async (memberId: string) => {
+        const { token: machine } = await issueMemberToken(r.e.db, { memberId, machineId: `m_${memberId}` }, r.now());
+        const started = await r.post('/context/session', { sessionId: crypto.randomUUID(), kind: 'start' }, { authorization: `Bearer ${machine}`, ...PROTOCOL, [PROJECT_HEADER]: 'proj_1' });
+        return (await started.text()).includes('Myco’s own work has stopped');
+      };
+      expect([await told(OWNER), await told(MEMBER)]).toEqual([true, false]);
       // The runner updates: Codex can run there now, so the item clears while the work still waits to be taken.
       const reporter = r.row(`SELECT id AS runnerId, machine_id AS machineId FROM runners`)!;
       await commit(r.e.db, runnerContactWrite(r.e.db, { runnerId: reporter.runnerId, machineId: reporter.machineId, offers, capabilities: WORKER_CAPABILITIES, now: r.now() }));
@@ -1967,30 +1682,21 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
   it('raises a take-over from a steady run of moved work, and drops it once the later agent no longer does that work', async () => {
     const r = rig();
     try {
-      const writer = settingsWriter(r.e.db);
-      await writer.setLeaf('worker.harness', 'claude-code', OWNER, r.now());
-      await writer.setLeaf('worker.harness_fallback', ['codex'], OWNER, r.now());
+      const [, codexEntry] = await r.setAgents(OWN, { agent: 'codex' });
       const { token, runnerId } = await r.register();
       const contact = (codexSignedIn: boolean, capabilities = WORKER_CAPABILITIES) => r.json(r.asRunner(token, '/worker/claim', { capabilities,
         harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }, { ...offeredHarness('codex'), authenticated: codexSignedIn }] }));
-      await contact(true);
-      const codexAlone = async () => ((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen as Json[]).find((entry) => entry.agent === 'codex');
-      // Learning pinned to Claude Code and one of its models still falls back to Codex on Codex's own default, so Codex
-      // reads as able to take over, and as needing an update on a runner too old for that default.
-      await writer.setLeaf('agent.tasks', { 'extract-curate': { harness: 'claude-code', model: 'claude-opus-5-5' } }, OWNER, r.now());
-      expect(await codexAlone()).toMatchObject({ can: true });
-      await contact(true, WORKER_CAPABILITIES.filter((capability) => capability !== CODEX_DEFAULTS_CAPABILITY));
-      expect(await codexAlone()).toMatchObject({ can: false, passed: [{ reason: 'runner_update_needed:codex' }] });
       await contact(true);
       // Forty runs a minute apart, each moved from Claude Code to Codex: more than one page of the runner's attempts.
       for (let minute = 40; minute >= 1; minute -= 1) {
         const id = `run_moved_${minute}`, at = r.now() - minute * 60_000;
         r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,completed_at,instruction,run_context) VALUES ('proj_1',?,'myco-agent','extract-curate','completed',?,?,'learn','{}')`, [id, at, at]);
-        r.e.sqlite.run(`INSERT INTO agent_run_attempts (project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id,profile_json,runner_payer,runner_fallback_reason)
-          VALUES ('proj_1',?,'att_moved','c',?,'runner',?,'{"harness":"codex"}','own','moved:agent_signed_out:claude-code')`, [id, at, runnerId]);
+        r.e.sqlite.run(`INSERT INTO agent_run_attempts (project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id,profile_json,runner_payer,runner_fallback_reason,entry_id)
+          VALUES ('proj_1',?,'att_moved','c',?,'runner',?,'{"harness":"codex"}','own','moved:agent_signed_out:claude-code',?)`, [id, at, runnerId, codexEntry!]);
       }
       const tookOver = async () => ((await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[]).filter((item) => item.kind === 'agent_took_over');
       expect(await tookOver()).toEqual([expect.objectContaining({ from: 'claude-code', to: 'codex', payer: 'own', since: null, tasks: ['extract-curate'] })]);
+      expect((await r.json(r.asSession('/api/agents', {}, OWNER_SUB, 'GET'))).notices).toMatchObject([{ kind: 'moved', runnerIds: [runnerId], toEntryId: codexEntry, billed: false }]);
       // One moved run among other work is not yet a take-over, however full the page.
       r.e.sqlite.run(`UPDATE agent_run_attempts SET runner_fallback_reason = NULL WHERE run_id <> 'run_moved_1'`);
       expect(await tookOver()).toEqual([]);
@@ -2017,13 +1723,13 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       // Signed out on its own sign-in: the administrator reads why; a member reads the same answer without it.
       const owner = await read(OWNER_SUB), member = await read(MEMBER_SUB);
       expect(learning(owner)?.passed).toEqual([expect.objectContaining({ reason: 'agent_signed_out:claude-code' })]);
-      expect([member.readiness.state, member.readiness.code, learning(member)?.next, learning(member)?.passed]).toEqual([owner.readiness.state, owner.readiness.code, null, []]);
+      expect([member.readiness.state, member.readiness.code, learning(member)?.next, learning(member)?.passed]).toEqual([owner.readiness.state, 'agent_unavailable', null, []]);
       expect(JSON.stringify(member.agentWork)).not.toMatch(/sign-in|signed_out|stored/);
       // Paid by the stored key, it can run: both read it ready, and only the administrator reads who pays.
-      expect((await r.asSession('/api/runners/sign-in', { agent: 'claude-code', choice: 'stored' })).status).toBe(200);
+      await r.setAgents(KEY);
       expect([(await read(OWNER_SUB)).readiness.state, learning(await read(OWNER_SUB))]).toEqual(['ready', expect.objectContaining({ next: 'claude-code', payer: 'stored' })]);
       const paid = await read(MEMBER_SUB);
-      expect([paid.readiness.state, learning(paid)?.next, learning(paid)?.payer, paid.credentialChoices]).toEqual(['ready', 'claude-code', undefined, undefined]);
+      expect([paid.readiness.state, learning(paid)?.next, learning(paid)?.payer]).toEqual(['ready', 'claude-code', undefined]);
     } finally { r.e.sqlite.close(); }
   });
 
@@ -2035,9 +1741,6 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context,dispatch_spec)
         VALUES ('proj_1','run_map','myco-agent','canopy-map','queued',?,'worker','map','{}','{"actor":"clock"}')`, [r.now()]);
       await contact();
-      const today = (await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0];
-      expect(today.work.find((standing: Json) => standing.task === 'canopy-map')).toMatchObject({ next: null,
-        passed: [{ agent: null, reason: REPOSITORY_CHECKOUT_CAPABILITY, words: 'mini can’t read the repository, so it can’t do this.' }] });
       r.advance(31 * 60_000);
       await contact();
       const items = (await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[];

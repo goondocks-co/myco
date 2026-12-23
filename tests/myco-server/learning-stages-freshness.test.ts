@@ -197,7 +197,8 @@ for (const task of ['turn-cards', 'extract-curate'] as const) it(`does not charg
       .bind(session).first();
     const turnsBefore = (await db.prepare('SELECT turn_key,due_at FROM turn_cards WHERE session_id=?').bind(session).all()).results;
     for (let index = 0; index < 5; index++) {
-      const at = NOW + index * 10;
+      // The sign-in stands down until its hourly recheck.
+      const at = NOW + index * (HOUR + 10);
       const claim = await harness.poll(at);
       if (!claim.claimed) throw new Error(`sign-in attempt ${index} was not claimed: ${claim.reason}`);
       expect(claim.run.task).toBe(task);

@@ -26,6 +26,7 @@ export type Json = Record<string, any>;
 export function runnerRig() {
   const e = runningEnv({ workerLogin: true });
   turnOnGatedCapabilities(e.sqlite);
+  e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
   e.sqlite.run('UPDATE deployment_ownership SET member_id = ?, revision = 1 WHERE id = 1', [OWNER]);
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
@@ -40,7 +41,9 @@ export function runnerRig() {
     if (answer.status !== 200) throw new Error(`${answer.status} ${await answer.text()}`);
     return await answer.json() as Json;
   };
-  const get = async (path: string) => json(send(path, { method: 'GET', headers: { cookie: await ownerCookie(e.db, now, OWNER_SUB) } }));
+  /** A dashboard request by one signed-in person, the owner unless another is named. */
+  const asked = async (method: string, path: string, body?: unknown, sub = OWNER_SUB) => send(path, { method, headers: { cookie: await ownerCookie(e.db, now, sub), origin: 'https://s', 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const get = (path: string) => json(asked('GET', path));
   const asRunner = (token: string, path: string, body: unknown) => json(post(path, body, { authorization: `Bearer ${token}`, ...PROTOCOL }));
   /** A runner registered through the device flow, approved by the owner. */
   const register = async (name: string) => {
@@ -60,6 +63,6 @@ export function runnerRig() {
     await publishFixture(e);
     expect((await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: id, now, origin: 'https://s' })).outcome).toBe('queued');
   };
-  const claim = (token: string, harnesses: readonly OfferedHarness[] = OFFERED) => asRunner(token, '/worker/claim', { harnesses, capabilities: WORKER_CAPABILITIES });
-  return { e, get, asRunner, register, queueTitling, claim, now: () => now, at: (instant: number) => { now = instant; } };
+  const claim = (token: string, harnesses: readonly OfferedHarness[] = OFFERED, capabilities: readonly string[] = WORKER_CAPABILITIES) => asRunner(token, '/worker/claim', { harnesses, capabilities });
+  return { e, env, get, asked, asRunner, register, queueTitling, claim, now: () => now, at: (instant: number) => { now = instant; } };
 }
