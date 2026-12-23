@@ -26,7 +26,7 @@ import { STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
 import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import type { ServerEnv } from './adapters.js';
 import {
-  DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, executionProfileLeafDefault, heldPartitions, leafRuleViolation, storedLeafRuleViolation,
+  DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, heldPartitions, leafRuleViolation,
   settingsRevisions, settingsSnapshot, settingsWriter, storedEmbedding, storedSettings, switchUnderWay, taskOverridesResolution, type LeafRecord,
 } from './settings.js';
 import {
@@ -38,7 +38,6 @@ import {
 } from './schedule-rules.js';
 import { TASK_SCHEDULE, TITLING_BACKFILL_SCHEDULE } from './jobs.js';
 import { readDispatchLimits, resolvedConcurrency, LIMIT_LEAVES } from './limits.js';
-import { workerPreference } from './worker-selection.js';
 import { readRecallLeaves } from './recall.js';
 import { readMapSettings } from './canopy.js';
 import { TITLING_TASK } from './task-catalogue.js';
@@ -141,21 +140,6 @@ const limits: SettingPolicy = {
         : answer(set.concurrent_runs),
       [LIMIT_LEAVES.task_concurrent_runs]: answer(set.task_concurrent_runs),
       [LIMIT_LEAVES.task_runs_per_hour]: answer(set.task_runs_per_hour),
-    };
-  },
-};
-
-const workers: SettingPolicy = {
-  id: 'workers',
-  owners: ['core/worker-selection.ts'],
-  leaves: ['worker.harness', 'worker.harness_fallback'],
-  async resolve(env) {
-    const { preferred, fallback } = await workerPreference(env);
-    const retirement = retiredChoiceHoldWords(preferred, fallback);
-    return {
-      'worker.harness': retirement !== null ? { effective: preferred, state: 'inactive', reason: retirement }
-        : { effective: preferred, ...(preferred === null ? { reason: 'Myco uses the first agent this machine is signed in to.' } : {}) },
-      'worker.harness_fallback': { effective: fallback },
     };
   },
 };
@@ -326,29 +310,6 @@ const embedding: SettingPolicy = {
   },
 };
 
-/** Execution profiles hold the task they name while a stored value is unusable, so they report it as nothing in effect. */
-const executionProfiles: SettingPolicy = {
-  id: 'execution-profiles',
-  owners: ['core/worker-selection.ts'],
-  leaves: CONFIGURABLE_PROFILE_HARNESSES.flatMap((harness) => [
-    ...REASONING_TIERS.flatMap((tier) => [`agent.reasoning_map.${harness}.${tier}`, `agent.effort_map.${harness}.${tier}`]),
-  ]),
-  selfJudged: true,
-  async resolve(env) {
-    const stored = await settingsWriter(env.db).leaves();
-    return Object.fromEntries(executionProfiles.leaves.map((leaf) => {
-      const fallback = executionProfileLeafDefault(leaf)!;
-      const held = stored[leaf];
-      const violation = held === undefined ? null : held.malformed ? 'The stored value does not read' : leafRuleViolation(DEPLOYMENT_LEAF_SPECS[leaf]!, held.value);
-      if (violation !== null) return [leaf, { effective: null, source: 'invalid', state: 'invalid', reason: `${violation}. Correct this setting or reset it.` }];
-      if (held !== undefined) return [leaf, { effective: held.value, source: 'configured', state: 'active' }];
-      return [leaf, fallback.present
-        ? { effective: fallback.value, source: 'default', state: 'active' }
-        : { effective: null, source: 'unset', state: 'inactive', reason: `Runs at this tier wait until a model is set. ${PROFILE_HARNESSES[leaf.split('.')[2]!]?.modelHint ?? ''}`.trim() }];
-    }));
-  },
-};
-
 /** Task overrides apply entry by entry; a malformed entry holds its own task, as `taskTiers` reports. */
 const taskOverrides: SettingPolicy = {
   id: 'task-overrides',
@@ -417,7 +378,7 @@ export const SETTING_POLICIES: readonly SettingPolicy[] = [
     const policy = await serverUpdatePolicy(env.db);
     return { [SERVER_AUTOMATIC]: { effective: policy.automatic }, [SERVER_CHANNEL]: { effective: policy.channel } };
   } },
-  scheduling, titling, limits, workers, context, codeMap, releases, records, backups, maintenance, storage, capture, singleTurn, embedding, executionProfiles, taskOverrides,
+  scheduling, titling, limits, context, codeMap, releases, records, backups, maintenance, storage, capture, singleTurn, embedding, taskOverrides,
 ];
 
 /** The live leaves: every Deployment leaf not retired. */
@@ -450,7 +411,7 @@ export async function effectiveSettings(env: SettingsEnv): Promise<Map<string, E
         out.set(leaf, { ...base, source: answer.source ?? 'default', state: answer.state ?? 'active', reason: answer.reason ?? null });
         continue;
       }
-      const violation = held === undefined ? null : held.malformed ? 'The stored value does not read' : storedLeafRuleViolation(DEPLOYMENT_LEAF_SPECS[leaf]!, held.value);
+      const violation = held === undefined ? null : held.malformed ? 'The stored value does not read' : leafRuleViolation(DEPLOYMENT_LEAF_SPECS[leaf]!, held.value);
       if (violation !== null) {
         const sentence = violation.charAt(0).toUpperCase() + violation.slice(1);
         out.set(leaf, { ...base, source: 'invalid', state: 'invalid', reason: `${sentence}. ${answer.meanwhile ?? 'The default applies'} until it is corrected or reset.${answer.reason === undefined || answer.reason === null ? '' : ` ${answer.reason}`}` });

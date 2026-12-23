@@ -1,6 +1,6 @@
 import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { Bound } from '../db/index.js';
-import { claimComplete, workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
+import { claimComplete, claimedLogin, workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
 import { knowledgeInputForExecution } from './knowledge-execution.js';
 import { reserveForStage } from './budget-policy.js';
 import { mintWrite, NO_RUNTIME_CLAIMS } from '../auth/tokens.js';
@@ -17,12 +17,16 @@ import { type ClaimCandidate, type ClaimedRunRow, type ClaimedInput, type Pulled
 import { recordPricedAttemptWrite as recordAttemptStatement } from './attempt-accounting.js';
 import { estimateForClaim } from './budget-estimates.js';
 import { budgetActivation } from '../db/meta/budget-activation.js';
-import { capabilityOf, type LoginEvidence } from './worker-selection.js';
-import { admitRunnerSecret, reserveRunnerSecretProbe, type RunnerSecretVersion } from '../db/settings/runner-secret-health.js';
+import type { LoginKind } from '@goondocks/myco-shared/agents-list';
+import type { ListLogin } from './agent-list.js';
+import { capabilityOf } from './worker-selection.js';
+import { reserveRecheck } from '../db/agents/health.js';
 
 /** What a claim takes: a queued row it moves to `running`, or a pulled item it creates the running row for. */
 export type ClaimForm = { kind: 'queued'; candidate: ClaimCandidate } | { kind: 'pulled'; pull: PulledCandidate };
-export type WorkerClaim = { worker: WorkerPrincipal; leaseExpiresAt: number; harness: string; agentVersion?: string | null; now: number; profile: ExecutionProfile; capabilities?: readonly string[]; input?: ClaimedInput; settingsGuard?: Readonly<Record<string,number>>; storedKey?: RunnerSecretVersion; login?: LoginEvidence; queuedStageWrites?: (attemptId: string) => Bound[] };
+/** The entry a job is taken on, and the list it was judged by. */
+export interface ClaimedEntry { id: string; login: ListLogin; kind: LoginKind; revision: number; movedFrom?: string }
+export type WorkerClaim = { worker: WorkerPrincipal; leaseExpiresAt: number; harness: string; agentVersion?: string | null; now: number; profile: ExecutionProfile; capabilities?: readonly string[]; input?: ClaimedInput; settingsGuard?: Readonly<Record<string,number>>; entry: ClaimedEntry; queuedStageWrites?: (attemptId: string) => Bound[] };
 type ClaimResult = {row:ClaimedRunRow;issued:Awaited<ReturnType<typeof mintWrite>>['issued'];input?:ClaimedInput} | null;
 
 /** Move one queued row to `running` through the claim capability. */
@@ -56,12 +60,11 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
   const row = await commitWorkerClaim(db, setup, claimStatement, [recordAttemptStatement({ projectId: candidate.projectId }, { runId: candidate.id, attemptId: dispatchedBy, worker: claim.worker, now: claim.now, price: admission.budget, agentVersion: claim.agentVersion ?? null }),
     ...(claim.input === undefined ? [] : [claimedInputWrite(db, { projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input)]),
     ...(form.kind === 'pulled' ? form.pull.claimed?.(dispatchedBy) ?? [] : claim.queuedStageWrites?.(dispatchedBy) ?? []),
-    ...(claim.storedKey === undefined ? [] : [reserveRunnerSecretProbe(claim.storedKey, claim.now, { id: dispatchedBy, project: candidate.projectId, run: candidate.id })]),
+    reserveRecheck(dispatchedBy, claimedLogin(claim), claim.now),
     contact,
     runnerAssignmentWrite.bind(claim.now, claim.worker.runnerId, candidate.projectId, candidate.id, dispatchedBy),
     claimComplete.bind(candidate.projectId, candidate.id, dispatchedBy, claim.worker.runnerId),
   ], [...workerClaimAssertions(form, claim, admission),
-    ...(claim.storedKey === undefined ? [] : [admitRunnerSecret(claim.storedKey, claim.now)]),
     ...(form.kind === 'pulled' ? form.pull.assertions : [])]);
   if (row === undefined) return null;
   return {row,issued:mint.issued,input:selectedInput};

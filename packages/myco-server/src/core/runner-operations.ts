@@ -1,13 +1,19 @@
 import { updateHint } from '../db/server-updates/requests.js';
 import type { ModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import type { RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
-import { readRunner, rotateRunnerCredential, runnerWindowOpensAt } from '../auth/runners.js';
+import { readRunner, rotateRunnerCredential, runnerAcceptsWork, runnerWindowOpensAt } from '../auth/runners.js';
 import { RunnerWriteRefused } from '../auth/write-authority-store.js';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import { commit } from '../db/index.js';
 import { schemaVersion } from '../read/meta.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
+import { reportedSignOuts } from '../db/agents/health.js';
+import { goneSignIns } from '../db/agents/logins.js';
+import { queuedTries } from '../db/runs/queue.js';
+import { runnerOwnSignInReady } from '@goondocks/myco-shared/runner-fleet';
+import type { TestReport } from '@goondocks/myco-shared/agents-list';
+import { askForRecheck, claimTest, reportAgentTest } from './agent-tests.js';
 import { claimNextRun } from './harness.js';
 import { recordModelCatalog } from './model-catalogs.js';
 import { parseRunnerUpdateReport, readRunnerUpdateReceipt, readRunnerUpdateRequest, runnerUpdateReportStatements } from './runner-updates.js';
@@ -66,20 +72,38 @@ export const runnerOperations = {
   rotate: ({ db, now, ...credential }: RunnerCaller, { candidate }: { candidate: unknown }) => rotateRunnerCredential(db, credential, candidate, now),
   /** The models the runner listed for one agent it offers. */
   recordModels: ({ db, runnerId, now }: RunnerCaller, catalog: ModelCatalog) => recordModelCatalog(db, { owner: { kind: 'runner', runnerId }, catalog, now }),
+  /** How a test this runner claimed goes. Another runner's test, and one whose time ran out, is not its to report. */
+  reportTest: ({ db, runnerId, now }: RunnerCaller, { testId, report }: { testId: string; report: TestReport }) => reportAgentTest({ db }, runnerId, testId, report, now),
 };
 
 /** What a runner can run now, as it reports it. */
-export interface WorkOffer { harnesses: OfferedHarness[]; capabilities: string[] }
+export interface WorkOffer {
+  harnesses: OfferedHarness[]; capabilities: string[];
+  /** The logins this runner holds a sign-in of its own for. */
+  signIns: string[];
+}
 
 /**
- * Take the next run this runner can run, or say why there is none. The queue picks the run and its Project: the offer names
+ * Take the next test asked of this runner, else the next run it can run, or say why there is none. The queue picks the run and its Project: the offer names
  * neither. Every claim is recorded as contact whatever it answers, so a runner told there is no work shows as attached.
  */
-export async function claimWork(env: ServerEnv, { runnerId, credentialId, now }: Pick<RunnerCaller, 'runnerId' | 'credentialId' | 'now'>, { harnesses, capabilities }: WorkOffer) {
+export async function claimWork(env: ServerEnv, { runnerId, credentialId, now }: Pick<RunnerCaller, 'runnerId' | 'credentialId' | 'now'>, { harnesses, capabilities, signIns }: WorkOffer) {
   const principal: WorkerPrincipal = { kind: 'runner', runnerId, credentialId, machineId: null };
+  const signedOut = harnesses.filter(offer => !runnerOwnSignInReady(offer)).map(offer => offer.id);
   // Profile resolution consumes the offers admitted by this claim.
-  await commit(env.db, runnerContactWrite(env.db, { runnerId, offers: harnesses, capabilities, now }));
+  await commit(env.db, runnerContactWrite(env.db, { runnerId, offers: harnesses, capabilities, now }), ...(signedOut.length === 0 ? [] : [reportedSignOuts(runnerId, signedOut)]));
+  const removed = await goneSignIns(env.db, signIns);
+  const answer = removed.length === 0 ? {} : { removedLogins: removed };
+  const asking = { runnerId, harnesses, capabilities, now };
+  const nextTest = async () => await runnerAcceptsWork(env.db, runnerId) ? claimTest(env, asking) : null;
+  const test = await nextTest();
+  if (test !== null) return { claimed: true as const, ...test, ...answer };
   const outcome = await claimNextRun(env, { principal, harnesses, capabilities, now });
-  if (!outcome.claimed) await commit(env.db, runnerContactWrite(env.db, { runnerId, reason: outcome.reason, now }));
-  return outcome;
+  if (!outcome.claimed) {
+    // Jobs that already failed on an entry never try it again themselves, so a test does.
+    const recheck = outcome.reason === 'no_harness' && await askForRecheck(env, asking, await queuedTries(env.db)) ? await claimTest(env, asking) : null;
+    if (recheck !== null) return { claimed: true as const, ...recheck, ...answer };
+    await commit(env.db, runnerContactWrite(env.db, { runnerId, reason: outcome.reason, now }));
+  }
+  return { ...outcome, ...answer };
 }

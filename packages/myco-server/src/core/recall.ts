@@ -161,6 +161,7 @@ type PromptContextPart =
 /** What one part of a session's served block is. */
 type SessionContextPart =
   | { kind: 'project' }
+  | { kind: 'stopped-work' }
   | { kind: 'instructions' };
 
 /** Why the nudge stood down when nothing went wrong. */
@@ -187,6 +188,7 @@ export type RecallSkip =
   | 'spores'
   | 'plan-nudge'
   | 'instructions'
+  | 'stopped-work'
   | `spores:${InjectionSkip}`
   | `plan-nudge:${NudgeSkip}`
   | `instructions:${CortexSkip}`;
@@ -206,7 +208,7 @@ interface PromptContext {
 
 /** A failed contributor's coded cause; no prompt body or arbitrary error text is retained. */
 interface RecallFailure {
-  contributor: 'spores' | 'plan-nudge' | 'instructions';
+  contributor: 'spores' | 'plan-nudge' | 'instructions' | 'stopped-work';
   error: ErrorClass;
   operation?: InjectionFailure['operation'];
 }
@@ -454,7 +456,9 @@ export async function composeSessionContext(
    * asks for when it joins a project, to have the block cached before its first session starts. A block that is
    * recorded carries the session's write admission.
    */
-  opts: ({ preview: true } | { preview?: false; admission: SessionWriteAdmission }) & { mask?: () => Promise<CaptureMask>; classifyError?: ErrorClassifier },
+  opts: ({ preview: true } | { preview?: false; admission: SessionWriteAdmission }) & { mask?: () => Promise<CaptureMask>; classifyError?: ErrorClassifier;
+    /** What an administrator is told where agent work has stopped; absent for everyone else. */
+    stoppedWork?: () => Promise<string | null> },
 ): Promise<RecallSessionBlock> {
   const identity = await sessionReceipt(input, opts.mask);
   const recordKind = identity.answer;
@@ -462,6 +466,14 @@ export async function composeSessionContext(
   const contributions: Contribution<SessionContextPart>[] = [];
 
   contributions.push({ part: { kind: 'project' }, text: projectLine(scope.projectId) });
+
+  const { stoppedWork } = opts;
+  if (stoppedWork !== undefined && input.kind === 'start' && opts.preview !== true) {
+    await contribute({ projectId: scope.projectId, sessionId: input.sessionId }, 'stopped-work', skipped, [], async () => {
+      const text = await stoppedWork();
+      if (text !== null) contributions.push({ part: { kind: 'stopped-work' }, text });
+    }, opts.classifyError);
+  }
 
   // The capability is the whole gate on what the Deployment stores and serves,
   // so it is named alone: a block that also named the instructions switch would

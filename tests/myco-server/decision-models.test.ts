@@ -172,7 +172,7 @@ describe('decision models', () => {
     const f = sqliteEnv();
     seedMemberRoleAccount(f.sqlite);
     const tokens = { mem_machine_1: await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()), mem_machine_2: await issueMemberToken(f.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now()) };
-    for (const [path, op] of [['/api/decision-models', 'decision_models'], ['/api/storage', 'storage'], ['/api/server/update', 'server_update']] as const) {
+    for (const [path, op] of [['/api/decision-models', 'decision_models'], ['/api/storage', 'storage'], ['/api/agents', 'agents'], ['/api/server/update', 'server_update']] as const) {
       const read = async (sub?: string) => worker.fetch(await asOwner(f.db, path, sub), { ...f.env, ...OWNER_ENV });
       const tool = async (memberId: keyof typeof tokens, machineId: string) =>
         (await callTool(asCaller(f.serverEnv, { kind: 'member', memberId, machineId, tokenId: tokens[memberId].tokenId }, { projectId: 'proj_1', now: Date.now() }), 'myco_cortex', { op })).result;

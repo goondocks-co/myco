@@ -1,5 +1,7 @@
 import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
+import { admitClaimedEntry, type LoginVersion } from '../agents/health.js';
+import { healthRunner, loginPays, signInSource } from '../../core/agent-list.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { runFallbackText } from '@goondocks/myco-shared/runner-fleet';
 import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
@@ -493,13 +495,13 @@ const claimDefinitions = Object.fromEntries(budgetVariants.flatMap(budgetKind =>
     return [name,{guard:assertion<readonly unknown[]>({name:`runs.${name}Admission`,refusal:CLAIM_SELECTION_REFUSED,when:authority}),credential:write<readonly unknown[]>({name:`runs.${name}Credential`,sql:CREDENTIAL_INSERT_SQL+` AND ${authority} RETURNING id`}),run:write<readonly unknown[],ClaimedRunRow>({name:`runs.${name}`,sql: pulled ?
       `INSERT INTO agent_runs (project_id, id, agent_id, task, status, origin, subject, dispatch_spec, started_at, dispatched_by,
         leased_runner_id,leased_runner_credential_id,lease_expires_at,harness,reasoning_level,model,execution_overrides,
-        runner_secret_slot,runner_secret_generation,runner_payer,runner_fallback_reason,runner_fallback_allowed)
-      SELECT ?,?,'myco-agent',?,'${runStatus.key.running}','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
+        runner_payer,runner_fallback_reason,entry_id,login_id,login_version,login_kind,login_name,login_pays)
+      SELECT ?,?,'myco-agent',?,'${runStatus.key.running}','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
       RETURNING project_id AS projectId,id,task,instruction,run_context AS runContext,dry_run AS dryRun` :
       `UPDATE agent_runs
         SET status = '${runStatus.key.running}', started_at = ?, dispatched_by = ?, leased_by = NULL, leased_runner_id = ?, leased_runner_credential_id = ?,
         lease_expires_at=?,harness=?,waited_for=held_by,held_by=NULL,last_renewed_at=NULL,reasoning_level=?,model=?,execution_overrides=?,
-        runner_secret_slot=?,runner_secret_generation=?,runner_secret_outcome=NULL,runner_payer=?,runner_fallback_reason=?,runner_fallback_allowed=?,subject=COALESCE(?,subject)
+        runner_payer=?,runner_fallback_reason=?,entry_id=?,login_id=?,login_version=?,login_kind=?,login_name=?,login_pays=?,subject=COALESCE(?,subject)
       WHERE project_id=? AND id=? AND ${authority}
         AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM agent_runs flight INDEXED BY idx_agent_runs_task_live
           WHERE flight.task=agent_runs.task AND flight.${IN_FLIGHT_RUN_STATUSES} AND flight.subject=? AND flight.id!=agent_runs.id))
@@ -517,11 +519,16 @@ function claimBinding(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmis
     authority:[...selection.params,...(quiet === null ? [] : [candidate.projectId,quiet,claim.now]),...gate.params]};
 }
 
+/** The login a claim takes, where its health is kept. */
+export const claimedLogin = ({ entry: { login }, worker }: Pick<WorkerClaim, 'entry' | 'worker'>): LoginVersion =>
+  ({ login: login.id, runner: healthRunner(login, worker.runnerId), version: login.version ?? '', sealedName: login.sealedName });
+
 /** Select a declared claim variant; only observed values enter its bindings. */
 export function workerClaimWrite(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission, dispatchedBy: string): Bound<ClaimedRunRow,'write'> {
   const {definition,candidate,authority}=claimBinding(form,claim,admission);
   const profile = [claim.profile.tier,claim.profile.model,JSON.stringify({requested:claim.profile,harness:claim.harness})];
-  const key = [claim.storedKey?.slot ?? null, claim.storedKey?.generation ?? null, claim.login?.payer ?? null, runFallbackText(claim.login?.fallbackReason, claim.login?.movedFrom), claim.login?.allowFallback === true ? 1 : 0];
+  const { id: entryId, login, kind, movedFrom } = claim.entry;
+  const key = [signInSource(login), runFallbackText(undefined, movedFrom), entryId, login.id, login.version, kind, login.name, loginPays(kind)];
   const subject = claim.input?.subject ?? null;
   return definition.run.bind(...(form.kind === 'pulled'
     ? [candidate.projectId,candidate.id,candidate.task,form.pull.subject,JSON.stringify({ actor: 'deployment', pulledKey: form.pull.key }),claim.now,dispatchedBy,
@@ -537,11 +544,6 @@ const claimRunnerAuthority = assertion<[string, string]>({ name: 'runs.claimRunn
   `SELECT CASE WHEN EXISTS(SELECT 1 FROM runner_credentials c WHERE c.id=? AND c.runner_id=?
     AND ${runnerCredentialAuthority('c', SQL_NOW_MS)}) THEN 1 ELSE json_extract('[]','${RUNNER_WRITE_REFUSED}') END` });
 
-const admitPayerChoice = assertion<[runnerId: string, agentPath: string, choice: string]>({
-  name: 'runs.admitFallbackPayer', refusal: CLAIM_SELECTION_REFUSED, when: `EXISTS (SELECT 1 FROM runners WHERE id=?1
-    AND COALESCE(json_extract(credential_choices,?2),'own')=?3)`,
-});
-
 /** Authority and admission are asserted before any claim companion can commit. */
 export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission): Bound[] {
   const { definition, authority } = claimBinding(form, claim, admission);
@@ -549,9 +551,7 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
   const candidate = form.kind === 'queued' ? form.candidate : form.pull;
   const curation = claim.input?.context?.curation as { members: readonly CurationMember[] } | undefined;
   return [
-    ...(claim.login?.observedChoice === undefined ? [] : [
-      admitPayerChoice.bind(claim.worker.runnerId, `$."${claim.harness}"`, claim.login.observedChoice),
-    ]),
+    admitClaimedEntry(claim.entry.revision, claimedLogin(claim), claim.now),
     claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId),
     runInputSessionAvailable(candidate.projectId, candidate.task, JSON.stringify(claim.input?.context ?? {}), form.kind === 'queued' ? form.candidate.dispatchSpec : null),
     definition.guard.bind(...authority),

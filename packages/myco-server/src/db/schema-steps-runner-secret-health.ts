@@ -1,8 +1,19 @@
 import { NEXT_RUNNER_SECRET_HEALTH } from './schema-vNEXT-runner-secret-health.js';
 import { changing, retiring, type SchemaStep } from './schema-step.js';
-import { RUNNER_SECRET_END } from './settings/runner-secret-health.js';
+import { FINISHED_SQL } from './run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { RUNNER_KEY_RECHECK_MS } from '@goondocks/myco-shared/runner-fleet';
 import { loginRetryStatements } from './schema-v694.js';
 import { STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
+
+/** A terminal attempt can report only the generation that it was handed at claim. */
+const RUNNER_SECRET_END = `CREATE TRIGGER IF NOT EXISTS runner_secret_end AFTER UPDATE OF status ON agent_runs
+  WHEN OLD.status='${runStatus.key.running}' AND NEW.status IN (${FINISHED_SQL}) AND NEW.runner_secret_outcome IS NOT NULL BEGIN
+    UPDATE deployment_secrets SET runner_failure=NULLIF(NEW.runner_secret_outcome,'accepted'),runner_retry_at=NEW.completed_at+${RUNNER_KEY_RECHECK_MS},
+      runner_probe=CASE WHEN runner_probe=NEW.dispatched_by THEN NULL ELSE runner_probe END
+      WHERE name=NEW.runner_secret_slot AND iv=NEW.runner_secret_generation AND
+        (NEW.runner_secret_outcome<>'accepted' OR runner_probe=NEW.dispatched_by);
+  END`;
 
 export const RUNNER_SECRET_HEALTH_STEPS: readonly SchemaStep[] = [{
   version: NEXT_RUNNER_SECRET_HEALTH,

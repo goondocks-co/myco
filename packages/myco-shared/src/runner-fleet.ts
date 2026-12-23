@@ -3,6 +3,7 @@ export { isRetiredRunnerHold, retiredChoiceHold, retiredChoiceHoldWords, retired
 import type { StoredKeyFailure } from './run-diagnostic.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { secretSlotLabel, type SecretSlotName } from './secret-slots.js';
+import type { LoginPays } from './agents-list.js';
 import type { AgentWorkStanding } from './agent-work.js';
 import type { RunnerBlockedVersion, RunnerUpdateRequest, RunnerUpdateResult, RunnerUpdateState } from './runner-update.js';
 
@@ -17,6 +18,8 @@ export interface RunPayer {
   fallbackReason?: RunnerFallbackReason;
   /** Why the first agent tried was passed over for the agent that ran, as a coded reason. */
   movedFrom?: string;
+  /** The login the run was claimed on, as it stood then; absent on a run from before logins had names. */
+  login?: { name: string; pays: LoginPays };
 }
 
 /** How a run's stored fallback evidence marks a move between agents, ahead of the coded reason. */
@@ -37,6 +40,7 @@ export function parseRunFallback(text: unknown): { fallbackReason?: string; move
   return { ...(movedFrom === '' ? {} : { movedFrom }), ...(fallbackReason === undefined ? {} : { fallbackReason }) };
 }
 export function paidByWords(payer: RunPayer): string {
+  if (payer.login !== undefined) return `Paid by ${payer.login.name}${payer.login.pays === 'use' ? ', billed for use' : ''}`;
   return `Paid by ${RUNNER_SIGN_IN_WORDS[payer.payer]}${payer.fallbackReason === undefined ? '' : `: ${runnerFallbackReasonWords(payer.fallbackReason)}`}`;
 }
 export const RUNNER_PAYER_LABELS: Readonly<Record<RunnerCredentialChoice, string>> = {
@@ -110,7 +114,7 @@ export interface HarnessSignInFailure {
   source: RunnerSignInSource;
 }
 
-export const STORED_SIGN_IN_HINT = 'Update this agent’s stored key in Settings → Connections.';
+export const STORED_SIGN_IN_HINT = 'Give this agent a new login under Settings → Agents.';
 
 /** Contact diagnostics retain bounded agent labels and remedies, never harness output. */
 export function parseHarnessSignInFailure(value: unknown): HarnessSignInFailure | undefined {
@@ -194,8 +198,7 @@ export function storedKeyFailureTitle(failure: RunnerFallbackReason, slot?: Secr
 }
 
 export function storedKeyFailureWords(failure: RunnerFallbackReason, slot?: SecretSlotName, runEnded = false): string {
-  const next = failure === 'no_key' ? 'Add a usable key in Settings or' : failure === 'out_of_credit' ? 'Add credit with the provider, replace the key in Settings, or' : 'Replace the key in Settings or';
-  const remedy = `${next} set the runner apart to use its own sign-in on its machine page.`;
+  const remedy = failure === 'no_key' ? 'Give this agent a login under Settings → Agents.' : failure === 'out_of_credit' ? 'Add credit with the provider, or give this agent another login under Settings → Agents.' : 'Give this agent a new login under Settings → Agents.';
   const outcome = runEnded ? 'This run ended.' : 'Work that needs this key waits.';
   return `${storedKeyFailureTitle(failure, slot)}. ${outcome} ${remedy}${runEnded ? ' Start a new run when ready.' : ''}`;
 }
@@ -225,7 +228,7 @@ export const QUEUE_REASON_WORDS: Readonly<Record<QueueReason, string>> = {
   invalid_key: storedKeyFailureWords('invalid_key'),
   capacity: 'Waiting for capacity.',
   no_runner: 'No recently seen runner can currently take this work.',
-  credential_unavailable: 'The chosen stored key is unavailable for this agent. Add a usable key in Settings or change who pays in Settings › Models.',
+  credential_unavailable: 'A login on the list has no value this server can open. Give it a new one under Settings → Agents.',
   model_profile: 'Waiting for a machine with the agent and model this work needs.',
   agent_unavailable: 'No runner in contact can run the agents chosen for this work.',
   settling: 'Waiting for machines to settle after waking.',

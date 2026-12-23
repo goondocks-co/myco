@@ -4,6 +4,8 @@ import { deploymentOperations, type DeploymentActor } from '../core/deployment-o
 import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
+import { stoppedWorkLine } from '../core/agent-attention.js';
+import { agentsAdministration } from '../core/agents-administration.js';
 import { serverAdministration, type MaintenanceAdministrator } from '../core/server-administration.js';
 import { secretOperations, settingReset, settingsOperations } from '../core/settings-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
@@ -203,16 +205,16 @@ export function enrollmentOperation<const N extends EnrollmentName>(name: N, dec
   }, name);
 }
 
-interface RunnerInput { env: Omit<ServerEnv, 'db'>; body: DecodedBody; now: number }
+interface RunnerInput { env: Omit<ServerEnv, 'db'>; body: DecodedBody; now: number; params?: Readonly<Record<string, string>> }
 export type RunnerOperation = AdmittedOperation<MemberDeclaration, RunnerInput, Response>;
 type RunnerOperationName = keyof typeof runnerOperations;
 const ofRunner: { readonly [N in RunnerOperationName]: (caller: RunnerCaller, input: AskOf<typeof runnerOperations, N>) => Promise<ResultOf<typeof runnerOperations, N>> } = runnerOperations;
 
 /** What a runner does for itself. Who it is comes from the decision, and its handler is given what it sent and no credential. */
-export function runnerOperation<const N extends RunnerOperationName>(name: N, decode: (body: DecodedBody) => AskOf<typeof runnerOperations, N> | Response,
+export function runnerOperation<const N extends RunnerOperationName>(name: N, decode: (body: DecodedBody, params: Readonly<Record<string, string>>) => AskOf<typeof runnerOperations, N> | Response,
   present: (result: ResultOf<typeof runnerOperations, N>, input: AskOf<typeof runnerOperations, N>) => Response): RunnerOperation {
-  return new AdmittedOperation(issuer, runnerPolicies[name], async (decision, { body, now }, clock) => {
-    const input = decode(body);
+  return new AdmittedOperation(issuer, runnerPolicies[name], async (decision, { body, now, params = {} }, clock) => {
+    const input = decode(body, params);
     return input instanceof Response ? input : present(await ofRunner[name]({ ...runnerCaller(decision), db: admittedStore(decision, clock), now }, input), input);
   }, name);
 }
@@ -372,7 +374,7 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 }
 
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
-const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState };
+const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState, agents: agentsAdministration.agents };
 type AdministratorRead = keyof typeof administratorReads;
 
 /** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */
@@ -635,6 +637,9 @@ export const administerSettings = administers<typeof dashboardPolicies.settings,
 export const administerReset = administers<typeof dashboardPolicies.settingReset, typeof settingReset>(dashboardPolicies.settingReset, settingReset);
 export const administerSecrets = administers<typeof dashboardPolicies.keys, typeof secretOperations>(dashboardPolicies.keys, secretOperations);
 
+/** The same for the one list of who does Myco's work, its logins and their tests. */
+export const administerAgents = administers<typeof dashboardPolicies.keys, typeof agentsAdministration>(dashboardPolicies.keys, agentsAdministration);
+
 /** The same for its backups, its restores and its recovery producer. A restore keeps its own checks of whoever asked for it. */
 const backupOperations = { ...backupAdministration, ...recoveryAdministration };
 export const administerBackups = administers<typeof dashboardPolicies.backups, typeof backupOperations>(dashboardPolicies.backups, backupOperations);
@@ -669,8 +674,6 @@ type RunnerAdministration = typeof runnerAdministrationOperations;
 type RunnerAdministrationName = keyof RunnerAdministration;
 const runnerAdministrationPolicies = {
   approve: dashboardPolicies.runnerFleet,
-  signInEverywhere: dashboardPolicies.runnerFleet,
-  payers: dashboardPolicies.runnerFleet,
   workCheck: dashboardPolicies.runnerFleet,
   recredential: dashboardPolicies.runners,
   pause: dashboardPolicies.runners,
@@ -678,7 +681,6 @@ const runnerAdministrationPolicies = {
   remove: dashboardPolicies.runners,
   rename: dashboardPolicies.runners,
   requestUpdate: dashboardPolicies.runners,
-  signIn: dashboardPolicies.runners,
 } as const satisfies Record<RunnerAdministrationName, MemberDeclaration>;
 
 const runnerAdministrations: { readonly [N in RunnerAdministrationName]: (actor: RunnerAdministrator, input: AskOf<RunnerAdministration, N>) => Promise<ResultOf<RunnerAdministration, N>> } = runnerAdministrationOperations;
@@ -702,7 +704,6 @@ type SummaryResult<N extends SummaryName> = Awaited<ReturnType<DeploymentSummari
 const summaryPolicies = {
   projects: dashboardPolicies.summary,
   status: dashboardPolicies.summary,
-  agents: dashboardPolicies.summary,
   setup: dashboardPolicies.setup,
   kpis: dashboardPolicies.measures,
   presence: dashboardPolicies.ownFacts,
@@ -1060,6 +1061,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     classifyError: env.platform?.classifyError,
     mask: () => captureMask(guarded),
     semantic: () => resolveSemanticSearch(guarded),
+    stoppedWork: dashboardAdmin(decision) ? () => stoppedWorkLine(guarded, now) : undefined,
     startTurnLater: (sessionId: string, promptId: string | null, askedAt: number | null) => noteTurnStarted(later(), { ...writer, now }, sessionId, promptId, askedAt),
     settings() {
       if (!credential) throw new Error('Expected a credential admission');

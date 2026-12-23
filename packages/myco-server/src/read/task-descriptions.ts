@@ -7,11 +7,13 @@ import { capabilityCoverage } from '../db/storage/capability-coverage.js';
 import type { AdmittedProjects } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';
-import { fixedTaskHarness, resolveExecutionProfile, taskOverride } from '../core/execution-profile.js';
+import type { AgentLists } from '../core/agent-list.js';
+import { readAgentLists } from '../db/agents/lists.js';
+import { fixedTaskHarness, resolveExecutionProfile, taskOverride, type ProfileChoices } from '../core/execution-profile.js';
 import {
+  candidateEntries,
   capabilityOf,
   claimSettings,
-  harnessPreference,
   taskExecutionHold,
   RUNTIME_SERVED_TASKS,
 } from '../core/worker-selection.js';
@@ -98,26 +100,31 @@ export function scheduleWords(schedule: TaskSchedule, enabled: boolean): string[
   return words;
 }
 
-/** The requested profiles for the preferred agent or every offerable agent. */
-export function descriptionProfile(task: string, settings: ReadonlyMap<string, string>): Pick<TaskDescription, 'tier' | 'profiles' | 'profileNote'> {
+/** What a task runs with on each agent of the server's list, in the order it tries them, or on every agent while nobody has chosen. */
+export function descriptionProfile(task: string, settings: ReadonlyMap<string, string>, lists: Pick<AgentLists, 'entries' | 'saved' | 'chosen'>): Pick<TaskDescription, 'tier' | 'profiles' | 'profileNote'> {
   if (RUNTIME_SERVED_TASKS.includes(task)) return { tier: null, profiles: [], profileNote: 'This task does not use a reasoning tier or a server-built prompt.' };
   const refusal = taskExecutionHold(task, settings);
   if (refusal !== null) return { tier: null, profiles: [], profileNote: holdSentence(refusal) };
   const fixed = TASK_EXECUTION_PROFILES[task];
   const override = fixed === undefined ? taskOverride(settings, task).reasoningLevel : undefined;
   const tier = override === undefined ? TASK_TIERS[task] : override;
-  const preference = harnessPreference(settings, task);
-  const harness = fixedTaskHarness(task) ?? preference.override ?? preference.preferred;
-  const profiles = (harness === null ? OFFERABLE_PROFILE_HARNESSES : [harness]).map((harness) => {
+  const fixedAgent = fixedTaskHarness(task);
+  const { entries } = candidateEntries(task, settings, lists.entries);
+  const listed = [...new Map([...entries].reverse().map(entry => [entry.agent, entry])).values()].reverse();
+  const open = !lists.chosen && listed.length === 0 && fixedAgent === null;
+  const agents: (ProfileChoices & { agent: string })[] = open ? OFFERABLE_PROFILE_HARNESSES.map(agent => ({ agent, models: {}, efforts: {}, ...lists.saved.get(agent) }))
+    : listed.length === 0 && fixedAgent !== null ? [{ agent: fixedAgent, models: {}, efforts: {} }] : listed;
+  const profiles = agents.map(({ agent: harness, ...chosen }) => {
     const defaults = PROFILE_HARNESSES[harness];
     const choice = defaults !== undefined && defaults.allowedEfforts.length > 0;
-    const resolved = resolveExecutionProfile(task, harness, defaults === undefined ? undefined : { model: choice ? 'flag' : 'none', efforts: defaults.allowedEfforts }, settings);
+    const resolved = resolveExecutionProfile(task, harness, defaults === undefined ? undefined : { model: choice ? 'flag' : 'none', efforts: defaults.allowedEfforts }, settings, chosen);
     if ('reason' in resolved) return { harness, model: null, effort: null, note: holdSentence(resolved.reason) };
     return { harness, model: resolved.profile.model, effort: resolved.profile.effort, note: null };
   });
-  return { tier: isReasoningTier(tier) ? tier : null, profiles, profileNote: fixed !== undefined ? 'This task uses its declared model and effort.' : harness === null
+  return { tier: isReasoningTier(tier) ? tier : null, profiles, profileNote: fixed !== undefined ? 'This task uses its declared model and effort.' : open
     ? 'Which agent runs it depends on what is signed in on your machines.'
-    : 'A machine without this agent signed in may run it with the next agent in your fallback order.' };
+    : profiles.length === 0 ? 'No agent is on the list, so it waits. Add one under Settings → Agents.'
+    : 'The first agent on the list that can run it on a machine does it. A machine with its own list uses that instead.' };
 }
 
 /** Capability and admission gates for the Projects covered by this read. */
@@ -144,8 +151,8 @@ export const readTaskNames = () => RETAINED_TASKS.map((task) => ({ task, name: T
 
 /** Every task the Deployment can run, under its effective settings. */
 export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedProjects): Promise<TaskDescription[]> {
-  const [settings, leaves, mapSettings, availability] = await Promise.all([
-    claimSettings(env),
+  const [settings, lists, leaves, mapSettings, availability] = await Promise.all([
+    claimSettings(env), readAgentLists(env.db, Date.now(), ''),
     scheduleLeaves(env), readMapSettings(env.db), availabilityNotes(env, admitted),
   ]);
   return RETAINED_TASKS.map((task) => {
@@ -176,7 +183,7 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
       task, ...words, triggers, tools, done: close.description, startable: startableByHand(task), capability: capabilityOf(task),
       availabilityNote: availability.get(task) ?? null,
       budget: runtimeServed ? null : { timeoutSeconds: runTimeoutForTask(task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS, readWindow: readWindowFor(task) },
-      ...descriptionProfile(task, settings), ...taskTemplate(task, [...mapSettings.defaultPatterns, ...mapSettings.userPatterns]),
+      ...descriptionProfile(task, settings, lists), ...taskTemplate(task, [...mapSettings.defaultPatterns, ...mapSettings.userPatterns]),
     };
   });
 }

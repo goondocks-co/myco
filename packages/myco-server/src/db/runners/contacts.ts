@@ -18,7 +18,6 @@ export interface RecentRunnerReport {
   offers: string | null;
   capabilities: string | null;
   updated_at: number;
-  credential_choices: string;
   availability: string | null;
   readiness_reason: string | null;
   observed_at: number | null;
@@ -26,7 +25,7 @@ export interface RecentRunnerReport {
 }
 
 const recentRunners = read<[since: number, now: number], RecentRunnerReport>({ name: 'runners.recentRunnerReports', sql:
-  `SELECT w.runner_id, w.machine_id, w.offers, w.capabilities, w.updated_at, r.credential_choices,
+  `SELECT w.runner_id, w.machine_id, w.offers, w.capabilities, w.updated_at,
       o.availability, o.reason AS readiness_reason, o.observed_at, u.last_result
     FROM runner_contacts w INDEXED BY idx_runner_contacts_seen
     JOIN runners r ON r.id = w.runner_id

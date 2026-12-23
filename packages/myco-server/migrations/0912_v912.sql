@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS agent_models (
 
 CREATE TABLE IF NOT EXISTS login_health (
       login_id TEXT NOT NULL, runner_id TEXT NOT NULL, version TEXT NOT NULL, failure TEXT, since INTEGER, retry_at INTEGER, probe TEXT,
-      worked_at INTEGER, PRIMARY KEY (login_id,runner_id)) WITHOUT ROWID;
+      PRIMARY KEY (login_id,runner_id)) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS entry_proofs (
       runner_id TEXT NOT NULL, login_id TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
@@ -141,6 +141,53 @@ DELETE FROM deployment_setting_resets WHERE (leaf IN ('worker.harness','worker.h
 UPDATE runners SET credential_choices='{}',credential_choice_times='{}' WHERE credential_choices<>'{}' OR credential_choice_times<>'{}';
 
 UPDATE device_requests SET runner_credential_choices='{}' WHERE runner_credential_choices<>'{}';
+
+DROP TRIGGER IF EXISTS agent_run_login_retry;
+
+DROP TRIGGER IF EXISTS card_run_retry;
+
+CREATE TRIGGER IF NOT EXISTS card_run_retry AFTER UPDATE OF status ON agent_runs
+    WHEN NEW.task = 'turn-cards' AND OLD.status IS NOT NEW.status AND NEW.status IN ('completed','failed')
+      AND (NEW.error_code IS NULL OR NOT NEW.error_code IN ('agent_not_signed_in','agent_out_of_credit','agent_invalid_key','agent_rate_limited','agent_model_refused','model_not_applied','stored_key_out_of_credit','stored_key_invalid')) AND NOT (EXISTS(SELECT 1 FROM session_tombstones z WHERE z.project_id=NEW.project_id
+    AND z.session_id=CASE WHEN NEW.task IN ('title-summary','extract-curate','turn-cards') THEN COALESCE(CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.sessionDeletionOwner') END,CASE WHEN json_valid(NEW.run_context) THEN json_extract(NEW.run_context,'$.session_id') END,CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.params.session_id') END,CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.pulledKey') END,CASE WHEN substr(NEW.subject,1,8)='session:' THEN substr(NEW.subject,9) END,CASE WHEN substr(NEW.subject,1,6)='cards:' THEN substr(NEW.subject,7) END,NEW.session_ref) END) OR CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.sessionDeleted') END IS 1) BEGIN
+    UPDATE learning_sessions SET
+      card_retry_at = CASE WHEN NEW.status = 'completed' THEN 0 ELSE COALESCE(NEW.completed_at,NEW.started_at) +
+        CASE WHEN card_failures <= 1 THEN 3600000 WHEN card_failures = 2 THEN 21600000 ELSE 86400000 END END,
+      card_failures = CASE WHEN NEW.status = 'completed' THEN 0 ELSE MAX(card_failures,1) END
+    WHERE project_id = NEW.project_id AND session_id = CASE WHEN json_valid(NEW.run_context) THEN json_extract(NEW.run_context, '$.session_id') END; END;
+
+CREATE TRIGGER IF NOT EXISTS agent_run_login_retry AFTER UPDATE OF status ON agent_runs
+    WHEN OLD.status IS NOT NEW.status AND NEW.status = 'failed' AND NEW.error_code IN ('agent_not_signed_in','agent_out_of_credit','agent_invalid_key','agent_rate_limited','agent_model_refused','model_not_applied','stored_key_out_of_credit','stored_key_invalid')
+      AND json_valid(NEW.run_context) AND NOT (EXISTS(SELECT 1 FROM session_tombstones z WHERE z.project_id=NEW.project_id
+    AND z.session_id=CASE WHEN NEW.task IN ('title-summary','extract-curate','turn-cards') THEN COALESCE(CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.sessionDeletionOwner') END,CASE WHEN json_valid(NEW.run_context) THEN json_extract(NEW.run_context,'$.session_id') END,CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.params.session_id') END,CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.pulledKey') END,CASE WHEN substr(NEW.subject,1,8)='session:' THEN substr(NEW.subject,9) END,CASE WHEN substr(NEW.subject,1,6)='cards:' THEN substr(NEW.subject,7) END,NEW.session_ref) END) OR CASE WHEN json_valid(NEW.dispatch_spec) THEN json_extract(NEW.dispatch_spec,'$.sessionDeleted') END IS 1) BEGIN
+    UPDATE learning_sessions SET card_failures = json_extract(NEW.run_context, '$.learningRetry.cardFailures'), card_retry_at = json_extract(NEW.run_context, '$.learningRetry.cardRetryAt')
+      WHERE NEW.task = 'turn-cards' AND json_extract(NEW.run_context, '$.learningRetry.attemptId') = NEW.dispatched_by AND project_id = NEW.project_id AND session_id = json_extract(NEW.run_context, '$.session_id')
+        AND card_failures = json_extract(NEW.run_context, '$.learningRetry.cardFailures') + 1;
+    UPDATE turn_cards SET due_at = (SELECT json_extract(value, '$.dueAt')
+        FROM json_each(NEW.run_context, '$.learningRetry.turns')
+        WHERE json_extract(value, '$.turnKey') = turn_cards.turn_key AND json_extract(value, '$.changes') = turn_cards.changes)
+      WHERE NEW.task = 'turn-cards' AND json_extract(NEW.run_context, '$.learningRetry.attemptId') = NEW.dispatched_by AND project_id = NEW.project_id AND session_id = json_extract(NEW.run_context, '$.session_id') AND state = 'pending'
+        AND EXISTS (SELECT 1 FROM json_each(NEW.run_context, '$.learningRetry.turns')
+          WHERE json_extract(value, '$.turnKey') = turn_cards.turn_key AND json_extract(value, '$.changes') = turn_cards.changes);
+    UPDATE learning_sessions SET failures = json_extract(NEW.run_context, '$.learningRetry.failures'), eligible_at = json_extract(NEW.run_context, '$.learningRetry.eligibleAt')
+      WHERE NEW.task = 'extract-curate' AND json_extract(NEW.run_context, '$.learningRetry.attemptId') = NEW.dispatched_by AND project_id = NEW.project_id AND session_id = json_extract(NEW.run_context, '$.session_id')
+        AND revision = json_extract(NEW.run_context, '$.learningRetry.revision') AND failures = json_extract(NEW.run_context, '$.learningRetry.failures') + 1 AND eligible_at IS NOT NULL;
+    UPDATE sessions SET titling_attempts = MAX(0, titling_attempts - 1)
+      WHERE NEW.task = 'title-summary' AND NEW.attempt_counted = 1 AND project_id = NEW.project_id AND session_id = json_extract(NEW.run_context, '$.session_id')
+        AND NOT EXISTS (SELECT 1 FROM agent_runs p WHERE p.project_id = NEW.project_id
+          AND p.id = json_extract(NEW.run_context, '$.replaces') AND p.attempt_counted = 1);
+    UPDATE agent_runs SET attempt_counted = 0
+      WHERE NEW.task = 'title-summary' AND NEW.attempt_counted = 1 AND project_id = NEW.project_id AND id = NEW.id;
+    END;
+
+DROP TRIGGER IF EXISTS curation_runner_secret_retry;
+
+CREATE TRIGGER IF NOT EXISTS curation_login_retry AFTER UPDATE OF status ON agent_runs
+      WHEN OLD.status='running' AND NEW.status='failed' AND NEW.task='curate-spores' AND NEW.error_code IN ('agent_not_signed_in','agent_out_of_credit','agent_invalid_key','agent_rate_limited','agent_model_refused','model_not_applied','stored_key_out_of_credit','stored_key_invalid') BEGIN
+        UPDATE spore_curation_work SET due_at=MIN(due_at,NEW.completed_at),failures=failures-1,
+          first_started_at=CASE WHEN failures=1 THEN NULL ELSE first_started_at END
+          WHERE project_id=NEW.project_id AND run_id=NEW.id AND decision IS NULL AND failures>0;
+      END;
 
 DROP TRIGGER IF EXISTS runner_secret_end;
 

@@ -1,4 +1,7 @@
 import { NEXT_AGENTS_LIST } from './schema-vNEXT-agents-list.js';
+import { STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
+import { loginRetryStatements } from './schema-v694.js';
+import { runTargetDeletedSql } from './sessions/deletion-references.js';
 import { changing, retiring, type SchemaStep } from './schema-step.js';
 
 /** Each agent a list can name: what its own sign-in is called, its provider, and the slot its stored key sat in. */
@@ -44,6 +47,9 @@ const settingAgent = (prefix: string) => `SELECT substr(leaf,${prefix.length + 1
 
 const MOVED_LEAVES = `(leaf IN ('worker.harness','worker.harness_fallback') OR leaf GLOB 'agent.reasoning_map.*' OR leaf GLOB 'agent.effort_map.*')`;
 
+/** How a run is recorded when its login or model failed, so its work goes on to the next entry uncounted. */
+const ENTRY_FAILED = ['agent_not_signed_in', 'agent_out_of_credit', 'agent_invalid_key', 'agent_rate_limited', 'agent_model_refused', 'model_not_applied', ...Object.values(STORED_KEY_READER_CODES)];
+
 export const AGENTS_LIST_STEP: SchemaStep = {
   version: NEXT_AGENTS_LIST,
   statements: [
@@ -65,7 +71,7 @@ export const AGENTS_LIST_STEP: SchemaStep = {
       agent TEXT PRIMARY KEY, models TEXT NOT NULL CHECK (json_valid(models)), efforts TEXT NOT NULL CHECK (json_valid(efforts))) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS login_health (
       login_id TEXT NOT NULL, runner_id TEXT NOT NULL, version TEXT NOT NULL, failure TEXT, since INTEGER, retry_at INTEGER, probe TEXT,
-      worked_at INTEGER, PRIMARY KEY (login_id,runner_id)) WITHOUT ROWID`,
+      PRIMARY KEY (login_id,runner_id)) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS entry_proofs (
       runner_id TEXT NOT NULL, login_id TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
       version TEXT NOT NULL, agent_version TEXT NOT NULL, worked INTEGER NOT NULL CHECK (worked IN (0,1)), at INTEGER NOT NULL,
@@ -117,11 +123,23 @@ export const AGENTS_LIST_STEP: SchemaStep = {
     `DELETE FROM deployment_setting_resets WHERE ${MOVED_LEAVES}`,
     "UPDATE runners SET credential_choices='{}',credential_choice_times='{}' WHERE credential_choices<>'{}' OR credential_choice_times<>'{}'",
     "UPDATE device_requests SET runner_credential_choices='{}' WHERE runner_credential_choices<>'{}'",
+    'DROP TRIGGER IF EXISTS agent_run_login_retry',
+    ...loginRetryStatements(ENTRY_FAILED.filter(code => code !== 'agent_not_signed_in'), ` AND NOT ${runTargetDeletedSql('NEW')}`),
+    'DROP TRIGGER IF EXISTS curation_runner_secret_retry',
+    `CREATE TRIGGER IF NOT EXISTS curation_login_retry AFTER UPDATE OF status ON agent_runs
+      WHEN OLD.status='running' AND NEW.status='failed' AND NEW.task='curate-spores' AND NEW.error_code IN (${ENTRY_FAILED.map(code => `'${code}'`).join(',')}) BEGIN
+        UPDATE spore_curation_work SET due_at=MIN(due_at,NEW.completed_at),failures=failures-1,
+          first_started_at=CASE WHEN failures=1 THEN NULL ELSE first_started_at END
+          WHERE project_id=NEW.project_id AND run_id=NEW.id AND decision IS NULL AND failures>0;
+      END`,
     'DROP TRIGGER IF EXISTS runner_secret_end',
     'DROP TRIGGER IF EXISTS runner_secret_replaced',
     'DROP TRIGGER IF EXISTS runner_secret_failure_since',
   ],
-  retires: retiring('trigger', ['runner_secret_end', 'runner_secret_replaced', 'runner_secret_failure_since'], 'A login’s failures are kept beside it, for a sign-in on a runner as for a stored key.'),
+  retires: [
+    ...retiring('trigger', ['runner_secret_end', 'runner_secret_replaced', 'runner_secret_failure_since'], 'A login’s failures are kept beside it, for a sign-in on a runner as for a stored key.'),
+    ...retiring('trigger', ['card_run_retry', 'agent_run_login_retry', 'curation_runner_secret_retry'], 'An attempt whose login or model failed is not counted against its work, whichever way it failed.'),
+  ],
   reaches: [
     ...changing(['agent_runs', 'agent_run_attempts'], 'Each run keeps the entry and login that did it, and the entries it already tried.'),
     ...changing(['retired_deployment_settings', 'deployment_settings', 'deployment_setting_resets'], 'The saved agent, fallback order, models and efforts move to the list.'),

@@ -1,7 +1,6 @@
 import { administration, enrollmentOperation } from '../auth/operation-handler.js';
 import { deviceAnswer, deviceError, deviceUserCode, metadata, type RunnerRegistration } from '../auth/device.js';
 import { ENROLLMENT_IDENTITY_PATTERN } from '../auth/enrollment.js';
-import { parseRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { RUNNER_NAME_PATTERN, RUNNER_TOKEN_PATTERN } from '../auth/runners.js';
 import { badRequest, type DecodedBody } from './scope.js';
 
@@ -30,10 +29,8 @@ export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body)
     || typeof candidate !== 'string' || !RUNNER_TOKEN_PATTERN.test(candidate)) {
     return badRequest('name, machineId, machineName, os and candidate are required');
   }
-  try {
-    return { name, machineId, machineName, os, candidate, credentialChoices: parseRunnerCredentialChoices(JSON.stringify(credentialChoices === undefined ? {} : credentialChoices)),
-      ...(replace === true ? { replacing: { runnerId } } : {}) };
-  } catch { return badRequest('choose this machine or a stored key for each named agent'); }
+  if (credentialChoices !== undefined && JSON.stringify(credentialChoices) !== '{}') return badRequest('a runner is registered without sign-in choices: register it, then choose its agents and logins in Settings → Agents');
+  return { name, machineId, machineName, os, candidate, ...(replace === true ? { replacing: { runnerId } } : {}) };
 }, result => 'candidateKnown' in result ? badRequest('stage a fresh candidate') : deviceAnswer(result));
 
 /** `POST /auth/runner/poll`: the same machine asks whether anyone has approved it, and learns which runner it is. */

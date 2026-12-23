@@ -375,6 +375,6 @@ export async function runsAwaitingWorker(db: RelationalStore, runtimeServed: rea
 }
 
 function paymentOf(row: Record<string, unknown>, includeSignIn: boolean) {
-  const payment = recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason, row.runner_secret_slot);
+  const payment = recordedRunPayer(includeSignIn, row);
   return payment === null ? {} : { payment };
 }

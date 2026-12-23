@@ -55,7 +55,7 @@ export interface EndedRunFilters { task?: string; runnerId?: string; harness?: s
 export interface EndedRunCursor { completedAt: number; projectId: string; runId: string }
 export interface EndedRunRow {
   dry_run: number;
-  runner_payer: string | null; runner_fallback_reason: string | null; runner_secret_slot: string | null; fallback_run_id: string | null;
+  runner_payer: string | null; runner_fallback_reason: string | null; runner_secret_slot: string | null; login_name: string | null; login_pays: string | null; fallback_run_id: string | null;
   project_id: string; project_name: string | null; id: string; task: string; result: RunResult; error_code: string;
   harness: string; model: string | null; runner_id: string; runner_name: string | null; queued_at: number | null; started_at: number | null; completed_at: number;
 }
@@ -93,7 +93,7 @@ const endedSql = (lead: FactFilter | null, keyed: boolean) => {
     order: 'k_at DESC,k_project DESC,k_id DESC',
     take: '{take}',
     select: `SELECT c.project_id,c.run_id AS id,c.task,c.result,c.error_code,c.harness,c.runner_id,c.at AS completed_at,r.dry_run,r.model,r.queued_at,r.started_at,
-      r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,CASE WHEN json_valid(r.run_context) THEN json_extract(r.run_context,'$.fallbackRunId') END AS fallback_run_id,
+      r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,r.login_name,r.login_pays,CASE WHEN json_valid(r.run_context) THEN json_extract(r.run_context,'$.fallbackRunId') END AS fallback_run_id,
       (SELECT p.name FROM projects p WHERE p.project_id=c.project_id) AS project_name,(SELECT n.name FROM runners n WHERE n.id=c.runner_id) AS runner_name
     FROM top CROSS JOIN run_finished c ON c.project_id=top.k_project AND c.run_id=top.k_id CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id`,
   });

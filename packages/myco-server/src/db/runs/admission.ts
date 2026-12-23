@@ -191,11 +191,13 @@ export const spendReadySql = (floor: string): string =>
 
 /**
  * Every read of a rollup amount is one SQL `SUM` over its rollup sums, their carries and the negated due rows. SQLite's
- * `SUM` is compensated on both stores, so the net is rounded once, as a recount of the counted facts would be.
+ * `SUM` is compensated on both stores, so the net is rounded once, as a recount of the counted facts would be. Tests of
+ * a login belong to no Project and are added under the empty one, asked for by hand.
  */
 const parts = (where: '1', floor: string) => `SELECT project_id,origin,${MONEY.map(column => `${column} AS ${column}`).join(',')},unconfirmed FROM budget_totals WHERE ${where}
   UNION ALL SELECT project_id,origin,${MONEY.map(column => `${column}_carry`).join(',')},0 FROM budget_totals WHERE ${where}
-  UNION ALL SELECT project_id,origin,-value,0,-(CASE WHEN ${unconfirmed('d')} THEN estimate ELSE 0 END),-(CASE WHEN ${unconfirmed('d')} THEN 1 ELSE 0 END) FROM (${duePage(floor)}) d`;
+  UNION ALL SELECT project_id,origin,-value,0,-(CASE WHEN ${unconfirmed('d')} THEN estimate ELSE 0 END),-(CASE WHEN ${unconfirmed('d')} THEN 1 ELSE 0 END) FROM (${duePage(floor)}) d
+  UNION ALL SELECT '','manual',cost_usd,0,0,0 FROM agent_tests WHERE claimed_at>${floor} AND cost_usd>0`;
 /**
  * Rolling spend in dollars at the floor slot: the rollup minus the due rows not yet retired.
  * Reads the Project/origin rollup rows and at most one page of due rows; callers pair it with `spendReadySql`.

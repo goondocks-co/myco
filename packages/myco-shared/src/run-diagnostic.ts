@@ -2,6 +2,17 @@ export const STORED_KEY_FAILURES = ['out_of_credit', 'invalid_key'] as const;
 export type StoredKeyFailure = (typeof STORED_KEY_FAILURES)[number];
 export const isStoredKeyFailure = (code: unknown): code is StoredKeyFailure => STORED_KEY_FAILURES.some(failure => failure === code);
 
+/** Why a login stands down: it is signed out or ended, its key is refused, its credit is used up, or its usage limit is reached. */
+export const LOGIN_FAILURES = ['signed_out', 'invalid_key', 'out_of_credit', 'usage_limit'] as const;
+export type LoginFailure = (typeof LOGIN_FAILURES)[number];
+export const isLoginFailure = (code: unknown): code is LoginFailure => LOGIN_FAILURES.some(failure => failure === code);
+
+/** What a stopped agent's reason says of the login it ran on; null where the login is not what failed. A sealed value has no sign-in to lose, so it reads as refused. */
+export function loginFailureOf(code: unknown, sealed: boolean): LoginFailure | null {
+  if (code === 'login_missing' || code === 'invalid_key') return sealed ? 'invalid_key' : 'signed_out';
+  return code === 'out_of_credit' ? code : code === 'rate_limited' ? 'usage_limit' : null;
+}
+
 /** The reasons a harness's own words can be read as, by the patterns its manifest declares. */
 export const PATTERNED_DIAGNOSTIC_CODES = ['login_missing', ...STORED_KEY_FAILURES, 'rate_limited', 'model_refused', 'timed_out'] as const;
 
@@ -25,6 +36,8 @@ export interface RunDiagnostic {
   exitCode?: number;
   signal?: string;
   names?: readonly string[];
+  /** When a reached usage limit resets, where the agent said so. */
+  resetsAt?: number;
 }
 
 /** A bounded diagnostic retained independently of the task outcome. */
