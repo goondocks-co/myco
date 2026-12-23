@@ -3,6 +3,7 @@ import { credentialPurpose, runStatus, type FinishedRunStatus, type claimRefusal
 import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
 import { commit, refused } from '../db/index.js';
 import { sweepList } from '../db/agents/list-writes.js';
+import { otherUses } from './logins.js';
 import { sweepTests } from '../db/agents/tests.js';
 import { CARDS_PENDING_HOLD, TEST_UNANSWERED_PREFIX } from '@goondocks/myco-shared/run-holds';
 import { manualLearningNeedsCards } from '../db/learning/manual.js';
@@ -13,11 +14,9 @@ import { budgetActivation } from '../db/meta/budget-activation.js';
 import { budgetHold } from '../db/runs/budget-policy.js';
 import { retryOnNextEntryWrite } from '../db/runs/login-retry.js';
 import { readAgentLists } from '../db/agents/lists.js';
-import { reportedSignOuts } from '../db/agents/health.js';
-import { isSealed, runnerList, type RunnerList, type TriedEntry } from './agent-list.js';
+import { runnerList, type RunnerList, type TriedEntry } from './agent-list.js';
 import type { ClaimedEntry } from './worker-claim.js';
-import { NAMED_LOGIN_CAPABILITY, type JobLogin, type LoginKind } from '@goondocks/myco-shared/agents-list';
-import { runnerOwnSignInReady } from '@goondocks/myco-shared/runner-fleet';
+import { NAMED_LOGIN_CAPABILITY, type JobLogin } from '@goondocks/myco-shared/agents-list';
 import { pullBudgetAdmission, pullCapacityAvailable } from './pulled-admission.js';
 import { recordPulledBudgetHold, clearPulledBudgetHolds } from '../db/runs/pulled-budget-hold.js';
 import { readJudged, repositoryWorkerAvailable } from './fleet-execution.js';
@@ -43,7 +42,7 @@ import {
 import type { ClaimCandidate } from './runs.js';
 import { settleAttemptCostStatement } from './attempt-accounting.js';
 import { NOTHING_DUE } from './learning-sessions.js';
-import { deploymentSecretStore, sealedKind, sealedLoginUsable } from './secrets.js';
+import { sealedLoginUsable } from './secrets.js';
 import { emitLateHarnessError } from './run-postconditions.js';
 import type { HarnessStop } from '@goondocks/myco-shared/run-text';
 import type { MemberWriteActor } from '../auth/member-write-store.js';
@@ -77,10 +76,7 @@ import {
   type DispatchLimits,
 } from './limits.js';
 import {
-  type HeldBy,
-  CAPABILITY_HOLDS,
-  credentialUnavailable,
-  type CapabilityHold,
+  type HeldBy, CAPABILITY_HOLDS, type CapabilityHold,
 } from '@goondocks/myco-shared/run-holds';
 import type { ServerEnv } from './adapters.js';
 import { ensureMember, ensureMemberWrite as ensureMemberStatement } from '../auth/enrollment.js';
@@ -106,23 +102,9 @@ import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDisp
 import { dispatchLoad } from '../db/runs/live.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { embeddingWorkPlan } from './embedding/switch.js';
-import { credentialEnvFor } from '@goondocks/myco-shared/harness-providers';
 import type { ExecutionProfile, ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
 import {
-  capabilityOf,
-  capabilityOn,
-  CLAIM_SETTING_LEAVES,
-  claimSettings,
-  RUNTIME_SERVED_TASKS,
-  availableLogin,
-  evaluateExecution,
-  fleetSelection,
-  taskExecutionHold,
-  type FleetReport,
-  type LoginStep,
-  type RunnerFacts,
-  type OfferedHarness,
-  reportedAgentVersion,
+  capabilityOf, capabilityOn, CLAIM_SETTING_LEAVES, claimSettings, RUNTIME_SERVED_TASKS, availableLogin, evaluateExecution, fleetSelection, taskExecutionHold, type FleetReport, type RunnerFacts, type OfferedHarness, reportedAgentVersion,
 } from './worker-selection.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
 
@@ -1232,6 +1214,6 @@ export async function expireLeases(env: ServerEnv, now: number): Promise<number>
   // And forgets a repository no machine has reported for a month, bounded the same way.
   await pruneUncaptured(env.db, now, DRAIN_BATCH);
   // And logins nobody saved, entries removed longer ago than an undo reaches, and tests nobody answered.
-  await commit(env.db, ...sweepTests(now, TEST_UNANSWERED_PREFIX), ...sweepList(now));
+  await commit(env.db, ...sweepTests(now, TEST_UNANSWERED_PREFIX), ...sweepList(now, [...(await otherUses(env.db)).keys()]));
   return settled;
 }

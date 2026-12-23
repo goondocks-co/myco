@@ -110,8 +110,6 @@ export function agentSignInStep(harness: string, place?: HoldPlace): string | nu
 
 /** Where agents, their order and their logins are chosen. */
 export const AGENTS_PLACE = 'Settings → Agents';
-/** Where an agent's payment is chosen: with its login. */
-export const PAID_BY_PLACE = AGENTS_PLACE;
 
 /**
  * Why an agent is not signed in on a runner's own sign-in, in words that a working terminal there does not contradict:

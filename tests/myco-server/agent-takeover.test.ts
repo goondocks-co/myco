@@ -70,7 +70,7 @@ it('takes learning to Codex from its standalone install when Claude Code is sign
     if (!learn.claimed) return;
     const row = (await db.prepare('SELECT runner_payer AS payer, runner_fallback_reason AS moved FROM agent_run_attempts WHERE run_id = ?').bind(learn.run.id).first<{ payer: string; moved: string }>())!;
     expect(parseRunFallback(row.moved).movedFrom).toBe('agent_signed_out:claude-code');
-    expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.');
+    expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.');
   });
 });
 

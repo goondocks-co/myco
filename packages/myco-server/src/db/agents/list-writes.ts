@@ -77,6 +77,8 @@ const entries = read<[since: number], EntryRecord>({ name: 'agents.entriesToSave
 export const entriesToSave = (db: RelationalStore, now: number): Promise<readonly EntryRecord[]> => rows(db, entries.bind(now - UNDO_MS));
 
 const GONE = `(removed_at<=?1 OR draft_until<=?2) AND NOT ${LIVE_LOGIN('logins.id')}`;
+const keepInUse = write<[slots: string]>({ name: 'agents.keepLoginsInUse', sql:
+  'UPDATE logins SET removed_at=NULL WHERE removed_at IS NOT NULL AND sealed_name IN (SELECT value FROM json_each(?1))' });
 const goneSecrets = write<[cut: number, now: number]>({ name: 'agents.sweepSecrets', sql: `DELETE FROM deployment_secrets WHERE name IN (SELECT sealed_name FROM logins WHERE sealed_name IS NOT NULL AND ${GONE})` });
 const goneLogins = write<[cut: number, now: number], { id: string }>({ name: 'agents.sweepLogins', sql: `DELETE FROM logins WHERE ${GONE} RETURNING id` });
 const goneEntries = write<[cut: number]>({ name: 'agents.sweepEntries', sql: `DELETE FROM work_entries WHERE removed_at<=?1 OR (runner_id<>'' AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id=runner_id AND r.state<>'removed'))` });
@@ -84,5 +86,8 @@ const goneLists = write<[]>({ name: 'agents.sweepLists', sql: `DELETE FROM work_
 const HERE = `(EXISTS (SELECT 1 FROM logins l WHERE l.id=login_id) OR ${LIVE_LOGIN('login_id')} OR login_id GLOB 'lg_own_*') AND (runner_id='' OR EXISTS (SELECT 1 FROM runners r WHERE r.id=runner_id AND r.state<>'removed'))`;
 const goneHealth = write<[]>({ name: 'agents.sweepHealth', sql: `DELETE FROM login_health WHERE NOT (${HERE})` });
 const goneProofs = write<[]>({ name: 'agents.sweepProofs', sql: `DELETE FROM entry_proofs WHERE NOT (${HERE})` });
-/** Deletes drafts nobody saved, entries and logins removed longer ago than an undo reaches, and what was known of them. */
-export const sweepList = (now: number): Bound[] => [goneSecrets.bind(now - UNDO_MS, now), goneLogins.bind(now - UNDO_MS, now), goneEntries.bind(now - UNDO_MS), goneLists.bind(), goneHealth.bind(), goneProofs.bind()];
+/**
+ * Deletes drafts nobody saved, entries and logins removed longer ago than an undo reaches, and what was known of them.
+ * `inUse` names the stored keys other work uses now: a login on one of them stays, whatever list it left.
+ */
+export const sweepList = (now: number, inUse: readonly string[]): Bound[] => [keepInUse.bind(JSON.stringify(inUse)), goneSecrets.bind(now - UNDO_MS, now), goneLogins.bind(now - UNDO_MS, now), goneEntries.bind(now - UNDO_MS), goneLists.bind(), goneHealth.bind(), goneProofs.bind()];

@@ -13,11 +13,11 @@ import type { ServerEnv } from './adapters.js';
  * which `tests/meta/read-layer-credential-blind.test.ts` holds for every read.
  */
 import { capabilitiesRequiredBy, CODEX_DEFAULTS_CAPABILITY, REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
-import { agentMissing, agentNotListed, agentSignedOut, CAPABILITY_HOLDS, credentialUnavailable, installationRefused, loginFailed, loginNeedsUpdate, modelNotOffered, modelRefusedHere, profileUnsupported, runnerUpdateNeeded, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
+import { agentMissing, agentNotListed, agentSignedOut, CAPABILITY_HOLDS, credentialUnavailable, installationRefused, loginFailed, loginNeedsUpdate, modelNotOffered, modelRefusedHere, runnerUpdateNeeded, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
 import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
-import { PROFILE_HARNESSES, HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
+import { HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import { offersAgentInstalled, retiredRunnerHold, runnerOwnSignInReady, type RetiredRunnerHold, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { isSealed, lastWorked, loginFitsAgent, proofOf, recheckDue, signInSource, standingDown, stillTried, type ListEntry, type RunnerList, type TriedEntry } from './agent-list.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';

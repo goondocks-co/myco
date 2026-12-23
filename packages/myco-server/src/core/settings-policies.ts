@@ -1,4 +1,3 @@
-import { retiredChoiceHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
 import { serverUpdatePolicy } from './server-updates.js';
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
@@ -23,7 +22,6 @@ import {
   type DeploymentTarget, type EffectiveSetting, type EmbeddingChoices, type EmbeddingProviderChoice, type SettingSource, type SettingState,
 } from '@goondocks/myco-shared/settings-contract';
 import { STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
-import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import type { ServerEnv } from './adapters.js';
 import {
   DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, heldPartitions, leafRuleViolation,

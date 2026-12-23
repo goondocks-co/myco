@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { AGENT_TEST_CAPABILITY, DRAFT_LOGIN_MS, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, TEST_STEPS } from '@goondocks/myco-shared/agents-list';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { runnerRig, type Json } from './helpers/runner-rig.js';
 
@@ -91,6 +92,21 @@ describe('the list', () => {
       expect((await r.save(both, { acceptBilled: [key!.loginId] })).status).toBe(status);
     }
     expect(r.e.sqlite.query("SELECT COUNT(*) AS kept FROM deployment_secrets WHERE name LIKE 'login:%'").get()).toEqual({ kept: 0 });
+  });
+
+  it('keeps a key that left the list for as long as other work uses it', async () => {
+    const r = await rig();
+    const stored = async () => ((await r.answer('GET', '/api/secrets')).body.secrets as Json[]).find(secret => secret.name === 'openai')!.configured;
+    for (const [provider, kept] of [[null, false], ['openai', true]] as const) {
+      expect((await r.answer('PUT', '/api/secrets/openai', { value: 'sk-proj-fixture-openai-key' })).status).toBe(200);
+      await r.listed([{ testId: await r.tested({ id: 'lg_openai' }, 'codex'), agent: 'codex' }]);
+      await r.listed([]);
+      expect(await settingsWriter(r.e.db, { target: 'bun' }).chooseQuickJobs({ provider }, 'mem_m', r.now())).toMatchObject({ applied: true });
+      r.at(r.now() + DRAFT_LOGIN_MS + 1);
+      await expireLeases(r.e.serverEnv, r.now());
+      expect(await stored()).toBe(kept);
+      await r.claim();
+    }
   });
 
   it('gives one runner a list of its own, where empty means no agent work', async () => {

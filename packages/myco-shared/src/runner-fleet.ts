@@ -72,14 +72,6 @@ export function parseRunnerCredentialChoices(text: string): RunnerCredentialChoi
   return value as RunnerCredentialChoices;
 }
 
-/** Persisted choices for agents absent from this build do not participate in selection. */
-export function storedRunnerCredentialChoices(text: string): StoredRunnerCredentialChoices {
-  const value: unknown = JSON.parse(text);
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid runner sign-in choices');
-  return Object.fromEntries(Object.entries(value).filter(([agent]) => Object.hasOwn(HARNESS_CREDENTIALS, agent))
-    .map(([agent, choice]) => [agent, runnerCredentialChoiceAllowed(agent, choice) ? choice : null]));
-}
-
 /** Whether a runner's reported offer names `agent` as installed on its machine: the rule claims and sign-in choices share. */
 export const offersAgentInstalled = (offer: { id: string; installed?: boolean }, agent: string): boolean => offer.id === agent && offer.installed !== false;
 
@@ -160,7 +152,6 @@ export interface RunnerFleetRecord {
   offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: OfferUnavailableReason; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;
   credentialChoices?: StoredRunnerCredentialChoices;
-  credentialChoiceTimes?: Record<string, number>;
   storedKeyFailures?: StoredKeyFailureNotice[];
   fallbackNotices?: RunnerFallbackNotice[];
   /** Each kind of automatic work that needs an agent, as the server's evaluator answers it for this runner. */

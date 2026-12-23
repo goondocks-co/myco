@@ -13,10 +13,9 @@ import type { EmbeddingSwitch } from './embedding/switch-store.js';
 import type { RelationalStore } from './adapters.js';
 import { folderRule, repositoryLabelRefusal, PROJECT_ID_PATTERN, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL, INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
-import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, effortRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
+import { PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
 import { TASK_SCHEDULE } from './jobs.js';
-import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { EMBEDDING_CATALOGUE, QUICK_JOBS_PROVIDERS, isEmbeddingProvider, quickJobsProvider, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import {
   EMBEDDING_SELECTION_LEAVES, embeddingEndpointRefusal, heldPartition, resolveEmbedding, selectionChangeRefusal,
