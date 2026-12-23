@@ -665,7 +665,7 @@ describe('gates', () => {
     expect(admitted).toEqual([]);
   });
 
-  it.each(['member', 'admin'] as const)('refuses a member who is not an admin on every admin route, before its handler, and on no other session route: as %s (#1491)', async (who) => {
+  it.each(['member', 'admin'] as const)('answers a signed-in %s on every session route, refusing a member who is not an admin on each admin route before its handler and nowhere else (#1491)', async (who) => {
     const { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } = await import('./helpers/owner.js');
     const now = Date.now();
     const refused: string[] = [];
