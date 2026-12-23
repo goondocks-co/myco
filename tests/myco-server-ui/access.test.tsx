@@ -598,7 +598,7 @@ describe('a machine that captures and runs Myco’s work', () => {
 });
 
 describe('Myco\'s runs', () => {
-  it('keeps a run\'s own credential out of the machines, in a section of its own', async () => {
+  it('keeps a run\'s own sign-in out of the machines, and lists it with the runs, where its old address leads', async () => {
     accessServer({
       member: [credential()],
       run: [credential({ id: 'mt_runaaaaaaaaaa', memberId: 'mem_harness', machineId: 'harness', runtimeLabel: null, purpose: 'run', lineageStartedAt: NOW_MS - 5 * 60_000 })],
@@ -607,19 +607,11 @@ describe('Myco\'s runs', () => {
     const machines = await screen.findByRole('group', { name: 'Machines' });
     await waitFor(() => expect(machines.textContent).toContain('Ada’s MacBook'));
     expect(machines.textContent).not.toContain('A run started');
+    cleanup();
+    mount(`${PEOPLE}#runs`);
     fireEvent.click(await screen.findByRole('button', { name: /^1 run, 1 still signed in/ }));
     const runs = await screen.findByRole('list', { name: 'Sign-ins of Myco’s runs' });
     expect(runs.textContent).toBe('A run started 5 min ago · allowed to write');
-  });
-
-  it('shows a machine even when a full page of run credentials was minted after it', async () => {
-    const archive = Array.from({ length: 50 }, (_, i) => credential({
-      id: `mt_run_${String(i).padStart(10, '0')}`, memberId: 'mem_harness', machineId: 'harness', runtimeLabel: null, purpose: 'run', lineageStartedAt: NOW_MS - i,
-    }));
-    accessServer({ member: [credential({ lineageStartedAt: NOW_MS - 86_400_000 })], run: archive });
-    mount(PEOPLE);
-    expect(await within(await screen.findByRole('group', { name: 'Machines' })).findByText('Ada’s MacBook')).toBeTruthy();
-    expect(await screen.findByRole('button', { name: /^50 runs, 50 still signed in/ })).toBeTruthy();
   });
 
   /** Stops a run's sign-in from its menu and confirms it, with the server answering `revoked`. */
@@ -628,7 +620,7 @@ describe('Myco\'s runs', () => {
       { run: [credential({ id: 'mt_runaaaaaaaaaa', memberId: 'mem_harness', machineId: 'harness', runtimeLabel: null, purpose: 'run' })] },
       { '/api/credentials/mt_runaaaaaaaaaa/revoke': () => Response.json({ revoked }) },
     );
-    mount(PEOPLE);
+    mount('/work/history');
     fireEvent.click(await screen.findByRole('button', { name: /^1 run, 1 still signed in/ }));
     fireEvent.click(within(await openMenu('More for this run')).getByRole('menuitem', { name: 'Stop' }));
     const dialog = await screen.findByRole('dialog', { name: 'Stop this run’s sign-in?' });

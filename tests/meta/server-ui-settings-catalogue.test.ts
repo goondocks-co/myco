@@ -13,7 +13,9 @@ const served = (leaf: string) => ({ leaf, configured: false, value: null, update
 const LIVE_FIELDS = LEAF_FIELDS.filter((f) => !isRetired(f, served(f.leaf)));
 const LEGACY_RAW_RETENTION_LEAF = 'retention.transcripts';
 const OUTSIDE_SETTINGS = new Set([LEGACY_RAW_RETENTION_LEAF, SERVER_AUTOMATIC, SERVER_CHANNEL]);
-const EDITABLE_LEAVES = DEPLOYMENT_LEAVES.filter((leaf) => !RETIRED_LEAVES.has(leaf) && !OUTSIDE_SETTINGS.has(leaf));
+/** Who does Myco's work, and the models each uses, are edited as one list on Settings › Agents, not leaf by leaf. */
+const ON_THE_AGENTS_LIST = /^(?:worker\.harness(?:_fallback)?|agent\.(?:reasoning|effort)_map\..+)$/;
+const EDITABLE_LEAVES = DEPLOYMENT_LEAVES.filter((leaf) => !RETIRED_LEAVES.has(leaf) && !OUTSIDE_SETTINGS.has(leaf) && !ON_THE_AGENTS_LIST.test(leaf));
 
 function walkSources(root: string): string[] {
   if (statSync(root).isFile()) return [root];

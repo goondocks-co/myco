@@ -113,6 +113,9 @@ export function anchorOf(hash: string): string {
   }
 }
 
+/** The sign-ins of Myco's own runs, with the runs. */
+export const RUN_SIGN_INS_ANCHOR = 'run-sign-ins';
+export const RUN_SIGN_INS_ADDRESS = `${RUNS_PATH}#${RUN_SIGN_INS_ANCHOR}`;
 const ADVANCED_PATH = SETTINGS_SECTIONS.find((section) => section.id === 'advanced')!.to;
 /** Settings › Advanced › Backups: making, keeping and restoring backups, beside the settings that control them. */
 export const BACKUPS_ADDRESS = `${ADVANCED_PATH}#backups`;
@@ -125,15 +128,15 @@ export const CHECK_SCHEDULE_ADDRESS = `${ADVANCED_PATH}#maintenance`;
 /** How full the database is, and the plan that limits it. */
 export const STORAGE_ADDRESS = SETTINGS_SECTIONS.find((section) => section.id === 'storage')!.to;
 const STORED_KEYS_ANCHOR = 'credentials';
-/** The stored keys, under Settings › Connections. */
+/** Every login and key, under Settings › Connections. */
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;
-/** Who answers quick jobs, under Settings › Models. */
+/** Who answers quick jobs, under Settings › Titles and search. */
 export const QUICK_JOBS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#single-turn`;
-/** Which decision model answers, under Settings › Models. */
+/** Which decision model answers, under Settings › Advanced. */
 export const DECISION_MODELS_ANCHOR = 'decision-models';
-export const DECISION_MODELS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#${DECISION_MODELS_ANCHOR}`;
-/** Which agent runners use and who pays for it, under Settings › Models. */
-export const AGENT_PAYER_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#workers`;
+export const DECISION_MODELS_ADDRESS = `${ADVANCED_PATH}#${DECISION_MODELS_ANCHOR}`;
+/** Who does Myco's work and with which login, the list Settings opens on. */
+export const AGENTS_ADDRESS = SETTINGS_PATH;
 /** Every project, listed with its session count. */
 export const PROJECTS_PATH = '/projects';
 

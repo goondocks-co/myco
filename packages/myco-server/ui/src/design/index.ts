@@ -11,6 +11,7 @@ export {
 } from './primitives/Select';
 export { SearchableSelect, searchableSelectRank, type SearchableSelectProps, type SearchableSelectOption } from './primitives/SearchableSelect';
 export { Switch, type SwitchProps } from './primitives/Switch';
+export { Choice, ChoiceGroup, type ChoiceProps } from './primitives/Choice';
 export { Tabs, TabsList, TabsTrigger, TabsContent, TabLinks, type TabsTriggerProps, type TabLinkItem } from './primitives/Tabs';
 export { Dialog, DialogTrigger, DialogClose, DialogContent, DialogFooter, ConfirmDialog, type DialogContentProps, type ConfirmDialogProps } from './primitives/Dialog';
 export { MoreMenu, MenuItem, ActionMenu, type MoreMenuItem, type MoreMenuProps, type ActionMenuItem, type ActionMenuProps } from './primitives/MoreMenu';
@@ -45,6 +46,7 @@ export { ErrorState, errorWords, type ErrorStateProps, type ErrorWords } from '.
 export { ReadKept, ReadState, ReadUnavailable, type KeptReadFailure, type ReadStateProps } from './patterns/ReadState';
 export { LoadingState, Skeleton, type LoadingStateProps } from './patterns/LoadingState';
 export { CommandBlock, type CommandBlockProps } from './patterns/CommandBlock';
+export { NoteBar, type NoteBarProps } from './patterns/NoteBar';
 export { SlideOver, type SlideOverProps } from './patterns/SlideOver';
 export { Breadcrumbs, type BreadcrumbsProps, type Crumb } from './patterns/Breadcrumbs';
 export { focusRing, selectedRow, tapTarget } from './lib/classes';

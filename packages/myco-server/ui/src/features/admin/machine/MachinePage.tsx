@@ -9,7 +9,7 @@ import { CapturePart } from './CapturePart';
 import { CurrentPart } from './CurrentPart';
 import { useMachineClaim, useRunnersOn } from './reads';
 import { MachineMenu, StopCapturePart } from './RemovePart';
-import { machineVerdict, ownerWords } from './words';
+import { asRead, machineVerdict, ownerWords } from './words';
 import { WorkPart } from './WorkPart';
 
 /** `/settings/people/machines/:machineId`: one machine, from its sign-ins and every runner registration bound to it. */
@@ -66,13 +66,13 @@ function MachineView({ claim: claimRead, runners: runnersRead }: { claim: ClaimR
 
   const named = live.length > 0 ? live : runners;
   const name = claim?.name ?? (named.length === 0 ? 'A machine' : named.map((runner) => runner.name).join(' and '));
-  const verdict = machineVerdict(claim, runners, Date.now(), nameOf);
+  const verdict = machineVerdict(claim, runners.map((runner) => asRead(runner, admin)), Date.now(), nameOf);
   const first = named[0];
   const owner = claim !== null
     ? ownerWords({ memberId: claim.memberId, viewerId, name: nameOf(claim.memberId) }, { at: claim.firstSeenAt, registered: false })
     : first !== undefined ? ownerWords({ memberId: first.createdBy, viewerId, name: nameOf(first.createdBy) }, { at: first.createdAt, registered: true }) : null;
   const working = live.length > 0;
-  const work = <WorkPart runners={runners} storedUsable={runnersRead.storedUsable} read={runnersRead} captureContinues={claim !== null && claim.standing === 'allowed'} />;
+  const work = <WorkPart runners={runners} read={runnersRead} captureContinues={claim !== null && claim.standing === 'allowed'} />;
   const capture = claimRead !== null && claimRead.error != null
     ? <ErrorState error={claimRead.error} onRetry={() => void claimRead.refetch()}><p>What it captures couldn’t be read.</p></ErrorState>
     : <CapturePart claim={claim} viewerId={viewerId} />;

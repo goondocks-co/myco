@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_LOCALE, FIXTURE_TIMEZONE, fixtureNow, SCREENS_ENV, screensEnv } from './env.ts';
+import { agentsServer } from '../helpers/agents-list.ts';
 import { RAW_ID } from '../helpers/raw-ids.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -255,6 +256,14 @@ export async function openPage(browser: Browser, options: { path: string; viewpo
   const origin = new URL(baseUrl()).origin;
   await context.route((url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && url.origin !== origin, (route) => route.abort('blockedbyclient'));
   if (options.cookie) await signIn(context, options.cookie);
+  // The list of agents, from a stand-in: one Claude Code entry that works. A test that needs another answers it itself.
+  if (onFixture()) {
+    const agents = agentsServer('working', { now: fixtureNow() });
+    await context.route(/\/api\/agents(\/|$|\?)/, (route) => {
+      const { status, json } = agents.answer(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON() ?? undefined);
+      return route.fulfill({ status, json });
+    });
+  }
   // Fixed answers are installed before the first navigation, so the page never reads the live ones.
   await options.routes?.(context);
   await setAppearance(context, options.mode);

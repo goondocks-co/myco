@@ -18,20 +18,20 @@ export interface HoldWords {
  */
 export function quickJobsHoldWords(hold: QuickJobsHold): HoldWords {
   if (hold.reason === 'not_offered') {
-    return { reason: 'The stored provider is not one Myco offers.', fix: 'Choose who answers under Settings › Models.', to: QUICK_JOBS_ADDRESS, action: 'Choose who answers' };
+    return { reason: 'The stored provider is not one Myco offers.', fix: 'Choose who answers under Settings › Titles and search.', to: QUICK_JOBS_ADDRESS, action: 'Choose who answers' };
   }
   if ('store' in hold) {
-    return { reason: 'Myco can’t read all the stored keys.', fix: 'Re-enter or remove unreadable keys.', to: STORED_KEYS_ADDRESS, action: 'Open Provider keys' };
+    return { reason: 'Myco can’t read all the stored keys.', fix: 'Re-enter or remove unreadable keys.', to: STORED_KEYS_ADDRESS, action: 'Open Connections' };
   }
   const label = hold.provider.label;
   const needs = `Quick jobs need ${article(label)} ${label} API key.`;
-  const keys = { to: STORED_KEYS_ADDRESS, action: 'Open Provider keys' };
+  const keys = { to: STORED_KEYS_ADDRESS, action: 'Open Connections' };
   switch (hold.reason) {
-    case 'none': return { reason: needs, fix: 'Add one under Provider keys.', ...keys };
-    case 'subscription': return { reason: `${needs} The stored key is a subscription token.`, fix: 'Add an API key under Provider keys.', ...keys };
-    case 'not_api_key': return { reason: `${needs} The stored key is not an API key.`, fix: 'Replace it under Provider keys.', ...keys };
-    case 'unreadable': return { reason: `This server can no longer open the stored ${label} key.`, fix: 'Enter it again under Provider keys.', ...keys };
-    case 'unknown': return { reason: `Whether ${article(label)} ${label} key is stored can’t be read now.`, fix: 'Check Provider keys, then ask again.', ...keys };
+    case 'none': return { reason: needs, fix: 'Add one under Connections.', ...keys };
+    case 'subscription': return { reason: `${needs} The stored key is a subscription token.`, fix: 'Add an API key under Connections.', ...keys };
+    case 'not_api_key': return { reason: `${needs} The stored key is not an API key.`, fix: 'Replace it under Connections.', ...keys };
+    case 'unreadable': return { reason: `This server can no longer open the stored ${label} key.`, fix: 'Enter it again under Connections.', ...keys };
+    case 'unknown': return { reason: `Whether ${article(label)} ${label} key is stored can’t be read now.`, fix: 'Check Connections, then ask again.', ...keys };
   }
 }
 

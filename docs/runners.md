@@ -8,9 +8,9 @@ Use a machine that can reach the Deployment and stay available long enough to fi
 
 Install a supported coding agent, such as Claude Code, Codex or OpenCode, and complete that agent's normal sign-in **on the runner machine**, under the account that will run the service. A login on your laptop does not sign in another machine. Check that the agent can actually run work with your subscription or provider access.
 
-In **Settings** → **Models**, under **Work that needs an agent**, choose the agent, its **Backup agents** and who pays for it. Myco uses the first one that can run; when it can't, work moves to the next by itself and moves back when the first can run again. Each backup says, for each runner, whether it could take over now and what to fix if not, and each has its own **Paid by**. Merging notes and merging plans always use Claude Code. Under **Advanced**, you can set the model for each job size; Claude Code and Codex have defaults, OpenCode needs a model for each size that tasks use. A listed model alone does not prove access or available quota.
+Once the runner is registered, open **Settings › Agents** and give Myco an agent and a login. Each one is tested on a runner before it is saved. Myco uses the first on the list that can run; when it can't, work moves to the next by itself and moves back when the first can run again. Merging notes and merging plans always use Claude Code. **Change** on a row sets the model for each job size; Claude Code and Codex have defaults, OpenCode needs a model for each size that tasks use. A listed model alone does not prove access or available quota.
 
-A runner runs as a background service. Its sign-in to an agent can stop working while a terminal on the same machine still looks signed in; the runner's page and **Needs you** say so, with the step that fixes it. To have Myco pay with a stored key instead, choose it under **Settings → Models → Paid by**, which asks for the key and applies the choice.
+A runner runs as a background service. A sign-in kept on its machine can stop working there while a terminal still looks signed in; **Settings › Agents** and **Needs you** say so. A login Myco holds itself does not depend on it: choose **New login** on the agent's row.
 
 Codex installed by its own installer, which puts its release folder inside Codex's login folder, runs as it is. Any other install that overlaps the login folder is refused, and the runner says so instead of offering Codex.
 
@@ -36,33 +36,31 @@ The service starts at login and uses this account's agent sign-ins. Status shows
 
 ## 3. Check its machine page
 
-Open **Myco's work › Runners** in the dashboard. Each runner is one row with what it is doing or last did; **Its machine** opens the machine's page, which shows whether it is working, which agent it uses and who pays, its runs in the last 24 hours, the version and release channel it reported and update results. Open **Details** there for agent sign-in reports and model information. If it is not ready, check its reported reason and run doctor on that machine.
+Open **Myco's work › Runners** in the dashboard. Each runner is one row with what it is doing or last did; **Its machine** opens the machine's page, which shows whether it is working, whose list of agents it uses, its runs in the last 24 hours, the version and release channel it reported and update results. Open **Details** there for agent sign-in reports and model information. If it is not ready, check its reported reason and run doctor on that machine.
 
 Each runner has its own card on its machine page. An owner or administrator turns its **runs Myco’s work** switch off to let its current task finish while it takes no new work, and on again to resume. **Remove … as a runner** revokes that runner’s authority immediately and preserves capture and any other runner on the machine. A running runner stops when it hears it was removed. Unfinished work can retry on another runner after its assignment expires.
 
 On the runner machine, run `myco runner status --server <address>` to check its registration. Run `myco runner uninstall --server <address>` to stop and remove its service and clear the local registration and credential once the server confirms removal. While the runner is still registered, uninstall removes only the service. To enroll the machine again after clearing the old registration, run `myco runner register <address>` and have an owner or administrator approve its code.
 
-## Use a stored API key
+## Use a login Myco holds
 
-For a machine without a subscription, install the agent and register the runner. In **Settings** → **Connections**, add the provider key, then in **Settings** → **Models** set **Paid by** to **A stored key** (or, on one runner's machine page, choose **Set this machine apart** and **Use the server’s stored key**). Claude Code and OpenCode use the Anthropic slot; Codex uses its own Codex (OpenAI) slot.
+For a machine without a sign-in of its own, install the agent and register the runner. Then in **Settings › Agents** give the agent **a Claude subscription** token, **a ChatGPT plan** or **an API key**. Myco tests it on the runner, stores it on the server and hands it to a runner with each job. Every runner that uses the server's list uses it.
 
-You can also request choices during registration:
+A login billed for use is never reached without your yes. If a login stops working, work moves to the next agent on the list, or waits when there is none.
+
+To let one runner work differently, open its page and choose **Give … its own list**. It starts as a copy of the server's list. **Use the server’s list** returns it.
+
+You can still request choices during registration:
 
 ```bash
 myco runner register <address> --name <runner-name> --sign-in claude-code=stored,opencode=own
 ```
 
-The device approval page names these choices. An administrator must approve them. The `stored` choice requires a usable key. Omitted agents use the machine on a new runner; replacement registration also resets omitted agents to this machine’s sign-in. Request each stored key again so it appears in the new approval.
-
-Each agent defaults to **this machine’s sign-in**, including on existing runners. A subscription runner is never moved onto API billing by adding or changing a stored key. Only an explicit choice for that runner and agent enables the stored key. Changing one agent does not change another.
-
-The stored choice is unavailable when there is no usable key. If a chosen key is later removed, unreadable or of a kind that the agent cannot use, work waits for that credential; it never falls back to the machine’s sign-in. Claude Code accepts an Anthropic API key or subscription token; OpenCode accepts API keys only. Choose **Use this machine’s sign-in** to return deliberately to the machine’s account. Sign-in status still reports the machine’s own login, even when work uses a stored key.
-
-Choose **A stored key first, then the runner’s own sign-in** on Models or a runner's machine page, or request `--sign-in <agent>=stored-first` at registration. With this choice the runner uses its own sign-in while the key is missing, out of credit or rejected. A failed key attempt queues the work again for a runner’s own sign-in. At most one ordinary run rechecks a held key each hour, when work and budget are available. Work returns to that key after a successful recheck. Models, Connections, the runner's machine page and Health show the key’s state, and each run records the sign-in it used.
+The device approval page names these choices. An administrator must approve them. Agents you leave out use the machine's own sign-in.
 
 ## Let Myco work
 
-The project switches **Context for sessions**, **Code map** and **Learning** are on by default. A connected repository is also needed for code maps and learning from code. These switches do not turn on the Deployment's schedule: in **Settings** → **Myco’s work**, enable **Work on its own** for automatic work. Use **Run a task** under **Myco’s work** for a manual start, and check its result there.
+The project switches **Context for sessions**, **Code map** and **Learning** are on by default. A connected repository is also needed for code maps and learning from code. These switches do not turn on the Deployment's schedule: in **Settings › Agents**, turn on **Work without being asked** for automatic work. Use **Run a task** under **Myco’s work** for a manual start, and check its result there.
 
 By default, **two runs of the same task can run at once across all projects**. Change **Runs of one task at once** under **Settings** → **Myco’s work** → **How much at once**. Work past a concurrency limit queues until capacity is available. Adding runners does not override the limit. Daily task ceilings are separate: reaching one holds off another start until a later scheduling check.
 

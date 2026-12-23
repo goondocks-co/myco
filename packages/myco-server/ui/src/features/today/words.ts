@@ -16,7 +16,7 @@ import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
 import { agentWorkKind, payerWords } from '@goondocks/myco-shared/agent-work';
-import { AGENT_PAYER_ADDRESS, runnerPath, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -321,13 +321,11 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: { label: 'Open Runners', to: RUNNERS_PATH },
       };
     case 'agent_work_stopped': {
-      const [only] = item.runners;
       const reasons = item.runners.map((runner) => runner.passed.map((candidate) => candidate.words).join(' ') || `No agent this server uses can run on ${runner.name}.`);
       return {
         title: `${capitalized(listed(item.tasks.map(agentWorkKind)))} can’t run on any runner`,
         detail: `${item.runs > 0 ? `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting` : 'Work is waiting'} ${sinceWords(item.since, now)}. ${reasons.join(' ')}`,
-        action: item.runners.length === 1 && only !== undefined && only.passed.every((candidate) => candidate.reason.startsWith('agent_signed_out:'))
-          ? { label: `Open ${only.name}`, to: runnerPath(only.id) } : { label: 'Open agent settings', to: AGENT_PAYER_ADDRESS },
+        action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     }
     case 'agent_took_over':
@@ -335,7 +333,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         title: item.since === null ? `${harnessLabel(item.to)} has taken over from ${harnessLabel(item.from)} on ${item.runnerName}`
           : `${harnessLabel(item.to)} took over from ${harnessLabel(item.from)} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
         detail: `${item.words} Work now uses ${item.payer === null ? `${harnessLabel(item.to)} on ${item.runnerName}` : payerWords(item.to, item.payer, item.runnerName)}, for ${listed(item.tasks.map(agentWorkKind))}.`,
-        action: { label: `Open ${item.runnerName}`, to: runnerPath(item.runnerId) },
+        action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     case 'access_key_expiring':
       return {
@@ -371,7 +369,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       return {
         title: item.paused,
         detail: `Myco hides stored keys in captured text, and can’t open these: ${item.slots.join(', ')}. ${item.action}`,
-        action: { label: 'Open Provider keys', to: STORED_KEYS_ADDRESS },
+        action: { label: 'Open Connections', to: STORED_KEYS_ADDRESS },
       };
     case 'quick_jobs_held': {
       const words = quickJobsHoldWords(item.hold);

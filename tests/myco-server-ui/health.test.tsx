@@ -333,7 +333,7 @@ describe('Health', () => {
     expect(links(await item('Integrity check found a problem'))).toEqual([['See what it found, and run it again →', UPKEEP], ['Change when it runs →', '/settings/advanced#maintenance']]);
     const key = await item('The Anthropic key was rejected');
     expect(key.textContent).toContain('Seen by homelab-mini and studio.');
-    expect(links(key)).toEqual([['Replace the key →', '/settings/connections#credentials'], ['Change who pays on Runners →', '/work/runners']]);
+    expect(links(key)).toEqual([['Open Agents →', '/settings']]);
     expect((await item('The last automatic backup failed')).textContent).toContain('Attempt 4');
     expect(within(needsYou).queryByText(/^Last backup was /)).toBeNull();
     expect(within(needsYou).queryByText(/Codex \(OpenAI\) key/)).toBeNull();

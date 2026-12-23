@@ -43,7 +43,6 @@ export function useRunnersOn(match: RunnerMatch) {
     runners: [...active.runners.filter(test), ...removed.runners.filter(test)],
     settled: activeRead && removedRead,
     error: active.query.error ?? removed.query.error,
-    storedUsable: active.storedUsable,
     retry: () => {
       for (const query of [active.query, removed.query]) {
         if (query.isFetchNextPageError) void query.fetchNextPage();
