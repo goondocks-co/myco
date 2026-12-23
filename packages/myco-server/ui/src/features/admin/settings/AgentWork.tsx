@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { agentHasStoredKey, isRunnerCredentialChoice, retiredChoiceHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
-import { agentRuleWords, agentWorkKind, FIXED_AGENT_WORK, passedOnce, standingLines, type PassedAgent } from '@goondocks/myco-shared/agent-work';
+import { agentRuleWords, agentWorkKind, passedOnce, standingLines, type FixedAgentWork, type PassedAgent } from '@goondocks/myco-shared/agent-work';
 import { Button, ErrorState, Select } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
@@ -50,10 +50,10 @@ export function checkWords(check: AgentWorkCheck): string {
 }
 
 /** The help under the agent choice: the rule that moves work between agents, and the work no other agent can take. */
-function agentNote(preferred: string | null, next: readonly string[]): string {
+function agentNote(preferred: string | null, next: readonly string[], fixedWork: readonly FixedAgentWork[]): string {
   const order = preferred === null ? next : [preferred, ...next];
-  const fixed = Object.entries(FIXED_AGENT_WORK).filter(([agent]) => order.some((item) => item !== agent));
-  return [agentRuleWords(order), ...fixed.map(([agent, tasks]) => `${capitalized(tasks.map(agentWorkKind).join(' and '))} always use ${harnessLabel(agent)}; another agent can’t take them over.`)].join(' ');
+  const fixed = fixedWork.filter(({ agent }) => order.some((item) => item !== agent));
+  return [agentRuleWords(order), ...fixed.map(({ agent, tasks }) => `${capitalized(tasks.map(agentWorkKind).join(' and '))} always use ${harnessLabel(agent)}; another agent can’t take them over.`)].join(' ');
 }
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -133,7 +133,7 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
           setting="worker.harness"
           label="Agent"
           htmlFor="agent-work-agent"
-          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next)}</span>}
+          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next, payers.data?.fixed ?? [])}</span>}
           details={retirement === null ? <WhoWorks today={today} /> : undefined}
           status={error ?? (payers.isSuccess && offered.length === 0 ? 'No runner offers an agent yet. Add a runner under Myco’s work → Runners.' : undefined)}
           refused={error !== null}

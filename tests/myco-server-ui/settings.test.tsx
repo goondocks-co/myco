@@ -124,6 +124,7 @@ type Choice = 'own' | 'stored' | null;
 const payers = (agents: Array<{ agent: string; storedUsable?: boolean; runners: Array<[id: string, name: string, choice: Choice]> }>, today: Array<[id: string, name: string, agent: string | null]> = []) => ({
   agents: agents.map(({ agent, storedUsable = false, runners }) => ({ agent, storedUsable, runners: runners.map(([id, name, choice]) => ({ id, name, choice })) })),
   today: today.map(([id, name, agent]) => ({ id, name, agent })),
+  fixed: [{ agent: 'claude-code', tasks: ['curate-spores', 'curate-plans'] }],
 });
 /** One runner offering the agents whose model sizes Models lists, each paid by its own sign-in. */
 const ONE_RUNNER = payers(['claude-code', 'codex', 'opencode'].map((agent) => ({ agent, runners: [['rn_mini', 'homelab-mini', 'own'] as [string, string, Choice]] })), [['rn_mini', 'homelab-mini', 'claude-code']]);

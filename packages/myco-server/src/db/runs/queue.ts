@@ -1,3 +1,4 @@
+import { parseRunFallback } from '@goondocks/myco-shared/runner-fleet';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -47,8 +48,11 @@ const heads = read<[tasks: string, excludedRuns: string], ClaimCandidate & { que
   ORDER BY r.queued_at,r.id,r.project_id` });
 export async function queueHeads(db: RelationalStore, excluded: readonly string[], waiting: readonly string[] = []): Promise<ClaimCandidate[]> {
   const [rows] = await readSet(db, heads.bind(JSON.stringify(BUDGET_WORKER_TASKS.filter(task => !excluded.includes(task))), JSON.stringify(waiting)));
-  return rows.map(({ fallbackFrom, fallbackReason, subject, failedAgent, ...row }) => fallbackFrom !== null && fallbackReason !== null
-    ? { ...row, fallbackRetry: { reason: fallbackReason, subject, failedAgent } } : row);
+  // A run a claim moved to a later agent records the move beside the payer's reason; the retry reads the reason alone.
+  return rows.map(({ fallbackFrom, fallbackReason: recorded, subject, failedAgent, ...row }) => {
+    const fallbackReason = parseRunFallback(recorded).fallbackReason as typeof recorded | undefined;
+    return fallbackFrom !== null && fallbackReason != null ? { ...row, fallbackRetry: { reason: fallbackReason, subject, failedAgent } } : row;
+  });
 }
 
 const candidateBudget = [false, true].map(active => [false, true].map(observed => {

@@ -8,6 +8,7 @@ import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
 import worker from '@myco-server-worker/index.js';
 import { seedMisleadingHistory } from '../setup/fixtures/misleading-history.js';
+import { offeredHarness } from './helpers/offered-harness.js';
 
 const NOW = 1_790_000_000_000;
 const DAY = 86_400_000;
@@ -31,7 +32,7 @@ function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
     sql(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
       VALUES ('rc_setup','rn_setup','secret-hash',1,?,?,'rc_setup')`, at, at + DAY);
     sql(`INSERT INTO runner_contacts(runner_id,machine_id,offers,last_seen_at,updated_at)
-      VALUES ('rn_setup','secret-machine',?, ?, ?)`, JSON.stringify([{ id: 'claude-code', authenticated: true }]), at, at);
+      VALUES ('rn_setup','secret-machine',?, ?, ?)`, JSON.stringify([offeredHarness('claude-code')]), at, at);
   };
   const output = (when = at, status = 'completed', dryRun = 0) => {
     sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('agent_setup','a','built-in',1,?)", at);

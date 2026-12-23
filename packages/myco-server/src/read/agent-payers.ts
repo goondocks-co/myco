@@ -2,10 +2,11 @@ import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { offersAgentInstalled, type RunnerCredentialChoice, type RunnerFallbackNotice, type StoredKeyFailureNotice } from '@goondocks/myco-shared/runner-fleet';
 import type { ServerEnv } from '../core/adapters.js';
 import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
-import type { AgentWorkStanding } from '@goondocks/myco-shared/agent-work';
+import type { AgentWorkStanding, FixedAgentWork } from '@goondocks/myco-shared/agent-work';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { readWorkerFleet, type WorkerFleetRow } from '../core/worker-contacts.js';
-import { EXTRACTION_TASK } from '../core/task-catalogue.js';
+import { EXTRACTION_TASK, TASK_EXECUTION_PROFILES } from '../core/task-catalogue.js';
+import { fixedTaskHarness } from '../core/execution-profile.js';
 
 /** One registered runner that offers an agent, and the sign-in it uses for it: null where it must be chosen again. */
 export interface AgentPayer { id: string; name: string; choice: RunnerCredentialChoice | null }
@@ -18,6 +19,18 @@ export interface AgentPayers {
    * where it waits) and its standing for every kind of agent work, from the evaluator the claim uses.
    */
   today: Array<{ id: string; name: string; connected: boolean; agent: string | null; work: AgentWorkStanding[] }>;
+  /** The kinds of agent work fixed to one agent, which no other agent takes over. */
+  fixed: FixedAgentWork[];
+}
+
+/** Each agent some kind of work is fixed to, with those kinds, from the task registry. */
+function fixedAgentWork(): FixedAgentWork[] {
+  const fixed = new Map<string, string[]>();
+  for (const task of Object.keys(TASK_EXECUTION_PROFILES)) {
+    const agent = fixedTaskHarness(task);
+    if (agent !== null) fixed.set(agent, [...(fixed.get(agent) ?? []), task]);
+  }
+  return [...fixed].map(([agent, tasks]) => ({ agent, tasks }));
 }
 
 /** Every registered runner, of every page, whose last report offers `agent` installed, with its sign-in for it. */
@@ -51,5 +64,5 @@ export async function readAgentPayers(env: ServerEnv, now: number): Promise<Agen
       ...(isStoredKeyFailure(availability) ? { storedFailure: availability } : {}),
       ...(fallbacks.length === 0 ? {} : { fallbacks }), ...(waiting.length === 0 ? {} : { waiting }) };
   }));
-  return { agents: agents.filter((entry): entry is NonNullable<typeof entry> => entry !== null), today };
+  return { agents: agents.filter((entry): entry is NonNullable<typeof entry> => entry !== null), today, fixed: fixedAgentWork() };
 }

@@ -1,4 +1,5 @@
 import { launchParentSession } from '@myco/member/session-lineage.js';
+import { offeredHarness } from '../myco-server/helpers/offered-harness.ts';
 import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
 /**
  * The screens fixture: a production-shaped Deployment with no production data.
@@ -890,7 +891,7 @@ function seedRunners(databasePath: string, now: number): void {
   // Whether a runner is online is judged against the server's own clock, which runs ahead of the fixture's.
   const realNow = Date.now();
   try {
-    const offers = JSON.stringify([{ id: 'claude-code', authenticated: true }, { id: 'codex', authenticated: true }, { id: 'cursor', authenticated: false }]);
+    const offers = JSON.stringify([offeredHarness('claude-code'), offeredHarness('codex'), { id: 'cursor', authenticated: false }]);
     for (const runner of RUNNERS) {
       const seenAt = realNow - runner.seenAgo;
       sqlite.query(`INSERT INTO runners (id, name, state, created_at, created_by_member, removed_at, last_contact_at, machine_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)

@@ -50,8 +50,8 @@ export function payerWords(agent: string, payer: RunnerSignInSource, runner: str
   return slot == null ? 'a stored key' : `your stored ${secretSlotLabel(slot)} key, billed for use`;
 }
 
-/** The kinds of work an agent is fixed to, so no other agent takes them. */
-export const FIXED_AGENT_WORK: Readonly<Record<string, readonly string[]>> = { 'claude-code': ['curate-spores', 'curate-plans'] };
+/** Kinds of agent work fixed to one agent, so no other agent takes them over. */
+export interface FixedAgentWork { agent: string; tasks: string[] }
 
 /** One sentence on the rule that moves work between agents, by how many are named. */
 export function agentRuleWords(order: readonly string[]): string {

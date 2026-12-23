@@ -129,7 +129,7 @@ describe('task description registry gates', () => {
     const { descriptionProfile } = await import('@myco-server-worker/read/task-descriptions.js');
     const setting = (values: Record<string, unknown>) => new Map(Object.entries(values).map(([key, value]) => [key, JSON.stringify(value)]));
     expect(descriptionProfile('extract-curate', setting({ 'worker.harness_fallback': ['claude-code'] }))).toMatchObject({ tier: 'default', profiles: expect.arrayContaining([expect.objectContaining({ harness: 'claude-code', model: 'sonnet' })]) });
-    expect(descriptionProfile('extract-curate', setting({ 'worker.harness': 'codex' }))).toMatchObject({ tier: 'default', profiles: [expect.objectContaining({ harness: 'codex', model: null })] });
+    expect(descriptionProfile('extract-curate', setting({ 'worker.harness': 'codex' }))).toMatchObject({ tier: 'default', profiles: [expect.objectContaining({ harness: 'codex', model: 'gpt-6.2-sol' })] });
     expect(descriptionProfile('extract-curate', setting({ 'worker.harness': 'codex', 'agent.tasks': { 'extract-curate': { harness: 'claude-code', model: 'claude-sonnet-4-6', reasoningLevel: 'high' } } }))).toMatchObject({ tier: 'high', profiles: [expect.objectContaining({ harness: 'claude-code', model: 'claude-sonnet-4-6', effort: 'high' })] });
     expect(descriptionProfile('extract-curate', new Map([['agent.tasks', 'broken']]))).toMatchObject({ tier: null, profiles: [] });
   });

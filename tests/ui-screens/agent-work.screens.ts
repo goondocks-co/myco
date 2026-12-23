@@ -16,6 +16,7 @@ const PAYERS = {
     ...['extract-curate', 'turn-cards', 'canopy-map'].map((task) => ({ task, next: 'codex', payer: 'own', passed, ...(task === 'extract-curate' ? { running: 'codex' } : {}) })),
     ...['curate-spores', 'curate-plans'].map((task) => ({ task, next: null, passed })),
   ] }],
+  fixed: [{ agent: 'claude-code', tasks: ['curate-spores', 'curate-plans'] }],
 };
 
 /** The server's own settings with Claude Code chosen and Codex as its backup. */

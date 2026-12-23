@@ -144,7 +144,8 @@ export async function withInstallationVerdicts(detected: readonly DetectedHarnes
   } catch (error) {
     refusal = `Myco can't read where Codex is installed: ${error instanceof Error ? error.message : String(error)}`;
   }
-  return refusal === null ? [...detected] : detected.map(harness => harness.id !== 'codex' || !harness.installed ? harness
+  const { codexDriver } = await import('@myco/runner/drivers/codex.js');
+  return refusal === null ? [...detected] : detected.map(harness => harness.id !== codexDriver.id || !harness.installed ? harness
     : { ...harness, authenticated: false, unavailableReason: 'installation_refused', installationRefusal: refusal });
 }
 
