@@ -87,7 +87,9 @@ export interface RunnerRecord {
 const RUNNER_COLUMNS = 'id, name, state, revision, created_at AS createdAt, created_by_member AS createdBy, removed_at AS removedAt';
 const runnerRead = read<[runner: string], RunnerRecord>({ name: 'runners.read', sql: `SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = ?1` });
 export const readRunnerRecord = (db: RelationalStore, runnerId: string): Promise<RunnerRecord | null> => first(db, runnerRead.bind(runnerId));
-const acceptsWork = read<[runner: string], { one: number }>({ name: 'runners.acceptsWork', sql: `SELECT 1 AS one FROM runners WHERE id = ?1 AND state = 'enabled'` });
+/** Whether the runner `id` may be given new work, a job or a test: neither paused nor removed. */
+export const RUNNER_TAKES_WORK = (id: string): string => `EXISTS (SELECT 1 FROM runners claimant WHERE claimant.id = ${id} AND claimant.state = 'enabled')`;
+const acceptsWork = read<[runner: string], { one: number }>({ name: 'runners.acceptsWork', sql: `SELECT 1 AS one WHERE ${RUNNER_TAKES_WORK('?1')}` });
 export const runnerAcceptsNewWork = async (db: RelationalStore, runnerId: string): Promise<boolean> => await first(db, acceptsWork.bind(runnerId)) !== null;
 const ofRegistration = read<[request: string], { id: string; name: string }>({ name: 'runners.ofRegistration', sql: 'SELECT id, name FROM runners WHERE registration_id = ?1' });
 export const registeredRunner = (db: RelationalStore, requestId: string): Promise<{ id: string; name: string } | null> => first(db, ofRegistration.bind(requestId));

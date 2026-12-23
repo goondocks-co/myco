@@ -131,10 +131,9 @@ export const lastWorked = (list: Pick<RunnerList, 'proofs'>, entry: Pick<ListEnt
   list.proofs.reduce<number | null>((latest, proof) => proof.worked && proof.loginId === entry.login.id && proof.agent === entry.agent && proof.version === entry.login.version
     ? Math.max(latest ?? 0, proof.at) : latest, null);
 
-/** The failure that keeps a job from an entry it already tried: gone once the login really worked since, or was replaced. */
-export function stillTried(tried: readonly TriedEntry[], list: Pick<RunnerList, 'proofs'>, entry: ListEntry): TriedEntry | null {
+/** The failure that keeps a job from an entry it already tried: gone once its login no longer stands down here, or was replaced. */
+export function stillTried(tried: readonly TriedEntry[], list: Pick<RunnerList, 'runnerId' | 'health'>, entry: ListEntry): TriedEntry | null {
   // A refused model is proven refused beside the login, and another model may be chosen meanwhile.
   const last = tried.filter(row => row.entry === entry.id && loginHoldFailure(row.reason) !== null).at(-1);
-  if (last === undefined || last.version !== entry.login.version) return null;
-  return (lastWorked(list, entry) ?? 0) > last.at ? null : last;
+  return last === undefined || last.version !== entry.login.version || standingDown(list, entry.login) === null ? null : last;
 }

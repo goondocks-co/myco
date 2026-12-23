@@ -4,6 +4,9 @@ import { DRAFT_LOGIN_MS } from '@goondocks/myco-shared/agents-list';
 import type { RelationalStore } from '../../core/adapters.js';
 import { BUDGET_WINDOW_MS } from '../../core/budget-policy.js';
 import { assertion, commit, first, read, refusalCode, refused, write, type Bound } from '../index.js';
+import { RUNNER_TAKES_WORK } from '../runners/registration.js';
+import { CLAIM_SELECTION_REFUSED } from '../runs/claim-refusals.js';
+import { loginUsable, reserveRecheck, USABLE, type LoginVersion } from './health.js';
 
 /** What one test may cost where nothing says what it did: a short question on an agent's own instructions. */
 export const TEST_ESTIMATE_USD = 0.05;
@@ -29,17 +32,23 @@ const next = read<[runner: string, now: number], TestRow & { sealedName: string 
     WHERE t.runner_id=?1 AND t.state IN ('waiting','running') AND t.state='waiting' AND t.ends_at>?2 ORDER BY t.created_at LIMIT 1` });
 export const nextTest = (db: RelationalStore, runner: string, now: number): Promise<(TestRow & { sealedName: string | null }) | null> => first(db, next.bind(runner, now));
 
-const TEST_TAKEN = refusalCode('agent_test_taken');
-const waiting = assertion<[id: string]>({ name: 'agents.testWaits', refusal: TEST_TAKEN, when: `EXISTS (SELECT 1 FROM agent_tests WHERE id=?1 AND state='waiting')` });
+const waiting = assertion<[id: string, runner: string, now: number]>({ name: 'agents.testWaits', refusal: CLAIM_SELECTION_REFUSED,
+  when: `EXISTS (SELECT 1 FROM agent_tests WHERE id=?1 AND runner_id=?2 AND state='waiting' AND ends_at>?3) AND ${RUNNER_TAKES_WORK('?2')}` });
 const take = write<[id: string, now: number, ends: number, agentVersion: string | null]>({ name: 'agents.takeTest', sql:
   `UPDATE agent_tests SET state='running',claimed_at=?2,ends_at=?3,agent_version=?4,cost_usd=${TEST_ESTIMATE_USD} WHERE id=?1 AND state='waiting'` });
-/** False where another claim took it first. */
-export async function takeTest(db: RelationalStore, id: string, claim: { now: number; endsAt: number; agentVersion: string | null }, ...with_: Bound[]): Promise<boolean> {
-  try { await commit(db, waiting.bind(id), take.bind(id, claim.now, claim.endsAt, claim.agentVersion), ...with_); return true; } catch (error) {
-    if (refused(error, TEST_TAKEN)) return false;
+/** False where the test no longer waits for this runner, the runner takes no work, or its login may not be handed out as it was opened. */
+export async function takeTest(db: RelationalStore, id: string, claim: { runner: string; login: LoginVersion; now: number; endsAt: number; agentVersion: string | null }): Promise<boolean> {
+  const { runner, login, now } = claim;
+  try { await commit(db, waiting.bind(id, runner, now), loginUsable(login, now), take.bind(id, now, claim.endsAt, claim.agentVersion), reserveRecheck(id, login, now)); return true; } catch (error) {
+    if (refused(error, CLAIM_SELECTION_REFUSED)) return false;
     throw error;
   }
 }
+
+const refuse = write<[id: string, problem: string, now: number, unopened: number]>({ name: 'agents.refuseTest', sql: `UPDATE agent_tests SET state='failed',problem=?2,finished_at=?3
+  WHERE id=?1 AND state='waiting' AND (?4 OR NOT (${USABLE('login_id', '(SELECT l.sealed_name FROM logins l WHERE l.id=login_id)', 'version', '?3')}))` });
+/** Ends a waiting test whose login did not open, or may no longer be handed out. */
+export const refuseTest = (id: string, problem: string, unopened: boolean, now: number): Bound => refuse.bind(id, problem, now, Number(unopened));
 
 const NOT_HELD = refusalCode('agent_test_not_held');
 const holds = assertion<[id: string, runner: string, now: number]>({ name: 'agents.testHeld', refusal: NOT_HELD, when: `EXISTS (SELECT 1 FROM agent_tests WHERE id=?1 AND runner_id=?2 AND state='running' AND ends_at>?3)` });
@@ -58,8 +67,9 @@ export async function reportTest(db: RelationalStore, id: string, runner: string
   }
 }
 
-const extend = write<[login: string, until: number]>({ name: 'agents.keepDraft', sql: 'UPDATE logins SET draft_until=?2 WHERE id=?1 AND draft_until IS NOT NULL AND draft_until<?2' });
-/** A sign-in made while a person approved it is kept as long as any new login is, from when it was made. */
+const extend = write<[login: string, until: number]>({ name: 'agents.keepDraft', sql:
+  'UPDATE logins SET draft_until=MAX(?2,COALESCE(draft_until,0)),removed_at=NULL WHERE id=?1 AND (draft_until IS NOT NULL OR removed_at IS NOT NULL)' });
+/** A login no list has yet, or has any more, can be saved for the full time from when a test found it working. */
 export const keepDraft = (login: string, now: number): Bound => extend.bind(login, now + DRAFT_LOGIN_MS);
 
 const overdue = write<[now: number, problemPrefix: string]>({ name: 'agents.endOverdueTests', sql:
