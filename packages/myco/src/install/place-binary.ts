@@ -130,6 +130,25 @@ function syncDirectory(dir: string): void {
   }
 }
 
+/** How many times a folder Windows still holds is deleted again, waiting a little longer each time (about 1.4 s in all). */
+const STAGING_RETRIES = 7;
+const STAGING_WAIT_MS = 50;
+
+/**
+ * Remove the folder a placement worked in. Windows can hold it for a moment after a program in it has run, and Bun
+ * ignores `rmSync`'s own retry options. One that stays held is left behind: by then the placement has its own answer,
+ * and what is left over never changes it.
+ */
+function removeStaging(staging: string, platform: NodeJS.Platform): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try { fs.rmSync(staging, { recursive: true, force: true }); return; }
+    catch {
+      if (platform !== 'win32' || attempt >= STAGING_RETRIES) return;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, STAGING_WAIT_MS * (attempt + 1));
+    }
+  }
+}
+
 /**
  * Put the executable at `src` at `dest`, which may be running.
  *
@@ -137,8 +156,9 @@ function syncDirectory(dir: string): void {
  * synced to disk, and replace `dest` by one rename, so `dest` is always either
  * the program it held or the whole new one. `move` renames `src` there rather than
  * copying it. `ready`, when given, must pass on the temporary file first; a
- * refusal leaves `dest` untouched. Throws on any failure, with the temporary
- * file removed; with `move`, `src` is gone either way.
+ * refusal leaves `dest` untouched. Throws on any failure to place it, with the
+ * temporary file removed where the system allows; with `move`, `src` is gone
+ * either way.
  */
 export function placeExecutable(
   src: string,
@@ -162,8 +182,6 @@ export function placeExecutable(
       throw new ExecutableVerificationError(`${src} does not run on this machine: ${probe.detail}`);
     }
     fs.renameSync(tmp, dest);
-  } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
-  }
+  } finally { removeStaging(staging, platform); }
   if (platform !== 'win32') syncDirectory(dir);
 }

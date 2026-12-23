@@ -3,7 +3,7 @@
  * signed again only when its own signature does not verify, and swapped in by
  * one rename so the destination is never a partial program.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,6 +100,19 @@ describe('placing a program', () => {
     expect(judged).toEqual(['myco']);
     expect(fs.readdirSync(path.dirname(to))).toEqual(['myco']);
     expect(fs.existsSync(path.join(scratch, 'new-myco'))).toBe(true);
+  });
+
+  it('is placed although Windows holds the folder it worked in, for a moment or for good', () => {
+    const remove = fs.rmSync;
+    for (const held of [2, Infinity]) {
+      const src = path.join(scratch, 'new'), dir = path.join(scratch, `held-${held}`), dest = path.join(dir, 'myco');
+      fs.writeFileSync(src, 'new program');
+      let tries = 0;
+      const rm = spyOn(fs, 'rmSync').mockImplementation((...args) => { if (tries++ < held) throw new Error('EBUSY'); remove(...args); });
+      try { placeExecutable(src, dest, { platform: 'win32' }); } finally { rm.mockRestore(); }
+      expect(fs.readFileSync(dest, 'utf8')).toBe('new program');
+      expect(fs.readdirSync(dir)).toHaveLength(held === Infinity ? 2 : 1);
+    }
   });
 
   it('leaves the destination as it was when the new program does not run', () => {

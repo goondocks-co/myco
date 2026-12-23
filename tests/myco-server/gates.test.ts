@@ -665,7 +665,7 @@ describe('gates', () => {
     expect(admitted).toEqual([]);
   });
 
-  it('refuses a member who is not an admin on every admin route, before its handler, and on no other session route (#1491)', async () => {
+  it.each(['member', 'admin'] as const)('answers a signed-in %s on every session route, refusing a member who is not an admin on each admin route before its handler and nowhere else (#1491)', async (who) => {
     const { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } = await import('./helpers/owner.js');
     const now = Date.now();
     const refused: string[] = [];
@@ -673,23 +673,21 @@ describe('gates', () => {
     for (const r of ROUTES) {
       if (r.auth !== 'session' || r.authority === 'account') continue;
       const path = r.path.replace('{projectId}', 'proj_1').replace('{sessionId}', 's1').replace('{promptId}', '00000000-0000-7000-8000-000000000001').replace('{planKey}', '00000000-0000-5000-8000-000000000002').replace('{runId}', 'r1').replace('{memberId}', 'mem_machine_2').replace('{grantId}', 'eg_x').replace('{id}', 'x').replace('{child}', 'prompts').replace('{key}', 'a'.repeat(64)).replace(/\{[A-Za-z]+\}/g, 'x');
-      for (const who of ['member', 'admin'] as const) {
-        const e = sqliteEnv({ workerLogin: true });
-        seedMemberRoleAccount(e.sqlite);
-        const cookie = await ownerCookie(e.db, now, who === 'member' ? MEMBER_SUB : undefined);
-        const res = await worker.fetch(
-          new Request(`https://s${path}`, { method: r.method, headers: { cookie, 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' }, body: r.method === 'GET' ? undefined : '{}' }),
-          { ...e.env, ...OWNER_ENV },
-        );
-        const body = res.status === 403 ? await res.json() as { error?: string } : null;
-        const label = `${who} ${r.method} ${r.path}`;
-        (body?.error === 'not_admin' ? refused : admitted).push(label); e.sqlite.close();
-      }
+      const e = sqliteEnv({ workerLogin: true });
+      seedMemberRoleAccount(e.sqlite);
+      const cookie = await ownerCookie(e.db, now, who === 'member' ? MEMBER_SUB : undefined);
+      const res = await worker.fetch(
+        new Request(`https://s${path}`, { method: r.method, headers: { cookie, 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' }, body: r.method === 'GET' ? undefined : '{}' }),
+        { ...e.env, ...OWNER_ENV },
+      );
+      const body = res.status === 403 ? await res.json() as { error?: string } : null;
+      const label = `${who} ${r.method} ${r.path}`;
+      (body?.error === 'not_admin' ? refused : admitted).push(label); e.sqlite.close();
     }
     const adminRoutes = ROUTES.filter((r) => r.auth === 'session' && r.authority === 'admin').map((r) => `member ${r.method} ${r.path}`).sort();
     expect(adminRoutes.length).toBeGreaterThan(0);
-    expect(refused.sort()).toEqual(adminRoutes);
-    expect(admitted.filter((l) => l.startsWith('admin ')).length).toBe(ROUTES.filter((r) => r.auth === 'session' && r.authority !== 'account').length);
+    expect(refused.sort()).toEqual(who === 'member' ? adminRoutes : []);
+    if (who === 'admin') expect(admitted.length).toBe(ROUTES.filter((r) => r.auth === 'session' && r.authority !== 'account').length);
   });
 
   it('answers an admin the Deployment settings with every URL whole (#1491)', async () => {

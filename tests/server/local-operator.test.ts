@@ -441,170 +441,169 @@ it.skipIf(process.platform === 'win32')('a script binds without pickup, repairs 
   } finally { setPluginVersion(original); }
 });
 
-it.skipIf(process.platform === 'win32')('settles native requests from the volume through interruption, lost evidence and changed owners', async () => {
+it.skipIf(process.platform === 'win32').each(['pending', 'missing', 'different attempt', 'another generation', 'changed target', 'rebound',
+  'reserve', 'intent', 'switch', 'stop', 'migrated', 'running', 'published', 'forward', 'reported', 'restored',
+])('settles native requests from the volume through interruption, lost evidence and changed owners: %s', async (phase) => {
   const original = getPluginVersion(), old = '2.0.0', release = '2.0.1';
   const { attemptFile } = operatorState('local');
   const digest = createHash('sha256').update(script).digest('hex');
   try {
     setPluginVersion(old);
-    for (const phase of ['pending', 'missing', 'different attempt', 'another generation', 'changed target', 'rebound',
-      'reserve', 'intent', 'switch', 'stop', 'migrated', 'running', 'published', 'forward', 'reported', 'restored']) {
-      const f = fixture();
-      using sqlite = new Database(f.paths.databasePath);
-      const local = { ...f.deps, service: { platform: 'win32' as const, runner: f.platform.runner },
-        fetchImpl: Object.assign(async () => Response.json({ ok: true, release: localProgram(f.home)!.release }), { preconnect() {} }) };
-      const options = { mycoHome: f.home, local, settings: async () => ({}), ...published(release) };
-      await startLocalService(f.spec, origin, local, 'install');
-      const owner = { ...localTarget(f.home, local), fingerprint: 'bound', memberId: 'owner', machineId: 'here',
-        servingVersion: old, servingRelease: old, automaticPickup: true };
-      const bind = () => sqlite.run(renderOperatorSql(bindOperatorSql(owner, Date.now(), row().generation ? row() : null)));
-      const row = () => sqlite.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
-      bind();
-      const binding = { ...owner, generation: row().generation };
-      bindingFile.write(f.home, binding);
-      const id = 'request', attempt = randomUUID(), channel = 'stable';
-      const program = operatorProgram(f.home, release);
-      fs.mkdirSync(path.dirname(program), { recursive: true });
-      fs.writeFileSync(program, script, { mode: 0o755 });
-      const job = { ...binding, id, attempt, channel, release, program, digest, v: 1, protocol: SERVER_UPDATE_PROTOCOL } as const;
-      if (phase !== 'missing') attemptFile.write(f.home, phase === 'changed target' ? { ...job, deployment: 'elsewhere' } : job);
-      if (phase === 'another generation') bind();
-      if (phase === 'published') sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'owner')");
-      sqlite.run(renderOperatorSql(personRequest(row(), { release, channel }, id, Date.now(), owner.memberId)));
-      const results = () => sqlite.query('SELECT state,attempt,result,successor FROM server_update_requests').all();
-      const recover = () => operateServer(options, 'recover');
-      if (['different attempt', 'another generation', 'missing', 'rebound', 'restored'].includes(phase)) {
-        sqlite.run(renderOperatorSql(acceptServerUpdateSql({ ...job, ...row(),
-          attempt: phase === 'different attempt' ? randomUUID() : attempt }, Date.now())!));
-        if (phase === 'rebound') {
-          sqlite.run(renderOperatorSql(reportServerUpdateSql(job, { result: 'abandoned', reason: 'abandoned' }, Date.now())));
-          bind();
-          await recover();
-          expect(attemptFile.read(f.home)).toBeNull();
-          expect(results()).toMatchObject([{ result: 'abandoned' }]);
-          continue;
-        }
-        if (phase === 'restored') {
-          attemptFile.write(f.home, { ...job, restart: true, beforeSchema: SERVER_SCHEMA_VERSION, failed: true });
-          await recover();
-          expect(results()).toMatchObject([{ result: 'failed', attempt }]);
-          continue;
-        }
-      }
-      if (['different attempt', 'another generation', 'changed target'].includes(phase)) {
-        await expect(recover()).rejects.toThrow(phase === 'changed target' ? 'no longer matches' : 'Machine here');
-        expect(!!attemptFile.read(f.home)).toBe(phase !== 'another generation');
-        expect(row().servingRelease).toBe(old);
-        continue;
-      }
-      const detach = () => {
-        f.platform.dispose();
-        f.platform.running.clear();
-        f.platform.loaded.clear();
-      };
-      detach();
-      const state = path.join(f.home, 'service-state');
-      fs.writeFileSync(state, 'live');
-      if (!['pending', 'missing', 'reported'].includes(phase)) {
-        if (phase === 'migrated') sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
-        fs.writeFileSync(state, 'interrupt-' + (phase === 'forward' ? 'published' : phase));
-        await expect(recover()).rejects.toThrow('interrupted');
-        expect(results()).toMatchObject([{ state: 'accepted', attempt, result: null }]);
-        expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
-        expect(row().servingRelease).toBe(old);
-        expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow('accepted request');
-      }
-      if (phase === 'reserve') {
-        fs.writeFileSync(state, 'interrupt-confirmed');
-        await expect(operateServer(options, 'manual')).rejects.toThrow('interrupted');
-        expect(localProgram(f.home)?.release).toBe(release);
-      }
-      if (phase === 'missing') {
-        const fresh = fixture();
-        fs.writeFileSync(fresh.paths.databasePath, sqlite.serialize());
-        fs.writeFileSync(path.join(fresh.home, 'service-state'), 'down');
-        const restored = { ...options, mycoHome: fresh.home, local: { ...fresh.deps,
-          fetchImpl: Object.assign(async () => Response.json({ ok: true, release }), { preconnect() {} }) },
-          ask: async () => 'yes', setAutomatic: async () => {} };
-        using copy = new Database(fresh.paths.databasePath);
-        copy.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim',?)", [JSON.stringify({ owner: attempt, operation: 'update', claimed_at: 0 })]);
-        await expect(operateServer(restored, 'manual')).rejects.toThrow('Recover a self-hosted update');
-        copy.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-        await operateServer(restored, 'manual');
-        expect(copy.query('SELECT result FROM server_update_requests').get()).toEqual({ result: 'abandoned' });
-        writeDeploymentMembership({ serverUrl: origin, machineId: 'new', memberId: 'admin', token: 'A'.repeat(43),
-          joinedAt: 1, updatedAt: 1 }, { mycoHome: fresh.home });
-        await startLocalService(fresh.spec, origin, restored.local, 'install');
-        expect(localProgram(fresh.home)?.release).toBe(release);
-        await operateServer(restored, 'manual');
-        expect(bindingFile.read(fresh.home)?.machineId).toBe('new');
-        expect(copy.query('SELECT machine_id FROM server_operator').get()).toEqual({ machine_id: 'new' });
-        await expect(recover()).rejects.toThrow('myco server update --target local');
-        expect(attemptFile.read(f.home)).toBeNull();
-        expect(results()).toMatchObject([{ state: 'accepted', attempt }]);
-        fs.writeFileSync(resolveMachineIdPath(f.home), 'replacement');
-        await expect(startLocalService(f.spec, origin, local, 'install')).rejects.toThrow('uninstall');
-        uninstallService(f.spec, local.service);
-        await startLocalService(f.spec, origin, local, 'install');
-        const interactive = { ...options, ask: async () => 'yes', setAutomatic: async () => {},
-          releases: async () => (await options.releases()).map(r => ({ ...r, tag_name: 'myco/v' + old })) };
-        await operateServer(interactive, 'manual');
-        expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'no_update' }]);
-        continue;
-      }
-      if (phase === 'published' || phase === 'forward') {
-        await startLocalService(f.spec, origin, local, 'install');
-        setPluginVersion(release);
-        try {
-          await expect(runServerProgram({ ...options, settings: async () => { throw new Error('unauthorized'); } }, attempt))
-            .rejects.toThrow('myco login');
-          expect(results()).toMatchObject([{ state: 'accepted', result: 'recovery_needed' }]);
-          const answers = [
-            { device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 5 },
-            { joined: true, memberId: 'owner', token: MYCO_TOKENS.member.format('a'.repeat(43)), tokenId: 'mt_device',
-              expiresAt: Date.now() + 100000, role: 'admin', projectId: null },
-          ];
-          expect(await login([origin, '--no-agents'], { mycoHome: f.home, machineId: 'here', cwd: f.root,
-            sleep: async () => {}, stdout: () => {}, fetch: Object.assign(async () => Response.json(answers.shift() ?? {}), { preconnect() {} }) })).toBe(true);
-          if (phase === 'forward') {
-            const later = published('2.1.0');
-            await operateServer({ ...options, ...later, binary: { ...later.binary, download: async (url, dest) => {
-              detach();
-              await later.binary.download(url, dest);
-            } } }, 'manual');
-            expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'updated', successor: '2.1.0' }]);
-            continue;
-          }
-          await runServerProgram(options, attempt);
-          const older = { ...local, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: old }), { preconnect() {} }) };
-          await operateServer({ ...options, local: older }, 'daily');
-          expect(row().servingRelease).toBe(old);
-          expect(results()).toHaveLength(1);
-          await operateServer(options, 'recover');
-        } finally { setPluginVersion(old); detach(); }
-      } else await recover();
-      if (phase === 'reported') {
-        for (const mode of ['source', 'rollback'] as const) {
-          await expect(withOperatorLock(f.home, 'local', () => settleAttempt(operatorFor(options), options, mode)))
-            .rejects.toThrow('does not support');
-        }
-        attemptFile.write(f.home, job);
-        await startLocalService(f.spec, origin, local, 'install');
+    const f = fixture();
+    using sqlite = new Database(f.paths.databasePath);
+    const local = { ...f.deps, service: { platform: 'win32' as const, runner: f.platform.runner },
+      fetchImpl: Object.assign(async () => Response.json({ ok: true, release: localProgram(f.home)!.release }), { preconnect() {} }) };
+    const options = { mycoHome: f.home, local, settings: async () => ({}), ...published(release) };
+    await startLocalService(f.spec, origin, local, 'install');
+    const owner = { ...localTarget(f.home, local), fingerprint: 'bound', memberId: 'owner', machineId: 'here',
+      servingVersion: old, servingRelease: old, automaticPickup: true };
+    const bind = () => sqlite.run(renderOperatorSql(bindOperatorSql(owner, Date.now(), row().generation ? row() : null)));
+    const row = () => sqlite.query<Observation, []>(renderOperatorSql(operatorSnapshotSql())).get()!;
+    bind();
+    const binding = { ...owner, generation: row().generation };
+    bindingFile.write(f.home, binding);
+    const id = 'request', attempt = randomUUID(), channel = 'stable';
+    const program = operatorProgram(f.home, release);
+    fs.mkdirSync(path.dirname(program), { recursive: true });
+    fs.writeFileSync(program, script, { mode: 0o755 });
+    const job = { ...binding, id, attempt, channel, release, program, digest, v: 1, protocol: SERVER_UPDATE_PROTOCOL } as const;
+    if (phase !== 'missing') attemptFile.write(f.home, phase === 'changed target' ? { ...job, deployment: 'elsewhere' } : job);
+    if (phase === 'another generation') bind();
+    if (phase === 'published') sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'owner')");
+    sqlite.run(renderOperatorSql(personRequest(row(), { release, channel }, id, Date.now(), owner.memberId)));
+    const results = () => sqlite.query('SELECT state,attempt,result,successor FROM server_update_requests').all();
+    const recover = () => operateServer(options, 'recover');
+    if (['different attempt', 'another generation', 'missing', 'rebound', 'restored'].includes(phase)) {
+      sqlite.run(renderOperatorSql(acceptServerUpdateSql({ ...job, ...row(),
+        attempt: phase === 'different attempt' ? randomUUID() : attempt }, Date.now())!));
+      if (phase === 'rebound') {
+        sqlite.run(renderOperatorSql(reportServerUpdateSql(job, { result: 'abandoned', reason: 'abandoned' }, Date.now())));
+        bind();
         await recover();
-        detach();
+        expect(attemptFile.read(f.home)).toBeNull();
+        expect(results()).toMatchObject([{ result: 'abandoned' }]);
+        return;
       }
-      expect(row().servingRelease).toBe(release);
-      expect(results()).toEqual([{ state: 'settled', attempt, result: 'updated', successor: release }]);
+      if (phase === 'restored') {
+        attemptFile.write(f.home, { ...job, restart: true, beforeSchema: SERVER_SCHEMA_VERSION, failed: true });
+        await recover();
+        expect(results()).toMatchObject([{ result: 'failed', attempt }]);
+        return;
+      }
+    }
+    if (['different attempt', 'another generation', 'changed target'].includes(phase)) {
+      await expect(recover()).rejects.toThrow(phase === 'changed target' ? 'no longer matches' : 'Machine here');
+      expect(!!attemptFile.read(f.home)).toBe(phase !== 'another generation');
+      expect(row().servingRelease).toBe(old);
+      return;
+    }
+    const detach = () => {
+      f.platform.dispose();
+      f.platform.running.clear();
+      f.platform.loaded.clear();
+    };
+    detach();
+    const state = path.join(f.home, 'service-state');
+    fs.writeFileSync(state, 'live');
+    if (!['pending', 'missing', 'reported'].includes(phase)) {
+      if (phase === 'migrated') sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION - 1)]);
+      fs.writeFileSync(state, 'interrupt-' + (phase === 'forward' ? 'published' : phase));
+      await expect(recover()).rejects.toThrow('interrupted');
+      expect(results()).toMatchObject([{ state: 'accepted', attempt, result: null }]);
+      expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
+      expect(row().servingRelease).toBe(old);
+      expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow('accepted request');
+    }
+    if (phase === 'reserve') {
+      fs.writeFileSync(state, 'interrupt-confirmed');
+      await expect(operateServer(options, 'manual')).rejects.toThrow('interrupted');
+      expect(localProgram(f.home)?.release).toBe(release);
+    }
+    if (phase === 'missing') {
+      const fresh = fixture();
+      fs.writeFileSync(fresh.paths.databasePath, sqlite.serialize());
+      fs.writeFileSync(path.join(fresh.home, 'service-state'), 'down');
+      const restored = { ...options, mycoHome: fresh.home, local: { ...fresh.deps,
+        fetchImpl: Object.assign(async () => Response.json({ ok: true, release }), { preconnect() {} }) },
+        ask: async () => 'yes', setAutomatic: async () => {} };
+      using copy = new Database(fresh.paths.databasePath);
+      copy.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim',?)", [JSON.stringify({ owner: attempt, operation: 'update', claimed_at: 0 })]);
+      await expect(operateServer(restored, 'manual')).rejects.toThrow('Recover a self-hosted update');
+      copy.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+      await operateServer(restored, 'manual');
+      expect(copy.query('SELECT result FROM server_update_requests').get()).toEqual({ result: 'abandoned' });
+      writeDeploymentMembership({ serverUrl: origin, machineId: 'new', memberId: 'admin', token: 'A'.repeat(43),
+        joinedAt: 1, updatedAt: 1 }, { mycoHome: fresh.home });
+      await startLocalService(fresh.spec, origin, restored.local, 'install');
+      expect(localProgram(fresh.home)?.release).toBe(release);
+      await operateServer(restored, 'manual');
+      expect(bindingFile.read(fresh.home)?.machineId).toBe('new');
+      expect(copy.query('SELECT machine_id FROM server_operator').get()).toEqual({ machine_id: 'new' });
+      await expect(recover()).rejects.toThrow('myco server update --target local');
       expect(attemptFile.read(f.home)).toBeNull();
-      if (phase === 'reported') {
-        for (const step of ['directory', 'secrets', 'schema', 'record']) {
-          expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths, reached => {
-            if (reached === step) throw new Error('interrupted');
-          })).toThrow('interrupted');
-          expect(createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths).applied).toBe(0);
-          expect(row().servingRelease).toBe(release);
-          expect(results()).toMatchObject([{ attempt, result: 'updated' }]);
+      expect(results()).toMatchObject([{ state: 'accepted', attempt }]);
+      fs.writeFileSync(resolveMachineIdPath(f.home), 'replacement');
+      await expect(startLocalService(f.spec, origin, local, 'install')).rejects.toThrow('uninstall');
+      uninstallService(f.spec, local.service);
+      await startLocalService(f.spec, origin, local, 'install');
+      const interactive = { ...options, ask: async () => 'yes', setAutomatic: async () => {},
+        releases: async () => (await options.releases()).map(r => ({ ...r, tag_name: 'myco/v' + old })) };
+      await operateServer(interactive, 'manual');
+      expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'no_update' }]);
+      return;
+    }
+    if (phase === 'published' || phase === 'forward') {
+      await startLocalService(f.spec, origin, local, 'install');
+      setPluginVersion(release);
+      try {
+        await expect(runServerProgram({ ...options, settings: async () => { throw new Error('unauthorized'); } }, attempt))
+          .rejects.toThrow('myco login');
+        expect(results()).toMatchObject([{ state: 'accepted', result: 'recovery_needed' }]);
+        const answers = [
+          { device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 5 },
+          { joined: true, memberId: 'owner', token: MYCO_TOKENS.member.format('a'.repeat(43)), tokenId: 'mt_device',
+            expiresAt: Date.now() + 100000, role: 'admin', projectId: null },
+        ];
+        expect(await login([origin, '--no-agents'], { mycoHome: f.home, machineId: 'here', cwd: f.root,
+          sleep: async () => {}, stdout: () => {}, fetch: Object.assign(async () => Response.json(answers.shift() ?? {}), { preconnect() {} }) })).toBe(true);
+        if (phase === 'forward') {
+          const later = published('2.1.0');
+          await operateServer({ ...options, ...later, binary: { ...later.binary, download: async (url, dest) => {
+            detach();
+            await later.binary.download(url, dest);
+          } } }, 'manual');
+          expect(results()).toMatchObject([{ result: 'abandoned' }, { result: 'updated', successor: '2.1.0' }]);
+          return;
         }
+        await runServerProgram(options, attempt);
+        const older = { ...local, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: old }), { preconnect() {} }) };
+        await operateServer({ ...options, local: older }, 'daily');
+        expect(row().servingRelease).toBe(old);
+        expect(results()).toHaveLength(1);
+        await operateServer(options, 'recover');
+      } finally { setPluginVersion(old); detach(); }
+    } else await recover();
+    if (phase === 'reported') {
+      for (const mode of ['source', 'rollback'] as const) {
+        await expect(withOperatorLock(f.home, 'local', () => settleAttempt(operatorFor(options), options, mode)))
+          .rejects.toThrow('does not support');
+      }
+      attemptFile.write(f.home, job);
+      await startLocalService(f.spec, origin, local, 'install');
+      await recover();
+      detach();
+    }
+    expect(row().servingRelease).toBe(release);
+    expect(results()).toEqual([{ state: 'settled', attempt, result: 'updated', successor: release }]);
+    expect(attemptFile.read(f.home)).toBeNull();
+    if (phase === 'reported') {
+      for (const step of ['directory', 'secrets', 'schema', 'record']) {
+        expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths, reached => {
+          if (reached === step) throw new Error('interrupted');
+        })).toThrow('interrupted');
+        expect(createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths).applied).toBe(0);
+        expect(row().servingRelease).toBe(release);
+        expect(results()).toMatchObject([{ attempt, result: 'updated' }]);
       }
     }
   } finally { setPluginVersion(original); }
