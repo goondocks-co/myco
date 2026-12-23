@@ -40,15 +40,15 @@ export function KeyForm({ name, onDone, onCancel }: { name: string; onDone: () =
   );
 }
 
-/** Stores or replaces one key in a dialog. `name` null keeps it closed. */
-export function KeyDialog({ name, replacing, onClose }: { name: string | null; replacing: boolean; onClose: () => void }) {
+/** Stores or replaces one key in a dialog. `name` null keeps it closed; `onSaved` runs once the key is stored. */
+export function KeyDialog({ name, replacing, onClose, onSaved }: { name: string | null; replacing: boolean; onClose: () => void; onSaved?: () => void }) {
   return (
     <Dialog open={name !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
         title={name === null ? '' : `${replacing ? 'Replace' : 'Add'} the ${keyLabel(name)}`}
         description="The key is stored and never shown again. Work that uses it bills to the account it belongs to."
       >
-        {name !== null && <KeyForm name={name} onDone={onClose} onCancel={onClose} />}
+        {name !== null && <KeyForm name={name} onDone={() => { onSaved?.(); onClose(); }} onCancel={onClose} />}
       </DialogContent>
     </Dialog>
   );

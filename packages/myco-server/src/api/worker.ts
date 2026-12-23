@@ -1,6 +1,6 @@
 import { leasedRepository, leaseOperation, runnerOperation, workClaim } from '../auth/operation-handler.js';
 import { finishedRun } from '@goondocks/myco-shared/vocabulary';
-import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
+import { isOfferUnavailableReason, parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
 
 import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/worker-usage';
@@ -39,7 +39,7 @@ function offered(value: unknown): OfferedHarness[] {
     const { id, installed, authenticated, profile, unavailableReason, signInFailure, version } = entry as Record<string, unknown>;
     const capability = offeredProfile(profile);
     const agentVersion = agentVersionOf(version);
-    if (typeof id === 'string' && HARNESS_ID_SHAPE.test(id)) out.push({ id, ...(installed === undefined ? {} : { installed: installed === true }), authenticated: authenticated === true, ...(unavailableReason === 'login_missing' ? { unavailableReason, signInFailure: parseHarnessSignInFailure(signInFailure) } : {}), ...(capability === undefined ? {} : { profile: capability }), ...(agentVersion === undefined ? {} : { version: agentVersion }) });
+    if (typeof id === 'string' && HARNESS_ID_SHAPE.test(id)) out.push({ id, ...(installed === undefined ? {} : { installed: installed === true }), authenticated: authenticated === true, ...(isOfferUnavailableReason(unavailableReason) ? { unavailableReason, signInFailure: parseHarnessSignInFailure(signInFailure) } : {}), ...(capability === undefined ? {} : { profile: capability }), ...(agentVersion === undefined ? {} : { version: agentVersion }) });
   }
   return out;
 }

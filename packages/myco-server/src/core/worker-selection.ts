@@ -1,6 +1,6 @@
 import type { FallbackRetry } from './runs.js';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
-import type { HarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
+import type { HarnessSignInFailure, OfferUnavailableReason } from '@goondocks/myco-shared/runner-fleet';
 import type { ServerEnv } from './adapters.js';
 /**
  * Which agent, profile and login a worker's offer resolves a task to, as a
@@ -14,11 +14,11 @@ import type { ServerEnv } from './adapters.js';
  * usable one is stored. Nothing this module imports reaches the secret store,
  * which `tests/meta/read-layer-credential-blind.test.ts` holds for every read.
  */
-import { capabilitiesRequiredBy, REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
-import { CAPABILITY_HOLDS, credentialHoldReason, credentialUnavailable, profileUnsupported, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
+import { capabilitiesRequiredBy, CODEX_DEFAULTS_CAPABILITY, REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
+import { agentMissing, agentSignedOut, CAPABILITY_HOLDS, credentialHoldReason, credentialUnavailable, installationRefused, modelNotOffered, profileUnsupported, runnerUpdateNeeded, sourceReadUnavailable } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { PROFILE_HARNESSES, HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
-import { retiredChoiceHold, retiredRunnerHarness, type RetiredRunnerHold, runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { offersAgentInstalled, retiredChoiceHold, retiredRunnerHarness, type RetiredRunnerHold, runnerAgentLoginReady, runnerOwnSignInReady, type RunnerCredentialChoice, type RunnerFallbackReason, type RunnerSignInSource, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { RunnerSecretAvailability } from '../db/settings/runner-secret-health.js';
 import { fixedTaskHarness, PROFILE_SETTING_LEAVES, profileSetting, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';
@@ -44,7 +44,7 @@ export interface OfferedHarness {
   id: string;
   installed?: boolean;
   authenticated: boolean;
-  unavailableReason?: 'login_missing';
+  unavailableReason?: OfferUnavailableReason;
   signInFailure?: HarnessSignInFailure;
   profile?: ProfileCapability;
   /** The coding agent's own version, as the worker read it from the agent's CLI; absent where it reported none. */
@@ -67,33 +67,6 @@ const parseLeaf = (value: string | undefined): unknown => {
   try { return JSON.parse(value); } catch { return undefined; }
 };
 const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
-
-/**
- * Which harness runs this task: the Deployment's preference and fallback order,
- * intersected with what the worker actually has logged in. A per-task override
- * is read out of the `agent.tasks` document, the same way a provider override
- * is; there is no dotted-path leaf for it.
- *
- * A Deployment that names nothing takes whatever the worker offers. Settings
- * narrow the choice; their absence is not a refusal, so a machine with a
- * logged-in harness runs work the moment it attaches and an operator configures
- * a preference only to override that.
- *
- * Ids are matched against what the worker offers. A matching harness must also
- * carry a profile this Deployment can resolve and the worker can apply.
- * A preference nobody offers yields no run rather than a substitute, so an operator who
- * misspells a preference reads an unrun queue instead of work quietly sent to
- * another vendor on another vendor's key.
- */
-export function chooseHarness(preferred: string | null, fallback: readonly string[], override: string | null, offered: readonly OfferedHarness[]): string | null {
-  const choice = override ?? preferred;
-  if (retiredRunnerHarness(choice)) return null;
-  const ready = offered.filter((h) => h.authenticated && !retiredRunnerHarness(h.id)).map((h) => h.id);
-  const wanted = [choice, ...fallback].filter((id): id is string => typeof id === 'string' && id.length > 0);
-  if (wanted.length === 0) return ready[0] ?? null;
-  for (const id of wanted) if (ready.includes(id)) return id;
-  return null;
-}
 
 export function harnessPreference(byLeaf: ReadonlyMap<string, string>, task: string): { preferred: string | null; fallback: string[]; override: string | null; retiredHold: RetiredRunnerHold | null } {
   const fallbackLeaf = parseLeaf(byLeaf.get('worker.harness_fallback'));
@@ -137,7 +110,9 @@ export async function workerPreference(env: Pick<ServerEnv, 'db'>): Promise<{ pr
  * selected agent's own slot.
  */
 type LoginPlan = { kind: 'worker-login' } | { kind: 'deployment'; slot: SecretSlotName; fallback: boolean } | { reason: string };
-export type LoginEvidence = { payer: RunnerSignInSource; fallbackReason?: RunnerFallbackReason; allowFallback?: boolean; observedChoice?: RunnerCredentialChoice };
+export type LoginEvidence = { payer: RunnerSignInSource; fallbackReason?: RunnerFallbackReason; allowFallback?: boolean; observedChoice?: RunnerCredentialChoice;
+  /** Why the first agent tried was passed over for this one, as a coded reason; absent where this is the first agent tried. */
+  movedFrom?: string };
 
 function loginPlan(harness: string, model: string, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): LoginPlan {
   if (choices?.[harness] === null) return { reason: credentialUnavailable(harness) };
@@ -165,49 +140,110 @@ export const availableLogin = (available: (harness: string, fallback?: boolean) 
   return result === true ? { login: true } : { reason: credentialUnavailable(harness, result || undefined) };
 };
 
-/** Resolve a task against one worker's offers in preference order. */
-export async function selectExecution<L>(task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, login: LoginStep<L>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): Promise<{ selected: Selected<L> | null; reason: string | null }> {
+/** What a runner reported beside its offers that decides whether an agent can run there. */
+export interface RunnerFacts {
+  /** The capabilities the runner reported; undefined where the reader does not know them. */
+  capabilities?: readonly string[];
+  /** Each agent's models as the runner's fresh, complete list from its own sign-in names them; absent where not known. */
+  models?: Readonly<Record<string, readonly string[]>>;
+}
+
+/** The capability a runner must report before it is handed an agent's default models, for agents whose defaults need one. */
+const DEFAULTS_NEED_CAPABILITY: Readonly<Record<string, string>> = { codex: CODEX_DEFAULTS_CAPABILITY };
+
+/** One way a job could run on a runner: an agent and the login it would use. A stored key tried first is its own candidate. */
+export interface Candidate { agent: string; login: RunnerSignInSource }
+/** A candidate passed over, with the coded reason (a holder `holdSentence` words). */
+export interface PassedCandidate extends Candidate { reason: string }
+/** One evaluation: the candidate chosen, if any, and every candidate passed over before it, in order. */
+export interface Evaluation<L> { selected: Selected<L> | null; passed: PassedCandidate[] }
+
+/**
+ * The agents a task is tried on, in order, from today's settings: the agent chosen for it, then each fallback; with
+ * none named, every agent the runner offers in the order it offers them.
+ */
+export function candidateAgents(task: string, settings: ReadonlyMap<string, string>, offers: readonly OfferedHarness[]): string[] {
+  const { preferred, fallback, override } = harnessPreference(settings, task);
+  // A task fixed to one agent runs on that agent alone: no other agent is a candidate for it.
+  const fixed = fixedTaskHarness(task);
+  if (fixed !== null) return [fixed];
+  const wanted = [override ?? preferred, ...fallback].filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const order = wanted.length > 0 ? wanted : offers.map(offer => offer.id);
+  return [...new Set(order)].filter(id => !retiredRunnerHarness(id) || wanted.length > 0);
+}
+
+/** The login a candidate agent uses on a runner under its sign-in choice, before anything is opened. */
+const firstLogin = (agent: string, choices?: StoredRunnerCredentialChoices): RunnerSignInSource =>
+  choices?.[agent] === 'stored' || choices?.[agent] === 'stored-first' ? 'stored' : 'own';
+
+/**
+ * Whether each candidate can run `task` on one runner, walked in order until one can: installed, launchable, signed in,
+ * able to do the task, a model it can use, and a login it may use. The first that can is chosen; every one passed over
+ * keeps its coded reason. Admission (budget, pauses, limits, a busy runner) is asked separately, afterwards.
+ */
+export async function evaluateExecution<L>(task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, login: LoginStep<L>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry, facts: RunnerFacts = {}): Promise<Evaluation<L>> {
   const preference = harnessPreference(settings, task);
-  if (preference.retiredHold !== null) return { selected: null, reason: preference.retiredHold };
-  let remaining = [...offers];
-  let reason: string | null = null;
-  for (;;) {
-    const harness = chooseHarness(preference.preferred, preference.fallback, preference.override, remaining.map(offer => ({ ...offer, authenticated: runnerAgentLoginReady(offer, choices) })));
-    if (harness === null) return { selected: null, reason: reason ?? (preference.override !== null && !Object.hasOwn(PROFILE_HARNESSES, preference.override) ? profileUnsupported(preference.override) : null) };
-    if (REQUIRED_REPOSITORY_TASKS.includes(task) && !canReadSource(HARNESS_ASKING[harness])) {
-      reason ??= sourceReadUnavailable(harness);
-      remaining = remaining.filter((entry) => entry.id !== harness);
+  const passed: PassedCandidate[] = [];
+  if (preference.retiredHold !== null) return { selected: null, passed: [{ agent: preference.override ?? preference.preferred ?? '', login: 'own', reason: preference.retiredHold }] };
+  for (const harness of candidateAgents(task, settings, offers)) {
+    const pass = (reason: string, using: RunnerSignInSource = firstLogin(harness, choices)) => { passed.push({ agent: harness, login: using, reason }); };
+    const offer = offers.find(entry => entry.id === harness);
+    if (offer === undefined || !offersAgentInstalled(offer, harness) || retiredRunnerHarness(harness)) {
+      pass(harness === preference.override && !Object.hasOwn(PROFILE_HARNESSES, harness) ? profileUnsupported(harness) : agentMissing(harness));
       continue;
     }
-    const offer = remaining.find((entry) => entry.id === harness)!;
+    if (offer.unavailableReason === 'installation_refused') { pass(installationRefused(harness), 'own'); continue; }
+    if (choices?.[harness] === null) { pass(credentialUnavailable(harness)); continue; }
+    if (!runnerAgentLoginReady(offer, choices)) { pass(choices?.[harness] === 'stored' ? credentialUnavailable(harness) : agentSignedOut(harness)); continue; }
+    if (REQUIRED_REPOSITORY_TASKS.includes(task) && !canReadSource(HARNESS_ASKING[harness])) { pass(sourceReadUnavailable(harness)); continue; }
     const resolved = resolveExecutionProfile(task, harness, offer.profile, settings);
-    if ('profile' in resolved) {
-      const plan = loginPlan(harness, resolved.profile.model, choices, retry);
-      const ownReady = runnerOwnSignInReady(offer);
-      let opened = 'reason' in plan ? plan : plan.kind === 'worker-login' && !ownReady ? null : await login(harness, plan);
-      const fallback = !('reason' in plan) && plan.kind === 'deployment' && plan.fallback;
-      const refusal = opened !== null && 'reason' in opened ? opened.reason : null;
-      const failure = credentialHoldReason(refusal);
-
-      const useFallback = fallback && refusal !== null && ownReady;
-      if (useFallback) opened = await login(harness, { kind: 'worker-login' });
-      if (opened !== null && 'login' in opened) {
-        const payer = !('reason' in plan) && plan.kind === 'deployment' && !useFallback ? 'stored' : 'own';
-        const retryChoice = retry === undefined ? undefined : choices?.[harness] ?? 'own';
-        const fallbackReason = useFallback ? isStoredKeyFailure(failure) ? failure : 'no_key'
-          : retryChoice === 'stored-first' && retry?.failedAgent === harness ? retry.reason : undefined;
-        return { selected: { harness, profile: resolved.profile, login: opened.login, payer,
-          ...(fallbackReason === undefined ? {} : { fallbackReason }), ...(fallback && payer === 'stored' ? { allowFallback: true } : {}),
-          ...(choices === undefined ? {} : { observedChoice: choices[harness] ?? 'own' }) }, reason: null };
-      }
-      reason ??= opened?.reason ?? null;
-    } else reason ??= resolved.reason;
-    remaining = remaining.filter((entry) => entry.id !== harness);
+    if (!('profile' in resolved)) { pass(resolved.reason); continue; }
+    const plan = loginPlan(harness, resolved.profile.model, choices, retry);
+    const defaults = resolved.profile.sources.model === 'default';
+    const needed = DEFAULTS_NEED_CAPABILITY[harness];
+    if (defaults && needed !== undefined && facts.capabilities !== undefined && !facts.capabilities.includes(needed)) { pass(runnerUpdateNeeded(harness)); continue; }
+    const listed = facts.models?.[harness];
+    if (defaults && !('reason' in plan) && plan.kind === 'worker-login' && listed !== undefined && !listed.includes(resolved.profile.model)) {
+      pass(modelNotOffered(harness, resolved.profile.model), 'own');
+      continue;
+    }
+    const ownReady = runnerOwnSignInReady(offer);
+    let opened = 'reason' in plan ? plan : plan.kind === 'worker-login' && !ownReady ? { reason: agentSignedOut(harness) } : await login(harness, plan);
+    const fallback = !('reason' in plan) && plan.kind === 'deployment' && plan.fallback;
+    const refusal = 'reason' in opened ? opened.reason : null;
+    const failure = credentialHoldReason(refusal);
+    const useFallback = fallback && refusal !== null && ownReady;
+    if (useFallback) {
+      pass(refusal, 'stored');
+      opened = await login(harness, { kind: 'worker-login' });
+    }
+    if ('login' in opened) {
+      const payer = !('reason' in plan) && plan.kind === 'deployment' && !useFallback ? 'stored' : 'own';
+      const retryChoice = retry === undefined ? undefined : choices?.[harness] ?? 'own';
+      const fallbackReason = useFallback ? isStoredKeyFailure(failure) ? failure : 'no_key'
+        : retryChoice === 'stored-first' && retry?.failedAgent === harness ? retry.reason : undefined;
+      const named = [preference.override ?? preference.preferred, ...preference.fallback];
+      const moved = passed.find(candidate => candidate.agent !== harness && named.includes(candidate.agent));
+      return { selected: { harness, profile: resolved.profile, login: opened.login, payer, ...(moved === undefined ? {} : { movedFrom: moved.reason }),
+        ...(fallbackReason === undefined ? {} : { fallbackReason }), ...(fallback && payer === 'stored' ? { allowFallback: true } : {}),
+        ...(choices === undefined ? {} : { observedChoice: choices[harness] ?? 'own' }) }, passed };
+    }
+    pass(opened.reason, 'reason' in plan || plan.kind === 'worker-login' || useFallback ? 'own' : 'stored');
   }
+  return { selected: null, passed };
+}
+
+/** Resolve a task against one worker's offers in preference order: the chosen execution, and the first reason any candidate was passed over. */
+export async function selectExecution<L>(task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, login: LoginStep<L>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry, facts?: RunnerFacts): Promise<{ selected: Selected<L> | null; reason: string | null; passed: PassedCandidate[] }> {
+  const evaluation = await evaluateExecution(task, offers, settings, login, choices, retry, facts);
+  return { selected: evaluation.selected, reason: evaluation.selected === null ? evaluation.passed[0]?.reason ?? null : null, passed: evaluation.passed };
 }
 
 /** One worker's latest report: the agents it offers and the capabilities it carries, and whether a runner made it. */
-export interface FleetReport { offers: readonly OfferedHarness[]; capabilities: readonly string[]; runner?: boolean; credentialChoices?: StoredRunnerCredentialChoices }
+export interface FleetReport { offers: readonly OfferedHarness[]; capabilities: readonly string[]; runner?: boolean; credentialChoices?: StoredRunnerCredentialChoices; models?: RunnerFacts['models'] }
+
+/** What a report tells the evaluator about its runner beside its offers. */
+const reportFacts = (report: FleetReport): RunnerFacts => ({ capabilities: report.capabilities, ...(report.models === undefined ? {} : { models: report.models }) });
 
 /** The login step each report resolves its selection through. */
 type ReportLogin<L> = (report: FleetReport) => LoginStep<L>;
@@ -225,7 +261,7 @@ export async function fleetSelection<L>(task: string, reports: readonly FleetRep
   const reasons: string[] = [];
   for (const report of reports) {
     if (!required.every((capability) => report.capabilities.includes(capability))) continue;
-    const result = await selectExecution(task, report.offers, settings, login(report), report.runner ? report.credentialChoices ?? {} : undefined);
+    const result = await selectExecution(task, report.offers, settings, login(report), report.runner ? report.credentialChoices ?? {} : undefined, undefined, reportFacts(report));
     if (result.selected !== null) return { selected: result.selected, holder: 'worker' };
     if (result.reason !== null) reasons.push(result.reason);
   }
@@ -258,7 +294,7 @@ export async function previewSelection(task: string, reports: readonly PreviewRe
   const executions = new Map<string, PreviewExecution>();
   const reasons: string[] = [];
   for (const report of able) {
-    const { selected, reason } = await selectExecution(task, report.offers, settings, login(report), report.runner ? report.credentialChoices ?? {} : undefined);
+    const { selected, reason } = await selectExecution(task, report.offers, settings, login(report), report.runner ? report.credentialChoices ?? {} : undefined, undefined, reportFacts(report));
     if (selected === null) { if (reason !== null) reasons.push(reason); continue; }
     const { tier, model, effort } = selected.profile;
     const key = JSON.stringify([selected.harness, tier, model, effort]);

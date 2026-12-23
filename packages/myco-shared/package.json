@@ -219,6 +219,10 @@
       "import": "./dist/server-update-words.js",
       "types": "./dist/server-update-words.d.ts"
     },
+    "./agent-work": {
+      "import": "./dist/agent-work.js",
+      "types": "./dist/agent-work.d.ts"
+    },
     "./runner-fleet": {
       "import": "./dist/runner-fleet.js",
       "types": "./dist/runner-fleet.d.ts"

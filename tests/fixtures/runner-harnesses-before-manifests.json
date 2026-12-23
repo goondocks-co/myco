@@ -106,9 +106,9 @@
     },
     "codex": {
       "models": {
-        "low": null,
-        "default": null,
-        "high": null
+        "low": "gpt-6-luna",
+        "default": "gpt-6.2-sol",
+        "high": "gpt-6.3-astra"
       },
       "efforts": {
         "low": "low",
@@ -123,7 +123,7 @@
         "xhigh"
       ],
       "modelPattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
-      "modelHint": "Use a Codex model ID. With no model set, work of this size waits."
+      "modelHint": "Use a Codex model ID. With no model set, Myco uses its default for work of this size."
     },
     "opencode": {
       "models": {

@@ -41,7 +41,7 @@ import { WORKER_STEPS_FEATURE } from '@goondocks/myco-shared/worker-steps';
 import nodeFs from 'node:fs';
 const { mkdirSync, realpathSync } = nodeFs;
 import { join, dirname } from 'node:path';
-import { detectHarnessesAsync, HARNESS_DETECTION_MAX_MS, harnessDetection, offerOf, stopVersionProbes, unofferedReason, WITHHELD_REASON, type DetectionMode } from './detect.js';
+import { detectHarnessesAsync, HARNESS_DETECTION_MAX_MS, harnessDetection, offerOf, stopVersionProbes, unofferedReason, withInstallationVerdicts, CODEX_HOME_NAME, WITHHELD_REASON, type DetectionMode } from './detect.js';
 import { keepDiagnostic } from './diagnostic-log.js';
 import { driverFor } from './drivers/registry.js';
 import { STOP_GRACE_MS } from './process-group.js';
@@ -1022,8 +1022,10 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
   const detection = harnessDetection({ detect: async (excluded) => {
     const wanted = HARNESSES.filter(harness => (options.only === undefined || options.only.length === 0 || options.only.includes(harness.id))
       && !excluded.includes(harness.id)).map(harness => harness.id);
-    const detected = wanted.length === 0 ? [] : await runnerRequest(signal => detectHarnessesAsync(wanted, signal, { credentialBytes: options.detection?.credentialBytes ?? true, versions: true }), options.signal);
+    const found = wanted.length === 0 ? [] : await runnerRequest(signal => detectHarnessesAsync(wanted, signal, { credentialBytes: options.detection?.credentialBytes ?? true, versions: true }), options.signal);
+    const detected = await withInstallationVerdicts(found, process.env, { runDir: options.runRoot, codexHome: join(options.runRoot, CODEX_HOME_NAME) });
     for (const harness of detected) if (harness.error !== undefined) options.log(`${harness.id} unavailable: ${harness.error}`);
+    for (const harness of detected) if (harness.installationRefusal !== undefined) options.log(`${harness.id} unavailable: ${harness.installationRefusal}`);
     return detected;
   }, clock });
   const startedHarnesses = new Set<string>();

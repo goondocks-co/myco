@@ -73,7 +73,11 @@ export const RUNNER_HARNESSES = [
         "code": "timed_out",
         "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|idle timeout|request timeout"
       }
-    ]
+    ],
+    "signInHint": {
+      "default": "Run claude, then /login on this runner.",
+      "darwin": "Open a GUI Terminal on this Mac, run claude, then /login."
+    }
   },
   {
     "id": "codex",
@@ -91,9 +95,9 @@ export const RUNNER_HARNESSES = [
     },
     "profile": {
       "models": {
-        "low": null,
-        "default": null,
-        "high": null
+        "low": "gpt-6-luna",
+        "default": "gpt-6.2-sol",
+        "high": "gpt-6.3-astra"
       },
       "efforts": {
         "low": "low",
@@ -108,7 +112,7 @@ export const RUNNER_HARNESSES = [
         "xhigh"
       ],
       "modelPattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
-      "modelHint": "Use a Codex model ID. With no model set, work of this size waits."
+      "modelHint": "Use a Codex model ID. With no model set, Myco uses its default for work of this size."
     },
     "diagnostics": [
       {
@@ -135,7 +139,10 @@ export const RUNNER_HARNESSES = [
         "code": "timed_out",
         "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|deadline exceeded|idle timeout|request timeout"
       }
-    ]
+    ],
+    "signInHint": {
+      "default": "Run codex login on this runner."
+    }
   },
   {
     "id": "opencode",
@@ -227,7 +234,10 @@ export const RUNNER_HARNESSES = [
         "code": "timed_out",
         "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|idle timeout|request timeout"
       }
-    ]
+    ],
+    "signInHint": {
+      "default": "Run opencode auth login on this runner."
+    }
   },
   {
     "id": "antigravity",
@@ -275,7 +285,10 @@ export const RUNNER_HARNESSES = [
         "code": "timed_out",
         "pattern": "\\btimed[ -]?out\\b|\\bETIMEDOUT\\b|deadline exceeded|idle timeout|request timeout"
       }
-    ]
+    ],
+    "signInHint": {
+      "default": "Open Antigravity on this runner and complete its sign-in."
+    }
   }
 ] as const;
 

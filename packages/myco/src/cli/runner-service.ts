@@ -13,7 +13,7 @@ import { rotateRunnerCredential } from '../runner/runner-rotation.js';
 import { contactRunner, parseContact, type RunnerMetadata } from '../runner/runner-routes.js';
 import { listWorkerUnits, harnessDirectories, installWorkerService, uninstallWorkerService, workerServiceSpec, workerServiceStatus, type WorkerServiceTarget } from '../runner/service.js';
 import { credentialFile, harnessById } from '@myco/runner/harnesses.js';
-import { runnerHarnessPreflight, type RunnerHarnessPreflight } from '@myco/runner/detect.js';
+import { CODEX_HOME_NAME, runnerHarnessPreflight, type RunnerHarnessPreflight } from '@myco/runner/detect.js';
 import { ServicePathUnsupported, ServicePlatformUnsupported, ServiceStopFailed } from '../server/service.js';
 import { binaryRefusal, executorServiceTarget, describeWorkerService, executionDeploymentUrls, workerServiceWords, type WorkerServiceDeps } from './worker-service.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
@@ -106,7 +106,7 @@ export async function preflightRunnerService(target: WorkerServiceTarget, harnes
     ? servicePath(windowsFolders(spec.pathEnv)) : spec.pathEnv;
   try {
     return await runnerHarnessPreflight({ ...process.env, HOME: target.home, MYCO_HOME: target.mycoHome, PATH: pathEnv }, {
-      home: target.home, mycoHome: target.mycoHome, runDir, codexHome: path.join(runDir, 'codex-home'),
+      home: target.home, mycoHome: target.mycoHome, runDir, codexHome: path.join(runDir, CODEX_HOME_NAME),
       codexLogin: credentialFile(harnessById('codex')!, { ...process.env, HOME: target.home }),
     }, deps);
   } catch (error) {

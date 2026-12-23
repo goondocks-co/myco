@@ -22,7 +22,7 @@ import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
  */
 import { describe, expect, it, spyOn } from 'bun:test';
 import { failingStatement } from './helpers/store-faults.js';
-import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { CODEX_DEFAULTS_CAPABILITY, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID, PROJECT_HEADER, SERVER_SCHEMA_VERSION, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
@@ -33,7 +33,7 @@ import { QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-r
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
+import { runnerContactWrite, runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
@@ -1562,9 +1562,12 @@ describe('runner agent sign-in choice', () => {
       expect(openrouter.selected).toMatchObject({ harness: 'opencode', profile: { model: 'openrouter/~anthropic/claude-haiku-latest' } });
       const execution = await selectWorkerExecution(r.e.serverEnv, 'title-summary', [offeredHarness('opencode')], models);
       expect(execution.selected?.credentialEnv).toEqual({});
-      await r.asRunner(token, '/worker/claim', { harnesses: [...OFFERED, offeredHarness('codex')], capabilities: WORKER_CAPABILITIES });
+      // Codex, signed in and on its default model, takes the queued titling while the stored key waits.
+      const byCodex = await r.json(r.asRunner(token, '/worker/claim', { harnesses: [...OFFERED, offeredHarness('codex')], capabilities: WORKER_CAPABILITIES }));
+      expect(byCodex).toMatchObject({ claimed: true, run: { id: waiting.rows[0].id, harness: 'codex' } });
       const mixed = (await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'))).runners[0];
-      expect(mixed).toMatchObject({ display: 'Online', storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] });
+      expect(mixed).toMatchObject({ display: 'Busy', storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] });
+      await end(byCodex.run, { status: 'completed' });
       const now = await r.json(r.asSession('/api/work/now', {}, OWNER_SUB, 'GET'));
       expect(now.needsYou).toContainEqual(expect.objectContaining({ what: 'The Anthropic key ran out of API credit' }));
       const second = await r.register('second');
@@ -1572,12 +1575,14 @@ describe('runner agent sign-in choice', () => {
       expect((await setChoice(second.runnerId, 'stored')).status).toBe(200);
       await r.queueTitling();
       r.advance(55 * 60_000);
+      const queued = await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, OWNER_SUB, 'GET'));
       const tokens = [token, second.token];
       const claims = await Promise.all(tokens.map(r.claim));
       expect(claims.filter(claim => claim.claimed)).toHaveLength(1);
       const winner = claims.findIndex(claim => claim.claimed);
-      expect(claims[winner].run.id).toBe(waiting.rows[0].id);
+      expect(claims[winner].run.id).toBe(queued.rows[0].id);
       await end(claims[winner].run, { status: 'completed' }, tokens[winner]);
+      await r.queueTitling();
       const resumed = await r.claim(token);
       expect(resumed.claimed).toBe(true);
       await end(resumed.run, { status: 'failed', error: '401 authentication_error: invalid x-api-key' });
@@ -1917,4 +1922,39 @@ it('carries a launch sign-in failure through contact, selection and dashboard re
     expect(projection.runners[0].readiness.reason).toContain('claude, then /login');
     expect((await r.claim(token)).claimed).toBe(true);
   } finally { r.e.sqlite.close(); }
+});
+
+describe('work that needs an agent when the agent chosen first cannot run', () => {
+  it('reads not ready, says so after half an hour, and clears once a runner can take it', async () => {
+    const r = rig();
+    try {
+      const writer = settingsWriter(r.e.db);
+      await writer.setLeaf('worker.harness', 'claude-code', OWNER, r.now());
+      await writer.setLeaf('worker.harness_fallback', ['codex'], OWNER, r.now());
+      const { token } = await r.register();
+      const offers = [{ ...offeredHarness('claude-code'), authenticated: false }, offeredHarness('codex')];
+      const older = WORKER_CAPABILITIES.filter((capability) => capability !== CODEX_DEFAULTS_CAPABILITY);
+      const contact = (capabilities: readonly string[]) => r.json(r.asRunner(token, '/worker/claim', { harnesses: offers, capabilities }));
+      const attention = async () => (await r.json(r.asSession('/api/attention', {}, OWNER_SUB, 'GET'))).items as Json[];
+      expect(await contact(older)).toMatchObject({ claimed: false });
+      // Codex is signed in, so the runner read as ready before; neither agent chosen can run there.
+      const runner = (await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'))).runners[0];
+      expect(runner.readiness).toMatchObject({ state: 'unknown', code: 'agent_unavailable' });
+      expect(runner.readiness.reason).toContain('The background service on mini has no working sign-in for Claude Code. A terminal there can still look signed in.');
+      expect(runner.readiness.reason).toContain('The Myco on mini is too old to run Codex with its default models.');
+      r.e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context,dispatch_spec)
+        VALUES ('proj_1','run_learn','myco-agent','extract-curate','queued',?,'worker','learn','{}','{"actor":"clock"}')`, [r.now()]);
+      await contact(older);
+      expect((await attention()).filter((item) => item.kind === 'agent_work_stopped')).toEqual([]);
+      r.advance(31 * 60_000);
+      await contact(older);
+      expect(await attention()).toContainEqual(expect.objectContaining({ kind: 'agent_work_stopped', tasks: ['extract-curate'], runs: 1, runners: [expect.objectContaining({
+        name: 'mini', passed: [expect.objectContaining({ reason: 'agent_signed_out:claude-code' }), expect.objectContaining({ reason: 'runner_update_needed:codex' })] })] }));
+      // The runner updates: Codex can run there now, so the item clears while the work still waits to be taken.
+      const reporter = r.row(`SELECT id AS runnerId, machine_id AS machineId FROM runners`)!;
+      await commit(r.e.db, runnerContactWrite(r.e.db, { runnerId: reporter.runnerId, machineId: reporter.machineId, offers, capabilities: WORKER_CAPABILITIES, now: r.now() }));
+      expect((await attention()).filter((item) => item.kind === 'agent_work_stopped')).toEqual([]);
+      expect(r.row(`SELECT status FROM agent_runs WHERE id = 'run_learn'`)).toEqual({ status: 'queued' });
+    } finally { r.e.sqlite.close(); }
+  });
 });

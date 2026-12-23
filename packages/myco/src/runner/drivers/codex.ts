@@ -235,14 +235,53 @@ function installationDirectoryVerdict(directories: readonly string[], ctx: Codex
   ];
   const physicalAncestors = ancestors.map(([rule, dir]) => [rule, intendedPhysicalPath(dir)] as const);
   const physicalHomes = protectedHomes.map(([rule, dir]) => [rule, intendedPhysicalPath(dir)] as const);
+  const physicalLogin = login === null ? null : intendedPhysicalPath(login);
   for (const directory of directories) {
     if (dirname(directory) === directory) return { ok: false, directory, rule: 'root' };
     const ancestor = physicalAncestors.find(([, dir]) => within(dir, directory));
     if (ancestor !== undefined) return { ok: false, directory, rule: ancestor[0] };
-    const protectedHome = physicalHomes.find(([, dir]) => within(dir, directory) || within(directory, dir));
+    const protectedHome = physicalHomes.find(([rule, dir]) => within(dir, directory)
+      || (within(directory, dir) && !(rule === 'overlaps-codex-login' && standaloneRelease(directory, dir, physicalLogin, physicalHomes.map(([, home]) => home)))));
     if (protectedHome !== undefined) return { ok: false, directory, rule: protectedHome[0] };
   }
   return { ok: true };
+}
+
+/** Where Codex's own installer puts each release, under its login folder. */
+const STANDALONE_RELEASES = ['packages', 'standalone', 'releases'] as const;
+/** The most entries a standalone release folder may hold for its links to be checked. */
+const STANDALONE_RELEASE_MAX_ENTRIES = 4096;
+
+/**
+ * Whether `directory` lies strictly inside one release folder of Codex's standalone install under the login folder
+ * `loginDir`, holds neither the login file nor a protected home, and holds no link that leads outside itself.
+ */
+function standaloneRelease(directory: string, loginDir: string, loginFile: string | null, homes: readonly string[]): boolean {
+  if (directory === loginDir) return false;
+  const parts = directory.slice(loginDir.length).split(sep).filter(Boolean);
+  if (parts.length < STANDALONE_RELEASES.length + 1 || STANDALONE_RELEASES.some((part, index) => parts[index] !== part)) return false;
+  if ((loginFile !== null && within(loginFile, directory)) || homes.some((home) => within(home, directory))) return false;
+  return linksStayInside(directory);
+}
+
+/** Whether every symbolic link under `root` resolves inside `root`, within a bounded walk. */
+function linksStayInside(root: string): boolean {
+  const pending = [root];
+  let seen = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    for (const name of nodeFs.readdirSync(dir)) {
+      if (++seen > STANDALONE_RELEASE_MAX_ENTRIES) return false;
+      const path = join(dir, name);
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) {
+        let target: string;
+        try { target = realpathSync(path); } catch { return false; }
+        if (!within(target, root)) return false;
+      } else if (entry.isDirectory()) pending.push(path);
+    }
+  }
+  return true;
 }
 
 /** The executable and runtime files admitted by the shared installation verdict. */

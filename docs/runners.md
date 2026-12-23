@@ -8,9 +8,11 @@ Use a machine that can reach the Deployment and stay available long enough to fi
 
 Install a supported coding agent, such as Claude Code, Codex or OpenCode, and complete that agent's normal sign-in **on the runner machine**, under the account that will run the service. A login on your laptop does not sign in another machine. Check that the agent can actually run work with your subscription or provider access.
 
-In **Settings** → **Models**, choose the agent and who pays for it; under **Advanced**, set the model for each job size. Codex and OpenCode need a model for each size that tasks use.
+In **Settings** → **Models**, under **Work that needs an agent**, choose the agent, its **Backup agents** and who pays for it. Myco uses the first one that can run; when it can't, work moves to the next by itself and moves back when the first can run again. Merging notes and merging plans always use Claude Code. Under **Advanced**, you can set the model for each job size; Claude Code and Codex have defaults, OpenCode needs a model for each size that tasks use. A listed model alone does not prove access or available quota.
 
-In **Settings** → **Myco’s work**, **Preferred agent** and **Then try, in order** choose among the agents the runner offers. A listed model alone does not prove access or available quota.
+A runner runs as a background service. Its sign-in to an agent can stop working while a terminal on the same machine still looks signed in; the runner's page and **Needs you** say so, with the step that fixes it. A stored key does not run out the way a sign-in can.
+
+Codex installed by its own installer, which puts its release folder inside Codex's login folder, runs as it is. Any other install that overlaps the login folder is refused, and the runner says so instead of offering Codex.
 
 ## 2. Register and start it
 

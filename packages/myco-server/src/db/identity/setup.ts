@@ -10,7 +10,7 @@ import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data'
 import { linkedHumanAdminSql } from './ownership-policy.js';
 import type { RelationalStore, ServerEnv } from '../../core/adapters.js';
 import { credentialLive } from '../liveness.js';
-import { applyFleetSignInAvailability } from '../runs/fleet.js';
+import { applyFleetStanding, fleetSelectionContext } from '../runs/fleet.js';
 import { readWorkerFleet } from '../../core/worker-contacts.js';
 import { statedStoragePlan } from '../../core/storage-report.js';
 import { harnessKeyState } from '../../core/secrets.js';
@@ -46,7 +46,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, adm
   if (row === undefined) throw new Error('Setup observations unavailable');
   // Members receive only the queue boolean, with no runner inventory or outcome history.
   const fleet = scope.all ? (await readWorkerFleet(env.db, admitted, now, true)).filter(row => row.recent && row.eligible) : [];
-  if (scope.all) await applyFleetSignInAvailability(fleet, now, harnessKeyState(env.db, env.wrappingKey));
+  if (scope.all) await applyFleetStanding(env, fleet, now, fleetSelectionContext(env, true, now));
   const runnersReady = scope.all ? fleet.filter(row => row.runner !== null && row.runnerDetails?.readiness.state === 'ready').length : null;
   const produced = outputs?.[0] as { produced: number } | undefined;
   if (scope.all && produced === undefined) throw new Error('Setup work observation unavailable');

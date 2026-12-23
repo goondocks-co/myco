@@ -225,7 +225,7 @@ function ValueControl({ field, row }: { field: LeafField; row: LeafRow | undefin
     );
   } else if (field.kind === 'agents') {
     control = Array.isArray(value)
-      ? <AgentListField label={field.label} agents={value} readOnly={locked} pending={pending} onSave={(next) => {
+      ? <AgentListField label={field.label} none={field.none} clearLabel={field.clearLabel} agents={value} readOnly={locked} pending={pending} onSave={(next) => {
         const refusal = agentListRefusal(next);
         if (refusal !== null) { setError(refusal); return; }
         save(next);
@@ -280,8 +280,8 @@ const NO_AGENT = '__none__';
  * below from the agents not yet listed. An entry that names no agent a machine
  * can run says so, and the list saves only once it is gone.
  */
-function AgentListField({ label, agents, readOnly, pending, onSave }: {
-  label: string; agents: readonly unknown[]; readOnly: boolean; pending: boolean; onSave: (agents: string[]) => void;
+function AgentListField({ label, none, clearLabel, agents, readOnly, pending, onSave }: {
+  label: string; none?: string; clearLabel?: string; agents: readonly unknown[]; readOnly: boolean; pending: boolean; onSave: (agents: string[]) => void;
 }) {
   const listed = agents.map(String);
   const remaining = WORKER_AGENTS.filter((agent) => !listed.includes(agent));
@@ -294,7 +294,7 @@ function AgentListField({ label, agents, readOnly, pending, onSave }: {
   return (
     <div className="flex w-full max-w-measure flex-col gap-s3">
       <ol aria-label={label} className="flex flex-col gap-s1">
-        {listed.length === 0 && <li className="t-small text-muted">None yet.</li>}
+        {listed.length === 0 && <li className="t-small text-muted">{none ?? 'None yet.'}</li>}
         {listed.map((agent, index) => {
           const known = WORKER_AGENTS.includes(agent);
           return (
@@ -320,8 +320,9 @@ function AgentListField({ label, agents, readOnly, pending, onSave }: {
           );
         })}
       </ol>
-      {!readOnly && remaining.length > 0 && (
-        <div className="w-full sm:w-select-wide">
+      {!readOnly && (remaining.length > 0 || (clearLabel !== undefined && listed.length > 0)) && (
+        <div className="flex w-full flex-wrap items-center gap-s2">
+          {remaining.length > 0 && <div className="w-full sm:w-select-wide">
           <Select
             label={`Add to ${label.toLowerCase()}`}
             value=""
@@ -330,6 +331,8 @@ function AgentListField({ label, agents, readOnly, pending, onSave }: {
             options={remaining.map((agent) => ({ value: agent, label: harnessLabel(agent) }))}
             onValueChange={(agent) => onSave([...listed, agent])}
           />
+          </div>}
+          {clearLabel !== undefined && listed.length > 0 && <Button size="sm" variant="ghost" disabled={pending} onClick={() => onSave([])}>{clearLabel}</Button>}
         </div>
       )}
     </div>

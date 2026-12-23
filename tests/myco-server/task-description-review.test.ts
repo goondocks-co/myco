@@ -49,7 +49,7 @@ it('resolves every offerable agent without a preference and preserves run hold r
   expect(profile.profiles.map((row) => row.harness)).toEqual(['claude-code', 'codex', 'opencode']);
   expect(profile).toMatchObject({ profiles: expect.arrayContaining([
     { harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null },
-    { harness: 'codex', model: null, effort: null, note: 'Codex has no model chosen for the default tier. Choose one in Settings.' },
+    { harness: 'codex', model: 'gpt-6.2-sol', effort: 'medium', note: null },
   ]) });
   expect(descriptionProfile('extract-curate', new Map([['worker.harness', '"claude-code"']]))).toMatchObject({ profiles: [{ harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null }], profileNote: 'A machine without this agent signed in may run it with the next agent in your fallback order.' });
 });

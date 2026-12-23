@@ -12,7 +12,7 @@ import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { handleAgent } from '@myco-server-worker/mcp/tools/agent.js';
 import { recordTaskHolder } from '@myco-server-worker/db/runs/queue.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
-import { PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
+import { agentMissing, agentSignedOut, installationRefused, modelNotOffered, runnerUpdateNeeded, PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { resolveExecutionProfile } from '@myco-server-worker/core/execution-profile.js';
 import { MODEL_CATALOG_FRESH_MS, PROFILE_HARNESSES, REASONING_TIERS, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
@@ -65,6 +65,11 @@ describe('task execution profiles', () => {
       ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code has no sign-in this server can use. Add one in Settings.'],
       ['unbounded_source', sourceReadUnavailable('antigravity'), 'Google Antigravity cannot safely read repository source. Choose another agent for this task.'],
       ['retired_agent', retiredRunnerHold('cursor')!, 'Cursor is no longer a runner: choose another agent.'],
+      ['agent_missing', agentMissing('codex'), 'Codex isn’t installed on its runner. Install it there, or choose another agent in Settings.'],
+      ['signed_out', agentSignedOut('claude-code'), 'The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or store a key for it in Settings → Connections, which does not run out the way a sign-in can.'],
+      ['install_refused', installationRefused('codex'), 'Myco won’t run Codex from where it is installed on its runner. Install it somewhere narrower, then check myco runner status there.'],
+      ['model_unlisted', modelNotOffered('codex', 'gpt-6.2-sol'), 'Codex on its runner doesn’t list gpt-6.2-sol, the model Myco uses for it by default. Choose a model for Codex in Settings.'],
+      ['runner_old', runnerUpdateNeeded('codex'), 'The Myco on its runner is too old to run Codex with its default models. Update Myco there, or choose a model for Codex in Settings.'],
     ] as const;
     expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length);
     for (const [id, holder, words] of cases) {

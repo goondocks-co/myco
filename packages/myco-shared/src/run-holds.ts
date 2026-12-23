@@ -16,7 +16,8 @@
  */
 import { isStoredKeyFailure, type StoredKeyFailure } from './run-diagnostic.js';
 import { RETIRED_RUNNER_HOLD_PREFIX, RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
-import { storedKeyFailureWords } from './runner-fleet.js';
+import { agentHasStoredKey, storedKeyFailureWords } from './runner-fleet.js';
+import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { harnessName, PROFILE_HARNESSES } from './execution-profile.js';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from './repository.js';
@@ -88,7 +89,52 @@ const sourceReadUnavailableHold = {
   words: (harness: string) => `${harnessName(harness)} cannot safely read repository source. Choose another agent for this task.`,
 };
 
-const PROFILE_HOLDS = [profileUnsupportedHold, invalidTaskTierHold, noModelForTierHold, credentialUnavailableHold, sourceReadUnavailableHold] as const;
+/** Where a reason is said: the runner it concerns and that runner's system, where the reader knows them. */
+export interface HoldPlace { runner?: string; os?: string | null }
+
+const onRunner = (place: HoldPlace | undefined): string => place?.runner === undefined ? 'its runner' : place.runner;
+
+/** The sign-in step an agent's manifest gives, for the runner's system where it gives one. */
+export function agentSignInStep(harness: string, os?: string | null): string | null {
+  const hint = RUNNER_HARNESSES.find((entry) => entry.id === harness)?.signInHint as { default: string; darwin?: string } | undefined;
+  if (hint === undefined) return null;
+  return (os === 'darwin' ? hint.darwin : undefined) ?? hint.default;
+}
+
+/**
+ * Why an agent is not signed in on a runner's own sign-in, in words that a working terminal there does not contradict:
+ * the background service is what has no working sign-in. The step is the manifest's, and a stored key is offered where
+ * the agent takes one.
+ */
+export function agentSignedOutWords(harness: string, place?: HoldPlace): string {
+  const step = agentSignInStep(harness, place?.os);
+  const key = agentHasStoredKey(harness) ? ' Or store a key for it in Settings → Connections, which does not run out the way a sign-in can.' : '';
+  return `The background service on ${onRunner(place)} has no working sign-in for ${harnessName(harness)}. A terminal there can still look signed in.${step === null ? '' : ` ${step}`}${key}`;
+}
+
+const agentMissingHold = {
+  key: 'agent_missing',
+  words: (harness: string, place?: HoldPlace) => `${harnessName(harness)} isn’t installed on ${onRunner(place)}. Install it there, or choose another agent in Settings.`,
+};
+const agentSignedOutHold = { key: 'agent_signed_out', words: agentSignedOutWords };
+const installationRefusedHold = {
+  key: 'installation_refused',
+  words: (harness: string, place?: HoldPlace) => `Myco won’t run ${harnessName(harness)} from where it is installed on ${onRunner(place)}. Install it somewhere narrower, then check myco runner status there.`,
+};
+const modelNotOfferedHold = {
+  key: 'model_not_offered',
+  words: (value: string, place?: HoldPlace) => {
+    const [harness = '', ...model] = value.split(':');
+    return `${harnessName(harness)} on ${onRunner(place)} doesn’t list ${model.join(':')}, the model Myco uses for it by default. Choose a model for ${harnessName(harness)} in Settings.`;
+  },
+};
+const runnerUpdateNeededHold = {
+  key: 'runner_update_needed',
+  words: (harness: string, place?: HoldPlace) => `The Myco on ${onRunner(place)} is too old to run ${harnessName(harness)} with its default models. Update Myco there, or choose a model for ${harnessName(harness)} in Settings.`,
+};
+
+const PROFILE_HOLDS = [profileUnsupportedHold, invalidTaskTierHold, noModelForTierHold, credentialUnavailableHold, sourceReadUnavailableHold,
+  agentMissingHold, agentSignedOutHold, installationRefusedHold, modelNotOfferedHold, runnerUpdateNeededHold] as const;
 const prefixOf = (hold: typeof PROFILE_HOLDS[number]) => `${hold.key}:`;
 
 /** Prefixes of profile and credential holds that can be released when a worker's offer changes. */
@@ -100,6 +146,16 @@ export const profileUnsupported = (harness: string): string => profileHold(profi
 export const invalidTaskTier = (task: string): string => profileHold(invalidTaskTierHold, task);
 export const noModelForTier = (harness: string, tier: string): string => profileHold(noModelForTierHold, harness, tier);
 export const sourceReadUnavailable = (harness: string): string => profileHold(sourceReadUnavailableHold, harness);
+export const agentMissing = (harness: string): string => profileHold(agentMissingHold, harness);
+export const agentSignedOut = (harness: string): string => profileHold(agentSignedOutHold, harness);
+export const installationRefused = (harness: string): string => profileHold(installationRefusedHold, harness);
+export const modelNotOffered = (harness: string, model: string): string => profileHold(modelNotOfferedHold, harness, model);
+export const runnerUpdateNeeded = (harness: string): string => profileHold(runnerUpdateNeededHold, harness);
+/** The agent a coded reason concerns, or null where it names none. */
+export function holdAgent(holder: string): string | null {
+  const hold = PROFILE_HOLDS.find((candidate) => candidate !== invalidTaskTierHold && holder.startsWith(prefixOf(candidate)));
+  return hold === undefined ? null : holder.slice(prefixOf(hold).length).split(':')[0] || null;
+}
 export const credentialUnavailable = (harness: string, failure?: StoredKeyFailure): string =>
   profileHold(credentialUnavailableHold, harness, ...(failure === undefined ? [] : [failure]));
 
@@ -120,11 +176,11 @@ export function visibleRunHolder(holder: string | null, includeSignIn: boolean):
 }
 
 /** The sentence for a holder a run names, or null when it names none this Deployment knows. */
-export function holdSentence(holder: string | null): string | null {
+export function holdSentence(holder: string | null, place?: HoldPlace): string | null {
   if (holder !== null) {
     for (const hold of PROFILE_HOLDS) {
       const prefix = prefixOf(hold);
-      if (holder.startsWith(prefix)) return hold.words(holder.slice(prefix.length));
+      if (holder.startsWith(prefix)) return hold.words(holder.slice(prefix.length), place);
     }
   }
   return holder !== null && Object.hasOwn(HELD_BY_WORDS, holder) ? HELD_BY_WORDS[holder as HeldBy] : null;

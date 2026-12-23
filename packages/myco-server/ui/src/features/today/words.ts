@@ -15,7 +15,8 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { agentWorkKind, payerWords } from '@goondocks/myco-shared/agent-work';
+import { AGENT_PAYER_ADDRESS, runnerPath, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -319,6 +320,22 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         detail: `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting${item.since === null ? '' : ` since ${clockOrDay(item.since, now)}`}. ${item.lastContactAt === null ? 'No machine has checked in yet.' : `A machine last checked in ${agoWords(item.lastContactAt, now)}.`}`,
         action: { label: 'Open Runners', to: RUNNERS_PATH },
       };
+    case 'agent_work_stopped': {
+      const [only] = item.runners;
+      const reasons = item.runners.map((runner) => runner.passed.map((candidate) => candidate.words).join(' ') || `No agent this server uses can run on ${runner.name}.`);
+      return {
+        title: `${capitalized(listed(item.tasks.map(agentWorkKind)))} can’t run on any runner`,
+        detail: `${item.runs > 0 ? `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting` : 'Work is waiting'} since ${clockOrDay(item.since, now)}. ${reasons.join(' ')}`,
+        action: item.runners.length === 1 && only !== undefined && only.passed.every((candidate) => candidate.reason.startsWith('agent_signed_out:'))
+          ? { label: `Open ${only.name}`, to: runnerPath(only.id) } : { label: 'Open agent settings', to: AGENT_PAYER_ADDRESS },
+      };
+    }
+    case 'agent_took_over':
+      return {
+        title: `${harnessLabel(item.to)} took over from ${harnessLabel(item.from)} on ${item.runnerName} at ${clockOrDay(item.since, now)}`,
+        detail: `${item.words} Work now uses ${item.payer === null ? `${harnessLabel(item.to)} on ${item.runnerName}` : payerWords(item.to, item.payer, item.runnerName)}, for ${listed(item.tasks.map(agentWorkKind))}.`,
+        action: { label: `Open ${item.runnerName}`, to: runnerPath(item.runnerId) },
+      };
     case 'access_key_expiring':
       return {
         title: `${item.label === null ? 'An access key' : `Access key “${item.label}”`} expires ${inDays(item.expiresAt, now)}`,
@@ -475,6 +492,8 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   records_set_aside: 'records set aside',
   runs_held_for_capability: 'waiting tasks',
   no_worker: 'machines',
+  agent_work_stopped: 'agents on runners',
+  agent_took_over: 'agents on runners',
   access_key_expiring: 'access keys',
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',

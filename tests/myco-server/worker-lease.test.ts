@@ -20,7 +20,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { HARNESS_MEMBER_ID, WORKER_HEARTBEAT_MS, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
-import { chooseHarness, RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
+import { RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { TASK_RUN_TIMEOUT_SECONDS } from '@myco-server-worker/core/task-catalogue.js';
@@ -196,21 +196,6 @@ describe('the prompt a claim hands a worker', () => {
     expect(claimed.run.instruction).not.toBeNull();
     expect(row.instruction).toBe(claimed.run.instruction!);
     expect(JSON.parse(row.runContext).input_hash).toEqual(expect.any(String));
-  });
-});
-
-describe('which harness a claim chooses', () => {
-  it('takes the preferred one, then the fallback order, and only what the worker has logged in', () => {
-    const offered = [{ id: 'codex', authenticated: true }, { id: 'opencode', authenticated: true }, { id: 'claude-code', authenticated: false }];
-    expect(chooseHarness('claude-code', ['codex', 'opencode'], null, offered)).toBe('codex');
-    expect(chooseHarness('claude-code', ['opencode'], null, offered)).toBe('opencode');
-    // A Deployment that names nothing takes what the worker has, so a machine
-    // with a logged-in harness runs work the moment it attaches.
-    expect(chooseHarness(null, [], null, offered)).toBe('codex');
-    // A Deployment that names only harnesses this worker lacks takes none.
-    expect(chooseHarness('claude-code', [], null, offered)).toBeNull();
-    // A per-task override is tried ahead of the Deployment's preference.
-    expect(chooseHarness('codex', ['codex'], 'opencode', offered)).toBe('opencode');
   });
 });
 

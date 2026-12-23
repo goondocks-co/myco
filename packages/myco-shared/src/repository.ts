@@ -54,10 +54,15 @@ export const REPOSITORY_TOKEN_MIN_LIFETIME_MS = REPOSITORY_PREPARATION_TIMEOUT_M
 export const REPOSITORY_CHECKOUT_CAPABILITY = 'repository-checkout';
 /** Worker support for writing the digest listing (`RUN_REPOSITORY_DIGESTS_FILE`) beside the checkout it prepares. */
 export const REPOSITORY_DIGESTS_CAPABILITY = 'repository-digests';
+/**
+ * Worker support for Codex's standalone install and for Myco's default Codex models: a worker reporting it runs Codex
+ * from its own release folder and offers a Codex it would not launch as unavailable.
+ */
+export const CODEX_DEFAULTS_CAPABILITY = 'codex-defaults';
 /** Every capability a worker may report that this Deployment knows. A worker reports what it has, so a name outside this set is a worker's own text. */
-export const KNOWN_WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY];
+export const KNOWN_WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY, CODEX_DEFAULTS_CAPABILITY];
 /** What this build's worker does, reported on every claim. */
-export const WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY];
+export const WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY, CODEX_DEFAULTS_CAPABILITY];
 /** The tasks whose instructions read the digest listing: a worker writes it for these, and only one that reports it can take them. */
 export const REPOSITORY_DIGEST_TASKS: readonly string[] = [MAP_TASK];
 

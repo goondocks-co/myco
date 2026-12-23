@@ -10,7 +10,7 @@ import { budgetActivation } from '../db/meta/budget-activation.js';
 import { budgetHold } from '../db/runs/budget-policy.js';
 import { retryOnRunnerSignIn } from '../db/runs/payer-retry.js';
 import type { FallbackRetry } from './runs.js';
-import type { LoginEvidence } from './worker-selection.js';
+import type { LoginEvidence, RunnerFacts } from './worker-selection.js';
 import { pullBudgetAdmission, pullCapacityAvailable } from './pulled-admission.js';
 import { recordPulledBudgetHold, clearPulledBudgetHolds } from '../db/runs/pulled-budget-hold.js';
 import { fleetExecution, repositoryWorkerAvailable } from './fleet-execution.js';
@@ -87,7 +87,7 @@ import { projectWorkEnabled } from '../db/settings/admission.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS, MAX_RUN_ERROR_CHARS, RUN_ID_PREFIX } from '../constants.js';
 import { pruneUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { runnerContactWrite, pruneWorkerContacts, recentWorkerCapabilities, recentWorkerReports, WORKER_CONTACT_RETENTION_MS } from './worker-contacts.js';
-import { catalogResolution, pruneModelCatalogs, type CatalogOwner } from './model-catalogs.js';
+import { catalogResolution, pruneModelCatalogs, runnerModelLists, type CatalogOwner } from './model-catalogs.js';
 import { LEASE_UNHELD, type WorkerPrincipal } from './worker-lease.js';
 import { runnerAcceptsWork } from '../auth/runners.js';
 import { emit } from '../telemetry.js';
@@ -837,17 +837,20 @@ async function recordCapabilityHolds(env: ServerEnv, reported: readonly string[]
 type SelectedExecution = { harness: string; profile: ExecutionProfile } & ClaimLogin & LoginEvidence;
 
 /** Resolve a task against one worker's offers in preference order, opening the chosen agent's login. */
-export async function selectWorkerExecution(env: ServerEnv, task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, worker?: WorkerPrincipal): Promise<{ selected: SelectedExecution | null; reason: string | null }> {
-  return workerSelector(env, offers, Date.now(), worker)(task, settings);
+export async function selectWorkerExecution(env: ServerEnv, task: string, offers: readonly OfferedHarness[], settings: ReadonlyMap<string, string>, worker?: WorkerPrincipal, capabilities?: readonly string[]): Promise<{ selected: SelectedExecution | null; reason: string | null }> {
+  return workerSelector(env, offers, Date.now(), worker, capabilities)(task, settings);
 }
 
-/** Selects executions for one worker's claim, reading a runner's credential choices at the first selection and only then. */
-function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: number, worker?: WorkerPrincipal) {
+/** Selects executions for one worker's claim, reading a runner's credential choices and model lists at the first selection and only then. */
+function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: number, worker?: WorkerPrincipal, capabilities?: readonly string[]) {
   let choices: Promise<Awaited<ReturnType<typeof runnerCredentialChoices>> | undefined> | undefined;
+  let facts: Promise<RunnerFacts> | undefined;
   const login = claimLogin(env, now);
   return async (task: string, settings: ReadonlyMap<string, string>, retry?: FallbackRetry): Promise<{ selected: SelectedExecution | null; reason: string | null }> => {
     choices ??= worker !== undefined ? runnerCredentialChoices(env.db, worker.runnerId) : Promise.resolve(undefined);
-    const { selected, reason } = await selectExecution(task, offers, settings, login, await choices, retry);
+    facts ??= worker === undefined ? Promise.resolve({ capabilities }) : runnerModelLists(env.db, now, worker.runnerId)
+      .then(lists => ({ capabilities, models: lists.get(worker.runnerId) ?? {} }));
+    const { selected, reason } = await selectExecution(task, offers, settings, login, await choices, retry, await facts);
     if (selected === null) return { selected: null, reason };
     const { login: material, ...execution } = selected;
     return { selected: { ...execution, ...material }, reason };
@@ -856,10 +859,11 @@ function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: 
 
 /** Keep profile holders based on the recent fleet's offers and current Settings. */
 async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPrincipal; harnesses: readonly OfferedHarness[]; capabilities?: readonly string[]; now: number }, settings: ReadonlyMap<string, string>): Promise<void> {
+  const lists = await runnerModelLists(env.db, worker.now);
   const reports = (await recentWorkerReports(env.db, worker.now))
     .filter((report) => report.credentialId !== worker.principal.runnerId)
-    .map((report) => ({ offers: report.offers, capabilities: report.capabilities, runner: report.runner, credentialChoices: report.credentialChoices }));
-  reports.push({ offers: [...worker.harnesses], capabilities: [...(worker.capabilities ?? [])], runner: true, credentialChoices: await runnerCredentialChoices(env.db, worker.principal.runnerId) });
+    .map((report) => ({ offers: report.offers, capabilities: report.capabilities, runner: report.runner, credentialChoices: report.credentialChoices, models: lists.get(report.credentialId) ?? {} }));
+  reports.push({ offers: [...worker.harnesses], capabilities: [...(worker.capabilities ?? [])], runner: true, credentialChoices: await runnerCredentialChoices(env.db, worker.principal.runnerId), models: lists.get(worker.principal.runnerId) ?? {} });
   const login = availableLogin(harnessCredentialAvailability(env.db, env.wrappingKey));
   for (const task of OUTCOME_TASKS) {
     const settingsHold = taskExecutionHold(task, settings);
@@ -892,7 +896,7 @@ export async function claimNextRun(
   const unmet = REPOSITORY_TASKS.filter((task) => !capabilitiesRequiredBy(task).every((c) => reported.includes(c)));
   const policy=await observedSettingsGuard(env.db,[...CLAIM_SETTING_LEAVES,...Object.values(LIMIT_LEAVES)],true);
   const settings = await claimSettings({...env,db:policy.view});
-  const select = workerSelector(env, worker.harnesses, worker.now, worker.principal);
+  const select = workerSelector(env, worker.harnesses, worker.now, worker.principal, worker.capabilities ?? []);
   // Holds name why queued rows wait, so a claim with no unclaimed queued row records none and seeks no head.
   const queued = await unclaimedQueued(env.db);
   if (queued) {

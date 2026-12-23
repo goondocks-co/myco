@@ -473,12 +473,12 @@ describe('running a task by hand', () => {
   });
 
   it('shows what the server says a run would wait for, whether there is anything to do, and one already under way', async () => {
-    server(routes({ start: { executions: [], heldBy: 'no_model_for_tier:codex:default', readiness: { condition: 'has-capture-since-map', met: false }, live: true } }));
+    server(routes({ start: { executions: [], heldBy: 'no_model_for_tier:opencode:default', readiness: { condition: 'has-capture-since-map', met: false }, live: true } }));
     mount(`/p/${P}/work`);
     const dialog = await startFromMenu(/Update the code map now/);
     const held = await waitFor(() => { const line = dialog.querySelector('[data-run-held]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
-    expect(held.getAttribute('data-run-held')).toBe('no_model_for_tier:codex:default');
-    expect(held.textContent).toBe('Codex has no model chosen for the default tier. Choose one in Settings. Recent ones took 4 to 10 minutes.');
+    expect(held.getAttribute('data-run-held')).toBe('no_model_for_tier:opencode:default');
+    expect(held.textContent).toBe('OpenCode has no model chosen for the default tier. Choose one in Settings. Recent ones took 4 to 10 minutes.');
     expect(dialog.querySelector('[data-run-model]')).toBeNull();
     expect(dialog.querySelector('[data-readiness]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
     expect(dialog.querySelector('[data-already-live]')!.textContent).toBe('One is already waiting or running in this project. Starting another queues a second run.');

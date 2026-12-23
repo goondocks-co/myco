@@ -249,17 +249,17 @@
       "updatedBy": null,
       "retired": false,
       "stored": null,
-      "effective": null,
+      "effective": "gpt-6-luna",
       "appliesTo": [
         "cloudflare",
         "bun"
       ],
       "revision": "0",
-      "source": "unset",
-      "state": "inactive",
-      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "source": "default",
+      "state": "active",
+      "reason": null,
       "storedApplies": null,
-      "effectiveValue": null
+      "effectiveValue": "gpt-6-luna"
     },
     {
       "leaf": "agent.reasoning_map.codex.default",
@@ -269,17 +269,17 @@
       "updatedBy": null,
       "retired": false,
       "stored": null,
-      "effective": null,
+      "effective": "gpt-6.2-sol",
       "appliesTo": [
         "cloudflare",
         "bun"
       ],
       "revision": "0",
-      "source": "unset",
-      "state": "inactive",
-      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "source": "default",
+      "state": "active",
+      "reason": null,
       "storedApplies": null,
-      "effectiveValue": null
+      "effectiveValue": "gpt-6.2-sol"
     },
     {
       "leaf": "agent.reasoning_map.codex.high",
@@ -289,17 +289,17 @@
       "updatedBy": null,
       "retired": false,
       "stored": null,
-      "effective": null,
+      "effective": "gpt-6.3-astra",
       "appliesTo": [
         "cloudflare",
         "bun"
       ],
       "revision": "0",
-      "source": "unset",
-      "state": "inactive",
-      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "source": "default",
+      "state": "active",
+      "reason": null,
       "storedApplies": null,
-      "effectiveValue": null
+      "effectiveValue": "gpt-6.3-astra"
     },
     {
       "leaf": "agent.effort_map.codex.low",

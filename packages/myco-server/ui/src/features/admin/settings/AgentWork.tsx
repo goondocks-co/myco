@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { agentHasStoredKey, isRunnerCredentialChoice, retiredChoiceHoldWords, QUEUE_REASON_WORDS, RUNNER_CREDENTIAL_CHOICES, RUNNER_PAYER_LABELS, RUNNER_SIGN_IN_WORDS, storedKeyFailureWords, type RunnerCredentialChoice, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
+import { agentRuleWords, agentWorkKind, FIXED_AGENT_WORK, passedOnce, standingLines, type PassedAgent } from '@goondocks/myco-shared/agent-work';
 import { Button, ErrorState, Select } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
@@ -16,6 +17,7 @@ import { RunnerFallbackStatus } from '../RunnerFallbackStatus';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { keyKindWords } from './Credentials';
 import { KeyDialog, keyLabel } from './KeyDialog';
+import { LeafControl } from './LeafControl';
 import type { LeafGroup } from './catalogue';
 import type { LeafRow } from './wire';
 
@@ -23,7 +25,7 @@ import type { LeafRow } from './wire';
 const NO_PREFERENCE = '__none__';
 
 /** `GET /api/runners/check`, as the server answers it. */
-interface AgentWorkCheck { task: string; observedAt: number; reason: keyof typeof QUEUE_REASON_WORDS | 'budget'; takers: Array<{ agent: string; runners: Array<{ id: string; name: string; payer?: RunnerSignInSource }> }> }
+interface AgentWorkCheck { task: string; observedAt: number; reason: keyof typeof QUEUE_REASON_WORDS | 'budget'; takers: Array<{ agent: string; runners: Array<{ id: string; name: string; payer?: RunnerSignInSource; busy?: true }> }>; blocked?: Array<{ id: string; name: string; passed: PassedAgent[] }> }
 
 const HOLD_WORDS: Readonly<Record<AgentWorkCheck['reason'], string>> = {
   ...QUEUE_REASON_WORDS,
@@ -32,24 +34,51 @@ const HOLD_WORDS: Readonly<Record<AgentWorkCheck['reason'], string>> = {
 
 /** The answer of a check in one sentence: which runner would take the work, or the one thing in the way. */
 export function checkWords(check: AgentWorkCheck): string {
-  if (check.takers.length === 0) return `Not now. ${HOLD_WORDS[check.reason]}`;
+  const blocked = (check.blocked ?? []).map((runner) => runner.passed.length === 0 ? `${runner.name} has no agent it can run.` : runner.passed.map((candidate) => candidate.words).join(' '));
+  if (check.takers.length === 0) return [`Not now. ${HOLD_WORDS[check.reason]}`, ...blocked].join(' ');
   const names = check.takers.flatMap((taker) => taker.runners.map((runner) => runner.name + (runner.payer === undefined ? '' : ` using ${RUNNER_SIGN_IN_WORDS[runner.payer]}`)));
   const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names.at(-1)!}`;
   const agents = [...new Set(check.takers.map((taker) => harnessLabel(taker.agent)))].join(' or ');
   const hold = HOLD_WORDS[check.reason];
-  return check.reason === 'ready' ? `Ready: ${who} would take it now, with ${agents}.` : `Not now: ${who} could take it with ${agents}, but ${hold.charAt(0).toLowerCase()}${hold.slice(1)}`;
+  const busy = check.takers.flatMap((taker) => taker.runners.filter((runner) => runner.busy === true).map((runner) => runner.name));
+  if (check.reason === 'capacity' && busy.length > 0) {
+    const doing = busy.length === 1 ? `${busy[0]} is doing a job now` : `${busy.slice(0, -1).join(', ')} and ${busy.at(-1)!} are doing jobs now`;
+    return [`Your choices work: ${who} would take it with ${agents}. ${doing}, so it starts when that ends.`, ...blocked].join(' ');
+  }
+  const answer = check.reason === 'ready' ? `Ready: ${who} would take it now, with ${agents}.` : `Not now: ${who} could take it with ${agents}, but ${hold.charAt(0).toLowerCase()}${hold.slice(1)}`;
+  return [answer, ...blocked].join(' ');
 }
 
-/** Which agent each runner uses today, in one sentence. */
-const todayWords = (today: AgentPayersAnswer['today']): string =>
-  today.length === 0 ? '' : ` Today: ${today.map((runner) => `${runner.name} uses ${runner.agent === null ? 'no agent it is signed in to' : harnessLabel(runner.agent)}`).join('; ')}.`;
+/** The help under the agent choice: the rule that moves work between agents, and the work no other agent can take. */
+function agentNote(preferred: string | null, next: readonly string[]): string {
+  const order = preferred === null ? next : [preferred, ...next];
+  const fixed = Object.entries(FIXED_AGENT_WORK).filter(([agent]) => order.some((item) => item !== agent));
+  return [agentRuleWords(order), ...fixed.map(([agent, tasks]) => `${capitalized(tasks.map(agentWorkKind).join(' and '))} always use ${harnessLabel(agent)}; another agent can’t take them over.`)].join(' ');
+}
 
-/** The help under the agent choice: what runs next after the chosen agent, or, with none chosen, how a runner picks; then what each uses today. */
-function agentNote(preferred: string | null, next: readonly string[], today: AgentPayersAnswer['today']): string {
-  const lead = preferred !== null
-    ? (next.length === 0 ? 'No other agent is tried.' : `Then ${next.map(harnessLabel).join(', then ')}, where a runner is not signed in to it.`)
-    : `No agent chosen: each runner uses ${next.length === 0 ? 'the first agent it is signed in to' : `the first of ${next.map(harnessLabel).join(', then ')} it is signed in to`}.`;
-  return `${lead}${todayWords(today)}`;
+const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Who does each kind of agent work on each runner now, and why an earlier agent was passed over, as the server's evaluator answers it. */
+function WhoWorks({ today }: { today: AgentPayersAnswer['today'] }) {
+  const listed = today.filter((runner) => runner.work !== undefined && runner.work.length > 0);
+  if (listed.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-s2 t-meta" aria-label="Who does the work on each runner" data-who-works="">
+      {listed.map((runner) => (
+        <li key={runner.id} className="flex flex-col gap-s1">
+          <span className="font-medium">{runner.connected === false ? `${runner.name} · out of contact` : runner.name}</span>
+          <ul className="flex flex-col gap-s1 text-faint">
+            {standingLines(runner.work ?? [], runner.name).map((line) => (
+              <li key={line.tasks.join()} data-standing={line.agent ?? 'waits'}>{`${capitalized(line.tasks.map(agentWorkKind).join(', '))}: ${line.text}`}</li>
+            ))}
+            {passedOnce(runner.work ?? []).map((candidate) => (
+              <li key={candidate.reason} data-passed={candidate.reason}>{`Not ${harnessLabel(candidate.agent)}: ${candidate.words}`}</li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 const CHOICE_WORDS: Readonly<Record<RunnerCredentialChoice, string>> = { own: 'its own sign-in', stored: 'the stored key', 'stored-first': RUNNER_PAYER_LABELS['stored-first'] };
@@ -89,6 +118,8 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
   const attentionAgent = payers.data?.agents.find(entry => entry.waiting?.length || entry.fallbacks?.length)?.agent ?? null;
   const payingFor = retirement === null ? preferred ?? todayAgent ?? attentionAgent : null;
 
+  const backup = group.leaves.find((field) => field.leaf === 'worker.harness_fallback');
+
   const save = (value: string) => {
     setError(null);
     actions.setLeaf.mutate({ leaf: 'worker.harness', value: value === NO_PREFERENCE ? null : value }, { onError: (failure) => setError(settingsRefusalText(failure)) });
@@ -100,13 +131,15 @@ export function AgentWork({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
       <RowCard label="Work that needs an agent">
         <SettingRow
           setting="worker.harness"
-          label="1 · Agent"
+          label="Agent"
           htmlFor="agent-work-agent"
-          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next, today)}</span>}
+          note={<span data-agent-note="">{retirement ?? agentNote(preferred, next)}</span>}
+          details={retirement === null ? <WhoWorks today={today} /> : undefined}
           status={error ?? (payers.isSuccess && offered.length === 0 ? 'No runner offers an agent yet. Add a runner under Myco’s work → Runners.' : undefined)}
           refused={error !== null}
           control={<Select id="agent-work-agent" label="Agent" value={preferred ?? NO_PREFERENCE} disabled={!admin || actions.setLeaf.isPending} options={options} onValueChange={save} />}
         />
+        {backup !== undefined && <LeafControl field={backup} row={rows.get(backup.leaf)} />}
         {payingFor !== null && payers.data !== undefined && (
           <PaidBy agent={payingFor} forToday={preferred === null && payingFor === todayAgent} agents={payers.data.agents} />
         )}
@@ -126,7 +159,7 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
   const client = useQueryClient();
   const secrets = useSecrets();
   const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
+  const [missing, setMissing] = useState<RunnerCredentialChoice | null>(null);
   const [adding, setAdding] = useState(false);
   const slot = HARNESS_CREDENTIALS[agent]?.slot ?? null;
   const runners = entry?.runners ?? [];
@@ -136,14 +169,20 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
     mutationFn: (choice: RunnerCredentialChoice) => postJson('/api/runners/sign-in', { agent, choice }),
     ...thenRead(() => refreshFleet(client)),
   });
+  const secret = slot === null ? undefined : secrets.data?.secrets.find((row) => row.name === slot);
+  const apply = (choice: RunnerCredentialChoice, afterKey = false) => set.mutate(choice, {
+    onError: (failure) => setError(`${afterKey ? `The key was saved, but “${RUNNER_PAYER_LABELS[choice]}” wasn’t set. ` : ''}${signInRefusal(failure, agent)}`),
+  });
   const choose = (choice: string) => {
     setError(null);
-    setMissing(false);
-    if (choice === 'stored' && entry?.storedUsable !== true) { setMissing(true); return; }
+    setMissing(null);
     if (!isRunnerCredentialChoice(choice)) return;
-    set.mutate(choice, { onError: (failure) => setError(signInRefusal(failure, agent)) });
+    // Either choice that pays with a stored key needs one: ask for it, and apply the choice once it is saved. A key
+    // that is stored but refused still serves "stored first": the runner's own sign-in carries the work meanwhile.
+    const keyed = entry?.storedUsable === true || (choice === 'stored-first' && secret?.configured === true);
+    if (choice !== 'own' && !keyed) { setMissing(choice); return; }
+    apply(choice);
   };
-  const secret = slot === null ? undefined : secrets.data?.secrets.find((row) => row.name === slot);
   const kind = slot === null || secret === undefined ? null : keyKindWords(slot, secret.kind);
   const label = harnessLabel(agent);
   const lead = forToday ? `For ${label}, the agent your runners use today. ` : '';
@@ -163,7 +202,7 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
       <SettingRow
         stacked
         setting="paid-by"
-        label="2 · Paid by"
+        label="Paid by"
         htmlFor="agent-work-payer"
         notice={<RunnerFallbackStatus notices={fallbacks} />}
         note={<>
@@ -173,7 +212,7 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
         status={error ?? waitingStatus ?? fallbackStatus}
         refused={error !== null || waiting !== undefined}
         details={<>
-          {missing && (
+          {missing !== null && (
             <div role="alert" className="flex flex-wrap items-center gap-s2 t-small text-bad" data-paid-by-missing="">
               <span>{slot === null ? `${label} can’t use a stored key; nothing was saved.` : `No usable key is stored for ${label}, so nothing was saved.`}</span>
               {slot !== null && admin && <Button size="sm" onClick={() => setAdding(true)}>{secret?.configured === true ? 'Replace the key' : 'Add the key'}</Button>}
@@ -199,7 +238,8 @@ function PaidBy({ agent, forToday, agents }: { agent: string; forToday: boolean;
           />
         )}
       />
-      <KeyDialog name={adding && slot !== null ? slot : null} replacing={secret?.configured === true} onClose={() => { setAdding(false); setMissing(false); }} />
+      <KeyDialog name={adding && slot !== null ? slot : null} replacing={secret?.configured === true}
+        onSaved={() => { if (missing !== null) apply(missing, true); }} onClose={() => { setAdding(false); setMissing(null); }} />
     </>
   );
 }
@@ -210,7 +250,7 @@ function CheckRow() {
   return (
     <SettingRow
       setting="agent-work-check"
-      label="3 · Check"
+      label="Check"
       note="Asks whether learning from sessions could start now with these choices. Nothing runs and nothing is spent."
       status={check.isError ? settingsRefusalText(check.error) : check.data === undefined ? undefined : `${checkWords(check.data)} Checked ${agoWords(check.data.observedAt, Date.now())}.`}
       refused={check.isError}

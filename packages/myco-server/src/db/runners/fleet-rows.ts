@@ -40,6 +40,8 @@ export interface RunnerFleetRow {
   observed_at: number | null;
   /** 1 while a live lease holds the runner; the run's own facts below are null where its Project is not admitted. */
   busy: number;
+  /** The agent the live lease's run was claimed for; null where the runner is free. */
+  busy_harness: string | null;
   run_id: string | null;
   project_id: string | null;
   project_name: string | null;
@@ -88,7 +90,7 @@ const runnerColumns = (lastRuns: boolean) => `r.id, r.name, r.state, r.revision,
     w.machine_id, w.os, COALESCE(u.current_version, w.version) AS version,
     w.offers, w.capabilities, w.last_reason, w.last_seen_at, w.updated_at,
     o.arch, o.availability, o.reason AS readiness_reason, o.observed_at,
-    a.id IS NOT NULL AS busy, b.id AS run_id, b.project_id, (SELECT name FROM projects WHERE project_id = b.project_id) AS project_name,
+    a.id IS NOT NULL AS busy, a.harness AS busy_harness, b.id AS run_id, b.project_id, (SELECT name FROM projects WHERE project_id = b.project_id) AS project_name,
     b.task, b.started_at, b.lease_expires_at,
     u.channel, u.latest_version, u.last_check_at, u.last_result,
     q.id AS update_request_id, q.requested_at,

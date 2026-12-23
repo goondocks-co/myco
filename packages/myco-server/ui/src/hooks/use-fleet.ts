@@ -1,3 +1,4 @@
+import type { AgentWorkStanding } from '@goondocks/myco-shared/agent-work';
 import { useEffect, useMemo } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
@@ -25,7 +26,8 @@ export function useFleet() {
 /** `GET /api/runners/agents`: every agent a registered runner offers installed, what each runner pays with, and which agent each uses today. */
 export interface AgentPayersAnswer {
   agents: Array<{ agent: string; storedUsable: boolean; storedFailure?: StoredKeyFailure; fallbacks?: Array<RunnerFallbackNotice & { runnerId: string }>; waiting?: Array<StoredKeyFailureNotice & { runnerId: string }>; runners: Array<{ id: string; name: string; choice: RunnerCredentialChoice | null }> }>;
-  today: Array<{ id: string; name: string; agent: string | null }>;
+  /** Each registered runner, the agent that would take learning there next, and its standing for each kind of agent work. */
+  today: Array<{ id: string; name: string; connected?: boolean; agent: string | null; work?: AgentWorkStanding[] }>;
 }
 
 /** Who pays for each agent on every registered runner, read under the runners' key so a fleet change reads it again. */

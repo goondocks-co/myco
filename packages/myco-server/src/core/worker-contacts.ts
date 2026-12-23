@@ -2,7 +2,7 @@ import { runStatus, contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { contactAuthorityIndex, runnerContactUpsert } from '../db/runs/contact-writes.js';
 import type { Bound } from '../db/index.js';
-import { parseHarnessSignInFailure, harnessSignInFailureWords, runnerAgentLoginReady, storedRunnerCredentialChoices, type HarnessSignInFailure, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { isOfferUnavailableReason, parseHarnessSignInFailure, harnessSignInFailureWords, runnerAgentLoginReady, storedRunnerCredentialChoices, type HarnessSignInFailure, type OfferUnavailableReason, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import type { RelationalStore } from './adapters.js';
 import { CONTACT_THROTTLE_MS, WORKER_LEASE_MS } from '../constants.js';
 import { renewingLeaseAuthority } from '../db/runners/lease-authority.js';
@@ -23,7 +23,7 @@ export interface ReportedHarness {
   id: string;
   installed?: boolean;
   authenticated: boolean;
-  unavailableReason?: 'login_missing';
+  unavailableReason?: OfferUnavailableReason;
   signInFailure?: HarnessSignInFailure;
   profile?: ProfileCapability;
   /** The coding agent's own version, as the worker read it; absent where it reported none. */
@@ -78,12 +78,14 @@ export interface WorkerFleetRow extends WorkerContact {
   eligible: boolean;
   /** Whether the last contact is inside `CONTACT_RECENT_MS`. */
   recent: boolean;
+  /** The agent the run it holds was claimed for; null where it holds none. */
+  busyAgent?: string | null;
 }
 
 function boundedOffers(offers: readonly ReportedHarness[]): ReportedHarness[] {
   return offers.slice(0, MAX_OFFERS).map((offer) => ({
     id: offer.id.slice(0, MAX_ID), ...(offer.installed === undefined ? {} : { installed: offer.installed === true }), authenticated: offer.authenticated === true,
-    ...(offer.unavailableReason === 'login_missing' ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}),
+    ...(isOfferUnavailableReason(offer.unavailableReason) ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}),
     ...(offer.profile === undefined ? {} : { profile: offer.profile }),
     ...(agentVersionOf(offer.version) === undefined ? {} : { version: offer.version }),
   }));
@@ -108,7 +110,7 @@ export function parseOffers(raw: unknown): ReportedHarness[] | null {
         && (profile.model === 'flag' || profile.model === 'config' || profile.model === 'none')
         && Array.isArray(profile.efforts) && profile.efforts.every((effort) => typeof effort === 'string');
       offers.push({ id: offer.id, ...(offer.installed === undefined ? {} : { installed: offer.installed === true }), authenticated: offer.authenticated === true,
-        ...(offer.unavailableReason === 'login_missing' ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}), ...(validProfile ? { profile } : {}),
+        ...(isOfferUnavailableReason(offer.unavailableReason) ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}), ...(validProfile ? { profile } : {}),
         ...(agentVersionOf(offer.version) === undefined ? {} : { version: offer.version }) });
     }
     return offers;
@@ -247,7 +249,7 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
   details.display = runnerDisplay(details);
   return {
     credentialId: details.id, machineId: row.machine_id, offers, capabilities, lastReason: details.lastReason as ContactOutcome | null, lastSeenAt: displaySeenAt, busy,
-    eligible: state === 'enabled' && row.credentialed === 1, recent: connected, runner: { id: details.id, name: details.name, state }, runnerDetails: details,
+    eligible: state === 'enabled' && row.credentialed === 1, recent: connected, runner: { id: details.id, name: details.name, state }, runnerDetails: details, busyAgent: row.busy_harness,
   };
 }
 
@@ -267,10 +269,10 @@ export const runnerObservation = (runnerId: string, observation: { arch: string 
   runnerObservationWrite(runnerId, observation, now);
 
 /** Fresh reports share control, capacity and readiness admission across every preview. */
-export function fleetReports(fleet: readonly WorkerFleetRow[], includeBusy = false) {
+export function fleetReports(fleet: readonly WorkerFleetRow[], includeBusy = false, models?: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>) {
   return fleet.filter(row => row.recent && row.eligible && (includeBusy || row.busy === null)
-    && (row.runnerDetails === undefined || (row.runnerDetails.readiness.state === 'ready' || row.runnerDetails.readiness.code === 'credential_unavailable' || isStoredKeyFailure(row.runnerDetails.readiness.code))))
-    .map(row => ({ credentialId: row.credentialId, machineId: row.machineId, offers: row.offers ?? [], capabilities: row.capabilities ?? [], runner: row.runner !== null, credentialChoices: row.runnerDetails?.credentialChoices }));
+    && (row.runnerDetails === undefined || (row.runnerDetails.readiness.state === 'ready' || row.runnerDetails.readiness.code === 'credential_unavailable' || row.runnerDetails.readiness.code === 'agent_unavailable' || isStoredKeyFailure(row.runnerDetails.readiness.code))))
+    .map(row => ({ credentialId: row.credentialId, machineId: row.machineId, offers: row.offers ?? [], capabilities: row.capabilities ?? [], runner: row.runner !== null, credentialChoices: row.runnerDetails?.credentialChoices, ...(models === undefined ? {} : { models: models.get(row.credentialId) ?? {} }) }));
 }
 
 /** The latest instant any worker reported in, or null when none ever has. */

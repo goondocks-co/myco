@@ -16,6 +16,8 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - sessions whose transcript was read within `SET_ASIDE_LOOKBACK_MS` and whose reads set conversation records aside, any number;
  * - runs held longer than `CAPABILITY_HOLD_MS` for a capability no worker reports;
  * - runs are queued for a worker and no worker has been heard from lately;
+ * - automatic work that needs an agent has waited while runners are in contact and none can run it, or moved to a
+ *   later agent on a runner because the first cannot run (`agent-attention.ts`);
  * - an access key expires within `ACCESS_KEY_NOTICE_MS`;
  * - the database would reach its limit within `STORAGE_NOTICE_DAYS` at the rate it grows, or has reached it;
  * - the schema the store holds is not the one this server expects.
@@ -53,6 +55,7 @@ import { setAsideSessions } from '../db/documents/set-aside.js';
 import { searchBacklog } from '../db/search/blob-index.js';
 import { latestBackupAt } from '../db/backup/reads.js';
 import { lastWorkerContactAt, CONTACT_RECENT_MS } from './worker-contacts.js';
+import { readAgentAttention, type AgentTookOverItem, type AgentWorkStoppedItem } from './agent-attention.js';
 import { grantsExpiringBy } from '../auth/grants.js';
 import { scheduledIntervalHours } from './recovery-schedule.js';
 import { within } from './recovery-inventory.js';
@@ -101,6 +104,8 @@ export type AttentionItem =
   | ({ kind: 'records_set_aside'; tone: 'warn' } & import('../db/documents/set-aside.js').SetAsideSessions)
   | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
+  | AgentWorkStoppedItem
+  | AgentTookOverItem
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
@@ -264,6 +269,10 @@ const RULES: readonly Rule[] = [
       const heard = lastContactAt !== null && now - lastContactAt <= CONTACT_RECENT_MS;
       return heard ? [] : [{ kind: 'no_worker', tone: 'bad', runs: waiting.runs, since: waiting.since, lastContactAt }];
     },
+  },
+  {
+    kind: 'agent_work_stopped',
+    read: (env, now) => readAgentAttention(env, now),
   },
   {
     kind: 'harness_needs_repair',

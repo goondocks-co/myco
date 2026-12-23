@@ -757,8 +757,8 @@ describe('Settings, in seven sections', () => {
       '/api/settings': () => Response.json(leaves({ 'worker.harness_fallback': { value: held.value, updatedBy: ADA, updatedAt: NOW } })),
       '/api/settings/worker.harness_fallback': (init) => { held.value = JSON.parse(String(init!.body)).value; return Response.json({ applied: true }); },
     }));
-    mount('/settings/models#agent-order');
-    const list = await screen.findByRole('list', { name: 'Then try, in order' });
+    mount('/settings/models#workers');
+    const list = await screen.findByRole('list', { name: 'Backup agents' });
     expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('data-agent'))).toEqual(['bogus', 'codex']);
     expect(list.textContent).toContain('bogus (not an agent a machine can run)');
     // A change that keeps the unknown entry is refused before it leaves.
@@ -768,12 +768,16 @@ describe('Settings, in seven sections', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove bogus' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ path: '/api/settings/worker.harness_fallback', body: { value: ['codex'] } });
-    await pick('Add to then try, in order', 'Claude Code');
+    await pick('Add to backup agents', 'Claude Code');
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ body: { value: ['codex', 'claude-code'] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Move Claude Code up' }));
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toMatchObject({ body: { value: ['claude-code', 'codex'] } });
+    fireEvent.click(screen.getByRole('button', { name: 'No backup' }));
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]).toMatchObject({ body: { value: [] } });
+    expect((await screen.findByRole('list', { name: 'Backup agents' })).textContent).toBe('No backup: when the agent above can’t run, work waits and Myco tells you.');
   });
 
   it('refuses a fallback list with an unknown agent or one listed twice, by the same agents the server opens a key for', () => {
@@ -955,7 +959,7 @@ describe('older links to a Settings tab', () => {
       ['/settings/connections#github-app', '/settings/repositories#github-app', byId('github-app')],
       ['/settings/access#telemetry', '/settings/connections#telemetry', byId('telemetry')],
       ['/settings#single-turn', '/settings/models#single-turn', byId('single-turn')],
-      ['/settings/models#agent-order', '/settings/advanced#agent-order', () => screen.findByRole('list', { name: 'Then try, in order' })],
+      ['/settings/advanced#agent-order', '/settings/models#workers', () => screen.findByRole('list', { name: 'Backup agents' })],
       ['/settings/models#models-advanced', '/settings/advanced#advanced-settings', () => screen.findByRole('group', { name: 'Advanced' })],
       ['/settings#cortex', '/settings/advanced#cortex', () => screen.findByRole('switch', { name: 'Spores on every prompt' })],
       ['/settings/capture#import', '/settings/advanced#import', () => screen.findByLabelText('Reach back at most')],
@@ -1119,15 +1123,15 @@ describe('Models', () => {
     }));
     mount('/settings/models');
     const note = () => document.querySelector('[data-agent-note]')?.textContent ?? '';
-    await waitFor(() => expect(note()).toBe('No agent chosen: each runner uses the first agent it is signed in to. Today: homelab-mini uses Claude Code; CHRISTOPHER63F5 uses no agent it is signed in to.'));
+    await waitFor(() => expect(note()).toBe('No agent is chosen: each runner uses the first agent it can run. If none can run, work waits and Myco tells you.'));
     expect(screen.getByLabelText(/^Agent(?::|$)/).textContent).toContain('No preference');
-    expect(document.querySelector('[data-setting="paid-by"]')?.textContent).toContain('For Claude Code, the agent your runners use today.');
+    await waitFor(() => expect(document.querySelector('[data-setting="paid-by"]')?.textContent ?? '').toContain('For Claude Code, the agent your runners use today.'));
     fireEvent.click(screen.getByLabelText(/^Agent(?::|$)/));
     expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['No preference', 'Claude Code', 'Codex']);
     fireEvent.click(screen.getByRole('option', { name: 'Codex' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: 'codex' } });
-    await waitFor(() => expect(note()).toContain('No other agent is tried.'));
+    await waitFor(() => expect(note()).toBe('Myco uses Codex. If it can’t run, work waits and Myco tells you. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
     await pick('Agent', 'No preference');
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: null } });
@@ -1162,6 +1166,30 @@ describe('Models', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(statusOf('agent-work-check')).toContain('Not now: homelab-mini could take it with Claude Code, but today’s work budget is used up'));
     expect(sent).toHaveLength(1);
+  });
+
+  it('asks for the key when “stored key first” has none, and applies that choice once the key is saved', async () => {
+    let choice: Choice = 'own';
+    let keyed = false;
+    const { sent } = server(base({
+      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' } })),
+      '/api/secrets': () => Response.json(secrets(keyed)),
+      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', storedUsable: keyed, runners: [['rn_mini', 'work-laptop', choice]] }])),
+      '/api/secrets/anthropic': () => { keyed = true; return Response.json({ name: 'anthropic', configured: true, readable: true, maskedValue: 's…0', kind: 'api-key', updatedAt: NOW, updatedBy: ADA }); },
+      '/api/runners/sign-in': (init) => { choice = JSON.parse(String(init!.body)).choice; return Response.json({ saved: true }); },
+    }));
+    const label = 'A stored key first, then the runner’s own sign-in';
+    mount('/settings/models');
+    await screen.findByRole('combobox', { name: /^Paid by/ });
+    await pick('Paid by', label);
+    expect((await screen.findByRole('alert')).textContent).toContain('No usable key is stored for Claude Code, so nothing was saved.');
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add the key' }));
+    fireEvent.change(await screen.findByLabelText('Anthropic key'), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(sent.map((call) => call.path)).toEqual(['/api/secrets/anthropic', '/api/runners/sign-in']));
+    expect(sent[1]).toMatchObject({ body: { agent: 'claude-code', choice: 'stored-first' } });
+    await screen.findByRole('combobox', { name: `Paid by: ${label}` });
   });
 
   it('saves stored-first without a key and shows the runner’s fallback on Models and Connections', async () => {
@@ -1846,20 +1874,23 @@ describe('choosing a tier\'s model from the models the machines listed', () => {
     expect(await optionWords()).toEqual(['openai/gpt-6', ...OPENROUTER_LATEST]);
   });
 
-  it('marks the model the agent runs when none is named, and says what an unset tier means', async () => {
+  it('marks the model the agent runs when none is named, and says when Myco’s default is not among those listed', async () => {
     server(base({ '/api/settings': withModels([CODEX]) }));
     mount('/settings/advanced#model-sizes');
     await group('Codex model sizes');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses none');
+    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default). gpt-6-luna is not among the models your machines listed for Codex.');
     fireEvent.click(within(await group('Codex model sizes')).getByLabelText('Small jobs model'));
-    expect((await optionWords())[0]).toBe('GPT-6.1-Sol (gpt-6.1-sol), Codex’s default');
+    const words = await optionWords();
+    expect(words[0]).toBe('gpt-6-luna (not listed)');
+    expect(words).toContain('GPT-6.1-Sol (gpt-6.1-sol), Codex’s default');
   });
 
   it('says what an unset tier means where the model is typed, too', async () => {
     server(base({ '/api/settings': withModels([]) }));
     mount('/settings/advanced#model-sizes');
-    await group('Codex model sizes');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses none');
+    await group('OpenCode model sizes');
+    expect(statusOf('agent.reasoning_map.opencode.low')).toContain('Myco uses none');
+    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default).');
   });
 
   it('offers a preset in plain words where a machine lists all its models, and applies it tier by tier through the same write', async () => {
