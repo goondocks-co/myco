@@ -1015,6 +1015,18 @@ describe('Today\'s words', () => {
     expect(words.action).toBeNull();
   });
 
+  it('says when a later agent took over today, yesterday, on an older day, or since before the runs it reads', () => {
+    const moved = (since: number | null): AttentionItem => ({ kind: 'agent_took_over', tone: 'warn', runnerId: 'rn_laptop', runnerName: 'work-laptop', from: 'claude-code', to: 'codex',
+      reason: 'agent_signed_out:claude-code', words: 'Claude Code is signed out there.', since, runs: 3, tasks: ['extract-curate'], payer: 'own' });
+    const at = (day: number) => new Date(2026, 8, day, 21, 42).getTime();
+    expect([at(29), at(28), at(20), null].map((since) => attentionWords(moved(since), new Date(2026, 8, 29, 23, 0).getTime(), () => null).title)).toEqual([
+      'Codex took over from Claude Code on work-laptop at 21:42',
+      'Codex took over from Claude Code on work-laptop yesterday at 21:42',
+      'Codex took over from Claude Code on work-laptop on Sep 20 at 21:42',
+      'Codex has taken over from Claude Code on work-laptop',
+    ]);
+  });
+
   it('reads a day parameter, and falls back to today for nothing, garbage or a day to come', () => {
     expect(dayWindow(null, NOW)).toMatchObject({ start: DAY_START, isToday: true, param: '2026-09-29', previous: YESTERDAY });
     expect(dayWindow(YESTERDAY, NOW)).toMatchObject({ start: new Date(2026, 8, 28).getTime(), end: DAY_START, isToday: false });

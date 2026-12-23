@@ -1,4 +1,5 @@
-import { STORED_SIGN_IN_HINT, type RunnerSignInSource, type HarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
+import { STORED_SIGN_IN_HINT, type OfferUnavailableReason, type RunnerSignInSource, type HarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
+import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance';
 /**
  * Which harnesses this machine has, and which of them are logged in.
  *
@@ -25,7 +26,9 @@ export interface DetectedHarness {
   installed: boolean;
   authenticated: boolean;
   error?: string;
-  unavailableReason?: 'login_missing';
+  unavailableReason?: OfferUnavailableReason;
+  /** Why the runner refuses to launch this agent from where it is installed, in the operator's words. */
+  installationRefusal?: string;
   signInSource?: RunnerSignInSource;
   /** The agent's own version, as its CLI prints it; absent where it printed none this worker can read. */
   version?: string;
@@ -107,6 +110,9 @@ export function detectHarnesses(only?: readonly string[], env: NodeJS.ProcessEnv
   return out;
 }
 
+/** The folder name a preflight judges a run's Codex home by, inside the runner's run folder. */
+export const CODEX_HOME_NAME = 'codex-home';
+
 export interface RunnerHarnessPreflight {
   harnesses: readonly DetectedHarness[];
   codex: CodexInstallationVerdict;
@@ -123,6 +129,24 @@ export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexI
   const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed)
     ? (deps.locate ?? locate)(codex.binary, env) : null;
   return { harnesses, codex: codexInstallationVerdict(installed, ctx) };
+}
+
+/**
+ * The detected agents with Codex marked unavailable where the runner would refuse to launch it from its install,
+ * by the same verdict a run's launch applies, so no offer names an agent the runner would not start.
+ */
+export async function withInstallationVerdicts(detected: readonly DetectedHarness[], env: NodeJS.ProcessEnv, ctx: CodexInstallationContext,
+  deps: { locate?: typeof locate } = {}): Promise<DetectedHarness[]> {
+  let refusal: string | null;
+  try {
+    const { codex } = await runnerHarnessPreflight(env, ctx, { detect: () => detected, ...deps });
+    refusal = codex.ok ? null : codexInstallationRefusal(codex.directory, codex.rule);
+  } catch (error) {
+    refusal = `Myco can't read where Codex is installed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const { codexDriver } = await import('@myco/runner/drivers/codex.js');
+  return refusal === null ? [...detected] : detected.map(harness => harness.id !== codexDriver.id || !harness.installed ? harness
+    : { ...harness, authenticated: false, unavailableReason: 'installation_refused', installationRefusal: refusal });
 }
 
 /** A bounded local probe; its output is never logged. */
@@ -250,8 +274,13 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
   }));
 }
 
-/** One worker's coalesced detection snapshot; invalidation also refuses results from an older in-flight probe. */
-export function harnessDetection(options: { detect: (excluded: readonly string[]) => Promise<DetectedHarness[]>; clock: () => number }): {
+/**
+ * One worker's coalesced detection snapshot; invalidation also refuses results from an older in-flight probe. `judge`
+ * reads every harness in the snapshot, the ones whose sign-in is held as well, for whether it can be launched at all: a
+ * refused installation wins over a sign-in held as missing, since signing in would not make it run.
+ */
+export function harnessDetection(options: { detect: (excluded: readonly string[]) => Promise<DetectedHarness[]>; clock: () => number;
+  judge?: (detected: readonly DetectedHarness[]) => Promise<DetectedHarness[]> }): {
   read: () => Promise<DetectedHarness[]>;
   invalidate: () => void;
   loginMissing: (id: string, source?: RunnerSignInSource) => void;
@@ -267,13 +296,16 @@ export function harnessDetection(options: { detect: (excluded: readonly string[]
         if (pending === null) {
           const revision = generation;
           const excluded = [...signedOut].filter(([, held]) => options.clock() < held.until).map(([id]) => id);
-          const work = options.detect(excluded).then((fresh) => {
-            const detected = [...fresh, ...excluded.map(id => signedOut.get(id)!.detected)];
+          const work = options.detect(excluded).then(async (fresh) => {
+            const combined = [...fresh, ...excluded.map(id => signedOut.get(id)!.detected)];
+            const detected = options.judge === undefined ? combined : await options.judge(combined);
             if (revision === generation) {
-              for (const harness of fresh) {
+              for (const harness of detected) {
                 const held = signedOut.get(harness.id);
                 if (held === undefined) continue;
-                if (held.source === 'stored' || harness.authenticated) signedOut.delete(harness.id);
+                if (harness.unavailableReason === 'installation_refused') signedOut.delete(harness.id);
+                else if (!fresh.some(found => found.id === harness.id)) continue;
+                else if (held.source === 'stored' || harness.authenticated) signedOut.delete(harness.id);
                 else {
                   harness.unavailableReason = 'login_missing';
                   signedOut.set(harness.id, { until: options.clock() + HARNESS_LOGIN_RECHECK_MS, source: held.source, detected: harness });
@@ -312,13 +344,16 @@ export function offerOf(detected: readonly DetectedHarness[]): { offered: Offere
     offered: detected.flatMap((found) => {
       const harness = harnessById(found.id);
       return harness !== null && offerable(harness) ? [{ id: found.id, installed: found.installed, authenticated: found.authenticated, ...(found.version === undefined ? {} : { version: found.version }), ...(found.unavailableReason === undefined ? {} : { unavailableReason: found.unavailableReason, signInFailure: {
-        name: harness.name, source: found.signInSource ?? 'own', hint: found.signInSource === 'stored'
-          ? STORED_SIGN_IN_HINT : (process.platform === 'darwin' ? harness.signInHint.darwin : undefined) ?? harness.signInHint.default,
+        name: harness.name, source: found.signInSource ?? 'own', hint: found.unavailableReason === 'installation_refused' ? (found.installationRefusal ?? '').slice(0, MAX_SIGN_IN_HINT_CHARS) : found.signInSource === 'stored'
+          ? STORED_SIGN_IN_HINT : ((process.platform === 'darwin' ? harness.signInHint.darwin : undefined) ?? harness.signInHint.default).replaceAll('{runner}', 'this runner'),
       } }), profile: harness.profile }] : [];
     }),
     withheld: detected.filter((found) => found.authenticated && !holdable(found)).map((found) => found.id),
   };
 }
+
+/** The longest remedy a Deployment keeps from an offer. */
+const MAX_SIGN_IN_HINT_CHARS = 512;
 
 /** Why a logged-in harness whose runs cannot be held is not offered, in the operator's words. */
 export const WITHHELD_REASON = 'its own configuration would approve a run\'s calls unasked, and a run cannot be given one of its own';

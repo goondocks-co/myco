@@ -1,7 +1,8 @@
 import type { StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
 import type { connectRefusal, DecisionHold, DecisionProvider } from '@goondocks/myco-shared/vocabulary';
 import { type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
-import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import type { RunPayer, RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
+import type { PassedAgent } from '@goondocks/myco-shared/agent-work';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
@@ -122,6 +123,8 @@ export type AttentionItem =
   | { kind: 'records_set_aside'; tone: 'warn'; sessions: number; invalidJsonRecords: number; newest: Array<{ projectId: string; sessionId: string; title: string | null }> }
   | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
+  | { kind: 'agent_work_stopped'; tone: 'bad'; tasks: string[]; runs: number; since: number; runners: Array<{ id: string; name: string; passed: PassedAgent[] }> }
+  | { kind: 'agent_took_over'; tone: 'warn'; runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string; since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null }
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }

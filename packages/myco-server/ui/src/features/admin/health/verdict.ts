@@ -109,7 +109,7 @@ export interface HealthFacts {
 const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
   unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
-  no_worker: 'runners', runs_held_for_capability: 'runners',
+  no_worker: 'runners', runs_held_for_capability: 'runners', agent_work_stopped: 'runners', agent_took_over: 'runners',
   run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
 };
 

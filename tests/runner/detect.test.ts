@@ -293,6 +293,25 @@ it('holds only the failed harness through invalidation and failed rechecks', asy
   expect((await detection.read()).find(h => h.id === 'claude-code')).toEqual({ id: 'claude-code', installed: true, authenticated: true });
 });
 
+it('says a refused installation, not a sign-in, once Codex is refused after a failed sign-in, inside the recheck window and after it', async () => {
+  let now = 0;
+  let refused = false;
+  const detection = harnessDetection({ clock: () => now,
+    detect: async excluded => ['codex'].filter(id => !excluded.includes(id)).map(id => ({ id, installed: true, authenticated: false })),
+    judge: async found => found.map(h => refused ? { ...h, authenticated: false, unavailableReason: 'installation_refused' as const, installationRefusal: 'Codex is installed where Myco won’t run it.' } : h) });
+  await detection.read();
+  detection.loginMissing('codex');
+  expect((await detection.read())[0]?.unavailableReason).toBe('login_missing');
+  refused = true;
+  for (const later of [30_000, HARNESS_LOGIN_RECHECK_MS + 30_000]) {
+    now = later;
+    detection.invalidate();
+    const [codex] = await detection.read();
+    expect(codex?.unavailableReason).toBe('installation_refused');
+    expect(offerOf([codex!]).offered[0]?.signInFailure?.hint).toBe('Codex is installed where Myco won’t run it.');
+  }
+});
+
 it('probes sign-in with the launch environment exclusions declared by the harness', async () => {
   await withProbeFixture(async ({ root }) => {
     const before = process.env.CLAUDE_CODE_USE_VERTEX;

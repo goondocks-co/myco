@@ -28,3 +28,16 @@ export async function unclaimedDue(db: RelationalStore, projects: readonly strin
   const [rows] = await readSet(db, unclaimed.bind(JSON.stringify(projects), queuedBefore, WAITING_FOR_A_TAKER));
   return rows;
 }
+
+/** Each task's queued runs across the server whose oldest has waited since before an instant, in a Project that accepts the task's work now, whatever holds them. */
+export interface QueuedTaskWait { task: string; runs: number; since: number }
+const queuedTasks = read<[tasks: string, queuedBefore: number], QueuedTaskWait>({ name: 'runs.queuedTaskWaits', sql: `SELECT t.task,SUM(t.queued_count) AS runs,MIN(t.oldest_queued_at) AS since
+    FROM json_each(?1) k CROSS JOIN task_runtime t ON t.task=k.value
+    WHERE t.queued_count>0 AND t.origin='automatic' AND ${ACCEPTED} GROUP BY t.task HAVING MIN(t.oldest_queued_at)<=?2 ORDER BY since,t.task` });
+
+/** For each of `tasks`, its queued runs across the server whose oldest has waited since before `queuedBefore`. */
+export async function queuedTaskWaits(db: RelationalStore, tasks: readonly string[], queuedBefore: number): Promise<QueuedTaskWait[]> {
+  if (tasks.length === 0) return [];
+  const [rows] = await readSet(db, queuedTasks.bind(JSON.stringify(tasks), queuedBefore));
+  return rows;
+}

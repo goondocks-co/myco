@@ -106,9 +106,9 @@
     },
     "codex": {
       "models": {
-        "low": null,
-        "default": null,
-        "high": null
+        "low": "gpt-6-luna",
+        "default": "gpt-6.2-sol",
+        "high": "gpt-6.3-astra"
       },
       "efforts": {
         "low": "low",
@@ -123,7 +123,7 @@
         "xhigh"
       ],
       "modelPattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
-      "modelHint": "Use a Codex model ID. With no model set, work of this size waits."
+      "modelHint": "Use a Codex model ID. With no model set, Myco uses its default for work of this size."
     },
     "opencode": {
       "models": {
@@ -338,8 +338,8 @@
       ],
       "name": "Claude Code",
       "signInHint": {
-        "default": "Run claude, then /login on this runner.",
-        "darwin": "Open a GUI Terminal on this Mac, run claude, then /login."
+        "default": "Run claude, then /login on {runner}.",
+        "darwin": "Open Terminal on {runner}, run claude, then /login."
       },
       "retryFirstLoginMissing": true
     },
@@ -436,7 +436,7 @@
       },
       "name": "Codex",
       "signInHint": {
-        "default": "Run codex login on this runner."
+        "default": "Run codex login on {runner}."
       }
     },
     {
@@ -510,7 +510,7 @@
       },
       "name": "OpenCode",
       "signInHint": {
-        "default": "Run opencode auth login on this runner."
+        "default": "Run opencode auth login on {runner}."
       }
     },
     {
@@ -552,7 +552,7 @@
       "sourceGit": "none",
       "name": "Google Antigravity",
       "signInHint": {
-        "default": "Open Antigravity on this runner and complete its sign-in."
+        "default": "Open Antigravity on {runner} and complete its sign-in."
       }
     }
   ]

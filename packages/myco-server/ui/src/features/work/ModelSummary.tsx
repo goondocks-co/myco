@@ -1,4 +1,5 @@
-import { paidByWords, type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import { type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { EFFORT_UNAPPLIED, profileModelVerdict } from '@goondocks/myco-shared/execution-profile';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { CostProvenance, RecordedIdentity } from '@goondocks/myco-shared/worker-usage';
@@ -26,7 +27,7 @@ export function ModelSummary({ run, variant = 'summary' }: { run: ModelEvidence;
     const model = run.requested?.model;
     const asked = model === undefined ? null : `Asked for ${displayModel(model)}${run.requested?.effort == null ? '' : `, ${run.requested.effort} effort`}`;
     const actual = known ? `${identity.status === 'reported' ? 'ran' : 'launched'} ${models.join(', ')}` : null;
-    return <div className="flex flex-col gap-s1 break-words t-meta text-muted" data-model-summary=""><span>{[asked, actual].filter(Boolean).join(' · ')}</span>{run.payment != null && <span>{paidByWords(run.payment)}</span>}{different}{effortSkipped}</div>;
+    return <div className="flex flex-col gap-s1 break-words t-meta text-muted" data-model-summary=""><span>{[asked, actual].filter(Boolean).join(' · ')}</span>{run.payment != null && <span>{runPaymentWords(run.payment)}</span>}{different}{effortSkipped}</div>;
   }
   return (
     <div className="flex flex-col gap-s1 break-words t-meta text-muted" data-model-summary="">

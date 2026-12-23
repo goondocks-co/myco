@@ -38,7 +38,7 @@ describe('reading a listing', () => {
   it('takes one id per line of a command, naming each one\'s provider by its first segment', async () => {
     const { binary, args } = node(`process.stdout.write('openrouter/~anthropic/claude-opus-latest\\nopenai/gpt-6\\n\\nbare-model\\n')`);
     const listing: ModelListing = { kind: 'command', args, format: 'lines', provider: 'id-prefix' };
-    expect(await runListing(binary, listing, { cwd: tmpdir(), env: process.env, signal: signal() })).toEqual([
+    expect((await runListing(binary, listing, { cwd: tmpdir(), env: process.env, signal: signal() })).entries).toEqual([
       { id: 'openrouter/~anthropic/claude-opus-latest', provider: 'openrouter' },
       { id: 'openai/gpt-6', provider: 'openai' },
       { id: 'bare-model' },
@@ -64,7 +64,7 @@ describe('reading a listing', () => {
       answer: { where: { id: 2 }, list: 'result.data' },
       fields: { id: 'id', label: 'displayName', isDefault: 'isDefault', upgrade: 'upgrade', efforts: 'supportedReasoningEfforts[].reasoningEffort' },
     };
-    expect(await runListing(binary, listing, { cwd: tmpdir(), env: process.env, signal: signal() })).toEqual([
+    expect((await runListing(binary, listing, { cwd: tmpdir(), env: process.env, signal: signal() })).entries).toEqual([
       { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', isDefault: true, resolvesTo: undefined, upgrade: undefined, efforts: ['low', 'high'] },
       { id: 'gpt-5.5', label: 'GPT-5.5', isDefault: false, resolvesTo: undefined, upgrade: 'gpt-6-sol', efforts: [] },
     ]);
@@ -302,7 +302,7 @@ describe('a listing leaves nothing behind', () => {
       const { spawn } = require('node:child_process');
       spawn(process.execPath, ['-e', ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(helper)}, String(process.pid)); setInterval(() => {}, 1000);`)}], { stdio: 'ignore' });
       setTimeout(() => { process.stdout.write('openai/gpt-6\\n'); process.exit(0); }, 200);`);
-    expect(await runListing(binary, { kind: 'command', args, format: 'lines' }, { cwd: dir, env: process.env, signal: signal() })).toEqual([{ id: 'openai/gpt-6' }]);
+    expect((await runListing(binary, { kind: 'command', args, format: 'lines' }, { cwd: dir, env: process.env, signal: signal() })).entries).toEqual([{ id: 'openai/gpt-6' }]);
     expect(alive(await pidIn(helper))).toBe(false);
   });
 
@@ -404,12 +404,12 @@ describe('a listing starts its harness as a run on the machine\'s own login star
     });
   });
 
-  it('reads a Codex list no further than its page bound', async () => {
+  it('reads a Codex list no further than its page bound, and says the list was cut off', async () => {
     await onStubs({
       codex: 'n=0\nwhile IFS= read -r line; do case "$line" in *\'"id":2\'*) n=$((n+1)); printf \'{"id":2,"result":{"data":[{"id":"gpt-page-%s","displayName":"page"}],"nextCursor":"next"}}\\n\' "$n" ;; esac; done',
     }, {}, async (dir) => {
       const listed = await listHarnessModels('codex', join(dir, 'runs'), signal());
-      expect(listed?.ok === true ? listed.catalog.models.length : listed).toBe(MAX_LISTING_PAGES);
+      expect(listed?.ok === true ? [listed.catalog.models.length, listed.catalog.truncated] : listed).toEqual([MAX_LISTING_PAGES, true]);
     });
   });
 });

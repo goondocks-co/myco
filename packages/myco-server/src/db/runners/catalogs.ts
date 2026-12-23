@@ -29,9 +29,9 @@ const runnerOrder = read<[owner: string, harness: string], { observed_order: num
 export const catalogObservedOrder = async (db: RelationalStore, runnerId: string, harness: string): Promise<number | null> =>
   (await first(db, runnerOrder.bind(runnerId, harness)))?.observed_order ?? null;
 
-export interface AvailableCatalogRow { harness: string; catalog: string; resolutions: string; received_at: number; runner_offers: string | null }
+export interface AvailableCatalogRow { runner_id: string; harness: string; catalog: string; resolutions: string; received_at: number; runner_offers: string | null }
 
-const runnerPart = (scoped: string) => `SELECT m.harness, m.catalog, m.resolutions, m.received_at, w.offers AS runner_offers
+const runnerPart = (scoped: string) => `SELECT m.runner_id, m.harness, m.catalog, m.resolutions, m.received_at, w.offers AS runner_offers
   FROM runner_model_catalogs m JOIN runners r ON r.id = m.runner_id LEFT JOIN runner_contacts w ON w.runner_id = m.runner_id
   WHERE m.received_at >= ?1 AND r.state <> 'removed'${scoped}`;
 const ordered = ' ORDER BY received_at DESC, harness';

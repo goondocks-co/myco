@@ -2,34 +2,38 @@ import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { QUEUE_REASON_WORDS, runnerAgentLoginReady, runnerOwnSignInReady, runnerDisplay, storedKeyFailureWords, type RunnerFallbackNotice, type FleetQueue, type QueueReason, type StoredKeyFailureNotice } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
-import { credentialHoldReason, credentialHoldSlot } from '@goondocks/myco-shared/run-holds';
+import { credentialHoldReason, credentialHoldSlot, holdAgent } from '@goondocks/myco-shared/run-holds';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import type { ServerEnv } from '../../core/adapters.js';
 import { readWorkerFleet, fleetReports, type WorkerFleetRow } from '../../core/worker-contacts.js';
 import { availableLogin, claimSettings, harnessPreference, previewSelection } from '../../core/worker-selection.js';
-import { harnessKeyState, type RunnerKeyState } from '../../core/secrets.js';
+import { harnessKeyRecord, harnessKeyState, type RunnerKeyState } from '../../core/secrets.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
 import { read, readSet } from '../index.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
 import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
+import { applyAgentStandings, memberRunner } from '../../core/agent-standing.js';
+import { runnerModelLists } from '../../core/model-catalogs.js';
 
 /** One fleet request shares stored-slot availability only when its viewer may administer sign-in. */
-export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now()) {
-  const keyState = includeSignIn ? harnessKeyState(env.db, env.wrappingKey, now)
+export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now(), member = false) {
+  // A member's read judges stored keys by their records and never opens one.
+  const keyState = member ? harnessKeyRecord(env.db, now) : includeSignIn ? harnessKeyState(env.db, env.wrappingKey, now)
     : async (): Promise<RunnerKeyState> => ({ availability: false, since: null, probeDue: false });
   const available = async (agent: string, fallback = false) => {
     const key = await keyState(agent);
     return fallback && key.probeDue ? true : key.availability;
   };
-  return { includeSignIn, available, keyState, login: availableLogin(available) };
+  let lists: Promise<Awaited<ReturnType<typeof runnerModelLists>>> | undefined;
+  return { includeSignIn, available, keyState, login: availableLogin(available), lists: () => lists ??= runnerModelLists(env.db, now) };
 }
 
 /** Selection uses the claim's profile and login rules and receives only stored-login availability. */
-export function previewFleet(env: ServerEnv, task: string, fleet: readonly WorkerFleetRow[], settings: ReadonlyMap<string, string>, includeBusy = false,
+export async function previewFleet(env: ServerEnv, task: string, fleet: readonly WorkerFleetRow[], settings: ReadonlyMap<string, string>, includeBusy = false,
   selection = fleetSelectionContext(env)) {
-  return previewSelection(task, fleetReports(fleet, includeBusy), settings, () => selection.login);
+  return previewSelection(task, fleetReports(fleet, includeBusy, await selection.lists()), settings, () => selection.login);
 }
 
 /** The current wait for this exact task, using the same fleet and admission facts as the queue. */
@@ -55,6 +59,8 @@ async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly
     const keySlot = credentialHoldSlot(keyHold);
     return { reason: credential, ...(keySlot === undefined ? {} : { keySlot }) };
   }
+  const agentHold = [idle.heldBy, busy.heldBy].find((holder): holder is string => holder !== null && credentialHoldReason(holder) === null && holdAgent(holder) !== null);
+  if (agentHold !== undefined) return { reason: 'agent_unavailable', holder: agentHold };
   const recent = fleet.filter(row => row.recent && (row.runner === null ? row.eligible : row.runner.state !== 'removed'));
   const potential = async (candidate: WorkerFleetRow) => (await previewFleet(env, task, [{ ...candidate, eligible: true,
     offers: candidate.offers?.map(offer => ({ ...offer, authenticated: true })) ?? null,
@@ -120,7 +126,7 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
     count += group.count;
     if (group.oldest !== null) oldestAt = oldestAt === null ? group.oldest : Math.min(oldestAt, group.oldest);
     const wait = await fleetReasonFromLoad(env, group.task, fleet, settings, limits, loads[index]!, selection);
-    const key = `${wait.reason}:${wait.keySlot ?? ''}`;
+    const key = `${wait.reason}:${wait.keySlot ?? ''}:${wait.holder ?? ''}`;
     reasons.set(key, { ...wait, count: (reasons.get(key)?.count ?? 0) + group.count });
   }
   return { observedAt: now, count, oldestAt, reasons: [...reasons.values()],
@@ -158,11 +164,27 @@ export async function applyFleetSignInAvailability(fleet: readonly WorkerFleetRo
   }
 }
 
+/**
+ * Each runner's standing for each kind of agent work, from the evaluator the claim uses, with the readiness it decides,
+ * judged by the stored keys' real usability for every reader. Who pays, and each runner's stored-key failures, are set
+ * only where the selection may tell sign-in.
+ */
+export async function applyFleetStanding(env: ServerEnv, fleet: readonly WorkerFleetRow[], now: number, selection = fleetSelectionContext(env, false, now)): Promise<void> {
+  if (selection.includeSignIn) await applyFleetSignInAvailability(fleet, now, selection.keyState);
+  const judged = selection.includeSignIn ? selection : fleetSelectionContext(env, true, now);
+  const [settings, lists] = await Promise.all([claimSettings(env), judged.lists()]);
+  await applyAgentStandings(fleet, settings, judged.login, lists, selection.includeSignIn, now);
+}
+
 const runnersOf = (fleet: readonly WorkerFleetRow[]) => fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]);
 
 /** Every active runner as a member reads it, with the runs of the admitted Projects. The queue and the stored sign-ins are the server's, so neither is read. */
 export async function readRunners(env: ServerEnv, admitted: AdmittedProjects, now: number) {
-  return { observedAt: now, runners: runnersOf(await readWorkerFleet(env.db, admitted, now, false, true)) };
+  // Judged as the administrator's read is, so a member reads the same standing; sign-in detail is removed after.
+  const selection = fleetSelectionContext(env, true, now, true);
+  const fleet = await readWorkerFleet(env.db, admitted, now, true, true);
+  await applyFleetStanding(env, fleet, now, selection);
+  return { observedAt: now, runners: runnersOf(fleet).map(memberRunner) };
 }
 
 /** The same for an administrator: one fleet read supplies every active runner with its last runs, its sign-ins and the server's queue readiness. */
@@ -171,7 +193,7 @@ export async function readFleetProjection(env: ServerEnv, admitted: AdmittedProj
   const fleet = await readWorkerFleet(env.db, admitted, now, selection.includeSignIn, true);
   const storedCredentials = Object.fromEntries(await Promise.all(Object.keys(HARNESS_CREDENTIALS)
     .map(async agent => [agent, await selection.available(agent) === true] as const)));
-  await applyFleetSignInAvailability(fleet, now, selection.keyState);
+  await applyFleetStanding(env, fleet, now, selection);
   const queue = await queueProjection(env, fleet, now, selection);
   return { observedAt: now, fleet, queue, storedCredentials, runners: runnersOf(fleet) };
 }

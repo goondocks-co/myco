@@ -1,7 +1,7 @@
 /** A runner’s latest model listing for each harness it offers. */
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import type { RelationalStore } from './adapters.js';
-import { MODEL_CATALOG_FRESH_MS, parseModelCatalog, type ModelCatalog } from '@goondocks/myco-shared/execution-profile';
+import { MODEL_CATALOG_FRESH_MS, parseModelCatalog, PROFILE_HARNESSES, type ModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import { availableCatalogBodies, catalogObservedOrder, pruneCatalogs, putModelCatalog, type AvailableCatalogRow } from '../db/runners/catalogs.js';
 
 /** A catalog belongs to a registered runner. */
@@ -56,6 +56,26 @@ async function availableCatalogRows(db: RelationalStore, now: number, scope?: { 
 /** Every available catalog received within the freshness window at `now`, newest first. Unreadable catalogs are left out. */
 export async function readModelCatalogs(db: RelationalStore, now: number): Promise<StoredModelCatalog[]> {
   return (await availableCatalogRows(db, now)).flatMap((row) => { const catalog = catalogOf(row); return catalog === null ? [] : [catalog]; });
+}
+
+/**
+ * Each runner's agents and the models a fresh, complete list made with the runner's own sign-in names for each, by
+ * runner id: what an agent's default model is checked against. A cut-off or unreadable list is left out, so it never
+ * counts as a list without the model.
+ */
+export async function runnerModelLists(db: RelationalStore, now: number, runnerId?: string): Promise<Map<string, Record<string, string[]>>> {
+  const rows = runnerId === undefined ? await availableCatalogBodies(db, freshSince(now))
+    : (await Promise.all(Object.keys(PROFILE_HARNESSES).map(harness => availableCatalogBodies(db, freshSince(now), { runnerId, harness })))).flat();
+  const lists = new Map<string, Record<string, string[]>>();
+  for (const row of rows) {
+    const catalog = catalogOf(row);
+    if (catalog === null || catalog.truncated === true || catalog.signIn !== 'worker-login') continue;
+    const byAgent = lists.get(row.runner_id) ?? {};
+    if (byAgent[catalog.harness] !== undefined) continue;
+    byAgent[catalog.harness] = catalog.models.flatMap(model => model.resolvesTo === undefined ? [model.id] : [model.id, model.resolvesTo]);
+    lists.set(row.runner_id, byAgent);
+  }
+  return lists;
 }
 
 /**

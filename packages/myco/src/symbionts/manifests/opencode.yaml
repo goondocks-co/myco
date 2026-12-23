@@ -161,7 +161,7 @@ runner:
   worker:
     binary: opencode
     signInHint:
-      default: "Run opencode auth login on this runner."
+      default: "Run opencode auth login on {runner}."
     launch: { kind: subcommand, args: [acp] }
     login: { kind: file, path: ~/.local/share/opencode/auth.json, requires: [] }
     isolation: { kind: additive }

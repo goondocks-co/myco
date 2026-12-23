@@ -24,6 +24,7 @@ import { STAGING_RETENTION_JOB } from '@myco-server-worker/core/jobs.js';
 import { taskFactsKey } from '@myco-server-worker/db/runs/task-facts.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
 import { dispatchTask, selectWorkerExecution } from '@myco-server-worker/core/harness.js';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import {
   CLAIM_SETTING_LEAVES,
   type OfferedHarness,
@@ -154,7 +155,7 @@ interface BehaviorCase {
 
 const offer = (id: string): OfferedHarness => ({ id, authenticated: true, profile: { model: 'flag', efforts: [...PROFILE_HARNESSES[id]!.allowedEfforts] } });
 const selection = async (r: Rig, task: string, offers: OfferedHarness[]) => {
-  const { selected, reason } = await selectWorkerExecution(r.env, task, offers, await settingTexts(r.env.db, CLAIM_SETTING_LEAVES));
+  const { selected, reason } = await selectWorkerExecution(r.env, task, offers, await settingTexts(r.env.db, CLAIM_SETTING_LEAVES), undefined, WORKER_CAPABILITIES);
   return selected === null ? { reason } : { harness: selected.harness, model: selected.profile.model, effort: selected.profile.effort, env: Object.keys(selected.credentialEnv) };
 };
 const at = (module: string, fn: (...args: never[]) => unknown): Consumer => ({ module, fn });

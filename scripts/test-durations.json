@@ -403,6 +403,7 @@
     "tests/myco-server/admitted-aggregates.test.ts": 2380,
     "tests/myco-server/after-response.test.ts": 662,
     "tests/myco-server/agent-runs-api.test.ts": 894,
+    "tests/myco-server/agent-takeover.test.ts": 11600,
     "tests/myco-server/api.test.ts": 1586,
     "tests/myco-server/archival.test.ts": 511,
     "tests/myco-server/archive-backup.test.ts": 6368,

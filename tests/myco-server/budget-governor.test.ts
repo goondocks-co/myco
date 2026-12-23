@@ -160,7 +160,7 @@ it('ends a never-affordable quoted head with a budget reason and never asserts a
   const f=await budgetFixture();
   try {
     await f.setting(1);
-    const {selected}=await selectWorkerExecution(f.serverEnv,'title-summary',[offeredHarness('claude-code')],await claimSettings(f.serverEnv),f.principal);
+    const {selected}=await selectWorkerExecution(f.serverEnv,'title-summary',[offeredHarness('claude-code')],await claimSettings(f.serverEnv),f.principal, WORKER_CAPABILITIES);
     if(selected===null)throw new Error('Missing fixture profile');
     await seedAgentEstimate(f.db,'proj_1',estimateKey('title-summary',selected.harness,selected.profile),JSON.stringify({estimate:2}),f.now);
     f.queue('too-big');await pollBudget(f,f.now);
@@ -403,7 +403,7 @@ it('returns no admitted head for an unaffordable forecast while affordable and m
   try {
     await f.setting(1);
     const harnesses=[offeredHarness('claude-code')];
-    const {selected}=await selectWorkerExecution(f.serverEnv,'canopy-map',harnesses,await claimSettings(f.serverEnv),f.principal);
+    const {selected}=await selectWorkerExecution(f.serverEnv,'canopy-map',harnesses,await claimSettings(f.serverEnv),f.principal, WORKER_CAPABILITIES);
     if(selected===null)throw new Error('No fixture map profile');
     await seedAgentEstimate(f.db,'proj_1',estimateKey('canopy-map',selected.harness,selected.profile),JSON.stringify({estimate:2}),f.now);
     f.queue('unaffordable','automatic','proj_1','canopy-map',f.now);
@@ -509,10 +509,10 @@ it('admits nothing pulled when the higher stage head is unaffordable, even with 
   try {
     await f.setting(1);
     const at = await f.seedCards('proj_1', 'sess-high');
-    const { selected: cardSel } = await selectWorkerExecution(f.serverEnv, 'turn-cards', f.harnesses, await claimSettings(f.serverEnv), f.principal);
+    const { selected: cardSel } = await selectWorkerExecution(f.serverEnv, 'turn-cards', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('turn-cards', cardSel!.harness, cardSel!.profile), JSON.stringify({ estimate: 2 }), f.now);
     await f.seedCuration('proj_1', 'cur-cheap', at);
-    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal);
+    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('curate-spores', curSel!.harness, curSel!.profile), JSON.stringify({ estimate: 0.1 }), f.now);
     expect(await f.poll(at)).toEqual({ claimed: false, reason: 'no_work' });
   } finally { f.sqlite.close(); }
@@ -523,10 +523,10 @@ it('pulls affordable work past a queued head that does not fit the budget', asyn
   try {
     await f.setting(1);
     f.queue('unaffordable-queued', 'automatic', 'proj_1', 'canopy-map', f.now);
-    const { selected: mapSel } = await selectWorkerExecution(f.serverEnv, 'canopy-map', f.harnesses, await claimSettings(f.serverEnv), f.principal);
+    const { selected: mapSel } = await selectWorkerExecution(f.serverEnv, 'canopy-map', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('canopy-map', mapSel!.harness, mapSel!.profile), JSON.stringify({ estimate: 2 }), f.now);
     await f.seedCuration('proj_1', 'cur-affordable', f.now);
-    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal);
+    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('curate-spores', curSel!.harness, curSel!.profile), JSON.stringify({ estimate: 0.1 }), f.now);
     expect(await f.poll(f.now)).toMatchObject({ claimed: true, run: { task: 'curate-spores', projectId: 'proj_1' } });
     expect(f.sqlite.query("SELECT status, held_by FROM agent_runs WHERE id='unaffordable-queued'").get()).toEqual({ status: 'queued', held_by: 'budget' });

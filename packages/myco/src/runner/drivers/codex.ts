@@ -239,10 +239,72 @@ function installationDirectoryVerdict(directories: readonly string[], ctx: Codex
     if (dirname(directory) === directory) return { ok: false, directory, rule: 'root' };
     const ancestor = physicalAncestors.find(([, dir]) => within(dir, directory));
     if (ancestor !== undefined) return { ok: false, directory, rule: ancestor[0] };
-    const protectedHome = physicalHomes.find(([, dir]) => within(dir, directory) || within(directory, dir));
+    const protectedHome = physicalHomes.find(([rule, dir]) => within(dir, directory)
+      || (within(directory, dir) && !(rule === 'overlaps-codex-login' && standaloneRelease(directory, dir, login, physicalHomes.map(([, home]) => home)))));
     if (protectedHome !== undefined) return { ok: false, directory, rule: protectedHome[0] };
   }
   return { ok: true };
+}
+
+/** Where Codex's own installer puts each release, under its login folder. */
+const STANDALONE_RELEASES = ['packages', 'standalone', 'releases'] as const;
+/** The most entries a standalone release folder may hold for its links to be checked. */
+const STANDALONE_RELEASE_MAX_ENTRIES = 4096;
+
+/**
+ * Whether `directory` lies strictly inside one release folder of Codex's standalone install under the login folder
+ * `loginDir`, holds neither the login file nor a protected home, holds no link that leads outside itself and no other
+ * name for the login file. The login file is resolved here, where the exemption is considered, and only here: one that
+ * can't be resolved (a dangling link) refuses the exemption and nothing else.
+ */
+function standaloneRelease(directory: string, loginDir: string, loginFile: string | null, homes: readonly string[]): boolean {
+  if (directory === loginDir) return false;
+  const parts = directory.slice(loginDir.length).split(sep).filter(Boolean);
+  if (parts.length < STANDALONE_RELEASES.length + 1 || STANDALONE_RELEASES.some((part, index) => parts[index] !== part)) return false;
+  const login = loginFile === null ? null : loginIdentity(loginFile);
+  if (login === undefined) return false;
+  if ((login !== null && within(login.path, directory)) || homes.some((home) => within(home, directory))) return false;
+  return linksStayInside(directory, login?.file ?? null);
+}
+
+/**
+ * The login file's physical path, and its device and inode where it exists; `undefined` where it can't be resolved,
+ * as a dangling link can't.
+ */
+function loginIdentity(loginFile: string): { path: string; file: { dev: number; ino: number } | null } | undefined {
+  try {
+    const path = intendedPhysicalPath(loginFile);
+    try {
+      const { dev, ino } = lstatSync(path);
+      return { path, file: { dev, ino } };
+    } catch (error) {
+      return recordOf(error)?.code === 'ENOENT' ? { path, file: null } : undefined;
+    }
+  } catch { return undefined; }
+}
+
+/**
+ * Whether every symbolic link under `root` resolves inside `root`, and no entry is another name (a hard link) for the
+ * file `login` identifies, within a bounded walk.
+ */
+function linksStayInside(root: string, login: { dev: number; ino: number } | null): boolean {
+  const pending = [root];
+  let seen = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    for (const name of nodeFs.readdirSync(dir)) {
+      if (++seen > STANDALONE_RELEASE_MAX_ENTRIES) return false;
+      const path = join(dir, name);
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) {
+        let target: string;
+        try { target = realpathSync(path); } catch { return false; }
+        if (!within(target, root)) return false;
+      } else if (entry.isDirectory()) pending.push(path);
+      else if (login !== null && entry.dev === login.dev && entry.ino === login.ino) return false;
+    }
+  }
+  return true;
 }
 
 /** The executable and runtime files admitted by the shared installation verdict. */
@@ -266,8 +328,8 @@ function installationReads(installed: string | null, run: string, home: string):
  * the run's credentials, which are the harness's to read and not its
  * commands'. The harness's own program is readable at the path PATH
  * finds it at and its physical installed path, since the harness runs a helper
- * of its own inside the same sandbox, by the path PATH gave it, to read the
- * run's instructions. A source run on macOS reads the active developer
+ * of its own inside the same sandbox, by the path it was started with, to read
+ * the run's instructions; it is started by its physical path (`codexLaunch`). A source run on macOS reads the active developer
  * directory as well, since the system's `git` runs from it
  * (`activeDeveloperDir`); no other run runs `git`, so no other run is given it.
  * A command reaches no network. Paths are physical, since the sandbox judges
@@ -375,7 +437,7 @@ export function sourceGitEnvironment(developerDir: string | null, path: string =
  * scan for the lines that look like server declarations mistakes a multi-line
  * string that contains one for the real thing.
  */
-function runConfig(spec: LaunchSpec, harness: Harness, home: string, probe: DeveloperDirProbe, log: (line: string) => void): string {
+function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null, home: string, probe: DeveloperDirProbe, log: (line: string) => void): string {
   const login = credentialFile(harness);
   // A harness keeps its login inside its configuration home, so the directory
   // holding the declared login file is the home this run is additive over.
@@ -405,7 +467,7 @@ function runConfig(spec: LaunchSpec, harness: Harness, home: string, probe: Deve
   const verdict = source ? developerDirVerdict(spec.scratchDir, probe) : { dir: null, refused: null };
   if (verdict.dir === null && verdict.refused !== null) log(`a source run's git cannot run here, so the run reads no git history: ${verdict.refused}`);
   const developerDir = verdict.dir;
-  machine.permissions = { [RUN_PERMISSIONS]: { filesystem: runFilesystem(spec, home, locate(harness.binary), developerDir) } };
+  machine.permissions = { [RUN_PERMISSIONS]: { filesystem: runFilesystem(spec, home, installed, developerDir) } };
   machine.web_search = 'disabled';
   machine.features = { ...recordOf(machine.features), ...Object.fromEntries(RUN_FEATURES_OFF.map((feature) => [feature, false])) };
   machine.shell_environment_policy = { ...RUN_SHELL_ENVIRONMENT, ...(source ? { set: sourceGitEnvironment(developerDir) } : {}) };
@@ -428,10 +490,10 @@ function runConfig(spec: LaunchSpec, harness: Harness, home: string, probe: Deve
 }
 
 /** The configuration home a run reads, built where the run's own files are (`run-home.ts`). */
-function runHome(spec: LaunchSpec, harness: Harness, probe: DeveloperDirProbe, log: (line: string) => void): string {
+function runHome(spec: LaunchSpec, harness: Harness, installed: string | null, probe: DeveloperDirProbe, log: (line: string) => void): string {
   const home = freshRunHome(spec.scratchDir, runHomeName('codex'));
   carryLogin(home, spec, harness);
-  writeFileSync(join(home, 'config.toml'), runConfig(spec, harness, home, probe, log), { mode: 0o600 });
+  writeFileSync(join(home, 'config.toml'), runConfig(spec, harness, installed, home, probe, log), { mode: 0o600 });
   return home;
 }
 
@@ -480,18 +542,26 @@ export function codexDriverWith(probe: DeveloperDirProbe, log: (line: string) =>
   };
 }
 
-/** A configuration home of the launch's own under its directory, signed in as `carryLogin` says, and the Deployment's credential. */
-function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: string) => void): { launch: Launch; home: string } {
+/**
+ * A configuration home of the launch's own under its directory, signed in as `carryLogin` says, and the Deployment's
+ * credential; and the program to start: the physical executable the installation verdict checked, never the name PATH
+ * resolves. Codex starts its own sandbox helper again by the path it was started with, and inside the sandbox a link
+ * on that path (Homebrew's bin link, or the standalone installer's bin link and its `current` link) can't be followed,
+ * so a run started by name fails before its first turn. It is still called by its own name (`argv0`): a version
+ * manager's link leads to one program that serves many tools and picks which to run by the name it was called.
+ */
+function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: string) => void): { launch: Launch; home: string; program: string } {
   const harness = harnessById('codex')!;
-  const home = runHome(spec, harness, probe, log);
-  return { home, launch: { env: { ...spec.credentialEnv, ...(harness.isolation.kind === 'home' ? { [harness.isolation.env]: home } : {}) }, omitInherited: harness.omitInherited ?? [] } };
+  const installed = locate(harness.binary);
+  const home = runHome(spec, harness, installed, probe, log);
+  return { home, program: installed === null ? harness.binary : installationPaths(installed).executable, launch: { env: { ...spec.credentialEnv, ...(harness.isolation.kind === 'home' ? { [harness.isolation.env]: home } : {}) }, omitInherited: harness.omitInherited ?? [] } };
 }
 
 export const codexDriver: Driver = codexDriverWith(SYSTEM_DEVELOPER_DIR_PROBE);
 
 async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDirProbe, log: (line: string) => void): AsyncIterable<RunEvent> {
   const harness = harnessById('codex')!;
-  const { home, launch } = codexLaunch(spec, probe, log);
+  const { home, launch, program } = codexLaunch(spec, probe, log);
   const configured = parse(readFileSync(join(home, 'config.toml'), 'utf8')) as Record<string, unknown>;
   const launchEvents = accountingEvents(() => {
     const identity = codexLaunchIdentity(harness, configured);
@@ -503,7 +573,8 @@ async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDir
     '-c', `model=${JSON.stringify(launched.primary.model)}`,
     ...(launched.primary.provider === undefined ? [] : ['-c', `model_provider=${JSON.stringify(launched.primary.provider)}`]),
   ];
-  const started = startHarness(harness.binary, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal });
+  const started = startHarness(program, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal,
+    ...(process.platform === 'win32' ? {} : { argv0: harness.binary }) });
 
   try {
     let terminal: Extract<RunEvent, { kind: 'ended' }> | null = null;

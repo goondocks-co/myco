@@ -1,6 +1,7 @@
 import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { runFallbackText } from '@goondocks/myco-shared/runner-fleet';
 import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
 import { DELETED_RUN_CONTEXT_SQL, DELETED_RUN_SKIP, referenceValue, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import { learningClaimAdmission, cardClaimAdmission } from '../learning/admission.js';
@@ -520,7 +521,7 @@ function claimBinding(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmis
 export function workerClaimWrite(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission, dispatchedBy: string): Bound<ClaimedRunRow,'write'> {
   const {definition,candidate,authority}=claimBinding(form,claim,admission);
   const profile = [claim.profile.tier,claim.profile.model,JSON.stringify({requested:claim.profile,harness:claim.harness})];
-  const key = [claim.storedKey?.slot ?? null, claim.storedKey?.generation ?? null, claim.login?.payer ?? null, claim.login?.fallbackReason ?? null, claim.login?.allowFallback === true ? 1 : 0];
+  const key = [claim.storedKey?.slot ?? null, claim.storedKey?.generation ?? null, claim.login?.payer ?? null, runFallbackText(claim.login?.fallbackReason, claim.login?.movedFrom), claim.login?.allowFallback === true ? 1 : 0];
   const subject = claim.input?.subject ?? null;
   return definition.run.bind(...(form.kind === 'pulled'
     ? [candidate.projectId,candidate.id,candidate.task,form.pull.subject,JSON.stringify({ actor: 'deployment', pulledKey: form.pull.key }),claim.now,dispatchedBy,

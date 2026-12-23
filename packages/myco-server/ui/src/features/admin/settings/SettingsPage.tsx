@@ -65,7 +65,7 @@ export function healthAddress(search: string, hash: string): string | null {
 }
 
 /** Anchors an older page named that are now another anchor. */
-const ANCHOR_ALIASES: Readonly<Record<string, string>> = { 'models-advanced': ADVANCED_ANCHOR, people: SIGN_IN_ANCHOR, 'your-machines': PEOPLE_ANCHORS.machines };
+const ANCHOR_ALIASES: Readonly<Record<string, string>> = { 'models-advanced': ADVANCED_ANCHOR, 'agent-order': 'workers', people: SIGN_IN_ANCHOR, 'your-machines': PEOPLE_ANCHORS.machines };
 
 /** The anchor that names one machine on People and machines' list; on an older address it leads to that machine's page. */
 const MACHINE_ANCHOR = /^machine-(.+)$/;

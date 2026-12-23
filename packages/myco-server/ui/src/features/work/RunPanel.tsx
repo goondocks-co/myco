@@ -1,5 +1,6 @@
 import { cancellableRun, finishedRun, inFlightRun, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
-import { paidByWords, runnerFallbackReasonWords } from '@goondocks/myco-shared/runner-fleet';
+import { runnerFallbackReasonWords } from '@goondocks/myco-shared/runner-fleet';
+import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 import { diagnosticReaderCode, LATE_HARNESS_ERROR_NOTE } from '@goondocks/myco-shared/run-diagnostic';
 import { ActionLink, Button, ConfirmDialog, CopyButton, Disclosure, ErrorState, FactRow, FactsPanel, ItemLink, LoadingState, SlideOver, TypeChip } from '../../design';
@@ -131,7 +132,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
         {run.status === runStatus.key.completed && run.endedNote === LATE_HARNESS_ERROR_NOTE &&
           <p data-run-ended-note="" className="t-small text-muted">{lateSessionWords(diagnosticReaderCode(run.harnessStop?.code ?? null))}</p>}
         {ran && summary !== null && <p className="t-body text-ink-2" data-run-summary="">{summary}</p>}
-        {run.payment !== undefined && <p className="t-small text-ink-2">{paidByWords(run.payment)}</p>}
+        {run.payment !== undefined && <p className="t-small text-ink-2">{runPaymentWords(run.payment)}</p>}
         {run.task !== null && <TaskName projectId={projectId} task={run.task} />}
         <ModelSummary run={run} />
         {run.status === runStatus.key.queued && <p className="t-small text-ink-2" data-queued="">{queuedWords(run, now)}</p>}

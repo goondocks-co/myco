@@ -756,6 +756,7 @@ const StepRuleSchema = z.object({
  * types each mirrors, and reads the generated table typed by them.
  */
 const RunnerWorkerSchema = z.object({
+  /** The step that signs the agent in on a runner; `{runner}` stands for the runner's name, or "this runner" where it is not known. */
   signInHint: z.object({ default: z.string().min(1).max(512), darwin: z.string().min(1).max(512).optional() }).strict(),
   retryFirstLoginMissing: z.boolean().optional(),
   /** What to look for on PATH. */

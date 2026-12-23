@@ -34,6 +34,7 @@
       "@goondocks/myco-shared/storage-terms": ["./packages/myco-shared/src/storage-terms.ts"],
       "@goondocks/myco-shared/json": ["./packages/myco-shared/src/json.ts"],
       "@goondocks/myco-shared": ["./packages/myco-shared/src/index.ts"],
+      "@goondocks/myco-shared/agent-work": ["./packages/myco-shared/src/agent-work.ts"],
       "@goondocks/myco-shared/runner-fleet": ["./packages/myco-shared/src/runner-fleet.ts"],
       "@goondocks/myco-shared/report-order": ["./packages/myco-shared/src/report-order.ts"],
       "@goondocks/myco-shared/runner-update": ["./packages/myco-shared/src/runner-update.ts"],

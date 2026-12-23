@@ -243,6 +243,8 @@ export async function fill(base: ParityTarget, projectId: string, { word, count,
   held.curationRun = curated ? await previewedCuration(target, worker) : 'run_never';
   held.live = await keep(target, deployment, async runner => claim(target, runner, await askTitle(target, held.sessions[Math.min(2, count - 1)]!)));
   const queued = await dispatch(target, WAITS);
+  // A runner's next ask finds nothing it can take and records why the run waits: no runner has the agent it needs.
+  expect((await offer(target, worker)).claimed).toBe(false);
   held.runs = { finished: finished.id, failed: failed.id, held: held.live.id, queued: queued.runId };
 
   const { id, key } = await posted(target, `${project}/grants`, { label: `key ${word}` }, 201);

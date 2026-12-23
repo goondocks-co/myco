@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
+import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
 import { MEMBER_ID, SESSION_SECRET, lit, type ParityScenario } from '../harness.ts';
 
 export const setupProgress: ParityScenario = {
@@ -20,7 +21,7 @@ export const setupProgress: ParityScenario = {
     await target.sql(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
       VALUES ('rc_setup_parity','rn_setup_parity','fixture-only-hash',1,${now},${now + 86_400_000},'rc_setup_parity')`);
     await target.sql(`INSERT INTO runner_contacts(runner_id,offers,last_seen_at,updated_at)
-      VALUES ('rn_setup_parity','[{"id":"claude-code","authenticated":true}]',${now},${now})`);
+      VALUES ('rn_setup_parity',${lit(JSON.stringify([offeredHarness('claude-code')]))},${now},${now})`);
     expect(done(await read(), 'runner')).toBe(true);
     await target.sql(`UPDATE runner_credentials SET revoked_at = ${now}`);
     expect(done(await read(), 'runner')).toBe(false);

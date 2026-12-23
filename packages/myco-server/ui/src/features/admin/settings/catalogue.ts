@@ -41,6 +41,8 @@ export interface LeafField {
   step?: number;
   unit?: string;
   note?: string;
+  /** For an `agents` list: what an empty list means, and the button that empties it. */
+  none?: string;
   /** Shown, never edited. */
   readOnly?: boolean;
   /** A configured value can be cleared to restore the server's built-in value. */
@@ -197,19 +199,10 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     note: 'The coding agent a runner uses for Myco’s work, when it is signed in to it.',
     leaves: [
       { leaf: 'worker.harness', label: 'Agent', kind: 'agent', note: 'The agent a runner tries first, when it is signed in to it.' },
+      { leaf: 'worker.harness_fallback', label: 'Backup agents', kind: 'agents', none: 'No backup.' },
     ],
   },
   ...PROFILE_GROUPS,
-  {
-    id: 'agent-order',
-    section: 'advanced',
-    fold: 'model-sizes',
-    label: 'Agents tried next',
-    note: 'The agents a runner tries, top first, when it is not signed in to the chosen one.',
-    leaves: [
-      { leaf: 'worker.harness_fallback', label: 'Then try, in order', kind: 'agents', note: 'The agents a runner tries next, top first.' },
-    ],
-  },
   {
     id: 'embedding',
     section: 'models',

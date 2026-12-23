@@ -124,6 +124,7 @@ type Choice = 'own' | 'stored' | null;
 const payers = (agents: Array<{ agent: string; storedUsable?: boolean; runners: Array<[id: string, name: string, choice: Choice]> }>, today: Array<[id: string, name: string, agent: string | null]> = []) => ({
   agents: agents.map(({ agent, storedUsable = false, runners }) => ({ agent, storedUsable, runners: runners.map(([id, name, choice]) => ({ id, name, choice })) })),
   today: today.map(([id, name, agent]) => ({ id, name, agent })),
+  fixed: [{ agent: 'claude-code', tasks: ['curate-spores', 'curate-plans'] }],
 });
 /** One runner offering the agents whose model sizes Models lists, each paid by its own sign-in. */
 const ONE_RUNNER = payers(['claude-code', 'codex', 'opencode'].map((agent) => ({ agent, runners: [['rn_mini', 'homelab-mini', 'own'] as [string, string, Choice]] })), [['rn_mini', 'homelab-mini', 'claude-code']]);
@@ -757,8 +758,8 @@ describe('Settings, in seven sections', () => {
       '/api/settings': () => Response.json(leaves({ 'worker.harness_fallback': { value: held.value, updatedBy: ADA, updatedAt: NOW } })),
       '/api/settings/worker.harness_fallback': (init) => { held.value = JSON.parse(String(init!.body)).value; return Response.json({ applied: true }); },
     }));
-    mount('/settings/models#agent-order');
-    const list = await screen.findByRole('list', { name: 'Then try, in order' });
+    mount('/settings/models#workers');
+    const list = await screen.findByRole('list', { name: 'Backup agents' });
     expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('data-agent'))).toEqual(['bogus', 'codex']);
     expect(list.textContent).toContain('bogus (not an agent a machine can run)');
     // A change that keeps the unknown entry is refused before it leaves.
@@ -768,12 +769,21 @@ describe('Settings, in seven sections', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove bogus' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ path: '/api/settings/worker.harness_fallback', body: { value: ['codex'] } });
-    await pick('Add to then try, in order', 'Claude Code');
+    await pick('Add to backup agents', 'Claude Code');
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ body: { value: ['codex', 'claude-code'] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Move Claude Code up' }));
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toMatchObject({ body: { value: ['claude-code', 'codex'] } });
+    // Removing the last one is no backup; the row shows the list and nothing about stored values.
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Claude Code' }));
+    await waitFor(() => expect(sent).toHaveLength(4));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove Claude Code' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Codex' }));
+    await waitFor(() => expect(sent).toHaveLength(5));
+    expect(sent[4]).toMatchObject({ body: { value: [] } });
+    expect((await screen.findByRole('list', { name: 'Backup agents' })).textContent).toBe('No backup.');
+    expect((list.closest('[data-setting]') as HTMLElement).textContent).not.toMatch(/stored value|Clear|restores/i);
   });
 
   it('refuses a fallback list with an unknown agent or one listed twice, by the same agents the server opens a key for', () => {
@@ -955,7 +965,7 @@ describe('older links to a Settings tab', () => {
       ['/settings/connections#github-app', '/settings/repositories#github-app', byId('github-app')],
       ['/settings/access#telemetry', '/settings/connections#telemetry', byId('telemetry')],
       ['/settings#single-turn', '/settings/models#single-turn', byId('single-turn')],
-      ['/settings/models#agent-order', '/settings/advanced#agent-order', () => screen.findByRole('list', { name: 'Then try, in order' })],
+      ['/settings/advanced#agent-order', '/settings/models#workers', () => screen.findByRole('list', { name: 'Backup agents' })],
       ['/settings/models#models-advanced', '/settings/advanced#advanced-settings', () => screen.findByRole('group', { name: 'Advanced' })],
       ['/settings#cortex', '/settings/advanced#cortex', () => screen.findByRole('switch', { name: 'Spores on every prompt' })],
       ['/settings/capture#import', '/settings/advanced#import', () => screen.findByLabelText('Reach back at most')],
@@ -1109,6 +1119,22 @@ describe('Models', () => {
     expect(screen.queryByLabelText(/^Cloudflare model(?::|$)/)).toBeNull();
   });
 
+  it('shows a backup that couldn’t take over on any runner, why, and where to set what pays for it', async () => {
+    const signedOut = 'The background service on homelab-mini has no working sign-in for Codex. A terminal there can still look signed in. Run codex login on homelab-mini. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.';
+    const answer = payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }, { agent: 'codex', runners: [['rn_mini', 'homelab-mini', 'own']] }]);
+    server(base({
+      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' }, 'worker.harness_fallback': { value: ['codex'] } })),
+      '/api/runners/agents': () => Response.json({ ...answer, today: [{ id: 'rn_mini', name: 'homelab-mini', connected: true, agent: 'claude-code', work: [], chosen: [
+        { agent: 'claude-code', can: true, payer: 'own', passed: [] },
+        { agent: 'codex', can: false, passed: [{ agent: 'codex', reason: 'agent_signed_out:codex', words: signedOut }] },
+      ] }] }),
+    }));
+    mount('/settings/models#workers');
+    await waitFor(() => expect(document.querySelector('[data-agent-note]')?.textContent).toBe('Myco uses Claude Code. If it can’t run, work waits and Myco tells you. Codex can’t run on any runner now. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
+    expect(screen.getByRole('list', { name: 'Whether Codex could take over' }).textContent).toBe(`homelab-mini: can’t take over. ${signedOut}`);
+    expect(screen.getByLabelText(/^Paid by for Codex(?::|$)/)).toBeTruthy();
+  });
+
   it('says with no agent chosen which agent each runner uses today, offers only agents runners report, and clears a choice back to no preference', async () => {
     let held: string | null = null;
     const { sent } = server(base({
@@ -1119,15 +1145,15 @@ describe('Models', () => {
     }));
     mount('/settings/models');
     const note = () => document.querySelector('[data-agent-note]')?.textContent ?? '';
-    await waitFor(() => expect(note()).toBe('No agent chosen: each runner uses the first agent it is signed in to. Today: homelab-mini uses Claude Code; CHRISTOPHER63F5 uses no agent it is signed in to.'));
+    await waitFor(() => expect(note()).toBe('No agent is chosen: each runner uses the first agent it can run. If none can run, work waits and Myco tells you.'));
     expect(screen.getByLabelText(/^Agent(?::|$)/).textContent).toContain('No preference');
-    expect(document.querySelector('[data-setting="paid-by"]')?.textContent).toContain('For Claude Code, the agent your runners use today.');
+    await waitFor(() => expect(document.querySelector('[data-setting="paid-by"]')?.textContent ?? '').toContain('For Claude Code, the agent your runners use today.'));
     fireEvent.click(screen.getByLabelText(/^Agent(?::|$)/));
     expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['No preference', 'Claude Code', 'Codex']);
     fireEvent.click(screen.getByRole('option', { name: 'Codex' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: 'codex' } });
-    await waitFor(() => expect(note()).toContain('No other agent is tried.'));
+    await waitFor(() => expect(note()).toBe('Myco uses Codex. If it can’t run, work waits and Myco tells you. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
     await pick('Agent', 'No preference');
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: null } });
@@ -1162,6 +1188,30 @@ describe('Models', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(statusOf('agent-work-check')).toContain('Not now: homelab-mini could take it with Claude Code, but today’s work budget is used up'));
     expect(sent).toHaveLength(1);
+  });
+
+  it('asks for the key when “stored key first” has none, and applies that choice once the key is saved', async () => {
+    let choice: Choice = 'own';
+    let keyed = false;
+    const { sent } = server(base({
+      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' } })),
+      '/api/secrets': () => Response.json(secrets(keyed)),
+      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', storedUsable: keyed, runners: [['rn_mini', 'work-laptop', choice]] }])),
+      '/api/secrets/anthropic': () => { keyed = true; return Response.json({ name: 'anthropic', configured: true, readable: true, maskedValue: 's…0', kind: 'api-key', updatedAt: NOW, updatedBy: ADA }); },
+      '/api/runners/sign-in': (init) => { choice = JSON.parse(String(init!.body)).choice; return Response.json({ saved: true }); },
+    }));
+    const label = 'A stored key first, then the runner’s own sign-in';
+    mount('/settings/models');
+    await screen.findByRole('combobox', { name: /^Paid by/ });
+    await pick('Paid by', label);
+    expect((await screen.findByRole('alert')).textContent).toContain('No usable key is stored for Claude Code, so nothing was saved.');
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add the key' }));
+    fireEvent.change(await screen.findByLabelText('Anthropic key'), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(sent.map((call) => call.path)).toEqual(['/api/secrets/anthropic', '/api/runners/sign-in']));
+    expect(sent[1]).toMatchObject({ body: { agent: 'claude-code', choice: 'stored-first' } });
+    await screen.findByRole('combobox', { name: `Paid by: ${label}` });
   });
 
   it('saves stored-first without a key and shows the runner’s fallback on Models and Connections', async () => {
@@ -1259,7 +1309,7 @@ describe('Connections', () => {
     for (const el of document.querySelectorAll('input, textarea')) expect((el as HTMLInputElement).value).not.toBe(SECRET);
     fireEvent.click(within(connection('Anthropic key')).getByRole('button', { name: 'Remove' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toContain('Work that needs this key waits until one is stored. A runner set to “A stored key first, then the runner’s own sign-in” that is signed in itself carries on with its own sign-in, billed to the account it signed in with; one that isn’t signed in waits too.');
+    expect(dialog.textContent).toContain('Work that needs this key waits until one is stored. A runner set to “A stored key first, then the runner’s own sign-in” that is signed in itself carries on with its own sign-in, on the account it signed in with; one that isn’t signed in waits too.');
     expect(sent).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(sent).toHaveLength(2));
@@ -1846,20 +1896,23 @@ describe('choosing a tier\'s model from the models the machines listed', () => {
     expect(await optionWords()).toEqual(['openai/gpt-6', ...OPENROUTER_LATEST]);
   });
 
-  it('marks the model the agent runs when none is named, and says what an unset tier means', async () => {
+  it('marks the model the agent runs when none is named, and says when Myco’s default is not among those listed', async () => {
     server(base({ '/api/settings': withModels([CODEX]) }));
     mount('/settings/advanced#model-sizes');
     await group('Codex model sizes');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses none');
+    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default). gpt-6-luna is not among the models your machines listed for Codex.');
     fireEvent.click(within(await group('Codex model sizes')).getByLabelText('Small jobs model'));
-    expect((await optionWords())[0]).toBe('GPT-6.1-Sol (gpt-6.1-sol), Codex’s default');
+    const words = await optionWords();
+    expect(words[0]).toBe('gpt-6-luna (not listed)');
+    expect(words).toContain('GPT-6.1-Sol (gpt-6.1-sol), Codex’s default');
   });
 
   it('says what an unset tier means where the model is typed, too', async () => {
     server(base({ '/api/settings': withModels([]) }));
     mount('/settings/advanced#model-sizes');
-    await group('Codex model sizes');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses none');
+    await group('OpenCode model sizes');
+    expect(statusOf('agent.reasoning_map.opencode.low')).toContain('Myco uses none');
+    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default).');
   });
 
   it('offers a preset in plain words where a machine lists all its models, and applies it tier by tier through the same write', async () => {

@@ -88,6 +88,7 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
       case 'out_of_credit': return 'Waiting for API credit';
       case 'invalid_key': return 'Waiting for a valid key';
       case 'not_signed_in': return 'No signed-in agent';
+      case 'agent_unavailable': return 'No agent chosen can run here';
       case 'ready': case 'unknown': break;
     }
     if (runner.offers?.length === 0 || runner.offers?.every((offer) => !offer.authenticated)) return 'No signed-in agent';

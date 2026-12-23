@@ -326,12 +326,13 @@ describe('settings API', () => {
   it('reports effective profile defaults, configured sources, and reset through the single writer', async () => {
     const e = env();
     const initial = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    const models = { low: 'haiku', default: 'sonnet', high: 'opus' };
+    const models: Record<string, Record<string, string>> = { 'claude-code': { low: 'haiku', default: 'sonnet', high: 'opus' }, codex: { low: 'gpt-6-luna', default: 'gpt-6.2-sol', high: 'gpt-6.3-astra' } };
     const efforts = { low: 'low', default: 'medium', high: 'high' };
     for (const harness of ['claude-code', 'codex', 'opencode']) {
       for (const tier of ['low', 'default', 'high'] as const) {
+        const model = models[harness]?.[tier] ?? null;
         expect(initial.find((entry) => entry.leaf === `agent.reasoning_map.${harness}.${tier}`)).toMatchObject({
-          configured: false, effectiveValue: harness === 'claude-code' ? models[tier] : null, source: harness === 'claude-code' ? 'default' : 'unset',
+          configured: false, effectiveValue: model, source: model === null ? 'unset' : 'default',
         });
         expect(initial.find((entry) => entry.leaf === `agent.effort_map.${harness}.${tier}`)).toMatchObject({ configured: false, effectiveValue: efforts[tier], source: 'default' });
       }

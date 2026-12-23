@@ -1,6 +1,7 @@
 import { useAgentPayers } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
-import { paidByWords, runnerFallbackSince, runnerFallbackWords, storedKeyFailureWords, type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import { runnerFallbackSince, runnerFallbackWords, storedKeyFailureWords, type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { useParams } from 'react-router-dom';
 import { ActionLink, Breadcrumbs, Card, ErrorState, HealthDot, ListRow, ShowMore, StatusChip, type HealthTone } from '../../../design';
 import { usePaged, type Page } from '../../../hooks/use-paged';
@@ -85,7 +86,7 @@ export function RunnerPage() {
                   to={runPath(run.projectId, run.runId)}
                   leading={<HealthDot tone={outcome.tone} label={outcome.words} />}
                   title={`${taskWords(run.task).charAt(0).toUpperCase()}${taskWords(run.task).slice(1)}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
-                  meta={[`${outcome.words} · started ${atWords(run.claimedAt, now)}`, run.payment == null ? null : paidByWords(run.payment)].filter(Boolean).join(' · ')}
+                  meta={[`${outcome.words} · started ${atWords(run.claimedAt, now)}`, run.payment == null ? null : runPaymentWords(run.payment)].filter(Boolean).join(' · ')}
                   wrap
                 />
               </li>
