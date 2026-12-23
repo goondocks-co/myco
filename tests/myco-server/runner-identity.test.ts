@@ -1971,13 +1971,17 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       await writer.setLeaf('worker.harness', 'claude-code', OWNER, r.now());
       await writer.setLeaf('worker.harness_fallback', ['codex'], OWNER, r.now());
       const { token, runnerId } = await r.register();
-      const contact = (codexSignedIn: boolean) => r.json(r.asRunner(token, '/worker/claim', { capabilities: WORKER_CAPABILITIES,
+      const contact = (codexSignedIn: boolean, capabilities = WORKER_CAPABILITIES) => r.json(r.asRunner(token, '/worker/claim', { capabilities,
         harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }, { ...offeredHarness('codex'), authenticated: codexSignedIn }] }));
       await contact(true);
-      const chosen = async () => ((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen as Json[]).map((entry) => [entry.agent, entry.can]);
-      // A task pinned to Claude Code still falls back to Codex, so Codex reads as able to take over.
-      await writer.setLeaf('agent.tasks', { 'extract-curate': { harness: 'claude-code' } }, OWNER, r.now());
-      expect(await chosen()).toEqual([['claude-code', false], ['codex', true]]);
+      const codexAlone = async () => ((await r.json(r.asSession('/api/runners/agents', {}, OWNER_SUB, 'GET'))).today[0].chosen as Json[]).find((entry) => entry.agent === 'codex');
+      // Learning pinned to Claude Code and one of its models still falls back to Codex on Codex's own default, so Codex
+      // reads as able to take over, and as needing an update on a runner too old for that default.
+      await writer.setLeaf('agent.tasks', { 'extract-curate': { harness: 'claude-code', model: 'claude-opus-5-5' } }, OWNER, r.now());
+      expect(await codexAlone()).toMatchObject({ can: true });
+      await contact(true, WORKER_CAPABILITIES.filter((capability) => capability !== CODEX_DEFAULTS_CAPABILITY));
+      expect(await codexAlone()).toMatchObject({ can: false, passed: [{ reason: 'runner_update_needed:codex' }] });
+      await contact(true);
       // Forty runs a minute apart, each moved from Claude Code to Codex: more than one page of the runner's attempts.
       for (let minute = 40; minute >= 1; minute -= 1) {
         const id = `run_moved_${minute}`, at = r.now() - minute * 60_000;

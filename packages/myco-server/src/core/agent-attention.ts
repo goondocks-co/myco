@@ -106,7 +106,7 @@ async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[],
       const length = streak < 0 ? ofTask.length : streak;
       if (length === 0) continue;
       const oldest = ofTask[length - 1]!.claimed_at;
-      if (now - oldest < AGENT_WAIT_MS && !(full && from.every(agent => agent === move.from))) continue;
+      if (now - oldest < AGENT_WAIT_MS && !(streak < 0 && full && from.every(agent => agent === move.from))) continue;
       const since = streak < 0 && full ? null : oldest;
       const words = move.standing.passed.find(candidate => candidate.agent === move.from)?.words ?? '';
       const key = JSON.stringify([move.from, move.to, move.reason, move.standing.payer]);

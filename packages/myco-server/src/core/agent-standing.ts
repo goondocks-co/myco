@@ -44,10 +44,12 @@ export async function runnerStandings(row: WorkerFleetRow, settings: ReadonlyMap
 export async function agentsOnRunner(row: WorkerFleetRow, agents: readonly string[], settings: ReadonlyMap<string, string>, login: LoginStep<true>,
   lists: RunnerModelLists, includeSignIn: boolean): Promise<AgentOnRunner[]> {
   const place = { runner: row.runner?.name ?? 'this runner', os: row.runnerDetails?.os ?? null };
+  const pin = taskOverride(settings, EXTRACTION_TASK);
   return Promise.all(agents.map(async (agent): Promise<AgentOnRunner> => {
     const alone = new Map(settings);
-    // The agent takes the task's own pin as well, so a task pinned to another agent does not answer for this one.
-    alone.set('agent.tasks', JSON.stringify({ [EXTRACTION_TASK]: { ...taskOverride(settings, EXTRACTION_TASK), harness: agent } }));
+    // The agent takes the task's own pin as well, so a task pinned to another agent does not answer for this one; a
+    // pinned model belongs to the agent it was pinned with.
+    alone.set('agent.tasks', JSON.stringify({ [EXTRACTION_TASK]: { ...pin, harness: agent, ...(pin.harness === agent ? {} : { model: undefined }) } }));
     alone.set('worker.harness_fallback', '[]');
     const { selected, passed } = await evaluateExecution(EXTRACTION_TASK, row.offers ?? [], alone, login, row.runnerDetails?.credentialChoices ?? {}, undefined,
       { capabilities: row.capabilities ?? [], models: lists.get(row.credentialId) ?? {} });
