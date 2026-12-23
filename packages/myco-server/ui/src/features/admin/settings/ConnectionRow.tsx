@@ -5,7 +5,7 @@ export interface ConnectionRowProps {
   /** The row's anchor, where a link to this connection lands. */
   id?: string;
   /** What kind of connection the row is, as `data-connection`. */
-  kind: 'github' | 'key' | 'telemetry';
+  kind: 'github' | 'login' | 'key' | 'telemetry';
   label: ReactNode;
   /** What it is for, in one line. */
   use: ReactNode;

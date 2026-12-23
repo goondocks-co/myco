@@ -16,7 +16,7 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
-import { budgetCountWords } from '../settings/MycosWork';
+import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
 import type { WorkNowAnswer } from '../../now/wire';
@@ -226,7 +226,7 @@ const ONLINE: ReadonlySet<string> = new Set(['Online', 'Busy']);
 function runnersFacts(status: StatusResponse, { now, payers }: HealthFacts): { facts: Fact[]; counts?: WellLine['runners'] } {
   if (missing(status, 'workers') || status.workers?.available !== true || status.workers.fleet == null) return { facts: [fact('failed', 'Couldn’t read', 'Couldn’t read the runners just now.')] };
   const runners = status.workers.fleet.flatMap((row) => (row.runnerDetails === undefined || row.runnerDetails.state === 'removed' ? [] : [row.runnerDetails]));
-  if (runners.length === 0) return { facts: [fact('yes', 'None set up', 'No machine is set to run Myco’s work. Add a runner under Settings › Myco’s work to have Myco learn from sessions.')] };
+  if (runners.length === 0) return { facts: [fact('yes', 'None set up', 'No machine is set to run Myco’s work. Add a runner under Settings › Agents to have Myco learn from sessions.')] };
   const agentOf = new Map((payers.data?.today ?? []).map((entry) => [entry.id, entry.agent]));
   const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && (payers.data === undefined || agentOf.get(runner.id) != null);
   const working = runners.filter(canWork);
@@ -245,7 +245,7 @@ function runnersFacts(status: StatusResponse, { now, payers }: HealthFacts): { f
   return { facts, counts: { working: working.length, total: runners.length } };
 }
 
-/** What counts against the daily budget now, in the words Myco's work uses; reached or holding a task, Myco waits for room. */
+/** What counts against the daily budget now, in the words Settings › Agents uses; reached or holding a task, Myco waits for room. */
 function budgetFacts(status: StatusResponse): Fact[] {
   if (missing(status, 'budget')) return [fact('failed', 'Couldn’t read', 'Couldn’t read what counts against the budget just now.')];
   const budget = status.budget;

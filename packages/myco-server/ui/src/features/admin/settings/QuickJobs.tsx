@@ -2,11 +2,12 @@ import { useState } from 'react';
 import type {
   QuickJobs as QuickJobsFact, QuickJobsAnswerer, QuickJobsChoiceBody, QuickJobsIncluded, QuickJobsModelOption, QuickJobsProviderChoice,
 } from '@goondocks/myco-shared/settings-contract';
-import { Button, Input, Select } from '../../../design';
+import { Button, Input, Link, Select } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { isSettingsConflict, settingsRefusalText, useSecrets, useSettingsActions } from '../../../hooks/use-settings';
 import { formatUsd } from '../../../lib/format';
 import { article } from '../../../lib/quick-jobs-hold';
+import { STORED_KEYS_ADDRESS } from '../../../routes/nav';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { LeafGroup } from './catalogue';
 import { shortModel } from './EmbeddingSwitch';
@@ -51,7 +52,7 @@ const ANSWERERS: Readonly<Record<Exclude<QuickJobsAnswerer, 'provider'>, { label
 /** A bundled provider as the choice names it, and what it costs and needs. */
 const providerWords = (provider: QuickJobsProviderChoice) => ({
   label: provider.label,
-  help: `${provider.label}’s ${provider.family} answers. Billed to your ${provider.label} API key. It needs that key, stored under Provider keys.`,
+  help: `${provider.label}’s ${provider.family} answers. Billed to your ${provider.label} API key. It needs that key, listed under Connections.`,
 });
 
 /** Where a bundled provider's key stands, in the words its row says. */
@@ -231,7 +232,7 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
           <SettingRow
             setting="quick-jobs-provider-key"
             label={`${shownProvider.label} key`}
-            note={`The ${shownProvider.label} key under Provider keys. It is sent only to ${shownProvider.label}.`}
+            note={<>The {shownProvider.label} key, listed under <Link to={STORED_KEYS_ADDRESS}>Connections</Link>. It is sent only to {shownProvider.label}.</>}
             status={providerKeyStatus(shownProvider, secretOf(shownProvider.slot)?.maskedValue ?? null)}
             control={admin ? <Button size="sm" onClick={() => setKeyOpen(shownProvider.slot)}>{shownProvider.key === 'none' ? 'Add key' : 'Replace key'}</Button> : undefined}
           />

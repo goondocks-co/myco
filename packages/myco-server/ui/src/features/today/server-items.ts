@@ -11,7 +11,7 @@ import { possiblyStuck } from '../admin/health/update-words';
 import type { CheckStatus, MaintenanceAnswer, MaintenanceOutcome, RecoveryStatus, ServerUpdateState } from '../admin/health/wire';
 import { attemptWords, CHECK_TITLES, findingWords, latestWords, outcomeWords } from '../admin/health/words';
 import type { StatusResponse } from '../../lib/api';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, RUNNERS_PATH, runnerPath, SERVER_UPDATES_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, AGENTS_ADDRESS, CHECK_SCHEDULE_ADDRESS, SERVER_UPDATES_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import type { AttentionItem } from './wire';
 import type { NeedsYouWords } from './words';
 
@@ -116,11 +116,6 @@ export function needsItems(attention: readonly AttentionItem[], server: readonly
 
 const listed = (names: readonly string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
-/** Who pays for an agent on the runners a key failed on: one runner's own page, or the Runners list for several. */
-const payerLink = (runners: ReadonlyArray<{ id: string; name: string }>) => (runners.length === 1
-  ? { label: `Change who pays on ${runners[0]!.name}`, to: runnerPath(runners[0]!.id) }
-  : { label: 'Change who pays on Runners', to: RUNNERS_PATH });
-
 /** A server update that needs someone, by how it stands: its title, and what became of it. */
 const UPDATE_STANDINGS = {
   failed: ['The last server update failed', 'didn’t finish'],
@@ -149,8 +144,7 @@ export function serverItemWords(item: ServerItem): NeedsYouWords {
         detail: item.waits
           ? `Work that needs this key waits. Seen by ${names}.`
           : `${names} ${item.runners.length === 1 ? 'is' : 'are'} using ${item.runners.length === 1 ? 'its' : 'their'} own sign-in instead, and return${item.runners.length === 1 ? 's' : ''} to the key when it works again.`,
-        action: { label: item.failure === 'no_key' ? 'Add a key' : 'Replace the key', to: STORED_KEYS_ADDRESS },
-        decline: payerLink(item.runners),
+        action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     }
     case 'backup_failed': {

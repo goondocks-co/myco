@@ -1,19 +1,15 @@
 import { useState } from 'react';
 import { BUDGET_DEFAULT_USD, type BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import { dayWords } from '@goondocks/myco-shared/time-words';
-import { ActionLink, Button, CommandBlock, ErrorState, Input, LoadingState, ShowMore, StatusChip, Switch, type Tone } from '../../../design';
-import { useAgentPayers, useRunnerPages } from '../../../hooks/use-fleet';
+import { Button, Input, Switch } from '../../../design';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { isSettingsConflict, settingsRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 import { useStatus } from '../../../hooks/use-status';
-import { runnerMachinePath } from '../../../routes/nav';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { useMemberNames } from '../members';
-import { payWords } from '../machine/payment';
-import { lastRunWords } from '../machine/words';
-import type { LeafRow } from './wire';
+import type { LeafRow } from '../settings/wire';
 
-const SCHEDULE_LEAF = 'agent.scheduled_tasks_enabled';
+export const SCHEDULE_LEAF = 'agent.scheduled_tasks_enabled';
 const BUDGET_LEAF = 'agent.budget.daily_usd';
 
 /** Who last changed a setting and on what day, "you" for the viewer; or that it is the default. */
@@ -46,11 +42,8 @@ const revisionOf = (row: LeafRow | undefined): number | undefined => (row === un
 /** Whether the server could say what a setting is: a row it answered for, in a known state. */
 const known = (row: LeafRow | undefined): row is LeafRow => row !== undefined && row.state !== 'unknown';
 
-/**
- * "Should Myco work on its own?": the switch that lets Myco work unasked, and the most it may spend on its own in a
- * day, each saying who changed it and when, with a way back to the default; the budget with what counts against it.
- */
-function WorkOnItsOwn({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
+/** "When it works, and how much": the switch that lets Myco work unasked, and the most it may spend in a day, each saying who changed it. */
+export function WhenItWorks({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
   const me = useMe();
   const permission = permissionOf(me.data, 'settings');
   const viewerId = me.data?.member?.id ?? null;
@@ -71,9 +64,9 @@ function WorkOnItsOwn({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
     setError(null);
     actions.setLeaf.mutate({ leaf, value, revision }, { onSuccess: () => setDraft(null), onError: refused(leaf) });
   };
-  const reset = (leaf: string) => {
+  const resetBudget = () => {
     setError(null);
-    actions.resetLeaf.mutate({ leaf, revision: revisionOf(rows.get(leaf)) }, { onSuccess: () => setDraft(null), onError: refused(leaf) });
+    actions.resetLeaf.mutate({ leaf: BUDGET_LEAF, revision: revisionOf(budget) }, { onSuccess: () => setDraft(null), onError: refused(BUDGET_LEAF) });
   };
   const amount = typeof budget?.effective === 'number' ? budget.effective : null;
   const edit = (value: string) => setDraft((was) => ({ value, revision: was?.revision ?? revisionOf(budget) }));
@@ -84,39 +77,35 @@ function WorkOnItsOwn({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
     if (next === amount && draft.revision === revisionOf(budget)) { setDraft(null); return; }
     save(BUDGET_LEAF, next, draft.revision);
   };
-  const note = (row: LeafRow) => changeNote(row, row.configured ? nameOf(row.updatedBy) : null, viewerId);
   const statusOf = (leaf: string, row: LeafRow | undefined, extra: string | null = null) => (error?.leaf === leaf ? error.words
-    : [known(row) ? note(row) : 'Not known right now: the server could not say what this is set to', extra, admin ? null : permission.reason].filter(Boolean).join(' · '));
-  const resetButton = (leaf: string, row: LeafRow | undefined, label: string) => (row?.configured === true && admin
-    ? <div className="mt-s1"><Button size="sm" variant="ghost" disabled={pending} onClick={() => reset(leaf)}>{label}</Button></div> : null);
+    : [known(row) ? changeNote(row, row.configured ? nameOf(row.updatedBy) : null, viewerId) : 'Not known right now: the server could not say what this is set to', extra, admin ? null : permission.reason].filter(Boolean).join(' · '));
   const on = schedule?.effective === true;
 
   return (
-    <AdminSection id="scheduling" title="Should Myco work on its own?">
-      <RowCard label="Should Myco work on its own?">
+    <AdminSection id="scheduling" title="When it works, and how much">
+      <RowCard label="When it works, and how much">
         <SettingRow
           inline
           setting={SCHEDULE_LEAF}
-          label="Work on its own"
+          label="Work without being asked"
           htmlFor={known(schedule) ? 'work-on-its-own' : undefined}
-          note={!known(schedule) ? 'Whether Myco works on its own is unavailable until the server answers.'
-            : on ? 'Myco learns from finished sessions, writes their titles and keeps code maps current, without being asked.'
-            : 'Myco does nothing until you start it by hand from Myco’s work.'}
+          note={!known(schedule) ? 'Whether Myco works without being asked is unavailable until the server answers.'
+            : on ? 'Myco learns from sessions as they finish.' : 'Off. The list above is only used for work you start by hand.'}
           status={statusOf(SCHEDULE_LEAF, schedule)}
           refused={error?.leaf === SCHEDULE_LEAF}
-          details={resetButton(SCHEDULE_LEAF, schedule, 'Use the default (off)')}
           control={known(schedule)
-            ? <Switch id="work-on-its-own" aria-label="Work on its own" checked={on} disabled={!admin || pending} onCheckedChange={(checked) => save(SCHEDULE_LEAF, checked, revisionOf(schedule))} />
+            ? <Switch id="work-on-its-own" aria-label="Work without being asked" checked={on} disabled={!admin || pending} onCheckedChange={(checked) => save(SCHEDULE_LEAF, checked, revisionOf(schedule))} />
             : <span className="t-small text-muted">Unavailable</span>}
         />
         <SettingRow
           setting={BUDGET_LEAF}
           label="Daily budget"
           htmlFor={known(budget) ? 'daily-budget' : undefined}
-          note="The most Myco spends on its own in a day. When it’s reached, Myco waits until what counts against it drops below the budget. Work you start by hand is never blocked, and its spend counts."
+          note="An estimate across every agent on the list, not a bill. At the limit, Myco waits. Work you start by hand still runs, and counts."
           status={statusOf(BUDGET_LEAF, budget, budgetCountWords(status, status.data?.budget))}
           refused={error?.leaf === BUDGET_LEAF}
-          details={resetButton(BUDGET_LEAF, budget, `Use default (${usd(BUDGET_DEFAULT_USD)})`)}
+          details={budget?.configured === true && admin
+            ? <div className="mt-s1"><Button size="sm" variant="ghost" disabled={pending} onClick={resetBudget}>{`Use default (${usd(BUDGET_DEFAULT_USD)})`}</Button></div> : null}
           control={known(budget) ? <div className="flex w-full items-center justify-end gap-s2">
             <span className="t-body text-muted">$</span>
             <Input
@@ -137,65 +126,5 @@ function WorkOnItsOwn({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
         />
       </RowCard>
     </AdminSection>
-  );
-}
-
-const DISPLAY_TONE: Readonly<Record<string, Tone>> = { Online: 'ok', Busy: 'ok', 'Not ready': 'warn' };
-
-/** "Where the work runs": one row per registered runner, every page of them, and how to add another. */
-function WhereWorkRuns() {
-  const { query, runners: all, storedUsable, total } = useRunnerPages();
-  const payers = useAgentPayers();
-  const [adding, setAdding] = useState(false);
-  const now = Date.now();
-  const runners = all.filter((runner) => runner.state !== 'removed');
-  const origin = window.location.origin;
-  const none = query.isSuccess && !query.hasNextPage && runners.length === 0;
-  return (
-    <AdminSection id="runners" title="Where the work runs">
-      {query.isError && <ErrorState error={query.error} onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
-      <RowCard label="Where the work runs">
-        {query.isPending && <LoadingState label="Reading the runners" count={2} />}
-        {runners.map((runner) => (
-          <div key={runner.id} className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-start sm:justify-between sm:gap-s6" data-runner-row={runner.id}>
-            <div className="flex min-w-0 flex-col gap-s1">
-              <span className="t-body font-medium text-ink break-words">{runner.name}</span>
-              <span className="t-small text-muted">{lastRunWords(runner, now)}</span>
-              <span className="t-small text-muted" data-runner-pay="">{payWords(runner, payers.data, storedUsable)}</span>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-s2">
-              <StatusChip tone={DISPLAY_TONE[runner.display] ?? 'neutral'}>{runner.display}</StatusChip>
-              <ActionLink to={runnerMachinePath(runner)}>Manage</ActionLink>
-            </div>
-          </div>
-        ))}
-        {(query.hasNextPage || query.isFetchingNextPage) && (
-          <div className="px-s4 py-s3"><ShowMore shown={all.length} total={total} noun="runners" hasMore={query.hasNextPage} pending={query.isFetchingNextPage} onMore={() => void query.fetchNextPage()} /></div>
-        )}
-        <div className="flex flex-col gap-s3 px-s4 py-s4">
-          <div className="flex flex-col gap-s3 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
-            <p className="max-w-measure t-small text-muted">
-              {none ? 'No machine runs Myco’s work yet. ' : ''}
-              A runner is a machine you’ve chosen to do Myco’s work, with a coding agent signed in on it.
-            </p>
-            <Button className="shrink-0" onClick={() => setAdding(!adding)} aria-expanded={adding}>Add a runner</Button>
-          </div>
-          {adding && <div className="flex flex-col gap-s2" data-add-runner="">
-            <CommandBlock caption="On the machine you want to use, run this, then approve it from the link it shows:" command={`myco runner register ${origin}`} />
-            <CommandBlock caption="Then start it at login:" command="myco runner install" />
-          </div>}
-        </div>
-      </RowCard>
-    </AdminSection>
-  );
-}
-
-/** Myco's work, the page Settings opens on: whether Myco works unasked and within what budget, and where it works. */
-export function MycosWork({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
-  return (
-    <>
-      <WorkOnItsOwn rows={rows} />
-      <WhereWorkRuns />
-    </>
   );
 }

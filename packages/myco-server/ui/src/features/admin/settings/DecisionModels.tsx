@@ -3,10 +3,10 @@ import type { ReceivedDecisionState } from '@goondocks/myco-shared/decision-cont
 import { DECISION_USE_WORDS, decisionHoldWords, KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import type { DecisionStanding } from '@goondocks/myco-shared/vocabulary';
-import { Button, ErrorState, LoadingState } from '../../../design';
+import { Button, ErrorState, Link, LoadingState } from '../../../design';
 import { useDecisionModels, useSecrets } from '../../../hooks/use-settings';
 import { formatUsd } from '../../../lib/format';
-import { DECISION_MODELS_ANCHOR } from '../../../routes/nav';
+import { STORED_KEYS_ADDRESS } from '../../../routes/nav';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { KeyDialog } from './KeyDialog';
 
@@ -42,7 +42,7 @@ export function DecisionModels() {
   const [keyOpen, setKeyOpen] = useState(false);
   const stored = key?.configured === true;
   return (
-    <AdminSection id={DECISION_MODELS_ANCHOR} title="Decision models"
+    <AdminSection id="decision-models-now" nested title="Decision models"
       description="Small models that answer a yes-or-no question about a text with a probability. They write nothing.">
       <RowCard label="Decision models">
         {state.isPending ? <LoadingState label="Loading decision models" count={2} />
@@ -57,7 +57,7 @@ export function DecisionModels() {
             {secrets.isPending ? <LoadingState label="Loading the TypeSafe key" count={1} />
               : secrets.isError ? <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
               : <SettingRow setting="decision-key" label="TypeSafe key"
-              note="The TypeSafe key under Provider keys. It is sent only to TypeSafe. While one is stored, Jev answers first."
+              note={<>The TypeSafe key, listed under <Link to={STORED_KEYS_ADDRESS}>Connections</Link>. It is sent only to TypeSafe. While one is stored, Jev answers first.</>}
               status={key === undefined || !stored ? 'None stored' : key.readable ? `Stored · ${key.maskedValue ?? 'set'}` : 'Stored under a key this server can no longer open. Enter it again.'}
               control={<Button size="sm" onClick={() => setKeyOpen(true)}>{stored ? 'Replace TypeSafe key' : 'Add TypeSafe key'}</Button>} />}
             <SettingRow setting="decision-thresholds" label="Measured thresholds"

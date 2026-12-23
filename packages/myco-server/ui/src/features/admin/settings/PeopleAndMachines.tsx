@@ -13,13 +13,13 @@ import { releaseAge, reportedReleases, runnersByMachine, useMachines, type Machi
 import { machineVerdict } from '../machine/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
-import { Invitations, PeopleList, PeopleNames, personName, RunCredentials } from '../people/PeoplePage';
+import { Invitations, PeopleList, PeopleNames, personName } from '../people/PeoplePage';
 import { isPlaced, usePlacement } from '../people/placement';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
 /** Where each part of People and machines sits on its page. */
-export const PEOPLE_ANCHORS = { signIn: SIGN_IN_ANCHOR, invitations: 'invitations', machines: 'machines', runs: 'runs' } as const;
+export const PEOPLE_ANCHORS = { signIn: SIGN_IN_ANCHOR, invitations: 'invitations', machines: 'machines' } as const;
 const OWNER_ACTIONS = `${SETTINGS_SECTIONS.find((section) => section.id === 'advanced')!.to}#owner-actions`;
 const VERDICT_TONE: Readonly<Record<string, Tone>> = { ok: 'ok', warn: 'warn', bad: 'bad' };
 
@@ -161,7 +161,7 @@ function Machines({ onAdd }: { onAdd: () => void }) {
 
 /**
  * People and machines: the machines that write here or run Myco's work, each leading to what manages it, and who is
- * on the server; to an admin, who can sign in and as what, the open invitations and the sign-ins Myco's own runs used.
+ * on the server; to an admin, who can sign in and as what and the open invitations.
  */
 export function PeopleAndMachines() {
   const me = useMe();
@@ -184,11 +184,6 @@ export function PeopleAndMachines() {
         </AdminSection>
       )}
       <Machines onAdd={() => setInvite({ kind: 'machine', memberId: viewerId ?? undefined })} />
-      {isAdmin && (
-        <AdminSection id={PEOPLE_ANCHORS.runs} title="Myco’s run sign-ins" description="Each task Myco runs signs in on its own, and the sign-in stops when its run ends. These belong to runs, not to machines.">
-          <RunCredentials />
-        </AdminSection>
-      )}
       {isAdmin && (
         <p className="t-small text-muted" data-owner-actions="">
           Handing on ownership, and taking ownership of raw data with no known uploader, are under <Link to={OWNER_ACTIONS}>Advanced › Owner actions</Link>.

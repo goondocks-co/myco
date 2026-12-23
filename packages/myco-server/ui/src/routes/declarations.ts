@@ -23,10 +23,10 @@ export const PLACEMENT_PATH = `${SETTINGS_PATH}/people/projects`;
 /** "Is Myco helping?": the measures of what Myco serves and how it is used, across the server. */
 export const MEASURES_PATH = '/measures';
 export const SETTINGS_SECTIONS = [
-  { id: 'work', label: 'Myco’s work', to: SETTINGS_PATH },
+  { id: 'agents', label: 'Agents', to: SETTINGS_PATH },
   { id: 'people', label: 'People and machines', to: `${SETTINGS_PATH}/people` },
   { id: 'repositories', label: 'Repositories', to: `${SETTINGS_PATH}/repositories` },
-  { id: 'models', label: 'Models', to: `${SETTINGS_PATH}/models` },
+  { id: 'models', label: 'Titles and search', to: `${SETTINGS_PATH}/models` },
   { id: 'connections', label: 'Connections', to: `${SETTINGS_PATH}/connections` },
   { id: 'storage', label: 'Storage', to: `${SETTINGS_PATH}/storage` },
   { id: 'advanced', label: 'Advanced', to: `${SETTINGS_PATH}/advanced` },

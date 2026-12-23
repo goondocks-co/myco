@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
 import { ActionLink, Button, Dialog, DialogContent, ErrorState, LoadingState, Select } from '../../../design';
-import { useAgentPayers } from '../../../hooks/use-fleet';
+import { useAgentsList } from '../../../hooks/use-agents';
 import { useProjects } from '../../../hooks/use-projects';
 import { useDecisionModels, useSecrets, useSettings } from '../../../hooks/use-settings';
 import { isArchived } from '../../../lib/api';
@@ -13,49 +13,59 @@ import { useGitHubAppSetup } from '../../../hooks/use-settings';
 import { KeyRows } from './Credentials';
 import { GitHubRow } from './GitHubApp';
 import { KeyForm } from './KeyDialog';
+import { loginHolds, LoginRows } from './LoginRows';
 import { TelemetryKeyForm, TelemetryRows, useTelemetryKeys } from './TelemetryKeys';
 
 /** The kinds of connection a person can add, each with only its own fields. */
 const KINDS = [
-  { id: 'key', label: 'A model key', detail: 'A key for an AI account, used where you choose it: agent work, quick jobs, search or decision models.' },
+  { id: 'key', label: 'A model key', detail: 'A key for quick jobs, search or decision models. A login for an agent is added on Agents, where it is tested first.' },
   { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which. Choose how long its key lasts.' },
   { id: 'project', label: 'An agent that reads one project from outside', detail: 'A key for one project, made in that project’s settings.' },
 ] as const;
 type Kind = (typeof KINDS)[number]['id'];
 
 /**
- * Connections: one list of everything Myco holds a credential for — GitHub, each stored key and each telemetry key —
- * each saying what it is for and whether it works, with one way to add another.
+ * Connections: everything Myco holds a credential for. First every login and key: each agent's login with what uses it
+ * and when it last worked, and the keys other parts use. Then GitHub and what reports activity, and one way to add another.
  */
 export function Connections() {
   const secrets = useSecrets();
   const settings = useSettings();
-  const payers = useAgentPayers();
+  const agents = useAgentsList();
   const decisions = useDecisionModels();
   const telemetry = useTelemetryKeys();
   const github = useGitHubAppSetup();
   const [adding, setAdding] = useState(false);
-  useAnchorScroll(!secrets.isPending && !telemetry.isPending && !github.isPending);
-  const uses = { payers: payers.data?.agents ?? [], quickJobs: settings.data?.quickJobs ?? null, embedding: settings.data?.embedding ?? null, decisions: decisions.data ?? null };
+  useAnchorScroll(!agents.isPending && !secrets.isPending && !telemetry.isPending && !github.isPending);
+  const uses = { quickJobs: settings.data?.quickJobs ?? null, embedding: settings.data?.embedding ?? null, decisions: decisions.data ?? null };
   return (
-    <AdminSection id="connections" title="Everything Myco is connected to" description="One list. Each row says what it’s for and whether it’s working.">
-      <RowCard label="Connections">
-        <GitHubRow />
-        <div id={CREDENTIALS_ANCHOR} className="scroll-mt-s6" />
-        {secrets.isPending ? <LoadingState label="Loading keys" count={2} />
-          : secrets.isError ? <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
-          : <KeyRows secrets={secrets.data.secrets} uses={uses} />}
-        <div id={TELEMETRY_ANCHOR} className="scroll-mt-s6" />
-        {telemetry.isPending ? <LoadingState label="Loading telemetry keys" />
-          : telemetry.isError ? <ErrorState error={telemetry.error} onRetry={() => void telemetry.refetch()} />
-          : <TelemetryRows {...telemetry.data} />}
-        <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
-          <p className="max-w-measure t-small text-muted">Add a model key, an agent that reads one project from outside, or a launcher that reports activity.</p>
-          <Button variant="primary" className="shrink-0" onClick={() => setAdding(true)}>Add a connection</Button>
-        </div>
-      </RowCard>
-      <AddConnection open={adding} onClose={() => setAdding(false)} />
-    </AdminSection>
+    <>
+      <AdminSection id={CREDENTIALS_ANCHOR} title="Every login and key" description="The same logins the Agents page uses. Replacing one here changes it there.">
+        <RowCard label="Every login and key">
+          {agents.isPending ? <LoadingState label="Loading logins" count={2} />
+            : agents.isError ? <ErrorState error={agents.error} onRetry={() => void agents.refetch()}><p>The agents’ logins couldn’t be read.</p></ErrorState>
+            : <LoginRows list={agents.data} />}
+          {secrets.isPending ? <LoadingState label="Loading keys" count={2} />
+            : secrets.isError ? <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
+            : <KeyRows secrets={secrets.data.secrets.filter((secret) => !loginHolds(agents.data?.logins ?? [], secret))} uses={uses} />}
+          {agents.data?.logins.length === 0 && secrets.isSuccess && !secrets.data.secrets.some((secret) => secret.configured) && <p className="px-s4 py-s4 t-small text-muted">No logins yet.</p>}
+        </RowCard>
+      </AdminSection>
+      <AdminSection id="connections" title="What else is connected">
+        <RowCard label="What else is connected">
+          <GitHubRow />
+          <div id={TELEMETRY_ANCHOR} className="scroll-mt-s6" />
+          {telemetry.isPending ? <LoadingState label="Loading telemetry keys" />
+            : telemetry.isError ? <ErrorState error={telemetry.error} onRetry={() => void telemetry.refetch()} />
+            : <TelemetryRows {...telemetry.data} />}
+          <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
+            <p className="max-w-measure t-small text-muted">Add a key for quick jobs, search or decision models, an agent that reads one project from outside, or a launcher that reports activity.</p>
+            <Button variant="primary" className="shrink-0" onClick={() => setAdding(true)}>Add a connection</Button>
+          </div>
+        </RowCard>
+        <AddConnection open={adding} onClose={() => setAdding(false)} />
+      </AdminSection>
+    </>
   );
 }
 
@@ -101,7 +111,7 @@ function AddKey({ onDone }: { onDone: () => void }) {
         label="Whose key"
         value={name}
         placeholder="Choose the account"
-        options={SECRET_SLOTS.map((slot) => ({ value: slot.name, label: stored.has(slot.name) ? `${slot.label} (replaces the stored key)` : slot.label }))}
+        options={SECRET_SLOTS.filter((slot) => slot.alsoUsedFor !== null).map((slot) => ({ value: slot.name, label: stored.has(slot.name) ? `${slot.label} (replaces the stored key)` : slot.label }))}
         onValueChange={setName}
       />
       {name !== '' && <KeyForm key={name} name={name} onDone={onDone} onCancel={onDone} />}

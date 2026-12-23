@@ -5,7 +5,6 @@ import { useLocation } from 'react-router-dom';
 import { HOSTED_BACKUP_PAUSE_NOTICE, NATIVE_BACKUP_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Disclosure } from '../../../design';
-import { useAgentPayers } from '../../../hooks/use-fleet';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useTitlingBackfill } from '../../../hooks/use-settings';
 import { AdminSection, RowCard } from '../AdminFrame';
@@ -16,7 +15,7 @@ import { usePersonName } from '../people/PeoplePage';
 import { BACKUP_COPIES_ANCHOR, BackupsSection } from './Backups';
 import { ADVANCED_FOLDS, groupsIn, type AdvancedFoldId, type LeafGroup } from './catalogue';
 import { LeafControl } from './LeafControl';
-import { ModelListingNote, ModelPresets } from './ModelPicker';
+import { DecisionModels } from './DecisionModels';
 import { isRetired } from './retired';
 import { TASK_SIZES_NOTE, TaskTiers } from './TaskTiers';
 import { TITLING_ANCHOR, TitlingSwitch } from './TitlingSwitch';
@@ -25,25 +24,25 @@ import type { LeafRow, SettingsAnswer } from './wire';
 
 /** The Advanced page's own anchor. */
 export const ADVANCED_ANCHOR = 'advanced-settings';
-/** The anchor of the job sizes group, under Model sizes. */
+/** The anchor of the job sizes group, under Pace. */
 export const TASK_SIZES_ANCHOR = 'task-tiers';
+/** The group that edits every task's overrides at once, after the job sizes it can also change. */
+const TASK_OVERRIDES_GROUP = 'advanced';
 /** Anchors under Advanced that are not settings groups, each with the fold that holds it. */
 export const ADVANCED_ANCHORS: ReadonlyArray<readonly [anchor: string, fold: AdvancedFoldId]> = [
-  [TASK_SIZES_ANCHOR, 'model-sizes'],
+  [TASK_SIZES_ANCHOR, 'pace'],
   [TITLING_ANCHOR, 'new-and-past'],
   ['ownership', 'owner-actions'],
   ['raw-claims', 'owner-actions'],
   [BACKUP_COPIES_ANCHOR, 'backups'],
 ];
 
-/** One settings group's live controls in one card: the agent's model listing and presets first, where it sets an agent's models. */
+/** One settings group's live controls in one card. */
 export function GroupCard({ group, rows }: { group: LeafGroup; rows: ReadonlyMap<string, LeafRow> }) {
   const live = group.leaves.filter((field) => !isRetired(field, rows.get(field.leaf)));
   if (live.length === 0) return null;
   return (
     <RowCard label={group.label}>
-      {group.harness !== undefined && <ModelListingNote harness={group.harness} />}
-      {group.harness !== undefined && <ModelPresets harness={group.harness} />}
       {live.map((field) => <LeafControl key={field.leaf} field={field} row={rows.get(field.leaf)} />)}
     </RowCard>
   );
@@ -51,7 +50,7 @@ export function GroupCard({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
 
 const ALL_DEFAULT = 'All default';
 /** The groups that hold what the server keeps and runs, beside the settings that control it. */
-const OPERATIONS: ReadonlySet<AdvancedFoldId> = new Set(['backups', 'upkeep']);
+const OPERATIONS: ReadonlySet<AdvancedFoldId> = new Set(['backups', 'upkeep', 'decision-models']);
 
 /** Whether groups are as the server ships them, or what was changed, by whom and when. */
 export function changedWords(groups: readonly LeafGroup[], rows: ReadonlyMap<string, LeafRow>, nameOf: (id: string | null) => string | null, now: number): string {
@@ -122,55 +121,48 @@ function keptSummary(rows: ReadonlyMap<string, LeafRow>): string {
 }
 
 /**
- * Advanced: every setting that works untouched, in eight folded groups; Backups and Upkeep also hold what this server
+ * Advanced: every setting that works untouched, in folded groups; Backups and Upkeep also hold what this server
  * keeps and runs, beside the settings that control it. Each fold says in one line what it holds and
  * whether anything in it was changed, by whom and when; a link to a fold, or to a group inside one, opens it.
  */
 export function AdvancedSection({ answer, rows, unread }: { answer: SettingsAnswer | null; rows: ReadonlyMap<string, LeafRow>; unread?: ReactNode }) {
   const nameOf = useMemberNames();
-  const payers = useAgentPayers();
   const me = useMe();
   const nameOfPerson = usePersonName();
   const owner = permissionOf(me.data, 'roles').allowed;
   const titling = useTitlingBackfill();
   const now = Date.now();
-  // An agent's model sizes are listed where a runner offers the agent, or where one of them was changed.
-  const offered = new Set((payers.data?.agents ?? []).map((entry) => entry.agent));
-  const shown = (group: LeafGroup) => group.harness === undefined || offered.has(group.harness)
-    || group.leaves.some((field) => rows.get(field.leaf)?.configured === true);
   const changedTasks = (answer?.taskTiers ?? []).filter((row) => row.source !== 'task').length;
   const status = useStatus();
   const target = status.data?.target ?? answer?.embedding?.target ?? null;
 
-  // Backups and Upkeep read what the server keeps and runs on their own, so they stay when the settings cannot be read.
+  // Backups, Upkeep and Decision models read what the server keeps and runs on their own, so they stay when the settings cannot be read.
   const folds = ADVANCED_FOLDS.filter((fold) => answer !== null || OPERATIONS.has(fold.id)).map((fold) => {
-    const groups = answer === null ? [] : groupsIn(fold.id).filter(shown);
+    const groups = answer === null ? [] : groupsIn(fold.id);
     const inside = [...groups.map((group) => group.id), ...ADVANCED_ANCHORS.filter(([, home]) => home === fold.id).map(([anchor]) => anchor)];
     const backups = fold.id === 'backups' ? backupSummary(rows, target) : null;
     const summary = backups?.summary ?? (fold.id === 'kept' ? keptSummary(rows) : fold.summary);
     const changes = answer === null ? 'Settings unavailable' : changedWords(groups, rows, nameOf, now);
     const extra = answer === null ? null : fold.id === 'backups' ? backups!.cadence
-      : fold.id === 'model-sizes' && changedTasks > 0 ? `${plural(changedTasks, 'job size')} changed`
+      : fold.id === 'pace' && changedTasks > 0 ? `${plural(changedTasks, 'job size')} changed`
       : fold.id === 'new-and-past' && titling.data !== undefined ? `imported sessions ${titling.data.backfillEnabled ? 'get' : 'don’t get'} titles`
       : null;
     // A group's own line of state stands in for "All default": it names something the change summary does not cover.
-    const state = fold.id === 'owner-actions' ? 'Rarely needed' : [extra, extra !== null && changes === ALL_DEFAULT ? null : changes].filter(Boolean).join(' · ');
+    const state = fold.id === 'owner-actions' ? 'Rarely needed' : fold.id === 'decision-models' ? 'Used only where this release says so' : [extra, extra !== null && changes === ALL_DEFAULT ? null : changes].filter(Boolean).join(' · ');
     const subgroups = groups.map((group) => <Subgroup key={group.id} group={group} rows={rows} />);
-    // Each job's size follows the model each agent uses for each size.
-    const sizesAt = groups.reduce((at, group, index) => (group.harness === undefined ? at : index + 1), 0);
     return (
       <Fold key={fold.id} id={fold.id} label={fold.label} summary={summary} state={state} inside={inside}>
-        {fold.id === 'model-sizes' ? <>
-          {subgroups.slice(0, sizesAt)}
+        {fold.id === 'pace' ? <>
+          {subgroups.filter((_, index) => groups[index]!.id !== TASK_OVERRIDES_GROUP)}
           <AdminSection id={TASK_SIZES_ANCHOR} nested title="Size of each job" description={TASK_SIZES_NOTE}><TaskTiers tiers={answer?.taskTiers ?? []} /></AdminSection>
-          {subgroups.slice(sizesAt)}
+          {subgroups.filter((_, index) => groups[index]!.id === TASK_OVERRIDES_GROUP)}
         </> : fold.id === 'backups' ? <>
           <BackupsSection />
           {subgroups}
         </> : fold.id === 'upkeep' ? <>
           <Upkeep />
           {subgroups}
-        </> : subgroups}
+        </> : fold.id === 'decision-models' ? <DecisionModels /> : subgroups}
         {fold.id === 'new-and-past' && <TitlingSwitch nested />}
         {fold.id === 'owner-actions' && <>
           {me.data?.owner !== undefined && <Ownership nested isOwner={me.data.owner} nameOfCandidate={(candidate) => nameOfPerson({ id: candidate.memberId, label: candidate.label })} />}

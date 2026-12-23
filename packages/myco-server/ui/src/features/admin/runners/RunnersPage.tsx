@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { ActionLink, Button, Card, ErrorState, ShowMore, StatusChip, type Tone } from '../../../design';
-import { permissionOf, useMe } from '../../../hooks/use-me';
+import { permissionOf, useIsAdmin, useMe } from '../../../hooks/use-me';
 import type { RunnerRow } from '../../../lib/api';
 import { useFleet, useRemovedRunnerPages, useRunnerPages } from '../../../hooks/use-fleet';
 import { runnerMachinePath } from '../../../routes/nav';
 import { WorkTabs } from '../../work/WorkTabs';
 import { AdminPage, AdminSection } from '../AdminFrame';
-import { runnerDoing } from '../machine/words';
+import { asRead, runnerDoing } from '../machine/words';
 import { QueueWarning } from './QueueWarning';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
@@ -33,9 +33,9 @@ function RunnersList() {
       {runners.isError && <><ErrorState error={runners.error} onRetry={() => void runners.refetch()} /><p className="t-small text-muted">{permission.allowed ? 'Machine and queue information' : 'Machine information'} is unavailable. Last check failed {agoWords(runners.errorUpdatedAt)}.{runners.data !== undefined ? ` Last successful read ${agoWords(runners.data.observedAt)}; the rows below are stale.` : ' Last successful read unavailable.'}</p></>}
       {runners.isPending && <p className="t-body text-muted">Loading machines…</p>}
       {runners.data?.queue !== undefined && !runners.isError && <QueueWarning queue={runners.data.queue} />}
-      <AdminSection id="runners" title="Registered runners" description="A runner is a machine you’ve chosen to run Myco’s work. Each opens its machine’s page, where it is turned on or off, who pays for it alone is chosen, and it is updated or removed.">
+      <AdminSection id="runners" title="Registered runners" description="A runner is a machine you’ve chosen to run Myco’s work. Each opens its machine’s page, where it is turned on or off, given a list of agents of its own, updated or removed.">
         {permission.allowed && <Button size="sm" onClick={() => setSetup(!setup)}>Add runner</Button>}
-        {setup && <div className="rounded-card border border-line p-s4 t-small text-ink-2"><p>On the machine you want to use, run <code>myco runner register {window.location.origin}</code>. Open its device approval link, review the machine and approve it. Then run <code>myco runner install</code> on that machine to start at login.</p><p className="mt-s2">Install a supported coding agent on that machine. Sign in there, or choose a stored key on its machine’s page after registration. Myco reports its sign-in; a model listing does not prove provider access.</p></div>}
+        {setup && <div className="rounded-card border border-line p-s4 t-small text-ink-2"><p>On the machine you want to use, run <code>myco runner register {window.location.origin}</code>. Open its device approval link, review the machine and approve it. Then run <code>myco runner install</code> on that machine to start at login.</p><p className="mt-s2">Install a supported coding agent on that machine. Then give the agent a login under Settings › Agents, which tests it first.</p></div>}
         {pages.query.isError && <ErrorState error={pages.query.error} onRetry={() => void (pages.query.isFetchNextPageError ? pages.query.fetchNextPage() : pages.query.refetch())} />}
         {pages.query.isSuccess && !pages.query.hasNextPage && pages.runners.length === 0 && <p className="t-body text-muted">No runners are registered. Add a machine to run Myco’s work.</p>}
         {pages.runners.length > 0 && (
@@ -71,11 +71,12 @@ const DISPLAY_TONE: Readonly<Record<string, Tone>> = { Online: 'ok', Busy: 'ok',
 
 /** One runner: its name, how it stands, what it is doing or last did, and its machine's page. */
 function RunnerItem({ runner }: { runner: RunnerRow }) {
+  const admin = useIsAdmin();
   return (
     <li id={`runner-${runner.id}`} className="flex scroll-mt-s6 flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-start sm:justify-between sm:gap-s6" data-runner={runner.id}>
       <div className="flex min-w-0 flex-col gap-s1">
         <span className="t-body font-medium text-ink break-words">{runner.name}</span>
-        <span className="t-small text-muted">{runnerDoing(runner)}</span>
+        <span className="t-small text-muted">{runnerDoing(asRead(runner, admin))}</span>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-s2">
         <StatusChip tone={DISPLAY_TONE[runner.display] ?? 'neutral'}>{runner.display}</StatusChip>

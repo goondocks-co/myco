@@ -42,7 +42,7 @@ function setupItems(answer: Incomplete): Item[] {
         </>,
       to: RUNNERS_PATH, link: 'Runners', warn: answer.queuedWithoutRunner },
     work: { title: 'See Myco’s work in the last 31 days',
-      nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work on its own</strong> turned on in Settings.</>, to: SETTINGS_PATH, link: 'Settings' },
+      nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work without being asked</strong> turned on under Settings › Agents.</>, to: SETTINGS_PATH, link: 'Agents' },
     'storage-plan': { title: 'Say which Cloudflare plan you’re on',
       nextAction: <>The plan sets how large this server’s database may grow, and Cloudflare doesn’t tell Myco which one it is.</>, to: STORAGE_ADDRESS, link: 'Storage' },
     'project-capture': { title: 'Connect a project and capture a session',

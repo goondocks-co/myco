@@ -6,12 +6,11 @@ import type { FleetQueue, RunnerCredentialChoice, RunnerFallbackNotice, StoredKe
 import { fetchJson, type RunnerRow } from '../lib/api';
 import { live } from '../lib/live';
 
-/** `GET /api/runners`: active runners, and to an administrator the server's queue and stored-key availability. */
+/** `GET /api/runners`: active runners, and to an administrator the server's queue. */
 export interface FleetAnswer {
   observedAt: number;
   runners: RunnerRow[];
   queue?: FleetQueue;
-  storedCredentials?: Record<string, boolean>;
   cursor?: string | null;
   totals?: { active: number };
 }
@@ -39,7 +38,7 @@ export function useAgentPayers(enabled = true) {
 
 /**
  * The active runners page by page, each further page read on request, or every page in turn with `all`. The first
- * page carries which agents have a usable stored key and how many runners there are.
+ * page carries how many runners there are.
  */
 export function useRunnerPages(options: { all?: boolean } = {}) {
   const query = useInfiniteQuery({
@@ -51,7 +50,7 @@ export function useRunnerPages(options: { all?: boolean } = {}) {
   });
   useFollowEveryPage(options.all === true, query);
   const runners = useMemo(() => query.data?.pages.flatMap((page) => page.runners) ?? [], [query.data]);
-  return { query, runners, storedUsable: query.data?.pages[0]?.storedCredentials, total: query.data?.pages[0]?.totals?.active };
+  return { query, runners, total: query.data?.pages[0]?.totals?.active };
 }
 
 /** `GET /api/runners/removed`: one page of removed runners, newest removal first. */

@@ -72,7 +72,7 @@ An administrator sets what Myco does in each project under **Project settings**:
 
 **Settings › People and machines** lists your machines, for every member, and an administrator sees every machine there, including runners nobody signed in on. **Manage** opens a machine's own page. It leads with what the machine is doing (Working while a runner on it holds a run, Capturing, Online while a runner waits for work, Quiet since a day, Offline or Removed), whose it is and since when, then answers:
 
-- **Does it do Myco's work?** One card for each runner registered on the machine, each with its own controls: turn it on or off, the agent the server would use for learning from sessions and who pays, whether other runners with that agent pay the same way, setting this runner apart, its other signed-in agents as it last reported them, its recent runs, and removing it as a runner. A machine runs as a runner when its registration was approved for it, whatever its later check-ins report. Otherwise, the one command that makes it a runner.
+- **Does it do Myco's work?** One card for each runner registered on the machine, each with its own controls: turn it on or off, for an administrator whether it uses the server’s list of agents or one of its own, its recent runs, and removing it as a runner. A machine runs as a runner when its registration was approved for it, whatever its later check-ins report. Otherwise, the one command that makes it a runner.
 - **What does it capture?** The agents set up on it, the folders whose repositories it captures by themselves (**Change folders** holds **Folders it captures**, **Extra plan folders** and the rest of its folder settings), repositories waiting outside them with **Connect**, when it last captured, and **What it sent**.
 - **How does it stay current?** Its update preferences, and for a runner the release it reported with **Update now**.
 - **Stop it capturing** ends its sign-ins, so it sends nothing more; a runner on it keeps taking work until it is removed in its own card. What it sent is kept. The ⋯ menu beside its name renames it.
@@ -93,7 +93,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 ### People and machines
 
-**Settings › People and machines** lists the server's members, the invitations still open, every machine, and the sign-ins Myco's own runs used. A person's **Manage** holds what you may do to them:
+**Settings › People and machines** lists the server's members, the invitations still open, and every machine. A person's **Manage** holds what you may do to them:
 
 - **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day, and it shows the exact `myco login` command to send. Then add them to a project: until you do, they see none.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
@@ -108,16 +108,16 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 ### Runners
 
-**Runners** shows the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. An administrator also sees what waits in the queue across the server; a member sees each runner, and its last runs in the projects they can see. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page.
+**Runners** shows the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. An administrator also sees what waits in the queue across the server; a member sees each runner, and its last runs in the projects they can see. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page. **Myco’s run sign-ins**, at the foot of the page of runs beside it, lists the sign-ins Myco's own runs used.
 
 ### Settings
 
 **Settings** holds everything that applies to the whole server, in seven sections:
 
-- Myco's work
+- Agents
 - People and machines
 - Repositories
-- Models
+- Titles and search
 - Connections
 - Storage
 - Advanced

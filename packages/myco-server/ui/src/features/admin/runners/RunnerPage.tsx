@@ -1,6 +1,6 @@
-import { useAgentPayers } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
-import { runnerFallbackSince, runnerFallbackWords, storedKeyFailureWords, type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import { useAgentsList } from '../../../hooks/use-agents';
+import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { useParams } from 'react-router-dom';
 import { ActionLink, Breadcrumbs, Card, ErrorState, HealthDot, ListRow, ShowMore, StatusChip, type HealthTone } from '../../../design';
@@ -10,6 +10,7 @@ import { atWords } from '../../work/words';
 import { SourceMark } from '../../work/RunStory';
 import { AdminPage, AdminSection } from '../AdminFrame';
 import { taskWords } from '../workers';
+import { runnerProblems } from '../agents/words';
 import { agentVersionWords, modelDrift, runnerVersionWords, type DriftFacts } from './drift';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
@@ -47,9 +48,8 @@ export function RunnerPage() {
   const runs = usePaged<RunnerRun, RunnerRunsPage>(['runners', runnerId, 'runs'], `/api/runners/${encodeURIComponent(runnerId)}/runs`, { freshness: { follows: ['fleet', 'runs'] }, rowKey: runKey });
   const runner = runs.pages?.[0]?.runner;
   const admin = useIsAdmin();
-  const payers = useAgentPayers(admin);
-  const fallbacks = admin ? (payers.data?.agents ?? []).flatMap(entry => entry.fallbacks ?? []).filter(notice => notice.runnerId === runnerId) : [];
-  const waiting = admin ? (payers.data?.agents ?? []).flatMap(entry => entry.waiting ?? []).filter(notice => notice.runnerId === runnerId) : [];
+  const list = useAgentsList({ enabled: admin }).data;
+  const problems = list === undefined ? [] : runnerProblems(list, runnerId);
   const worked = workedWords(runs.rows);
   return (
     <AdminPage name="runner" scope="server" title={runner?.name ?? 'Runner'} lede="What this runner ran, newest first, across every project.">
@@ -65,11 +65,7 @@ export function RunnerPage() {
             {runner.state !== 'enabled' && <StatusChip tone="neutral">{runner.state === 'paused' ? 'Paused' : 'Removed'}</StatusChip>}
           </p>
           {runner.retiredHarnessNotices?.map((notice) => <p key={notice} className="t-small text-ink-2">{notice}</p>)}
-          {fallbacks.map(({ agent, reason, slot, since }) => <p key={agent} role={reason === 'out_of_credit' ? 'status' : 'alert'}
-            className={reason === 'out_of_credit' ? 't-small text-ink-2' : 't-small text-bad'}>
-            Since {runnerFallbackSince(since)}. {runnerFallbackWords(reason, slot)}
-          </p>)}
-          {waiting.map(({ agent, slot, failure }) => <p key={agent} role="alert" className="t-small text-bad">{storedKeyFailureWords(failure, slot)}</p>)}
+          {problems.map((words) => <p key={words} className="t-small text-bad">{words}</p>)}
           {worked !== null && <p className="flex flex-wrap items-baseline gap-x-s2 gap-y-s1 t-small text-ink-2" data-runner-worked="">{worked}<SourceMark source="saw" /></p>}
           {runner.version !== null && <p className="t-meta text-muted">Runner version {runner.version}, as it last reported.</p>}
         </Card>

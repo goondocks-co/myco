@@ -5,21 +5,17 @@ import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
 /**
  * Every Deployment setting the dashboard edits, grouped for the page and placed
- * on Myco's work, on Models, or in one of the groups folded under Advanced.
+ * on Agents, on Titles and search, or in one of the groups folded under Advanced.
  *
  * The server stores any JSON under a leaf; the shape a person can enter comes
  * from here. A gate holds the editable fields equal to the server's admitted leaves, so a leaf
  * added on one side without the other fails by name.
  */
 import type { SettingsSectionId } from '../../../routes/nav';
-import { CONFIGURABLE_PROFILE_HARNESSES, harnessName, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 
-/**
- * How a setting is edited. `agent` is one of the agents a machine can run
- * Myco's work with; `agents` is an ordered list of them.
- */
-export type LeafKind = 'toggle' | 'number' | 'text' | 'textarea' | 'select' | 'json' | 'patterns' | 'agent' | 'agents'
-  | 'embedding-provider' | 'embedding-model' | 'embedding-endpoint' | 'model';
+/** How a setting is edited. */
+export type LeafKind = 'toggle' | 'number' | 'text' | 'textarea' | 'select' | 'json' | 'patterns'
+  | 'embedding-provider' | 'embedding-model' | 'embedding-endpoint';
 
 export interface LeafField {
   leaf: string;
@@ -41,25 +37,23 @@ export interface LeafField {
   step?: number;
   unit?: string;
   note?: string;
-  /** For an `agents` list: what an empty list means, and the button that empties it. */
-  none?: string;
+  /** What the row says while nothing is chosen, where that needs asking for. */
+  unset?: string;
   /** Shown, never edited. */
   readOnly?: boolean;
   /** A configured value can be cleared to restore the server's built-in value. */
   resettable?: boolean;
-  /** The agent whose model a `model` field chooses. */
-  harness?: string;
 }
 
 /** The groups folded under Advanced, in page order. */
 export const ADVANCED_FOLDS = [
-  { id: 'model-sizes', label: 'Model sizes', summary: 'Which model each agent uses for small, medium and large jobs, how hard it thinks, and which agent is tried next.' },
-  { id: 'pace', label: 'Pace', summary: 'How many jobs run at once, how often code maps and release checks run, and how long a session sits quiet before it gets a title.' },
+  { id: 'pace', label: 'Pace', summary: 'How many jobs run at once, how large each job is, how often code maps and release checks run, and how long a session sits quiet before it gets a title.' },
   { id: 'sessions-given', label: 'What sessions are given', summary: 'The instructions each session starts with, and how much memory is attached to each prompt.' },
   { id: 'new-and-past', label: 'New repositories and past sessions', summary: 'Whether a new repository gets a project by itself, how much history a new machine brings, and whether that history gets titles.' },
   { id: 'kept', label: 'How long things are kept', summary: 'How long captured event text stays in the database, and how long the record of each task is kept.' },
   { id: 'backups', label: 'Backups', summary: 'Make, download and import exports, how often this server backs itself up, and what it keeps.' },
   { id: 'upkeep', label: 'Upkeep', summary: 'How search is keeping up, housekeeping and the routine checks on the database; housekeeping and each check can be run now.' },
+  { id: 'decision-models', label: 'Decision models', summary: 'Small models that answer a yes-or-no question about a text. Which one answers, what it is sent and what it costs.' },
   { id: 'owner-actions', label: 'Owner actions', summary: 'Transfer ownership of this server. Take ownership of raw data that has no known uploader.' },
 ] as const;
 export type AdvancedFoldId = (typeof ADVANCED_FOLDS)[number]['id'];
@@ -74,59 +68,30 @@ export interface LeafGroup {
   label: string;
   note: string;
   leaves: readonly LeafField[];
-  /** The agent whose model sizes the group sets, where it sets one's. */
-  harness?: string;
 }
 
 /** A reasoning tier as the jobs it serves: small, medium and large. */
 export const SIZE_WORDS: Readonly<Record<string, string>> = { low: 'Small', default: 'Medium', high: 'Large' };
-const tierWords = (tier: string): string => `${SIZE_WORDS[tier] ?? tier} jobs`;
-
-const profileFields = (harness: string): LeafField[] => [
-  ...REASONING_TIERS.flatMap((tier) => [
-    { leaf: `agent.reasoning_map.${harness}.${tier}`, label: `${tierWords(tier)} model`, kind: 'model' as const, resettable: true, harness,
-      note: PROFILE_HARNESSES[harness]!.modelHint },
-    { leaf: `agent.effort_map.${harness}.${tier}`, label: `${tierWords(tier)} effort`, kind: 'select' as const,
-      options: PROFILE_HARNESSES[harness]!.allowedEfforts, resettable: true },
-  ]),
-];
-
-/**
- * The model sizes of each agent whose manifest lets its models be chosen, named and described from the manifest. A
- * group's anchor is the first word of the agent's id, as older links name it.
- */
-const PROFILE_GROUPS: readonly LeafGroup[] = CONFIGURABLE_PROFILE_HARNESSES.map((harness): LeafGroup => {
-  const waits = REASONING_TIERS.some((tier) => PROFILE_HARNESSES[harness]!.models[tier] === null);
-  return {
-    id: `${harness.split('-')[0]}-profile`,
-    section: 'advanced',
-    fold: 'model-sizes',
-    label: `${harnessName(harness)} model sizes`,
-    note: `The model and effort ${harnessName(harness)} is asked for on small, medium and large jobs.${waits ? ' A size with no model waits until one is set.' : ''}`,
-    leaves: profileFields(harness),
-    harness,
-  };
-});
 
 export const LEAF_GROUPS: readonly LeafGroup[] = [
   {
     id: 'plan',
     section: 'storage',
-    label: 'Which plan is this server on?',
-    note: 'The plan sets how large the database may grow. Cloudflare does not tell this server which one your account is on.',
+    label: 'Which Cloudflare plan are you on?',
+    note: 'The plan sets how large the database may grow. Cloudflare doesn’t tell this server which one you have, so choose it here.',
     leaves: [
-      { leaf: 'storage.plan', label: 'Cloudflare plan', kind: 'select', resettable: true, options: storagePlan.values,
+      { leaf: 'storage.plan', label: 'Cloudflare plan', kind: 'select', unset: 'Not chosen yet. Choose Free or Paid, as your Cloudflare bill says, so Myco knows how much room there is.', resettable: true, options: storagePlan.values,
         optionLabels: Object.fromEntries(storagePlan.values.map((plan) => [plan, STORAGE_PLAN_LIMITS[plan].label])) },
     ],
   },
   {
     id: 'scheduling',
-    section: 'work',
-    label: 'Should Myco work on its own?',
-    note: 'Myco learns from finished sessions, writes their titles and keeps code maps current, without being asked.',
+    section: 'agents',
+    label: 'When it works, and how much',
+    note: 'Whether Myco works without being asked, and the most it spends in a day.',
     leaves: [
-      { leaf: 'agent.scheduled_tasks_enabled', label: 'Work on its own', kind: 'toggle' },
-      { leaf: 'agent.budget.daily_usd', label: 'Daily budget', kind: 'number', min: 1, step: 0.01, unit: 'USD', note: 'The most Myco spends on its own in a day. When it’s reached, Myco waits until spending from the last 24 hours makes room. Work you start by hand is never blocked, and its spend counts.' },
+      { leaf: 'agent.scheduled_tasks_enabled', label: 'Work without being asked', kind: 'toggle' },
+      { leaf: 'agent.budget.daily_usd', label: 'Daily budget', kind: 'number', min: 1, step: 0.01, unit: 'USD' },
     ],
   },
   {
@@ -174,7 +139,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     section: 'advanced',
     fold: 'pace',
     label: 'Code map',
-    note: 'Projects with Code map on keep their map current after new capture. Needs Myco to work on its own, a connected repository and a ready runner. Task limits apply.',
+    note: 'Projects with Code map on keep their map current after new capture. Needs “Work without being asked” on, a connected repository and a ready runner. Task limits apply.',
     leaves: [
       { leaf: 'cortex.canopy.refresh.background_period_minutes', label: 'Update every', kind: 'number', min: 1, unit: 'minutes' },
       { leaf: 'cortex.canopy.exclude.patterns', label: 'Paths left out', kind: 'patterns', note: 'Paths the map leaves out, beside the built-in ones. The map reads committed files only, so ignored files never reach it.' },
@@ -193,17 +158,6 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     ],
   },
   {
-    id: 'workers',
-    section: 'models',
-    label: 'Agent',
-    note: 'The coding agent a runner uses for Myco’s work, when it is signed in to it.',
-    leaves: [
-      { leaf: 'worker.harness', label: 'Agent', kind: 'agent', note: 'The agent a runner tries first, when it is signed in to it.' },
-      { leaf: 'worker.harness_fallback', label: 'Backup agents', kind: 'agents', none: 'No backup.' },
-    ],
-  },
-  ...PROFILE_GROUPS,
-  {
     id: 'embedding',
     section: 'models',
     label: 'Search',
@@ -218,7 +172,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
   {
     id: 'advanced',
     section: 'advanced',
-    fold: 'model-sizes',
+    fold: 'pace',
     label: 'Overrides for each task',
     note: 'Overrides for each task, as one document.',
     leaves: [

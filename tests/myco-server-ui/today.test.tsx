@@ -1055,7 +1055,7 @@ describe('Today\'s words', () => {
     }
     expect(attentionWords(items[3]!, NOW, () => null).title).toBe('Search is falling behind');
     const unreadable = attentionWords({ kind: 'unreadable_secrets', tone: 'bad', slots: ['openai'], paused: 'Saves and run reports are paused', action: 'Enter the key again.' }, NOW, () => null);
-    expect(unreadable).toMatchObject({ title: 'Saves and run reports are paused', detail: expect.stringMatching(/openai\. Enter the key again\.$/), action: { label: 'Open Provider keys' } });
+    expect(unreadable).toMatchObject({ title: 'Saves and run reports are paused', detail: expect.stringMatching(/openai\. Enter the key again\.$/), action: { label: 'Open Connections', to: '/settings/connections#credentials' } });
     for (const reason of ['outside_folders', 'no_remote', 'refused', 'auto_create_off', 'archived'] as const) {
       for (const held of ['held', 'full', 'expired'] as const) {
         const words = repositoryWords(repository({ reason, held }), NOW);
