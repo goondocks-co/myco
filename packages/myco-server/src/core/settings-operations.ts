@@ -1,6 +1,11 @@
 import type { QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
-import { SECRET_SLOT_NAMES, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
+import { SECRET_SLOTS, SECRET_SLOT_NAMES, secretSlotLabel, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
+import { dropSlotLogin, keepSlotLogin } from '../db/agents/logins.js';
+import { readAgentLists } from '../db/agents/lists.js';
+import { commit } from '../db/index.js';
+import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
+import { ON_THE_LIST } from './logins.js';
 import { readDecisionState, type DecisionEnv } from './decision/decisions.js';
 import { cancelEmbeddingSwitch, estimateEmbeddingSwitch, resumeEmbeddingSwitch, startEmbeddingSwitch, type SwitchEnv } from './embedding/switch.js';
 import { SecretValueError, deploymentSecretStore } from './secrets.js';
@@ -35,6 +40,16 @@ const embedding = {
   resumeSwitch: ({ env, now }: SettingsAdministrator, { id }: { id: string }) => resumeEmbeddingSwitch(env, id, now),
 };
 
+/** The provider a stored key's login belongs to, by its slot. */
+const slotProvider = (name: SecretSlotName): string => 
+  name === 'single-turn' ? 'own' : Object.values(HARNESS_CREDENTIALS).find(credential => credential.slot === name)?.provider ?? name;
+/** Why a key can't be changed here: agent work runs on it, or nothing but agent work ever would. */
+async function agentKey(env: SettingsAdministrator['env'], name: SecretSlotName, now: number, storing: boolean): Promise<string | null> {
+  const lists = await readAgentLists(env.db, now);
+  const listed = [...lists.entries, ...[...lists.own.values()].flat()].some(entry => entry.login.sealedName === name);
+  return listed || (storing && SECRET_SLOTS.find(slot => slot.name === name)?.alsoUsedFor == null) ? ON_THE_LIST : null;
+}
+
 /** Provider credentials. A stored value is written and never returned: every answer is its description. */
 export const secretOperations = {
   /** The fixed slot set rather than whatever happens to be stored, so an absent credential is visibly absent. */
@@ -43,8 +58,10 @@ export const secretOperations = {
     return Promise.all(SECRET_SLOT_NAMES.map(async name => ({ name, ...await store.describe(name) })));
   },
   async storeSecret({ env, memberId, now }: SettingsAdministrator, { name, value }: { name: SecretSlotName; value: string }) {
+    const listed = await agentKey(env, name, now, true);
+    if (listed !== null) return { name, refused: listed };
     const store = deploymentSecretStore(env.db, env.wrappingKey);
-    try { await store.put(name, value, memberId, now); }
+    try { await commit(env.db, (await store.preparePut(name, value, memberId, now)).write, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
     catch (error) {
       if (error instanceof SecretValueError) return { name, refused: error.reason };
       throw error;
@@ -52,8 +69,11 @@ export const secretOperations = {
     await rearmPublication(env);
     return { name, ...await store.describe(name) };
   },
-  async deleteSecret({ env, memberId, now }: SettingsAdministrator, { name }: { name: SecretSlotName }) {
+  async deleteSecret({ env, memberId, now }: SettingsAdministrator, { name }: { name: SecretSlotName }): Promise<{ deleted: boolean } | { refused: string; name: SecretSlotName }> {
+    const listed = await agentKey(env, name, now, false);
+    if (listed !== null) return { name, refused: listed };
     const result = await deploymentSecretStore(env.db, env.wrappingKey).delete(name, memberId, now);
+    await commit(env.db, dropSlotLogin(name));
     await rearmPublication(env);
     return result;
   },

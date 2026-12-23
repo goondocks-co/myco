@@ -1,3 +1,4 @@
+import { claimedEntry } from './helpers/agents-list.js';
 import { expect, it } from 'bun:test';
 import { budgetFixture } from './helpers/budget-fixture.js';
 import { dispatchLoad, admissionReady, liveTriggers } from '@myco-server-worker/db/runs/live.js';
@@ -151,7 +152,7 @@ it('settles one same-run claim and preserves every admission fact on refusal on 
     await completeBudgetMigration(d1, f.now);
     for (const db of [f.db, d1]) {
       const claim = (run: typeof candidate) => claimQueuedRun({ ...f.serverEnv, db }, run,
-        { worker: f.principal, leaseExpiresAt: f.now + 60_000, harness: 'codex', profile: PROFILE, now: f.now });
+        { worker: f.principal, leaseExpiresAt: f.now + 60_000, harness: 'codex', entry: claimedEntry('codex'), profile: PROFILE, now: f.now });
       const results = await Promise.all([claim(candidate), claim(candidate)]);
       expect(results.filter(result => result !== null)).toHaveLength(1);
       expect((await db.prepare("SELECT run_id FROM agent_run_attempts WHERE run_id='contended'").all()).results).toEqual([{ run_id: 'contended' }]);

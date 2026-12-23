@@ -1,6 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { enrollmentPurpose } from '@goondocks/myco-shared/vocabulary';
-import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { tryNameMemberFromLogin } from './members-admin.js';
 import { AUTH_SETUP_CODES, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { hasLinkedAdmin } from './identity-link.js';
@@ -79,26 +78,25 @@ export function metadata(value: unknown): value is string {
 export interface RunnerRegistration extends DeviceMachine {
   name: string;
   candidate: string;
-  credentialChoices: RunnerCredentialChoices;
   /** The runner it replaces, by name and where given by id, or undefined for a new one. */
   replacing?: { runnerId: string | undefined };
 }
 
 /** A runner registration is a device request of the runner subject. The approval binds the candidate's digest. */
-async function startRunner(machine: EnrollingMachine, { name, candidate, credentialChoices, replacing, ...device }: RunnerRegistration) {
+async function startRunner(machine: EnrollingMachine, { name, candidate, replacing, ...device }: RunnerRegistration) {
   const { db } = machine;
   const targets = replacing ? await runnersNamed(db, name, replacing.runnerId) : [];
   if (replacing && targets.length !== 1) return { refused: targets.length === 0 ? 'runner_not_found' : 'runner_name_ambiguous', status: 409 } satisfies DeviceRefused;
   const candidateHash = await sha256Hex(candidate);
   if (await candidateDigestKnown(db, candidateHash)) return { candidateKnown: true as const };
-  return startDeviceRequest(machine, { ...device, runner: { name, candidateHash, credentialChoices, replacingId: targets[0] ?? null } });
+  return startDeviceRequest(machine, { ...device, runner: { name, candidateHash, replacingId: targets[0] ?? null } });
 }
 
 interface DeviceMachine { machineId: string; machineName: string; os: string }
 
 /** One device request of either subject, admitted under the shared per-source bounds. It stores only digests of its codes. */
 async function startDeviceRequest({ db, now, source, origin }: EnrollingMachine,
-  device: DeviceMachine & { runner: { name: string; candidateHash: string; credentialChoices: RunnerCredentialChoices; replacingId: string | null } | null }) {
+  device: DeviceMachine & { runner: { name: string; candidateHash: string; replacingId: string | null } | null }) {
   if (!await hasLinkedAdmin(db)) return { refused: AUTH_SETUP_CODES.noOwner, status: 409 } satisfies DeviceRefused;
   const kind = device.runner === null ? MYCO_TOKENS.device : MYCO_TOKENS.registration;
   const deviceCode = kind.format(toBase64Url(crypto.getRandomValues(new Uint8Array(kind.bytes))));
@@ -107,7 +105,7 @@ async function startDeviceRequest({ db, now, source, origin }: EnrollingMachine,
   const inserted = await storeDeviceRequest(db, {
     id, deviceHash: await sha256Hex(kind.digestInput(deviceCode)), userHash: await sha256Hex(userCode.replace('-', '')),
     machineId: device.machineId, machineName: device.machineName, os: device.os, source, now, expiresAt: now + DEVICE_TTL_MS, intervalSeconds: DEVICE_POLL_SECONDS,
-    runner: device.runner === null ? null : { name: device.runner.name, candidateHash: device.runner.candidateHash, replacingId: device.runner.replacingId, credentialChoices: JSON.stringify(device.runner.credentialChoices) },
+    runner: device.runner === null ? null : { name: device.runner.name, candidateHash: device.runner.candidateHash, replacingId: device.runner.replacingId },
     limits: { pending: DEVICE_PENDING_PER_SOURCE, perWindow: DEVICE_STARTS_PER_MINUTE, windowStart: now - DEVICE_START_WINDOW_MS },
   });
   if (!inserted) return { refused: 'slow_down', status: 429, interval: DEVICE_START_WINDOW_MS / 1000 } satisfies DeviceRefused;
@@ -186,7 +184,7 @@ export async function previewDevice({ env, memberId, role, now, visitor }: Admin
   if (row.decision !== null) return { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
   const shared = { machineName: row.machine_name, os: row.os, ip: row.source_ip, approverIp: visitor().source,
     ageSeconds: Math.max(0, Math.floor((now - row.created_at) / 1000)), expiresAt: row.expires_at };
-  if (row.subject === 'runner') return { ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, ...(role === 'admin' ? { credentialChoices: parseRunnerCredentialChoices(row.runner_credential_choices) } : {}), scope: 'runner' };
+  if (row.subject === 'runner') return { ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, scope: 'runner' };
   return { ...shared, subject: 'member', alreadyYours: await machineClaimant(env.db, row.machine_id) === memberId, scope: 'membership' };
 }
 

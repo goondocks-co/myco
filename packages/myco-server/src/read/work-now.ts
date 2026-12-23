@@ -14,7 +14,7 @@ import { serverUpdateChanges } from '../db/server-updates/requests.js';
 import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { heldRun, QUEUE_REASON_WORDS, runnerFallbackWords, runnerFallbackReasonWords, storedKeyFailureTitle, storedKeyFailureWords } from '@goondocks/myco-shared/runner-fleet';
+import { heldRun, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { HELD_BY_WORDS, holdSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { stepWords } from '@goondocks/myco-shared/step-words';
 import { callWords } from '@goondocks/myco-shared/call-words';
@@ -26,10 +26,12 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import type { WorkerFleetRow } from '../core/worker-contacts.js';
 import {
   fleetAvailability,
-  applyFleetSignInAvailability,
+  applyFleetStanding,
   fleetSelectionContext,
   fleetWaits,
 } from '../db/runs/fleet.js';
+import { readAgentLists } from '../db/agents/lists.js';
+import { loginNeeds } from './login-needs.js';
 import { learningStatusLine, readLearningStatus } from '../core/learning-sessions.js';
 import { readTaskBudgetHolds as readBudgetHolds } from '../db/runs/queue.js';
 import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
@@ -323,6 +325,7 @@ const MINUTE_MS = 60_000;
 const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? plural(Math.floor(ms / MINUTE_MS), 'minute') : plural(Math.floor(ms / (60 * MINUTE_MS)), 'hour');
 
 async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowNeed[]> {
+  const lists = includeSignIn ? await readAgentLists(env.db, now) : null;
   const unclaimed = await unclaimedDue(env.db, projects, now - UNCLAIMED_WAIT_MS);
   const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS });
   const pairs = projects.flatMap((projectId) => NOW_WATCHED_TASKS.map((task) => ({ projectId, task })));
@@ -359,24 +362,16 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
         : `${taskName(f.task)} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
       why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.at, runId: f.runId, retryAt: null,
     })),
-    // Which runner can't sign in, or pays another way, is an administrator's to know.
+    // Which runner can't sign in, and which login failed, is an administrator's to know.
     ...(includeSignIn ? fleet : []).flatMap((row): NowNeed[] => {
       const runner = row.runnerDetails;
       const code = runner?.readiness.code;
       if (runner === undefined || row.runner?.state !== 'enabled') return [];
-      const fallback = (runner.fallbackNotices ?? []).map(({ agent, slot, reason, since }): NowNeed => ({
-        key: `fallback:${runner.id}:${agent}`, projectId: null, what: `${runner.name}: ${runnerFallbackReasonWords(reason)}`,
-        why: runnerFallbackWords(reason, slot), at: since, runId: null, retryAt: null,
-        ...(reason === 'out_of_credit' ? { information: true } : {}),
-      }));
-      if (runner.storedKeyFailures?.length) return [...fallback, ...runner.storedKeyFailures.map(({ agent, slot, failure }) => ({
-        key: `sign-in:${runner.id}:${agent}`, projectId: null, what: storedKeyFailureTitle(failure, slot),
-        why: storedKeyFailureWords(failure, slot), at: runner.readiness.observedAt ?? now, runId: null, retryAt: null,
-      }))];
-      if (code !== 'not_signed_in' && code !== 'credential_unavailable') return fallback;
-      return [...fallback, { key: `sign-in:${row.runner.id}`, projectId: null, what: `${row.runner.name} can’t sign in to a coding agent`,
+      if (code !== 'not_signed_in') return [];
+      return [{ key: `sign-in:${row.runner.id}`, projectId: null, what: `${row.runner.name} can’t sign in to a coding agent`,
         why: runner.readiness.reason, at: runner.readiness.observedAt ?? now, runId: null, retryAt: null }];
     }),
+    ...(lists === null ? [] : loginNeeds(lists, fleet, now)).map((need): NowNeed => ({ ...need, projectId: null, runId: null, retryAt: null })),
     ...unclaimed.map((due): NowNeed => ({
       key: `unclaimed:${due.project_id}:${due.task}`, projectId: due.project_id,
       what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
@@ -408,8 +403,8 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   const unread = `unread:${now}`;
   const [fleet, marks, runningPage, recovery, updates] = await Promise.all([
     settle('waiting', async () => {
-      const rows = await fleetAvailability(env, readable, now, admin);
-      if (admin) await applyFleetSignInAvailability(rows, now, fleetSelectionContext(env, true, now).keyState);
+      const rows = await fleetAvailability(env, readable, now);
+      if (admin) await applyFleetStanding(env, rows, now, fleetSelectionContext(env, true, now));
       return rows;
     }, [] as WorkerFleetRow[]),
     todayMarks(env.db, readable).catch((): ChangeMarks => ({ runs: unread, sessions: unread, knowledge: unread, ...(admin ? { attention: unread } : {}) })),

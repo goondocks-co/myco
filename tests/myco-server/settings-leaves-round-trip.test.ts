@@ -19,13 +19,11 @@ import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 
 /**
  * The leaves §7.8 names as the 2.0 Settings surface, with a value each that
- * satisfies its rule: the session-start instructions, the preferred harness, the
- * raw retention window, the import bounds, and the per-task ceilings.
+ * satisfies its rule: the session-start instructions, the raw
+ * retention window, the import bounds, and the per-task ceilings.
  */
 const LEAVES: ReadonlyArray<[leaf: string, value: unknown]> = [
   ['instructions.template', '# House rules\n\nRead the ledger first.'],
-  ['worker.harness', 'claude-code'],
-  ['worker.harness_fallback', ['codex', 'opencode']],
   ['retention.raw_days', 30],
   ['import.enabled', true],
   ['import.window_days', 45],
@@ -93,7 +91,7 @@ describe('the Settings leaves the dashboard exposes', () => {
 
   it('refuses a leaf this tier does not own and changes nothing', async () => {
     const { put, stored } = await harness();
-    await put('worker.harness', 'codex');
+    await put('instructions.template', 'kept');
     const before = Object.fromEntries(await stored());
 
     const refused = await put('capture.buffer_max_events', 10);

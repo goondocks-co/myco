@@ -1,4 +1,5 @@
 import { parseRunFallback, type RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import type { LoginPays } from '@goondocks/myco-shared/agents-list';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { parseExecutionIdentity, type CostProvenance, type RecordedIdentity } from '@goondocks/myco-shared/worker-usage';
 
@@ -19,12 +20,16 @@ export function runAccounting(raw: unknown, canonicalProvenance?: unknown): { id
   }
 }
 
-/** Report only the source the claim recorded, including a recorded stored-key generation on older runs. */
-export function recordedRunPayer(includeSignIn: boolean, payer: unknown, reason: unknown, storedSlot?: unknown): RunPayer | null {
+/** What a claim recorded of the login it took, in the columns runs and attempts share. */
+export interface PaidRow { runner_payer?: unknown; runner_fallback_reason?: unknown; runner_secret_slot?: unknown; login_name?: unknown; login_pays?: unknown }
+const paysOf = (value: unknown): LoginPays => value === 'plan' || value === 'use' ? value : 'unknown';
+
+/** Report only the login the claim recorded, including a recorded stored-key generation on older runs. */
+export function recordedRunPayer(includeSignIn: boolean, row: PaidRow): RunPayer | null {
   if (!includeSignIn) return null;
-  const { fallbackReason, movedFrom } = parseRunFallback(reason);
-  const moved = movedFrom === undefined ? {} : { movedFrom };
-  if (payer === 'stored' || typeof storedSlot === 'string') return { payer: 'stored', ...moved };
-  if (payer !== 'own') return null;
-  return { payer, ...(fallbackReason === 'no_key' || isStoredKeyFailure(fallbackReason) ? { fallbackReason } : {}), ...moved };
+  const { fallbackReason, movedFrom } = parseRunFallback(row.runner_fallback_reason);
+  const recorded = { ...(movedFrom === undefined ? {} : { movedFrom }), ...(typeof row.login_name === 'string' ? { login: { name: row.login_name, pays: paysOf(row.login_pays) } } : {}) };
+  if (row.runner_payer === 'stored' || typeof row.runner_secret_slot === 'string') return { payer: 'stored', ...recorded };
+  if (row.runner_payer !== 'own') return null;
+  return { payer: 'own', ...(fallbackReason === 'no_key' || isStoredKeyFailure(fallbackReason) ? { fallbackReason } : {}), ...recorded };
 }

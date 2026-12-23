@@ -7,11 +7,13 @@ import { getWorkerExecution, type RunUpdate } from '../db/runs/lifecycle.js';
 import { withLeasedRun, type WorkerRunIdentity } from './worker-run.js';
 import { profileModelVerdict, MODEL_MISMATCH, MODEL_UNCONFIRMED, type ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
 import { FAILURE_REASON_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY } from '../db/run-context.js';
-import type { RunnerSecretOutcome } from '../db/settings/runner-secret-health.js';
+import { loginFailed, modelRefusedHere } from '@goondocks/myco-shared/run-holds';
+import { entrySettlement } from './entry-settlement.js';
+import type { TriedEntry } from './agent-list.js';
 import { closeErrorCode, diagnosticErrorCode, type RunErrorCode } from './reader-codes.js';
 import { REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { parseRepositoryFailure, parseRunError, runErrorDiagnostic, shapeRunError, type HarnessStop } from '@goondocks/myco-shared/run-text';
-import { isStoredKeyFailure, STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
+import { isStoredKeyFailure, loginFailureOf, STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
 
 interface WorkerEnd extends WorkerRunIdentity {
   status: FinishedRunStatus;
@@ -45,7 +47,7 @@ function runError(status: FinishedRunStatus, unmet: string | null, reported: str
 /** Close evidence and accounting are prepared under the same dispatched attempt. */
 export const prepareWorkerEnd = withLeasedRun(async (env, _worker, run: WorkerEnd, row) => {
   const { usage = null, attemptId, accountingVersion, identity: reportedIdentity } = parseWorkerAccounting(run);
-  const { profile: requested, stored, fallbackAllowed } = await getWorkerExecution(env.db, { projectId: run.projectId }, run.runId, row.dispatchedBy);
+  const { profile: requested, entry } = await getWorkerExecution(env.db, { projectId: run.projectId }, run.runId, row.dispatchedBy);
   const verdict = requested !== null && reportedIdentity !== undefined && reportedIdentity.status !== 'unknown'
     ? profileModelVerdict(row.harness ?? '', requested, reportedIdentity.primary) : 'match';
   const warning = verdict === 'mismatch' ? MODEL_MISMATCH : verdict === 'unconfirmed' ? MODEL_UNCONFIRMED : null;
@@ -69,13 +71,17 @@ export const prepareWorkerEnd = withLeasedRun(async (env, _worker, run: WorkerEn
   // A worker's profile refusal is a failure the Deployment did not overrule: its code, and its reason for the run's page.
   const refused = run.refusal != null && status === runStatus.key.failed && unmet === null;
   const diagnostic = runErrorDiagnostic(reported);
-  const keyFailure = stored && run.status === runStatus.key.failed && isStoredKeyFailure(diagnostic) ? diagnostic : null;
-  const runnerSecretOutcome: RunnerSecretOutcome | undefined = keyFailure ?? (stored && run.status === runStatus.key.completed ? 'accepted' : undefined);
+  const failed = run.status === runStatus.key.failed;
+  const sealed = entry !== null && entry.login.runner === '';
+  const loginFailure = entry !== null && failed ? loginFailureOf(diagnostic, sealed) : null;
+  const modelRefused = entry !== null && failed && (refused || diagnostic === 'model_refused');
+  const keyFailure = sealed && isStoredKeyFailure(loginFailure) ? loginFailure : null;
   const errorCode: RunErrorCode = keyFailure !== null ? STORED_KEY_READER_CODES[keyFailure]
     : refused ? 'model_not_applied' : unmet === null ? diagnosticErrorCode(reported) : closeErrorCode(unmet);
   const repositoryFailed = status === runStatus.key.failed && REPOSITORY_TASKS.includes(row.task ?? '') && parseRunError(reported ?? '')?.code === 'repository_unprepared';
   const repositoryFailure = repositoryFailed ? parseRepositoryFailure(run.repositoryFailure) : null;
-  const fallbackRunId = fallbackAllowed && status === runStatus.key.failed && keyFailure !== null ? `${RUN_ID_PREFIX}${crypto.randomUUID()}` : undefined;
+  // Work whose entry failed goes on to the next one; a result already accepted ends the run instead.
+  const fallbackRunId = status === runStatus.key.failed && (loginFailure !== null || modelRefused) ? `${RUN_ID_PREFIX}${crypto.randomUUID()}` : undefined;
   const context: Record<string, string> = {
     ...(fallbackRunId === undefined ? {} : { fallbackRunId }),
     ...runEndingContext(endedNote, reported, run.harnessStop),
@@ -85,5 +91,9 @@ export const prepareWorkerEnd = withLeasedRun(async (env, _worker, run: WorkerEn
       ...(repositoryFailure.summary === undefined ? {} : { [REPOSITORY_FAILURE_SUMMARY_KEY]: repositoryFailure.summary }),
     }),
   };
-  return { row, unmet, status, update, errorCode, context, runnerSecretOutcome, fallbackRunId };
+  const settled = entry === null || row.harness === null || requested === null ? null : entrySettlement({ ...entry, agent: row.harness, holder: row.dispatchedBy }, requested,
+    { worked: run.status === runStatus.key.completed, failure: loginFailure, modelRefused, resetsAt: run.harnessStop?.resetsAt });
+  const tried = (at: number): TriedEntry | null => entry === null || row.harness === null ? null : { entry: entry.id, at, version: entry.login.version,
+    reason: loginFailure === null ? modelRefusedHere(row.harness, requested?.model ?? '') : loginFailed(row.harness, entry.kind, loginFailure) };
+  return { row, unmet, status, update, errorCode, context, settled, fallbackRunId, tried };
 });

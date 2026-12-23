@@ -144,7 +144,7 @@ export async function readFinishedRuns(db: RelationalStore, admitted: AdmittedPr
   return {
     rows: rows.map((row): FinishedRun => {
       const ending = endings.find(end => end.projectId === row.project_id && end.runId === row.id);
-      const payment = recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason, row.runner_secret_slot);
+      const payment = recordedRunPayer(includeSignIn, row);
       return {
         ...(payment === null ? {} : { payment }),
         ...(!includeSignIn || row.fallback_run_id === null ? {} : { fallbackQueued: true }),

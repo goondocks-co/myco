@@ -79,7 +79,6 @@ async function setup(owned = true) {
   f.sqlite.run("UPDATE members SET role = 'member', github_id = '9003' WHERE id = ?", [MEMBER]);
   if (owned) await bootstrapOwnership(f.db, OWNER, OWNER, '0', Date.now());
   turnOnGatedCapabilities(f.sqlite);
-  f.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.reasoning_map.claude-code.default', '"claude-opus-5"', 1, 'seed')`);
   await deploymentSecretStore(f.db, wrappingKeyFromText(async () => WRAP_KEY, 'test')).put('anthropic', 'synthetic-subscription', OWNER, 1);
   return f;
 }

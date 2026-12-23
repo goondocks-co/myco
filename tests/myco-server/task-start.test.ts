@@ -1,3 +1,4 @@
+import { setAgents, type Listed } from './helpers/agents-list.js';
 import { connectRepository, githubFixture, UNSIGNED_APP, withApp } from './helpers/github-app.js';
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 /**
@@ -16,7 +17,7 @@ import { RETAINED_TASKS } from '@myco-server-worker/core/task-catalogue.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import type { TaskStartPreview } from '@myco-server-worker/read/task-start.js';
 import { REPOSITORY_CHECKOUT_CAPABILITY } from '@goondocks/myco-shared/repository';
-import { credentialUnavailable, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
+import { credentialUnavailable, profileUnsupported } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -26,7 +27,7 @@ type Answer = TaskStartPreview & { allowance: { perDay: number; spent: boolean }
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
 
-async function rig(settings: Record<string, unknown> = {}) {
+async function rig(listed: readonly Listed[] = [], settings: Record<string, unknown> = {}) {
   const f = sqliteEnv({ workerLogin: true });
   cleanups.push(() => f.sqlite.close());
   seedMemberRoleAccount(f.sqlite);
@@ -34,6 +35,7 @@ async function rig(settings: Record<string, unknown> = {}) {
   for (const [leaf, value] of Object.entries(settings)) {
     f.sqlite.query(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES (?, ?, 1, 'test')`).run(leaf, JSON.stringify(value));
   }
+  if (listed.length > 0) await setAgents(f.db, listed, Date.now());
   await connectRepository(withApp(f.serverEnv, githubFixture()), 'proj_1', { actor: 'test' });
   const env = { ...f.env, ...OWNER_ENV, ...UNSIGNED_APP };
   const send = async (method: string, path: string, sub?: string, body?: unknown) => {
@@ -62,7 +64,7 @@ async function rig(settings: Record<string, unknown> = {}) {
 
 describe('checking whether agent work could start now', () => {
   it('names the machine and agent that would take learning from sessions, or what holds it, to an admin only, and starts nothing', async () => {
-    const r = await rig({ 'worker.harness': 'claude-code' });
+    const r = await rig([{ agent: 'claude-code' }]);
     await completeBudgetMigration(r.f.db, Date.now());
     expect(await r.send('GET', '/api/runners/check')).toMatchObject({ status: 200, body: { task: 'extract-curate', reason: 'no_runner', takers: [] } });
     await r.heard(['claude-code']);
@@ -80,7 +82,7 @@ describe('checking whether agent work could start now', () => {
 
 describe('previewing a task started by hand', () => {
   it('names the agent, tier, model and effort a claim then runs it under', async () => {
-    const r = await rig({ 'worker.harness': 'claude-code' });
+    const r = await rig([{ agent: 'claude-code' }]);
     await r.heard(['claude-code']);
     const before = await r.preview('vault-seed');
     expect(before).toMatchObject({
@@ -98,13 +100,13 @@ describe('previewing a task started by hand', () => {
   });
 
   it('follows a Settings change to the task’s tier', async () => {
-    const r = await rig({ 'worker.harness': 'claude-code', 'agent.tasks': { 'vault-seed': { reasoningLevel: 'high' } } });
+    const r = await rig([{ agent: 'claude-code' }], { 'agent.tasks': { 'vault-seed': { reasoningLevel: 'high' } } });
     await r.heard(['claude-code']);
     expect((await r.preview('vault-seed')).executions).toMatchObject([{ harness: 'claude-code', tier: 'high', model: 'opus', effort: 'high' }]);
   });
 
   it('names every way the machines heard from lately would run it, with each machine, when they disagree', async () => {
-    const r = await rig({ 'agent.reasoning_map.codex.default': 'gpt-6-sol' });
+    const r = await rig([{ agent: 'claude-code' }, { agent: 'codex', models: { default: 'gpt-6-sol' } }]);
     await r.heard(['claude-code']);
     await r.heard(['codex'], [...capabilitiesRequiredBy('vault-seed')], r.second);
     const both = await r.preview('vault-seed');
@@ -123,8 +125,7 @@ describe('previewing a task started by hand', () => {
   });
 
   it('holds an unreadable stored login without exposing a credential or failing the preview', async () => {
-    const r = await rig({ 'worker.harness': 'codex', 'agent.reasoning_map.codex.default': 'gpt-6-sol' });
-    r.f.sqlite.run('UPDATE runners SET credential_choices=? WHERE id=?', [JSON.stringify({ codex: 'stored' }), r.token.principal.runnerId]);
+    const r = await rig([{ agent: 'codex', slot: 'codex', models: { default: 'gpt-6-sol' } }]);
     await r.heard(['codex']);
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: credentialUnavailable('codex') });
     r.f.sqlite.query(`INSERT INTO deployment_secrets (name, ciphertext, iv, key_version, updated_at, updated_by) VALUES ('codex', 'not-a-ciphertext', 'not-an-iv', 1, 1, 'test')`).run();
@@ -137,13 +138,11 @@ describe('previewing a task started by hand', () => {
   });
 
   it('names what a queued run would wait for while no worker could take it', async () => {
-    const r = await rig({ 'worker.harness': 'claude-code' });
+    const r = await rig([{ agent: 'claude-code' }]);
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: 'worker', workers: 0 });
     await r.heard(['claude-code'], []);
     expect(await r.preview('canopy-map')).toMatchObject({ executions: [], heldBy: REPOSITORY_CHECKOUT_CAPABILITY, workers: 1 });
     await r.heard(['claude-code']);
-    r.f.sqlite.query(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.reasoning_map.claude-code.default', 'null', 2, 'test')`).run();
-    expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: noModelForTier('claude-code', 'default') });
     await reportRunnerContact(r.f.db, { credentialId: r.token.tokenId, machineId: 'fixture', offers: [{ id: 'claude-code', authenticated: true }], capabilities: [...capabilitiesRequiredBy('vault-seed')], reason: 'no_work', now: Date.now() });
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [] });
     expect((await r.preview('vault-seed')).heldBy).toBe(profileUnsupported('claude-code'));
@@ -158,7 +157,7 @@ describe('previewing a task started by hand', () => {
   });
 
   it('reads a member’s own day of runs of the task as the dispatch counts it', async () => {
-    const r = await rig({ 'agent.tasks': { 'canopy-map': { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
+    const r = await rig([], { 'agent.tasks': { 'canopy-map': { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
     expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: false });
     expect((await r.send('POST', '/api/harness/dispatch', MEMBER_SUB, { projectId: 'proj_1', task: 'canopy-map' })).status).toBe(200);
     expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: true });

@@ -20,6 +20,7 @@ import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/
  * authority, and a worker's next poll is the right response to all three. A
  * body that does not parse is a different thing and is refused.
  */
+import { readTestReport } from '../core/agent-tests.js';
 import { agentVersionOf, type OfferedHarness } from '../core/worker-selection.js';
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { objectBody, ok } from './scope.js';
@@ -28,6 +29,8 @@ import { parseModelCatalog, parseProfileRefusal, type ProfileCapability } from '
 import { parseStepPage, WorkerStepsError } from '@goondocks/myco-shared/worker-steps';
 import { MYCO_TOOL_OPS } from '../mcp/run-surface.js';
 
+const LOGIN_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MAX_SIGN_INS = 64;
 const HARNESS_ID_SHAPE = /^[a-z0-9-]{1,64}$/;
 
 /** The harnesses a worker offers, as it reports them. An id the Deployment does not know simply matches no preference. */
@@ -62,16 +65,26 @@ function offeredProfile(value: unknown): ProfileCapability | undefined {
 export const handleWorkerClaim = workClaim(objectBody((asked) => ({
   harnesses: offered(asked.harnesses),
   capabilities: Array.isArray(asked.capabilities) ? asked.capabilities.filter((value): value is string => typeof value === 'string') : [],
+  signIns: Array.isArray(asked.signIns) ? asked.signIns.slice(0, MAX_SIGN_INS).flatMap(({ loginId } = {}) => typeof loginId === 'string' && LOGIN_ID_SHAPE.test(loginId) ? [loginId] : []) : [],
 })), (outcome) => {
   // The Deployment decides the cadence and says it on every answer: a worker
   // carries none of its own, so a lease changed here changes what every
   // attached worker does without shipping one.
-  if (!outcome.claimed) return ok({ persisted: true, claimed: false, reason: outcome.reason, pollAfterMs: WORKER_POLL_IDLE_MS });
+  const removed = 'removedLogins' in outcome ? { removedLogins: outcome.removedLogins } : {};
+  if (!outcome.claimed) return ok({ persisted: true, claimed: false, reason: outcome.reason, pollAfterMs: WORKER_POLL_IDLE_MS, ...removed });
+  if ('test' in outcome) return ok({ persisted: true, claimed: true, heartbeatMs: WORKER_HEARTBEAT_MS, test: outcome.test, credentialEnv: outcome.credentialEnv, ...removed });
   // `leaseMs` is the lease granted from this request's admission. A worker
   // counts it down on its own clock from when it sent the claim, so the two
   // machines' clocks never have to agree.
-  return ok({ persisted: true, claimed: true, heartbeatMs: WORKER_HEARTBEAT_MS, leaseMs: WORKER_LEASE_MS, run: outcome.run });
+  return ok({ persisted: true, claimed: true, heartbeatMs: WORKER_HEARTBEAT_MS, leaseMs: WORKER_LEASE_MS, run: outcome.run, ...removed });
 });
+
+/** Take one report of a test this runner claimed. `held: false` tells any other runner, and a late one, to stop. */
+export const handleWorkerTest = runnerOperation('reportTest', (body, { testId }) => objectBody((asked) => {
+  const report = readTestReport(asked);
+  return report === null ? ok({ persisted: false, code: 'parse', reason: 'a test report carries the steps done in order, a state of running, worked or failed, and a page to approve only where one is open' })
+    : { testId: testId ?? '', report };
+})(body), (result) => ok({ persisted: true, ...result }));
 
 /** Answers what a body's own fields get wrong in the route's shape. Any other error is the Deployment's. */
 function misread(error: unknown): Response {

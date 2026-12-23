@@ -1,16 +1,24 @@
 import type { ServerEnv } from './adapters.js';
+import { readAgentLists } from '../db/agents/lists.js';
+import { runnerModelLists } from './model-catalogs.js';
+import { sealedLoginUsable } from './secrets.js';
+import { recentWorkerReports, type Judged } from './worker-contacts.js';
 import { availableLogin, claimSettings, fleetSelection, type FleetReport } from './worker-selection.js';
-import { recentWorkerReports } from './worker-contacts.js';
-import { harnessCredentialAvailability } from './secrets.js';
 
-/** What the recent fleet would run a task under with the current settings, or its current holder. */
-export function fleetExecution(env: ServerEnv, task: string, reports: readonly FleetReport[], settings: ReadonlyMap<string, string>,
-  login = availableLogin(harnessCredentialAvailability(env.db, env.wrappingKey))) {
-  return fleetSelection(task, reports, settings, () => login);
+/** What every runner is judged by now. */
+export const readJudged = async (env: Pick<ServerEnv, 'db'>, now: number): Promise<Judged> => {
+  const [lists, models] = await Promise.all([readAgentLists(env.db, now), runnerModelLists(env.db, now)]);
+  return { lists, models, now };
+};
+
+/** What the runners heard from lately would run tasks under, by one reading of the lists, the settings and the logins. */
+export async function fleetExecutions(env: ServerEnv, now: number) {
+  const [judged, settings] = await Promise.all([readJudged(env, now), claimSettings(env)]);
+  const reports: FleetReport[] = await recentWorkerReports(env.db, judged);
+  const login = availableLogin(sealedLoginUsable(env.db, env.wrappingKey));
+  return (task: string) => fleetSelection(task, reports, settings, login);
 }
 
 /** Whether a recent eligible worker can execute this repository task with its required profile and capabilities. */
-export async function repositoryWorkerAvailable(env: ServerEnv, task: string, now: number): Promise<boolean> {
-  const [reports, settings] = await Promise.all([recentWorkerReports(env.db, now), claimSettings(env)]);
-  return (await fleetExecution(env, task, reports, settings)).selected !== null;
-}
+export const repositoryWorkerAvailable = async (env: ServerEnv, task: string, now: number): Promise<boolean> =>
+  (await (await fleetExecutions(env, now))(task)).selected !== null;

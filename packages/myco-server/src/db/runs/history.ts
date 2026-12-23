@@ -104,7 +104,7 @@ interface TimelineSelection extends Row {
 }
 const SCOPE_PAGE = 201;
 const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens AS tokens_used,c.cost AS cost_usd,c.produced,c.spores,c.sessions AS spore_sessions,c.title_session AS titled_session,
-  r.dry_run,r.queued_at,r.started_at,r.completed_at,${requestedProfileValue('r.')} AS requested_profile,r.harness,r.model,r.provider,r.usage_data,r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,${costProvenanceValue('r.')} AS cost_provenance,
+  r.dry_run,r.queued_at,r.started_at,r.completed_at,${requestedProfileValue('r.')} AS requested_profile,r.harness,r.model,r.provider,r.usage_data,r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,r.login_name,r.login_pays,${costProvenanceValue('r.')} AS cost_provenance,
   CASE WHEN c.status='${runStatus.key.failed}' THEN r.error END AS error, ${contextValue('fallbackRunId')} AS fallback_run_id,CASE WHEN c.status='${runStatus.key.failed}' THEN r.error_code END AS error_code,
   CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
   CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
@@ -236,7 +236,7 @@ const COLUMNS = `id, agent_id, task, subject, status, provider, model, usage_dat
   ${runResultSql('agent_runs')} AS result,
   ${requestedProfileValue()} AS requested_profile,
   ${costProvenanceValue()} AS cost_provenance, started_at, resumed_at, completed_at,
-  runner_payer,runner_fallback_reason,runner_secret_slot,${contextValue('fallbackRunId')} AS fallback_run_id,
+  runner_payer,runner_fallback_reason,runner_secret_slot,login_name,login_pays,${contextValue('fallbackRunId')} AS fallback_run_id,
   (SELECT p.runner_secret_outcome FROM agent_runs p WHERE p.project_id=agent_runs.project_id AND p.id=agent_runs.runner_fallback_from) AS retry_key_reason,
   tokens_used, cost_usd, cost_source, dry_run, resumable, resume_status, (error IS NOT NULL) AS failed,
   queued_at, held_by,

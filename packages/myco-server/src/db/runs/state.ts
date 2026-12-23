@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { GRANT_AGENT_SOURCE, IMPORTED_AGENT_SOURCE } from '../../constants.js';
-import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
-import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
+import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { commit, read, readSet, write } from '../index.js';
 import { ensureAgentStatement } from './claim.js';
 
@@ -95,19 +94,4 @@ export async function upsertAgent(db: RelationalStore, agent: AgentIdentity, now
 
 export async function ensureAgent(db: RelationalStore, agent: AgentIdentity, now: number): Promise<void> {
   await ensureAgentStatement(db, agent, now).run();
-}
-
-/**
- * The server's own agents, the agent each access key of an admitted Project writes as, and each imported agent with a
- * note in an admitted Project. `{all}` lists every imported agent, one whose notes are gone included.
- */
-const agentsList = admittedStatement<{ id: string; name: string; provider: string | null; model: string | null; enabled: number }>('runs.agentsList',
-  `SELECT a.id, a.name, a.provider, a.model, a.enabled FROM agents a INDEXED BY idx_agents_server WHERE a.source <> '${GRANT_AGENT_SOURCE}'
-      AND (a.source <> '${IMPORTED_AGENT_SOURCE}' OR {all} = 1 OR EXISTS (SELECT 1 FROM v CROSS JOIN spores s INDEXED BY idx_spores_agent_project
-        WHERE s.agent_id = a.id AND s.project_id = v.project_id))
-    UNION ALL SELECT a.id, a.name, a.provider, a.model, a.enabled FROM v CROSS JOIN external_grants g ON g.project_id = v.project_id
-      CROSS JOIN agents a ON a.id = g.id AND a.source = '${GRANT_AGENT_SOURCE}' ORDER BY id`, { archived: true });
-export async function listAgents(db: RelationalStore, admitted: AdmittedProjects): Promise<AgentIdentity[]> {
-  const [rows] = await readSet(db, bindAdmitted(agentsList, admitted, { all: admitted.kind === 'unrestricted' ? 1 : 0 }));
-  return rows.map((r) => ({ ...r, enabled: r.enabled === 1 }));
 }

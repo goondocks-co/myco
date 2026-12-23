@@ -1,6 +1,6 @@
 import { PROJECT_CAPABILITIES } from '../core/settings.js';
 import { STALE_CREDENTIAL_REFUSAL } from '../core/harness.js';
-import { administerServer, deploymentSummary, runControl } from '../auth/operation-handler.js';
+import { administerServer, runControl } from '../auth/operation-handler.js';
 /**
  * The calls a run makes to drive itself, and the agents runs go by. A run claims, advances, reports and ends the one run
  * its credential was admitted for: these handlers decode what it asks and present what came of it. The run, its Project
@@ -60,9 +60,6 @@ export const handleRegisterAgent = administerServer('registerAgent', ({ params: 
   if (provider === undefined || model === undefined) return badRequest('provider and model must be strings');
   return { id: agentId!, name, provider, model, enabled: fields.enabled !== false };
 }, id => ok({ registered: true, id }));
-
-/** Every agent identity this Deployment holds. */
-export const handleAgents = deploymentSummary('agents', () => undefined, agents => ok({ agents }));
 
 /**
  * Apply a partial update to the run.

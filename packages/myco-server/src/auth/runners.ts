@@ -1,12 +1,9 @@
 import type { rotationRefusal } from '@goondocks/myco-shared/vocabulary';
-import { harnessCredentialAvailable } from '../core/secrets.js';
-import type { SecretWrappingKey } from '../core/adapters.js';
 import { runnerContactInvalidations } from '../db/runners/contacts.js';
 import { runnerCatalogInvalidation } from '../db/runners/catalogs.js';
 import { runnerUpdateInvalidations } from '../db/runners/updates.js';
 import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, type RunnerExpiry } from '../db/runners/credentials.js';
-import { commitRegistration, commitRunnerControl, commitRunnerRename, commitSignInChanges, readRunnerRecord, registeredRunner, requestedCredentialChoices, runnerAcceptsNewWork, runnerEpoch, signInChange, storedChoices, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
-import type { Bound } from '../db/index.js';
+import { commitRegistration, commitRunnerControl, commitRunnerRename, readRunnerRecord, registeredRunner, runnerAcceptsNewWork, runnerEpoch, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
 /**
  * Runners: the Deployment's own execution identities, and the one module that issues, rotates, revokes and
  * controls them.
@@ -29,7 +26,6 @@ import type { Bound } from '../db/index.js';
  */
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
-import { storedRunnerCredentialChoices, parseRunnerCredentialChoices, type StoredRunnerCredentialChoices, type RunnerCredentialChoices, type RunnerCredentialChoice } from '@goondocks/myco-shared/runner-fleet';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import { SchemaMismatchError } from '../telemetry.js';
@@ -137,20 +133,14 @@ export const revokeRunnerLineage = (db: RelationalStore, replay: { runnerId: str
  * audit, the decision and its receipt commit together or not at all, while the request is pending and the approver is
  * a live owner or administrator at the write.
  */
-export async function registerRunner(db: RelationalStore, approverId: string, requestId: string, sourceHash: string, now: number, replacingId?: string, wrappingKey?: SecretWrappingKey): Promise<{ runnerId: string } | null> {
+export async function registerRunner(db: RelationalStore, approverId: string, requestId: string, sourceHash: string, now: number, replacingId?: string): Promise<{ runnerId: string } | null> {
   const runnerId = replacingId ?? newId(RUNNER_ID_PREFIX);
   const replacing = replacingId === undefined ? null : await readRunner(db, replacingId);
   if (replacingId !== undefined && (replacing === null || replacing.state === 'removed')) return null;
   const epoch = replacing === null ? 1 : await runnerEpoch(db, runnerId) + 1;
-  const storedRequest = await requestedCredentialChoices(db, requestId);
-  if (storedRequest === null) return null;
-  const requestedChoices = parseRunnerCredentialChoices(storedRequest);
-  const currentChoices = replacing === null ? {} : await runnerCredentialChoices(db, runnerId);
-  const choices: RunnerCredentialChoices = { ...Object.fromEntries(Object.keys(currentChoices).map(agent => [agent, 'own' as const])), ...requestedChoices };
-  const signIns = await runnerSignInStatements(db, wrappingKey, approverId, runnerId, choices, currentChoices, replacing === null ? 1 : replacing.revision + 1, now, replacing !== null);
   const credentialId = newId(RUNNER_CREDENTIAL_ID_PREFIX);
   const committed = await commitRegistration(db, {
-    approver: approverId, request: requestId, source: sourceHash, now, runner: runnerId, credential: credentialId, epoch, expiresAt: now + RUNNER_TOKEN_TTL_MS, signIns,
+    approver: approverId, request: requestId, source: sourceHash, now, runner: runnerId, credential: credentialId, epoch, expiresAt: now + RUNNER_TOKEN_TTL_MS,
     replacing: replacing === null ? null : { revision: replacing.revision, invalidations: [...runnerContactInvalidations(runnerId), runnerCatalogInvalidation(runnerId), ...runnerUpdateInvalidations(runnerId)] },
   });
   return committed ? { runnerId } : null;
@@ -186,59 +176,4 @@ export async function renameRunner(db: RelationalStore, actorId: string, runnerI
   if (before === null || before.state === 'removed') return null;
   if (!await commitRunnerRename(db, { actor: actorId, runner: runnerId, revision: before.revision, name, now, changed: before.name !== name })) throw new Error('runner rename refused');
   return readRunner(db, runnerId);
-}
-
-/** Read the server-held sign-in choices of one registered runner. */
-export async function runnerCredentialChoices(db: RelationalStore, runnerId: string): Promise<StoredRunnerCredentialChoices> {
-  const row = await storedChoices(db, runnerId);
-  if (row === null) throw new Error('runner not found');
-  return storedRunnerCredentialChoices(row);
-}
-
-export class RunnerSignInUnavailable extends Error {
-  constructor() { super('the chosen stored key is unavailable'); }
-}
-
-/** Every sign-in mutation validates the requested sources before constructing its attributed writes. */
-async function runnerSignInStatements(db: RelationalStore, wrappingKey: SecretWrappingKey | undefined, actorId: string, runnerId: string,
-  choices: RunnerCredentialChoices, current: StoredRunnerCredentialChoices, revision: number, now: number, reset = false): Promise<Bound[]> {
-  const admitted = parseRunnerCredentialChoices(JSON.stringify(choices));
-  const statements: Bound[] = [];
-  for (const [agent, choice] of Object.entries(admitted)) {
-    if (choice === 'stored' && (wrappingKey === undefined || !await harnessCredentialAvailable(db, wrappingKey, agent))) throw new RunnerSignInUnavailable();
-    if ((current[agent] === undefined ? 'own' : current[agent]) === choice && (!reset || choice === 'own')) continue;
-    revision += 1;
-    statements.push(...signInChange({ runner: runnerId, actor: actorId, agent, choice, revision, now }));
-  }
-  return statements;
-}
-
-/** A sign-in change commits with current administrator authority and an immutable receipt. */
-export async function setRunnerCredentialChoice(db: RelationalStore, wrappingKey: SecretWrappingKey, actorId: string, runnerId: string,
-  agent: string, choice: RunnerCredentialChoice, now: number): Promise<StoredRunnerCredentialChoices | null> {
-  const before = await readRunner(db, runnerId);
-  if (before === null || before.state === 'removed') return null;
-  const choices = await runnerCredentialChoices(db, runnerId);
-  const changes = await runnerSignInStatements(db, wrappingKey, actorId, runnerId, { [agent]: choice }, choices, before.revision, now);
-  if (!await commitSignInChanges(db, [{ actor: actorId, runner: runnerId, revision: before.revision }], changes)) throw new Error('runner sign-in change refused');
-  return runnerCredentialChoices(db, runnerId);
-}
-
-/**
- * One agent's sign-in source set on every runner named, in one commit guarded by each runner's revision: every runner
- * changes or none does. A stored source with no usable key refuses the whole change before anything is written.
- * Answers false when a runner moved since it was read.
- */
-export async function setAgentCredentialChoice(db: RelationalStore, wrappingKey: SecretWrappingKey, actorId: string, runnerIds: readonly string[],
-  agent: string, choice: RunnerCredentialChoice, now: number): Promise<boolean> {
-  const guards: { actor: string; runner: string; revision: number }[] = [];
-  const changes: Bound[] = [];
-  for (const runnerId of runnerIds) {
-    const before = await readRunner(db, runnerId);
-    if (before === null || before.state === 'removed') continue;
-    const statements = await runnerSignInStatements(db, wrappingKey, actorId, runnerId, { [agent]: choice }, await runnerCredentialChoices(db, runnerId), before.revision, now);
-    guards.push({ actor: actorId, runner: runnerId, revision: before.revision });
-    changes.push(...statements);
-  }
-  return commitSignInChanges(db, guards, changes);
 }

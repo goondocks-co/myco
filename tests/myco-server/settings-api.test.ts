@@ -255,24 +255,9 @@ describe('settings API', () => {
     expect(stored).toMatchObject({ 'title-summary': { model: 'sonnet', schedule: { enabled: true } }, 'canopy-map': { reasoningLevel: 'high', schedule: { intervalSeconds: 600 } } });
   });
 
-  it('reports stored invalid profile model and effort values with a reset remedy', async () => {
-    const e = env();
-    const values = {
-      'agent.reasoning_map.claude-code.low': 'not-a-claude-model',
-      'agent.effort_map.codex.high': 'impossible',
-    };
-    for (const [leaf, value] of Object.entries(values)) {
-      e.sqlite.run(`INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,1,'historic')`, [leaf, JSON.stringify(value)]);
-    }
-    const rows = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    for (const leaf of Object.keys(values)) {
-      expect(rows.find((row) => row.leaf === leaf)).toMatchObject({ configured: true, source: 'invalid', error: 'invalid_value', remedy: expect.stringContaining('reset') });
-    }
-  });
-
   it('refuses retired execution settings writes and omits historical rows from the active contract', async () => {
     const e = env();
-    const leaves = ['agent.harnesses.claude-code.credential', 'agent.model', 'agent.reasoningLevel', 'agent.provider.reasoning_map.low', 'agent.provider.effort_map.default.effort', 'agent.provider.thinking_budget_map.high'];
+    const leaves = ['worker.harness', 'worker.harness_fallback', 'agent.reasoning_map.claude-code.low', 'agent.effort_map.codex.high', 'agent.harnesses.claude-code.credential', 'agent.model', 'agent.reasoningLevel', 'agent.provider.reasoning_map.low', 'agent.provider.effort_map.default.effort', 'agent.provider.thinking_budget_map.high'];
     for (const leaf of leaves) {
       e.sqlite.run(`INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?, '"kept"', 1, 'historic')`, [leaf]);
       const response = await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value: 'replacement' }), e.all);
@@ -323,42 +308,15 @@ describe('settings API', () => {
     })));
   });
 
-  it('reports effective profile defaults, configured sources, and reset through the single writer', async () => {
+  it('refuses reset of a foreign leaf and preserves the configured sibling', async () => {
     const e = env();
-    const initial = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    const models: Record<string, Record<string, string>> = { 'claude-code': { low: 'haiku', default: 'sonnet', high: 'opus' }, codex: { low: 'gpt-6-luna', default: 'gpt-6.2-sol', high: 'gpt-6.3-astra' } };
-    const efforts = { low: 'low', default: 'medium', high: 'high' };
-    for (const harness of ['claude-code', 'codex', 'opencode']) {
-      for (const tier of ['low', 'default', 'high'] as const) {
-        const model = models[harness]?.[tier] ?? null;
-        expect(initial.find((entry) => entry.leaf === `agent.reasoning_map.${harness}.${tier}`)).toMatchObject({
-          configured: false, effectiveValue: model, source: model === null ? 'unset' : 'default',
-        });
-        expect(initial.find((entry) => entry.leaf === `agent.effort_map.${harness}.${tier}`)).toMatchObject({ configured: false, effectiveValue: efforts[tier], source: 'default' });
-      }
-    }
-    const leaf = 'agent.reasoning_map.claude-code.low';
-    const row = async () => ((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>)
-      .find((entry) => entry.leaf === leaf);
-    expect(await row()).toMatchObject({ configured: false, value: null, effectiveValue: 'haiku', source: 'default' });
-    expect(await json(await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value: 'sonnet' }), e.all))).toEqual({ applied: true });
-    expect(await row()).toMatchObject({ configured: true, value: 'sonnet', effectiveValue: 'sonnet', source: 'configured' });
-    expect(await json(await worker.fetch(await remove(e.db, `/api/settings/${leaf}`), e.all))).toEqual({ applied: true });
-    expect(await row()).toMatchObject({ configured: false, value: null, effectiveValue: 'haiku', source: 'default' });
-    const missing = ((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>)
-      .find((entry) => entry.leaf === 'agent.reasoning_map.opencode.low');
-    expect(missing).toMatchObject({ configured: false, effectiveValue: null, source: 'unset' });
-  });
-
-  it('refuses reset of a foreign leaf and preserves the configured profile sibling', async () => {
-    const e = env();
-    const sibling = 'agent.effort_map.claude-code.low';
-    await worker.fetch(await put(e.db, `/api/settings/${sibling}`, { value: 'xhigh' }), e.all);
+    const sibling = 'retention.raw_days';
+    await worker.fetch(await put(e.db, `/api/settings/${sibling}`, { value: 60 }), e.all);
     const response = await worker.fetch(await remove(e.db, '/api/settings/not.a.leaf'), e.all);
     expect({ status: response.status, body: await response.json() })
       .toEqual({ status: 400, body: { applied: false, reason: 'not_deployment_tier', leaf: 'not.a.leaf' } });
     const rows = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    expect(rows.find((entry) => entry.leaf === sibling)).toMatchObject({ configured: true, effectiveValue: 'xhigh' });
+    expect(rows.find((entry) => entry.leaf === sibling)).toMatchObject({ configured: true, effectiveValue: 60 });
   });
   it('lists every Deployment leaf, none demanding proof beyond the session', async () => {
     const e = env();
@@ -540,11 +498,7 @@ function sampleFor(leaf: string): unknown {
     if (spec.type === 'integer') return spec.min;
     if (spec.type === 'number') return spec.min;
     if (spec.type === 'task-overrides') return { 'title-summary': { harness: 'claude-code', model: 'sonnet', schedule: { maxRunsPerDay: 0 } } };
-    if (spec.type === 'profile-model') return spec.harness === 'opencode' ? 'openai/gpt-5' : spec.harness === 'claude-code' ? 'sonnet' : 'gpt-5';
-    if (spec.type === 'profile-effort') return 'high';
     if (spec.type === 'boolean') return true;
-    if (spec.type === 'agent') return 'claude-code';
-    if (spec.type === 'agent-list') return ['codex'];
     if (spec.type === 'pattern-list') return ['dist/**'];
     if (spec.type === 'embedding') return spec.leaf === 'embedding.provider' ? 'workers-ai' : spec.leaf === 'embedding.model' ? '@cf/baai/bge-large-en-v1.5' : 'https://provider.example';
     return `# sample ${leaf}`;

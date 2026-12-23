@@ -53,7 +53,7 @@ export const handleRunnerRuns = deploymentSummary('runnerRuns', ({ runnerId, sea
   const runs = listed.map((row) => ({
     attemptId: row.attempt_id, claimedAt: Number(row.claimed_at), projectId: row.project_id, projectName: row.project_name, runId: row.run_id,
     task: row.task, completedAt: row.completed_at === null ? null : Number(row.completed_at), outcome: outcomeOf(row),
-    ...(!includeSignIn || row.runner_payer === null ? {} : { payment: recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason) }),
+    ...(!includeSignIn || row.runner_payer === null ? {} : { payment: recordedRunPayer(includeSignIn, row) }),
     runnerVersion: row.runner_version, agentVersion: row.agent_version, harness: row.harness,
     requested: requestedProfile(row.requested_profile), identity: runAccounting(row.usage_data).identity,
   }));

@@ -1,11 +1,11 @@
 import { commit, type Bound } from '../db/index.js';
-import { listSecrets, readRunnerKeyRemoval, readRunnerSecret, readSecret, type SecretRow } from '../db/settings/secret-rows.js';
-import type { RunnerSecretAvailability, RunnerSecretVersion } from '../db/settings/runner-secret-health.js';
-import type { StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
-import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion, recordRunnerKeyRemoval } from '../db/settings/secret-writes.js';
+import { listSecrets, readSecret, type SecretRow } from '../db/settings/secret-rows.js';
+import type { ListEntry } from './agent-list.js';
+import type { LoginKind } from '@goondocks/myco-shared/agents-list';
+import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion } from '../db/settings/secret-writes.js';
 import { recordDecisionKeyRemoval } from '../db/decision/holds.js';
 import { DECISION_KEY } from './decision/provider.js';
-import { HARNESS_CREDENTIALS, credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
+import { credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { CaptureMask, RelationalStore, SecretWrappingKey, ServerMask } from './adapters.js';
 import { emit } from '../telemetry.js';
 import { fromBase64, toBase64 } from '../base64.js';
@@ -109,16 +109,16 @@ export interface SecretStore {
   /**
    * The plaintext, or null when nothing is stored.
    *
-   * The store opens plaintext through this method, `snapshot` and `runnerKey` for callers
+   * The store opens plaintext through this method, `snapshot` and `login` for callers
    * that need to authenticate.
    */
   get(name: string): Promise<string | null>;
   /** The key in slot `name`, its sealed generation and the mask over every slot, all from one reading. */
   snapshot(name: string): Promise<SealedSnapshot>;
-  /** Open a runner key with the sealed generation and its current provider observation. */
-  runnerKey(name: string, now: number): Promise<{
-    key: string; version: RunnerSecretVersion; failure: StoredKeyFailure | null; failureSince: number | null; probeDue: boolean;
-  } | null>;
+  /** A login's value with the version it was sealed as, or null where nothing is stored or it can't be opened. */
+  login(name: string): Promise<{ value: string; version: string } | null>;
+  /** The write that seals `value` under `name`, for a batch that stores something else beside it, and the version it seals. */
+  preparePut(name: string, value: string, actor: string, nowMs: number): Promise<{ write: Bound<never, 'write'>; version: string }>;
   /** What a settings surface may show. Never returns the value. */
   describe(name: string): Promise<SecretDescription>;
   /** Every stored secret's description, including the private slots recovery has to carry. */
@@ -230,11 +230,11 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     return { name: r.name, configured: true, readable, maskedValue, kind, updatedAt: r.updated_at, updatedBy: r.updated_by };
   };
 
-  const preparePut = async (name: string, raw: string, actor: string, nowMs: number): Promise<Bound<never, 'write'>> => {
+  const preparePut = async (name: string, raw: string, actor: string, nowMs: number): Promise<{ write: Bound<never, 'write'>; version: string }> => {
     const checked = normalizeSecretValue(raw);
     if (!checked.ok) throw new SecretValueError(checked.reason);
     const { ciphertext, iv } = await seal(await key(), name, checked.value);
-    return putSecret.bind(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor);
+    return { write: putSecret.bind(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor), version: iv };
   };
   const maskOver = async (rows: readonly SecretRow[]): Promise<{ mask: ServerMask; values: string[] }> => {
     try {
@@ -261,7 +261,7 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     },
 
     async put(name, raw, actor, nowMs) {
-      await commit(db, await preparePut(name, raw, actor, nowMs));
+      await commit(db, (await preparePut(name, raw, actor, nowMs)).write);
     },
 
     async get(name) {
@@ -269,16 +269,16 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
       return r === null ? null : openRow(r);
     },
 
-    async runnerKey(name, now) {
-      const r = await readRunnerSecret(db, name, now);
+    async login(name) {
+      const r = await row(name);
       if (r === null) return null;
-      try {
-        return { key: await openRow(r), version: { slot: name, generation: r.iv }, failure: r.failure, failureSince: r.failureSince, probeDue: r.probeDue === 1 };
-      } catch (error) {
+      try { return { value: await openRow(r), version: r.iv }; } catch (error) {
         if (error instanceof SecretOpenError || error instanceof SecretValueError) return null;
         throw error;
       }
     },
+
+    preparePut,
 
     async describe(name) {
       const r = await row(name);
@@ -292,9 +292,7 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     },
 
     async delete(name, actor, nowMs) {
-      const runnerSlot = Object.values(HARNESS_CREDENTIALS).some(manifest => manifest.slot === name);
-      const results = await commit(db, ...(runnerSlot ? [recordRunnerKeyRemoval.bind(name, nowMs)] : []),
-        ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
+      const results = await commit(db, ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
       const result = results.at(-1)!;
       const deleted = result.results.length === 1;
       // Every other mutation on this table records its actor on the row. Deletion
@@ -313,54 +311,18 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
   };
 }
 
-/** One request opens each stored slot at most once and receives only agent usability. */
-export interface RunnerKeyState { availability: RunnerSecretAvailability; since: number | null; probeDue: boolean }
+/** What a value is, as the list names it. */
+export const sealedKind = (value: string): LoginKind => credentialKind(value) === 'subscription' ? 'token' : 'api-key';
 
-export function harnessKeyState(db: RelationalStore, wrappingKey: SecretWrappingKey, now = 0): (harness: string) => Promise<RunnerKeyState> {
+/** Whether each entry's sealed login opens to something its agent takes. One request opens each value at most once. */
+export function sealedLoginUsable(db: RelationalStore, wrappingKey: SecretWrappingKey): (entry: ListEntry) => Promise<boolean> {
   const store = deploymentSecretStore(db, wrappingKey);
-  const slots = new Map<string, Promise<{ key: Awaited<ReturnType<SecretStore['runnerKey']>>; removedAt: number | null }>>();
-  return async harness => {
-    const slot = HARNESS_CREDENTIALS[harness]?.slot;
-    const missing = { availability: false, since: null, probeDue: false };
-    if (slot == null) return missing;
-    let opened = slots.get(slot);
-    if (opened === undefined) {
-      opened = store.runnerKey(slot, now).then(async key => ({
-        key, removedAt: key === null ? await readRunnerKeyRemoval(db, slot) : null,
-      }));
-      slots.set(slot, opened);
-    }
-    const { key, removedAt } = await opened;
-    if (key === null || Object.keys(credentialEnvFor(harness, key.key)).length === 0) return { ...missing, since: removedAt };
-    return { availability: key.failure ?? true, since: key.failureSince, probeDue: key.probeDue };
+  const opened = new Map<string, ReturnType<SecretStore['login']>>();
+  return async ({ agent, login: { sealedName } }) => {
+    if (sealedName === null) return true;
+    const pending = opened.get(sealedName) ?? store.login(sealedName);
+    opened.set(sealedName, pending);
+    const found = await pending;
+    return found !== null && Object.keys(credentialEnvFor(agent, found.value)).length > 0;
   };
 }
-
-/**
- * Each agent's stored key as its record says, without opening it: stored or not, and what its provider last answered.
- * A member's read judges by this, so it never opens a credential; unlike `harnessKeyState` it cannot tell a stored
- * value of a kind its agent does not take, which an administrator's read refuses.
- */
-export function harnessKeyRecord(db: RelationalStore, now = 0): (harness: string) => Promise<RunnerKeyState> {
-  const slots = new Map<string, ReturnType<typeof readRunnerSecret>>();
-  return async harness => {
-    const slot = HARNESS_CREDENTIALS[harness]?.slot;
-    if (slot == null) return { availability: false, since: null, probeDue: false };
-    let read = slots.get(slot);
-    if (read === undefined) { read = readRunnerSecret(db, slot, now); slots.set(slot, read); }
-    const row = await read;
-    if (row === null) return { availability: false, since: await readRunnerKeyRemoval(db, slot), probeDue: false };
-    return { availability: row.failure ?? true, since: row.failureSince, probeDue: row.probeDue === 1 };
-  };
-}
-
-export function harnessCredentialAvailability(db: RelationalStore, wrappingKey: SecretWrappingKey): (harness: string) => Promise<RunnerSecretAvailability> {
-  const state = harnessKeyState(db, wrappingKey);
-  return async (harness) => (await state(harness)).availability;
-}
-
-/** A stored choice can name a locally usable key while its provider is refusing it. */
-export async function harnessCredentialAvailable(db: RelationalStore, wrappingKey: SecretWrappingKey, harness: string): Promise<boolean> {
-  return await harnessCredentialAvailability(db, wrappingKey)(harness) !== false;
-}
-

@@ -13,8 +13,6 @@ const SRC = path.join(ROOT, 'packages/myco-server/src');
 /** Exact diagnostic text allowed at a non-dashboard seam, with its purpose. */
 const ALLOWED: Readonly<Record<string, string>> = {
   '../../myco-shared/src/run-text.ts:the harness stopped': 'Worker diagnostic code prefix; the dashboard renders reader code words.',
-  'core/worker-selection.ts:worker.harness': 'Settings leaf address used to resolve the worker offer.',
-  'core/settings-policies.ts:worker.harness': 'Settings leaf address a policy owns; the editor supplies a user-facing label.',
 
   'core/jobs.ts:worker-lease-sweep': 'Scheduled job identifier; housekeeping renders its outcome in its own words.',
   'core/worker-lease.ts:the lease is no longer held': 'Worker protocol diagnostic; the dashboard never quotes it.',

@@ -1,3 +1,4 @@
+import { listOf, machineEntry } from '../myco-server/helpers/agents-list.js';
 import { describe, expect, it } from 'bun:test';
 import fs, { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 import type { PathLike } from 'node:fs';
@@ -9,7 +10,7 @@ import { claudeCodeDriver } from '@myco/runner/drivers/claude-code.js';
 import { stubClaudeSource } from '../helpers/stub-claude-source.js';
 import { acpDriver, runAsking, turnOver, type Channel } from '@myco/runner/drivers/acp.js';
 import { harnessById } from '@myco/runner/harnesses.js';
-import { selectExecution } from '@myco-server-worker/core/worker-selection.js';
+import { evaluateExecution } from '@myco-server-worker/core/worker-selection.js';
 import { runGrant } from '@myco/runner/drivers/grant.js';
 import { answerPermission } from '@myco/runner/drivers/acp-permission.js';
 import { codexInstallationVerdict, runFilesystem } from '@myco/runner/drivers/codex.js';
@@ -276,8 +277,8 @@ describe('source containment corrections', () => {
     const events = [];
     for await (const event of acpDriver('antigravity').run({ ...spec, mcpConfigPath: join(spec.scratchDir, 'mcp.json') }, new AbortController().signal)) events.push(event);
     expect(events).toEqual([{ kind: 'ended', stop: 'error', code: 'launch_failed', detail: 'source_read_unavailable:antigravity' }]);
-    const result = await selectExecution('vault-seed', [{ id: 'antigravity', authenticated: true, profile: { model: 'none', efforts: [] } }], new Map(), async () => { throw new Error('unbounded source harness must not open a login'); });
-    expect(result).toMatchObject({ selected: null, reason: 'source_read_unavailable:antigravity' });
+    const result = await evaluateExecution('vault-seed', [{ id: 'antigravity', authenticated: true, profile: { model: 'none', efforts: [] } }], new Map(), listOf([machineEntry('antigravity')]), async () => { throw new Error('unbounded source harness must not open a login'); });
+    expect(result).toMatchObject({ selected: null, passed: [{ reason: 'source_read_unavailable:antigravity' }] });
   });
   it('OpenCode uses the checkout cwd for default searches and carries the standing instruction', async () => {
     const spec = fixture();
@@ -315,9 +316,9 @@ describe('source containment corrections', () => {
 it('knowledge tasks select command-only harnesses without requiring source access', async () => {
   for (const task of ['extract-curate']) {
     let opened=false;
-    const result = await selectExecution(task,[{id:'codex',authenticated:true,profile:harnessById('codex')!.profile}],new Map([
+    const result = await evaluateExecution(task,[{id:'codex',authenticated:true,profile:harnessById('codex')!.profile}],new Map([
       ['agent.tasks',JSON.stringify({[task]:{harness:'codex',model:'gpt-6',reasoningLevel:'default'}})],
-    ]),async () => { opened=true; return {login:true}; });
+    ]),listOf([machineEntry('codex')]),async () => { opened=true; return {login:true}; });
     expect(result.selected?.harness).toBe('codex');
     expect(opened).toBe(true);
   }

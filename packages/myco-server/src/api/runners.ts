@@ -1,8 +1,7 @@
-import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
-import { runnerCredentialChoiceAllowed, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
+import type { RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { deploymentSummary, runnerAdministration, runnerOperation } from '../auth/operation-handler.js';
 import { deviceAnswer, deviceError } from '../auth/device.js';
-import { RunnerSignInUnavailable, RUNNER_NAME_PATTERN } from '../auth/runners.js';
+import { RUNNER_NAME_PATTERN } from '../auth/runners.js';
 import { WORKER_HEARTBEAT_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { parseFleetPage } from '../core/fleet-page.js';
 import { namedDevice } from './device.js';
@@ -64,17 +63,11 @@ function parseRemovedCursor(raw: string): { removedAt: number; id: string } | nu
 const nothing = () => undefined;
 const found = <Result>(present: (result: Result) => unknown) => (result: Result | null) => result === null ? notFound() : ok(present(result));
 
-/** Every runner sign-in surface reports an unavailable chosen key as the same actionable refusal. */
-const signInRefused = (error: unknown): Response => {
-  if (error instanceof RunnerSignInUnavailable) return Response.json({ error: agentSignInRefusal.key.credential_unavailable }, { status: 409 });
-  throw error;
-};
-
 const approved = (result: { runnerId: string } | { refused: 'invalid_user_code' | 'approval_refused' }) =>
   'refused' in result ? deviceError(result.refused, result.refused === 'invalid_user_code' ? 404 : 409) : deviceAnswer({ approved: true, ...result });
 
-export const handleRunnerDeviceApprove = runnerAdministration('approve', namedDevice, approved, signInRefused);
-export const handleRecredentialRunner = runnerAdministration('recredential', namedDevice, approved, signInRefused);
+export const handleRunnerDeviceApprove = runnerAdministration('approve', namedDevice, approved);
+export const handleRecredentialRunner = runnerAdministration('recredential', namedDevice, approved);
 export const handlePauseRunner = runnerAdministration('pause', nothing, found(outcome => outcome));
 export const handleResumeRunner = runnerAdministration('resume', nothing, found(outcome => outcome));
 export const handleRemoveRunner = runnerAdministration('remove', nothing, found(outcome => outcome));
@@ -87,14 +80,4 @@ export const handleRenameRunner = runnerAdministration('rename', (body: DecodedB
   return typeof name !== 'string' || !RUNNER_NAME_PATTERN.test(name) ? Response.json({ error: 'invalid_name' }, { status: 400 }) : { name };
 }, found(runner => ({ runner })));
 
-/** The agent and the sign-in a body chooses for it. */
-const signInChoice = (body: DecodedBody) => {
-  const { agent, choice } = body.form === 'object' ? body.fields : {};
-  return typeof agent !== 'string' || !runnerCredentialChoiceAllowed(agent, choice) ? Response.json({ error: agentSignInRefusal.key.invalid_sign_in }, { status: 400 }) : { agent, choice };
-};
-
-export const handleRunnerCredentialChoice = runnerAdministration('signIn', signInChoice, found(credentialChoices => ({ credentialChoices })), signInRefused);
-export const handleAgentSignIn = runnerAdministration('signInEverywhere', signInChoice,
-  payers => payers === null ? Response.json({ error: agentSignInRefusal.key.conflict }, { status: 409 }) : ok(payers), signInRefused);
-export const handleAgentPayers = runnerAdministration('payers', nothing, ok);
 export const handleAgentWorkCheck = runnerAdministration('workCheck', nothing, ok);

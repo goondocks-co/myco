@@ -1,7 +1,6 @@
 import { readKpis, type KpiWindow } from '../db/insights/kpis.js';
 import { runnerAttempts, runnerFacts, type RunnerAttemptKey } from '../db/runners/recent-runs.js';
 import { readFleetProjection, readRunners } from '../db/runs/fleet.js';
-import { listAgents } from '../db/runs/state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
@@ -36,15 +35,14 @@ export const deploymentSummaries = {
   status: (viewer: SummaryViewer) => readDeploymentStatus(viewer.env, viewer),
   setup: ({ env, memberId, owner, admin, admitted, now }: SummaryViewer) =>
     readSetup(env, { memberId, owner, admitted, machines: admin ? { all: true } : { all: false, memberId }, now }),
-  agents: ({ env, admitted }: SummaryViewer) => listAgents(env.db, admitted),
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
-  /** One page of the active runners, with totals over them all, and to an administrator the server's queue and stored sign-ins. */
+  /** One page of the active runners, with totals over them all, and to an administrator the server's queue. */
   async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {
     const { runners, ...read }: Awaited<ReturnType<typeof readRunners>> & Partial<Awaited<ReturnType<typeof readFleetProjection>>> =
       await (admin ? readFleetProjection : readRunners)(env, admitted, now);
     const page = pageRunners(runners, limit, cursor);
-    return { observedAt: read.observedAt, ...(admin ? { queue: read.queue, storedCredentials: read.storedCredentials } : {}),
+    return { observedAt: read.observedAt, ...(admin ? { queue: read.queue } : {}),
       runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
   },
   removedRunners: ({ env, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>

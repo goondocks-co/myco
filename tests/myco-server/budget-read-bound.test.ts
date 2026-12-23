@@ -1,3 +1,4 @@
+import { claimedEntry } from './helpers/agents-list.js';
 import {refreshEstimates,estimateForClaim} from '@myco-server-worker/core/budget-estimates.js';
 import {settingsWriter} from '@myco-server-worker/core/settings.js';
 import {expect,it} from 'bun:test';
@@ -56,7 +57,7 @@ it('keeps mint, claim and status reads independent of attempt history, inside an
             statements.push(...batch as unknown as MeterStatement[]);
             return f.db.batch(batch);
           }};
-          await claimQueuedRun({...f.serverEnv,db},candidate,{worker:f.principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:PROFILE,now:f.now});
+          await claimQueuedRun({...f.serverEnv,db},candidate,{worker:f.principal,leaseExpiresAt:f.now+60_000,harness: 'codex', entry: claimedEntry('codex'),profile:PROFILE,now:f.now});
           const claim=statements.find(entry=>/^UPDATE agent_runs\s+SET status = 'running'/.test(entry.sql));
           const mint=statements.find(entry=>entry.sql.includes('INSERT INTO member_credentials'));
           if(claim===undefined||mint===undefined)throw new Error('No actual claim or credential mint statement captured');
@@ -102,7 +103,7 @@ it('keeps the first claim after an idle day and the claim of a retried run at bo
         const statements:MeterStatement[]=[];
         const db:RelationalStore={...f.db,batch:async(batch:PreparedStatement[])=>{statements.push(...batch as unknown as MeterStatement[]);return f.db.batch(batch);}};
         if(shape==='expired')while((await expireSpend(f.db,f.now)).more);
-        await claimQueuedRun({...f.serverEnv,db},candidate,{worker:f.principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:PROFILE,now:f.now});
+        await claimQueuedRun({...f.serverEnv,db},candidate,{worker:f.principal,leaseExpiresAt:f.now+60_000,harness: 'codex', entry: claimedEntry('codex'),profile:PROFILE,now:f.now});
         const claim=statements.find(entry=>/^UPDATE agent_runs\s+SET status = 'running'/.test(entry.sql));
         const mint=statements.find(entry=>entry.sql.includes('INSERT INTO member_credentials'));
         if(claim===undefined)throw new Error('No actual claim statement captured');

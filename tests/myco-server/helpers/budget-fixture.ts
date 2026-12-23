@@ -1,3 +1,4 @@
+import { claimedEntry } from './agents-list.js';
 import { sqliteEnv } from './fixtures.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { runnerCredential, runnerWorker } from './worker-principal.js';
@@ -31,10 +32,10 @@ export async function budgetFixture(active=true) {
     f.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,dispatched_by,cost_usd,origin)
       VALUES(?,?,'myco-agent',?,'completed',?,?,?, ?,?)`,[projectId,id,task,claimedAt,claimedAt+1,id,amount,origin]);
     f.sqlite.run(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,estimate_usd,cost_usd,cost_source,profile_json)
-      VALUES(?,?,?,?,?,?,?,?,?)`,[projectId,id,id,worker.tokenId,claimedAt,legacy?null:estimate,legacy?null:amount,legacy?null:amount===null?'unavailable':'actual',legacy?null:JSON.stringify({harness:'codex',profile})]);
+      VALUES(?,?,?,?,?,?,?,?,?)`,[projectId,id,id,worker.tokenId,claimedAt,legacy?null:estimate,legacy?null:amount,legacy?null:amount===null?'unavailable':'actual',legacy?null:JSON.stringify({harness: 'codex', entry: claimedEntry('codex'),profile})]);
   };
   const claim=async(candidate:ClaimCandidate,at=now,worker=principal)=>{
-    const result=await claimQueuedRun(f.serverEnv,candidate,{worker,leaseExpiresAt:at+60_000,harness:'codex',profile:PROFILE,now:at});
+    const result=await claimQueuedRun(f.serverEnv,candidate,{worker,leaseExpiresAt:at+60_000,harness: 'codex', entry: claimedEntry('codex'),profile:PROFILE,now:at});
     return result?.row ?? null;
   };
   return {...f,now,principal,workerTokenId:worker.tokenId,setting,credential,queue,history,claim};

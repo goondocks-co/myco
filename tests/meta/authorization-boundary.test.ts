@@ -308,7 +308,7 @@ describe('authorization registry and bypass boundary', () => {
       .filter((route) => route.authorization.subjects.includes(kind)).map((route) => `${route.method} ${route.path}`).sort();
     expect(declaring('runner')).toEqual([
       'POST /runners/contact', 'POST /runners/rotate',
-      'POST /worker/claim', 'POST /worker/end', 'POST /worker/lease', 'POST /worker/models', 'POST /worker/repository', 'POST /worker/steps',
+      'POST /worker/agent-tests/{testId}', 'POST /worker/claim', 'POST /worker/end', 'POST /worker/lease', 'POST /worker/models', 'POST /worker/repository', 'POST /worker/steps',
     ]);
     expect(declaring('runner-registration')).toEqual(['POST /auth/runner/poll', 'POST /auth/runner/start']);
     for (const route of ROUTES.filter((r) => r.authorization.subjects.includes('runner'))) {

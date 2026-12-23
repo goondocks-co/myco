@@ -42,7 +42,7 @@ const FORBIDDEN_IMPORT = [/\/auth\//, /cookie/i, /\/context\.js/, /\/ingest\/(?!
 
 /** The secret store exposes only boolean presence and agent-login availability to reads. */
 const SECRET_STORE = join(SRC, 'core', 'secrets.ts');
-const SECRET_PRESENCE = new Set(['secretReadable', 'harnessCredentialAvailable', 'harnessCredentialAvailability', 'harnessKeyState', 'harnessKeyRecord']);
+const SECRET_PRESENCE = new Set(['sealedLoginUsable']);
 /** What opens a stored secret: a read reaching any of these could hand a decrypted login to a dashboard. */
 const OPENS_SECRET = /\b(?:openHarnessCredential|openProviderCredential|deploymentSecretStore)\s*\(|crypto\.subtle\.decrypt\b/;
 

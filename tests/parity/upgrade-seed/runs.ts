@@ -67,7 +67,6 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
   const running = String(active.body.run.id);
 
   expect((await owner(target, '/api/secrets/anthropic', { method: 'PUT', body: JSON.stringify({ value: `sk-ant-api-upgrade-seed-${stamp}` }) })).status).toBe(200);
-  expect((await owner(target, `/api/runners/${runner.id}/sign-in`, { method: 'POST', body: JSON.stringify({ agent: 'claude-code', choice: 'stored' }) })).status).toBe(200);
   // A run the owner withdraws leaves the queue, which counts the hour it waited.
   expect((await owner(target, `/api/projects/${target.projectId}/runs/${await dispatch(target)}/cancel`, { method: 'POST' })).status).toBe(200);
   const queued = await dispatch(target);
@@ -90,7 +89,7 @@ export async function observeRuns(target: RouteTarget, seed: RunsSeed): Promise<
     claimed: await run(seed.claimed),
     running: await run(seed.running),
     runner: [runners.status, (runners.body.runners ?? []).filter((row: { id: string }) => row.id === seed.runner.id).map((row: { models?: unknown[] }) => ({
-      ...pick(row, ['id', 'name', 'machineId', 'state', 'offers', 'credentialChoices']),
+      ...pick(row, ['id', 'name', 'machineId', 'state', 'offers']),
       // The model catalog the runner reported.
       models: (row.models ?? []).map((catalog) => pick(catalog, ['harness', 'source', 'available', 'fetchedAt'])),
     }))],

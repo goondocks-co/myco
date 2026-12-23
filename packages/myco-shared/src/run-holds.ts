@@ -14,7 +14,8 @@
  * (`repository.ts`) hold a run that only a worker reporting one can take,
  * while no worker heard from lately reports it.
  */
-import { isStoredKeyFailure, type StoredKeyFailure } from './run-diagnostic.js';
+import type { LoginKind } from './agents-list.js';
+import { isLoginFailure, isStoredKeyFailure, type LoginFailure, type StoredKeyFailure } from './run-diagnostic.js';
 import { RETIRED_RUNNER_HOLD_PREFIX, RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
 import { agentHasStoredKey, storedKeyFailureWords } from './runner-fleet.js';
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
@@ -77,7 +78,7 @@ const noModelForTierHold = {
   key: 'no_model_for_tier',
   words: (value: string) => {
     const [harness = '', tier = ''] = value.split(':');
-    return `${harnessName(harness)} has no model chosen for the ${tier} tier. Choose one in Settings.`;
+    return `${harnessName(harness)} has no model chosen for the ${tier} tier. Choose one under Settings → Agents.`;
   },
 };
 const credentialUnavailableHold = {
@@ -85,7 +86,7 @@ const credentialUnavailableHold = {
   words: (value: string) => {
     const [harness = '', failure] = value.split(':');
     return isStoredKeyFailure(failure) ? storedKeyFailureWords(failure, HARNESS_CREDENTIALS[harness]?.slot ?? undefined)
-      : `${harnessName(harness)} has no sign-in this server can use. Add one in Settings.`;
+      : `${harnessName(harness)} needs a login this server can open. Give it one under ${AGENTS_PLACE}.`;
   },
 };
 export const CREDENTIAL_HOLD_PREFIX = `${credentialUnavailableHold.key}:`;
@@ -107,8 +108,8 @@ export function agentSignInStep(harness: string, place?: HoldPlace): string | nu
   return ((place?.os === 'darwin' ? hint.darwin : undefined) ?? hint.default).replaceAll('{runner}', place?.runner ?? 'this runner');
 }
 
-/** Where an agent's payment is chosen: the one place that asks for a key and applies the choice. */
-export const PAID_BY_PLACE = 'Settings → Models → Paid by';
+/** Where agents, their order and their logins are chosen. */
+export const AGENTS_PLACE = 'Settings → Agents';
 
 /**
  * Why an agent is not signed in on a runner's own sign-in, in words that a working terminal there does not contradict:
@@ -117,13 +118,13 @@ export const PAID_BY_PLACE = 'Settings → Models → Paid by';
  */
 export function agentSignedOutWords(harness: string, place?: HoldPlace): string {
   const step = agentSignInStep(harness, place);
-  const key = agentHasStoredKey(harness) ? ` Or have Myco pay with a stored key instead, under ${PAID_BY_PLACE}.` : '';
+  const key = agentHasStoredKey(harness) ? ` Or give it a login of Myco’s own under ${AGENTS_PLACE}.` : '';
   return `The background service on ${onRunner(place)} has no working sign-in for ${harnessName(harness)}. A terminal there can still look signed in.${step === null ? '' : ` ${step}`}${key}`;
 }
 
 const agentMissingHold = {
   key: 'agent_missing',
-  words: (harness: string, place?: HoldPlace) => `${harnessName(harness)} isn’t installed on ${onRunner(place)}. Install it there, or choose another agent in Settings.`,
+  words: (harness: string, place?: HoldPlace) => `${harnessName(harness)} isn’t installed on ${onRunner(place)}. Install it there, or put another agent on the list under Settings → Agents.`,
 };
 const agentSignedOutHold = { key: 'agent_signed_out', words: agentSignedOutWords };
 const installationRefusedHold = {
@@ -134,7 +135,7 @@ const modelNotOfferedHold = {
   key: 'model_not_offered',
   words: (value: string, place?: HoldPlace) => {
     const [harness = '', ...model] = value.split(':');
-    return `${harnessName(harness)} on ${onRunner(place)} doesn’t list ${model.join(':')}, the model Myco uses for it by default. Choose a model for ${harnessName(harness)} in Settings.`;
+    return `${harnessName(harness)} on ${onRunner(place)} doesn’t list ${model.join(':')}, the model Myco uses for it by default. Choose a model for ${harnessName(harness)} under Settings → Agents.`;
   },
 };
 const runnerUpdateNeededHold = {
@@ -142,8 +143,53 @@ const runnerUpdateNeededHold = {
   words: (harness: string, place?: HoldPlace) => `The Myco on ${onRunner(place)} is too old to run ${harnessName(harness)} with its default models. Update Myco there, or choose a model for ${harnessName(harness)} in Settings.`,
 };
 
+const modelRefusedHold = {
+  key: 'model_refused',
+  words: (value: string, place?: HoldPlace) => {
+    const [harness = '', ...model] = value.split(':');
+    return `${harnessName(harness)} on ${onRunner(place)} refused the model ${model.join(':')}. Choose another model for it under ${AGENTS_PLACE}.`;
+  },
+};
+const loginFailedHold = {
+  key: 'login_failed',
+  words: (value: string, place?: HoldPlace) => {
+    const [harness = '', kind, failure] = value.split(':');
+    const agent = harnessName(harness);
+    const what = kind === 'machine-sign-in' ? `The ${agent} sign-in on ${onRunner(place)}` : kind === 'runner-sign-in' ? `Myco’s own ${agent} sign-in on ${onRunner(place)}` : `The login ${agent} uses`;
+    if (failure === 'signed_out' && kind === 'machine-sign-in') return agentSignedOutWords(harness, place);
+    if (failure === 'signed_out') return `${what} is missing or has ended. Sign in again under ${AGENTS_PLACE}.`;
+    if (failure === 'out_of_credit') return `${what} ran out of credit. Add credit with the provider, or give it another login under ${AGENTS_PLACE}. Myco tries it again each hour.`;
+    if (failure === 'usage_limit') return `${what} reached its usage limit. Myco tries it again when the limit resets, or each hour where that is not known.`;
+    return `${what} was rejected. Give it a new one under ${AGENTS_PLACE}.`;
+  },
+};
+const loginNeedsUpdateHold = {
+  key: 'login_needs_update',
+  words: (harness: string, place?: HoldPlace) => `Update this runner. The Myco on ${onRunner(place)} is too old to use this login for ${harnessName(harness)}.`,
+};
+const agentNotListedHold = {
+  key: 'agent_not_listed',
+  words: (harness: string) => harness === '' ? `No agent is on the list, so agent work waits. Add one under ${AGENTS_PLACE}.`
+    : `Only ${harnessName(harness)} can do this, and it is not on the list. Add it under ${AGENTS_PLACE}.`,
+};
+
+const testUnansweredHold = {
+  key: 'test_unanswered',
+  words: (_harness: string, place?: HoldPlace) => `${place?.runner ?? 'The runner'} did not finish the test in time. Check that it is running, then test again.`,
+};
+const testFailedHold = {
+  key: 'test_failed',
+  words: (value: string, place?: HoldPlace) => {
+    const [harness = '', code] = value.split(':');
+    const agent = harnessName(harness);
+    if (code === 'timed_out') return `${agent} on ${onRunner(place)} did not answer in time. Test it again.`;
+    return `${agent} on ${onRunner(place)} did not give the answer Myco asked for. What it said is kept on that machine, in the runner’s diagnostics folder.`;
+  },
+};
+
 const PROFILE_HOLDS = [profileUnsupportedHold, invalidTaskTierHold, noModelForTierHold, credentialUnavailableHold, sourceReadUnavailableHold,
-  agentMissingHold, agentSignedOutHold, installationRefusedHold, modelNotOfferedHold, runnerUpdateNeededHold] as const;
+  agentMissingHold, agentSignedOutHold, installationRefusedHold, modelNotOfferedHold, runnerUpdateNeededHold,
+  modelRefusedHold, loginFailedHold, loginNeedsUpdateHold, agentNotListedHold, testUnansweredHold, testFailedHold] as const;
 const prefixOf = (hold: typeof PROFILE_HOLDS[number]) => `${hold.key}:`;
 
 /** Prefixes of profile and credential holds that can be released when a worker's offer changes. */
@@ -160,6 +206,20 @@ export const agentSignedOut = (harness: string): string => profileHold(agentSign
 export const installationRefused = (harness: string): string => profileHold(installationRefusedHold, harness);
 export const modelNotOffered = (harness: string, model: string): string => profileHold(modelNotOfferedHold, harness, model);
 export const runnerUpdateNeeded = (harness: string): string => profileHold(runnerUpdateNeededHold, harness);
+export const modelRefusedHere = (harness: string, model: string): string => profileHold(modelRefusedHold, harness, model);
+/** Why a login stands down. `kind` is null for a sealed value nobody opened. */
+export const loginFailed = (harness: string, kind: LoginKind | null, failure: LoginFailure): string => profileHold(loginFailedHold, harness, kind ?? 'sealed', failure);
+/** A test its runner never took, or stopped reporting. */
+export const TEST_UNANSWERED_PREFIX = prefixOf(testUnansweredHold);
+export const testFailed = (harness: string, code: 'timed_out' | 'wrong_answer'): string => profileHold(testFailedHold, harness, code);
+export const loginNeedsUpdate = (harness: string): string => profileHold(loginNeedsUpdateHold, harness);
+/** Work only `harness` may do while it is off the list; an empty agent says the whole list is empty. */
+export const agentNotListed = (harness = ''): string => profileHold(agentNotListedHold, harness);
+/** Which way a login failed, or null for a reason that is not a login's. */
+export function loginHoldFailure(holder: string | null): LoginFailure | null {
+  const failure = holder?.startsWith(prefixOf(loginFailedHold)) ? holder.split(':')[3] : undefined;
+  return isLoginFailure(failure) ? failure : null;
+}
 /** The agent a coded reason concerns, or null where it names none. */
 export function holdAgent(holder: string): string | null {
   const hold = PROFILE_HOLDS.find((candidate) => candidate !== invalidTaskTierHold && holder.startsWith(prefixOf(candidate)));
@@ -169,6 +229,8 @@ export const credentialUnavailable = (harness: string, failure?: StoredKeyFailur
   profileHold(credentialUnavailableHold, harness, ...(failure === undefined ? [] : [failure]));
 
 export function credentialHoldReason(holder: string | null): 'credential_unavailable' | StoredKeyFailure | null {
+  const login = loginHoldFailure(holder);
+  if (login !== null && isStoredKeyFailure(login)) return login;
   if (!holder?.startsWith(CREDENTIAL_HOLD_PREFIX)) return null;
   const failure = holder.split(':')[2];
   return isStoredKeyFailure(failure) ? failure : 'credential_unavailable';
@@ -186,7 +248,7 @@ export function visibleRunHolder(holder: string | null, includeSignIn: boolean):
 
 /** Whether a holder tells of a sign-in or a stored key: what only an administrator reads. */
 export function signInHold(holder: string | null): boolean {
-  return holder !== null && (holder.startsWith(CREDENTIAL_HOLD_PREFIX) || holder.startsWith(`${agentSignedOutHold.key}:`));
+  return holder !== null && [credentialUnavailableHold, agentSignedOutHold, loginFailedHold, loginNeedsUpdateHold].some(hold => holder.startsWith(prefixOf(hold)));
 }
 
 /** The sentence for a holder a run names, or null when it names none this Deployment knows. */

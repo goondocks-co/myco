@@ -246,4 +246,5 @@ export const handleSetSecret = administerSecrets('storeSecret', ({ params: { nam
 }, stored => stored.refused !== undefined ? malformed(`secret.${stored.name}`, stored.refused) : ok(stored));
 
 /** Remove a stored provider credential, under the same authority as storing one: removal silences what reads it. */
-export const handleDeleteSecret = administerSecrets('deleteSecret', ({ params: { name } }) => isSecretSlotName(name) ? { name } : notFound(), ok);
+export const handleDeleteSecret = administerSecrets('deleteSecret', ({ params: { name } }) => isSecretSlotName(name) ? { name } : notFound(),
+  result => 'refused' in result ? malformed(`secret.${result.name}`, result.refused) : ok(result));

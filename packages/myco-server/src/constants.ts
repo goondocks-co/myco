@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_EVENT_PAGE_REWRITE } from './db/schema-vNEXT-event-page-rewrite.js';
-export const SERVER_SCHEMA_VERSION = NEXT_EVENT_PAGE_REWRITE;
+import { NEXT_AGENTS_LIST } from './db/schema-vNEXT-agents-list.js';
+export const SERVER_SCHEMA_VERSION = NEXT_AGENTS_LIST;
 export const SERVER_AUTOMATIC = 'server.update.automatic';
 export const SERVER_CHANNEL = 'server.update.channel';
 /** How long a member token lives before it must be refreshed. */

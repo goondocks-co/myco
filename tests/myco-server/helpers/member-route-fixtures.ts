@@ -132,6 +132,11 @@ export async function memberRouteFixtures(sqlite: Database, issuedAt: number, pe
       malformed: (token) => new Request('https://s/worker/claim', { method: 'POST', headers: memberHeaders(token), body: 'not json' }),
       wellFormed: (token) => new Request('https://s/worker/claim', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ harnesses: [] }) }),
     },
+    'POST /worker/agent-tests/{testId}': {
+      shape: 'persisted',
+      malformed: (token) => new Request('https://s/worker/agent-tests/at_absent', { method: 'POST', headers: memberHeaders(token), body: 'not json' }),
+      wellFormed: (token) => new Request('https://s/worker/agent-tests/at_absent', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ done: [], state: 'running' }) }),
+    },
     'POST /worker/lease': {
       shape: 'persisted',
       malformed: (token) => new Request('https://s/worker/lease', { method: 'POST', headers: memberHeaders(token), body: 'not json' }),

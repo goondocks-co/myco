@@ -842,7 +842,7 @@ export function createServer(deps: ServerDeps) {
     }
     const operation = route.auth === 'runner' ? route.runner : route.deployment;
     try {
-      return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decoded, now }, deps.now) : unauthorized();
+      return isOperationHandler(operation, route.authorization) ? await operation.invoke(decision, { env, body: decoded, now, params }, deps.now) : unauthorized();
     } catch (err) {
       if (err instanceof RunnerWriteRefused) return (await removalRefusal()) ?? refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
       throw err;

@@ -337,8 +337,7 @@ describe('Myco’s work now', () => {
     h.run('proj_1', 'run_held', 'title-summary', 'queued', NOW - HOUR, { heldBy: 'budget' });
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,'no_harness',?3,?3)",
       [JSON.stringify([{ ...offeredHarness('claude-code'), authenticated: false }]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
-    // Another is to use the stored key first, which the server does not hold, so its own sign-in pays.
-    h.sqlite.run(`INSERT INTO runners(id,name,created_at,credential_choices) VALUES('rn_paid','paid',1,'{"claude-code":"stored-first"}')`);
+    h.sqlite.run("INSERT INTO runners(id,name,created_at) VALUES('rn_paid','paid',1)");
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_paid',?1,?2,'idle',?3,?3)",
       [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','waiting','m1','tok_1',?1,?1)", [NOW - 1000]);
@@ -350,7 +349,7 @@ describe('Myco’s work now', () => {
       const recovery = { status: admin ? backup : async () => { throw new Error('no answer'); } };
       const answer = await readWorkNow({ ...h.fixture.serverEnv, recovery } as never, projectIds === undefined ? everything : { kind: 'named', projectIds }, everything, NOW, admin);
       expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|sign-in|fallback)/.test(key)).sort() }).toEqual({
-        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'fallback:rn_paid:claude-code', 'learning', 'sign-in:rn_mini'] : [],
+        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'learning', 'sign-in:rn_mini'] : [],
       });
     }
   });

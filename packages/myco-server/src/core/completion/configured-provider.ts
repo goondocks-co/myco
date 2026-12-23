@@ -4,6 +4,7 @@ import {
   QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
   type CompletionOutputLimit, type QuickJobs, type QuickJobsAnswerer, type QuickJobsHold, type QuickJobsProviderChoice, type QuickJobsProviderKey, type QuickJobsProviderSpec,
 } from '@goondocks/myco-shared/settings-contract';
+import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import { storedSettings, type StoredSetting } from '../settings.js';
 import { openCompletionCredential, openProviderCredential, providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
@@ -77,6 +78,12 @@ export function storedQuickJobs(settings: ReadonlyMap<string, StoredSetting>): S
     ...(value('single_turn.model') === undefined ? {} : { model: value('single_turn.model') }),
     ...(value('single_turn.base_url') === undefined ? {} : { base: value('single_turn.base_url') }),
   };
+}
+
+/** The stored key quick jobs are answered with, by its slot, or null where they use none. An address of the owner's may have one. */
+export async function quickJobsKeySlot(db: RelationalStore): Promise<SecretSlotName | null> {
+  const stored = storedQuickJobs(await storedSettings(db, QUICK_JOBS_ROUTE_LEAVES));
+  return stored.provider !== undefined ? quickJobsProvider(stored.provider)?.slot ?? null : stored.base !== undefined ? 'single-turn' : null;
 }
 
 async function storedRoute(db: RelationalStore, target: CompletionPlatform['target']): Promise<QuickJobsRoute> {

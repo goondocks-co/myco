@@ -20,7 +20,7 @@ export function budgetClaimPredicate(budget: ClaimBudget, now: number): { sql: s
   if (!budget.active) return { sql: `(origin='manual')`, params: [] };
   return {
     sql: `(origin='manual' OR (EXISTS(SELECT 1 FROM schema_meta WHERE key='${BUDGET_ENABLED}') AND ${spendReadySql('?')} AND ${budget.stateKey===undefined?'1':`(SELECT value FROM agent_state WHERE project_id=agent_runs.project_id AND agent_id='myco-agent' AND key=?) IS ?`} AND ${spentUsdSql('?')} + ? <= ${effectiveBudgetSql()}))`,
-    params: [now-BUDGET_WINDOW_MS,...(budget.stateKey===undefined?[]:[budget.stateKey,budget.observedEstimate ?? null]),now-BUDGET_WINDOW_MS,budget.estimate + (budget.reserveUsd ?? 0)],
+    params: [now-BUDGET_WINDOW_MS,...(budget.stateKey===undefined?[]:[budget.stateKey,budget.observedEstimate ?? null]),now-BUDGET_WINDOW_MS,now-BUDGET_WINDOW_MS,budget.estimate + (budget.reserveUsd ?? 0)],
   };
 }
 

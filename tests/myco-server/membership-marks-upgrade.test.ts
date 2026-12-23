@@ -4,7 +4,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
-import { ensureAgent, listAgents, upsertAgent } from '@myco-server-worker/db/runs/state.js';
+import { ensureAgent, upsertAgent } from '@myco-server-worker/db/runs/state.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_MEMBERSHIP_MARKS } from '@myco-server-worker/db/schema-vNEXT-membership-marks.js';
 import { sqliteD1 } from './helpers/d1.js';
@@ -35,14 +35,6 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   for (const step of SCHEMA_STEPS.slice(through)) for (const store of [db, target]) await store.batch(step.statements.map(sql => store.prepare(sql)));
   await restoreArtifact(target, { text: earlier, authorization: { kind: 'recovery' }, allowForeignLineage: true, now });
 
-  const listed = async (store: RelationalStore, ...projectIds: string[]) => (await listAgents(store, { kind: 'named', projectIds })).map(agent => agent.id);
-  const own = ['given', 'myco-agent', 'ran', 'user'];
-  for (const store of [db, target]) {
-    expect(await listed(store, 'p_a')).toEqual(['brought', ...own]);
-    expect(await listed(store, 'p_b', 'p_c')).toEqual(own);
-    expect((await listAgents(store, { kind: 'unrestricted' })).map(agent => agent.id)).toContain('brought');
-  }
-
   // One Project's reports are queued by each change, whatever else the creator has reported, and only for their own key.
   const queued = () => all('SELECT key_id,project_id FROM telemetry_requeue ORDER BY key_id,project_id');
   const revisions = async () => (await all('SELECT settings_revision AS at FROM machine_claims ORDER BY member_id')).map(row => Number(row.at));
@@ -67,15 +59,15 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   await upsertAgent(db, { id: 'brought', name: 'Declared', provider: null, model: null, enabled: true }, now);
   await run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('later','later','imported',1,1)");
   for (const id of ['later', 'key']) await ensureAgent(db, { id, name: id, provider: null, model: null, enabled: true }, now);
-  expect(await listed(db, 'p_d')).toEqual(['brought', ...own.slice(0, 1), 'later', ...own.slice(1)]);
+  expect(await all("SELECT id,source FROM agents WHERE id IN ('brought','later','key') ORDER BY id")).toEqual([{ id: 'brought', source: 'built-in' }, { id: 'key', source: 'grant' }, { id: 'later', source: 'built-in' }]);
 }
 
-it('SQLite: a membership change moves one Project’s reports and that person’s machines, and an imported agent is listed where its notes are', async () => {
+it('SQLite: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
   const source = schemaSqlite({ through }), target = schemaSqlite({ through });
   try { await exercise(sqliteD1(source), sqliteD1(target)); } finally { source.close(); target.close(); }
 }, 60_000);
 
-it('D1: a membership change moves one Project’s reports and that person’s machines, and an imported agent is listed where its notes are', async () => {
+it('D1: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
   const ids = ['DB', 'TARGET'];
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ids, resourcePersistencePath: await schemaD1Root(ids, through) }));
   try { await exercise(await mf.getD1Database('DB') as unknown as RelationalStore, await mf.getD1Database('TARGET') as unknown as RelationalStore); } finally { await mf.dispose(); }

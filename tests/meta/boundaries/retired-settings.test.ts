@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEPLOYMENT_LEAVES, RETIRED_LEAVES, executionProfileLeafDefault } from '@myco-server-worker/core/settings.js';
+import { DEPLOYMENT_LEAVES, RETIRED_LEAVES } from '@myco-server-worker/core/settings.js';
 import { V68_RETIRED_SETTINGS } from '@myco-server-worker/db/schema-v68.js';
 import { KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
 import { SECRET_SLOT_NAMES, harnessesReading } from '@goondocks/myco-shared/secret-slots';
@@ -36,8 +36,7 @@ describe('settings retirement', () => {
   it('keeps the retired leaves out of the active contract and admits no unread leaf', () => {
     expect(SERVER_TEXT.length).toBeGreaterThan(100);
     expect(MEMBER_TEXT.length).toBeGreaterThan(50);
-    const unread = DEPLOYMENT_LEAVES.filter((leaf) => executionProfileLeafDefault(leaf) === null
-      && !namedLeaf(SERVER_TEXT, leaf) && !namedLeaf(MEMBER_TEXT, leaf)).sort();
+    const unread = DEPLOYMENT_LEAVES.filter((leaf) => !namedLeaf(SERVER_TEXT, leaf) && !namedLeaf(MEMBER_TEXT, leaf)).sort();
     expect(unread).toEqual([]);
     expect([...RETIRED_LEAVES]).toEqual([]);
     for (const leaf of V68_RETIRED_SETTINGS) expect(DEPLOYMENT_LEAVES).not.toContain(leaf);

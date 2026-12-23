@@ -13,10 +13,9 @@ import type { EmbeddingSwitch } from './embedding/switch-store.js';
 import type { RelationalStore } from './adapters.js';
 import { folderRule, repositoryLabelRefusal, PROJECT_ID_PATTERN, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL, INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
-import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, effortRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
+import { PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
 import { TASK_SCHEDULE } from './jobs.js';
-import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { EMBEDDING_CATALOGUE, QUICK_JOBS_PROVIDERS, isEmbeddingProvider, quickJobsProvider, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import {
   EMBEDDING_SELECTION_LEAVES, embeddingEndpointRefusal, heldPartition, resolveEmbedding, selectionChangeRefusal,
@@ -80,14 +79,10 @@ export type LeafSpec =
   | { readonly type: 'boolean' }
   | { readonly type: 'number'; readonly min: number; readonly default: number }
   | { readonly type: 'integer'; readonly min: number; readonly max: number; readonly nullable?: true; readonly default?: number | null }
-  | { readonly type: 'agent' }
-  | { readonly type: 'agent-list' }
   | { readonly type: 'pattern-list'; readonly maxItems: number; readonly maxChars: number }
   | { readonly type: 'embedding'; readonly leaf: EmbeddingSelectionLeaf }
   | { readonly type: 'markdown'; readonly maxBytes: number }
   | { readonly type: 'task-overrides' }
-  | { readonly type: 'profile-model'; readonly harness: keyof typeof PROFILE_HARNESSES }
-  | { readonly type: 'profile-effort'; readonly harness: keyof typeof PROFILE_HARNESSES }
   /**
    * A list of paths, without control characters: plan folders, each absolute, `~/`, or relative to wherever it is
    * resolved; capture folders require rooted paths; prompt-file roots require ~/ descendants.
@@ -116,10 +111,6 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   'agent.limits.concurrent_runs': LIMIT_SPEC,
   'agent.limits.task_concurrent_runs': { ...LIMIT_SPEC, default: 2 },
   'agent.limits.task_runs_per_hour': LIMIT_SPEC,
-  ...Object.fromEntries(CONFIGURABLE_PROFILE_HARNESSES.flatMap((harness) => [
-    ...REASONING_TIERS.map((tier) => [`agent.reasoning_map.${harness}.${tier}`, { type: 'profile-model', harness }]),
-    ...REASONING_TIERS.map((tier) => [`agent.effort_map.${harness}.${tier}`, { type: 'profile-effort', harness }]),
-  ])),
   'agent.run_retention_days': { type: 'integer', min: 1, max: 365 },
   'agent.scheduled_tasks_active_window_days': { type: 'integer', min: 0, max: 365 },
   'agent.scheduled_tasks_enabled': BOOLEAN_SPEC,
@@ -165,9 +156,6 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   'retention.transcripts': { type: 'integer', min: 0, max: 3650 },
   'retention.raw_days': { type: 'integer', min: 1, max: 3650 },
   'storage.plan': { type: 'storage-plan', target: 'cloudflare' },
-  // #1151 — worker mode: the harness a worker prefers and the order it falls back through.
-  'worker.harness': { type: 'agent' },
-  'worker.harness_fallback': { type: 'agent-list' },
 };
 
 /** No retired Deployment leaf remains in the active contract. */
@@ -183,20 +171,6 @@ export const DEPLOYMENT_LEAVES: readonly string[] = Object.keys(DEPLOYMENT_LEAF_
 export const QUICK_JOBS_CHOICE_LEAVES = ['single_turn.provider', 'single_turn.base_url', 'single_turn.model'] as const;
 const QUICK_JOBS_PROVIDER_LEAF = 'single_turn.provider';
 const QUICK_JOBS_ADDRESS_LEAF = 'single_turn.base_url';
-
-/** The built-in value of one execution profile leaf on this Deployment. */
-export function executionProfileLeafDefault(leaf: string): { present: boolean; value: string | null } | null {
-  const parts = leaf.split('.');
-  const [scope, map, harness, tier] = parts;
-  if (scope !== 'agent') return null;
-  if (parts.length === 4 && (map === 'reasoning_map' || map === 'effort_map') && harness !== undefined && isReasoningTier(tier)
-    && CONFIGURABLE_PROFILE_HARNESSES.includes(harness)) {
-    const profile = PROFILE_HARNESSES[harness]!;
-    const value = map === 'reasoning_map' ? profile.models[tier] : profile.efforts[tier];
-    return { present: value !== null, value };
-  }
-  return null;
-}
 
 const DEPLOYMENT_LEAF_SET = new Set(DEPLOYMENT_LEAVES);
 
@@ -375,14 +349,6 @@ function pathListViolation(spec: { maxItems: number; maxChars: number; folders?:
   return new Set(value).size === value.length ? null : 'expected each path once';
 }
 
-/** What a list of worker agents violates: each an agent a machine can run, each once. */
-function agentListViolation(value: unknown): string | null {
-  if (!Array.isArray(value)) return 'expected a list of agents';
-  const unknown = value.filter((agent) => typeof agent !== 'string' || !Object.hasOwn(HARNESS_CREDENTIALS, agent));
-  if (unknown.length > 0) return `not an agent a machine can run: ${unknown.map(String).join(', ')}`;
-  return new Set(value).size === value.length ? null : 'expected each agent once';
-}
-
 /** What a list of path patterns violates: distinct non-empty patterns without control characters, within the bounds. */
 function patternListViolation(spec: { maxItems: number; maxChars: number }, value: unknown): string | null {
   if (!Array.isArray(value)) return 'expected a list of path patterns';
@@ -456,13 +422,9 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
     return null;
   }
   if (spec.type === 'task-overrides') return taskOverridesViolation(value, previous);
-  if (spec.type === 'profile-model') return modelRefusal(spec.harness, value);
-  if (spec.type === 'profile-effort') return effortRefusal(spec.harness, value);
   if (spec.type === 'path-list') return pathListViolation(spec, value);
   if (spec.type === 'root-map') return rootMapViolation(spec, value);
   if (spec.type === 'root-labels') return rootLabelsViolation(spec, value);
-  if (spec.type === 'agent') return value === null || (typeof value === 'string' && Object.hasOwn(HARNESS_CREDENTIALS, value)) ? null : 'expected an agent a machine can run, or none';
-  if (spec.type === 'agent-list') return agentListViolation(value);
   if (spec.type === 'pattern-list') return patternListViolation(spec, value);
   if (spec.type === 'embedding') return embeddingPartViolation(spec.leaf, value);
   if (typeof value !== 'string') return 'expected Markdown text';
@@ -672,19 +634,10 @@ async function leafValues(db: RelationalStore, leaves: readonly string[]): Promi
 
 /**
  * Leaf rules whose consumer judges a stored value itself, entry by entry or together with sibling leaves, and reports
- * what it cannot use: task overrides and execution profiles hold the task they name, and the embedding policy falls
+ * what it cannot use: task overrides hold the task they name, and the embedding policy falls
  * back to the target's default.
  */
-const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'profile-model', 'profile-effort', 'embedding']);
-
-/** Retired agent choices remain readable so claims can hold them; writes still refuse them. */
-export function storedLeafRuleViolation(spec: LeafSpec, value: unknown): string | null {
-  if ('type' in spec && spec.type === 'agent' && retiredRunnerHarness(value)) return null;
-  if ('type' in spec && spec.type === 'agent-list' && Array.isArray(value) && value.some(retiredRunnerHarness)) {
-    return agentListViolation(value.filter((agent) => !retiredRunnerHarness(agent))) ?? (new Set(value).size === value.length ? null : 'expected each agent once');
-  }
-  return leafRuleViolation(spec, value);
-}
+const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'embedding']);
 
 /** Why a stored leaf's text is unusable, or null when it holds its rule. */
 function storedLeafViolation(leaf: string, text: string): string | null {
@@ -692,7 +645,7 @@ function storedLeafViolation(leaf: string, text: string): string | null {
   if (spec === undefined) return 'not a Deployment leaf';
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { if (error instanceof SyntaxError) return 'The stored value does not read'; throw error; }
-  return storedLeafRuleViolation(spec, value);
+  return leafRuleViolation(spec, value);
 }
 
 /**

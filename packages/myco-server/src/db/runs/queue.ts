@@ -1,4 +1,4 @@
-import { parseRunFallback } from '@goondocks/myco-shared/runner-fleet';
+import type { TriedEntry } from '../../core/agent-list.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -38,21 +38,24 @@ export async function unclaimedQueued(db: RelationalStore): Promise<boolean> {
   const [rows] = await readSet(db, anyQueued.bind());
   return rows[0]!.queued === 1;
 }
-const heads = read<[tasks: string, excludedRuns: string], ClaimCandidate & { queuedAt: number; fallbackFrom: string | null; fallbackReason: NonNullable<ClaimCandidate['fallbackRetry']>['reason'] | null; subject: string | null; failedAgent: string | null }>({ name: 'runs.queueHeads', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.instruction,r.dispatch_spec AS dispatchSpec,r.queued_at AS queuedAt,
-  r.runner_fallback_from AS fallbackFrom,COALESCE(origin.runner_secret_outcome,r.runner_fallback_reason) AS fallbackReason,r.subject,origin.harness AS failedAgent
+const heads = read<[tasks: string, excludedRuns: string], Omit<ClaimCandidate, 'retry'> & { queuedAt: number; retries: string | null; tried: string; subject: string | null }>({ name: 'runs.queueHeads', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.instruction,r.dispatch_spec AS dispatchSpec,r.queued_at AS queuedAt,
+  r.runner_fallback_from AS retries,r.entries_tried AS tried,r.subject
   FROM json_each(?1) tasks CROSS JOIN json_each('["manual","automatic"]') origins
   JOIN agent_runs r ON (r.project_id,r.id)=(SELECT d.project_id,d.run_id FROM task_due d
     WHERE d.task=tasks.value AND d.origin=origins.value AND d.claimable=1
       AND NOT EXISTS(SELECT 1 FROM json_each(?2) held WHERE json_extract(held.value,'$[0]')=d.project_id AND json_extract(held.value,'$[1]')=d.run_id) ORDER BY d.queued_at,d.run_id,d.project_id LIMIT 1)
-  LEFT JOIN agent_runs origin ON origin.project_id=r.project_id AND origin.id=r.runner_fallback_from
   ORDER BY r.queued_at,r.id,r.project_id` });
 export async function queueHeads(db: RelationalStore, excluded: readonly string[], waiting: readonly string[] = []): Promise<ClaimCandidate[]> {
   const [rows] = await readSet(db, heads.bind(JSON.stringify(BUDGET_WORKER_TASKS.filter(task => !excluded.includes(task))), JSON.stringify(waiting)));
-  // A run a claim moved to a later agent records the move beside the payer's reason; the retry reads the reason alone.
-  return rows.map(({ fallbackFrom, fallbackReason: recorded, subject, failedAgent, ...row }) => {
-    const fallbackReason = parseRunFallback(recorded).fallbackReason as typeof recorded | undefined;
-    return fallbackFrom !== null && fallbackReason != null ? { ...row, fallbackRetry: { reason: fallbackReason, subject, failedAgent } } : row;
-  });
+  return rows.map(({ retries, tried, subject, ...row }) => retries === null ? row : { ...row, retry: { tried: JSON.parse(tried) as TriedEntry[], subject } });
+}
+
+const tries = read<[], { tried: string }>({ name: 'runs.queuedTries', sql: `SELECT r.entries_tried AS tried FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
+  WHERE d.claimable=1 AND r.entries_tried<>'[]' ORDER BY d.queued_at LIMIT 50` });
+/** The entries the oldest waiting runs have already failed on. */
+export async function queuedTries(db: RelationalStore): Promise<TriedEntry[]> {
+  const [rows] = await readSet(db, tries.bind());
+  return rows.flatMap(row => JSON.parse(row.tried) as TriedEntry[]);
 }
 
 const candidateBudget = [false, true].map(active => [false, true].map(observed => {

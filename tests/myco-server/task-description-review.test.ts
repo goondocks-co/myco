@@ -1,3 +1,4 @@
+import { machineEntry } from './helpers/agents-list.js';
 import { expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { scheduleWords, descriptionProfile } from '@myco-server-worker/read/task-descriptions.js';
@@ -43,7 +44,8 @@ it('runtime-served tasks describe their own surface rather than an agent run', a
 });
 
 it('resolves every offerable agent without a preference and preserves run hold reasons', () => {
-  const profile = descriptionProfile('extract-curate', new Map());
+  const listed = (...agents: string[]) => ({ entries: agents.map(agent => machineEntry(agent)), saved: new Map(), chosen: agents.length > 0 });
+  const profile = descriptionProfile('extract-curate', new Map(), listed());
   expect(profile.tier).toBe('default');
   expect(profile.profileNote).toBe('Which agent runs it depends on what is signed in on your machines.');
   expect(profile.profiles.map((row) => row.harness)).toEqual(['claude-code', 'codex', 'opencode']);
@@ -51,7 +53,7 @@ it('resolves every offerable agent without a preference and preserves run hold r
     { harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null },
     { harness: 'codex', model: 'gpt-6.2-sol', effort: 'medium', note: null },
   ]) });
-  expect(descriptionProfile('extract-curate', new Map([['worker.harness', '"claude-code"']]))).toMatchObject({ profiles: [{ harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null }], profileNote: 'A machine without this agent signed in may run it with the next agent in your fallback order.' });
+  expect(descriptionProfile('extract-curate', new Map(), listed('codex', 'claude-code'))).toMatchObject({ profiles: [{ harness: 'codex' }, { harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null }] });
 });
 
 it('uses the resolved project set to show a switched off capability', async () => {

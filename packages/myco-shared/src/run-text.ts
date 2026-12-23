@@ -587,5 +587,6 @@ export function parseHarnessStop(value: unknown): HarnessStop | null {
     names: Array.isArray(Reflect.get(value, 'names')) ? Reflect.get(value, 'names').filter((name: unknown) => typeof name === 'string') : undefined,
   });
   const fields = harnessStopFields(Reflect.get(value, 'fields'));
-  return { ...diagnostic, ...(fields === undefined ? {} : { fields }) };
+  const resetsAt: unknown = Reflect.get(value, 'resetsAt');
+  return { ...diagnostic, ...(typeof resetsAt === 'number' && Number.isSafeInteger(resetsAt) && resetsAt > 0 ? { resetsAt } : {}), ...(fields === undefined ? {} : { fields }) };
 }

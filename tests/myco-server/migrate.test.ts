@@ -974,22 +974,18 @@ it('preserves explicit runner choices and archives the fallback list before remo
   expect(await startDeviceRequest(db, {
     id: 'pending', deviceHash: 'device', userHash: 'code', machineId: 'machine', machineName: 'Test machine',
     os: 'linux', source: 'fixture', now: 1, expiresAt: 600_000, intervalSeconds: 5,
-    runner: { name: 'runner', candidateHash: 'candidate', replacingId: null,
-      credentialChoices: JSON.stringify({ cursor: 'stored', 'grok-build': 'own', codex: 'own' }) },
+    runner: { name: 'runner', candidateHash: 'candidate', replacingId: null },
     limits: { pending: 2, perWindow: 5, windowStart: 0 },
   })).toBe(true);
   await applySchemaSteps(db);
   const stored = sqlite.query<{ leaf: string; value: string }, []>('SELECT leaf,value FROM deployment_settings').all();
-  expect(Object.fromEntries(stored.map(({ leaf, value }) => [leaf, JSON.parse(value)]))).toEqual({
-    ...settings,
-    'worker.harness_fallback': ['codex', 'opencode'],
-  });
+  expect(Object.fromEntries(stored.map(({ leaf, value }) => [leaf, JSON.parse(value)]))).toEqual({ 'agent.tasks': settings['agent.tasks'] });
+  expect(sqlite.query("SELECT value FROM retired_deployment_settings WHERE leaf='worker.harness_fallback'").get()).toEqual({ value: JSON.stringify(['codex', 'opencode']) });
   expect(sqlite.query('SELECT value,updated_at,updated_by,retired_at FROM retired_deployment_settings WHERE leaf=?')
     .get('worker.harness_fallback.retired_runner_harnesses')).toEqual({
     value: JSON.stringify(settings['worker.harness_fallback']), updated_at: 1, updated_by: 'fixture', retired_at: expect.any(Number),
   });
   const pending = await runnerPollRow(db, 'device');
   expect(pending?.decision).toBeNull();
-  expect(JSON.parse(pending!.runner_credential_choices)).toEqual({ codex: 'own' });
   expect(sqlite.query('SELECT name FROM deployment_secrets').all()).toEqual([{ name: 'codex' }]);
 });

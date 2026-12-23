@@ -1,3 +1,4 @@
+import { readJudged } from '@myco-server-worker/core/fleet-execution.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
@@ -6,7 +7,7 @@ import path from 'node:path';
 import { assertSandboxChildEnv } from '../../scripts/test-environment.ts';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
-import { fleetReports, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
+import { recentWorkerReports, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { producedSql } from '@myco-server-worker/db/runs/run-output.js';
 import { FIRST_MEMBER_KEY } from '@myco-server-worker/core/ownership.js';
 import { enrollmentOperations } from '@myco-server-worker/auth/device.js';
@@ -45,7 +46,7 @@ describe('misleading setup history', () => {
         .toEqual({ status: 'completed', produced: 0 });
       const fleet = await readWorkerFleet(db, { kind: 'unrestricted' }, NOW);
       expect(fleet.find((row) => row.runner?.id === h.runnerId || row.credentialId === h.runnerId)).toMatchObject({ recent: false });
-      expect(fleetReports(fleet)).toEqual([]);
+      expect((await recentWorkerReports(db, await readJudged({ db }, NOW))).filter(row => row.credentialId === h.runnerId)).toEqual([]);
       expect(await db.prepare('SELECT machine_id FROM machine_claims WHERE member_id = ?').bind(h.memberId).first<Record<string, unknown>>())
         .toEqual({ machine_id: h.machineId });
     } finally { sqlite.close(); }

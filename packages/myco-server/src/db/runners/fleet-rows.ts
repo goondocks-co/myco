@@ -18,8 +18,6 @@ export interface RunnerFleetRow {
   labels: string;
   last_contact_at: number | null;
   replacement_pending: number;
-  credential_choices: string;
-  credential_choice_times: string;
   /** The machine id bound to the approved registration; null for one approved without it. */
   /**
    * The machine this registration was approved for: the one its approval record names, which every version of the
@@ -85,7 +83,7 @@ const headValue = (seek: boolean, column: string, history: string, ended = false
     WHERE k.head IS NOT NULL) AS ${column}`;
 
 const runnerColumns = (lastRuns: boolean) => `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
-    r.last_contact_at, r.replacement_pending, r.credential_choices, r.credential_choice_times, COALESCE((SELECT d.machine_id FROM device_decision_audit d
+    r.last_contact_at, r.replacement_pending, COALESCE((SELECT d.machine_id FROM device_decision_audit d
       WHERE d.request_id = r.registration_id AND d.subject = 'runner' AND d.decision = 'approved'), r.machine_id) AS registered_machine_id,
     w.machine_id, w.os, COALESCE(u.current_version, w.version) AS version,
     w.offers, w.capabilities, w.last_reason, w.last_seen_at, w.updated_at,

@@ -1,0 +1,252 @@
+/** Who does Myco's work, as an administrator, an agent tool and a runner meet it through the deployed routes. */
+import { describe, expect, it } from 'bun:test';
+import { AGENT_TEST_CAPABILITY, DRAFT_LOGIN_MS, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, TEST_STEPS } from '@goondocks/myco-shared/agents-list';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { expireLeases } from '@myco-server-worker/core/harness.js';
+import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { readAgentLists } from '@myco-server-worker/db/agents/lists.js';
+import { discardRecoveredCredentials } from '@myco-server-worker/db/settings/recovery-credentials.js';
+import { offeredHarness } from './helpers/offered-harness.js';
+import { runnerRig, type Json } from './helpers/runner-rig.js';
+
+const NEW = [NAMED_LOGIN_CAPABILITY, AGENT_TEST_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY];
+const CARRIES = [...new Set([...WORKER_CAPABILITIES, ...NEW])], OLDER = CARRIES.filter(capability => !NEW.includes(capability));
+const HOUR = 3_600_000;
+const OFFERS = [offeredHarness('claude-code'), offeredHarness('codex')];
+const KEY = 'sk-ant-api03-first-fixture-key', SECOND = 'sk-ant-api03-second-fixture-key', TOKEN = 'sk-ant-oat01-fixture-subscription-token';
+const NO_CREDIT = 'Your credit balance is too low to access the Anthropic API.';
+
+/** A Deployment whose runner has reported Claude Code and Codex, both signed in on its machine. */
+async function rig(capabilities: readonly string[] = CARRIES) {
+  const r = runnerRig();
+  const runner = await r.register('mini');
+  const claim = (token = runner.token, carries = capabilities) => r.claim(token, OFFERS, carries);
+  await claim();
+  const answer = async (method: string, path: string, body?: unknown, sub?: string) => { const res = await r.asked(method, path, body, sub); return { status: res.status, body: await res.json() as Json }; };
+  const list = async () => (await answer('GET', '/api/agents')).body;
+  const start = async (login: Json, agent = 'claude-code', over: Json = {}) => answer('POST', '/api/agents/tests', { agent, login, ...over });
+  const report = (testId: string, body: Json, token = runner.token) => r.asRunner(token, `/worker/agent-tests/${testId}`, body);
+  /** A login its runner has tried and found working, by the id of its test. */
+  const tested = async (login: Json, agent = 'claude-code') => {
+    const { body: { id } } = await start(login, agent);
+    const { test } = await claim();
+    expect(test.testId).toBe(id);
+    expect(await report(id, { done: TEST_STEPS, state: 'worked' })).toMatchObject({ persisted: true });
+    return id as string;
+  };
+  const save = async (entries: Json[] | null, over: Json = {}) => answer('PUT', '/api/agents', { revision: (await list()).revision, entries, ...over });
+  /** Tested, saved and accepted where it is billed: the list in this order. */
+  const listed = async (entries: Json[]) => {
+    const first = await save(entries), saved = first.status === 200 ? first : await save(entries, { acceptBilled: first.body.logins.map((login: Json) => login.id) });
+    expect(saved).toMatchObject({ status: 200 });
+    return (await list()).entries as Json[];
+  };
+  const end = (run: Json, over: Json) => r.asRunner(runner.token, '/worker/end', { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, ...over });
+  return { ...r, runner, claim, answer, list, start, report, tested, save, listed, end };
+}
+const pasted = (value: string, name = 'Work key') => ({ kind: value.startsWith('sk-ant-oat') ? 'token' : 'api-key', name, value });
+
+describe('the list', () => {
+  it('starts as each runner’s own sign-ins, and takes a tested login once its cost is accepted', async () => {
+    const r = await rig();
+    const before = await r.list();
+    expect(before.entries.map((entry: Json) => entry.agent)).toEqual(['claude-code', 'codex']);
+    const testId = await r.tested(pasted(KEY));
+    const entries = [{ testId, agent: 'claude-code' }, ...before.entries.map(({ id, agent }: Json) => ({ id, agent }))];
+    const refused = await r.save(entries);
+    expect(refused).toMatchObject({ status: 409, body: { applied: false, reason: 'billed_login_not_accepted', logins: [{ name: 'Work key', runners: ['mini'] }] } });
+    expect(await r.save(entries, { acceptBilled: [refused.body.logins[0].id] })).toEqual({ status: 200, body: { applied: true, revision: expect.any(Number) } });
+    const after = await r.list();
+    expect(after.entries.map((entry: Json) => entry.agent)).toEqual(['claude-code', 'claude-code', 'codex']);
+    expect(after.logins.find((login: Json) => login.id === after.entries[0].loginId)).toMatchObject({ kind: 'api-key', name: 'Work key', pays: 'use', readable: true, usedBy: { entries: [after.entries[0].id] } });
+    expect(after.runners[0].standings[0]).toMatchObject({ state: 'ready', problem: null });
+    await r.queueTitling();
+    expect((await r.claim()).run).toMatchObject({ harness: 'claude-code', credentialEnv: { ANTHROPIC_API_KEY: KEY }, login: { id: after.entries[0].loginId, kind: 'api-key' } });
+  });
+
+  it('refuses a save by name and changes nothing', async () => {
+    const r = await rig();
+    const { revision, entries } = await r.list();
+    const own = entries.map(({ id, agent }: Json) => ({ id, agent }));
+    const { body: waiting } = await r.start(pasted(KEY));
+    const asked: [Json, number, string][] = [
+      [{ entries: own }, 428, 'revision_required'],
+      [{ revision: revision + 7, entries: own }, 409, 'conflict'],
+      [{ revision, entries: [{ agent: 'claude-code', testId: waiting.id }] }, 409, 'test_not_passed'],
+      [{ revision, entries: [{ agent: 'claude-code' }] }, 409, 'test_not_passed'],
+      [{ revision, entries: [{ agent: 'claude-code', testId: 'at_gone' }] }, 409, 'test_expired'],
+      [{ revision, entries: [{ agent: 'codex', testId: waiting.id }] }, 400, 'login_not_for_agent'],
+    ];
+    for (const [body, status, reason] of asked) expect(await r.answer('PUT', '/api/agents', body)).toMatchObject({ status, body: { applied: false, reason, detail: expect.any(String) } });
+    expect(await r.list()).toMatchObject({ revision, entries });
+  });
+
+  it('brings a removed entry back with its login for 15 minutes, and never after', async () => {
+    const r = await rig();
+    const [key, own] = await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }, { id: 'we_own_claude-code', agent: 'claude-code' }]);
+    const both = [key!, own!].map(({ id, agent }) => ({ id, agent }));
+    for (const [wait, status] of [[DRAFT_LOGIN_MS - 60_000, 200], [DRAFT_LOGIN_MS + 1, 409]] as const) {
+      await r.listed([both[1]!]);
+      expect((await r.list()).logins.map((login: Json) => login.id)).not.toContain(key!.loginId);
+      r.at(r.now() + wait);
+      await expireLeases(r.e.serverEnv, r.now());
+      await r.claim();
+      expect((await r.save(both, { acceptBilled: [key!.loginId] })).status).toBe(status);
+    }
+    expect(r.e.sqlite.query("SELECT COUNT(*) AS kept FROM deployment_secrets WHERE name LIKE 'login:%'").get()).toEqual({ kept: 0 });
+  });
+
+  it('keeps a key that left the list for as long as other work uses it', async () => {
+    const r = await rig();
+    const stored = async () => ((await r.answer('GET', '/api/secrets')).body.secrets as Json[]).find(secret => secret.name === 'openai')!.configured;
+    for (const [provider, kept] of [[null, false], ['openai', true]] as const) {
+      expect((await r.answer('PUT', '/api/secrets/openai', { value: 'sk-proj-fixture-openai-key' })).status).toBe(200);
+      await r.listed([{ testId: await r.tested({ id: 'lg_openai' }, 'codex'), agent: 'codex' }]);
+      await r.listed([]);
+      expect(await settingsWriter(r.e.db, { target: 'bun' }).chooseQuickJobs({ provider }, 'mem_m', r.now())).toMatchObject({ applied: true });
+      r.at(r.now() + DRAFT_LOGIN_MS + 1);
+      await expireLeases(r.e.serverEnv, r.now());
+      expect(await stored()).toBe(kept);
+      await r.claim();
+    }
+  });
+
+  it('asks for its logins again on a server a backup is restored to without its key', async () => {
+    const r = await rig();
+    await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
+    expect(await discardRecoveredCredentials(r.e.db)).toHaveLength(1);
+    await prepareRecoveredTenant(r.e.db, 'fork', r.now());
+    const { entries, logins } = await r.list();
+    expect(entries).toHaveLength(1);
+    expect(logins).toMatchObject([{ id: entries[0].loginId, name: 'Login to choose again', readable: false, lastWorkedAt: null }]);
+    expect((await readAgentLists(r.e.db, r.now())).proofs).toEqual([]);
+  });
+
+  it('gives one runner a list of its own, where empty means no agent work', async () => {
+    const r = await rig();
+    expect((await r.save([], { runnerId: r.runner.runnerId })).status).toBe(200);
+    await r.queueTitling();
+    expect(await r.claim()).toMatchObject({ claimed: false, reason: 'no_harness' });
+    expect((await r.save(null, { runnerId: r.runner.runnerId })).status).toBe(200);
+    expect(await r.claim()).toMatchObject({ claimed: true });
+  });
+
+  it('is an administrator’s alone, and a member’s runners say nothing of logins', async () => {
+    const r = await rig();
+    r.e.sqlite.run("UPDATE members SET role='member',github_id='770001' WHERE id='mem_m'");
+    for (const [method, path, body] of [['GET', '/api/agents'], ['PUT', '/api/agents', { revision: 0, entries: [] }], ['POST', '/api/agents/tests', { agent: 'codex', login: { id: 'lg_own_codex' } }], ['GET', '/api/agents/tests/at_x']] as const)
+      expect((await r.answer(method, path, body, '770001')).status).toBe(403);
+  });
+});
+
+describe('a test of a login', () => {
+  it('goes ahead of waiting work to the runner asked, which alone reports it, and shows its value to nobody else', async () => {
+    const r = await rig(), other = await r.register('other');
+    await r.claim(other.token);
+    await r.queueTitling();
+    const started = await r.start(pasted(KEY), 'claude-code', { runnerId: r.runner.runnerId });
+    expect(started).toMatchObject({ status: 200, body: { state: 'waiting', done: [], runnerName: 'mini', problem: null } });
+    const { id, loginId } = started.body;
+    const claimed = await r.claim();
+    expect(claimed).toMatchObject({ claimed: true, test: { testId: id, agent: 'claude-code', login: { id: loginId, kind: 'api-key' }, signIn: false }, credentialEnv: { ANTHROPIC_API_KEY: KEY } });
+    expect(claimed.run).toBeUndefined();
+    expect(await r.report(id, { done: ['agent'], state: 'running' }, other.token)).toMatchObject({ held: false });
+    expect(await r.report(id, { done: ['agent'], state: 'running' })).toMatchObject({ held: true });
+    expect((await r.answer('GET', `/api/agents/tests/${id}`)).body).toMatchObject({ state: 'running', done: ['agent'] });
+    await r.report(id, { done: ['agent', 'login'], state: 'failed', problem: `the agent printed ${KEY}` });
+    const failed = await r.answer('GET', `/api/agents/tests/${id}`);
+    expect(failed.body).toMatchObject({ state: 'failed', problem: { agent: 'claude-code', words: expect.any(String) } });
+    for (const told of [started, failed, await r.list()]) expect(JSON.stringify(told)).not.toContain(KEY);
+    // What a test costs counts against the budget, and nothing of it is kept in a Project.
+    expect(r.e.sqlite.query('SELECT (SELECT SUM(cost_usd)>0 FROM agent_tests) AS costs,(SELECT COUNT(*) FROM agent_run_attempts) AS attempts').get()).toEqual({ costs: 1, attempts: 0 });
+  });
+
+  it('keeps its runner in contact, and open to another test, for as long as it reports', async () => {
+    const r = await rig();
+    const { body: { id } } = await r.start(pasted(KEY));
+    expect((await r.claim()).test.testId).toBe(id);
+    for (let minute = 0; minute < 3; minute += 1) {
+      r.at(r.now() + 60_000);
+      expect(await r.report(id, { done: ['agent'], state: 'running' })).toMatchObject({ held: true });
+    }
+    expect((await r.list()).runners).toMatchObject([{ name: 'mini', connected: true, standings: [{ problem: null }, { problem: null }] }]);
+    expect(await r.start({ id: 'lg_own_codex' }, 'codex')).toMatchObject({ status: 200, body: { state: 'waiting' } });
+    await r.report(id, { done: TEST_STEPS, state: 'worked' });
+    const { test } = await r.claim();
+    expect(test).toMatchObject({ agent: 'codex', login: { id: 'lg_own_codex', kind: 'machine-sign-in' } });
+    await r.report(test.testId, { done: TEST_STEPS, state: 'worked' });
+    expect((await r.list()).runners[0].standings).toMatchObject([{ state: 'untested' }, { state: 'ready' }]);
+  });
+
+  it('keeps a pasted value as a draft no work can use, and deletes it when it is not saved in time', async () => {
+    const r = await rig();
+    const testId = await r.tested(pasted(TOKEN, 'My plan'));
+    await r.queueTitling();
+    expect((await r.claim()).run.credentialEnv).toEqual({});
+    expect((await r.list()).logins.map((login: Json) => login.name)).not.toContain('My plan');
+    r.at(r.now() + 2 * DRAFT_LOGIN_MS);
+    expect((await r.save([{ testId, agent: 'claude-code' }])).body).toMatchObject({ reason: 'test_expired' });
+    await expireLeases(r.e.serverEnv, r.now());
+    expect(r.e.sqlite.query('SELECT COUNT(*) AS kept FROM deployment_secrets').get()).toEqual({ kept: 0 });
+  });
+
+  it('refuses a login its agent can’t use and a runner that can’t test', async () => {
+    const r = await rig(OLDER);
+    expect(await r.start(pasted(KEY))).toMatchObject({ status: 409, body: { reason: 'no_runner', detail: expect.stringContaining('Update this runner') } });
+    const able = await rig();
+    expect(await able.start(pasted(TOKEN), 'codex')).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
+    expect(await able.start({ kind: 'api-key', name: 'Mislabelled', value: TOKEN })).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
+    for (const { e } of [r, able]) expect(e.sqlite.query('SELECT COUNT(*) AS kept FROM deployment_secrets').get()).toEqual({ kept: 0 });
+  });
+});
+
+it('moves a job from a login that ended to the next entry and back once it is replaced', async () => {
+  const r = await rig();
+  const [key, own] = await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }, { id: 'we_own_claude-code', agent: 'claude-code' }]);
+  await r.queueTitling();
+  const first = (await r.claim()).run;
+  expect(first.credentialEnv).toEqual({ ANTHROPIC_API_KEY: KEY });
+  expect(await r.end(first, { status: 'failed', error: 'the harness stopped: error (invalid_key)' })).toMatchObject({ ended: true });
+
+  // The same job goes on at once, on the machine's sign-in, and everyone who asks is told why.
+  const second = (await r.claim()).run;
+  expect(second).toMatchObject({ harness: 'claude-code', credentialEnv: {}, login: { id: own!.loginId, kind: 'machine-sign-in' } });
+  const run = (await r.get(`/api/projects/proj_1/runs/${second.id}`)).run;
+  expect(run.payment).toMatchObject({ payer: 'own', movedFrom: 'login_failed:claude-code:api-key:invalid_key' });
+  const moved = await r.list();
+  expect(moved.runners[0].standings[0]).toMatchObject({ entryId: key!.id, state: 'cannot', problem: { reason: 'login_failed:claude-code:api-key:invalid_key' }, takes: [] });
+  await r.end(second, { status: 'failed', error: 'stopped' });
+
+  await r.listed([{ id: key!.id, testId: await r.tested(pasted(SECOND, 'New key')), agent: 'claude-code' }, { id: own!.id, agent: 'claude-code' }]);
+  await r.queueTitling();
+  expect((await r.claim()).run.credentialEnv).toEqual({ ANTHROPIC_API_KEY: SECOND });
+  expect((await r.list()).runners[0].standings[0]).toMatchObject({ entryId: expect.not.stringMatching(key!.id), state: 'ready' });
+});
+
+it('tries each entry once for a job, and goes back only when a recheck has found one working', async () => {
+  const r = await rig();
+  await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }, { id: 'we_own_claude-code', agent: 'claude-code' }]);
+  await r.queueTitling();
+  for (const error of [NO_CREDIT, 'the harness stopped: error (login_missing)']) await r.end((await r.claim()).run, { status: 'failed', error });
+  expect(await r.claim()).toMatchObject({ claimed: false, reason: 'no_harness' });
+  expect((await r.list()).notices).toMatchObject([{ kind: 'stopped' }]);
+  r.at(r.now() + HOUR + 1);
+  const { test } = await r.claim();
+  expect(test).toMatchObject({ login: { kind: 'api-key' } });
+  await r.report(test.testId, { done: TEST_STEPS, state: 'worked' });
+  expect((await r.claim()).run).toMatchObject({ credentialEnv: { ANTHROPIC_API_KEY: KEY } });
+});
+
+it('offers an older runner what today’s claim could hand it, and says to update it for the rest', async () => {
+  const r = await rig();
+  const { body: { id } } = await r.start({ kind: 'runner-sign-in', name: 'Myco’s Codex' }, 'codex');
+  expect((await r.claim()).test).toMatchObject({ testId: id, signIn: true });
+  await r.report(id, { done: TEST_STEPS, state: 'worked' });
+  await r.listed([{ testId: id, agent: 'codex' }, { testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
+  await r.queueTitling();
+  const run = (await r.claim(r.runner.token, OLDER)).run;
+  expect(run).toMatchObject({ harness: 'claude-code', credentialEnv: { ANTHROPIC_API_KEY: KEY } });
+  expect(run.login).toBeUndefined();
+  expect((await r.list()).runners[0].standings[0]).toMatchObject({ state: 'cannot', problem: { words: expect.stringContaining('Update this runner') } });
+});

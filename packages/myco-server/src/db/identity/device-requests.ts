@@ -14,7 +14,6 @@ export interface DeviceRequestRow {
   decided_by: string | null;
   subject: 'member' | 'runner';
   runner_name: string | null;
-  runner_credential_choices: string;
   replacing_runner_id: string | null;
 }
 
@@ -27,14 +26,14 @@ const known = read<[candidate: string], { one: number }>({ name: 'deviceRequests
     UNION ALL SELECT 1 FROM runner_credentials WHERE token_hash = ?1 LIMIT 1` });
 
 type Start = [id: string, deviceHash: string, userHash: string, machineId: string, machineName: string, os: string, source: string, now: number, expiresAt: number,
-  interval: number, subject: string, runnerName: string | null, candidateHash: string | null, replacing: string | null, choices: string,
+  interval: number, subject: string, runnerName: string | null, candidateHash: string | null, replacing: string | null,
   pendingOffset: number, windowStart: number, startsOffset: number];
 const start = write<Start, { id: string }>({ name: 'deviceRequests.start', sql:
   `INSERT INTO device_requests
-    (id,device_hash,user_hash,machine_id,machine_name,os,source_ip,created_at,expires_at,interval_seconds,next_poll_at,subject,runner_name,candidate_hash,replacing_runner_id,runner_credential_choices)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?8,?11,?12,?13,?14,?15 WHERE
-      NOT EXISTS (SELECT 1 FROM device_requests WHERE source_ip = ?7 AND decision IS NULL AND expires_at > ?8 LIMIT 1 OFFSET ?16)
-      AND NOT EXISTS (SELECT 1 FROM device_requests WHERE source_ip = ?7 AND created_at > ?17 LIMIT 1 OFFSET ?18) RETURNING id` });
+    (id,device_hash,user_hash,machine_id,machine_name,os,source_ip,created_at,expires_at,interval_seconds,next_poll_at,subject,runner_name,candidate_hash,replacing_runner_id)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?8,?11,?12,?13,?14 WHERE
+      NOT EXISTS (SELECT 1 FROM device_requests WHERE source_ip = ?7 AND decision IS NULL AND expires_at > ?8 LIMIT 1 OFFSET ?15)
+      AND NOT EXISTS (SELECT 1 FROM device_requests WHERE source_ip = ?7 AND created_at > ?16 LIMIT 1 OFFSET ?17) RETURNING id` });
 const memberPoll = read<[hash: string], DeviceRequestRow & { used_at: number | null }>({ name: 'deviceRequests.memberPoll', sql:
   `SELECT d.*, a.used_at FROM device_requests d
     LEFT JOIN enrollment_authorities a ON a.id = d.id WHERE d.device_hash = ?1 AND d.subject = 'member'` });
@@ -64,7 +63,7 @@ export async function candidateDigestKnown(db: RelationalStore, digest: string):
 /** What one request records when it starts, and the bounds it is admitted under. */
 export interface DeviceRequestStart {
   id: string; deviceHash: string; userHash: string; machineId: string; machineName: string; os: string; source: string; now: number; expiresAt: number; intervalSeconds: number;
-  runner: { name: string; candidateHash: string; replacingId: string | null; credentialChoices: string } | null;
+  runner: { name: string; candidateHash: string; replacingId: string | null } | null;
   /** Pending requests one source may hold at once, and the requests it may start within the window. */
   limits: { pending: number; perWindow: number; windowStart: number };
 }
@@ -72,7 +71,7 @@ export interface DeviceRequestStart {
 /** Stores the request unless its source already holds `pending` undecided requests or started `perWindow` within the window; whether it was stored. */
 export async function startDeviceRequest(db: RelationalStore, r: DeviceRequestStart): Promise<boolean> {
   const stored = await first(db, start.bind(r.id, r.deviceHash, r.userHash, r.machineId, r.machineName, r.os, r.source, r.now, r.expiresAt, r.intervalSeconds,
-    r.runner === null ? 'member' : 'runner', r.runner?.name ?? null, r.runner?.candidateHash ?? null, r.runner?.replacingId ?? null, r.runner?.credentialChoices ?? '{}',
+    r.runner === null ? 'member' : 'runner', r.runner?.name ?? null, r.runner?.candidateHash ?? null, r.runner?.replacingId ?? null,
     r.limits.pending - 1, r.limits.windowStart, r.limits.perWindow - 1));
   return stored !== null;
 }

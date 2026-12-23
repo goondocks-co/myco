@@ -12,6 +12,7 @@ import { serverUpdateContract } from '@goondocks/myco-shared/server-update';
  * of them serves this registry and the Cortex payload alike.
  */
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
+import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
 import { decisionContract } from '@goondocks/myco-shared/decision-contract';
 import { storageContract } from '@goondocks/myco-shared/storage-contract';
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
@@ -84,6 +85,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
       server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
+      agents: summary('agents', agentsListContract),
       decision_models: summary('decisionState', decisionContract),
       ...notServed('myco_cortex'),
     },
