@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RUNNER_PAYER_LABELS, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { Button, ConfirmDialog, errorWords, Input, MoreMenu } from '../../../design';
 import { postJson, type RunnerRow } from '../../../lib/api';
-import { harnessLabel } from '../../../lib/harness';
 import { SettingRow } from '../AdminFrame';
 import { refreshFleet } from '../runners/refresh-fleet';
 
 const RUNNER_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
-interface DevicePreview { credentialChoices?: RunnerCredentialChoices; subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; machineName: string; os: string; ip: string; approverIp: string }
+interface DevicePreview { subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; machineName: string; os: string; ip: string; approverIp: string }
 
 /** One runner registration's ⋯ menu, for an admin: renaming it and approving a replacement registration on its id. */
 export function RunnerMenu({ runner }: { runner: RunnerRow }) {
@@ -60,7 +58,6 @@ function RunnerControl({ runner, control, onClose }: { runner: RunnerRow; contro
         {inspect.isError && <p role="alert" className="text-bad">{`That code couldn’t be checked: ${errorWords(inspect.error).title.toLowerCase()}.`}</p>}
         {preview?.code === code && <>
           <p>Request: {preview.subject === 'runner' ? `Runner named ${preview.runnerName ?? 'unnamed'}` : 'Member sign-in'}</p>
-          {Object.entries(preview.credentialChoices ?? {}).map(([agent, choice]) => <p key={agent}>{harnessLabel(agent)} paid by: {RUNNER_PAYER_LABELS[choice]}</p>)}
           <p>Machine: {preview.machineName}</p><p>Operating system: {preview.os}</p><p>Request source: {preview.ip}</p><p>Your IP address: {preview.approverIp}</p>
           {ready ? <p>Approving ends {runner.name}’s current registration, including its assigned work.</p>
             : <p role="alert" className="text-bad">This request does not match {runner.name}. Start a replacement request for this runner.</p>}

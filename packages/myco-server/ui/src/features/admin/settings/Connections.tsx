@@ -48,7 +48,7 @@ export function Connections() {
           {secrets.isPending ? <LoadingState label="Loading keys" count={2} />
             : secrets.isError ? <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
             : <KeyRows secrets={secrets.data.secrets.filter((secret) => !loginHolds(agents.data?.logins ?? [], secret))} uses={uses} />}
-          {agents.data?.logins.length === 0 && secrets.isSuccess && !secrets.data.secrets.some((secret) => secret.configured) && <p className="px-s4 py-s4 t-small text-muted">No logins yet.</p>}
+          {agents.data?.logins.every((login) => login.usedBy.entries.length === 0) && secrets.isSuccess && !secrets.data.secrets.some((secret) => secret.configured) && <p className="px-s4 py-s4 t-small text-muted">No logins yet.</p>}
         </RowCard>
       </AdminSection>
       <AdminSection id="connections" title="What else is connected">

@@ -212,17 +212,6 @@ describe('a runner’s machine page', () => {
 
 });
 
-it('shows an administrator a failed agent sign-in on the machine page while the runner stays online', async () => {
-  mount('admin', { ...RUNNER, offers: [
-    { id: 'claude-code', authenticated: false, unavailableReason: 'login_missing',
-      signInFailure: { name: 'Claude Code', source: 'own', hint: 'Open a GUI Terminal on this Mac, run claude, then /login.' } },
-    { id: 'codex', authenticated: true },
-  ] }, { route: MACHINE });
-  const failure = await screen.findByText('Claude Code could not sign in at launch. Open a GUI Terminal on this Mac, run claude, then /login.');
-  expect(failure.closest('details')).toBeNull();
-  await verdictOf('Online');
-});
-
 describe('Runner page', () => {
   const ran = (runId: string, outcome: string, minutesAgo: number, drift: Record<string, unknown> = {}) => ({ attemptId: `att_${runId}`, claimedAt: NOW - minutesAgo * 60_000, projectId: 'proj_1', projectName: 'Myco', runId, task: 'canopy-map', completedAt: null, outcome,
     runnerVersion: null, agentVersion: null, harness: 'claude-code', requested: null, identity: { status: 'not_recorded' }, ...drift });

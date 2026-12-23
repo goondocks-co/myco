@@ -121,15 +121,6 @@ const secrets = (anthropicConfigured: boolean) => ({ secrets: [
   { name: 'openai', configured: false, readable: true, maskedValue: null, kind: null, updatedAt: null, updatedBy: null },
   { name: 'openrouter', configured: false, readable: true, maskedValue: null, kind: null, updatedAt: null, updatedBy: null },
 ] });
-type Choice = 'own' | 'stored' | null;
-/** `GET /api/runners/agents`: each agent offered, with the runners offering it and what each pays with, and the agent each uses today. */
-const payers = (agents: Array<{ agent: string; storedUsable?: boolean; runners: Array<[id: string, name: string, choice: Choice]> }>, today: Array<[id: string, name: string, agent: string | null]> = []) => ({
-  agents: agents.map(({ agent, storedUsable = false, runners }) => ({ agent, storedUsable, runners: runners.map(([id, name, choice]) => ({ id, name, choice })) })),
-  today: today.map(([id, name, agent]) => ({ id, name, agent })),
-  fixed: [{ agent: 'claude-code', tasks: ['curate-spores', 'curate-plans'] }],
-});
-/** One runner offering the agents whose model sizes Models lists, each paid by its own sign-in. */
-const ONE_RUNNER = payers(['claude-code', 'codex', 'opencode'].map((agent) => ({ agent, runners: [['rn_mini', 'homelab-mini', 'own'] as [string, string, Choice]] })), [['rn_mini', 'homelab-mini', 'claude-code']]);
 const TITLING = { scheduledTasksEnabled: true, backfillEnabled: true, runsPerDay: 24, intervalSeconds: 900, directCallsPerMinute: null, runIn: ['active', 'idle'], overlap: 'queue', enabled: true, building: false, remaining: 12, owed: 0, usedToday: 3, inFlight: 1, completedToday: 2, failedToday: 0, waiting: null };
 
 interface Sent { method: string; path: string; body: unknown; headers: Record<string, string> }
@@ -168,7 +159,6 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/decision-models': () => Response.json({ answering: null, askedAgain: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
   '/api/titling-backfill': () => Response.json(TITLING),
-  '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/agents': () => Response.json(agentsServer('working', { now: NOW }).list()),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', retentionDays: 30, keys: [] }),
   '/api/repositories': () => Response.json({ repositories: [], cursor: null }),
@@ -1072,9 +1062,9 @@ describe('Connections', () => {
     const held = secrets(true);
     const { sent } = server(base({
       '/api/settings': () => Response.json({ ...leaves(), quickJobs: { ...HOSTED_QUICK_JOBS, answeredBy: 'provider', provider: 'anthropic', providers: providerChoices('readable') } }),
-      '/api/agents': () => Response.json(agentsServer('ended', { now: NOW, logins: [{ masked: 'c…9', usedBy: { entries: [], other: ['quick jobs'] } }] }).list()),
+      '/api/agents': () => Response.json(agentsServer('ended', { now: NOW, logins: [{ masked: 'c…9', usedBy: { entries: [], other: ['Quick jobs'] } }] }).list()),
       '/api/secrets': () => Response.json({ secrets: held.secrets.map((row) => (row.name === 'openai' ? { ...row, configured: true, maskedValue: 'o…1', updatedAt: NOW, updatedBy: ADA } : row)) }),
-      '/api/secrets/openai': (init) => (init?.method === 'DELETE' ? Response.json({ deleted: true }) : Response.json({ name: 'openai', configured: true, readable: true, maskedValue: 's…0', kind: null, updatedAt: NOW, updatedBy: ADA })),
+      '/api/secrets/openai': (init) => (init?.method === 'DELETE' ? Response.json({ reason: 'malformed', detail: 'This key does agent work.' }, { status: 400 }) : Response.json({ name: 'openai', configured: true, readable: true, maskedValue: 's…0', kind: null, updatedAt: NOW, updatedBy: ADA })),
     }));
     mount('/settings/connections');
     const login = await waitFor(() => connection('Team subscription'));
@@ -1096,6 +1086,7 @@ describe('Connections', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ method: 'DELETE', path: '/api/secrets/openai' });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('This key does agent work.');
   });
 
   it('adds a key by first asking what kind of connection, then whose key, and keeps the dialog open with a refusal', async () => {
@@ -1422,7 +1413,7 @@ describe('Repositories', () => {
 
 const QUEUE = { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false };
 const runner = (over: Record<string, unknown>) => ({ machineId: null, state: 'enabled', display: 'Online', connected: true, busy: null, lastCompleted: null, lastFailed: null, lastAttempted: null,
-  offers: [{ id: 'claude-code', authenticated: true }], credentialChoices: {}, storedKeyFailures: [], ...over });
+  offers: [{ id: 'claude-code', authenticated: true }], ...over });
 const STATUS = (budget: Record<string, unknown>) => Response.json({ workers: { available: true, fleet: [] }, budget: { active: true, reason: null, dailyUsd: 30, automaticUsd: 4, manualUsd: 0.56, liveUsd: 0, unconfirmed: null, heldHeads: [], pricedExposure: null, state: 'ready', ...budget } });
 
 describe('When it works, how much, and where', () => {

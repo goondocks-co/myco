@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { harnessSignInFailureWords } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, CommandBlock, ErrorState, StatusChip, Switch, type Tone } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
@@ -76,7 +75,6 @@ function RunnerCard({ runner, captureContinues }: { runner: RunnerRow; captureCo
   });
   const on = runner.state === 'enabled';
   const switchId = `runner-enabled-${runner.id}`;
-  const signIn = (admin ? runner.offers ?? [] : []).map((offer) => harnessSignInFailureWords(offer)).filter((words): words is string => words !== null);
   return (
     <div id={`runner-${runner.id}`} className="scroll-mt-s6" data-runner-card={runner.id}>
       <RowCard label={runner.name}>
@@ -98,10 +96,9 @@ function RunnerCard({ runner, captureContinues }: { runner: RunnerRow; captureCo
           control={<Switch id={switchId} aria-label={`${runner.name} runs Myco’s work`} checked={on} disabled={!admin || toggle.isPending} onCheckedChange={(checked) => toggle.mutate(checked)} />}
         />
         {admin && <RunnerList runner={runner} />}
-        {signIn.length + (runner.retiredHarnessNotices?.length ?? 0) > 0 && (
+        {(runner.retiredHarnessNotices?.length ?? 0) > 0 && (
           <div className="flex flex-col gap-s2 px-s4 py-s4" data-runner-notices="">
             {runner.retiredHarnessNotices?.map((notice) => <p key={notice} className="t-small text-ink-2">{notice}</p>)}
-            {signIn.map((words) => <p key={words} className="t-small text-bad">{words}</p>)}
           </div>
         )}
         <LastDay runner={runner} />

@@ -134,7 +134,7 @@ async function expectModels(page: Page): Promise<void> {
 /** Connections: every login and key, GitHub as a short row leading to Repositories, and the way to add another. */
 async function expectConnections(page: Page): Promise<void> {
   await expectSection(page, 'Connections', 'Every login and key');
-  if (onFixture()) await expect(page.locator('[data-connection="login"]')).toContainText('Used by Claude Code.');
+  if (onFixture()) await expect(page.locator('[data-connection="login"]')).toContainText([/Used by Claude Code\./, /Used by Codex\./]);
   const github = page.locator('[data-connection="github"]');
   await expect(github).toBeVisible();
   await expect(github.getByRole('link', { name: 'Repositories' })).toBeVisible();

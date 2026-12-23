@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { AgentEntry, AgentsList, SaveAgents } from '@goondocks/myco-shared/agents-list';
 import { ConfirmDialog, NoteBar } from '../../../design';
-import { saveRefusal, saveRefusalWords, useAgentsListNow, useSaveAgents } from '../../../hooks/use-agents';
+import { billedLogins, saveRefusal, saveRefusalWords, useAgentsListNow, useSaveAgents } from '../../../hooks/use-agents';
 import { listed } from '../../today/words';
-import { entriesOf, runnersOf } from './words';
+import { entriesOf } from './words';
 
 export type SavedEntries = SaveAgents['entries'];
 /** Entries as they stand, named by id, so saving them again keeps or brings back each one with its login. */
@@ -32,7 +32,7 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
   const now = useAgentsListNow();
   const [note, setNote] = useState<Note | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ change: ListChange; answer: (outcome: string | null) => void } | null>(null);
+  const [asking, setAsking] = useState<{ change: ListChange; billed: ReturnType<typeof billedLogins>; answer: (outcome: string | null) => void } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
   const said = useRef(0);
   const say = useCallback((words: string, undo: Note['undo'] = null) => { said.current += 1; setNote({ words, undo, key: said.current }); }, []);
@@ -40,9 +40,9 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
   const put = async (change: ListChange): Promise<void> => {
     const { list, scope, entries, acceptBilled } = change;
     const before = scope === null || list.ownLists[scope] !== undefined ? kept(entriesOf(list, scope)) : null;
-    await save.mutateAsync({ revision: list.revision, entries, ...(scope === null ? {} : { runnerId: scope }), ...(acceptBilled === undefined ? {} : { acceptBilled }) });
-    const after = now();
-    say(change.said(after), after === undefined ? null : { scope, entries: before, revision: after.revision });
+    const saved = await save.mutateAsync({ revision: list.revision, entries, ...(scope === null ? {} : { runnerId: scope }), ...(acceptBilled === undefined ? {} : { acceptBilled }) });
+    // Undoing answers to this save's own revision, so it never takes back what someone else changed after it.
+    say(change.said(now()), { scope, entries: before, revision: saved.revision });
   };
 
   /** Null once saved, else why it was not. */
@@ -54,18 +54,16 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
       return null;
     } catch (failure) {
       const words = saveRefusalWords(failure);
-      if (saveRefusal(failure) === 'billed_login_not_accepted') return await new Promise((answer) => { setAskError(null); setAsking({ change: next, answer }); });
+      if (saveRefusal(failure) === 'billed_login_not_accepted') return await new Promise((answer) => { setAskError(null); setAsking({ change: next, billed: billedLogins(failure), answer }); });
       setError(words);
       return words;
     }
   };
 
   const undo = async ({ scope, entries, revision }: NonNullable<Note['undo']>) => {
-    const list = now();
     setNote(null);
     setError(null);
     try {
-      if (list === undefined) throw new Error('The list was not read.');
       await save.mutateAsync({ revision, entries, ...(scope === null ? {} : { runnerId: scope }) });
       say('Put back as it was');
     } catch (failure) {
@@ -74,7 +72,7 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
   };
 
   const settle = (outcome: string | null) => { asking?.answer(outcome); setAsking(null); };
-  const billed = asking === null ? [] : billedLogins(asking.change);
+  const billed = asking?.billed ?? [];
   const accept = async () => {
     if (asking === null) return;
     try {
@@ -91,7 +89,7 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
       open={asking !== null}
       onOpenChange={(open) => { if (!open) settle('Nothing was changed.'); }}
       title="Let work use a login billed for use?"
-      description={asking === null ? '' : `When work reaches ${billed.length === 0 ? 'a login on this list' : listed(billed.map((login) => login.name))}, on ${listed(runnersOf(asking.change.list, asking.change.scope).map((runner) => runner.name)) || 'any runner'}, it costs money without asking again.`}
+      description={asking === null ? '' : `When work reaches ${billed.length === 0 ? 'a login on this list' : listed(billed.map((login) => login.name))}, on ${listed([...new Set(billed.flatMap((login) => login.runners))]) || 'any runner'}, it costs money without asking again.`}
       confirmLabel="Yes, save it"
       tone="primary"
       pending={save.isPending}
@@ -100,11 +98,4 @@ export function useListChanges(): { change: (change: ListChange) => Promise<stri
     />
   </>;
   return { change, say, pending: save.isPending, error, shown };
-}
-
-/** The logins billed for use that a changed list holds by an entry already known. */
-function billedLogins({ list, entries }: ListChange) {
-  const known = [...list.entries, ...Object.values(list.ownLists).flat()];
-  const used = new Set((entries ?? []).map((entry) => known.find((each) => each.id === entry.id)?.loginId));
-  return list.logins.filter((login) => login.pays === 'use' && used.has(login.id));
 }

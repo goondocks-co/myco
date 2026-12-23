@@ -1,5 +1,6 @@
 import { useIsAdmin } from '../../../hooks/use-me';
 import { useAgentsList } from '../../../hooks/use-agents';
+import { useSettings } from '../../../hooks/use-settings';
 import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { useParams } from 'react-router-dom';
@@ -10,7 +11,8 @@ import { atWords } from '../../work/words';
 import { SourceMark } from '../../work/RunStory';
 import { AdminPage, AdminSection } from '../AdminFrame';
 import { taskWords } from '../workers';
-import { runnerProblems } from '../agents/words';
+import { listAddress, RunnerStandings } from '../agents/RunnerList';
+import { SCHEDULE_LEAF } from '../agents/WhenItWorks';
 import { agentVersionWords, modelDrift, runnerVersionWords, type DriftFacts } from './drift';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
@@ -49,7 +51,8 @@ export function RunnerPage() {
   const runner = runs.pages?.[0]?.runner;
   const admin = useIsAdmin();
   const list = useAgentsList({ enabled: admin }).data;
-  const problems = list === undefined ? [] : runnerProblems(list, runnerId);
+  const onList = list?.runners.find((each) => each.id === runnerId);
+  const works = useSettings({ enabled: admin }).data?.leaves.find((leaf) => leaf.leaf === SCHEDULE_LEAF)?.effective === true;
   const worked = workedWords(runs.rows);
   return (
     <AdminPage name="runner" scope="server" title={runner?.name ?? 'Runner'} lede="What this runner ran, newest first, across every project.">
@@ -65,10 +68,15 @@ export function RunnerPage() {
             {runner.state !== 'enabled' && <StatusChip tone="neutral">{runner.state === 'paused' ? 'Paused' : 'Removed'}</StatusChip>}
           </p>
           {runner.retiredHarnessNotices?.map((notice) => <p key={notice} className="t-small text-ink-2">{notice}</p>)}
-          {problems.map((words) => <p key={words} className="t-small text-bad">{words}</p>)}
           {worked !== null && <p className="flex flex-wrap items-baseline gap-x-s2 gap-y-s1 t-small text-ink-2" data-runner-worked="">{worked}<SourceMark source="saw" /></p>}
           {runner.version !== null && <p className="t-meta text-muted">Runner version {runner.version}, as it last reported.</p>}
         </Card>
+      )}
+      {list !== undefined && onList !== undefined && (
+        <AdminSection id="runner-agents" title="Who does the work on it" description={onList.ownList ? 'It has a list of its own.' : 'It uses the server’s list.'}
+          actions={<ActionLink to={listAddress(onList)}>Change it in Settings › Agents</ActionLink>}>
+          <Card><RunnerStandings list={list} runner={onList} works={works} /></Card>
+        </AdminSection>
       )}
       {runs.rows.length > 0 && <RunnerDrift rows={runs.rows} />}
       <AdminSection id="runner-runs" title="Recent runs" description="Each time this runner took a run, with how that run came out. A run another try took on later shows here where this runner stopped.">

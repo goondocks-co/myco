@@ -1,11 +1,13 @@
 /**
  * Settings › Agents, used as a person uses it: the owner's three tries, a first visit, a failed test, a change by
- * someone else, and a reader who is no administrator. Each situation is shot at phone and desktop width, light and dark.
+ * someone else, and a reader who is no administrator; a runner's pages and Today where work moved to a login billed for
+ * use. Those situations are staged, and each is shot at phone and desktop width, light and dark. One walk stages nothing.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import path from 'node:path';
 import { expectAxeClean, expectFits, expectNoRawIds, expectQuiet, MODES, openPage, shoot, type Mode, type ViewportName } from './checks.ts';
-import { fixtureNow, screensEnv } from './env.ts';
+import { fixtureNow, SCREENS_ENV, screensEnv } from './env.ts';
+import { MACHINE_IDS } from './machine-ids.ts';
 import { agentsServer, CURRENT_CAPABILITIES, type AgentsServer, type Situation } from '../helpers/agents-list.ts';
 
 const SHOTS = path.resolve('target/ui-screens/shots/agents');
@@ -96,8 +98,8 @@ for (const viewport of VIEWS) {
         await dialog(page).getByRole('button', { name: 'Add as a backup' }).click();
         await expect(page.locator('[data-list-note]')).toContainText('Codex is ready to take over');
         await expect(row(page, 'codex')).toContainText('Ready to take over');
-        await expectAxeClean(page);
         await page.waitForLoadState('networkidle');
+        await expectAxeClean(page);
         await shoot(page, 'backup-added', viewport, mode, SHOTS);
         expectQuiet(opened.watch);
       } finally { await opened.context.close(); }
@@ -144,6 +146,75 @@ for (const viewport of VIEWS) {
     });
   }
 }
+
+/** Work that moved to a login billed for use, as the list and the server's own item say it. */
+const movedToBilled = (): AgentsServer => agentsServer('ended', { now: fixtureNow(), logins: [{}, { kind: 'api-key', name: 'OpenAI API key', pays: 'use' }] });
+const TOOK_OVER = { kind: 'agent_took_over', tone: 'warn', runnerId: 'rn_homelab', runnerName: 'homelab-mini', from: 'claude-code', to: 'codex', fromLogin: 'Team subscription', toLogin: 'OpenAI API key',
+  reason: 'agent_signed_out:claude-code', words: 'Claude Code’s login has ended.', runs: 3, tasks: ['extract-curate', 'turn-cards'], payer: 'own' };
+
+for (const viewport of VIEWS) {
+  for (const mode of MODES) {
+    for (const { name, at } of [{ name: 'today', at: '/' }, { name: 'health-needs-you', at: '/status/health#needs-you' }]) {
+      test(`work that moved to a billed login, on ${name} · ${viewport} · ${mode}`, async ({ browser }) => {
+        const opened = await openPage(browser, { path: at, viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (context) => {
+          await answerWith(context, movedToBilled());
+          await context.route('**/api/attention', (route) => route.fulfill({ json: { unavailable: [], items: [{ ...TOOK_OVER, since: fixtureNow() - 20 * 60_000 }] } }));
+        } });
+        const { page } = opened;
+        try {
+          if (name === 'today' && viewport === 'phone') await page.getByRole('button', { name: /things? needs? you/ }).click();
+          const item = page.locator('[data-needs-you-item]').filter({ hasText: 'took over' });
+          await expect(item).toContainText('Codex took over from Claude Code on homelab-mini at');
+          await expect(item).toContainText('Work now uses OpenAI API key, billed for use, instead of Team subscription. This is for learning from sessions and turn summaries.');
+          await expect(item.getByRole('link', { name: 'Open Agents' })).toHaveAttribute('href', '/settings');
+          await page.waitForLoadState('networkidle');
+          await check(page, viewport, mode, name);
+          expectQuiet(opened.watch);
+        } finally { await opened.context.close(); }
+      });
+    }
+
+    for (const { name, at } of [{ name: 'runner', at: '/work/runners/rn_homelab' }, { name: 'runner-machine', at: `/settings/people/machines/${MACHINE_IDS.homelab}` }]) {
+      test(`how the list stands on a runner, on its ${name} page · ${viewport} · ${mode}`, async ({ browser }) => {
+        const opened = await openPage(browser, { path: at, viewport, mode, cookie: screensEnv('ownerCookie'), routes: (context) => answerWith(context, movedToBilled()) });
+        const { page } = opened;
+        try {
+          const standings = page.getByRole('list', { name: 'Who does Myco’s work on homelab-mini' }).getByRole('listitem');
+          await expect(standings.first()).toContainText('Claude Code’s login has ended.');
+          await expect(standings.last()).toContainText('OpenAI API key · billed for use');
+          await expect(page.getByRole('link', { name: 'Change it in Settings › Agents' })).toHaveAttribute('href', '/settings');
+          await page.waitForLoadState('networkidle');
+          await check(page, viewport, mode, name);
+          expectQuiet(opened.watch);
+        } finally { await opened.context.close(); }
+      });
+    }
+  }
+}
+
+test('with nothing staged, the server’s own list shows and a save it refuses says why in its words', async ({ browser }) => {
+  test.skip(process.env[SCREENS_ENV.fixture] !== '1', 'asks for a refused save, on the fixture only');
+  const { context, page, watch } = await openPage(browser, { path: '/settings', viewport: 'desktop', mode: 'light', cookie: screensEnv('ownerCookie') });
+  try {
+    await expect(page.locator('[data-agent-entry]').first()).toHaveAttribute('data-agent-entry', 'claude-code');
+    await expect(row(page, 'codex')).toContainText('Sign-in on the machine');
+    await row(page, 'claude-code').getByRole('button', { name: 'Change Claude Code' }).click();
+    await page.getByRole('combobox', { name: 'Small jobs' }).click();
+    await page.getByRole('option', { name: 'Type a model name' }).click();
+    await page.getByLabel('Small jobs model name').fill('not a model');
+    await page.waitForLoadState('networkidle');
+    expectQuiet(watch);
+    const refused = page.waitForResponse((response) => response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const { reason, detail } = await (await refused).json() as { reason: string; detail: string };
+    expect(reason).toBe('malformed');
+    await expect(page.getByRole('alert')).toHaveText(`${detail}. Nothing was changed.`);
+    expect(watch.failedRequests).toEqual([expect.stringMatching(/^PUT .*\/api\/agents: 400$/)]);
+    await page.reload();
+    await row(page, 'claude-code').getByRole('button', { name: 'Change Claude Code' }).click();
+    await expect(page.getByRole('combobox', { name: 'Small jobs' })).toContainText('Myco’s choice');
+  } finally { await context.close(); }
+});
 
 test('the keyboard alone reorders the list, gives a new login and puts the focus back', async ({ browser }) => {
   const server = agentsServer('ended', { now: fixtureNow() });

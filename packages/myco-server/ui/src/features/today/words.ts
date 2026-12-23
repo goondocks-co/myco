@@ -15,7 +15,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { agentWorkKind, payerWords } from '@goondocks/myco-shared/agent-work';
+import { agentWorkKind } from '@goondocks/myco-shared/agent-work';
 import { AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
@@ -240,7 +240,10 @@ export type Decline = { label: string; to: string } | { label: string; turnOff: 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
 
-export function attentionWords(item: AttentionItem, now: number, projectName: (projectId: string) => string | null): NeedsYouWords {
+type TookOver = Extract<AttentionItem, { kind: 'agent_took_over' }>;
+
+/** One item in words. `paysWords` says who pays for a login that took over, where the reader knows. */
+export function attentionWords(item: AttentionItem, now: number, projectName: (projectId: string) => string | null, paysWords: (item: TookOver) => string | null = () => null): NeedsYouWords {
   const inProject = (projectId: string) => {
     const name = projectName(projectId);
     return name === null ? 'In a project you can’t see here.' : `In ${name}.`;
@@ -328,13 +331,16 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     }
-    case 'agent_took_over':
+    case 'agent_took_over': {
+      const named = (agent: string, login: string) => (item.from === item.to ? `${harnessLabel(agent)} (${login})` : harnessLabel(agent));
+      const [from, to] = [named(item.from, item.fromLogin), named(item.to, item.toLogin)];
+      const pays = paysWords(item);
       return {
-        title: item.since === null ? `${harnessLabel(item.to)} has taken over from ${harnessLabel(item.from)} on ${item.runnerName}`
-          : `${harnessLabel(item.to)} took over from ${harnessLabel(item.from)} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
-        detail: `${item.words} Work now uses ${item.payer === null ? `${harnessLabel(item.to)} on ${item.runnerName}` : payerWords(item.to, item.payer, item.runnerName)}, for ${listed(item.tasks.map(agentWorkKind))}.`,
+        title: item.since === null ? `${to} has taken over from ${from} on ${item.runnerName}` : `${to} took over from ${from} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
+        detail: `${item.words} Work now uses ${item.toLogin}, ${pays === null ? '' : `${pays}, `}instead of ${item.fromLogin}. This is for ${listed(item.tasks.map(agentWorkKind))}.`,
         action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
+    }
     case 'access_key_expiring':
       return {
         title: `${item.label === null ? 'An access key' : `Access key “${item.label}”`} expires ${inDays(item.expiresAt, now)}`,

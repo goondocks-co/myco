@@ -45,6 +45,8 @@ export const needsUpdate = (record: Pick<RunnerFleetRecord, 'capabilities'> | un
 /** The runners a list is for: one runner's own, or every runner that has none of its own. */
 export const runnersOf = (list: AgentsList, scope: string | null): RunnerOnList[] =>
   list.runners.filter((runner) => (scope === null ? !runner.ownList : runner.id === scope));
+/** Where a runner's own list sits on Settings › Agents. */
+export const ownListAnchor = (runnerId: string): string => `agents-${runnerId}`;
 export const entriesOf = (list: AgentsList, scope: string | null): AgentEntry[] => (scope === null ? list.entries : list.ownLists[scope] ?? []);
 export const loginOf = (list: AgentsList, entry: AgentEntry): Login | undefined => list.logins.find((login) => login.id === entry.loginId);
 
@@ -104,14 +106,13 @@ export function standingOf(entry: AgentEntry, runners: readonly RunnerOnList[], 
   };
 }
 
-/** Each entry of its list a runner can't use now, by name, with why. */
-export function runnerProblems(list: AgentsList, runnerId: string): string[] {
-  const runner = list.runners.find((each) => each.id === runnerId);
-  const entries = entriesOf(list, runner?.ownList ? runnerId : null);
-  return (runner?.standings ?? []).flatMap((standing) => {
-    const entry = entries.find((each) => each.id === standing.entryId);
-    return entry === undefined || standing.problem === null ? [] : [`${entryName(list, entry, entries)}: ${standing.problem.words}`];
-  });
+/** Who pays for the login that took over on a runner, in words, or null while the list is not read or doesn't say. */
+export function takenOverPays(list: AgentsList | undefined, moved: { runnerId: string; to: string; toLogin: string }): string | null {
+  if (list === undefined) return null;
+  const own = list.runners.find((runner) => runner.id === moved.runnerId)?.ownList === true;
+  const logins = entriesOf(list, own ? moved.runnerId : null).filter((entry) => entry.agent === moved.to).map((entry) => loginOf(list, entry));
+  const pays = new Set(logins.filter((login) => login?.name === moved.toLogin).map((login) => login!.pays));
+  return pays.size === 1 ? PAYS_WORDS[[...pays][0]!] : null;
 }
 
 /** The rule work follows, above the list it is about. */

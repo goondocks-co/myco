@@ -2,9 +2,8 @@ import { useState } from 'react';
 import type { AgentsList, Login } from '@goondocks/myco-shared/agents-list';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { harnessesReading, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
-import { ActionLink, Button } from '../../../design';
+import { Button } from '../../../design';
 import { harnessLabel } from '../../../lib/harness';
-import { AGENTS_ADDRESS } from '../../../routes/nav';
 import { listed, whenWithTime } from '../../today/words';
 import { AgentDialog, type AgentTask } from '../agents/AgentDialog';
 import { useListChanges } from '../agents/use-list-changes';
@@ -12,9 +11,14 @@ import { capital, endWords, entriesOf, loginIsTheProblem, PAYS_WORDS } from '../
 import { ConnectionRow } from './ConnectionRow';
 import type { SecretRow } from './wire';
 
-/** Whether a stored key an agent reads is one of the logins already listed: for the same provider, with the same first and last characters. */
-export const loginHolds = (logins: readonly Login[], secret: SecretRow): boolean => secret.maskedValue !== null
-  && harnessesReading(secret.name as SecretSlotName).some((agent) => logins.some((login) => login.provider === HARNESS_CREDENTIALS[agent]?.provider && login.masked === secret.maskedValue));
+/** Whether an agent on some list uses a login; one that none does is a stored key, with its row among the keys. */
+const doesAgentWork = (login: Login): boolean => login.usedBy.entries.length > 0;
+
+/** Whether a stored key is the login of an agent, and so has its row already: for the same provider, with the same first and last characters. */
+export function loginHolds(logins: readonly Login[], secret: SecretRow): boolean {
+  const providers = [secret.name, ...harnessesReading(secret.name as SecretSlotName).map((agent) => HARNESS_CREDENTIALS[agent]?.provider)];
+  return secret.maskedValue !== null && logins.some((login) => doesAgentWork(login) && providers.includes(login.provider) && login.masked === secret.maskedValue);
+}
 
 /** Every place a login is used: an agent, on the server's list or on one runner's own. */
 function usesOf(list: AgentsList, login: Login) {
@@ -32,9 +36,9 @@ export function LoginRows({ list }: { list: AgentsList }) {
   const now = Date.now();
   return (
     <>
-      {list.logins.map((login) => {
+      {list.logins.filter(doesAgentWork).map((login) => {
         const uses = usesOf(list, login);
-        const used = [...uses.map(({ entry, on }) => `${harnessLabel(entry.agent)}${on === null ? '' : ` on ${on}`}`), ...login.usedBy.other];
+        const used = [...uses.map(({ entry, on }) => `${harnessLabel(entry.agent)}${on === null ? '' : ` on ${on}`}`), ...login.usedBy.other.map((use) => use.charAt(0).toLowerCase() + use.slice(1))];
         const standings = list.runners.flatMap((runner) => runner.standings).filter((standing) => uses.some(({ entry }) => entry.id === standing.entryId));
         const failed = standings.find((standing) => standing.state === 'cannot' && standing.problem !== null && loginIsTheProblem(standing));
         const problem = !login.readable ? 'This server can no longer open it. Give it a new one.' : failed?.problem?.words ?? null;
@@ -44,15 +48,14 @@ export function LoginRows({ list }: { list: AgentsList }) {
             key={login.id}
             kind="login"
             label={login.name}
-            use={`${used.length === 0 ? 'Nothing uses it now' : `Used by ${listed(used)}`}. ${capital(PAYS_WORDS[login.pays])}. ${login.lastWorkedAt === null ? 'Not tried yet.' : `Last worked ${whenWithTime(login.lastWorkedAt, now)}.`}`}
+            use={`Used by ${listed(used)}. ${capital(PAYS_WORDS[login.pays])}. ${login.lastWorkedAt === null ? 'Not tried yet.' : `Last worked ${whenWithTime(login.lastWorkedAt, now)}.`}`}
             status={problem !== null ? { words: 'Can’t be used', tone: 'bad' } : login.lastWorkedAt === null ? { words: 'Not tried yet', tone: 'neutral' } : { words: 'Working', tone: 'ok' }}
             note={<>
               {login.masked !== null && <p className="t-mono">{login.masked}</p>}
               {problem !== null && <p className="t-small text-bad">{problem}</p>}
               {ends !== null && <p className="t-small text-warn">{ends}</p>}
             </>}
-            actions={uses.length === 0 ? <ActionLink to={AGENTS_ADDRESS}>Open Agents</ActionLink>
-              : uses.map(({ scope, entry, on }) => (
+            actions={uses.map(({ scope, entry, on }) => (
                 <Button key={`${scope} ${entry.id}`} size="sm" aria-label={`Replace ${login.name} for ${harnessLabel(entry.agent)}${on === null ? '' : ` on ${on}`}`} onClick={() => setTask({ mode: 'login', scope, entry, everywhere: true })}>
                   {uses.length === 1 ? 'Replace' : `Replace for ${harnessLabel(entry.agent)}${on === null ? '' : ` on ${on}`}`}
                 </Button>
