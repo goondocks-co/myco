@@ -1,3 +1,4 @@
+import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, type TestReport } from '@goondocks/myco-shared/agents-list';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { memberMask } from '../member/capture-mask.js';
 import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
@@ -63,6 +64,11 @@ import { modelCatalogs, type ListModels } from './catalogs.js';
 import { listModels } from './models.js';
 import type { KeepAwake } from './keep-awake.js';
 import { StepLog } from './steps.js';
+import { claimedTestOf, runAgentTest, type ClaimedTest } from './agent-test.js';
+import type { RunLogin } from './events.js';
+import { namedLoginOf, resolveLogin, type NamedLogin } from './run-login.js';
+import { runnerLogins } from './runner-logins.js';
+import { signInTurns, SIGN_IN_TURNS_DIRNAME } from './sign-in-turns.js';
 import { runToolUse } from './tool-use.js';
 import { deliverStepOutbox, pendingStepOutboxes, removeEmptyOutbox, STEP_OUTBOX_DIRNAME, sweepStepOutbox, writeStepOutbox, type PageDelivery } from './step-outbox.js';
 
@@ -80,6 +86,8 @@ interface ClaimedRun {
   runToken: string;
   attemptId?: string;
   credentialEnv: Record<string, string>;
+  /** The login the job runs on; absent where the claim names none. */
+  login?: NamedLogin;
   profile?: ExecutionProfile;
   /** The run's own budget, as the Deployment decided it. The worker records it; the Deployment enforces it through the sweep. */
   timeoutSeconds: number;
@@ -118,6 +126,8 @@ export interface WorkerOptions {
   stepRoot?: string;
   /** Where the words behind a failed run's coded reason are kept on this machine (`diagnostic-log.ts`); where none is named, they are kept nowhere. */
   diagnosticRoot?: string;
+  /** Where the sign-ins this runner holds itself are kept (`runner-logins.ts`). Defaults to `.logins` inside `runRoot`. */
+  loginRoot?: string;
   /** Only these harnesses are offered, where the caller names any. */
   only?: readonly string[];
   /** Stop after one run rather than polling forever. */
@@ -385,6 +395,9 @@ const within = (signal: AbortSignal, ms: number): AbortSignal => AbortSignal.any
 const leaseDeadline = (sentAt: number, leaseMs: unknown): number =>
   typeof leaseMs === 'number' && Number.isFinite(leaseMs) && leaseMs > 0 ? sentAt + leaseMs : Number.POSITIVE_INFINITY;
 
+/** How often a test's ending is sent to a Deployment that can't be reached. */
+const TEST_REPORT_ATTEMPTS = 5;
+
 /** What a worker keeps only until a Deployment tells it otherwise, which is on its first answer. */
 const DEFAULT_HEARTBEAT_MS = 30_000;
 
@@ -420,7 +433,7 @@ const asRun = (value: unknown): ClaimedRun | null => {
   try { if (typeof Reflect.get(value, 'runContext') === 'string') context = JSON.parse(Reflect.get(value, 'runContext')) ?? {}; } catch { /* An older claim can omit its context. */ }
   const allowance = run.preparationTimeoutMs ?? context.preparationTimeoutMs;
   if (allowance !== undefined && (typeof allowance !== 'number' || !Number.isSafeInteger(allowance) || allowance < 0)) return null;
-  return { ...run, preparationTimeoutMs: allowance as number | undefined, repository, instructions: typeof run.instructions === 'string' ? run.instructions : null };
+  return { ...run, login: namedLoginOf(run.login), preparationTimeoutMs: allowance as number | undefined, repository, instructions: typeof run.instructions === 'string' ? run.instructions : null };
 };
 
 interface AttemptLease {
@@ -538,7 +551,7 @@ function loginMissingForRun(code: RunDiagnosticCode | null, run: ClaimedRun): bo
  * success.
  */
 async function drive(
-  options: WorkerOptions, run: ClaimedRun, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
+  options: WorkerOptions, run: ClaimedRun, login: RunLogin | undefined, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
 ): Promise<{ status: FinishedRunStatus; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null }> {
   const clock = options.clock ?? Date.now;
   // A claim answered after its own lease ran out — its answer held up by a
@@ -657,7 +670,7 @@ async function drive(
       if (clock() >= lease.deadline) { lost = true; stopping.abort(); }
       stopping.signal.throwIfAborted();
       return driver.run({
-        prompt, scratchDir, mcpConfigPath, mycoHome: options.reportHome, credentialEnv: run.credentialEnv,
+        prompt, scratchDir, mcpConfigPath, mycoHome: options.reportHome, credentialEnv: run.credentialEnv, login,
         profile: run.profile,
         singleAnswer,
         sourceReadOnly: checkout !== undefined,
@@ -821,9 +834,14 @@ function runDiagnosticSecrets(options: WorkerOptions, run: ClaimedRun): string[]
 function keepRunDiagnostic(options: WorkerOptions, run: ClaimedRun, error: string, detail: string): void {
   const root = options.diagnosticRoot;
   options.log(`run ${run.id} failed: ${error}${root === undefined ? '' : `; what was said is kept in ${root}`}`);
+  keepDiagnosticWords(options, run, error, detail, runDiagnosticSecrets(options, run));
+}
+
+function keepDiagnosticWords(options: WorkerOptions, run: Pick<ClaimedRun, 'id' | 'harness'>, error: string, detail: string, secrets: string[]): void {
+  const root = options.diagnosticRoot;
   if (root === undefined) return;
   try {
-    keepDiagnostic(root, { runId: run.id, harness: run.harness, error, detail }, (options.clock ?? Date.now)(), { secrets: runDiagnosticSecrets(options, run) });
+    keepDiagnostic(root, { runId: run.id, harness: run.harness, error, detail }, (options.clock ?? Date.now)(), { secrets });
   } catch (error) {
     options.log(`could not keep the diagnostics of ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1031,10 +1049,13 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
     return detected;
   }, clock });
   const startedHarnesses = new Set<string>();
+  const logins = runnerLogins(options.loginRoot ?? join(options.runRoot, '.logins'));
+  // Every worker on this machine waits in one folder of locks, whichever server it serves.
+  const takeTurn = signInTurns(options.lockDir === null ? join(options.runRoot, `.${SIGN_IN_TURNS_DIRNAME}`) : join(options.lockDir, SIGN_IN_TURNS_DIRNAME));
   const catalogs = modelCatalogs({
     harnesses: [],
     issueOrder: (floor) => issueReportOrder(options.reportHome ?? resolveMycoHome(), deploymentKeyFor(options.serverUrl), floor),
-    list: options.listModels ?? ((ids, signal) => listModels(ids, options.runRoot, signal, clock)),
+    list: options.listModels ?? ((ids, signal) => listModels(ids, options.runRoot, signal, clock, takeTurn)),
     send: (catalog) => post({ ...options, signal: within(options.signal, requestMs) }, '/worker/models', { catalog }),
     log: options.log,
     clock,
@@ -1142,7 +1163,11 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       const signature = JSON.stringify({ harnesses, withheld });
       if (advertisesCatalog) catalogs.due();
       const claimSentAt = (options.clock ?? Date.now)();
-      const answer = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, '/worker/claim', { harnesses, capabilities: [...WORKER_CAPABILITIES] }));
+      const answer = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, '/worker/claim', {
+        harnesses, capabilities: [...WORKER_CAPABILITIES, NAMED_LOGIN_CAPABILITY, AGENT_TEST_CAPABILITY,
+          ...(harnesses.some((h) => h.installed && h.unavailableReason !== 'installation_refused' && driverFor(h.id)?.signIn?.offered(h.version) === true) ? [RUNNER_SIGN_IN_CAPABILITY] : [])],
+        signIns: logins.held(),
+      }));
       if (answer.kind !== 'answered') detection.invalidate();
       if (answer.kind === 'refused') {
         if (answer !== RUNNER_REMOVAL) options.log(`the Deployment refused the claim: ${answer.code}${answer.detail === '' ? '' : ` — ${answer.detail}`}`);
@@ -1166,6 +1191,10 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       if (!attached) { attached = true; options.onAttached?.(); }
 
       const claim = answer.body;
+      if (Array.isArray(claim.removedLogins)) {
+        const removed = logins.remove(claim.removedLogins.filter((id): id is string => typeof id === 'string'));
+        if (removed.length > 0) options.log(`deleted ${removed.length} sign-in${removed.length === 1 ? '' : 's'} the server no longer holds`);
+      }
       if (claim.claimed !== true) {
         // Said once per change rather than once per poll. `no_work` is an idle
         // queue and `no_harness` is work this worker cannot run — actionable, and
@@ -1178,6 +1207,15 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       }
       waiting = null;
 
+      if (claim.test !== undefined) {
+        requestMs = waitOf(claim.heartbeatMs, DEFAULT_HEARTBEAT_MS);
+        const test = claimedTestOf(claim.test, claim.credentialEnv);
+        if (test === null) {
+          options.log('the Deployment answered a test this runner can\'t read; it is left to the Deployment');
+          await pause(options.pollIdleMs);
+        } else if (await runTest(test)) return { driven, refused: RUNNER_REMOVED_CODE };
+        continue;
+      }
       const run = asRun(claim.run);
       if (run === null) {
         options.log('the Deployment answered a claim naming no run');
@@ -1194,7 +1232,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           options.onClaim?.();
           const firstRun = !startedHarnesses.has(run.harness);
           startedHarnesses.add(run.harness);
-          outcome = await drive({ ...options, signal: lease.signal }, run, lease, wake, { steps: answer.steps, repositoryFailure: answer.repositoryFailure }, firstRun ? async () => {
+          outcome = await driveInTurn({ ...options, signal: lease.signal }, run, lease, { steps: answer.steps, repositoryFailure: answer.repositoryFailure }, firstRun ? async () => {
             detection.invalidate();
             const fresh = await detection.read();
             return fresh.some((harness) => harness.id === run.harness && harness.installed && harness.authenticated);
@@ -1205,9 +1243,10 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           outcome = { status: 'failed', error: coded, identity: { status: 'unknown', reason: 'worker_failure' } };
         }
         if (outcome.status === runStatus.key.failed) {
-          if (loginMissingForRun(runErrorDiagnostic(outcome.error ?? ''), run)) detection.loginMissing(run.harness, Object.keys(run.credentialEnv).length > 0 ? 'stored' : 'own');
+          const loginMissing = loginMissingForRun(runErrorDiagnostic(outcome.error ?? ''), run);
+          if (loginMissing) loginRefused(run.harness, run.login, Object.keys(run.credentialEnv).length > 0);
           else detection.invalidate();
-        }
+        } else if (outcome.status === runStatus.key.completed) loginAccepted(run.harness, run.login);
         if (lease.runnerRemoved) return { driven, refused: RUNNER_REMOVED_CODE };
         // Only the current lease owner reports the attempt's outcome.
         if (outcome.status === 'settled') {
@@ -1247,6 +1286,65 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       if (options.once === true) return { driven, refused: null };
     }
     return { driven, refused: null };
+  }
+
+  /** A provider refused this login: the runner's own sign-in is reported as ended, and the machine's sign-in is offered as missing. */
+  function loginRefused(harness: string, login: NamedLogin, stored: boolean): void {
+    if (login === undefined) { detection.loginMissing(harness, stored ? 'stored' : 'own'); return; }
+    if (login !== 'unreadable' && login.kind === 'machine-sign-in') { detection.loginMissing(harness, 'own'); return; }
+    // Another login says nothing about the machine's sign-in, so the agent stays offered for the others.
+    if (login !== 'unreadable' && login.kind === 'runner-sign-in') logins.observed(harness, login.id, false);
+    detection.invalidate();
+  }
+
+  function loginAccepted(harness: string, login: NamedLogin): void {
+    if (login === undefined || login === 'unreadable') return;
+    if (login.kind === 'runner-sign-in') logins.observed(harness, login.id, true);
+    if (login.kind === 'machine-sign-in') detection.loginAccepted(harness);
+  }
+
+  /** Drive a run on the login it names, once it is its turn there. The run's budget starts with its turn; its lease is held through the wait. */
+  async function driveInTurn(attempt: WorkerOptions, run: ClaimedRun, lease: AttemptLease, features: Parameters<typeof drive>[5], recheckLogin: Parameters<typeof drive>[6]): ReturnType<typeof drive> {
+    const harness = harnessById(run.harness);
+    // A harness this worker has no facts of is refused by `drive`, which says so.
+    const resolved = harness === null ? { credentialEnv: run.credentialEnv, turnOn: null } : resolveLogin(harness, run.login, run.credentialEnv ?? {}, logins);
+    if (resolved === null) {
+      options.log(`run ${run.id} failed before its harness started: the login it names can't be used on this runner`);
+      return { status: 'failed', error: harnessStoppedError('error', { code: 'login_missing' }), identity: { status: 'unknown', reason: 'harness_not_started' } };
+    }
+    run.credentialEnv = resolved.credentialEnv;
+    const release = resolved.turnOn === null ? () => {}
+      : await takeTurn(resolved.turnOn, lease.signal, () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
+    if (release === null) return { status: 'lost', error: null };
+    try { return await drive(attempt, run, resolved.login, lease, wake, features, recheckLogin); } finally { release(); }
+  }
+
+  /** Run one claimed test and report it. True where the server's answer is that it has removed this runner. */
+  async function runTest(test: ClaimedTest): Promise<boolean> {
+    options.log(`testing ${test.agent}`);
+    let runnerRemoved = false;
+    const report = async (body: TestReport): Promise<boolean> => {
+      for (let attempt = 1; ; attempt += 1) {
+        const answer = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, `/worker/agent-tests/${encodeURIComponent(test.testId)}`, body));
+        if (answer === RUNNER_REMOVAL) runnerRemoved = true;
+        if (answer.kind !== 'unreachable') return answer.kind === 'answered' && answer.body.held !== false;
+        // A step not told is told with the next; only the ending is sent again.
+        if (body.state === 'running' || attempt >= TEST_REPORT_ATTEMPTS || options.signal.aborted) return true;
+        await pause(retryWaitOf(answer, options.pollIdleMs));
+      }
+    };
+    const releaseAwake = options.keepAwake?.() ?? (() => {});
+    try {
+      const { problem, accepted } = await runAgentTest(test, {
+        runRoot: options.runRoot, mycoHome: options.reportHome, logins, takeTurn, detect: () => detection.read(), report, signal: options.signal, within, clock,
+        beat: (again) => { const beating = setInterval(again, requestMs); return () => clearInterval(beating); },
+        keep: (error, detail) => keepDiagnosticWords(options, { id: test.testId, harness: test.agent }, error, detail, Object.values(test.credentialEnv)),
+      });
+      if (accepted === true) loginAccepted(test.agent, test.login);
+      if (accepted === false) loginRefused(test.agent, test.login, false);
+      options.log(problem === null ? `${test.agent} works with the login tested` : `the test of ${test.agent} failed: ${problem}`);
+    } finally { releaseAwake(); }
+    return runnerRemoved;
   }
 
   /**

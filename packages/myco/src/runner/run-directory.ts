@@ -19,11 +19,13 @@ const PENDING_DISCARDS = new Set<string>();
 
 export type RunDirectoryIdentity =
   | { purpose: 'attempt'; runId: string; attemptId?: string; projectId: string; serverUrl: string }
-  | { purpose: 'model-listing'; harnessId: string };
+  | { purpose: 'model-listing'; harnessId: string }
+  | { purpose: 'agent-test'; testId: string };
 
 type RecordedIdentity =
   | { purpose: 'attempt'; runId: string; attemptId: string | null; projectId: string; deploymentKey: string }
-  | { purpose: 'model-listing'; harnessId: string };
+  | { purpose: 'model-listing'; harnessId: string }
+  | { purpose: 'agent-test'; testId: string };
 
 type RunDirectoryManifest = RecordedIdentity & {
   version: typeof MANIFEST_VERSION | typeof LEGACY_MANIFEST_VERSION;
@@ -37,7 +39,8 @@ type RunDirectoryManifest = RecordedIdentity & {
   processGroups: number[];
 };
 
-const VALID_IDENTITY = /^[A-Za-z0-9._-]{1,128}$/;
+/** An id a run directory can be named after. */
+export const VALID_IDENTITY = /^[A-Za-z0-9._-]{1,128}$/;
 
 function absent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -70,7 +73,8 @@ function manifestAt(path: string): RunDirectoryManifest | null {
     ? typeof manifest.runId === 'string' && VALID_IDENTITY.test(manifest.runId)
       && typeof manifest.projectId === 'string' && typeof manifest.deploymentKey === 'string'
       && (manifest.attemptId === null || typeof manifest.attemptId === 'string')
-    : manifest.purpose === 'model-listing' && typeof manifest.harnessId === 'string' && VALID_IDENTITY.test(manifest.harnessId);
+    : manifest.purpose === 'model-listing' ? typeof manifest.harnessId === 'string' && VALID_IDENTITY.test(manifest.harnessId)
+      : manifest.purpose === 'agent-test' && typeof manifest.testId === 'string' && VALID_IDENTITY.test(manifest.testId);
   const stableIdentity = typeof manifest.machineId === 'string' && manifest.machineId.length > 0;
   const ownerValid = manifest.version === MANIFEST_VERSION ? stableIdentity
     : manifest.version === LEGACY_MANIFEST_VERSION && (stableIdentity
@@ -192,14 +196,14 @@ function removeManifestAndDirectory(path: string, manifest: RunDirectoryManifest
 
 /** Allocate ownership before any run credential or harness configuration is written. */
 export function allocateRunDirectory(root: string, identity: RunDirectoryIdentity): string {
-  const id = identity.purpose === 'attempt' ? identity.runId : identity.harnessId;
+  const { id, prefix } = identity.purpose === 'attempt' ? { id: identity.runId, prefix: '' }
+    : identity.purpose === 'model-listing' ? { id: identity.harnessId, prefix: 'models-' } : { id: identity.testId, prefix: 'test-' };
   if (!VALID_IDENTITY.test(id)) throw new Error('Invalid run directory identity.');
   const recorded: RecordedIdentity = identity.purpose === 'attempt'
     ? { purpose: identity.purpose, runId: identity.runId, attemptId: identity.attemptId ?? null,
       projectId: identity.projectId, deploymentKey: createHash('sha256').update(identity.serverUrl).digest('hex') }
     : identity;
-  const prefix = identity.purpose === 'attempt' ? id : `models-${id}`;
-  const path = fs.mkdtempSync(join(root, `${prefix}-`));
+  const path = fs.mkdtempSync(join(root, `${prefix}${id}-`));
   try {
     fs.chmodSync(path, 0o700);
     writeManifest(path, {

@@ -275,13 +275,13 @@ export async function* turnOver(
   }
   try {
     const initialized = await connection.call('initialize', { protocolVersion: 1, clientCapabilities: {} });
-    const listed = await listTools(server, AbortSignal.any([signal, AbortSignal.timeout(RUN_TOOLS_TIMEOUT_MS)]));
+    const listed: RunTools = server === null ? { ok: true, names: new Set() } : await listTools(server, AbortSignal.any([signal, AbortSignal.timeout(RUN_TOOLS_TIMEOUT_MS)]));
     if (!listed.ok) {
       yield { kind: 'ended', stop: 'error', detail: `the run's tools could not be listed: ${listed.reason}`, code: 'tools_unlisted' };
       return;
     }
     tools = listed.names;
-    const session = await connection.call('session/new', { cwd: grant.source?.root ?? spec.scratchDir, mcpServers: [acpServerOf(server)] });
+    const session = await connection.call('session/new', { cwd: grant.source?.root ?? spec.scratchDir, mcpServers: server === null ? [] : [acpServerOf(server)] });
     const refusedSession = recordOf(session.error);
     if (refusedSession !== null) {
       yield { kind: 'ended', stop: 'error', detail: `the harness refused the session: ${errorWords(refusedSession)} ${detailOnFailure()}`.trim() };
@@ -346,10 +346,12 @@ function errorWords(error: Record<string, unknown>): string {
   return [stringOf(error.message) ?? 'no reason given', ...(cause === '' ? [] : [cause])].join(': ');
 }
 
-/** The run's server, as its MCP configuration names it. */
-function runServerOf(spec: RunSpec): RunServer {
+/** The run's server, as its MCP configuration names it; null for a start whose configuration names none. */
+function runServerOf(spec: RunSpec): RunServer | null {
   const config = JSON.parse(readFileSync(spec.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, RunServer> };
-  const { url, headers } = config.mcpServers[MCP_SERVER_NAME]!;
+  const server = config.mcpServers[MCP_SERVER_NAME];
+  if (server === undefined) return null;
+  const { url, headers } = server;
   return { url, headers, mycoHome: spec.mycoHome };
 }
 
@@ -366,7 +368,7 @@ function acpServerOf(server: RunServer): Record<string, unknown> {
 /** Build the same run-agent configuration for a run or a model listing. */
 function acpLaunch(harness: Harness, spec: LaunchSpec): { launch: Launch; asking: RunAsking } {
   const asking = runAsking(harness, runAgentName(), spec.profile);
-  return { asking, launch: { env: { ...spec.credentialEnv, ...asking.env }, omitInherited: harness.omitInherited ?? [] } };
+  return { asking, launch: { program: { command: commandOf(harness).command }, env: { ...spec.credentialEnv, ...asking.env }, omitInherited: harness.omitInherited ?? [] } };
 }
 
 export function acpDriver(id: string): Driver {

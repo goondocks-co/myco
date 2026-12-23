@@ -378,7 +378,8 @@
           "OPENAI_API_KEY",
           "tokens",
           "personal_access_token"
-        ]
+        ],
+        "oneAtATime": true
       },
       "isolation": {
         "kind": "home",

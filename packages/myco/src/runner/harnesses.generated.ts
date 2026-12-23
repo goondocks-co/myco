@@ -355,7 +355,8 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
         "OPENAI_API_KEY",
         "tokens",
         "personal_access_token"
-      ]
+      ],
+      "oneAtATime": true
     }
   },
   {

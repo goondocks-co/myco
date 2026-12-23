@@ -5,6 +5,7 @@ import path from 'node:path';
 import { listDeploymentMemberships } from '@myco/member/registry.js';
 import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, removeRunnerRecord, runnerDir, withRunnerLock } from '../runner/runner-registry.js';
+import { removeRunnerLogins } from '../runner/runner-logins.js';
 import { queueRunnerTaskRefresh } from '../runner/update.js';
 import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
@@ -174,6 +175,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
           const service = uninstallWorkerService(target, options);
           const serviceWords = service.removed ? 'runner service stopped and removed' : 'no runner service was installed';
           if (removed) {
+            removeRunnerLogins(runnerDir(url, mycoHome));
             removeRunnerRecord(lock);
             out(`${url}: ${serviceWords}. Cleared the local runner registration and its credential. Register again with \`myco runner register ${url}\`.`);
           } else if (service.removed || !deps.silentAbsentUninstall) {

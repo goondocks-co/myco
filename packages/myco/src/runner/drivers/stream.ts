@@ -23,6 +23,9 @@ export interface Started {
   dispose: () => Promise<void>;
 }
 
+/** A harness started with `converse`, which can be written to while it runs. */
+export interface Conversing extends Started { send: (line: string) => void }
+
 /** How much of what a harness writes to stderr a worker holds. */
 export const MAX_STDERR_CHARS = 64 * 1024;
 
@@ -34,23 +37,22 @@ export function launchEnvironment(env: Record<string, string>, omitInherited: re
   return { ...withoutOmitted(process.env, omitInherited), ...env };
 }
 
-export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[]; argv0?: string }): Started {
+export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[]; argv0?: string; /** Keep its input open for `send`. */ converse?: boolean }): Conversing {
   const owner = spawnOwnedGroup(command, args, {
     cwd: options.cwd,
     env: launchEnvironment(options.env, options.omitInherited),
-    stdio: [options.prompt === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    stdio: [options.prompt === undefined && options.converse !== true ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     ...(options.argv0 === undefined ? {} : { argv0: options.argv0 }),
   }, options.signal);
   const { child, exit, dispose } = owner;
   let errors = '';
   let ended: string | null = null;
-  if (options.prompt !== undefined) {
-    child.stdin?.on('error', (error) => { errors = heldStderr(errors, `\nwriting to the harness failed: ${error.message}`); });
-    child.stdin?.end(options.prompt, 'utf8');
-  }
+  child.stdin?.on('error', (error) => { errors = heldStderr(errors, `\nwriting to the harness failed: ${error.message}`); });
+  if (options.prompt !== undefined) child.stdin?.end(options.prompt, 'utf8');
   child.stderr?.setEncoding('utf8');
   child.stderr?.on('data', (chunk: string) => { errors = heldStderr(errors, chunk); });
   const kill = (): void => { void dispose(); };
+  const send = (line: string): void => { child.stdin?.write(`${line}\n`); };
   child.once('exit', (_code, signal) => { ended = signal; });
 
   async function* lines(): AsyncIterable<string> {
@@ -75,7 +77,7 @@ export function startHarness(command: string, args: readonly string[], options: 
     if (held.trim().length > 0) yield held.trim();
   }
 
-  return { lines: lines(), errorText: () => errors, exit, signal: () => ended, kill, dispose };
+  return { lines: lines(), errorText: () => errors, send, exit, signal: () => ended, kill, dispose };
 }
 
 /** One JSON value per line, skipping anything a harness writes that is not one. */

@@ -188,6 +188,7 @@
     "tests/member/root-identity.test.ts": 13438,
     "tests/member/routed-layout.test.ts": 537,
     "tests/member/routing-isolation.test.ts": 13860,
+    "tests/member/runner-named-logins.test.ts": 3700,
     "tests/member/server-url.test.ts": 160,
     "tests/member/session-end-budget.test.ts": 12720,
     "tests/member/session-reconcile.test.ts": 371,

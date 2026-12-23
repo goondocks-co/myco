@@ -13,6 +13,7 @@ import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { keepMachineAwake } from '../runner/keep-awake.js';
 import { CLAIM_IDLE_POLL_MS, runWorker } from '../runner/loop.js';
+import { RUNNER_LOGINS_DIRNAME } from '../runner/runner-logins.js';
 import { sameProgram } from '../runner/program.js';
 import { getPluginVersion } from '../version.js';
 import { workerLogLine } from '../runner/log.js';
@@ -184,6 +185,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     runRoot: path.join(dir, RUNS_DIRNAME),
     stepRoot: path.join(dir, STEPS_DIRNAME),
     diagnosticRoot: path.join(dir, DIAGNOSTICS_DIRNAME),
+    loginRoot: path.join(dir, RUNNER_LOGINS_DIRNAME),
     keepAwake: keepMachineAwake,
     ...(only.length === 0 ? {} : { only }),
     ...(flags.get('once') === 'true' ? { once: true } : {}),
