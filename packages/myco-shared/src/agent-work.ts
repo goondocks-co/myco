@@ -48,13 +48,13 @@ export function passedAgent(reason: string, place: HoldPlace): PassedAgent {
 
 /**
  * Who pays for a run in words that claim no more than is known: a machine sign-in may be a plan or a metered key, and a
- * stored credential is named by its kind only where the server knows it, with nothing said about billing.
+ * stored key is named by its kind only where the server knows it, with nothing said about billing.
  */
 export function payerWords(agent: string, payer: RunnerSignInSource, runner: string, kind?: HarnessCredentialKind | null): string {
   if (payer === 'own') return `the ${harnessName(agent)} sign-in on ${runner}`;
   const slot = HARNESS_CREDENTIALS[agent]?.slot;
-  const what = kind === 'subscription' ? 'subscription token' : kind === 'api-key' ? 'API key' : 'credential';
-  return slot == null ? 'a stored credential' : `the stored ${secretSlotLabel(slot)} ${what}`;
+  const what = kind === 'subscription' ? 'subscription token' : kind === 'api-key' ? 'API key' : 'key';
+  return slot == null ? 'a stored key' : `the stored ${secretSlotLabel(slot)} ${what}`;
 }
 
 /** Whether one chosen agent, tried by itself, could take learning on a runner now: who would pay, or why not. */
