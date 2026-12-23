@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Play } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import {
-  Avatar, Button, Card, CommandBlock, ConfirmDialog, CopyButton, DayGroup, Dialog, DialogContent, DialogFooter, DialogTrigger,
+  Avatar, Button, Card, Choice, ChoiceGroup, CommandBlock, ConfirmDialog, CopyButton, DayGroup, Dialog, DialogContent, DialogFooter, DialogTrigger,
   ActionLink, Disclosure, EmptyState, ErrorState, ExternalLink, FactRow, FactsPanel, FilterBar, HealthDot, IconButton, Input, Kbd, LaneTimeline, Link, ListRow,
-  LoadingState, Lightbox, MoreMenu, SearchableSelect, SearchCommand, SlideOver, useSearchShortcut, SearchInput, Select, ShowMore, Stat, StatusChip, Switch, Tabs, TabsContent,
+  LoadingState, Lightbox, MoreMenu, NoteBar, SearchableSelect, SearchCommand, SlideOver, useSearchShortcut, SearchInput, Select, ShowMore, Stat, StatusChip, Switch, Tabs, TabsContent,
   TabsList, TabsTrigger, Textarea, TypeChip, tapTarget,
 } from '../index';
 
@@ -99,6 +99,8 @@ export function Specimen() {
   const [project, setProject] = useState('myco');
   const [learning, setLearning] = useState(true);
   const [titling, setTitling] = useState(false);
+  const [place, setPlace] = useState('last');
+  const [noted, setNoted] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [panel, setPanel] = useState(false);
   const [panelConfirm, setPanelConfirm] = useState(false);
@@ -238,6 +240,13 @@ export function Specimen() {
               <Switch id="switch-titling" checked={titling} onCheckedChange={setTitling} />
             </div>
           </Card>
+          <ChoiceGroup legend="Where on the list?">
+            <Choice name="place" value="last" title="Backup" detail="Used only when those above it can’t run." picked={place === 'last'} onPick={() => setPlace('last')} />
+            <Choice name="place" value="first" title="First" detail="Does the work from now on." picked={place === 'first'} onPick={() => setPlace('first')} />
+            <Choice name="place" value="gone" title="Somewhere else" detail="Not found on homelab-mini. Install it there first." picked={false} disabled onPick={() => undefined} />
+          </ChoiceGroup>
+          <div><Button onClick={() => setNoted(true)}>Show a note</Button></div>
+          {noted && <NoteBar words="Moved up" onUndo={() => setNoted(false)} onDone={() => setNoted(false)} />}
         </Section>
 
         <Section id="filter" kicker="Patterns" title="The filter bar">

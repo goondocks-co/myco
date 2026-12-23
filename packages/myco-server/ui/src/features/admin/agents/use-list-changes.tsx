@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { AgentEntry, AgentsList, SaveAgents } from '@goondocks/myco-shared/agents-list';
-import { Button, ConfirmDialog } from '../../../design';
+import { ConfirmDialog, NoteBar } from '../../../design';
 import { saveRefusal, saveRefusalWords, useAgentsListNow, useSaveAgents } from '../../../hooks/use-agents';
 import { listed } from '../../today/words';
 import { entriesOf, runnersOf } from './words';
@@ -22,8 +22,6 @@ export interface ListChange {
 }
 
 interface Note { words: string; undo: { scope: string | null; entries: SavedEntries; revision: number } | null; key: number }
-/** How long the note with Undo stays when nobody points at it. */
-const NOTE_MS = 7_000;
 
 /**
  * Every change of a list goes through here: it is saved whole, a refusal is said in words, a login billed for use is
@@ -109,29 +107,4 @@ function billedLogins({ list, entries }: ListChange) {
   const known = [...list.entries, ...Object.values(list.ownLists).flat()];
   const used = new Set((entries ?? []).map((entry) => known.find((each) => each.id === entry.id)?.loginId));
   return list.logins.filter((login) => login.pays === 'use' && used.has(login.id));
-}
-
-/** A short note at the foot of the screen, with a way to undo what it says. It stays while it is pointed at or holds the focus. */
-function NoteBar({ words, onUndo, onDone }: { words: string; onUndo?: () => void; onDone: () => void }) {
-  const [held, setHeld] = useState(false);
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    if (held) return undefined;
-    const timer = setTimeout(() => done.current(), NOTE_MS);
-    return () => clearTimeout(timer);
-  }, [held]);
-  return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[80px] z-40 flex justify-center px-s4 sm:bottom-s6">
-      <div
-        role="status"
-        data-list-note=""
-        className="pointer-events-auto flex max-w-measure items-center gap-s4 rounded-control border border-line-strong bg-surface-3 px-s4 py-s2 t-body text-ink shadow-[var(--shadow-overlay)]"
-        onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
-      >
-        <span>{words}</span>
-        {onUndo !== undefined && <Button size="sm" onClick={onUndo}>Undo</Button>}
-      </div>
-    </div>
-  );
 }

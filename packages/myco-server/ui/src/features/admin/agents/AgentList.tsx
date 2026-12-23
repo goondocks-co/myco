@@ -53,8 +53,8 @@ export function AgentList({ list, scope, works, changes, onTask }: ListProps) {
           return (
             <li key={entry.id} className="flex flex-col gap-s3 px-s4 py-s4" data-agent-entry={entry.agent}>
               <div className="flex flex-col gap-s3 sm:flex-row sm:items-start sm:justify-between sm:gap-s4">
-                <div className="flex min-w-0 gap-s3">
-                  <span aria-hidden className={cn('inline-flex size-[28px] shrink-0 items-center justify-center rounded-pill border t-small font-medium', standing.doing ? 'border-primary bg-primary text-on-primary' : 'border-line-strong text-ink')}>{index + 1}</span>
+                <div className="flex min-w-0 gap-s4">
+                  <span aria-hidden className={cn('inline-flex size-s6 shrink-0 items-center justify-center rounded-pill border t-small font-medium', standing.doing ? 'border-primary bg-primary text-on-primary' : 'border-line-strong text-ink')}>{index + 1}</span>
                   <div className="flex min-w-0 flex-col gap-s1">
                     <div className="flex flex-wrap items-center gap-x-s3 gap-y-s1">
                       <h3 className="t-body font-medium text-ink">{harnessLabel(entry.agent)}</h3>
@@ -72,7 +72,7 @@ export function AgentList({ list, scope, works, changes, onTask }: ListProps) {
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-s1 pl-[40px] sm:pl-0">
+                <div className="flex shrink-0 flex-wrap items-center gap-s1 pl-s10 sm:pl-0">
                   {(standing.needsLogin || login === undefined) && <Button aria-label={`New login for ${label}`} onClick={() => onTask({ mode: 'login', scope, entry })}>New login</Button>}
                   {entries.length > 1 && <>
                     <IconButton label={`Move ${label} up`} disabled={index === 0 || changes.pending} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden className="size-s4" /></IconButton>
@@ -125,7 +125,7 @@ function EntryOptions({ list, scope, entry, label, changes, onTask }: Omit<ListP
   const setModel = (tier: ReasoningTier, model: string | null) => { setTyping(null); if (model !== entry.models[tier]) set({ models: { ...entry.models, [tier]: model } }, 'Model changed'); };
   const presets = offeredPresets(entry.agent, settings.data?.models ?? []);
   return (
-    <div className="flex flex-col gap-s4 sm:pl-[40px]" data-entry-options="">
+    <div className="flex flex-col gap-s4 sm:pl-s10" data-entry-options="">
       <div className="flex flex-wrap gap-s2">
         <Button onClick={() => onTask({ mode: 'login', scope, entry })}>Use a different login</Button>
         <Button onClick={() => onTask({ mode: 'test', scope, entry })}>Test now</Button>

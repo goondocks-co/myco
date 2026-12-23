@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { TEST_STEPS, type AgentEntry, type AgentsList, type AgentTest, type StartTest, type TestStep } from '@goondocks/myco-shared/agents-list';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { clockWords } from '@goondocks/myco-shared/time-words';
-import { Button, CommandBlock, Dialog, DialogContent, DialogFooter, ErrorState, ExternalLink, Input, Select } from '../../../design';
+import { Button, Choice, ChoiceGroup, CommandBlock, Dialog, DialogContent, DialogFooter, ErrorState, ExternalLink, Input, Select } from '../../../design';
 import { saveRefusalWords, testRuns, useAgentTest, useStartTest } from '../../../hooks/use-agents';
 import { useAgentPayers, useRunnerPages } from '../../../hooks/use-fleet';
 import { cn } from '../../../lib/cn';
@@ -17,28 +17,6 @@ import { canDoWords, entriesOf, entryName, loginChoices, needsUpdate, pasteRefus
 export type AgentTask = { scope: string | null } & ({ mode: 'add' } | { mode: 'login' | 'test'; entry: AgentEntry; everywhere?: boolean });
 
 interface Props { task: AgentTask; list: AgentsList; works: boolean; changes: ReturnType<typeof useListChanges>; onClose: () => void }
-
-/** One choice of several, as a card that shows more once it is picked. */
-function Option({ name, value, title, detail, picked, disabled = false, onPick, children }: {
-  name: string; value: string; title: string; detail: string; picked: boolean; disabled?: boolean; onPick: () => void; children?: ReactNode;
-}) {
-  return (
-    <div className={cn('rounded-control border', picked ? 'border-primary bg-primary-bg' : 'border-line-strong', disabled && 'opacity-70')} data-option={value}>
-      <label className={cn('flex min-h-tap items-start gap-s3 px-s4 py-s3', disabled ? 'cursor-not-allowed' : 'cursor-pointer')}>
-        <input type="radio" name={name} value={value} checked={picked} disabled={disabled} onChange={onPick} className="mt-[3px] size-s4 shrink-0 accent-[var(--primary)]" />
-        <span className="flex min-w-0 flex-col gap-s1">
-          <span className="t-body font-medium text-ink">{title}</span>
-          <span className="t-small text-muted">{detail}</span>
-        </span>
-      </label>
-      {picked && children != null && <div className="flex flex-col gap-s2 px-s4 pb-s4 sm:pl-[44px]">{children}</div>}
-    </div>
-  );
-}
-
-function Options({ legend, children }: { legend: string; children: ReactNode }) {
-  return <fieldset className="m-0 flex min-w-0 flex-col gap-s2 border-0 p-0"><legend className="sr-only">{legend}</legend>{children}</fieldset>;
-}
 
 const STEP_WORDS: Readonly<Record<TestStep, (agent: string, runner: string) => string>> = {
   agent: (agent, runner) => `${agent} is on ${runner}`,
@@ -158,17 +136,17 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !changes.pending) onClose(); }}>
-      <DialogContent ref={content} title={title} className="max-w-[560px]" data-agent-dialog={step}>
+      <DialogContent ref={content} title={title} className="max-w-narrow" data-agent-dialog={step}>
         {step === 'agent' && <>
-          <Options legend="Which agent?">
+          <ChoiceGroup legend="Which agent?">
             {Object.keys(HARNESS_CREDENTIALS).map((id) => {
               const found = able(id);
               const cannotDo = [...list.entries, ...Object.values(list.ownLists).flat()].find((entry) => entry.agent === id)?.cannotDo
                 ?? fixed?.flatMap((work) => (work.agent === id ? [] : work.tasks));
-              return <Option key={id} name="agent" value={id} title={harnessLabel(id)} picked={agent === id} disabled={found.length === 0} onPick={() => { setAgent(id); setChoice(null); }}
+              return <Choice key={id} name="agent" value={id} title={harnessLabel(id)} picked={agent === id} disabled={found.length === 0} onPick={() => { setAgent(id); setChoice(null); }}
                 detail={found.length === 0 ? unableWords(id) : `Found on ${listed(found.map((runner) => runner.name))}.${cannotDo === undefined ? '' : ` ${canDoWords(cannotDo)}`}`} />;
             })}
-          </Options>
+          </ChoiceGroup>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button variant="primary" disabled={agent === null} onClick={() => setStep('login')}>Next</Button>
@@ -177,9 +155,9 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
 
         {step === 'login' && <form className="flex flex-col gap-s4" onSubmit={submit} autoComplete="off">
           {choices.length === 0 ? <p className="t-body text-ink-2">{agent === null ? '' : unableWords(agent)}</p> : (
-            <Options legend={title}>
+            <ChoiceGroup legend={title}>
               {choices.map((each) => (
-                <Option key={each.id} name="login" value={each.id} title={each.title} detail={each.detail} picked={choice?.id === each.id} onPick={() => pick(each)}>
+                <Choice key={each.id} name="login" value={each.id} title={each.title} detail={each.detail} picked={choice?.id === each.id} onPick={() => pick(each)}>
                   {each.kind === 'runner-sign-in' && each.saved === undefined
                     ? <p className="t-small text-ink-2">“Test it” gives you a page to open and a code to enter there.</p>
                     : each.paste !== undefined && <>
@@ -187,9 +165,9 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
                       {each.paste.command !== undefined && <CommandBlock command={each.paste.command} />}
                       <Input type="password" autoComplete="off" spellCheck={false} aria-label={each.paste.label} placeholder={each.paste.label} value={value} onChange={(event) => setValue(event.target.value)} />
                     </>}
-                </Option>
+                </Choice>
               ))}
-            </Options>
+            </ChoiceGroup>
           )}
           {choice !== null && choice.saved === undefined && (
             <label className="flex flex-col gap-s1 t-small text-ink-2">Name it, so you know it later
@@ -219,10 +197,10 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
           )}
           {result !== undefined && testRuns(result) && !waitedOut && result.approve !== null && <Approve approve={result.approve} />}
           {worked && task.mode === 'add' && entries.length > 0 && (
-            <Options legend="Where on the list?">
-              <Option name="place" value="last" title={`Backup, after ${entryName(list, entries.at(-1)!, entries)}`} detail="Used only when those above it can’t run." picked={!first} onPick={() => setFirst(false)} />
-              <Option name="place" value="first" title="First" detail={`Does the work from now on. ${entryName(list, entries[0]!, entries)} becomes the backup.`} picked={first} onPick={() => setFirst(true)} />
-            </Options>
+            <ChoiceGroup legend="Where on the list?">
+              <Choice name="place" value="last" title={`Backup, after ${entryName(list, entries.at(-1)!, entries)}`} detail="Used only when those above it can’t run." picked={!first} onPick={() => setFirst(false)} />
+              <Choice name="place" value="first" title="First" detail={`Does the work from now on. ${entryName(list, entries[0]!, entries)} becomes the backup.`} picked={first} onPick={() => setFirst(true)} />
+            </ChoiceGroup>
           )}
           {worked && billed && <p className="t-small text-warn" data-billed="">
             {`${firstBilled ? 'This is the first login here that is billed for use.' : 'This login is billed for use.'} When work reaches it, on ${listed(runners.map((runner) => runner.name))}, it costs money without asking again.`}
