@@ -274,8 +274,13 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
   }));
 }
 
-/** One worker's coalesced detection snapshot; invalidation also refuses results from an older in-flight probe. */
-export function harnessDetection(options: { detect: (excluded: readonly string[]) => Promise<DetectedHarness[]>; clock: () => number }): {
+/**
+ * One worker's coalesced detection snapshot; invalidation also refuses results from an older in-flight probe. `judge`
+ * reads every harness in the snapshot, the ones whose sign-in is held as well, for whether it can be launched at all: a
+ * refused installation wins over a sign-in held as missing, since signing in would not make it run.
+ */
+export function harnessDetection(options: { detect: (excluded: readonly string[]) => Promise<DetectedHarness[]>; clock: () => number;
+  judge?: (detected: readonly DetectedHarness[]) => Promise<DetectedHarness[]> }): {
   read: () => Promise<DetectedHarness[]>;
   invalidate: () => void;
   loginMissing: (id: string, source?: RunnerSignInSource) => void;
@@ -291,13 +296,16 @@ export function harnessDetection(options: { detect: (excluded: readonly string[]
         if (pending === null) {
           const revision = generation;
           const excluded = [...signedOut].filter(([, held]) => options.clock() < held.until).map(([id]) => id);
-          const work = options.detect(excluded).then((fresh) => {
-            const detected = [...fresh, ...excluded.map(id => signedOut.get(id)!.detected)];
+          const work = options.detect(excluded).then(async (fresh) => {
+            const combined = [...fresh, ...excluded.map(id => signedOut.get(id)!.detected)];
+            const detected = options.judge === undefined ? combined : await options.judge(combined);
             if (revision === generation) {
-              for (const harness of fresh) {
+              for (const harness of detected) {
                 const held = signedOut.get(harness.id);
                 if (held === undefined) continue;
-                if (held.source === 'stored' || harness.authenticated) signedOut.delete(harness.id);
+                if (harness.unavailableReason === 'installation_refused') signedOut.delete(harness.id);
+                else if (!fresh.some(found => found.id === harness.id)) continue;
+                else if (held.source === 'stored' || harness.authenticated) signedOut.delete(harness.id);
                 else {
                   harness.unavailableReason = 'login_missing';
                   signedOut.set(harness.id, { until: options.clock() + HARNESS_LOGIN_RECHECK_MS, source: held.source, detected: harness });

@@ -82,7 +82,9 @@ export const offersAgentInstalled = (offer: { id: string; installed?: boolean },
 /**
  * Why a runner reports an installed agent it cannot run: its sign-in failed at launch, or the runner refuses to launch
  * it from where it is installed. A reader that does not know a reason keeps the offer and drops the reason; a runner
- * reports either one with `authenticated: false`, so such a reader never chooses the agent.
+ * reports either one with `authenticated: false`, so such a reader never chooses the agent on the runner's own sign-in.
+ * It can still choose it with a stored key, since a stored key admits an agent whatever its machine's sign-in says: an
+ * older reader would send a run to an installation the runner refuses, and that run fails rather than waits.
  */
 export const OFFER_UNAVAILABLE_REASONS = ['login_missing', 'installation_refused'] as const;
 export type OfferUnavailableReason = typeof OFFER_UNAVAILABLE_REASONS[number];

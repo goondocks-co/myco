@@ -1023,8 +1023,10 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
     const wanted = HARNESSES.filter(harness => (options.only === undefined || options.only.length === 0 || options.only.includes(harness.id))
       && !excluded.includes(harness.id)).map(harness => harness.id);
     const found = wanted.length === 0 ? [] : await runnerRequest(signal => detectHarnessesAsync(wanted, signal, { credentialBytes: options.detection?.credentialBytes ?? true, versions: true }), options.signal);
+    for (const harness of found) if (harness.error !== undefined) options.log(`${harness.id} unavailable: ${harness.error}`);
+    return found;
+  }, judge: async (found) => {
     const detected = await withInstallationVerdicts(found, process.env, { runDir: options.runRoot, codexHome: join(options.runRoot, CODEX_HOME_NAME) });
-    for (const harness of detected) if (harness.error !== undefined) options.log(`${harness.id} unavailable: ${harness.error}`);
     for (const harness of detected) if (harness.installationRefusal !== undefined) options.log(`${harness.id} unavailable: ${harness.installationRefusal}`);
     return detected;
   }, clock });

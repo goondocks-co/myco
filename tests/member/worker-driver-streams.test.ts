@@ -14,7 +14,7 @@ import { profileWorkerServer } from '../helpers/profile-worker-server.js';
  */
 import { objectAt } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "../support/fenced-fs.mjs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { claudeCodeDriver } from '@myco/runner/drivers/claude-code.js';
@@ -615,6 +615,25 @@ describe('the Codex driver', () => {
       { kind: 'tool_call', name: 'myco_run_sessions', status: 'ok', callId: 'i1', category: 'mcp', input: {} },
       { kind: 'tool_call', name: 'myco_run', status: 'error', callId: 'i2', category: 'mcp', input: {} },
     ]);
+  });
+
+  it('starts Codex by the release its installer links to, through the bin link and the current link, with the grants unchanged', async () => {
+    // Codex starts its sandbox helper again by the path it was started with, and inside the sandbox a link on that path can't be followed.
+    const root = realpathSync(removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'codex-layout-'))));
+    const release = join(root, 'packages', 'standalone', 'releases', '0.179.0', 'bin');
+    mkdirSync(release, { recursive: true });
+    writeFileSync(join(release, 'codex'), `#!/bin/sh\nprintf '%s' "$0" > "${root}/started-as"\nprintf '%s\\n' '{"type":"turn.completed","usage":{}}'\n`, { mode: 0o755 });
+    symlinkSync('releases/0.179.0', join(root, 'packages', 'standalone', 'current'));
+    mkdirSync(join(root, 'bin'));
+    symlinkSync(join(root, 'packages', 'standalone', 'current', 'bin', 'codex'), join(root, 'bin', 'codex'));
+    process.env.PATH = `${join(root, 'bin')}:${process.env.PATH ?? ''}`;
+    const run = runDir();
+    const events = await collect(codexDriver.run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
+    expect(events.at(-1)).toEqual({ kind: 'ended', stop: 'end_turn', detail: null });
+    expect(readFileSync(join(root, 'started-as'), 'utf8')).toBe(join(release, 'codex'));
+    const config = parse(readFileSync(join(run.scratchDir, 'codex-home', 'config.toml'), 'utf8')) as { permissions: Record<string, { filesystem: Record<string, string> }> };
+    const reads = Object.entries(config.permissions[RUN_PERMISSIONS]!.filesystem).filter(([path, access]) => path.startsWith(root) && access === 'read').map(([path]) => path).sort();
+    expect(reads).toEqual([join(root, 'bin', 'codex'), release, join(release, 'codex')].sort());
   });
 
   it('reads a failed turn as a failure', async () => {

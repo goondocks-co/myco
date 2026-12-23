@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { offerOf, withInstallationVerdicts } from '@myco/runner/detect.js';
@@ -18,18 +18,28 @@ import { withDocumentStores } from './helpers/document-stores.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 
-/** Codex installed by its own installer: its release folder sits inside its login folder; `inLogin` puts it in the login folder itself. */
+/**
+ * Codex installed by its own installer: a bin link to the `current` link, which leads to a release folder inside the
+ * login folder; `inLogin` puts the program in the login folder itself.
+ */
 function standaloneCodex(inLogin = false) {
   const scratch = mkdtempSync(join(tmpdir(), 'codex-standalone-'));
   removeWhenTestsEnd(scratch);
   const loginDir = join(scratch, 'codex-login');
-  const bin = inLogin ? loginDir : join(loginDir, 'packages', 'standalone', 'releases', '0.179.0-aarch64-apple-darwin', 'bin');
+  const standalone = join(loginDir, 'packages', 'standalone');
+  const bin = inLogin ? loginDir : join(standalone, 'releases', '0.179.0-aarch64-apple-darwin', 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(loginDir, 'auth.json'), '{}');
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\n');
   chmodSync(join(bin, 'codex'), 0o755);
+  const links = join(scratch, 'operator', '.local', 'bin');
+  if (!inLogin) {
+    symlinkSync('releases/0.179.0-aarch64-apple-darwin', join(standalone, 'current'));
+    mkdirSync(links, { recursive: true });
+    symlinkSync(join(standalone, 'current', 'bin', 'codex'), join(links, 'codex'));
+  }
   return {
-    env: { PATH: bin },
+    env: { PATH: inLogin ? bin : links },
     context: { runDir: join(scratch, 'run'), codexHome: join(scratch, 'run', 'codex-home'), home: join(scratch, 'operator'),
       mycoHome: join(scratch, 'myco'), codexLogin: join(loginDir, 'auth.json'), tempDirs: [join(scratch, 'temp')] },
   };

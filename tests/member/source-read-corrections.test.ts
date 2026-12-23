@@ -81,6 +81,31 @@ describe('source containment corrections', () => {
     symlinkSync(join(loginDir, 'auth.json'), join(release, 'bin', 'login'));
     expect(codexInstallationVerdict(installed, context)).toMatchObject({ ok: false, rule: 'overlaps-codex-login' });
   });
+  it('judges a login file only for the standalone exemption: a dangling one refuses that alone, and a hard link to it in a release refuses it', () => {
+    const spec = fixture();
+    const loginDir = join(spec.scratchDir, 'codex-login');
+    const context = {
+      home: join(spec.scratchDir, 'operator'), runDir: join(spec.scratchDir, 'run'), codexHome: join(spec.scratchDir, 'run', 'codex-home'),
+      mycoHome: join(spec.scratchDir, 'myco'), codexLogin: join(loginDir, 'auth.json'), tempDirs: [join(spec.scratchDir, 'temp')],
+    };
+    const executable = (directory: string) => {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, 'codex'), 'synthetic executable');
+      return join(directory, 'codex');
+    };
+    const release = join(loginDir, 'packages', 'standalone', 'releases', '0.179.0', 'bin');
+    const installed = executable(release);
+    // A dangling login link: an install elsewhere is judged as ever, and only the exemption is refused.
+    symlinkSync(join(spec.scratchDir, 'gone.json'), context.codexLogin);
+    expect(codexInstallationVerdict(executable(join(context.home, 'bin')), context)).toEqual({ ok: true });
+    expect(codexInstallationVerdict(installed, context)).toMatchObject({ ok: false, rule: 'overlaps-codex-login' });
+    // A hard link to the login file inside the release folder refuses the exemption.
+    fs.unlinkSync(context.codexLogin);
+    writeFileSync(context.codexLogin, '{}');
+    expect(codexInstallationVerdict(installed, context)).toEqual({ ok: true });
+    fs.linkSync(context.codexLogin, join(release, 'notes'));
+    expect(codexInstallationVerdict(installed, context)).toMatchObject({ ok: false, rule: 'overlaps-codex-login' });
+  });
   it('allows checkout-wide and implicit searches while physically excluding outward and dangling links', () => {
     const spec = fixture();
     const policy = sourceAccess(spec.scratchDir);
