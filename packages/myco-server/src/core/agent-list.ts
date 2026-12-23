@@ -51,6 +51,8 @@ export interface TriedEntry { entry: string; at: number; reason: string; version
 export interface RunnerList {
   runnerId: string;
   revision: number;
+  /** Whether a person chose these entries, for this runner or for the server. */
+  chosen: boolean;
   entries: readonly ListEntry[];
   health: readonly LoginHealth[];
   proofs: readonly EntryProof[];
@@ -83,7 +85,7 @@ export const entriesFor = (lists: AgentLists, runnerId: string, offers: readonly
   lists.own.get(runnerId) ?? [...lists.entries, ...unchosenEntries(lists, offers)];
 
 export function runnerList(lists: AgentLists, runnerId: string, offers: readonly { id: string; installed?: boolean }[], now: number, rechecks = false): RunnerList {
-  return { runnerId, revision: lists.revision, entries: entriesFor(lists, runnerId, offers), now, rechecks,
+  return { runnerId, revision: lists.revision, chosen: lists.chosen || lists.own.has(runnerId), entries: entriesFor(lists, runnerId, offers), now, rechecks,
     health: lists.health.filter(row => row.runnerId === '' || row.runnerId === runnerId), proofs: lists.proofs.filter(row => row.runnerId === runnerId) };
 }
 

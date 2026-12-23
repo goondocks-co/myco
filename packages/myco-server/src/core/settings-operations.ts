@@ -4,6 +4,7 @@ import { SECRET_SLOTS, SECRET_SLOT_NAMES, secretSlotLabel, type SecretSlotName }
 import { dropSlotLogin, keepSlotLogin } from '../db/agents/logins.js';
 import { readAgentLists } from '../db/agents/lists.js';
 import { commit } from '../db/index.js';
+import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { ON_THE_LIST } from './logins.js';
 import { readDecisionState, type DecisionEnv } from './decision/decisions.js';
 import { cancelEmbeddingSwitch, estimateEmbeddingSwitch, resumeEmbeddingSwitch, startEmbeddingSwitch, type SwitchEnv } from './embedding/switch.js';
@@ -40,7 +41,8 @@ const embedding = {
 };
 
 /** The provider a stored key's login belongs to, by its slot. */
-const slotProvider = (name: SecretSlotName): string => name === 'codex' ? 'openai' : name === 'single-turn' ? 'own' : name;
+const slotProvider = (name: SecretSlotName): string => 
+  name === 'single-turn' ? 'own' : Object.values(HARNESS_CREDENTIALS).find(credential => credential.slot === name)?.provider ?? name;
 /** Why a key can't be changed here: agent work runs on it, or nothing but agent work ever would. */
 async function agentKey(env: SettingsAdministrator['env'], name: SecretSlotName, now: number, storing: boolean): Promise<string | null> {
   const lists = await readAgentLists(env.db, now);

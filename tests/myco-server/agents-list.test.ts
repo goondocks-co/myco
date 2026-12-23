@@ -3,7 +3,10 @@ import { describe, expect, it } from 'bun:test';
 import { AGENT_TEST_CAPABILITY, DRAFT_LOGIN_MS, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, TEST_STEPS } from '@goondocks/myco-shared/agents-list';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
+import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { readAgentLists } from '@myco-server-worker/db/agents/lists.js';
+import { discardRecoveredCredentials } from '@myco-server-worker/db/settings/recovery-credentials.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { runnerRig, type Json } from './helpers/runner-rig.js';
 
@@ -109,6 +112,17 @@ describe('the list', () => {
     }
   });
 
+  it('asks for its logins again on a server a backup is restored to without its key', async () => {
+    const r = await rig();
+    await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
+    expect(await discardRecoveredCredentials(r.e.db)).toHaveLength(1);
+    await prepareRecoveredTenant(r.e.db, 'fork', r.now());
+    const { entries, logins } = await r.list();
+    expect(entries).toHaveLength(1);
+    expect(logins).toMatchObject([{ id: entries[0].loginId, name: 'Login to choose again', readable: false, lastWorkedAt: null }]);
+    expect((await readAgentLists(r.e.db, r.now())).proofs).toEqual([]);
+  });
+
   it('gives one runner a list of its own, where empty means no agent work', async () => {
     const r = await rig();
     expect((await r.save([], { runnerId: r.runner.runnerId })).status).toBe(200);
@@ -146,6 +160,18 @@ describe('a test of a login', () => {
     for (const told of [started, failed, await r.list()]) expect(JSON.stringify(told)).not.toContain(KEY);
     // What a test costs counts against the budget, and nothing of it is kept in a Project.
     expect(r.e.sqlite.query('SELECT (SELECT SUM(cost_usd)>0 FROM agent_tests) AS costs,(SELECT COUNT(*) FROM agent_run_attempts) AS attempts').get()).toEqual({ costs: 1, attempts: 0 });
+  });
+
+  it('keeps its runner in contact, and open to another test, for as long as it reports', async () => {
+    const r = await rig();
+    const { body: { id } } = await r.start(pasted(KEY));
+    expect((await r.claim()).test.testId).toBe(id);
+    for (let minute = 0; minute < 3; minute += 1) {
+      r.at(r.now() + 60_000);
+      expect(await r.report(id, { done: ['agent'], state: 'running' })).toMatchObject({ held: true });
+    }
+    expect((await r.list()).runners).toMatchObject([{ name: 'mini', connected: true, standings: [{ problem: null }, { problem: null }] }]);
+    expect(await r.start({ id: 'lg_own_codex' }, 'codex')).toMatchObject({ status: 200, body: { state: 'waiting' } });
   });
 
   it('keeps a pasted value as a draft no work can use, and deletes it when it is not saved in time', async () => {

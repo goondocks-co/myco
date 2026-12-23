@@ -3,7 +3,9 @@ import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } f
 import type { EmbeddingAbsence } from '@goondocks/myco-shared/vocabulary';
 import type { DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { EMBEDDING_CATALOGUE } from '@goondocks/myco-shared/settings-contract';
+import { isSecretSlotName, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import { storedEmbedding } from '../settings.js';
+import { readSwitch } from './switch-store.js';
 import { openProviderCredential, providerApiKeyState, providerCredentialReady } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
 import { embeddingText, embeddingValues, failureDetail, retryAfterMs, EmbeddingUnavailable, EMBEDDING_TIMEOUT_MS, type EmbeddingProvider } from './provider.js';
@@ -20,6 +22,12 @@ export type EmbeddingProviderAnswer = { provider: EmbeddingProvider; reason: nul
 
 /** The key slot an embedding choice names, or null when it needs none. */
 const slotOf = (stored: StoredEmbedding, target: DeploymentTarget) => resolveEmbedding(stored, target).selection?.credential ?? null;
+
+/** The stored keys search by meaning uses: the chosen provider's, and that of the one a switch is moving to. */
+export async function embeddingKeySlots(db: RelationalStore): Promise<SecretSlotName[]> {
+  const [stored, switching] = await Promise.all([storedEmbedding(db), readSwitch(db)]);
+  return [stored['embedding.provider'], switching?.provider].filter((provider): provider is SecretSlotName => typeof provider === 'string' && isSecretSlotName(provider));
+}
 
 /** What an embedding choice resolves to on this Deployment, judged against the credentials and binding it has. */
 async function resolutionOf(db: RelationalStore, wrappingKey: SecretWrappingKey, platform: EmbeddingPlatform, stored: StoredEmbedding): Promise<EmbeddingResolution> {

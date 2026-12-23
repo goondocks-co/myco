@@ -1,6 +1,6 @@
 /** Read-only descriptions assembled from the definitions that govern task execution. */
 import { callWords } from '@goondocks/myco-shared/call-words';
-import { isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
+import { harnessName, isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { POWER_STATE_DEPTH, type PowerState } from '../core/power.js';
 import { capabilityCoverage } from '../db/storage/capability-coverage.js';
@@ -108,12 +108,13 @@ export function descriptionProfile(task: string, settings: ReadonlyMap<string, s
   const fixed = TASK_EXECUTION_PROFILES[task];
   const override = fixed === undefined ? taskOverride(settings, task).reasoningLevel : undefined;
   const tier = override === undefined ? TASK_TIERS[task] : override;
-  const fixedAgent = fixedTaskHarness(task);
-  const { entries } = candidateEntries(task, settings, lists.entries);
+  const { entries, missing } = candidateEntries(task, settings, lists);
   const listed = [...new Map([...entries].reverse().map(entry => [entry.agent, entry])).values()].reverse();
-  const open = !lists.chosen && listed.length === 0 && fixedAgent === null;
+  // The one agent a task waits for while it is on no list: the one it is fixed to, or pinned to before anyone has chosen a list.
+  const awaited = fixedTaskHarness(task) !== null || !lists.chosen ? missing : null;
+  const open = !lists.chosen && listed.length === 0 && awaited === null;
   const agents: (ProfileChoices & { agent: string })[] = open ? OFFERABLE_PROFILE_HARNESSES.map(agent => ({ agent, models: {}, efforts: {}, ...lists.saved.get(agent) }))
-    : listed.length === 0 && fixedAgent !== null ? [{ agent: fixedAgent, models: {}, efforts: {} }] : listed;
+    : listed.length === 0 && awaited !== null ? [{ agent: awaited, models: {}, efforts: {}, ...lists.saved.get(awaited) }] : listed;
   const profiles = agents.map(({ agent: harness, ...chosen }) => {
     const defaults = PROFILE_HARNESSES[harness];
     const choice = defaults !== undefined && defaults.allowedEfforts.length > 0;
@@ -123,6 +124,7 @@ export function descriptionProfile(task: string, settings: ReadonlyMap<string, s
   });
   return { tier: isReasoningTier(tier) ? tier : null, profiles, profileNote: fixed !== undefined ? 'This task uses its declared model and effort.' : open
     ? 'Which agent runs it depends on what is signed in on your machines.'
+    : listed.length === 0 && awaited !== null ? `It waits for ${harnessName(awaited)}, the agent chosen for it.`
     : profiles.length === 0 ? 'No agent is on the list, so it waits. Add one under Settings → Agents.'
     : 'The first agent on the list that can run it on a machine does it. A machine with its own list uses that instead.' };
 }

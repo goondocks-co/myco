@@ -17,7 +17,7 @@ import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
 import { confined, reportRepository, standing, type PersonaName } from './personas.ts';
 import type { Ask, Asked } from './values.ts';
-import { agentTest, cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
+import { agentTest, cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, testsLogins, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
 
 /** What a request needed and was given: the records it names. Each is a name, so a request can be made again with names no Project ever held. */
 export type Needed = Record<string, string>;
@@ -228,7 +228,10 @@ const GIVEN: Record<string, Writing> = {
     await bindOperator(asked);
     return { id: (await browser(asked.target, '/api/server/update', asked.target.ownerHeaders(), update)).body.id };
   }, ask: (_, { id }) => ({ body: { id } }) },
-  'POST /api/agents/tests': { ask: ({ at }) => ({ body: agentTest(at.runnerId) }) },
+  'POST /api/agents/tests': {
+    needs: async asked => { const held = await runner(asked); await testsLogins(asked.target, held.token!); return held; },
+    ask: (_, { runnerId }) => ({ body: agentTest(runnerId!) }),
+  },
   // The list as it stands, saved again.
   'PUT /api/agents': { ask: async ({ target }) => {
     const { revision, entries } = (await owner(target, '/api/agents')).body as { revision: number; entries: Array<{ id: string; agent: string }> };

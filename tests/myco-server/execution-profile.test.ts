@@ -179,11 +179,13 @@ describe('task execution profiles', () => {
     expect(await hold(r,'source_held')).toEqual({ held_by: 'repository-checkout' });
   });
 
-  it('does not apply a named model pin to a fallback agent', async () => {
+  it('keeps a pinned task waiting for its agent until a list names another, which then runs its own model', async () => {
     const r = await rig();
     await r.writer.setLeaf('agent.tasks', { 'vault-seed': { harness: 'opencode', model: 'anthropic/claude-pinned', reasoningLevel: 'high' } }, 'mem_worker', NOW);
-    await setAgents(r.db, [{ agent: 'claude-code' }], NOW);
     r.queue('fallback');
+    expect(await r.claim()).toMatchObject({ claimed: false });
+    expect(await hold(r, 'fallback')).toEqual({ held_by: 'agent_missing:opencode' });
+    await setAgents(r.db, [{ agent: 'claude-code' }], NOW);
     expect(await r.claim()).toMatchObject({ claimed: true, run: { harness: 'claude-code', profile: { tier: 'high', model: 'opus', effort: 'high', sources: { model: 'default' } } } });
   });
 

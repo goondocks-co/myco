@@ -121,13 +121,16 @@ export interface PassedCandidate { entry: ListEntry | null; agent: string; reaso
 /** One evaluation: the entry chosen, if any, and every entry passed over before it, in order. */
 export interface Evaluation<L> { selected: Selected<L> | null; passed: PassedCandidate[] }
 
-/** The entries a task may use, in the order it tries them: a pinned agent's first, then the others; a fixed task's own agent's alone. */
-export function candidateEntries(task: string, settings: ReadonlyMap<string, string>, entries: readonly ListEntry[]): { entries: readonly ListEntry[]; missing: string | null } {
+/**
+ * The entries a task may use, in the order it tries them: a pinned agent's first, then the others a person listed; a
+ * fixed task's own agent's alone. Where nobody has chosen a list, a pinned task waits for its agent.
+ */
+export function candidateEntries(task: string, settings: ReadonlyMap<string, string>, { entries, chosen }: Pick<RunnerList, 'entries' | 'chosen'>): { entries: readonly ListEntry[]; missing: string | null } {
   const fixed = fixedTaskHarness(task);
   const wanted = fixed ?? pinnedAgent(task, settings);
   if (wanted === null) return { entries, missing: null };
   const own = entries.filter(entry => entry.agent === wanted);
-  return { entries: fixed !== null ? own : [...own, ...entries.filter(entry => entry.agent !== wanted)], missing: own.length === 0 ? wanted : null };
+  return { entries: fixed !== null || !chosen ? own : [...own, ...entries.filter(entry => entry.agent !== wanted)], missing: own.length === 0 ? wanted : null };
 }
 
 /** Whether a job may go back to an entry it failed on as the hourly recheck of its login: only on a runner that can't run a test instead. */
@@ -193,9 +196,9 @@ export async function evaluateExecution<L>(task: string, offers: readonly Offere
   // A runner without what the task needs can't take it on any agent.
   const lacking = missingCapability(task, facts.capabilities);
   if (lacking !== null) return none(lacking);
-  const candidates = candidateEntries(task, settings, list.entries);
+  const candidates = candidateEntries(task, settings, list);
   if (list.entries.length === 0) return none(agentNotListed());
-  if (candidates.missing !== null) passed.push({ entry: null, agent: candidates.missing, reason: agentNotListed(candidates.missing) });
+  if (candidates.missing !== null) passed.push({ entry: null, agent: candidates.missing, reason: list.chosen ? agentNotListed(candidates.missing) : agentMissing(candidates.missing) });
   for (const entry of candidates.entries) {
     const judged = await judgeEntry(task, entry, offers, settings, list, login, facts, tried);
     if ('reason' in judged) { passed.push({ entry, agent: entry.agent, reason: judged.reason }); continue; }

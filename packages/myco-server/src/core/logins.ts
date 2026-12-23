@@ -1,26 +1,21 @@
 /** Logins as an administrator reads them: named, by kind, with who pays and what uses them, and never their value. */
 import { AGENTS_PLACE } from '@goondocks/myco-shared/run-holds';
 import type { Login, LoginKind } from '@goondocks/myco-shared/agents-list';
-import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
-import { isSecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { LoginRecord } from '../db/agents/logins.js';
 import type { ServerEnv } from './adapters.js';
 import { isSealed, loginPays, type AgentLists, type ListLogin } from './agent-list.js';
+import { quickJobsKeySlot } from './completion/configured-provider.js';
 import { DECISION_KEY } from './decision/provider.js';
+import { embeddingKeySlots } from './embedding/configured-provider.js';
 import { deploymentSecretStore, type SecretDescription } from './secrets.js';
-import { settingTexts } from './settings.js';
 
 /** What each stored key is used for beside agent work now, by the slot it is stored under, in a reader's words. */
 export async function otherUses(db: ServerEnv['db']): Promise<ReadonlyMap<string, string[]>> {
-  const settings = await settingTexts(db, ['single_turn.provider', 'single_turn.base_url', 'embedding.provider']);
-  const chosen = (leaf: string): unknown => { try { return JSON.parse(settings.get(leaf) ?? 'null'); } catch { return null; } };
+  const [quick, search] = await Promise.all([quickJobsKeySlot(db), embeddingKeySlots(db)]);
   const uses = new Map<string, string[]>([[DECISION_KEY.slot, ['Decision models']]]);
   const add = (slot: string, use: string) => uses.set(slot, [...(uses.get(slot) ?? []), use]);
-  const quick = QUICK_JOBS_PROVIDERS.find(provider => provider.id === chosen('single_turn.provider'));
-  if (quick !== undefined) add(quick.slot, 'Quick jobs');
-  else if (chosen('single_turn.base_url') !== null) add('single-turn', 'Quick jobs');
-  const search = chosen('embedding.provider');
-  if (typeof search === 'string' && isSecretSlotName(search)) add(search, 'Search by meaning');
+  if (quick !== null) add(quick, 'Quick jobs');
+  for (const slot of new Set(search)) add(slot, 'Search by meaning');
   return uses;
 }
 

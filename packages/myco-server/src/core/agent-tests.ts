@@ -26,7 +26,7 @@ import { entrySettlement } from './entry-settlement.js';
 import { resolveExecutionProfile } from './execution-profile.js';
 import { deploymentSecretStore, normalizeSecretValue } from './secrets.js';
 import { EXTRACTION_TASK } from './task-catalogue.js';
-import { readWorkerFleet, type WorkerFleetRow } from './worker-contacts.js';
+import { readWorkerFleet, runnerContactWrite, type WorkerFleetRow } from './worker-contacts.js';
 import { claimLogin } from './worker-login.js';
 import type { OfferedHarness } from './worker-selection.js';
 
@@ -112,7 +112,9 @@ function testProfile(agent: string, offer: OfferedHarness | undefined, lists: Ag
 export async function startAgentTest(env: ServerEnv, { agent, login: asked, runnerId }: StartTest, by: string, now: number): Promise<AgentTest | TestRefusal> {
   if (!Object.hasOwn(HARNESS_CREDENTIALS, agent)) return refuse('malformed', 'Unknown agent');
   const [fleet, lists] = await Promise.all([readWorkerFleet(env.db, { kind: 'unrestricted' }, now), readAgentLists(env.db, now)]);
-  const known: LoginRecord | null = 'id' in asked ? (await readLogins(env.db)).find(login => login.id === asked.id) ?? null : null;
+  const known: LoginRecord | null = 'id' in asked ? (await readLogins(env.db)).find(login => login.id === asked.id)
+    // The machine's own sign-in is on a list nobody has chosen before it is kept as a login.
+    ?? (asked.id === machineLogin(agent).id ? { ...machineLogin(agent), draftUntil: now, removedAt: null } : null) : null;
   if ('id' in asked && known === null) return refuse('unknown_login', 'That login is no longer here. Read the list again');
   if (known !== null && !loginFitsAgent(agent, known)) return refuse('login_not_for_agent', `${harnessName(agent)} can’t use that login`);
   const kind = known === null ? (asked as { kind: LoginKind }).kind : known.kind;
@@ -217,5 +219,7 @@ export async function reportAgentTest(env: Pick<ServerEnv, 'db'>, runnerId: stri
   ];
   // A login the provider never took was never charged.
   return { held: await reportTest(env.db, testId, runnerId, { done: report.done, state: report.state, approve, problem: failed?.problem ?? null,
-    endsAt: now + WORKER_LEASE_MS, costUsd: !running && !report.done.includes('login') ? 0 : null }, now, settled) };
+    endsAt: now + WORKER_LEASE_MS, costUsd: !running && !report.done.includes('login') ? 0 : null }, now,
+    // A runner does nothing else while it tests, so an accepted report is its contact.
+    [runnerContactWrite(env.db, { runnerId, now }), ...settled]) };
 }

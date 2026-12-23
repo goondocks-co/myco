@@ -131,7 +131,11 @@ export async function settleSignIns(target: ParityTarget): Promise<void> {
     for (const column of ['created_at', 'expires_at']) await ageRows(target, { table: 'device_requests', column, byMs: 3_600_000, match: { source_ip: String(source) } });
 }
 
-const TESTS_LOGINS = [...new Set([...WORKER_CAPABILITIES, AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY])];
+/** A runner new enough to test a login says so; its agent is signed out, so it takes no work that waits. */
+export async function testsLogins(target: ParityTarget, token: string): Promise<void> {
+  const capabilities = [...new Set([...WORKER_CAPABILITIES, AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY])];
+  expect((await client(target, '/worker/claim', { harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }], capabilities }, token)).body.claimed).toBe(false);
+}
 /** A test of Claude Code on the sign-in of the machine `runnerId` runs on. */
 export const agentTest = (runnerId: string) => ({ agent: 'claude-code', login: { kind: 'machine-sign-in', name: 'Walk sign-in' }, runnerId });
 
@@ -144,7 +148,7 @@ export async function deploymentOf(target: ParityTarget, holding: number): Promi
   await set(target, { 'agent.budget.daily_usd': 1000, 'agent.limits.concurrent_runs': 24, 'agent.limits.task_concurrent_runs': 24, 'agent.scheduled_tasks_enabled': false, 'agent.tasks': WAITING, ...TITLES_ON_RUNNERS });
   const worker = await register(target), holders: Runner[] = [];
   for (let index = 0; index < holding; index += 1) holders.push(await register(target));
-  expect((await client(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: TESTS_LOGINS }, worker.token)).body.claimed).toBe(false);
+  await testsLogins(target, worker.token);
   // Every runner is seen before the first world, so a Project that arrives can only make one busy.
   for (const runner of holders) expect((await offer(target, runner)).claimed).toBe(false);
   const { machineId, token: machineToken, tokenId: machineTokenId } = await signIn(target, target.ownerHeaders()), key = rootKey();
