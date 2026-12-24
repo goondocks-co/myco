@@ -203,6 +203,8 @@ export function allocateRunDirectory(root: string, identity: RunDirectoryIdentit
     ? { purpose: identity.purpose, runId: identity.runId, attemptId: identity.attemptId ?? null,
       projectId: identity.projectId, deploymentKey: createHash('sha256').update(identity.serverUrl).digest('hex') }
     : identity;
+  // A runner that has run nothing has no such folder yet.
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const path = fs.mkdtempSync(join(root, `${prefix}${id}-`));
   try {
     fs.chmodSync(path, 0o700);

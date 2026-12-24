@@ -45,7 +45,7 @@ type Body = Record<string, unknown>;
 export function codexRunner(plan: { version?: string; answer?: string; refused?: boolean; approved?: boolean } = {}) {
   const root = realpathSync(removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-codex-runner-'))));
   const at = (...parts: string[]): string => join(root, ...parts);
-  for (const folder of ['bin', 'installed', 'home/.codex', 'home/.myco', 'runner/runs', 'locks']) mkdirSync(at(folder), { recursive: true });
+  for (const folder of ['bin', 'installed', 'home/.codex', 'home/.myco', 'runner', 'locks']) mkdirSync(at(folder), { recursive: true });
   writeFileSync(at('installed', 'codex'), PROGRAM(root), { mode: 0o755 });
   symlinkSync(at('installed', 'codex'), at('bin', 'codex'));
   writeFileSync(at('home', '.codex', 'auth.json'), JSON.stringify({ tokens: 'the-person' }));

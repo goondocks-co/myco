@@ -11,8 +11,6 @@
  * What a listing answers is normalized by the same rule the Deployment applies to a stored catalog
  * (`parseModelCatalog`): a model the harness's settings would refuse is not offered, and a list past the bound is cut.
  */
-import nodeFs from 'node:fs';
-const { mkdirSync } = nodeFs;
 import { parseModelCatalog, type ModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import type { Driver } from './events.js';
 import { harnessById, type Harness, type ModelListing } from './harnesses.js';
@@ -199,7 +197,6 @@ export async function listHarnessModels(id: string, root: string, signal: AbortS
 
 async function listInTurn(harness: Harness, listing: ModelListing, driver: Driver, root: string, signal: AbortSignal, clock: () => number): Promise<HarnessListing> {
   const { id } = harness;
-  mkdirSync(root, { recursive: true, mode: 0o700 });
   const cwd = allocateRunDirectory(root, { purpose: 'model-listing', harnessId: id });
   try {
     // Started as a run on the machine's own login is: the same isolation, home and omitted variables.

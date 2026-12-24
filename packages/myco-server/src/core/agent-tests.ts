@@ -12,7 +12,7 @@ import { harnessName } from '@goondocks/myco-shared/execution-profile';
 import { HARNESS_CREDENTIALS, credentialKind } from '@goondocks/myco-shared/harness-providers';
 import { loginFailureOf } from '@goondocks/myco-shared/run-diagnostic';
 import { agentMissing, credentialUnavailable, installationRefused, loginFailed, modelRefusedHere, profileUnsupported, testFailed, testLapsed } from '@goondocks/myco-shared/run-holds';
-import { runErrorDiagnostic } from '@goondocks/myco-shared/run-text';
+import { parseRunError, runErrorDiagnostic } from '@goondocks/myco-shared/run-text';
 import { offersAgentInstalled } from '@goondocks/myco-shared/runner-fleet';
 import { WORKER_LEASE_MS } from '../constants.js';
 import type { LoginVersion } from '../db/agents/health.js';
@@ -200,7 +200,7 @@ function testProblem(row: TestRow, kind: LoginKind | null, sealed: boolean, repo
   const modelRefused = code === 'model_refused';
   const problem = failure !== null ? loginFailed(row.agent, kind, failure) : modelRefused ? modelRefusedHere(row.agent, row.model) : code === 'profile_unapplied' ? profileUnsupported(row.agent)
     : code === 'launch_failed' ? installationRefused(row.agent) : code === 'timed_out' || /outlived its budget/.test(reported ?? '') ? testFailed(row.agent, 'timed_out')
-    : /\(harness_not_offered/.test(reported ?? '') ? agentMissing(row.agent) : testFailed(row.agent, 'wrong_answer');
+    : /\(harness_not_offered/.test(reported ?? '') ? agentMissing(row.agent) : testFailed(row.agent, parseRunError(reported ?? '')?.code === 'worker_error' ? 'not_run' : 'wrong_answer');
   return { problem, failure, modelRefused };
 }
 

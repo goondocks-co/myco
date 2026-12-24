@@ -182,6 +182,11 @@ describe('a test of a login', () => {
     const able = await rig();
     expect(await able.start(pasted(TOKEN), 'codex')).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
     expect(await able.start({ kind: 'api-key', name: 'Mislabelled', value: TOKEN })).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
+    // A test Myco itself could not run is not said to be the agent's fault.
+    const { body: { id } } = await able.start({ kind: 'machine-sign-in' });
+    await able.claim();
+    await able.report(id, { done: ['agent'], state: 'failed', problem: 'the worker failed while driving the run (worker_error)' });
+    expect((await able.answer('GET', `/api/agents/tests/${id}`)).body.problem.words).toStartWith('Myco on mini could not run the test of Claude Code.');
     for (const { e } of [r, able]) expect(e.sqlite.query('SELECT COUNT(*) AS kept FROM deployment_secrets').get()).toEqual({ kept: 0 });
   });
 });

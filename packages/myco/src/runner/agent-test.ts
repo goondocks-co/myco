@@ -193,7 +193,10 @@ async function ask(test: ClaimedTest, harness: Harness, driver: Driver, profile:
   if (ended === null) return { problem: HARNESS_NO_ENDING_ERROR, accepted: null };
   if (ended.stop === 'end_turn') {
     const right = [said.join(''), said.at(-1) ?? ''].some((text) => text.replace(/^[\s*`"']+|[\s*`"'.]+$/g, '') === ANSWER);
-    return { problem: right ? null : stopped('harness_error'), accepted: true };
+    if (right) return { problem: null, accepted: true };
+    const problem = stopped('harness_error');
+    context.keep(problem, said.join(''));
+    return { problem, accepted: true };
   }
   const diagnostic = ended.stop === 'error' ? classifyDiagnostic(harness.id, ended) : undefined;
   const problem = harnessStoppedError(ended.stop, diagnostic);

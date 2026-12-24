@@ -40,7 +40,7 @@ import { WORKER_STEPS_FEATURE } from '@goondocks/myco-shared/worker-steps';
  * the harness at once rather than spend a session on a run it no longer holds.
  */
 import nodeFs from 'node:fs';
-const { mkdirSync, realpathSync } = nodeFs;
+const { realpathSync } = nodeFs;
 import { join, dirname } from 'node:path';
 import { detectHarnessesAsync, HARNESS_DETECTION_MAX_MS, harnessDetection, offerOf, stopVersionProbes, unofferedReason, withInstallationVerdicts, CODEX_HOME_NAME, WITHHELD_REASON, type DetectionMode } from './detect.js';
 import { keepDiagnostic } from './diagnostic-log.js';
@@ -583,7 +583,6 @@ async function drive(
   const lapsed = lapsedBeforeStart();
   if (lapsed !== null) return lapsed;
 
-  mkdirSync(options.runRoot, { recursive: true, mode: 0o700 });
   let { scratchDir, mcpConfigPath } = writeRunDir(options.runRoot, run.id, {
     serverUrl: options.serverUrl, projectId: run.projectId, runToken: run.runToken,
   }, run.instructions, run.attemptId);
@@ -837,11 +836,11 @@ function keepRunDiagnostic(options: WorkerOptions, run: ClaimedRun, error: strin
   keepDiagnosticWords(options, run, error, detail, runDiagnosticSecrets(options, run));
 }
 
-function keepDiagnosticWords(options: WorkerOptions, run: Pick<ClaimedRun, 'id' | 'harness'>, error: string, detail: string, secrets: string[]): void {
+function keepDiagnosticWords(options: WorkerOptions, run: Pick<ClaimedRun, 'id' | 'harness'>, error: string, detail: string, secrets: string[], words = false): void {
   const root = options.diagnosticRoot;
   if (root === undefined) return;
   try {
-    keepDiagnostic(root, { runId: run.id, harness: run.harness, error, detail }, (options.clock ?? Date.now)(), { secrets });
+    keepDiagnostic(root, { runId: run.id, harness: run.harness, error, detail }, (options.clock ?? Date.now)(), { secrets, words });
   } catch (error) {
     options.log(`could not keep the diagnostics of ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1338,7 +1337,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       const { problem, accepted } = await runAgentTest(test, {
         runRoot: options.runRoot, mycoHome: options.reportHome, logins, takeTurn, detect: () => detection.read(), report, signal: options.signal, within, clock,
         beat: (again) => { const beating = setInterval(again, requestMs); return () => clearInterval(beating); },
-        keep: (error, detail) => keepDiagnosticWords(options, { id: test.testId, harness: test.agent }, error, detail, Object.values(test.credentialEnv)),
+        keep: (error, detail) => keepDiagnosticWords(options, { id: test.testId, harness: test.agent }, error, detail, Object.values(test.credentialEnv), true),
       });
       if (accepted === true) loginAccepted(test.agent, test.login);
       if (accepted === false) loginRefused(test.agent, test.login, false);

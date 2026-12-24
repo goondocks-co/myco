@@ -74,6 +74,7 @@ for (const [agent, { key, homes, variables, files }] of Object.entries(PERSONS))
     writeFileSync(runner.at('home', name), text);
   }
   const scratchDir = runner.at('runner', 'runs');
+  mkdirSync(scratchDir);
   const persons = [key, ...variables], before = persons.map((name) => process.env[name]);
   try {
     for (const name of persons) process.env[name] = 'the-person';
@@ -143,7 +144,8 @@ describe('a claimed test', () => {
     await refused.serve([agentTest(MACHINE)]);
     expect(refused.reports('test_1').at(-1)).toEqual({ done: ['agent'], state: 'failed', approve: null, problem: SIGNED_OUT });
     const wrong = codexRunner({ answer: '142' });
-    await wrong.serve([agentTest(MACHINE)]);
+    await wrong.serve([agentTest(MACHINE)], { diagnosticRoot: wrong.at('diagnostics') });
+    expect(readFileSync(wrong.at('diagnostics', 'diagnostics.log'), 'utf8')).toContain('"detail":"142"');
     expect(wrong.reports('test_1').at(-1)).toMatchObject({ done: ['agent', 'login'], state: 'failed', problem: 'the harness stopped: error (harness_error)' });
     const absent = codexRunner();
     await absent.serve([{ test: { ...(agentTest(MACHINE).test as object), agent: 'claude-code' } }]);
@@ -218,6 +220,7 @@ describe('the sign-ins a runner reports', () => {
   it('go with the login the server removed, and nothing else does', async () => {
     const runner = codexRunner();
     const [gone, kept] = [runner.hold('login_own'), runner.hold('login_two')];
+    mkdirSync(runner.at('runner', 'runs'));
     symlinkSync(kept, runner.at('runner', 'logins', 'codex', 'login_link'));
     await runner.serve([{ claimed: false, reason: 'no_work', removedLogins: ['login_own', 'login_link', '..', '.', '../../runs', 7] }]);
     expect(existsSync(gone)).toBe(false);
