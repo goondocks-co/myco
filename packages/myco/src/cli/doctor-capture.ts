@@ -53,12 +53,14 @@ const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
 
+type HeldPlace = { serverUrl: string; hold: ServerHold; nextAt: number; joining?: boolean };
+
 /** The sessions each Deployment's hold keeps on this machine, one line for a Deployment and its reason. */
 class HeldCapture {
-  readonly #byReason = new Map<string, { serverUrl: string; hold: ServerHold; nextAt: number; sessions: number; locations: string[] }>();
+  readonly #byReason = new Map<string, HeldPlace & { sessions: number; locations: string[] }>();
 
-  add(held: { serverUrl: string; hold: ServerHold; nextAt: number }, sessions: number, location: string): void {
-    const key = `${deploymentUrl(held.serverUrl)} ${held.hold}`;
+  add(held: HeldPlace, sessions: number, location: string): void {
+    const key = `${deploymentUrl(held.serverUrl)} ${held.hold} ${held.joining === true}`;
     const same = this.#byReason.get(key);
     this.#byReason.set(key, { ...held, nextAt: Math.min(held.nextAt, same?.nextAt ?? Infinity), sessions: sessions + (same?.sessions ?? 0), locations: [...(same?.locations ?? []), location] });
   }
@@ -156,7 +158,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
         if (!serverHold.has(state.hold)) continue;
         const nextAt = attemptDueAt(state, now);
         const count = heldCaptureSessionsForRoot(state.root, home, state.serverUrl);
-        if (count > 0) holds.add({ serverUrl: state.serverUrl, hold: state.hold, nextAt }, count, state.root);
+        if (count > 0) holds.add({ serverUrl: state.serverUrl, hold: state.hold, nextAt, joining: true }, count, state.root);
       }
     } catch (error) {
       readable = false;
@@ -165,7 +167,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   }
   const held = holds.words(now);
   const age = Number.isFinite(oldest) ? `${Math.max(0, Math.floor((now - oldest) / 60_000))} minutes ago` : 'unknown';
-  const waiting = sessions === 0 && readable && held.length === 0 ? 'nothing waiting to deliver'
+  const waiting = sessions === 0 && readable ? held.length === 0 ? 'nothing waiting to deliver' : null
     : `${readable ? '' : 'at least '}${sessions} ${sessions === 1 ? 'session' : 'sessions'} waiting (${eventSessions} with events, ${transcriptSessions} with transcripts); oldest activity ${age}${readable ? '' : '; some capture could not be checked'}`;
   const lossLabels = { payloads: 'lost payload', plans: 'lost plan', records: 'damaged record', transcripts: 'unavailable transcript', refusals: 'delivery refusal' };
   const kinds = (Object.keys(totals) as Array<keyof typeof totals>).filter(kind => totals[kind] > 0).map(kind => `${totals[kind]} ${lossLabels[kind]}${totals[kind] === 1 ? '' : 's'}`);
@@ -201,7 +203,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const progress = sessions > 0 ? `${sessions} ${sessions === 1 ? 'session' : 'sessions'} in progress${lastDeliveryAt ? `; last delivery ${observationInstant(lastDeliveryAt)}` : ''}. Capture continues on agent activity.` : 'nothing waiting to deliver.';
   return [
     { name: 'Capture waiting', status: stuck > 0 || held.length > 0 || !readable ? 'warn' : 'ok', fixable: false,
-      detail: `${waiting}.${held.map(words => ` ${words}`).join('')}${locations.length ? ` Repositories or Projects: ${locations.join(', ')}.` : ''}${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}`,
+      detail: `${[...(waiting === null ? [] : [`${waiting}.`]), ...held].join(' ')}${locations.length ? ` Repositories or Projects: ${locations.join(', ')}.` : ''}${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}`,
       summary: [...held, ...(held.length > 0 && readable && stuck === 0 ? [] : [!readable ? `${waiting}. Capture could not be checked in ${attentionLocations.join(', ')}.${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}` : stuck > 0 ? `${stuck} ${stuck === 1 ? 'session needs' : 'sessions need'} delivery in ${attentionLocations.join(', ')}.${drain}` : progress])].join(' ') },
     { name: 'Unconnected folders', status: 'info', fixable: false, detailOnly: true, detail: outsideNote },
     { name: 'Capture losses', status: kinds.length || refusalWords.length || !lossesReadable ? 'warn' : 'ok', fixable: false,

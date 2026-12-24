@@ -151,9 +151,12 @@ async function statedStoragePlan(env: Pick<ServerEnv, 'db'>): Promise<StoragePla
   return held !== undefined && held.violation === null && storagePlan.has(held.value) ? held.value : null;
 }
 
+/** Free's limit is given as "500 MB", which may mean as many MiB: only a size past both says the plan. */
+const MIB_OVER_MB = 1.048576;
+
 /** The plan a database is on: the one stated, else Paid for one larger than Free allows; null while its size leaves both open. */
 const planFor = (stated: StoragePlan | null, size: number | null): StoragePlan | null =>
-  stated ?? (size !== null && size > STORAGE_PLAN_LIMITS.free.databaseBytes ? storagePlan.key.paid : null);
+  stated ?? (size !== null && size > STORAGE_PLAN_LIMITS.free.databaseBytes * MIB_OVER_MB ? storagePlan.key.paid : null);
 
 /** The plan this server's database is on, as far as anything says, and whether it was stated; the database is measured only where it was not. */
 export async function knownStoragePlan(env: Pick<ServerEnv, 'db' | 'storeMaintenance'>): Promise<{ plan: StoragePlan | null; stated: boolean }> {

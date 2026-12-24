@@ -64,6 +64,8 @@ it('dates the limit from the size now at the recorded growth, and says it is rea
 });
 
 it('takes a database larger than the free plan allows to be on the paid one when nobody stated a plan', async () => {
+  // A little over 500 MB may still be Free, whose limit may be counted in MiB.
+  expect(await readStorage(server(510 * MB).env, NOW)).toMatchObject({ plan: null });
   const s = server(3_000 * MB);
   expect(await readStorage(s.env, NOW)).toMatchObject({ plan: 'paid', limit: known(10_000 * MB) });
   expect((await effectiveSettings(s.env)).get('storage.plan')).toMatchObject({ effective: 'paid' });

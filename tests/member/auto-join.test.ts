@@ -806,31 +806,27 @@ describe('held capture reaches the project however the repository is connected',
     await runHook('session-start', { session_id: 'sess-m', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-m'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'no_remote' });
     expect(uncaptured()).toHaveLength(1);
-    await runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    let kicked: readonly string[] = [];
+    const start: DetachedSpawn = (_command, args) => { kicked = args; return { started: true, pid: process.pid }; };
+    await runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, spawn: start, stdout: () => {}, stderr: () => {} });
     expect(uncaptured()).toEqual([]);
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
+    // No hook need follow for what was held to be sent.
+    expect(kicked).toContain('proj_1');
     await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
     expect(kindsOf('sess-m')).toEqual(['session.start', 'transcript.segment']);
   });
 
-  it('a join that stopped after writing the connection leaves nothing stranded: a drain moves and delivers it', async () => {
+  it.each(['a drain', 'the next hook there'])('a join that stopped after writing the connection leaves nothing stranded: %s moves and delivers it', async (by) => {
     const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
-    await runHook('session-start', { session_id: 'sess-d', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-d'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
-    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, root, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
-    await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
-    expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
-    expect(kindsOf('sess-d')).toEqual(['session.start', 'transcript.segment']);
-  });
-
-  it('a join that stopped after writing the connection leaves nothing stranded: the next hook there moves and delivers it', async () => {
-    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
-    await runHook('session-start', { session_id: 'sess-c', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-c'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const hook = (name: Parameters<typeof runHook>[0], event: string, file: string, more = {}) => runHook(name, { session_id: 'sess-c', hook_event_name: event, transcript_path: transcript(root, file), cwd: root, ...more }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    await hook('session-start', 'SessionStart', 'sess-c');
     // The connection is written, and the process dies before it moves what was held.
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, root, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
-    await runHook('user-prompt-submit', { session_id: 'sess-c', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, 'sess-c2') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
-    await runHook('stop', { session_id: 'sess-c', hook_event_name: 'Stop', cwd: root, transcript_path: transcript(root, 'sess-c3'), last_assistant_message: 'x' }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    if (by === 'a drain') await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
+    else for (const [name, event, file, more] of [['user-prompt-submit', 'UserPromptSubmit', 'sess-c2', { prompt: 'hi' }], ['stop', 'Stop', 'sess-c3', { last_assistant_message: 'x' }]] as const) await hook(name, event, file, more);
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
-    expect(kindsOf('sess-c')).toEqual(expect.arrayContaining(['session.start']));
+    expect(kindsOf('sess-c')).toEqual(expect.arrayContaining(by === 'a drain' ? ['session.start', 'transcript.segment'] : ['session.start']));
   });
 });
 
@@ -848,12 +844,6 @@ describe('what a machine sends about a repository', () => {
       const { rootKey, ...metadata } = body;
       expect(rootKey).toMatch(/^[0-9a-f]{32}$/);
       if (typeof body.remote === 'string') {
-        const remote = new URL(body.remote);
-        expect(remote.protocol).toBe('https:');
-        expect(remote.username).toBe('');
-        expect(remote.password).toBe('');
-        expect(remote.port).toBe('');
-        expect(remote.hostname).toBe('github.com');
         expect(['https://github.com/acme/widget', 'https://github.com/acme/gadget']).toContain(body.remote);
       }
       const text = JSON.stringify(metadata);
@@ -979,7 +969,7 @@ describe('a repository left with myco member leave', () => {
     await runMemberCli(['leave', '--root', root], { mycoHome, cwd: root, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
     markLeft(rootKeyFor(root, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true });
     expect(isLeft(rootKeyFor(root, mycoHome), mycoHome)).toBe(true);
-    await runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    await runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
     expect(isLeft(rootKeyFor(root, mycoHome), mycoHome)).toBe(false);
   });
 });
@@ -1161,7 +1151,9 @@ describe('the pending spool', () => {
     appendPending({ ...repo, serverUrl: 'https://other.invalid' }, 'sess-other', many.slice(0, 1), undefined, { mycoHome, now });
     next = (await pass() as HelperPassResult).nextLook?.();
     expect(captureHealthChecks(mycoHome, [], now, new Set())[0]).toMatchObject({ name: 'Capture waiting', status: 'warn',
-      summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`) });
+      summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`), detail: expect.stringMatching(/^1 session waits/) });
+    // Overdue, it is started by the folder's next hook: no drain reaches a folder with no Project.
+    expect(captureHealthChecks(mycoHome, [], next! + 1, new Set())[0]!.summary).toContain('the next agent activity there starts it.');
     const status: string[] = [];
     await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => status.push(l), stderr: () => {} });
     expect(status.find((line) => line.startsWith(`not joined: ${root}`))).toContain('has no room left in its database; tried again by itself');
@@ -1409,7 +1401,7 @@ describe('the join pass keeps to what was asked of it (#1595 review)', () => {
 
   it('leaves a repository left after a join alone: a request made before the join never joins it again', async () => {
     const joiners: Array<[string, (root: string) => Promise<unknown>]> = [
-      ['myco member join', (root) => runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} })],
+      ['myco member join', (root) => runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} })],
       ['myco member auto-join --root', (root) => join(['--root', root])],
     ];
     for (const [how, joinIt] of joiners) {

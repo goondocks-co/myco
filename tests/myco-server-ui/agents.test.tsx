@@ -257,6 +257,7 @@ describe('how an entry stands, in words', () => {
     expect(ending(31)).toBeNull();
     expect(ending(29)).toContain('Give it a new one before then.');
     expect(noticeWords(list.notices[0]!, list, NOW).title).not.toContain(' on ');
+    expect(noticeWords({ ...list.notices[0]!, waiting: ['canopy-map', 'curate-plans'] }, list, NOW).text).toContain('Updating the code map and curating stale plans wait, because');
     expect(noticeWords({ ...list.notices[0]!, runnerIds: ['rn_2'] }, list, NOW).title).toContain('Codex took over from Claude Code on mac');
   });
 });

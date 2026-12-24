@@ -3,26 +3,17 @@
  * the agent that would take it next, the agent running it now, and every agent passed over before it with its coded
  * reason and the words that say it. The dashboard and the agent tools read the same answer.
  */
+import { MAP_TASK } from './canopy.js';
 import { harnessName } from './execution-profile.js';
 import { HARNESS_CREDENTIALS, type HarnessCredentialKind } from './harness-providers.js';
 import { holdAgent, holdSentence, type HoldPlace } from './run-holds.js';
 import { paidByWords, type RunnerSignInSource, type RunPayer } from './runner-fleet.js';
 import { secretSlotLabel } from './secret-slots.js';
+import { CARD_TASK } from './turn-card.js';
 
-/** Each kind of automatic work that needs an agent on a runner, in the order a person reads them, in their words. */
-export const AGENT_WORK_KINDS: Readonly<Record<string, string>> = {
-  'extract-curate': 'learning from sessions',
-  'turn-cards': 'turn summaries',
-  'canopy-map': 'the code map',
-  'curate-spores': 'merging notes',
-  'curate-plans': 'merging plans',
-};
-export const AGENT_WORK_TASKS: readonly string[] = Object.keys(AGENT_WORK_KINDS);
+/** Each kind of automatic work that needs an agent on a runner, in the order a person reads them; `taskWords` names them. */
+export const AGENT_WORK_TASKS: readonly string[] = ['extract-curate', CARD_TASK, MAP_TASK, 'curate-spores', 'curate-plans'];
 
-/** A kind of work in a reader's words. */
-export const agentWorkKind = (task: string): string => AGENT_WORK_KINDS[task] ?? task;
-
-/** One agent passed over for a kind of work on a runner: the coded reason and its words there. */
 /** Why a runner passed over an agent for a kind of work; `agent` is null where the runner itself can't do that work. */
 export interface PassedAgent { agent: string | null; reason: string; words: string }
 

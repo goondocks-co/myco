@@ -132,11 +132,12 @@ describe('a runner’s machine page', () => {
   });
 
   it('shows a held release with its end, its update phase since when, and a missing channel', async () => {
-    mount('admin', { ...RUNNER, channel: null, lastCheckAt: NOW - 3_600_000, blockedVersion: { version: '2.0.0-alpha.3', until: NOW - 60_000, reason: 'Launch failed' }, updateState: { phase: 'cleanup_pending', since: NOW - 120_000, reason: 'Guardian cleanup failed' } }, { route: MACHINE });
+    mount('admin', { ...RUNNER, channel: null, lastResult: { ...RUNNER.lastResult!, fromVersion: '2.0.0-alpha.2', result: 'no_update' }, lastCheckAt: NOW - 3_600_000, blockedVersion: { version: '2.0.0-alpha.3', until: NOW - 60_000, reason: 'Launch failed' }, updateState: { phase: 'cleanup_pending', since: NOW - 120_000, reason: 'Guardian cleanup failed' } }, { route: MACHINE });
     const release = await screen.findByText('homelab-mini is on 2.0.0-alpha.2');
     const row = release.closest('[data-setting]')!;
     expect(row.textContent).toContain('It reported no release channel, so it can’t be updated from here.');
     expect(row.textContent).toContain('It last checked for an update 1 h ago.');
+    expect(row.textContent).toContain('Already current: 2.0.0-alpha.2, just now.');
     expect(row.textContent).toMatch(/Finishing update cleanup since .+: Guardian cleanup failed\./);
     expect(row.textContent).toMatch(/Release 2.0.0-alpha.3 was held back until .+; that hold has ended: Launch failed\./);
   });
