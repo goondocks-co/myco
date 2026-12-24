@@ -7,6 +7,7 @@ import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenan
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { readAgentLists } from '@myco-server-worker/db/agents/lists.js';
 import { discardRecoveredCredentials } from '@myco-server-worker/db/settings/recovery-credentials.js';
+import { recoveryCredentialLines } from '@myco/server/recovery-secret-report.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { runnerRig, type Json } from './helpers/runner-rig.js';
 
@@ -115,7 +116,10 @@ describe('the list', () => {
   it('asks for its logins again on a server a backup is restored to without its key', async () => {
     const r = await rig();
     await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
-    expect(await discardRecoveredCredentials(r.e.db)).toHaveLength(1);
+    await r.tested(pasted(TOKEN, 'Never saved'));
+    const left = recoveryCredentialLines(await discardRecoveredCredentials(r.e.db));
+    expect(left).toContain('  Work key: Settings → Agents');
+    expect(left).toContain('  Never saved: no re-entry is needed.');
     await prepareRecoveredTenant(r.e.db, 'fork', r.now());
     const { entries, logins } = await r.list();
     expect(entries).toHaveLength(1);
@@ -179,6 +183,24 @@ describe('a test of a login', () => {
     expect((await r.list()).runners[0].standings).toMatchObject([{ state: 'untested' }, { state: 'ready' }]);
   });
 
+  it('says a runner that did other work until the test lapsed was busy, and one that went away did not answer', async () => {
+    for (const [busy, words] of [[true, 'mini was busy with other work and did not get to this test in time. Test again.'], [false, 'mini did not finish the test in time. Check that it is running, then test again.']] as const) {
+      const r = await rig();
+      const { body: { id: signingIn } } = await r.start({ kind: 'runner-sign-in', name: 'My ChatGPT' }, 'codex');
+      expect((await r.claim()).test.testId).toBe(signingIn);
+      const { body: { id } } = await r.start(pasted(KEY));
+      for (let minute = 1; minute <= 15; minute += 1) {
+        r.at(r.now() + 60_000);
+        if (busy && minute < 15) expect(await r.report(signingIn, { done: ['agent'], state: 'running' })).toMatchObject({ held: true });
+      }
+      const asked = async () => (await r.answer('GET', `/api/agents/tests/${id}`)).body;
+      const read = await asked();
+      expect([read.state, read.problem.words]).toEqual(['failed', words]);
+      await expireLeases(r.e.serverEnv, r.now());
+      expect((await asked()).problem).toEqual(read.problem);
+    }
+  });
+
   it('keeps a pasted value as a draft no work can use, and deletes it when it is not saved in time', async () => {
     const r = await rig();
     const testId = await r.tested(pasted(TOKEN, 'My plan'));
@@ -238,8 +260,10 @@ it('tries each entry once for a job, and goes back only when a recheck has found
   expect((await r.claim()).run).toMatchObject({ credentialEnv: { ANTHROPIC_API_KEY: KEY } });
 });
 
-it('offers an older runner what today’s claim could hand it, and says to update it for the rest', async () => {
+it('registers an older runner, and offers it what its claim can be handed and says to update it for the rest', async () => {
   const r = await rig();
+  // The command before the one list sent its choices of sign-in with the registration.
+  expect(await r.register('older', { credentialChoices: { 'claude-code': 'stored-first' } })).toMatchObject({ runnerId: expect.any(String) });
   const { body: { id } } = await r.start({ kind: 'runner-sign-in', name: 'Myco’s Codex' }, 'codex');
   expect((await r.claim()).test).toMatchObject({ testId: id, signIn: true });
   await r.report(id, { done: TEST_STEPS, state: 'worked' });

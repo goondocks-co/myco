@@ -10,7 +10,7 @@ Install a supported coding agent, such as Claude Code, Codex or OpenCode, and co
 
 Once the runner is registered, open **Settings › Agents** and give Myco an agent and a login. Each one is tested on a runner before it is saved. Myco uses the first on the list that can run; when it can't, work moves to the next by itself and moves back when the first can run again. Merging notes and merging plans always use Claude Code. **Change** on a row sets the model for each job size; Claude Code and Codex have defaults, OpenCode needs a model for each size that tasks use. A listed model alone does not prove access or available quota.
 
-A runner runs as a background service. A sign-in kept on its machine can stop working there while a terminal still looks signed in; **Settings › Agents** and **Needs you** say so. A login Myco holds itself does not depend on it: choose **New login** on the agent's row.
+A runner runs as a background service. A sign-in kept on its machine can stop working there while a terminal still looks signed in; **Settings › Agents** and **Needs you** say so. A login Myco holds itself does not depend on it: choose **New login** on the agent's row. If a runner is busy when you test a login, the test waits for up to 15 minutes; after that the page says the runner was busy, and you test again.
 
 Codex installed by its own installer, which puts its release folder inside Codex's login folder, runs as it is. Any other install that overlaps the login folder is refused, and the runner says so instead of offering Codex.
 
@@ -50,19 +50,11 @@ A login billed for use is never reached without your yes. If a login stops worki
 
 To let one runner work differently, open its page and choose **Give … its own list**. It starts as a copy of the server's list. **Use the server’s list** returns it.
 
-You can still request choices during registration:
-
-```bash
-myco runner register <address> --name <runner-name> --sign-in claude-code=stored,opencode=own
-```
-
-The device approval page names these choices. An administrator must approve them. Agents you leave out use the machine's own sign-in.
-
 ## Let Myco work
 
 The project switches **Context for sessions**, **Code map** and **Learning** are on by default. A connected repository is also needed for code maps and learning from code. These switches do not turn on the Deployment's schedule: in **Settings › Agents**, turn on **Work without being asked** for automatic work. Use **Run a task** under **Myco’s work** for a manual start, and check its result there.
 
-By default, **two runs of the same task can run at once across all projects**. Change **Runs of one task at once** under **Settings** → **Myco’s work** → **How much at once**. Work past a concurrency limit queues until capacity is available. Adding runners does not override the limit. Daily task ceilings are separate: reaching one holds off another start until a later scheduling check.
+By default, **two runs of the same task can run at once across all projects**. Change **Runs of one task at once** under **Settings › Advanced › Pace**. Work past a concurrency limit queues until capacity is available. Adding runners does not override the limit. Daily task ceilings are separate: reaching one holds off another start until a later scheduling check.
 
 ### The first-extraction ramp
 

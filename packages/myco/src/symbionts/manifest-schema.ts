@@ -868,6 +868,8 @@ const RunnerManifestSchema = z.object({
     variables: z.array(z.string().min(1)).min(1),
     /** Credential kinds it can use from its slot; absent means API keys only. */
     accepts: z.array(z.enum(['api-key', 'subscription'])).optional(),
+    /** Whether a person can approve its own sign-in on another device, so a runner can hold one: its driver has a `signIn`. */
+    runnerSignIn: z.literal(true).optional(),
   }).strict(),
   profile: z.object({
     /** The model each tier asks for; null holds runs at that tier until one is configured. */

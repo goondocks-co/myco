@@ -3,6 +3,7 @@ import type { TestStep } from '@goondocks/myco-shared/agents-list';
 import { DRAFT_LOGIN_MS } from '@goondocks/myco-shared/agents-list';
 import type { RelationalStore } from '../../core/adapters.js';
 import { BUDGET_WINDOW_MS } from '../../core/budget-policy.js';
+import { WORKER_LEASE_MS } from '../../constants.js';
 import { assertion, commit, first, read, refusalCode, refused, write, type Bound } from '../index.js';
 
 /** What one test may cost where nothing says what it did: a short question on an agent's own instructions. */
@@ -11,9 +12,14 @@ export const TEST_ESTIMATE_USD = 0.05;
 export interface TestRow {
   id: string; runnerId: string; runnerName: string; agent: string; loginId: string; version: string; model: string; effort: string | null; signIn: number;
   agentVersion: string | null; state: 'waiting' | 'running' | 'worked' | 'failed'; done: string; approve: string | null; problem: string | null; endsAt: number; finishedAt: number | null;
+  /** 1 where nobody took it and its runner was at work and in contact when its time ran out. */
+  notReached: number;
 }
+/** Whether a test nobody took waited on a runner that was in contact to the end: that runner was busy. */
+const NOT_REACHED = (test: string) => `(${test}.state='waiting' AND EXISTS (SELECT 1 FROM runner_contacts c JOIN runners r ON r.id=c.runner_id AND r.state='enabled'
+  WHERE c.runner_id=${test}.runner_id AND c.last_seen_at>=${test}.ends_at-${WORKER_LEASE_MS}))`;
 const COLUMNS = `t.id,t.runner_id AS runnerId,COALESCE((SELECT name FROM runners r WHERE r.id=t.runner_id),'') AS runnerName,t.agent,t.login_id AS loginId,t.version,t.model,t.effort,
-  t.sign_in AS signIn,t.agent_version AS agentVersion,t.state,t.done,t.approve,t.problem,t.ends_at AS endsAt,t.finished_at AS finishedAt`;
+  t.sign_in AS signIn,t.agent_version AS agentVersion,t.state,t.done,t.approve,t.problem,t.ends_at AS endsAt,t.finished_at AS finishedAt,${NOT_REACHED('t')} AS notReached`;
 const one = read<[id: string], TestRow>({ name: 'agents.test', sql: `SELECT ${COLUMNS} FROM agent_tests t WHERE t.id=?1` });
 export const readTest = (db: RelationalStore, id: string): Promise<TestRow | null> => first(db, one.bind(id));
 
@@ -62,8 +68,8 @@ const extend = write<[login: string, until: number]>({ name: 'agents.keepDraft',
 /** A sign-in made while a person approved it is kept as long as any new login is, from when it was made. */
 export const keepDraft = (login: string, now: number): Bound => extend.bind(login, now + DRAFT_LOGIN_MS);
 
-const overdue = write<[now: number, problemPrefix: string]>({ name: 'agents.endOverdueTests', sql:
-  `UPDATE agent_tests SET state='failed',approve=NULL,problem=?2||agent,finished_at=ends_at WHERE state IN ('waiting','running') AND ends_at<=?1` });
+const overdue = write<[now: number, unanswered: string, notReached: string]>({ name: 'agents.endOverdueTests', sql:
+  `UPDATE agent_tests SET state='failed',approve=NULL,problem=CASE WHEN ${NOT_REACHED('agent_tests')} THEN ?3 ELSE ?2 END||agent,finished_at=ends_at WHERE state IN ('waiting','running') AND ends_at<=?1` });
 const old = write<[cut: number]>({ name: 'agents.sweepTests', sql: `DELETE FROM agent_tests WHERE created_at<=?1 AND state IN ('worked','failed')` });
-/** Ends tests nobody answered, and forgets those older than the budget looks back. */
-export const sweepTests = (now: number, unanswered: string): Bound[] => [overdue.bind(now, unanswered), old.bind(now - BUDGET_WINDOW_MS)];
+/** Ends tests nobody answered, each with the reason its agent's name completes, and forgets those older than the budget looks back. */
+export const sweepTests = (now: number, reasons: { unanswered: string; notReached: string }): Bound[] => [overdue.bind(now, reasons.unanswered, reasons.notReached), old.bind(now - BUDGET_WINDOW_MS)];

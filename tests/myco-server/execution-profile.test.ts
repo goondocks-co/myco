@@ -70,14 +70,14 @@ describe('task execution profiles', () => {
       ['signed_out', agentSignedOut('claude-code'), 'The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.'],
       ['install_refused', installationRefused('codex'), 'Myco won’t run Codex from where it is installed on its runner. Install it somewhere narrower, then check myco runner status there.'],
       ['model_unlisted', modelNotOffered('codex', 'gpt-6.2-sol'), 'Codex on its runner doesn’t list gpt-6.2-sol, the model Myco uses for it by default. Choose a model for Codex under Settings → Agents.'],
-      ['runner_old', runnerUpdateNeeded('codex'), 'The Myco on its runner is too old to run Codex with its default models. Update Myco there, or choose a model for Codex in Settings.'],
+      ['runner_old', runnerUpdateNeeded('codex'), 'The Myco on its runner is too old to run Codex with its default models. Update Myco there, or choose a model for Codex under Settings → Agents.'],
       ['model_refused', modelRefusedHere('codex', 'gpt-9'), 'Codex on its runner refused the model gpt-9. Choose another model for it under Settings → Agents.'],
       ['login_failed', loginFailed('codex', 'api-key', 'invalid_key'), 'The login Codex uses was rejected. Give it a new one under Settings → Agents.'],
       ['login_old_runner', loginNeedsUpdate('codex'), 'Update this runner. The Myco on its runner is too old to use this login for Codex.'],
       ['not_listed', agentNotListed('claude-code'), 'Only Claude Code can do this, and it is not on the list. Add it under Settings → Agents.'],
     ] as const;
-    // A test's own two reasons are never a run's.
-    expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length + 2);
+    // A test's own three reasons are never a run's.
+    expect(PROFILE_HOLD_PREFIXES).toHaveLength(cases.length + 3);
     for (const [id, holder, words] of cases) {
       r.queue(id);
       r.sqlite.run('UPDATE agent_runs SET held_by=? WHERE id=?', [holder, id]);

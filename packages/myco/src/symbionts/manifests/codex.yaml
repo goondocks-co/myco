@@ -422,6 +422,8 @@ runner:
     slot: own
     ownSlotLabel: Codex (OpenAI)
     variables: [OPENAI_API_KEY]
+    # Its device code sign-in is approved on any device, so a runner can hold a sign-in of its own.
+    runnerSignIn: true
   profile:
     models: { low: gpt-6-luna, default: gpt-6.2-sol, high: gpt-6.3-astra }
     efforts: { low: low, default: medium, high: high }

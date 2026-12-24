@@ -142,7 +142,7 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
 
 /**
  * The model and endpoint selected by Deployment settings, or `null` where a runner's agent answers. A bundled provider
- * receives only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
+ * receives only its own key slot, and an address only the single-turn slot. A chosen provider that cannot
  * answer — a provider Myco does not offer, or no API key it takes — is held: decided here, before any call is reserved
  * or any title claimed, so no request leaves and no runner takes its work. The stored value's kind is judged again at
  * this boundary, so a subscription token is never sent to a provider's API whatever slot holds it. The answerer

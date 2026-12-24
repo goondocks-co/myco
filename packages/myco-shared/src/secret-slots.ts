@@ -4,9 +4,7 @@
  * One slot means one thing. A key stored for one use never becomes the key for
  * another: an OpenAI key stored for embeddings is not a login for the runs of
  * a harness whose manifest declares a slot of its own (#1212). Which harness runs read a slot is
- * `HARNESS_CREDENTIALS` (`harness-providers.ts`), so the words a surface shows
- * for a slot are built from the table the server reads (`slotUse`), and cannot
- * name a use the server does not make.
+ * `HARNESS_CREDENTIALS` (`harness-providers.ts`).
  */
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import type { ProviderSlotName } from './provider-slots.js';
@@ -55,16 +53,3 @@ export const slotTakesSubscription = (slot: SecretSlotName): boolean =>
 export function harnessesReading(slot: SecretSlotName): string[] {
   return Object.entries(HARNESS_CREDENTIALS).filter(([, declared]) => declared.slot === slot).map(([id]) => id);
 }
-
-/** What a stored slot is for, in one sentence: the agents that use it when a stored key is chosen for their work, and its other declared uses. */
-export function slotUse(slot: SecretSlot, label: (harness: string) => string): string {
-  const harnesses = harnessesReading(slot.name).map(label);
-  const runs = harnesses.length === 0 ? null
-    : `${list(harnesses)} ${harnesses.length === 1 ? 'uses' : 'use'} it for Myco’s work when you choose a stored key instead of each runner’s own sign-in`;
-  const other = slot.alsoUsedFor === null ? null : `${runs === null ? 'Used' : 'also used'} for ${slot.alsoUsedFor}`;
-  const parts = [runs, other].filter((part): part is string => part !== null);
-  return parts.length === 0 ? 'Nothing on this server reads it.' : `${parts.join('; ')}.`;
-}
-
-const list = (names: readonly string[]): string =>
-  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;

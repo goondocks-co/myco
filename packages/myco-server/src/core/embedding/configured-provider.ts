@@ -85,14 +85,14 @@ export async function embeddingProviderFor(
     return { provider: null, absence: unreadable ? 'key_unreadable' : 'not_configured', reason: reason ?? 'No embedding provider is chosen.' };
   }
   const mask = await openCaptureMask({ db, wrappingKey });
-  if (mask === null) return { provider: null, absence: 'key_unreadable', reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
+  if (mask === null) return { provider: null, absence: 'key_unreadable', reason: 'Myco can’t read a stored key. Give an agent’s login again under Settings → Agents, or enter or remove any other key under Settings → Connections.' };
   if (selection.url === null) {
     const bound = platform.bindingProvider?.(selection, mask);
     return bound === undefined ? { provider: null, absence: 'not_configured', reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };
   }
   const credential = selection.credential === null ? null : await openProviderCredential(db, wrappingKey, selection.credential);
   if (selection.credential !== null && credential === null) {
-    return { provider: null, absence: 'not_configured', reason: `No ${EMBEDDING_CATALOGUE[selection.provider].label} key is stored. Add one under Provider keys.` };
+    return { provider: null, absence: 'not_configured', reason: `No ${EMBEDDING_CATALOGUE[selection.provider].label} key is stored. Add one under Settings → Connections.` };
   }
   return { provider: httpEmbeddingProvider({ ...selection, url: selection.url }, credential, outbound, mask), reason: null };
 }

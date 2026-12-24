@@ -21,6 +21,7 @@
       "@goondocks/myco-shared/budget-status": ["../myco-shared/src/budget-status.ts"],
       "@goondocks/myco-shared/agent-work": ["../myco-shared/src/agent-work.ts"],
       "@goondocks/myco-shared/agents-list": ["../myco-shared/src/agents-list.ts"],
+      "@goondocks/myco-shared/agents-list-contract": ["../myco-shared/src/agents-list-contract.ts"],
       "@goondocks/myco-shared/runner-fleet": ["../myco-shared/src/runner-fleet.ts"],
       "@goondocks/myco-shared/search-types": ["../myco-shared/src/search-types.ts"],
       "@goondocks/myco-shared/contract": ["../myco-shared/src/contract.ts"],

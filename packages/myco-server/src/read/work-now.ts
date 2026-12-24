@@ -298,7 +298,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   if (held.length > 0 || pulledHold !== null) {
     waiting.push({ key: 'budget', projectId: null, what: 'Automatic work', count: null, since: pulledHold?.at ?? null, nextAt: null,
       why: tooSmall !== undefined && tooSmall.requiredUsd !== null
-        ? `The next ${taskName(tooSmall.task).toLowerCase()} run needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget in Settings.`
+        ? `The next ${taskName(tooSmall.task).toLowerCase()} run needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget under Settings → Agents.`
         : 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
   }
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });

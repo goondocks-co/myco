@@ -11,7 +11,7 @@ import { AGENT_TEST_CAPABILITY, DRAFT_LOGIN_MS, NAMED_LOGIN_CAPABILITY, RUNNER_S
 import { harnessName } from '@goondocks/myco-shared/execution-profile';
 import { HARNESS_CREDENTIALS, credentialKind } from '@goondocks/myco-shared/harness-providers';
 import { loginFailureOf } from '@goondocks/myco-shared/run-diagnostic';
-import { agentMissing, credentialUnavailable, installationRefused, loginFailed, modelRefusedHere, profileUnsupported, TEST_UNANSWERED_PREFIX, testFailed } from '@goondocks/myco-shared/run-holds';
+import { agentMissing, credentialUnavailable, installationRefused, loginFailed, modelRefusedHere, profileUnsupported, testFailed, testLapsed } from '@goondocks/myco-shared/run-holds';
 import { runErrorDiagnostic } from '@goondocks/myco-shared/run-text';
 import { offersAgentInstalled } from '@goondocks/myco-shared/runner-fleet';
 import { WORKER_LEASE_MS } from '../constants.js';
@@ -43,7 +43,7 @@ const placeOf = (row: Pick<TestRow, 'runnerName'>) => ({ runner: row.runnerName 
 /** A test as an administrator reads it; one whose time ran out reads as failed before the sweep says so. */
 export function presentTest(row: TestRow, now: number): AgentTest {
   const lapsed = (row.state === 'waiting' || row.state === 'running') && row.endsAt <= now;
-  const problem: PassedAgent | null = lapsed ? passedAgent(`${TEST_UNANSWERED_PREFIX}${row.agent}`, placeOf(row)) : row.problem === null ? null : passedAgent(row.problem, placeOf(row));
+  const problem: PassedAgent | null = lapsed ? passedAgent(testLapsed(row.agent, row.notReached === 1), placeOf(row)) : row.problem === null ? null : passedAgent(row.problem, placeOf(row));
   return { id: row.id, runnerId: row.runnerId, runnerName: row.runnerName, loginId: row.loginId, done: JSON.parse(row.done) as TestStep[], state: lapsed ? 'failed' : row.state,
     approve: lapsed || row.approve === null ? null : JSON.parse(row.approve) as AgentTest['approve'], problem };
 }

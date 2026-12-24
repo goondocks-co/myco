@@ -105,14 +105,11 @@ export const recheckDue = (health: LoginHealth, now: number): boolean => health.
 /** Who pays, as far as it is known: a sign-in may be a plan or a metered account. */
 export const loginPays = (kind: LoginKind | null): LoginPays => kind === 'token' ? 'plan' : kind === 'api-key' ? 'use' : 'unknown';
 
-/** Agents whose own sign-in a person can approve elsewhere, so a runner can hold one. */
-const RUNNER_SIGN_IN_AGENTS: readonly string[] = ['codex'];
-
 /** Whether an agent can be handed a login at all: its own sign-in, or a sealed value of its provider that it reads from its environment. */
 export function loginFitsAgent(agent: string, login: Pick<ListLogin, 'provider' | 'agent' | 'sealedName' | 'kind'>): boolean {
   const declared = HARNESS_CREDENTIALS[agent];
   if (declared === undefined) return false;
-  if (login.kind === 'runner-sign-in') return login.agent === agent && RUNNER_SIGN_IN_AGENTS.includes(agent);
+  if (login.kind === 'runner-sign-in') return login.agent === agent && declared.runnerSignIn === true;
   if (!isSealed(login)) return login.agent === agent;
   if (declared.slot === null || declared.variables.length === 0 || login.provider !== declared.provider) return false;
   return login.kind === null || (declared.accepts ?? ['api-key']).includes(login.kind === 'token' ? 'subscription' : 'api-key');

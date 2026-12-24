@@ -169,7 +169,7 @@ export function resolveEmbedding(stored: StoredEmbedding, target: DeploymentTarg
   if (spec.api !== 'workers-ai' && base === null) reason = `${spec.label} needs an endpoint before search can use it.`;
   else if (readiness !== undefined && spec.api === 'workers-ai' && !readiness.workersAi) reason = 'Workers AI is not set up on this server, so search matches words only.';
   else if (readiness !== undefined && credential !== null && !readiness.credentials.has(credential)) {
-    reason = `No ${spec.label} key is stored, so search matches words only. Add one under Provider keys.`;
+    reason = `No ${spec.label} key is stored, so search matches words only. Add one under Settings → Connections.`;
   }
   if (reason !== null) {
     for (const leaf of EMBEDDING_SELECTION_LEAVES) if (leaves[leaf].state === 'active') leaves[leaf] = { ...leaves[leaf], state: 'inactive', reason };

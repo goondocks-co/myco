@@ -140,7 +140,7 @@ const modelNotOfferedHold = {
 };
 const runnerUpdateNeededHold = {
   key: 'runner_update_needed',
-  words: (harness: string, place?: HoldPlace) => `The Myco on ${onRunner(place)} is too old to run ${harnessName(harness)} with its default models. Update Myco there, or choose a model for ${harnessName(harness)} in Settings.`,
+  words: (harness: string, place?: HoldPlace) => `The Myco on ${onRunner(place)} is too old to run ${harnessName(harness)} with its default models. Update Myco there, or choose a model for ${harnessName(harness)} under ${AGENTS_PLACE}.`,
 };
 
 const modelRefusedHold = {
@@ -177,6 +177,10 @@ const testUnansweredHold = {
   key: 'test_unanswered',
   words: (_harness: string, place?: HoldPlace) => `${place?.runner ?? 'The runner'} did not finish the test in time. Check that it is running, then test again.`,
 };
+const testNotReachedHold = {
+  key: 'test_not_reached',
+  words: (_harness: string, place?: HoldPlace) => `${place?.runner ?? 'The runner'} was busy with other work and did not get to this test in time. Test again.`,
+};
 const testFailedHold = {
   key: 'test_failed',
   words: (value: string, place?: HoldPlace) => {
@@ -189,7 +193,7 @@ const testFailedHold = {
 
 const PROFILE_HOLDS = [profileUnsupportedHold, invalidTaskTierHold, noModelForTierHold, credentialUnavailableHold, sourceReadUnavailableHold,
   agentMissingHold, agentSignedOutHold, installationRefusedHold, modelNotOfferedHold, runnerUpdateNeededHold,
-  modelRefusedHold, loginFailedHold, loginNeedsUpdateHold, agentNotListedHold, testUnansweredHold, testFailedHold] as const;
+  modelRefusedHold, loginFailedHold, loginNeedsUpdateHold, agentNotListedHold, testUnansweredHold, testNotReachedHold, testFailedHold] as const;
 const prefixOf = (hold: typeof PROFILE_HOLDS[number]) => `${hold.key}:`;
 
 /** Prefixes of profile and credential holds that can be released when a worker's offer changes. */
@@ -209,8 +213,12 @@ export const runnerUpdateNeeded = (harness: string): string => profileHold(runne
 export const modelRefusedHere = (harness: string, model: string): string => profileHold(modelRefusedHold, harness, model);
 /** Why a login stands down. `kind` is null for a sealed value nobody opened. */
 export const loginFailed = (harness: string, kind: LoginKind | null, failure: LoginFailure): string => profileHold(loginFailedHold, harness, kind ?? 'sealed', failure);
-/** A test its runner never took, or stopped reporting. */
-export const TEST_UNANSWERED_PREFIX = prefixOf(testUnansweredHold);
+/** A test whose runner went out of contact before it took it, or stopped reporting it. */
+const testUnanswered = (harness: string): string => profileHold(testUnansweredHold, harness);
+/** A test that lapsed while its runner, in contact all along, did other work. */
+const testNotReached = (harness: string): string => profileHold(testNotReachedHold, harness);
+/** Why a test whose time ran out has no answer. */
+export const testLapsed = (harness: string, notReached: boolean): string => (notReached ? testNotReached : testUnanswered)(harness);
 export const testFailed = (harness: string, code: 'timed_out' | 'wrong_answer'): string => profileHold(testFailedHold, harness, code);
 export const loginNeedsUpdate = (harness: string): string => profileHold(loginNeedsUpdateHold, harness);
 /** Work only `harness` may do while it is off the list; an empty agent says the whole list is empty. */
