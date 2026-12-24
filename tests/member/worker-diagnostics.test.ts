@@ -1,5 +1,4 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { runnerAgentLoginReady } from '@goondocks/myco-shared/runner-fleet';
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -280,7 +279,7 @@ describe('launch sign-in failures hold the harness until a scheduled probe passe
         const offer = JSON.parse(String(init?.body)).harnesses[0];
         offers.push(offer);
         if (++claims === 1) {
-          expect(runnerAgentLoginReady(offer, source === 'stored' ? { 'claude-code': 'stored' } : undefined)).toBe(true);
+          expect(offer.unavailableReason).toBeUndefined();
           return Response.json({ persisted: true, claimed: true, heartbeatMs: 60_000,
             run: { id: 'run_login', attemptId: 'attempt_login', projectId: 'proj_1', task: 'title-summary',
             instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: source === 'stored' ? { ANTHROPIC_API_KEY: 'fixture-provider-key' } : {}, profile: STUB_PROFILE, timeoutSeconds: 60 },
@@ -293,7 +292,6 @@ describe('launch sign-in failures hold the harness until a scheduled probe passe
           return Response.json({ persisted: true, claimed: false, reason: 'no_harness', pollAfterMs: 1 });
         }
         expect(offer).toMatchObject({ authenticated: source === 'own' });
-        expect(runnerAgentLoginReady(offer, source === 'stored' ? { 'claude-code': 'stored' } : undefined)).toBe(true);
         expect(offer.unavailableReason).toBeUndefined();
         stopping.abort();
       }
