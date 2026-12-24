@@ -625,7 +625,7 @@ async function drive(
   const events: RunEvent[] = [];
   const accounting = new ExecutionAccounting(named?.accounting.primarySources);
   // A Deployment that stores step logs is sent this attempt's; the log is kept from the harness's own events.
-  const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock) : null;
+  const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock, runDiagnosticSecrets(options, run)) : null;
   let stream: AsyncIterator<RunEvent> | undefined;
   let checkout: RepositoryCheckout | undefined;
   let failure: { code: WorkerFailureCode; words: string; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | null = null;

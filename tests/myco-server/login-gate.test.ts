@@ -3,7 +3,8 @@ import { expect, it } from 'bun:test';
 import { DRAFT_LOGIN_MS, TEST_STEPS } from '@goondocks/myco-shared/agents-list';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
-import { HOUR, KEY, NO_CREDIT, pasted, rig } from './helpers/agents-rig.js';
+import { HOUR, KEY, NO_CREDIT, OFFERS, pasted, rig } from './helpers/agents-rig.js';
+import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import type { Json } from './helpers/runner-rig.js';
 import { sweepChange } from './helpers/store-faults.js';
 
@@ -79,6 +80,26 @@ it('keeps a login while a test of it or a job on it runs, and a new one for the 
   await r.end(run, { status: 'failed', error: 'stopped' });
   await pass(1);
   expect(held()).toBe(0);
+});
+
+for (const [change, leave] of [['deleted', deleteKey], ['replaced', (r: Rig) => storeKey(r, REPLACED)]] as const) it(`masks what a job reports with the key it was handed, once that key is ${change}, until the job ends`, async () => {
+  const r = await rig(), handed = 'plain-words-this-provider-calls-a-key', value = { OPENAI_API_KEY: handed };
+  const kept = () => (r.e.sqlite.query('SELECT COUNT(*) AS kept FROM deployment_secrets').get() as { kept: number }).kept - Number(change === 'replaced');
+  await storeKey(r, handed);
+  await r.listed([{ testId: await r.tested({ id: 'lg_openai' }, 'codex'), agent: 'codex' }]);
+  for (let job = 0; job < 2; job += 1) await r.queueTitling();
+  const { run } = await r.claimWith([OFFERS[1]!]);
+  expect(run.credentialEnv).toEqual(value);
+  await r.listed([]);
+  expect(await leave(r)).toMatchObject({ status: 200 });
+  await expireLeases(r.e.serverEnv, r.now());
+  expect((await r.claimWith([OFFERS[1]!])).run?.credentialEnv).not.toEqual(value);
+  await r.asRunner(run.runToken, '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_run', arguments: { op: 'report', project: 'proj_1', action: 'summary', summary: `it ran on ${handed}`, details: handed, audit: RUN_AUDIT } } });
+  const said = JSON.stringify(r.e.sqlite.query('SELECT summary,details FROM agent_reports WHERE run_id=?').all(run.id));
+  expect([said.includes('it ran on'), said.includes(handed), kept()]).toEqual([true, false, 1]);
+  await r.end(run, { status: 'failed', error: 'stopped' });
+  await expireLeases(r.e.serverEnv, r.now());
+  expect(kept()).toBe(0);
 });
 
 it('lets a waiting job go on once a test finds the machine’s sign-in working, where nobody has saved a list', async () => {

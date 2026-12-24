@@ -1,5 +1,5 @@
 import { commit, type Bound } from '../db/index.js';
-import { listSecrets, readSecret, type SecretRow } from '../db/settings/secret-rows.js';
+import { listSecrets, readSecret, sealedFor, type SecretRow } from '../db/settings/secret-rows.js';
 import type { ListEntry } from './agent-list.js';
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion } from '../db/settings/secret-writes.js';
@@ -9,6 +9,8 @@ import { credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@g
 import type { CaptureMask, RelationalStore, SecretWrappingKey, ServerMask } from './adapters.js';
 import { emit } from '../telemetry.js';
 import { fromBase64, toBase64 } from '../base64.js';
+
+export { releaseHeldSecrets } from '../db/settings/secret-writes.js';
 
 /**
  * Deployment-held secrets: sealed at rest, opened only where a value is actually
@@ -117,11 +119,11 @@ export interface SecretStore {
   snapshot(name: string): Promise<SealedSnapshot>;
   /** A login's value with the version it was sealed as, or null where nothing is stored or it can't be opened. */
   login(name: string): Promise<{ value: string; version: string } | null>;
-  /** The write that seals `value` under `name`, for a batch that stores something else beside it, and the version it seals. */
-  preparePut(name: string, value: string, actor: string, nowMs: number): Promise<{ write: Bound<never, 'write'>; version: string }>;
+  /** The writes that seal `value` under `name`, for a batch that stores something else beside it, and the version they seal. */
+  preparePut(name: string, value: string, actor: string, nowMs: number): Promise<{ writes: Bound[]; version: string }>;
   /** What a settings surface may show. Never returns the value. */
   describe(name: string): Promise<SecretDescription>;
-  /** Every stored secret's description, including the private slots recovery has to carry. */
+  /** Every sealed value's description by the slot it was sealed for, including the private slots recovery has to carry and values held for a running job. */
   list(): Promise<Array<SecretDescription & { name: string }>>;
   /** `deleted` is false when no row existed under `name`. `beside` settles in the same commit, ahead of the deletion. */
   delete(name: string, actor: string, nowMs: number, beside?: readonly Bound[]): Promise<{ deleted: boolean }>;
@@ -170,7 +172,7 @@ async function open(key: CryptoKey, row: SecretRow): Promise<string> {
   let opened: ArrayBuffer;
   try {
     opened = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromBase64(row.iv), additionalData: encoder.encode(row.name) },
+      { name: 'AES-GCM', iv: fromBase64(row.iv), additionalData: encoder.encode(sealedFor(row)) },
       key,
       fromBase64(row.ciphertext),
     );
@@ -227,14 +229,14 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     } catch {
       readable = false;
     }
-    return { name: r.name, configured: true, readable, maskedValue, kind, updatedAt: r.updated_at, updatedBy: r.updated_by };
+    return { name: sealedFor(r), configured: true, readable, maskedValue, kind, updatedAt: r.updated_at, updatedBy: r.updated_by };
   };
 
-  const preparePut = async (name: string, raw: string, actor: string, nowMs: number): Promise<{ write: Bound<never, 'write'>; version: string }> => {
+  const preparePut = async (name: string, raw: string, actor: string, nowMs: number): Promise<{ writes: Bound[]; version: string }> => {
     const checked = normalizeSecretValue(raw);
     if (!checked.ok) throw new SecretValueError(checked.reason);
     const { ciphertext, iv } = await seal(await key(), name, checked.value);
-    return { write: putSecret.bind(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor), version: iv };
+    return { writes: putSecret(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor), version: iv };
   };
   const maskOver = async (rows: readonly SecretRow[]): Promise<{ mask: ServerMask; values: string[] }> => {
     try {
@@ -261,7 +263,7 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     },
 
     async put(name, raw, actor, nowMs) {
-      await commit(db, (await preparePut(name, raw, actor, nowMs)).write);
+      await commit(db, ...(await preparePut(name, raw, actor, nowMs)).writes);
     },
 
     async get(name) {
@@ -292,7 +294,7 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     },
 
     async delete(name, actor, nowMs, beside = []) {
-      const results = await commit(db, ...beside, ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
+      const results = await commit(db, ...beside, ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), ...removeSecret(name));
       const result = results.at(-1)!;
       const deleted = result.results.length === 1;
       // Every other mutation on this table records its actor on the row. Deletion

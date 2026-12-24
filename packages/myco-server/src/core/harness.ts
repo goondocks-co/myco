@@ -42,7 +42,7 @@ import {
 import type { ClaimCandidate } from './runs.js';
 import { settleAttemptCostStatement } from './attempt-accounting.js';
 import { NOTHING_DUE } from './learning-sessions.js';
-import { sealedLoginUsable } from './secrets.js';
+import { releaseHeldSecrets, sealedLoginUsable } from './secrets.js';
 import { emitLateHarnessError } from './run-postconditions.js';
 import type { HarnessStop } from '@goondocks/myco-shared/run-text';
 import type { MemberWriteActor } from '../auth/member-write-store.js';
@@ -1213,7 +1213,7 @@ export async function expireLeases(env: ServerEnv, now: number): Promise<number>
   await pruneModelCatalogs(env.db, now, DRAIN_BATCH);
   // And forgets a repository no machine has reported for a month, bounded the same way.
   await pruneUncaptured(env.db, now, DRAIN_BATCH);
-  // And logins nobody saved, entries removed longer ago than an undo reaches, and tests nobody answered.
-  await commit(env.db, ...sweepTests(now, { unanswered: testLapsed('', false), notReached: testLapsed('', true) }), ...sweepList(now, [...(await otherUses(env.db)).keys()]));
+  // And logins nobody saved, entries removed longer ago than an undo reaches, tests nobody answered, and values held for jobs that have ended.
+  await commit(env.db, ...sweepTests(now, { unanswered: testLapsed('', false), notReached: testLapsed('', true) }), ...sweepList(now, [...(await otherUses(env.db)).keys()]), releaseHeldSecrets());
   return settled;
 }

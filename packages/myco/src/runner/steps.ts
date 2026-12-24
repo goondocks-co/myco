@@ -5,7 +5,8 @@
  * events, and the harness's manifest says how a call reads as a step (`runner.worker.steps`). Nothing here names a
  * harness. A step keeps the call's kind, tool name, one target read from a field the rule names, its outcome, exit
  * status, times and call id; the call's input is read for the target and dropped, and nothing a call returned is
- * read at all.
+ * read at all. A credential the run was handed is taken out of the text a step is made from, so a log delivered after the
+ * run has ended carries none, whatever the Deployment still holds.
  *
  * A call's events are joined by its call id. A harness that reports a call without an id has each start opened as a
  * step of its own and each ending close the oldest open step of the same tool. A call that ends without a start is a
@@ -41,8 +42,11 @@ export function relativeToRoots(raw: string, roots: readonly string[]): string {
   return out;
 }
 
-/** The step a call's rule makes of it: its kind, and its target read from the first named field that holds text, written relative to `roots`. */
-export function stepOf(rules: Harness['steps'], call: Pick<CallEvent, 'name' | 'category' | 'input'>, roots: readonly string[] = []): { kind: StepKind; target: string | null; byName: boolean } {
+/** `text` without any of `secrets`. */
+const without = (text: string, secrets: readonly string[]): string => secrets.reduce((left, secret) => secret === '' ? left : left.replaceAll(secret, '…'), text);
+
+/** The step a call's rule makes of it: its kind, and its target read from the first named field that holds text, without any of `secrets` and written relative to `roots`. */
+export function stepOf(rules: Harness['steps'], call: Pick<CallEvent, 'name' | 'category' | 'input'>, roots: readonly string[] = [], secrets: readonly string[] = []): { kind: StepKind; target: string | null; byName: boolean } {
   const rule = rules.find((r) => (r.tool !== undefined && r.tool === call.name)
     || (r.toolPrefix !== undefined && call.name.startsWith(r.toolPrefix))
     || (r.category !== undefined && r.category === call.category));
@@ -50,7 +54,7 @@ export function stepOf(rules: Harness['steps'], call: Pick<CallEvent, 'name' | '
   const byName = rule.category === undefined;
   for (const field of rule.target) {
     const value = call.input === undefined ? undefined : getAtPath(call.input, field);
-    if (typeof value === 'string' && value.trim() !== '') return { kind: rule.kind, target: stepTarget(relativeToRoots(value, roots), rule.kind), byName };
+    if (typeof value === 'string' && value.trim() !== '') return { kind: rule.kind, target: stepTarget(relativeToRoots(without(value, secrets), roots), rule.kind), byName };
   }
   return { kind: rule.kind, target: null, byName };
 }
@@ -72,7 +76,7 @@ export class StepLog {
   /** The directories a step's path is written relative to: the run's checkout, as given and as the filesystem resolves it. */
   private roots: string[] = [];
 
-  constructor(private readonly harness: Pick<Harness, 'steps' | 'stepTool' | 'notSteps'>, private readonly clock: () => number = Date.now) {}
+  constructor(private readonly harness: Pick<Harness, 'steps' | 'stepTool' | 'notSteps'>, private readonly clock: () => number = Date.now, private readonly secrets: readonly string[] = []) {}
 
   /** Write every path inside `root` relative to it from here on: a run's checkout, once it is prepared. */
   within(root: string, resolved: string = root): void {
@@ -121,7 +125,7 @@ export class StepLog {
       if (callId !== null) this.overflowed.add(callId);
       return null;
     }
-    const { kind, target, byName } = stepOf(this.harness.steps, event, this.roots);
+    const { kind, target, byName } = stepOf(this.harness.steps, event, this.roots, this.secrets);
     const step: WorkerStep = {
       seq: this.steps.length, callId, kind, tool: this.toolOf(event, byName), target, outcome,
       exitCode: event.exitCode ?? null, startedAt, endedAt,
@@ -133,7 +137,7 @@ export class StepLog {
   /** A later event of a call may carry what its start did not: its input, and so its kind and target. */
   private refine(step: WorkerStep, event: CallEvent): void {
     if (step.target !== null || (event.input === undefined && event.category === undefined)) return;
-    const { kind, target, byName } = stepOf(this.harness.steps, event, this.roots);
+    const { kind, target, byName } = stepOf(this.harness.steps, event, this.roots, this.secrets);
     step.kind = kind;
     step.tool = this.toolOf(event, byName);
     step.target = target;
@@ -145,7 +149,7 @@ export class StepLog {
    * as a driver names a call to one of Myco's tools.
    */
   private toolOf(event: CallEvent, byName = false): string {
-    return this.harness.stepTool === 'category' && !byName ? stepName(event.category ?? '', undefined, 'call') : stepName(event.name);
+    return this.harness.stepTool === 'category' && !byName ? stepName(event.category ?? '', undefined, 'call') : stepName(without(event.name, this.secrets));
   }
 
   private takeUnnamed(event: CallEvent): WorkerStep | undefined {

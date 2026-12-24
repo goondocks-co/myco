@@ -111,7 +111,7 @@ async function newLogin(env: ServerEnv, agent: string, asked: { kind: LoginKind;
   if ((credentialKind(checked.value) === 'subscription') !== (asked.kind === 'token')) return refuse('login_not_for_agent', asked.kind === 'token'
     ? 'That is not a subscription token. Paste one, or choose an API key' : 'That is a subscription token, not an API key. Choose the token instead');
   const seal = await deploymentSecretStore(env.db, env.wrappingKey).preparePut(draft.sealedName!, checked.value, by, now);
-  return { login: { ...draft, version: null }, stored: [draftLogin(draft, now, by, now + DRAFT_LOGIN_MS), seal.write], version: seal.version, signIn: false };
+  return { login: { ...draft, version: null }, stored: [draftLogin(draft, now, by, now + DRAFT_LOGIN_MS), ...seal.writes], version: seal.version, signIn: false };
 }
 
 /** The profile a test runs with: the agent's normal work, on the models chosen for it. */

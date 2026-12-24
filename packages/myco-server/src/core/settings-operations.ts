@@ -55,7 +55,7 @@ export const secretOperations = {
   async storeSecret({ env, memberId, now }: SettingsAdministrator, { name, value }: { name: SecretSlotName; value: string }) {
     if (agentsAlone(name)) return { name, refused: ON_THE_LIST };
     const store = deploymentSecretStore(env.db, env.wrappingKey);
-    try { await commit(env.db, keyUnlisted(name), (await store.preparePut(name, value, memberId, now)).write, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
+    try { await commit(env.db, keyUnlisted(name), ...(await store.preparePut(name, value, memberId, now)).writes, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
     catch (error) {
       if (error instanceof SecretValueError) return { name, refused: error.reason };
       if (refused(error, KEY_ON_LIST)) return { name, refused: ON_THE_LIST };

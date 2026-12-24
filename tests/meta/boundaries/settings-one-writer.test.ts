@@ -39,7 +39,7 @@ describe('settings one writer', () => {
         moduleKey(join(SRC, 'db', 'storage', 'repository-connection.ts')),
         family + 'release-connection.ts',
       ])],
-      [family + 'secret-rows.ts', new Set([moduleKey(join(SRC, 'core', 'secrets.ts'))])],
+      [family + 'secret-rows.ts', new Set([moduleKey(join(SRC, 'core', 'secrets.ts')), family + 'secret-writes.ts', family + 'recovery-credentials.ts'])],
       // A restore may discard the credentials in a recovered copy, and the operator describes what one discarded.
       [family + 'recovery-credentials.ts', new Set([
         moduleKey(join(SRC, 'platform', 'bun', 'recovered-deployment.ts')),

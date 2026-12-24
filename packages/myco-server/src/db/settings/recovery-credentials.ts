@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { commit, read, write } from '../index.js';
+import { HELD } from './secret-rows.js';
 
 /** A stored value a recovery leaves out: what it was sealed under, and what its owner needs to give it again. */
 export interface RecoveryCredential {
@@ -13,7 +14,7 @@ export interface RecoveryCredential {
 const descriptions = read<[], { name: string; login: string | null; agentWork: number }>({
   name: 'settings.recoveredCredentialDescriptions',
   sql: `SELECT k.name,l.name AS login,EXISTS (SELECT 1 FROM work_entries e WHERE e.login_id=l.id AND e.removed_at IS NULL) AS agentWork
-    FROM deployment_secrets k LEFT JOIN logins l ON l.sealed_name=k.name ORDER BY k.name`,
+    FROM deployment_secrets k LEFT JOIN logins l ON l.sealed_name=k.name WHERE NOT ${HELD('k.name')} ORDER BY k.name`,
 });
 const discard = write<[], { name: string }>({
   name: 'settings.discardRecoveredCredentials',
