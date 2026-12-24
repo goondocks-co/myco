@@ -82,7 +82,8 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const restart = (): void => {
     out('Starting runner service.');
     const started = startService(spec, options);
-    if (!started.running) throw new Error(started.detail ?? 'runner service did not start');
+    if (started.unread) out(`Whether the runner service is running could not be read. Check with myco runner status --server ${serverUrl}`);
+    else if (!started.running) throw new Error(started.detail ?? 'runner service did not start');
   };
   const signals = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
   const handlers = Object.entries(signals).map(([signal, code]) => {
