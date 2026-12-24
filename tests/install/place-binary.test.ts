@@ -102,16 +102,15 @@ describe('placing a program', () => {
     expect(fs.existsSync(path.join(scratch, 'new-myco'))).toBe(true);
   });
 
-  it('is placed although Windows holds the folder it worked in, for a moment or for good', () => {
-    const remove = fs.rmSync;
-    for (const held of [2, Infinity]) {
-      const src = path.join(scratch, 'new'), dir = path.join(scratch, `held-${held}`), dest = path.join(dir, 'myco');
-      fs.writeFileSync(src, 'new program');
+  it('is placed although Windows holds the program for a moment, or the folder it worked in for good', () => {
+    for (const [call, held, move, holds, left] of [['rmSync', 2, false, 'NEW', 1], ['rmSync', Infinity, false, 'NEW', 2], ['renameSync', 2, false, 'NEW', 1], ['renameSync', 2, true, 'NEW', 1], ['renameSync', Infinity, false, 'OLD', 1]] as const) {
+      const to = dest(), from = src(), real = fs[call] as (...args: unknown[]) => void;
       let tries = 0;
-      const rm = spyOn(fs, 'rmSync').mockImplementation((...args) => { if (tries++ < held) throw new Error('EBUSY'); remove(...args); });
-      try { placeExecutable(src, dest, { platform: 'win32' }); } finally { rm.mockRestore(); }
-      expect(fs.readFileSync(dest, 'utf8')).toBe('new program');
-      expect(fs.readdirSync(dir)).toHaveLength(held === Infinity ? 2 : 1);
+      const busy = spyOn(fs, call).mockImplementation((...args: unknown[]) => { if (tries++ < held) throw new Error('EBUSY'); real(...args); });
+      const place = (): void => placeExecutable(from, to, { platform: 'win32', move });
+      try { if (holds === 'NEW') place(); else expect(place).toThrow('EBUSY'); } finally { busy.mockRestore(); }
+      expect([fs.readFileSync(to, 'utf8'), fs.readdirSync(path.dirname(to)).length]).toEqual([holds, left]);
+      fs.rmSync(path.dirname(to), { recursive: true });
     }
   });
 

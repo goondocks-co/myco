@@ -130,9 +130,23 @@ function syncDirectory(dir: string): void {
   }
 }
 
-/** How many times a folder Windows still holds is deleted again, waiting a little longer each time (about 1.4 s in all). */
-const STAGING_RETRIES = 7;
-const STAGING_WAIT_MS = 50;
+/** How many times Windows is asked again while something still holds a file, waiting a little longer each time (about 1.4 s in all). */
+const HELD_RETRIES = 7;
+const HELD_WAIT_MS = 50;
+
+/**
+ * Do `work`, again on Windows while it fails: a scanner opens a program as it is written, and the program of a process
+ * that just ended stays held for a moment. Its last failure stands.
+ */
+function onceReleased(work: () => void, platform: NodeJS.Platform): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try { work(); return; }
+    catch (error) {
+      if (platform !== 'win32' || attempt >= HELD_RETRIES) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, HELD_WAIT_MS * (attempt + 1));
+    }
+  }
+}
 
 /**
  * Remove the folder a placement worked in. Windows can hold it for a moment after a program in it has run, and Bun
@@ -140,13 +154,7 @@ const STAGING_WAIT_MS = 50;
  * and what is left over never changes it.
  */
 function removeStaging(staging: string, platform: NodeJS.Platform): void {
-  for (let attempt = 0; ; attempt += 1) {
-    try { fs.rmSync(staging, { recursive: true, force: true }); return; }
-    catch {
-      if (platform !== 'win32' || attempt >= STAGING_RETRIES) return;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, STAGING_WAIT_MS * (attempt + 1));
-    }
-  }
+  try { onceReleased(() => fs.rmSync(staging, { recursive: true, force: true }), platform); } catch { /* left for the system */ }
 }
 
 /**
@@ -173,7 +181,7 @@ export function placeExecutable(
   const staging = fs.mkdtempSync(path.join(dir, '.myco-place-'));
   const tmp = path.join(staging, path.basename(dest));
   try {
-    if (options.move === true) fs.renameSync(src, tmp); else fs.copyFileSync(src, tmp);
+    if (options.move === true) onceReleased(() => fs.renameSync(src, tmp), platform); else fs.copyFileSync(src, tmp);
     if (platform !== 'win32') fs.chmodSync(tmp, 0o755);
     syncFile(tmp, platform);
     const probe = options.ready?.(tmp);
@@ -181,7 +189,7 @@ export function placeExecutable(
       if (probe.error && (probe.error as NodeJS.ErrnoException).code !== 'ETIMEDOUT') throw probe.error;
       throw new ExecutableVerificationError(`${src} does not run on this machine: ${probe.detail}`);
     }
-    fs.renameSync(tmp, dest);
+    onceReleased(() => fs.renameSync(tmp, dest), platform);
   } finally { removeStaging(staging, platform); }
   if (platform !== 'win32') syncDirectory(dir);
 }
