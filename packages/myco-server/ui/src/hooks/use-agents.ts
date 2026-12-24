@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { SAVE_REFUSALS, type AgentsList, type AgentTest, type SaveAgents, type SaveRefusal, type StartTest } from '@goondocks/myco-shared/agents-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, fetchJson, isServerUpdating, NOT_SAVED, postJson, putJson } from '../lib/api';
+import { ApiError, deleteJson, fetchJson, isServerUpdating, NOT_SAVED, postJson, putJson } from '../lib/api';
 import { live } from '../lib/live';
 import { thenRead } from '../lib/query-client';
 import { RUNNERS_KEY } from './use-fleet';
@@ -50,6 +50,9 @@ export function useStartTest() {
   }, []);
   return { start, pending };
 }
+
+/** Cancels a test the person left. Where that can't be said, the test ends by itself when its time is out. */
+export const cancelTest = (id: string): void => { void deleteJson(`/api/agents/tests/${encodeURIComponent(id)}`).catch(() => {}); };
 
 /** Saves a whole list, the server's or one runner's own, against the revision it was read at. */
 export function useSaveAgents() {

@@ -106,7 +106,7 @@ describe('the list', () => {
   it('is an administrator’s alone, and a member’s runners say nothing of logins', async () => {
     const r = await rig();
     r.e.sqlite.run("UPDATE members SET role='member',github_id='770001' WHERE id='mem_m'");
-    for (const [method, path, body] of [['GET', '/api/agents'], ['PUT', '/api/agents', { revision: 0, entries: [] }], ['POST', '/api/agents/tests', { agent: 'codex', login: { id: 'lg_own_codex' } }], ['GET', '/api/agents/tests/at_x']] as const)
+    for (const [method, path, body] of [['GET', '/api/agents'], ['PUT', '/api/agents', { revision: 0, entries: [] }], ['POST', '/api/agents/tests', { agent: 'codex', login: { id: 'lg_own_codex' } }], ['GET', '/api/agents/tests/at_x'], ['DELETE', '/api/agents/tests/at_x']] as const)
       expect((await r.answer(method, path, body, '770001')).status).toBe(403);
   });
 });
@@ -148,6 +148,19 @@ describe('a test of a login', () => {
     expect(test).toMatchObject({ agent: 'codex', login: { id: 'lg_own_codex', kind: 'machine-sign-in' } });
     await r.report(test.testId, { done: TEST_STEPS, state: 'worked' });
     expect((await r.list()).runners[0].standings).toMatchObject([{ state: 'untested' }, { state: 'ready' }]);
+  });
+
+  it('ends at once when the person who asked for it leaves it, and its runner is told', async () => {
+    const r = await rig();
+    const { body: { id } } = await r.start({ kind: 'runner-sign-in', name: 'Myco’s Codex' }, 'codex');
+    expect((await r.claim()).test.testId).toBe(id);
+    await r.report(id, { done: ['agent'], state: 'running', approve: { url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234', endsAt: r.now() + 60_000 } });
+    expect(await r.answer('DELETE', `/api/agents/tests/${id}`)).toMatchObject({ status: 200, body: { state: 'failed', approve: null, problem: { reason: 'test_failed:codex:cancelled' } } });
+    expect(await r.report(id, { done: ['agent'], state: 'running' })).toMatchObject({ held: false });
+    // One that has ended stays as it ended.
+    const worked = await r.tested(pasted(KEY));
+    expect((await r.answer('DELETE', `/api/agents/tests/${worked}`)).body).toMatchObject({ state: 'worked' });
+    expect((await r.answer('DELETE', '/api/agents/tests/at_none')).status).toBe(404);
   });
 
   it('says a runner that did other work until the test lapsed was busy, and one that went away did not answer', async () => {

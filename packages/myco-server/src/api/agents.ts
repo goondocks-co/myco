@@ -1,5 +1,5 @@
 /** The one list of who does Myco's work, and the tests of its logins, for an administrator's own sign-in. */
-import { LOGIN_KINDS, type SaveAgents, type StartTest } from '@goondocks/myco-shared/agents-list';
+import { LOGIN_KINDS, type AgentTest, type SaveAgents, type StartTest } from '@goondocks/myco-shared/agents-list';
 import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
 import { administerAgents } from '../auth/operation-handler.js';
 import { record } from '../core/deployment-settings.js';
@@ -75,6 +75,10 @@ export const handleStartAgentTest = administerAgents('startAgentTest', ({ form, 
   return typeof login === 'string' ? malformed(login) : { agent: fields.agent, login, ...(fields.runnerId === undefined ? {} : { runnerId: fields.runnerId }) };
 }, started => 'refused' in started ? refused(started) : ok(started));
 
+const testNamed = ({ params }: { params: Record<string, string> }) => ({ id: params.testId ?? '' });
+const testAnswer = (test: AgentTest | null): Response => test === null ? notFound() : Response.json(test, { headers: { 'cache-control': 'no-store' } });
 /** `GET /api/agents/tests/{testId}`: how a test goes. */
-export const handleAgentTest = administerAgents('agentTest', ({ params }) => ({ id: params.testId ?? '' }),
-  test => test === null ? notFound() : Response.json(test, { headers: { 'cache-control': 'no-store' } }));
+export const handleAgentTest = administerAgents('agentTest', testNamed, testAnswer);
+
+/** `DELETE /api/agents/tests/{testId}`: cancel a test that still goes, and answer how it ended. */
+export const handleCancelAgentTest = administerAgents('cancelAgentTest', testNamed, testAnswer);

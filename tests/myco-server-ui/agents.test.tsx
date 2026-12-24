@@ -109,8 +109,9 @@ describe('the list of who does Myco’s work', () => {
     await giveNewLogin();
     const dialog = await screen.findByRole('dialog', { name: 'That login didn’t work' });
     expect(dialog.textContent).toContain('The login was refused. Nothing was changed.');
-    expect(within(dialog).getByRole('button', { name: 'Try another login' })).toBeTruthy();
+    await press('Try another login');
     expect(saves(server)).toEqual([]);
+    expect(server.sent.filter(({ method }) => method === 'DELETE')).toEqual([]);
   });
 
   it('ends the wait for a test no runner takes with a plain reason', async () => {
@@ -124,6 +125,9 @@ describe('the list of who does Myco’s work', () => {
       await client.refetchQueries({ queryKey: ['agent-test'] });
       expect((await screen.findByRole('dialog', { name: 'The test didn’t start' })).textContent).toContain('homelab-mini didn’t take the test. It may be asleep, or busy with a long job.');
     } finally { clock.mockRestore(); }
+    // Leaving it cancels it, so its runner never takes a test nobody waits for.
+    await press('Cancel');
+    await waitFor(() => expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/agents/tests/test_1' }));
   });
 
   it('keeps what was typed when someone else changed the list first, says so, and saves it on top of theirs', async () => {

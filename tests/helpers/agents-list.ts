@@ -4,7 +4,7 @@ import {
   type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type RunnerOnList, type SaveAgents, type SaveRefusal, type StartTest,
 } from '../../packages/myco-shared/src/agents-list.ts';
 import { AGENT_WORK_TASKS, passedAgent } from '../../packages/myco-shared/src/agent-work.ts';
-import { loginFailed } from '../../packages/myco-shared/src/run-holds.ts';
+import { loginFailed, testFailed } from '../../packages/myco-shared/src/run-holds.ts';
 
 export type Situation = 'working' | 'ended' | 'stopped' | 'first-visit';
 const NONE = { low: null, default: null, high: null };
@@ -91,6 +91,10 @@ export function agentsServer(situation: Situation, options: { now: number; runne
         return { status: 201, json: test };
       }
       const test = tests.get(path.replace('/api/agents/tests/', ''));
+      if (test !== undefined && method === 'DELETE') {
+        Object.assign(test, { state: 'failed', approve: null, problem: passedAgent(testFailed(test.agent, 'cancelled'), { runner: test.runnerName }) });
+        return { status: 200, json: test };
+      }
       if (test !== undefined) {
         const { ends, agent } = test;
         if (ends === 'refused') Object.assign(test, { state: 'failed', done: ['agent'], problem: passedAgent(loginFailed(agent, 'token', 'invalid_key'), { runner: test.runnerName }) });

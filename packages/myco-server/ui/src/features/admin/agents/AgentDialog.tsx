@@ -4,7 +4,7 @@ import { TEST_STEPS, type AgentEntry, type AgentsList, type AgentTest, type Star
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { clockWords } from '@goondocks/myco-shared/time-words';
 import { Button, Choice, ChoiceGroup, CommandBlock, Dialog, DialogContent, DialogFooter, ErrorState, ExternalLink, Input, Select } from '../../../design';
-import { saveRefusalWords, testRuns, useAgentTest, useStartTest } from '../../../hooks/use-agents';
+import { cancelTest, saveRefusalWords, testRuns, useAgentTest, useStartTest } from '../../../hooks/use-agents';
 import { useRunnerPages } from '../../../hooks/use-fleet';
 import { cn } from '../../../lib/cn';
 import { harnessLabel } from '../../../lib/harness';
@@ -47,6 +47,11 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
   const result = read.data;
   const waitedOut = test !== null && result?.state === 'waiting' && Math.max(read.dataUpdatedAt, Date.now()) - test.at >= TEST_WAIT_MS;
   useEffect(() => { if (waitedOut) setStopped(true); }, [waitedOut]);
+  // A test left before it ended, however the person leaves it, is cancelled: its runner takes no work until it does.
+  const testId = test?.id;
+  const ended = useRef<string | null>(null);
+  if (result !== undefined && !testRuns(result)) ended.current = result.id;
+  useEffect(() => (testId === undefined ? undefined : () => { if (ended.current !== testId) cancelTest(testId); }), [testId]);
   const content = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
   // What had the focus leaves with its step, so the dialog, and with it its new title, takes it.

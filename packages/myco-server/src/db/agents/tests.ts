@@ -56,6 +56,11 @@ const refuse = write<[id: string, problem: string, now: number, unopened: number
 /** Ends a waiting test whose login did not open, or may no longer be handed out. */
 export const refuseTest = (id: string, problem: string, unopened: boolean, now: number): Bound => refuse.bind(id, problem, now, Number(unopened));
 
+const cancel = write<[id: string, problem: string, now: number]>({ name: 'agents.cancelTest', sql:
+  "UPDATE agent_tests SET state='failed',approve=NULL,problem=?2,finished_at=?3 WHERE id=?1 AND state IN ('waiting','running')" });
+/** Ends a test nobody wants any more. A runner on it is told so at its next report, and goes back to work. */
+export const cancelTest = (id: string, problem: string, now: number): Bound => cancel.bind(id, problem, now);
+
 const NOT_HELD = refusalCode('agent_test_not_held');
 const holds = assertion<[id: string, runner: string, now: number]>({ name: 'agents.testHeld', refusal: NOT_HELD, when: `EXISTS (SELECT 1 FROM agent_tests WHERE id=?1 AND runner_id=?2 AND state='running' AND ends_at>?3)` });
 const tell = write<[id: string, done: string, state: string, approve: string | null, problem: string | null, ends: number, finished: number | null, cost: number | null]>({ name: 'agents.reportTest', sql:

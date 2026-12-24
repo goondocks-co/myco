@@ -18,7 +18,7 @@ import { WORKER_LEASE_MS } from '../constants.js';
 import type { LoginVersion } from '../db/agents/health.js';
 import { readAgentLists } from '../db/agents/lists.js';
 import { draftLogin, readLogins, type DraftLogin, type LoginRecord } from '../db/agents/logins.js';
-import { askTest, keepDraft, nextTest, readTest, refuseTest, reportTest, takeTest, type TestRow } from '../db/agents/tests.js';
+import { askTest, cancelTest, keepDraft, nextTest, readTest, refuseTest, reportTest, takeTest, type TestRow } from '../db/agents/tests.js';
 import { commit, type Bound } from '../db/index.js';
 import type { ServerEnv } from './adapters.js';
 import { healthRunner, lastWorked, loginFitsAgent, machineLogin, recheckDue, runnerList, standingDown, type AgentLists, type ListEntry, type ListLogin, type TriedEntry } from './agent-list.js';
@@ -50,6 +50,13 @@ export function presentTest(row: TestRow, now: number): AgentTest {
 export async function readAgentTest(env: Pick<ServerEnv, 'db'>, id: string, now: number): Promise<AgentTest | null> {
   const row = await readTest(env.db, id);
   return row === null ? null : presentTest(row, now);
+}
+/** End a test the person who asked for it left, so its runner is free for work; one that has ended stays as it ended. */
+export async function cancelAgentTest(env: Pick<ServerEnv, 'db'>, id: string, now: number): Promise<AgentTest | null> {
+  const row = await readTest(env.db, id);
+  if (row === null) return null;
+  await commit(env.db, cancelTest(id, testFailed(row.agent, 'cancelled'), now));
+  return readAgentTest(env, id, now);
 }
 
 const carries = (row: WorkerFleetRow, capability: string): boolean => row.capabilities?.includes(capability) === true;

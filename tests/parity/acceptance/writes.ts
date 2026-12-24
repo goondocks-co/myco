@@ -232,6 +232,11 @@ const GIVEN: Record<string, Writing> = {
     needs: async asked => { const held = await runner(asked); await testsLogins(asked.target, held.token!); return held; },
     ask: (_, { runnerId }) => ({ body: agentTest(runnerId!) }),
   },
+  'DELETE /api/agents/tests/{testId}': { needs: async asked => {
+    const { token, runnerId } = await runner(asked);
+    await testsLogins(asked.target, token!);
+    return { testId: String((await posted(asked.target, '/api/agents/tests', agentTest(runnerId!))).id) };
+  } },
   // The list as it stands, saved again.
   'PUT /api/agents': { ask: async ({ target }) => {
     const { revision, entries } = (await owner(target, '/api/agents')).body as { revision: number; entries: Array<{ id: string; agent: string }> };

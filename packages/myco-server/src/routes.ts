@@ -1,4 +1,4 @@
-import { handleAgentsList, handleAgentTest, handleSaveAgents, handleStartAgentTest } from './api/agents.js';
+import { handleAgentsList, handleAgentTest, handleCancelAgentTest, handleSaveAgents, handleStartAgentTest } from './api/agents.js';
 import { SERVER_RELEASE } from './core/server-release.js';
 import { handleServerUpdate, handleRequestServerUpdate, handleCancelServerUpdate } from './api/server-updates.js';
 import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
@@ -303,6 +303,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSaveAgents.declaration, method: 'PUT', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleSaveAgents },
   { authorization: handleStartAgentTest.declaration, method: 'POST', path: '/api/agents/tests', auth: 'session', authority: 'admin', handler: handleStartAgentTest },
   { authorization: handleAgentTest.declaration, method: 'GET', path: '/api/agents/tests/{testId}', pattern: /^\/api\/agents\/tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleAgentTest },
+  { authorization: handleCancelAgentTest.declaration, method: 'DELETE', path: '/api/agents/tests/{testId}', pattern: /^\/api\/agents\/tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleCancelAgentTest },
   { authorization: handleRegisterAgent.declaration, method: 'PUT', path: '/api/agents/{agentId}', pattern: /^\/api\/agents\/(?<agentId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleRegisterAgent },
   { authorization: handleSporeCurationUndo.declaration, method: 'GET', path: '/api/projects/{projectId}/spores/{sporeId}/curation', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/spores/(?<sporeId>[^/]{1,192})/curation$`), auth: 'session', authority: 'admin', handler: handleSporeCurationUndo },
   { authorization: handleUndoCuration.declaration, method: 'POST', path: '/api/projects/{projectId}/curation/{unitId}/undo', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/curation/(?<unitId>[^/]{1,192})/undo$`), auth: 'session', authority: 'admin', handler: handleUndoCuration },

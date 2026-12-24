@@ -113,7 +113,7 @@ export const DRAFT_LOGIN_MS = 15 * 60_000;
 
 export const TEST_STEPS = ['agent', 'login', 'job'] as const;
 export type TestStep = (typeof TEST_STEPS)[number];
-/** `GET /api/agents/tests/:id`. Steps finish in order; the first that fails ends the test. */
+/** `GET /api/agents/tests/:id`, and `DELETE`, which cancels one still going. Steps finish in order; the first that fails ends the test. */
 export interface AgentTest {
   id: string;
   runnerId: string;

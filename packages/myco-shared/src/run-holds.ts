@@ -187,6 +187,7 @@ const testFailedHold = {
     const [harness = '', code] = value.split(':');
     const agent = harnessName(harness);
     if (code === 'timed_out') return `${agent} on ${onRunner(place)} did not answer in time. Test it again.`;
+    if (code === 'cancelled') return `The test of ${agent} on ${onRunner(place)} was cancelled.`;
     if (code === 'not_run') return `Myco on ${onRunner(place)} could not run the test of ${agent}. Why is kept on that machine, in the runner’s diagnostics folder.`;
     return `${agent} on ${onRunner(place)} did not give the answer Myco asked for. What it said is kept on that machine, in the runner’s diagnostics folder.`;
   },
@@ -220,7 +221,7 @@ const testUnanswered = (harness: string): string => profileHold(testUnansweredHo
 const testNotReached = (harness: string): string => profileHold(testNotReachedHold, harness);
 /** Why a test whose time ran out has no answer. */
 export const testLapsed = (harness: string, notReached: boolean): string => (notReached ? testNotReached : testUnanswered)(harness);
-export const testFailed = (harness: string, code: 'timed_out' | 'wrong_answer' | 'not_run'): string => profileHold(testFailedHold, harness, code);
+export const testFailed = (harness: string, code: 'timed_out' | 'wrong_answer' | 'not_run' | 'cancelled'): string => profileHold(testFailedHold, harness, code);
 export const loginNeedsUpdate = (harness: string): string => profileHold(loginNeedsUpdateHold, harness);
 /** Work only `harness` may do while it is off the list; an empty agent says the whole list is empty. */
 export const agentNotListed = (harness = ''): string => profileHold(agentNotListedHold, harness);

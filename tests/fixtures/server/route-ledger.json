@@ -85,6 +85,7 @@
   "session:account GET /auth/me",
   "session:account POST /auth/link",
   "session:account POST /auth/logout",
+  "session:admin DELETE /api/agents/tests/{testId}",
   "session:admin DELETE /api/embedding/switch/{switchId}",
   "session:admin DELETE /api/github-app/accounts/{accountId}",
   "session:admin DELETE /api/projects/{projectId}/repository",
