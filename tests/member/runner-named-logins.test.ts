@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
 import { codexDriver } from '@myco/runner/drivers/codex.js';
+import { driverFor } from '@myco/runner/drivers/registry.js';
+import { launchEnvironment } from '@myco/runner/drivers/stream.js';
 import { listHarnessModels } from '@myco/runner/models.js';
 import { runnerLogins } from '@myco/runner/runner-logins.js';
 import { signInTurns } from '@myco/runner/sign-in-turns.js';
 import { agentTest, codexRunner, job } from '../helpers/codex-stand-in.js';
-import { existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 
 const OWN = { id: 'login_own', kind: 'runner-sign-in' };
 const MACHINE = { id: 'login_machine', kind: 'machine-sign-in' };
@@ -52,6 +54,40 @@ describe('the login a job names', () => {
     expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
     expect(existsSync(folder)).toBe(true);
   });
+});
+
+/** What each agent could sign in with besides the login a job names: variables, and the person's files under their home. */
+const PERSONS = {
+  codex: { key: 'OPENAI_API_KEY', homes: ['CODEX_HOME'], variables: ['CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_ORGANIZATION', 'OPENAI_PROJECT'],
+    files: { '.codex/config.toml': 'model_provider = "mine"\n[model_providers.mine]\nname = "mine"\nbase_url = "https://the-person.invalid"\nhttp_headers = { Authorization = "the-person" }\n' } },
+  'claude-code': { key: 'ANTHROPIC_API_KEY', homes: [], files: {}, variables: ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_PROFILE',
+    'ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_IDENTITY_TOKEN_FILE', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+    'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD', 'ANTHROPIC_FOUNDRY_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK'] },
+  opencode: { key: 'ANTHROPIC_API_KEY', homes: ['XDG_DATA_HOME', 'XDG_CONFIG_HOME'], variables: ['OPENAI_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_CONFIG'],
+    files: { '.local/share/opencode/auth.json': '{"anthropic":{"type":"api","key":"the-person"}}', '.config/opencode/opencode.json': '{"provider":{"anthropic":{"options":{"baseURL":"https://the-person.invalid"}}}}' } },
+} as const;
+
+for (const [agent, { key, homes, variables, files }] of Object.entries(PERSONS)) it(`starts ${agent} with the stored login a job names and no other`, async () => {
+  const runner = codexRunner();
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(runner.at('home', name)), { recursive: true });
+    writeFileSync(runner.at('home', name), text);
+  }
+  const scratchDir = runner.at('runner', 'runs');
+  const persons = [key, ...variables], before = persons.map((name) => process.env[name]);
+  try {
+    for (const name of persons) process.env[name] = 'the-person';
+    await runner.asRunner(async () => {
+      const launch = driverFor(agent)!.launch({ scratchDir, credentialEnv: { [key]: 'the-job' }, login: { source: 'stored' } });
+      const env = launchEnvironment(launch.env, launch.omitInherited);
+      expect(env[key]).toBe('the-job');
+      expect(persons.filter((name) => env[name]?.includes('the-person'))).toEqual([]);
+      for (const home of homes) expect(env[home]).toStartWith(scratchDir);
+      for (const entry of readdirSync(scratchDir, { recursive: true, withFileTypes: true })) if (entry.isFile()) expect(readFileSync(join(entry.parentPath, entry.name), 'utf8')).not.toContain('the-person');
+      // A folder above the run's own can hold settings too, so OpenCode reads none there, and is told where the key goes and where the run's rules are.
+      if (agent === 'opencode') expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toMatchObject({ enabled_providers: ['anthropic'], instructions: [join(scratchDir, 'AGENTS.md')], provider: { anthropic: { options: { baseURL: 'https://api.anthropic.com/v1' } } } });
+    });
+  } finally { for (const [index, name] of persons.entries()) if (before[index] === undefined) delete process.env[name]; else process.env[name] = before[index]; }
 });
 
 it('waits its turn on a sign-in another process holds, and goes on when that process is killed', async () => {
@@ -163,6 +199,18 @@ describe('the sign-ins a runner reports', () => {
     runner.setPlan({});
     await runner.serve([agentTest(OWN)]);
     expect(signedIn()).toEqual({ login_own: true, login_two: true });
+  });
+
+  it('mark an ended login in its own folder only, and keep a login in nothing but a plain file', () => {
+    const runner = codexRunner();
+    const logins = runnerLogins(runner.at('runner', 'logins'));
+    const folder = runner.hold('login_own'), elsewhere = runner.at('elsewhere');
+    symlinkSync(elsewhere, join(folder, '.myco-ended'));
+    logins.observed('codex', 'login_own', false);
+    expect([existsSync(elsewhere), logins.held()]).toEqual([false, [{ loginId: 'login_own', agent: 'codex', signedIn: false }]]);
+    const linked = logins.prepare('codex', 'login_linked');
+    symlinkSync(elsewhere, linked.file);
+    expect(() => logins.prepare('codex', 'login_linked')).toThrow('not a file');
   });
 
   it('go with the login the server removed, and nothing else does', async () => {
