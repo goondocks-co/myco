@@ -117,8 +117,6 @@ export interface RunnerFleetRecord {
   retiredHarnessNotices?: string[];
   offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: OfferUnavailableReason; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;
-  storedKeyFailures?: StoredKeyFailureNotice[];
-  fallbackNotices?: RunnerFallbackNotice[];
   /** Each kind of automatic work that needs an agent, as the server's evaluator answers it for this runner. */
   agentWork?: AgentWorkStanding[];
   capabilities: string[] | null; labels: string[] | null; preference: string | null;
@@ -130,9 +128,6 @@ export interface RunnerFleetRecord {
   lastResult: RunnerUpdateResult | null; blockedVersion: RunnerBlockedVersion | null;
   updateState: RunnerUpdateState | null; updateRequest: RunnerUpdateRequest | null;
 }
-
-export interface StoredKeyFailureNotice { agent: string; slot: SecretSlotName; failure: RunnerFallbackReason; since?: number }
-export interface RunnerFallbackNotice { agent: string; slot: SecretSlotName; reason: RunnerFallbackReason; since: number }
 
 export function runnerFallbackReasonWords(reason: RunnerFallbackReason): string {
   return reason === 'no_key' ? 'no usable key is stored' : reason === 'out_of_credit' ? 'the stored key ran out of API credit' : 'the stored key was rejected';
