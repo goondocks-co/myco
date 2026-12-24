@@ -1122,8 +1122,8 @@ describe('Connections', () => {
     }));
     mount('/settings/connections');
     const row = await waitFor(() => connection('Build launcher'));
-    expect(row.textContent).toContain(new Date(key.expiresAt).toLocaleString());
-    expect(connection('Previous sender').textContent).toContain(`Rotated ${new Date(1000).toLocaleString()}`);
+    expect(row.textContent).toContain(`Expiry ${dateTimeWords(key.expiresAt)}`);
+    expect(connection('Previous sender').textContent).toContain(`Rotated ${dateTimeWords(1000)}`);
     expect(connection('Old sender').textContent).toContain('30 days');
     expect(within(connection('Old sender')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(connection('Old sender')).getByText('Expired')).toBeTruthy();
@@ -1353,7 +1353,7 @@ describe('GitHub on Repositories', () => {
     expect(within(installed).getByText('Installed by an account this server has not approved: second-org (an organization)')).toBeTruthy();
     expect(within(installed).getByRole('button', { name: 'Approve' })).toBeTruthy();
     expect(within(installed).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    await screen.findByText('No project an administrator joined has a remote naming a repository the App reads now. Each project’s Settings → Repository says why.');
+    await screen.findByText('No project was connected. Of the projects an admin has joined, none has a git remote that matches a repository the GitHub App can read. Each project’s Settings → Repository says why.');
     expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
     const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
     expect(waiting.textContent).toContain('goondocks-co/x · joined by');

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RawClaimOutcome, RawClaimPreview } from '@goondocks/myco-shared/raw-claims';
 import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Input, LoadingState, type DataTableColumn } from '../../../design';
 import { ApiError, fetchJson, postJson, isServerUpdating } from '../../../lib/api';
-import { formatDateTime } from '../../../lib/format';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { projectPath } from '../../../routes/nav';
 import { AdminSection } from '../AdminFrame';
 import { live } from '../../../lib/live';
@@ -13,7 +13,7 @@ const CLAIM_KEY = ['raw-claims'] as const;
 const RAW_READS = ['sessions', 'session', 'turn', 'transcript', 'blobs'] as const;
 const KIND_NAMES = { blob: 'Stored files', event: 'Captured events', transcript: 'Transcripts' } as const;
 type PreviewRow = RawClaimPreview['projects'][number]['kinds'][number] & { projectId: string; projectName: string };
-const previewDate = (at: number | null) => at === null ? 'Unknown' : formatDateTime(at);
+const previewDate = (at: number | null) => at === null ? 'Unknown' : dateTimeWords(at);
 const PREVIEW_COLUMNS: readonly DataTableColumn<PreviewRow>[] = [
   { key: 'project', header: 'Project', cell: (row) => row.projectName },
   { key: 'kind', header: 'Kind', cell: (row) => KIND_NAMES[row.kind], width: 'md' },

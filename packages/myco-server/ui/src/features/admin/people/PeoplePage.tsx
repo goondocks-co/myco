@@ -12,14 +12,13 @@ import { NO_SIGN_IN_STOPPED, refusalText, useAccessActions, type useInvitations 
 import { useMe } from '../../../hooks/use-me';
 import { usePaged } from '../../../hooks/use-paged';
 import { ApiError } from '../../../lib/api';
-import { formatDateTime } from '../../../lib/format';
 import { memberName } from '../members';
 import type { CredentialRow, InvitationRow, MemberRow, PersonRow } from '../wire';
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
 import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
 import { projectsCount, usePlaced } from './placement';
 import { invitationExpiry, machinesCount } from './words';
-import { agoWords } from '@goondocks/myco-shared/time-words';
+import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 /**
  * A person's name on this page: the name the server gives them (a label, else
@@ -304,7 +303,7 @@ function ConnectGithubDialog({ member, name, onClose }: { member: MemberRow | nu
           ) : (
             <>
               <CommandBlock caption="The sign-in link:" command={issued.url} />
-              <p className="t-small text-muted">It works once and expires {formatDateTime(issued.expiresAt)}. Keep it private until {name} has used it.</p>
+              <p className="t-small text-muted">It works once and expires {dateTimeWords(issued.expiresAt)}. Keep it private until {name} has used it.</p>
               <DialogFooter><Button variant="primary" onClick={close}>Done</Button></DialogFooter>
             </>
           )}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
 import { Button, CommandBlock, Dialog, DialogContent, DialogFooter, Select } from '../../../design';
 import { refusalText, useAccessActions } from '../../../hooks/use-access';
-import { formatDateTime } from '../../../lib/format';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { DEFAULT_VALIDITY, joinLink, loginCommand, VALIDITY_OPTIONS } from './words';
 
 /** What the dialog makes: an invitation for a new member, or a machine for a member already here. */
@@ -77,7 +77,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
         {target.kind === 'invite' && <CommandBlock caption="The link to send:" command={joinLink(minted.key)} />}
         <CommandBlock caption={words.caption} command={loginCommand(minted.key)} />
         <p className="t-small text-muted" data-invite-note="">
-          It works once, until {formatDateTime(minted.expiresAt)}, and is shown only now. Anyone holding it can join, so send it only to them.
+          It works once, until {dateTimeWords(minted.expiresAt)}, and is shown only now. Anyone holding it can join, so send it only to them.
           {target.kind === 'invite' && ' Once they’ve joined, choose Connect GitHub on their row so they can sign in to this page too.'}
         </p>
         <DialogFooter>
