@@ -8,8 +8,10 @@
  * by the same grace.
  * Windows signals only the harness leader; descendant termination is not guaranteed.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type ChildProcess, type SpawnOptions } from '@goondocks/myco-shared/child-process';
 import { fileURLToPath } from 'node:url';
+import { presenceOf } from '../utils/process-presence.js';
 import { beginRunProcess } from './run-directory.js';
 
 /** How long a group is given to end on SIGTERM before what remains of it is killed. */
@@ -25,8 +27,9 @@ const GROUPS = process.platform !== 'win32';
  */
 const NONE_LEFT: ReadonlySet<string | undefined> = new Set(['ESRCH', 'EPERM']);
 
-/** Whether any process of the group `pid` leads is left; one exited and not yet reaped counts until it is. */
-function groupAlive(pid: number): boolean {
+/** Whether any process of the group `pid` leads is left; one exited and not yet reaped counts until it is. On Windows, whether `pid` is. */
+export function groupAlive(pid: number): boolean {
+  if (!GROUPS) return presenceOf(pid) !== 'absent';
   try {
     process.kill(-pid, 0);
     return true;
@@ -38,11 +41,10 @@ function groupAlive(pid: number): boolean {
   }
 }
 
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return;
+function signalGroup(pid: number, signal: NodeJS.Signals, leader: (signal: NodeJS.Signals) => void = (sent) => { process.kill(pid, sent); }): void {
   try {
-    if (GROUPS) process.kill(-child.pid, signal);
-    else child.kill(signal);
+    if (GROUPS) process.kill(-pid, signal);
+    else leader(signal);
   } catch (error) {
     if (!NONE_LEFT.has((error as NodeJS.ErrnoException).code)) throw error;
   }
@@ -50,6 +52,19 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 
 /** When the leader closed its standard streams and exited, recorded from the moment it was spawned. */
 const CLOSED = new WeakMap<ChildProcess, Promise<void>>();
+
+/** Told of every group the work it watches starts, at the moment around the start when its number is not known yet. */
+export interface StartWitness {
+  /** `holds` is a descriptor the new process keeps open; `settled` is given its number, or none where nothing started. */
+  starting(): { holds: number | undefined; settled(pid: number | undefined): void };
+}
+const witness = new AsyncLocalStorage<StartWitness>();
+/** Do `work` with `by` told of every group it starts. */
+export const witnessingStarts = <T>(by: StartWitness, work: () => Promise<T>): Promise<T> => witness.run(by, work);
+
+/** These options with `held` open in the new process, past its standard streams. */
+const holding = (options: SpawnOptions, held: number | undefined): SpawnOptions => held === undefined ? options
+  : { ...options, stdio: [...(Array.isArray(options.stdio) ? options.stdio : Array.from({ length: 3 }, () => options.stdio as 'pipe' | undefined)), held] };
 
 /** Start `command` as the leader of a process group of its own. */
 export function spawnGroup(command: string, args: readonly string[], options: SpawnOptions): ChildProcess {
@@ -79,7 +94,11 @@ export function spawnOwnedGroup(command: string, args: readonly string[], option
   const allocation = runDirectory ?? cwd;
   const registration = allocation === undefined ? null : beginRunProcess(allocation);
   let child: ChildProcess;
-  try { child = spawnGroup(command, args, options); } catch (error) { registration?.cancelled(); throw error; }
+  let start: ReturnType<StartWitness['starting']> | undefined;
+  try {
+    start = witness.getStore()?.starting();
+    child = spawnGroup(command, args, holding(options, start?.holds));
+  } catch (error) { start?.settled(undefined); registration?.cancelled(); throw error; }
   let disposal: Promise<void> | undefined;
   let pipesClosed = false;
   const dispose = (): Promise<void> => {
@@ -101,6 +120,7 @@ export function spawnOwnedGroup(command: string, args: readonly string[], option
   if (signal.aborted) abort();
   let failure: { error: unknown } | undefined;
   try {
+    start?.settled(child.pid);
     if (child.pid === undefined) registration?.cancelled();
     else registration?.started(child.pid);
   } catch (error) { failure = { error }; abort(); }
@@ -119,11 +139,22 @@ export async function stopGroup(child: ChildProcess, graceMs: number = STOP_GRAC
   if (pid === undefined) return;
   const closed = CLOSED.get(child) ?? Promise.resolve();
   const gone = (): boolean => (GROUPS ? !groupAlive(pid) : child.exitCode !== null || child.signalCode !== null);
-  if (!gone()) {
-    signalGroup(child, 'SIGTERM');
-    const deadline = Date.now() + graceMs;
-    while (!gone() && Date.now() < deadline) await pause(STOP_POLL_MS);
-    if (!gone()) signalGroup(child, 'SIGKILL');
-  }
+  await signalUntil(gone, (signal) => { signalGroup(pid, signal, (sent) => { child.kill(sent); }); }, graceMs);
   await Promise.race([closed, pause(graceMs)]);
 }
+
+/** SIGTERM, then SIGKILL to what is left once `graceMs` has passed. */
+async function signalUntil(gone: () => boolean, send: (signal: NodeJS.Signals) => void, graceMs: number): Promise<void> {
+  if (gone()) return;
+  send('SIGTERM');
+  const deadline = Date.now() + graceMs;
+  while (!gone() && Date.now() < deadline) await pause(STOP_POLL_MS);
+  if (!gone()) send('SIGKILL');
+}
+
+/**
+ * End the group `pid` leads where another process started it. The caller has proven the group is its own; `still` is
+ * asked again before the SIGKILL, and a group seen at every look since keeps its number from being given out again.
+ */
+export const endGroup = (pid: number, still: () => boolean): Promise<void> =>
+  signalUntil(() => !groupAlive(pid), (signal) => { if (still()) signalGroup(pid, signal); }, STOP_GRACE_MS);

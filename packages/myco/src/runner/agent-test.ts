@@ -20,7 +20,7 @@ import { discardRunDir, writeTestDir } from './mcp-config.js';
 import { VALID_IDENTITY } from './run-directory.js';
 import { namedLoginOf, resolveLogin, type ResolvedLogin } from './run-login.js';
 import type { RunnerLogins } from './runner-logins.js';
-import type { TakeTurn } from './sign-in-turns.js';
+import { offTurn, type OnTurn, type TakeTurn } from './sign-in-turns.js';
 
 /** How long the agent may take to answer, once it is its turn on the login. */
 export const AGENT_TEST_TIMEOUT_SECONDS = 180;
@@ -125,13 +125,13 @@ async function steps(test: ClaimedTest, context: AgentTestContext, reports: Retu
   }
   const resolved = resolveLogin(harness, test.login, test.credentialEnv, context.logins);
   if (resolved === null) return { problem: stopped('login_missing'), accepted: null };
-  const release = await turnOn(resolved.turnOn, context);
-  try {
+  const onTurn = await turnOn(resolved.turnOn, context);
+  return onTurn(async () => {
     const outcome = await ask(test, harness, driver, profile, resolved, context);
     // The first start of some agents after their login was renewed elsewhere says it is missing once; a job starts again too.
     return harness.retryFirstLoginMissing === true && resolved.login?.source === 'machine' && runErrorDiagnostic(outcome.problem) === 'login_missing'
       ? await conclude(await ask(test, harness, driver, profile, resolved, context), reports) : await conclude(outcome, reports);
-  } finally { release(); }
+  });
 }
 
 /** Mark the steps an answer proves: a login the provider took stays done, and one it refused does not. */
@@ -142,28 +142,29 @@ async function conclude(outcome: AgentTestOutcome, reports: ReturnType<typeof re
   return outcome;
 }
 
-async function turnOn(file: string | null, context: AgentTestContext): Promise<() => void> {
-  if (file === null) return () => {};
-  const release = await context.takeTurn(file, context.signal);
-  if (release === null) throw new Error('The test was stopped before its turn on the login.');
-  return release;
+async function turnOn(file: string | null, context: AgentTestContext): Promise<OnTurn> {
+  if (file === null) return offTurn;
+  const onTurn = await context.takeTurn(file, context.signal);
+  if (onTurn === null) throw new Error('The test was stopped before its turn on the login.');
+  return onTurn;
 }
 
 /** Make the login in the runner's folder for it, or answer why it was not made. A folder made for a sign-in that failed goes again. */
 async function signIn(test: ClaimedTest, login: JobLogin, driver: Driver, version: string | undefined, context: AgentTestContext, reports: ReturnType<typeof reporter>): Promise<RunDiagnosticCode | null> {
-  if (login.kind !== 'runner-sign-in' || driver.signIn?.offered(version) !== true) return 'login_missing';
+  const { signIn: offer } = driver;
+  if (login.kind !== 'runner-sign-in' || offer?.offered(version) !== true) return 'login_missing';
   const { folder, file, created } = context.logins.prepare(test.agent, login.id);
   let signedIn = false;
   const { scratchDir } = writeTestDir(context.runRoot, test.testId);
   try {
-    const release = await turnOn(file, context);
-    try {
-      const result = await driver.signIn.run({ folder, cwd: scratchDir, signal: context.signal, within: context.within, clock: context.clock, approve: (approve) => { void reports.tell({ approve }); } });
+    const onTurn = await turnOn(file, context);
+    return await onTurn(async () => {
+      const result = await offer.run({ folder, cwd: scratchDir, signal: context.signal, within: context.within, clock: context.clock, approve: (approve) => { void reports.tell({ approve }); } });
       if (!result.ok) return result.code;
       context.logins.observed(test.agent, login.id, true);
       signedIn = context.logins.file(test.agent, login.id) !== null;
       return signedIn ? null : 'login_missing';
-    } finally { release(); }
+    });
   } finally {
     discardRunDir(scratchDir);
     if (created && !signedIn) context.logins.remove([login.id]);

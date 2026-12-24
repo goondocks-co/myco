@@ -385,6 +385,8 @@ export interface LockHandle {
   update(metadata: Partial<LockHolder>): void;
   readonly path: string;
   readonly pid: number;
+  /** The descriptor an exclusive lock is held on (macOS and Linux). A process started with it open keeps the lock held until it ends or this handle is released. */
+  readonly fd?: number;
 }
 
 export interface AcquireSuccess {
@@ -477,7 +479,7 @@ export const LifecycleLock = {
 
     return {
       acquired: true,
-      lock: { release, update, path: lockPath, pid: process.pid },
+      lock: { release, update, path: lockPath, pid: process.pid, fd },
     };
   },
 };

@@ -68,7 +68,7 @@ import { claimedTestOf, runAgentTest, type ClaimedTest } from './agent-test.js';
 import type { RunLogin } from './events.js';
 import { namedLoginOf, resolveLogin, type NamedLogin } from './run-login.js';
 import { runnerLogins } from './runner-logins.js';
-import { signInTurns, SIGN_IN_TURNS_DIRNAME } from './sign-in-turns.js';
+import { offTurn, signInTurns, SIGN_IN_TURNS_DIRNAME } from './sign-in-turns.js';
 import { runToolUse } from './tool-use.js';
 import { deliverStepOutbox, pendingStepOutboxes, removeEmptyOutbox, STEP_OUTBOX_DIRNAME, sweepStepOutbox, writeStepOutbox, type PageDelivery } from './step-outbox.js';
 
@@ -1312,10 +1312,10 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       return { status: 'failed', error: harnessStoppedError('error', { code: 'login_missing' }), identity: { status: 'unknown', reason: 'harness_not_started' } };
     }
     run.credentialEnv = resolved.credentialEnv;
-    const release = resolved.turnOn === null ? () => {}
+    const onTurn = resolved.turnOn === null ? offTurn
       : await takeTurn(resolved.turnOn, lease.signal, () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
-    if (release === null) return { status: 'lost', error: null };
-    try { return await drive(attempt, run, resolved.login, lease, wake, features, recheckLogin); } finally { release(); }
+    if (onTurn === null) return { status: 'lost', error: null };
+    return onTurn(() => drive(attempt, run, resolved.login, lease, wake, features, recheckLogin));
   }
 
   /** Run one claimed test and report it. True where the server's answer is that it has removed this runner. */

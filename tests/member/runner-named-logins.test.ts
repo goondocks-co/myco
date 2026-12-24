@@ -9,7 +9,9 @@ import { launchEnvironment } from '@myco/runner/drivers/stream.js';
 import { listHarnessModels } from '@myco/runner/models.js';
 import { runnerLogins } from '@myco/runner/runner-logins.js';
 import { signInTurns } from '@myco/runner/sign-in-turns.js';
-import { agentTest, codexRunner, job } from '../helpers/codex-stand-in.js';
+import { sleep } from '@myco/utils/sleep.js';
+import { agentTest, codexRunner, job, type Start } from '../helpers/codex-stand-in.js';
+import { processAlive } from '../support/process-alive.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 
 const OWN = { id: 'login_own', kind: 'runner-sign-in' };
@@ -110,6 +112,49 @@ console.log('held'); setInterval(() => {}, 1000);`);
     expect(startsWhileHeld).toBe(0);
     expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
   } finally { holder.kill('SIGKILL'); await gone; }
+});
+
+describe('a runner killed while its agent runs', () => {
+  /** An agent on the machine's sign-in, left running by a runner that was killed once it was started or, `early`, before its number was kept. */
+  async function leftover(staysMs: number, early = false) {
+    const runner = codexRunner({ staysMs });
+    writeFileSync(runner.at('killed.ts'), `import { listHarnessModels } from ${JSON.stringify(resolve('packages/myco/src/runner/models.ts'))};
+import { signInTurns } from ${JSON.stringify(resolve('packages/myco/src/runner/sign-in-turns.ts'))};
+${early ? "AbortSignal.prototype.addEventListener = () => process.kill(process.pid, 'SIGKILL');" : ''}
+await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))}, new AbortController().signal, Date.now, signInTurns(${JSON.stringify(runner.at('locks', 'sign-ins'))}));`);
+    const killed = spawn(process.execPath, ['--no-env-file', runner.at('killed.ts')], { env: { ...process.env, ...runner.env }, stdio: 'inherit' });
+    const gone = once(killed, 'close');
+    while (runner.starts().length === 0) await sleep(20);
+    killed.kill('SIGKILL');
+    await gone;
+    const [{ pid }] = runner.starts() as [Start];
+    expect(processAlive(pid)).toBe(true);
+    runner.setPlan({});
+    return { runner, pid };
+  }
+
+  for (const [when, staysMs, early] of [['ends that agent before another starts', 60_000, false], ['waits for that agent where the kill came before its number was kept', 4_000, true]] as const) it(when, async () => {
+    const { runner, pid } = await leftover(staysMs, early);
+    try {
+      await runner.serve([job(MACHINE)]);
+      expect(runner.starts().at(-1)).toMatchObject({ command: 'exec', beside: [] });
+      expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
+    } finally { if (processAlive(pid)) process.kill(pid, 'SIGKILL'); }
+  }, 30_000);
+
+  it('leaves another process that was given that agent\'s number alone', async () => {
+    const { runner, pid } = await leftover(60_000);
+    const [record] = readdirSync(runner.at('locks', 'sign-ins')).filter((name) => name.endsWith('.agents')) as [string];
+    process.kill(pid, 'SIGKILL');
+    const other = spawn('/bin/sleep', ['60'], { detached: true, stdio: 'ignore' });
+    try {
+      const kept = readFileSync(runner.at('locks', 'sign-ins', record), 'utf8');
+      writeFileSync(runner.at('locks', 'sign-ins', record), kept.replace(`"pid":${pid}`, `"pid":${other.pid}`));
+      await runner.serve([job(MACHINE)]);
+      expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
+      expect(processAlive(other.pid!)).toBe(true);
+    } finally { other.kill('SIGKILL'); }
+  }, 30_000);
 });
 
 describe('a claimed test', () => {
