@@ -131,8 +131,8 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
       scope="server"
       title="Settings"
       lede="The few things you decide. Everything else works as it is."
+      tabs={<TabLinks label="Settings sections" items={tabs} />}
     >
-      <TabLinks label="Settings sections" items={tabs} className="-mt-s4" />
       {section === 'people' ? <PeopleAndMachines />
         : section === 'repositories' ? <Repositories />
         : section === 'connections' ? <Connections />

@@ -28,8 +28,8 @@ function RunnersList() {
   const permission = permissionOf(useMe().data, 'runners');
   const [setup, setSetup] = useState(false);
   return (
-    <AdminPage name="runners" scope="server" title="Myco’s work" lede="Your machines run Myco’s work: learning from sessions, writing titles and keeping code maps current.">
-      <WorkTabs projectId={null} section="runners" />
+    <AdminPage name="runners" scope="server" title="Myco’s work" lede="Your machines run Myco’s work: learning from sessions, writing titles and keeping code maps current."
+      tabs={<WorkTabs projectId={null} section="runners" />}>
       {runners.isError && <><ErrorState error={runners.error} onRetry={() => void runners.refetch()} /><p className="t-small text-muted">{permission.allowed ? 'Machine and queue information' : 'Machine information'} is unavailable. Last check failed {agoWords(runners.errorUpdatedAt)}.{runners.data !== undefined ? ` Last successful read ${agoWords(runners.data.observedAt)}; the rows below are stale.` : ' Last successful read unavailable.'}</p></>}
       {runners.isPending && <p className="t-body text-muted">Loading machines…</p>}
       {runners.data?.queue !== undefined && !runners.isError && <QueueWarning queue={runners.data.queue} />}

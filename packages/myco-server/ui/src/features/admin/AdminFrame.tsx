@@ -6,16 +6,61 @@ import { cn } from '../../lib/cn';
 import { PageScope, ServerScope } from '../../routes/scope';
 import { anchorOf } from '../../routes/nav';
 
-export interface AdminPageProps {
+export interface PageHeaderProps {
   title: ReactNode;
   /** One line under the title on what the page is for. */
   lede?: ReactNode;
   /** The page's own actions, beside the title on a wide screen and under it on a phone. */
   actions?: ReactNode;
-  /** Names the page for the screen checks, as `data-admin-page`. */
-  name: string;
   /** Which projects the page covers: one, changed beside its title, or every one, said under its lede. */
   scope?: 'project' | 'server';
+  /** The row of tabs between a page's sections. */
+  tabs?: ReactNode;
+}
+
+/**
+ * A page's header. With tabs, only the title and the scope beside it stand above them, on one line at every width, so
+ * the row is in the same place whichever tab is open; what differs between tabs, the line on what the open one is for
+ * and its actions, follows the row.
+ */
+export function PageHeader({ title, lede, actions, scope, tabs }: PageHeaderProps) {
+  const about = (
+    <>
+      {lede != null && <p className="max-w-measure t-body text-muted">{lede}</p>}
+      {scope === 'server' && <ServerScope />}
+    </>
+  );
+  const does = actions != null && <div className="flex shrink-0 flex-wrap items-center gap-s2">{actions}</div>;
+  if (tabs == null) return (
+    <header className="flex flex-col gap-s4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-s2">
+        <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
+          <h1 className="t-display text-ink">{title}</h1>
+          {scope === 'project' && <PageScope />}
+        </div>
+        {about}
+      </div>
+      {does}
+    </header>
+  );
+  return (
+    <header className="flex flex-col gap-s4" data-tabbed-header="">
+      <div className="flex min-h-[max(var(--tap),var(--s-8))] items-center gap-s3">
+        <h1 className="shrink-0 t-display text-ink">{title}</h1>
+        {scope === 'project' && <PageScope className="min-w-0 shrink" />}
+      </div>
+      {tabs}
+      <div className="flex flex-col gap-s4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-s2">{about}</div>
+        {does}
+      </div>
+    </header>
+  );
+}
+
+export interface AdminPageProps extends PageHeaderProps {
+  /** Names the page for the screen checks, as `data-admin-page`. */
+  name: string;
   children: ReactNode;
 }
 
@@ -23,20 +68,10 @@ export interface AdminPageProps {
  * An admin page's frame: the title, one line on what the page is for, the
  * page's actions, then its sections one under another.
  */
-export function AdminPage({ title, lede, actions, name, scope, children }: AdminPageProps) {
+export function AdminPage({ name, children, ...header }: AdminPageProps) {
   return (
     <div className="flex w-full flex-col gap-s8" data-admin-page={name}>
-      <header className="flex flex-col gap-s4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-s2">
-          <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
-            <h1 className="t-display text-ink">{title}</h1>
-            {scope === 'project' && <PageScope />}
-          </div>
-          {lede != null && <p className="max-w-measure t-body text-muted">{lede}</p>}
-          {scope === 'server' && <ServerScope />}
-        </div>
-        {actions != null && <div className="flex shrink-0 flex-wrap gap-s2">{actions}</div>}
-      </header>
+      <PageHeader {...header} />
       {children}
     </div>
   );

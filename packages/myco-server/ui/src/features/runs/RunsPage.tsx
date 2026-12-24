@@ -110,13 +110,13 @@ export function RunsPage() {
   const answer = hours.data;
   return (
     <AdminPage name="runs" title="Myco’s work" lede="Every run Myco’s work finished: when, on which runner, and what failed."
+      tabs={<WorkTabs projectId={projectId} section="runs" />}
       actions={<>
         <Select label="Project" value={projectId ?? ALL_PROJECTS} onValueChange={(value) => set({ project: value === ALL_PROJECTS ? null : value })}
           options={[{ value: ALL_PROJECTS, label: 'All projects' }, ...projects.map((project) => ({ value: project.projectId, label: project.name ?? project.projectId }))]} />
         <FilterPills label="Window" value={window} onChange={(value) => set({ window: value === 'day' ? null : value })}
           options={(['day', 'week'] as const).map((value) => ({ value, label: WINDOW_WORDS[value].pill }))} />
       </>}>
-      <WorkTabs projectId={projectId} section="runs" />
       {hours.error !== null && <ErrorState error={hours.error} onRetry={() => void hours.refetch()}><p>When runs finished is unavailable.</p></ErrorState>}
       {hours.isPending && <p className="t-body text-muted">Loading runs…</p>}
       {answer !== undefined && (

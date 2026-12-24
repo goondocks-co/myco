@@ -41,7 +41,7 @@ const card = (page: Page, kind: string) => page.locator(`article[data-outcome="$
 /** What the fixture's week shows, whoever reads it. */
 async function expectFixtureWeek(page: Page, role: 'admin' | 'member'): Promise<void> {
   await expect(page.locator('[data-lede]')).toContainText('learned 6 spores');
-  await expect(page.locator('[data-lede]')).toContainText('titled 2 sessions');
+  await expect(page.locator('[data-lede]')).toContainText('titled and summarized 2 sessions');
   await expect(page.locator('[data-lede]')).toContainText('1 code map update failed, and none has worked since.');
 
   const learn = card(page, 'learn');
@@ -273,13 +273,31 @@ test.describe('Myco’s work', () => {
   });
 });
 
+for (const viewport of ['desktop', 'phone'] as const) for (const [label, path] of [['Myco’s work sections', '/work'], ['Knowledge sections', '/knowledge'], ['Settings sections', '/settings']] as const) {
+  test(`${label} stay where they are as each is opened ${viewport}`, async ({ browser }) => {
+    const under = path === '/settings' ? path : `/p/${encodeURIComponent(fixtureProject().projectId)}${path}`;
+    const { context, page } = await openPage(browser, { path: under, viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
+    try {
+      const tabs = page.getByRole('navigation', { name: label });
+      const top = async () => (await tabs.boundingBox())!.y;
+      const first = await top();
+      for (const name of (await tabs.getByRole('link').allTextContents())) {
+        await tabs.getByRole('link', { name, exact: true }).click();
+        await expect(tabs.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+        expect({ name, top: await top() }).toEqual({ name, top: first });
+        if (path === '/work') await shoot(page, `work-tab-${name.toLowerCase()}`, viewport, 'light', process.env.MYCO_RUN_PANEL_SHOTS);
+      }
+    } finally { await context.close(); }
+  });
+}
+
 for (const viewport of ['desktop', 'phone'] as const) for (const mode of ['light', 'dark'] as const) {
   test(`empty work window all-time history ${viewport} ${mode}`, async ({ browser }) => {
     test.skip(!onFixture(), 'Requires a project with no recorded work.');
     const quietProject = (JSON.parse(screensEnv('projects')) as Array<{ projectId: string }>)[1]!;
     const { context, page, watch } = await openPage(browser, { path: `/p/${encodeURIComponent(quietProject.projectId)}/work?window=today&outcome=map`, viewport, mode, cookie: screensEnv('ownerCookie') });
     try {
-      await expect(page.getByRole('status').filter({ hasText: 'No code map today' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'No code map updates today' })).toBeVisible();
       await expect(page.locator('[data-lede]')).toHaveCount(0);
       const all = page.getByRole('button', { name: 'Show all · all time' });
       await expect(all).toBeVisible();

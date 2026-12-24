@@ -2,6 +2,7 @@ import { inFlightRun, liveRun, runStatus } from '@goondocks/myco-shared/vocabula
 import { BudgetLine } from './BudgetLine';
 import { RepositoryNotice } from '../today/RepositoryNotice';
 import { WorkTabs } from './WorkTabs';
+import { PageHeader } from '../admin/AdminFrame';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -28,7 +29,6 @@ import { RunTaskConfirm, RunTaskMenu, StartedLine, type StartedRun } from './Run
 import type { RunPageRow } from './wire';
 import { workBounds } from './window';
 import { WORK_HISTORY_BUILDING } from './task-copy';
-import { PageScope } from '../../routes/scope';
 import { LiveMark, WorkNow } from '../now/WorkNow';
 import { useWorkNow } from '../../hooks/use-live';
 import {
@@ -103,20 +103,16 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
 
   return (
     <div className="flex w-full flex-col gap-s5" data-work="">
-      <header className="flex flex-wrap items-start justify-between gap-x-s4 gap-y-s3">
-        <div className="flex min-w-0 flex-col gap-s2">
-          <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
-            <h1 className="t-display text-ink">Myco’s work</h1>
-            <PageScope />
-            <LiveMark answer={workNow.data} />
-          </div>
-          <p className="max-w-measure t-body text-muted">What Myco is doing now, what waits and why, and what it did, grouped by what came of it.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-s3">
+      <PageHeader
+        title="Myco’s work"
+        scope="project"
+        tabs={<WorkTabs projectId={projectId} section="overview" />}
+        lede="What Myco is doing now, what waits and why, and what it did, grouped by what came of it."
+        actions={<>
+          <LiveMark answer={workNow.data} />
           <RunTaskMenu projectId={projectId} week={week.data?.summary ?? undefined} now={now} onPick={(task) => { setStarted(null); setAsking(task); }} />
-        </div>
-      </header>
-      <WorkTabs projectId={projectId} section="overview" />
+        </>}
+      />
       <WorkNow answer={workNow.data} pending={workNow.isPending} error={workNow.error} onRetry={() => { void workNow.refetch(); }} now={now} projectName={projectName} />
       {admin && <BudgetLine />}
       {started !== null && <StartedLine started={started} />}
