@@ -30,7 +30,7 @@ export const UNREADABLE_SECRETS: { paused: string; action: string } = {
 /** The stored keys that cannot be opened, with what that pauses and the fix; null when every key opens. */
 export async function unreadableSecrets(env: CaptureStore) {
   const rows = await deploymentSecretStore(env.db, env.wrappingKey).list();
-  const slots = rows.filter(row => !row.readable).map(row => row.name);
+  const slots = [...new Set(rows.filter(row => !row.readable).map(row => row.name))];
   return slots.length === 0 ? null : {
     kind: 'unreadable_secrets' as const, tone: 'bad' as const, slots, ...UNREADABLE_SECRETS,
   };

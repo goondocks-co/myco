@@ -574,6 +574,7 @@ for (const [code, sentence] of [
   ['agent_crashed', 'The agent quit unexpectedly before it finished.'],
   ['agent_failed', 'The agent reported an error and stopped.'],
   ['agent_launch_failed', 'The agent couldn’t be started on the machine that ran it.'],
+  ['agent_login_in_use', 'An agent from an earlier task may still be using the sign-in on that machine. The sign-in can be used again within an hour.'],
   ['agent_protocol_error', 'The agent answered in a way the machine couldn’t read, so the task stopped.'],
   ['agent_permission_refused', 'The agent was refused a tool the task needs.'],
   ['agent_tools_unlisted', 'The machine couldn’t list the task’s tools for the agent.'],

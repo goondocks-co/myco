@@ -12,11 +12,13 @@ export type RunErrorCode = RunControlRefusalCode | 'lease_lapsed' | 'machine_did
   | 'budget_too_small' | 'budget_wait_expired' | 'cards_wait_expired'
   | 'agent_not_signed_in' | 'agent_rate_limited' | 'agent_model_refused' | 'agent_timed_out' | 'agent_crashed' | 'agent_out_of_credit' | 'agent_invalid_key'
   | (typeof STORED_KEY_READER_CODES)[keyof typeof STORED_KEY_READER_CODES]
-  | 'repository_unprepared' | 'agent_failed' | 'agent_launch_failed' | 'agent_protocol_error' | 'agent_permission_refused' | 'agent_tools_unlisted' | 'agent_tools_unused' | 'run_failed';
+  | 'repository_unprepared' | 'agent_failed' | 'agent_launch_failed' | 'agent_login_in_use' | 'agent_protocol_error' | 'agent_permission_refused' | 'agent_tools_unlisted' | 'agent_tools_unused' | 'run_failed';
 
 /** The code a run whose worker reported this error is recorded under: its diagnostic's reader code, or `run_failed`. */
-export const diagnosticErrorCode = (error: string | null): RunErrorCode =>
-  parseRunError(error ?? '')?.code === 'repository_unprepared' ? 'repository_unprepared' : diagnosticReaderCode(runErrorDiagnostic(error));
+export const diagnosticErrorCode = (error: string | null): RunErrorCode => {
+  const code = parseRunError(error ?? '')?.code;
+  return code === 'repository_unprepared' ? code : code === 'login_in_use' ? 'agent_login_in_use' : diagnosticReaderCode(runErrorDiagnostic(error));
+};
 
 /** The code a run that closed short of its task's rule is recorded under. */
 export const closeErrorCode = (unmet: string): RunErrorCode => (unmet === RUN_CLOSE_AUDIT_ERROR ? 'report_without_audit' : 'run_failed');

@@ -1,11 +1,14 @@
 /** What a login may be handed to, how long it is kept, and what shows it works again, through the routes a runner and an administrator use. */
 import { expect, it } from 'bun:test';
 import { DRAFT_LOGIN_MS, TEST_STEPS } from '@goondocks/myco-shared/agents-list';
+import { stepPages } from '@goondocks/myco-shared/worker-steps';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { unreadableSecrets } from '@myco-server-worker/core/capture-mask.js';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
-import { HOUR, KEY, NO_CREDIT, pasted, rig } from './helpers/agents-rig.js';
+import { HOUR, KEY, NO_CREDIT, OFFERS, pasted, rig } from './helpers/agents-rig.js';
+import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import type { Json } from './helpers/runner-rig.js';
-import { sweepChange } from './helpers/store-faults.js';
+import { changingAtStatement, sweepChange } from './helpers/store-faults.js';
 
 const MINUTE = 60_000;
 const OPENAI = 'sk-proj-fixture-openai-key-that-was-tested', REPLACED = 'sk-proj-fixture-openai-key-that-came-after';
@@ -76,9 +79,51 @@ it('keeps a login while a test of it or a job on it runs, and a new one for the 
   const lease = { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId };
   await pass(17, async () => expect(await r.asRunner(r.runner.token, '/worker/lease', lease)).toMatchObject({ held: true }));
   expect(held()).toBe(1);
-  await r.end(run, { status: 'failed', error: 'stopped' });
+  await r.end(run, { status: 'failed', error: 'the worker could not start the run (login_in_use)' });
+  expect(r.e.sqlite.query('SELECT error_code AS code FROM agent_runs WHERE id=?').get(run.id)).toEqual({ code: 'agent_login_in_use' });
   await pass(1);
   expect(held()).toBe(0);
+});
+
+const HANDED = 'plain-words-this-provider-calls-a-key', value = { OPENAI_API_KEY: HANDED };
+/** A job running on the OpenAI key, which is on nobody's list any more. */
+async function handed(r: Rig): Promise<Json> {
+  await storeKey(r, HANDED);
+  await r.listed([{ testId: await r.tested({ id: 'lg_openai' }, 'codex'), agent: 'codex' }]);
+  for (let job = 0; job < 2; job += 1) await r.queueTitling();
+  const { run } = await r.claimWith([OFFERS[1]!]);
+  expect(run.credentialEnv).toEqual(value);
+  await r.listed([]);
+  return run;
+}
+/** Every value the server holds, opened for its own row as each release opens one. */
+async function opened(r: Rig): Promise<string[]> {
+  const key = await crypto.subtle.importKey('raw', await r.e.serverEnv.wrappingKey.material(), 'AES-GCM', false, ['decrypt']);
+  return Promise.all((r.e.sqlite.query('SELECT name,ciphertext,iv FROM deployment_secrets').all() as Json[]).map(async ({ name, ciphertext, iv }) => new TextDecoder().decode(
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(iv, 'base64'), additionalData: Buffer.from(name) }, key, Buffer.from(ciphertext, 'base64')))));
+}
+const together = (r: Rig, change: () => Promise<unknown>) => over(r, changingAtStatement(r.e.db, 'settings.putSecret', landing(r, change)).store, () => storeKey(r, REPLACED));
+
+for (const [change, leave, run = handed] of [
+  ['deleted', deleteKey], ['replaced twice', async (r: Rig) => { await storeKey(r, OPENAI); return storeKey(r, REPLACED); }],
+  ['replaced by two people at once', async () => ({ status: 200 }), async (r: Rig) => { let run: Json = {}; await together(r, async () => { run = await handed(r); }); return run; }],
+] as [string, (r: Rig) => Promise<Json>, typeof handed?][]) it(`masks what a job reports with the key it was handed, once that key is ${change}, until the job ends`, async () => {
+  const r = await rig(), job = await run(r), after = change === 'deleted' ? [] : [REPLACED];
+  expect(await leave(r)).toMatchObject({ status: 200 });
+  await expireLeases(r.e.serverEnv, r.now());
+  expect((await opened(r)).sort()).toEqual([HANDED, ...after].sort());
+  expect((await r.claimWith([OFFERS[1]!])).run?.credentialEnv).not.toEqual(value);
+  const at = { startedAt: r.now(), endedAt: r.now() }, step = { seq: 0, callId: 'one', kind: 'read', tool: 'Read', target: `docs/${HANDED}`, outcome: 'ok', exitCode: null, ...at } as const;
+  expect(await r.asRunner(r.runner.token, '/worker/steps', { projectId: 'proj_1', runId: job.id, ...stepPages(job.attemptId, [step], 0, { total: 0, shapes: {} })[0]! })).toMatchObject({ stored: true });
+  await r.asRunner(job.runToken, '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_run', arguments: { op: 'report', project: 'proj_1', action: 'summary', summary: `it ran on ${HANDED}`, details: HANDED, audit: RUN_AUDIT } } });
+  const said = JSON.stringify([r.e.sqlite.query('SELECT summary,details FROM agent_reports WHERE run_id=?').all(job.id), r.e.sqlite.query('SELECT tool,target FROM agent_run_steps WHERE run_id=?').all(job.id)]);
+  expect([said.includes('it ran on'), said.includes('docs/'), said.includes(HANDED)]).toEqual([true, true, false]);
+  // A key held beside the one that took its place reads as one login.
+  const unreadable = await unreadableSecrets({ db: r.e.db, wrappingKey: { ...r.e.serverEnv.wrappingKey, material: async () => new ArrayBuffer(32) } });
+  expect(unreadable?.slots).toEqual(['openai']);
+  await r.end(job, { status: 'failed', error: 'stopped' });
+  await expireLeases(r.e.serverEnv, r.now());
+  expect(await opened(r)).toEqual(after);
 });
 
 it('lets a waiting job go on once a test finds the machine’s sign-in working, where nobody has saved a list', async () => {

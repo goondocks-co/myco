@@ -2,7 +2,7 @@
 import { expect } from 'bun:test';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
+import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import type { OfferedHarness } from '@myco-server-worker/core/worker-selection.js';
@@ -44,7 +44,7 @@ export function runnerRig() {
   /** A dashboard request by one signed-in person, the owner unless another is named. */
   const asked = async (method: string, path: string, body?: unknown, sub = OWNER_SUB) => send(path, { method, headers: { cookie: await ownerCookie(e.db, now, sub), origin: 'https://s', 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const get = (path: string) => json(asked('GET', path));
-  const asRunner = (token: string, path: string, body: unknown) => json(post(path, body, { authorization: `Bearer ${token}`, ...PROTOCOL }));
+  const asRunner = (token: string, path: string, body: unknown) => json(post(path, body, { authorization: `Bearer ${token}`, [PROJECT_HEADER]: 'proj_1', ...PROTOCOL }));
   /** A runner registered through the device flow, approved by the owner. */
   const register = async (name: string, over: Json = {}) => {
     const candidate = `mycorun_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;

@@ -68,7 +68,7 @@ import { claimedTestOf, runAgentTest, type ClaimedTest } from './agent-test.js';
 import type { RunLogin } from './events.js';
 import { namedLoginOf, resolveLogin, type NamedLogin } from './run-login.js';
 import { runnerLogins } from './runner-logins.js';
-import { signInTurns, SIGN_IN_TURNS_DIRNAME } from './sign-in-turns.js';
+import { LoginInUseError, offTurn, signInTurns, SIGN_IN_TURNS_DIRNAME, type OnTurn } from './sign-in-turns.js';
 import { runToolUse } from './tool-use.js';
 import { deliverStepOutbox, pendingStepOutboxes, removeEmptyOutbox, STEP_OUTBOX_DIRNAME, sweepStepOutbox, writeStepOutbox, type PageDelivery } from './step-outbox.js';
 
@@ -625,7 +625,7 @@ async function drive(
   const events: RunEvent[] = [];
   const accounting = new ExecutionAccounting(named?.accounting.primarySources);
   // A Deployment that stores step logs is sent this attempt's; the log is kept from the harness's own events.
-  const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock) : null;
+  const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock, runDiagnosticSecrets(options, run)) : null;
   let stream: AsyncIterator<RunEvent> | undefined;
   let checkout: RepositoryCheckout | undefined;
   let failure: { code: WorkerFailureCode; words: string; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | null = null;
@@ -1050,7 +1050,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
   const startedHarnesses = new Set<string>();
   const logins = runnerLogins(options.loginRoot ?? join(options.runRoot, '.logins'));
   // Every worker on this machine waits in one folder of locks, whichever server it serves.
-  const takeTurn = signInTurns(options.lockDir === null ? join(options.runRoot, `.${SIGN_IN_TURNS_DIRNAME}`) : join(options.lockDir, SIGN_IN_TURNS_DIRNAME));
+  const takeTurn = signInTurns(options.lockDir === null ? join(options.runRoot, `.${SIGN_IN_TURNS_DIRNAME}`) : join(options.lockDir, SIGN_IN_TURNS_DIRNAME), options.log);
   const catalogs = modelCatalogs({
     harnesses: [],
     issueOrder: (floor) => issueReportOrder(options.reportHome ?? resolveMycoHome(), deploymentKeyFor(options.serverUrl), floor),
@@ -1312,10 +1312,19 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       return { status: 'failed', error: harnessStoppedError('error', { code: 'login_missing' }), identity: { status: 'unknown', reason: 'harness_not_started' } };
     }
     run.credentialEnv = resolved.credentialEnv;
-    const release = resolved.turnOn === null ? () => {}
-      : await takeTurn(resolved.turnOn, lease.signal, () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
-    if (release === null) return { status: 'lost', error: null };
-    try { return await drive(attempt, run, resolved.login, lease, wake, features, recheckLogin); } finally { release(); }
+    let onTurn: OnTurn | null;
+    try {
+      onTurn = resolved.turnOn === null ? offTurn
+        : await takeTurn(resolved.turnOn, lease.signal, () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
+    } catch (error) {
+      if (!(error instanceof LoginInUseError)) throw error;
+      const problem = workerStartError('login_in_use');
+      options.log(`run ${run.id} failed before its harness started: ${error.message}`);
+      keepDiagnosticWords(options, run, problem, error.message, [], true);
+      return { status: 'failed', error: problem, identity: { status: 'unknown', reason: 'harness_not_started' } };
+    }
+    if (onTurn === null) return { status: 'lost', error: null };
+    return onTurn(() => drive(attempt, run, resolved.login, lease, wake, features, recheckLogin));
   }
 
   /** Run one claimed test and report it. True where the server's answer is that it has removed this runner. */

@@ -2,7 +2,7 @@ import type { QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contra
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { SECRET_SLOTS, SECRET_SLOT_NAMES, secretSlotLabel, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import { dropSlotLogin, keepSlotLogin, keyUnlisted, KEY_ON_LIST } from '../db/agents/logins.js';
-import { commit, refused } from '../db/index.js';
+import { refused } from '../db/index.js';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { ON_THE_LIST } from './logins.js';
 import { readDecisionState, type DecisionEnv } from './decision/decisions.js';
@@ -55,7 +55,7 @@ export const secretOperations = {
   async storeSecret({ env, memberId, now }: SettingsAdministrator, { name, value }: { name: SecretSlotName; value: string }) {
     if (agentsAlone(name)) return { name, refused: ON_THE_LIST };
     const store = deploymentSecretStore(env.db, env.wrappingKey);
-    try { await commit(env.db, keyUnlisted(name), (await store.preparePut(name, value, memberId, now)).write, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
+    try { await store.put(name, value, memberId, now, [keyUnlisted(name), keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)]); }
     catch (error) {
       if (error instanceof SecretValueError) return { name, refused: error.reason };
       if (refused(error, KEY_ON_LIST)) return { name, refused: ON_THE_LIST };

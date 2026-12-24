@@ -33,8 +33,3 @@ export async function providerApiKeyState(db: RelationalStore, key: SecretWrappi
   if (!described.readable) return 'unreadable';
   return providerKeyVerdict(provider, described.kind);
 }
-
-/** The optional key for the operator-selected single-turn endpoint. */
-export function openCompletionCredential(db: RelationalStore, key: SecretWrappingKey): Promise<string | null> {
-  return deploymentSecretStore(db, key).get('single-turn');
-}

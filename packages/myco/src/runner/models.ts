@@ -15,7 +15,7 @@ import { parseModelCatalog, type ModelCatalog } from '@goondocks/myco-shared/exe
 import type { Driver } from './events.js';
 import { harnessById, type Harness, type ModelListing } from './harnesses.js';
 import { sharedLoginFile } from './run-login.js';
-import type { TakeTurn } from './sign-in-turns.js';
+import { offTurn, type TakeTurn } from './sign-in-turns.js';
 import { driverFor } from './drivers/registry.js';
 import { launchEnvironment, recordOf } from './drivers/stream.js';
 import { spawnOwnedGroup } from './process-group.js';
@@ -190,9 +190,11 @@ export async function listHarnessModels(id: string, root: string, signal: AbortS
   const driver = driverFor(id);
   if (driver === null) return null;
   const login = sharedLoginFile(harness);
-  const release = login === null || takeTurn === undefined ? () => {} : await takeTurn(login, signal);
-  if (release === null) return { ok: false, harness: id, reason: STOPPED };
-  try { return await listInTurn(harness, listing, driver, root, signal, clock); } finally { release(); }
+  try {
+    const onTurn = login === null || takeTurn === undefined ? offTurn : await takeTurn(login, signal);
+    if (onTurn === null) return { ok: false, harness: id, reason: STOPPED };
+    return await onTurn(() => listInTurn(harness, listing, driver, root, signal, clock));
+  } catch (error) { return { ok: false, harness: id, reason: error instanceof Error ? error.message : String(error) }; }
 }
 
 async function listInTurn(harness: Harness, listing: ModelListing, driver: Driver, root: string, signal: AbortSignal, clock: () => number): Promise<HarnessListing> {

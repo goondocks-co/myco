@@ -190,6 +190,15 @@ describe('a step log from a harness\'s stream', () => {
     }
   });
 
+  it('names no credential the run was handed, though it reads as a path, holds another, comes late or names a tool', () => {
+    const log = new StepLog(harnessById('claude-code')!, () => NOW, ['words/called-a-key', 'words-called-a-key', '--plain=words-called-a-key']);
+    log.observe({ kind: 'tool_call', name: 'Bash', status: 'ok', input: { command: 'cat --plain=words-called-a-key' } });
+    log.observe({ kind: 'tool_call', name: 'Bash', callId: 'late', status: 'started' });
+    log.observe({ kind: 'tool_call', name: 'Bash', callId: 'late', status: 'ok', input: { command: 'cat words/called-a-key' } });
+    log.observe({ kind: 'tool_call', name: 'words-called-a-key', status: 'ok' });
+    expect(log.result().steps.map(({ tool, target }) => [tool, target])).toEqual([['Bash', 'cat …'], ['Bash', 'cat …'], ['tool', null]]);
+  });
+
   it('writes a path inside the run\'s checkout relative to it, as given or resolved, and leaves every other path as shaped before', () => {
     const root = '/private/var/folders/x1/myco-run-Xk29fQ7aLm/repo';
     const given = '/var/folders/x1/myco-run-Xk29fQ7aLm/repo';

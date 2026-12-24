@@ -4,7 +4,6 @@ import { ensureLocalProgram, localOwner, localProgram, selectLocalProgram } from
 import { withOperatorLock } from '../runtime/operator-lock.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from '@goondocks/myco-shared/child-process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isProcessAlive } from '@goondocks/myco-shared';
 import { homedir } from 'node:os';
@@ -12,6 +11,7 @@ import { inspectNativeDeployment, type NativeSqlite } from '@goondocks/myco-serv
 import type { OwnerLinkState } from '@goondocks/myco-server/deployment';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { readLockHolder } from '@myco/utils/lifecycle-lock.js';
+import { processStartedAt } from '@myco/utils/process-birth.js';
 import { createLocalDeployment, localSecretNames, localStorageKeysReady, LOCAL_STORAGE_KEYS_MISSING, LOCAL_DATABASE_MISSING, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalRecord, assertRecordServable } from './local.js';
 import { setupLocalOwner, type LocalOwnerLink } from './local-owner.js';
 import { hasPendingSignIn, registerGitHubApp, type RegisterOptions } from './github-app.js';
@@ -282,6 +282,7 @@ export async function recoverLocalOwnerLink(home: string, plan: LocalPreparePlan
     terminalInstruction: 'Start it again: myco server run --target local' });
 }
 
+/** The process serving from `root`. One born after the recorded lease can't be that lease's owner. */
 export function liveServeHolder(root: string) {
   const holder = readLockHolder(`${root}.serve.lock`);
   if (holder === null || !Number.isSafeInteger(holder.pid) || holder.pid < 1 || !isProcessAlive(holder.pid)) return null;
@@ -290,13 +291,3 @@ export function liveServeHolder(root: string) {
 }
 
 const PROCESS_START_PRECISION_MS = 1_000;
-
-/** A process born after the recorded lease cannot be that lease's owner. */
-function processStartedAt(pid: number): number | null {
-  if (pid === process.pid) return Date.now() - process.uptime() * 1_000;
-  const probe = process.platform === 'win32'
-    ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', timeout: LOCAL_HEALTH_TIMEOUT_MS })
-    : spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: LOCAL_HEALTH_TIMEOUT_MS, env: { ...process.env, LC_ALL: 'C' } });
-  const value = Date.parse(probe.stdout?.trim() ?? '');
-  return probe.status === 0 && Number.isFinite(value) ? value : null;
-}

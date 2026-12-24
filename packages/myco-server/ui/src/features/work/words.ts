@@ -406,7 +406,7 @@ export function runErrorWords(code: string | null | undefined, reason: string | 
 const DIAGNOSED_RUN_CODES: ReadonlySet<string> = new Set([
   'agent_not_signed_in', 'agent_rate_limited', 'agent_model_refused', 'agent_timed_out', 'agent_crashed',
   'agent_out_of_credit', 'agent_invalid_key', 'stored_key_out_of_credit', 'stored_key_invalid',
-  'agent_failed', 'agent_launch_failed', 'agent_protocol_error', 'agent_permission_refused', 'agent_tools_unlisted',
+  'agent_failed', 'agent_launch_failed', 'agent_login_in_use', 'agent_protocol_error', 'agent_permission_refused', 'agent_tools_unlisted',
 ]);
 
 /**

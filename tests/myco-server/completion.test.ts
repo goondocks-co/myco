@@ -106,6 +106,13 @@ describe('platform completions', () => {
     restore(openai.id);
     await secrets.put(openai.slot, 'sk-openai-api-key', 'test', 7);
     expect(await ask()).toMatchObject({ url: `${openai.base}/chat/completions`, key: 'Bearer sk-openai-api-key' });
+    // An answer that repeats the key it was asked with reads without it, though the slot has another key by then.
+    const answering = async (_url: unknown, init?: RequestInit) => {
+      await secrets.put(openai.slot, 'sk-openai-later-key', 'test', 7);
+      return Response.json({ choices: [{ message: { content: `the key is ${new Headers(init?.headers).get('authorization')}` } }] });
+    };
+    const echoed = await configuredCompletionProvider(f.db, wrappingKey, answering as typeof outbound, { target: 'bun' }) as { complete: (ask: typeof request) => Promise<{ text: string }> };
+    expect((await echoed.complete(request)).text).toMatch(/^the key is Bearer \*+$/);
     // Removing the provider is the same choice: the dormant address and model go with it.
     expect((await writer.resetLeaf('single_turn.provider', 'test', 8)).applied).toBe(true);
     expect(stored()).toEqual([]);
