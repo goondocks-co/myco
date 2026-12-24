@@ -1,10 +1,11 @@
 /** Who does Myco's work, in words: each login and who pays, how each entry stands on the runners, and what a test found. */
 import { AGENT_TEST_CAPABILITY, type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type LoginPays, type ListNotice, type RunnerOnList } from '@goondocks/myco-shared/agents-list';
-import { AGENT_WORK_TASKS, agentWorkKind } from '@goondocks/myco-shared/agent-work';
+import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import { HARNESS_CREDENTIALS, credentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { LoginFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { loginHoldFailure } from '@goondocks/myco-shared/run-holds';
 import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { dayWords } from '@goondocks/myco-shared/time-words';
 import type { Tone } from '../../../design';
 import { harnessLabel } from '../../../lib/harness';
@@ -22,12 +23,11 @@ export const loginIs = (login: HeldLogin): string => login.kind === 'machine-sig
 /** What a login uses, on its own row. */
 export const loginUses = (login: HeldLogin): string => login.kind === 'machine-sign-in' ? loginIs(login) : `uses ${login.kind === 'api-key' ? 'an API key' : loginIs(login)}`;
 
-/** Kinds of work as one phrase: "merging notes and plans", "the code map and merging notes and plans". */
-export function kindsWords(tasks: readonly string[]): string {
-  const merging = tasks.includes('curate-spores') && tasks.includes('curate-plans');
-  const each = tasks.filter((task) => !merging || (task !== 'curate-spores' && task !== 'curate-plans')).map(agentWorkKind);
-  return listed(merging ? [...each, 'merging notes and plans'] : each);
-}
+/** Kinds of work as one phrase: "updating the code map and curating stale plans". */
+export const kindsWords = (tasks: readonly string[]): string => listed(tasks.map((task) => taskWords(task).doing));
+
+/** That kinds of work wait: "Updating the code map waits". */
+const waitWords = (tasks: readonly string[]): string => `${capital(kindsWords(tasks))} ${tasks.length === 1 ? 'waits' : 'wait'}`;
 
 /** What an entry's agent takes, whether or not it can run now. */
 export const canDoWords = (cannotDo: readonly string[]): string => cannotDo.length === 0 ? 'Does every job.' : `Does everything except ${kindsWords(cannotDo)}.`;
@@ -155,7 +155,7 @@ export function noticeWords(notice: ListNotice, list: AgentsList, now: number): 
     text: [
       problem ?? null,
       login === undefined ? null : `Work now uses ${login.name}, ${loginIs(login)}.`,
-      notice.waiting.length === 0 ? null : `${capital(kindsWords(notice.waiting))} waits, because ${toName} can’t do it.`,
+      notice.waiting.length === 0 ? null : `${waitWords(notice.waiting)}, because ${toName} can’t do it.`,
     ].filter((part) => part !== null).join(' '),
   };
 }
@@ -251,4 +251,4 @@ export function testProblem(test: AgentTest, waitedOut: boolean): { title: strin
 
 /** Every kind of work no entry takes on a runner, as its row says it; null where none waits. */
 export const waitingWords = (runner: RunnerOnList): string | null =>
-  runner.waiting.length === 0 || AGENT_WORK_TASKS.every((task) => runner.waiting.includes(task)) ? null : `${capital(kindsWords(runner.waiting))} waits: nothing on the list can do it there.`;
+  runner.waiting.length === 0 || AGENT_WORK_TASKS.every((task) => runner.waiting.includes(task)) ? null : `${waitWords(runner.waiting)}: nothing on the list can do it there.`;

@@ -467,6 +467,8 @@ async function importJoinedHistory(
   }, capture);
   if (deps.deferSignInHistory) deps.deferSignInHistory(history);
   else await withSignInCapture({ fetch: deps.fetch, now: deps.now, stdout }, history);
+  // What was held for the folder is in the Project's spool now, and no hook need follow to send it.
+  handOver(entry, { mycoHome, now: deps.now ?? Date.now, spawn: deps.spawn, untried: true });
 }
 
 /**

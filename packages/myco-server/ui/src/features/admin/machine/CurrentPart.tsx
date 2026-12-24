@@ -57,7 +57,7 @@ function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string
     runner.lastCheckAt === null ? null : `It last checked for an update ${agoWords(runner.lastCheckAt)}.`,
     runner.updateRequest !== null ? `Update requested; ${runner.busy === null ? 'waiting for the machine' : 'waiting for its current run to finish'}.` : null,
     state == null ? null : `${state.phase === 'updating' ? 'Updating' : state.phase === 'probation' ? 'Checking the update is healthy' : 'Finishing update cleanup'} since ${dateTimeWords(state.since)}${state.reason ? `: ${state.reason}` : ''}.`,
-    result === null ? null : `${RESULT_WORDS[result.result]} ${result.fromVersion} → ${result.toVersion} ${agoWords(result.at)}${result.reason ? `: ${result.reason}` : ''}.`,
+    result === null ? null : `${RESULT_WORDS[result.result]}${result.fromVersion === result.toVersion ? `: ${result.toVersion},` : ` ${result.fromVersion} → ${result.toVersion}`} ${agoWords(result.at)}${result.reason ? `: ${result.reason}` : ''}.`,
     blocked == null ? null : blocked.until > Date.now()
       ? `Release ${blocked.version} is held back until ${dateTimeWords(blocked.until)}: ${blocked.reason}.`
       : `Release ${blocked.version} was held back until ${dateTimeWords(blocked.until)}; that hold has ended: ${blocked.reason}.`,
