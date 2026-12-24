@@ -118,8 +118,6 @@ export interface SessionState {
   compactionOrdinal: number;
   /** The manifest name of the symbiont whose hooks captured this session; a transcript shipped from another session's hook is labelled with it. */
   agent?: string;
-  /** The member signed in when this session was captured, while its repository had no connection: another member's login does not send it. */
-  capturedBy?: string;
   /** Set when no one symbiont's declared transcript layout names this session's transcript, so a hook's backlog walk passes it over rather than search again. */
   agentUnknown?: true;
   /** When a backlog walk may send this session's transcripts again after a transient refusal, and the wait that set it. */

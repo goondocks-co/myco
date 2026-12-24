@@ -15,7 +15,7 @@ import { promptContextLogPrefix } from '@myco/member/context-diagnostics.js';
 import { routeStderrToHelperLog } from '@myco/member/helper.js';
 import { machineSettingsPath } from '@myco/member/registry.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
-import { MemberSpool } from '@myco/member/spool.js';
+import { MemberSpool, OFFLINE_LATCH_FILE } from '@myco/member/spool.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
@@ -517,6 +517,22 @@ describe('the next look at undelivered capture', () => {
     clock.advance(3_600_000);
     expect(result.nextLook?.()).toBeLessThanOrEqual(clock.now());
     server.answer = open;
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    expect(spool.depth('sess-look')).toBe(0);
+  });
+
+  it('is made for what an earlier release left waiting, and for what another process was delivering and did not finish', async () => {
+    const { clock, server, pass, spool } = await waiting(open);
+    fs.writeFileSync(path.join(spool.dir, OFFLINE_LATCH_FILE), JSON.stringify({ since: clock.now(), nextProbeAt: clock.now() + 30_000, backoffMs: 30_000 }), { mode: 0o600 });
+    expect((await pass()).nextLook?.()).toBe(clock.now() + 30_000);
+    clock.advance(30_000);
+    server.answer = answering(413, '/events');
+    // Asked once by this release, it says what it met: a refusal no retry changes.
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    clock.advance(3_600_000);
+    server.answer = open;
+    const nextLook = await spool.withSessionLease('sess-look', async () => (await pass()).nextLook);
+    expect(nextLook!()).toBeGreaterThan(clock.now());
     expect((await pass()).nextLook?.()).toBeUndefined();
     expect(spool.depth('sess-look')).toBe(0);
   });

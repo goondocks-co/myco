@@ -6,6 +6,7 @@ import { resumeRetirement } from './project-gone.js';
  */
 import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, heldLook, transcriptLook, type DrainEntryBacklogOptions } from './backlog.js';
 import { deadlineBudget } from './budget.js';
+import { CONTENDED_RETRY_MS } from './constants.js';
 import { earliest, type HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
 import { loginOver } from './refresh.js';
@@ -75,13 +76,15 @@ function buildHelperPass(
       const login = deps.entry ?? readDeploymentMembership(route.serverUrl, mycoHome);
       return login === null || loginOver(login, now()) ? undefined : heldLook(spool, now(), asked);
     };
+    // Another process was delivering these sessions, and may have ended before it was done.
+    const contendedUntil = backlog.sessions.some((s) => s.events?.skipped === 'lease' || s.transcripts === 'lease') ? now() + CONTENDED_RETRY_MS : undefined;
     let held = false;
     return {
       more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget',
       nextLook: () => {
         const at = heldAt();
         held ||= at !== undefined;
-        return at ?? earliest(backlog.heldUntil, transcriptLook(spool, now()));
+        return at ?? earliest(spool.holdsWork() ? contendedUntil : undefined, backlog.heldUntil, transcriptLook(spool, now()));
       },
       settled: () => held && !spool.holdsWork() && transcriptLook(spool, now()) === undefined,
     };

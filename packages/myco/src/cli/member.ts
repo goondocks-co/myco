@@ -1326,7 +1326,7 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
         return [];
       }
       assignLegacyPending(rootKey, entry, { mycoHome, now: now() });
-      const copied = flushPending(rootKey, new MemberSpool(entry, { mycoHome }), { mycoHome, now: now(), anyMember: true });
+      const copied = flushPending(rootKey, new MemberSpool(entry, { mycoHome }), { mycoHome, now: now() });
       out(`legacy pending ${rootKey}: assigned to ${deploymentUrl(serverUrl)}/${projectId} — ${copied} record(s) moved`);
     }
     entries = [entry];
@@ -1495,7 +1495,6 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   }
   for (const pending of listPending({ mycoHome, now }).filter((p) => mine(p.root))) {
     out(`pending:    ${pending.root} (${pending.serverUrl ?? 'destination unassigned'}) — ${pending.records} event(s) in ${pending.sessions} session(s) waiting to join since ${when(pending.createdAt)}; ${pending.assignedTo ? `assigned copy retained for ${pending.assignedTo.serverUrl}/${pending.assignedTo.projectId}` : pending.serverUrl === undefined ? `held until explicitly assigned with --root-key ${pending.rootKey} or discarded` : pending.discardAfter === null ? 'kept until the Deployment answers' : `discarded after ${when(pending.discardAfter)}`}`);
-    if (pending.otherMember > 0) out(`            ${pending.otherMember} session(s) were captured by another member of ${pending.serverUrl}, and their login sends them. To send them as yourself, connect the folder and run \`myco member drain --assign-pending --root-key ${pending.rootKey} --server ${pending.serverUrl} --project <id>\`; \`myco member leave\` in the connected folder discards them`);
   }
   for (const end of listHeldEnds(mycoHome).filter((e) => mine(e.root))) {
     out(`held no more: ${end.root} (${end.serverUrl ?? 'destination unassigned'}) — ${end.held === 'full' ? `the ${PENDING_MAX_RECORDS} events kept for it were reached` : `capture older than ${PENDING_TTL_MS / 86_400_000} days was discarded`} (${when(end.at)})`);
@@ -1915,8 +1914,7 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
   drain --assign-legacy --server <url> --project <id>
                      Assign held Project-only capture to the named destination, then migrate and drain it.
   drain --assign-pending --root-key <key> --server <url> --project <id>
-                     Assign held capture to the named destination, then drain it: legacy pending capture, or
-                     what another member captured, sent under this machine's login.`,
+                     Assign legacy pending capture to the named destination, then drain it.`,
     run: async (rest, deps) => { await runDrain(rest, deps); },
   },
   'helper': {

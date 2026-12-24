@@ -1240,36 +1240,17 @@ describe('the pending spool', () => {
       expect(listPending({ mycoHome, now })).toEqual([]);
     });
 
-    it.each(['once they sign in again', 'or as the other member\'s, once assigned'])('sends what one member captured under no other member\'s login, but %s', async (how) => {
+    it('looks again at a join another process had in hand when it came due', async () => {
       const root = await heldRepository();
-      const own = readDeploymentMembership(SERVER_URL, mycoHome)!;
-      const other = await rig.otherMachine();
-      rig.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_2', 'mem_machine_2', ?)`, [now]);
-      rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES ('machine_2', 'capture.auto_join_roots', ?, 1, 'mem_machine_2')`, [JSON.stringify([path.join(base, 'Repos')])]);
-      writeDeploymentMembership({ ...own, ...other, memberId: 'mem_machine_2', machineId: 'machine_2' }, { mycoHome });
-      answers = rig.fetch;
       now += 3_600_000;
+      answers = rig.fetch;
+      const other = takeRepositoryLock(rootKeyFor(root, mycoHome), mycoHome)!;
+      const { nextLook } = await pass();
+      expect(nextLook!()).toBeGreaterThan(now);
+      other.release();
+      now = nextLook!()!;
       expect((await pass()).nextLook?.()).toBeUndefined();
-      expect({ joined: readRegistryEntry(root, mycoHome), captured: captured() }).toEqual({ joined: null, captured: [] });
-      // The other member's own session joins the repository, and leaves the first one's where it is.
-      await session(root, 'sess-other');
-      requestJoin(root, rootKeyFor(root, mycoHome), SERVER_URL, mycoHome, now);
-      await pass();
-      expect(captured()).toEqual([{ session_id: 'sess-other', machine_id: 'machine_2' }]);
-      const status: string[] = [];
-      await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => status.push(l), stderr: () => {} });
-      expect(status.join('\n')).toContain('1 session(s) were captured by another member');
-      const entry = readRegistryEntry(root, mycoHome)!;
-      const assigned = how.startsWith('or');
-      if (assigned) {
-        const [command] = /drain --assign-pending [^`]*/.exec(status.join('\n'))!;
-        await runMemberCli(command!.replace('<id>', entry.projectId).split(' '), { mycoHome, fetch: rig.fetch, spawn, now: () => now, stdout: () => {}, stderr: () => {} });
-      } else {
-        writeDeploymentMembership({ ...own, ...await rig.renewedToken() }, { mycoHome });
-        await helperPass(entry, mycoHome, { fetch: rig.fetch, now: () => now })(now + 60_000, { force: false });
-      }
-      expect(captured()).toEqual([{ session_id: 'sess-other', machine_id: 'machine_2' }, { session_id: 'sess-widget', machine_id: assigned ? 'machine_2' : TEST_MACHINE_ID }]);
-      expect(listPending({ mycoHome, now })).toEqual([]);
+      expect(captured()).toEqual([{ session_id: 'sess-widget', machine_id: TEST_MACHINE_ID }]);
     });
 
     it('hands a first delivery it could not take to the project\'s own helper, which sends it', async () => {

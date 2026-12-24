@@ -47,7 +47,7 @@ export const SESSION_FIELD_RULES = {
   version: 'meta', updatedAt: 'meta', pendingLosses: 'meta',
   // Count in the target spool's own journal and retry waits.
   highWater: 'target',
-  eventRetry: 'target', transcriptRetry: 'target', agentUnknown: 'target', capturedBy: 'target',
+  eventRetry: 'target', transcriptRetry: 'target', agentUnknown: 'target',
   promptRecall: 'target',
   contextAsks: 'context', renderedAsk: 'context',
   hookAt: 'lifecycle', endedAt: 'lifecycle',

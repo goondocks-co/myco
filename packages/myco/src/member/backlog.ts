@@ -212,7 +212,8 @@ function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcri
  */
 export function heldLook(spool: MemberSpool, now: number, asked?: OfflineLatch | null): number | undefined {
   const latch = spool.readLatch();
-  if (latch?.hold === undefined || !spool.holdsWork()) return undefined;
+  // A latch with no `at` was written by a release that did not say what it met: the next probe does.
+  if (latch === null || (latch.hold === undefined && latch.at !== undefined) || !spool.holdsWork()) return undefined;
   const at = nextProbe(latch, now);
   return at <= now && asked?.nextProbeAt === latch.nextProbeAt ? undefined : at;
 }

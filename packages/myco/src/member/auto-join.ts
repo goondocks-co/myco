@@ -40,7 +40,7 @@ import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
-import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readDeploymentMembership, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
+import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
 
 export const AUTO_JOIN_DIRNAME = 'auto-join';
@@ -669,15 +669,7 @@ export function joinStanding(root: string, rootKey: string, serverUrl: string, m
 }
 
 /** A repository a hook asked the helper to try joining, when, and for which Deployment. */
-export interface JoinRequest {
-  root: string; rootKey: string; at: number; serverUrl?: string;
-  /** The member signed in when it was asked: another member's login does not make it. Absent where that was not known. */
-  memberId?: string;
-}
-
-/** Whether what `owner` asked for or captured is for a login of `memberId` to send: the member counts, whatever its token; one that is not known is anyone's. */
-export const sameMember = (owner: string | undefined, memberId: string | undefined): boolean =>
-  owner === undefined || memberId === undefined || owner === memberId;
+export interface JoinRequest { root: string; rootKey: string; at: number; serverUrl?: string }
 
 function verifiedRootRecord<T extends { root: string; rootKey: string }>(value: T, file: string, label: string, mycoHome: string): T[] {
   const physical = canonicalPath(value.root);
@@ -696,7 +688,7 @@ export function requestJoin(root: string, rootKey: string, serverUrl: string, my
   if (rootKey !== rootKeyFor(root, mycoHome)) throw new Error('Join request repository identity mismatch');
   const file = requestPath(rootKey, mycoHome, serverUrl);
   ensureMemberDir(path.dirname(file), mycoHome);
-  writePrivateFileAtomic(file, `${JSON.stringify({ root: canonicalPath(root), rootKey, at: now, serverUrl: deploymentUrl(serverUrl), memberId: readDeploymentMembership(serverUrl, mycoHome)?.memberId })}\n`);
+  writePrivateFileAtomic(file, `${JSON.stringify({ root: canonicalPath(root), rootKey, at: now, serverUrl: deploymentUrl(serverUrl) })}\n`);
 }
 
 /** Every repository waiting for an attempt, the oldest asked first. */

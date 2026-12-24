@@ -28,11 +28,12 @@ import { resolveMycoHome } from '../paths/home.js';
 import {
   clearJoinRequest, clearPendingImport, dropJoinRequest, attemptDueAt, JOIN_BUCKET, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
-  autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, sameMember, uncapturedWithdrawal, withRepositoryRecords, type JoinRequest, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
+  autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, withRepositoryRecords, type JoinRequest, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
 import { connectProject } from '../member/project-gone.js';
 import { drainEntryBacklog, handOver } from '../member/backlog.js';
 import { earliest, kickHelper, type HelperPass } from '../member/helper.js';
+import { CONTENDED_RETRY_MS } from '../member/constants.js';
 import { loginOver } from '../member/refresh.js';
 import type { ServerHold } from '../member/server-hold.js';
 import { defaultMembership } from '../member/default-deployment.js';
@@ -569,22 +570,16 @@ function waitingJoins(mycoHome: string, now: number): WaitingJoin[] {
   return waiting.sort((a, b) => a.at - b.at);
 }
 
-/** The login a waiting join is made under, or null while there is none: signed out, or another member's. */
-function joinLogin(join: WaitingJoin, mycoHome: string): DeploymentMembership | null {
-  const login = readDeploymentMembership(join.serverUrl, mycoHome);
-  return login === null || !sameMember(join.memberId, login.memberId) || (join.request === undefined && join.held?.otherMember === true) ? null : login;
-}
-
-/** Try one waiting join where it is due: whether the Deployment was asked, it is not due or another attempt has it (`left`), or nothing could ask. */
-async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'left' | 'unasked'> {
+/** Try one waiting join where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
+async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
   const { mycoHome, now } = run;
-  const login = joinLogin(join, mycoHome);
+  const login = readDeploymentMembership(join.serverUrl, mycoHome);
   if (login === null) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
   if (join.request === undefined && connected.status === 'present') return deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
   const { standing, state } = joinStanding(join.root, join.rootKey, login.serverUrl, mycoHome, now());
-  if (standing === 'busy') return 'left';
+  if (standing === 'busy') return 'busy';
   if (standing === 'left' || (standing !== 'due' && connected.status !== 'present')) {
     // One the Deployment could not answer stands until it does.
     if (join.request !== undefined && (standing === 'left' || state?.hold === undefined)) clearJoinRequest(join.request, mycoHome);
@@ -592,7 +587,7 @@ async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string
   }
   const result = await attempt(join.root, login, run, join.request);
   err(`auto-join ${join.root}: ${result.result}${'projectId' in result ? ` ${result.projectId}` : ''}`);
-  if (result.result === 'busy') return 'left';
+  if (result.result === 'busy') return 'busy';
   const unasked = result.result === 'silent' || result.result === 'left' || result.result === 'binding-unavailable' || result.result === 'connected-elsewhere'
     || (result.result === 'unreachable' && holdOf(result) === undefined);
   return unasked ? 'unasked' : 'asked';
@@ -601,7 +596,7 @@ async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string
 /**
  * The member helper's join pass (`JOIN_BUCKET`), each step stopping at `deadline` and leaving the rest for the pass,
  * or the successor, after it:
- * 1. each repository still waiting on its join, oldest first, under the login of the member it waits for; busy or
+ * 1. each repository still waiting on its join, oldest first; busy or
  *    unavailable bindings keep their request, and left or no-longer-due repositories are dropped;
  * 2. the folders disconnected because their Project no longer answered this person, when one is due a new question;
  * 3. the past sessions of each repository joined, a step at a time;
@@ -614,11 +609,12 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
   return (deadline) => withRepositoryRecords(mycoHome, async () => {
     const membership = defaultMembership(mycoHome);
     const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false, spawn: deps.spawn };
-    const untried = new Set<string>();
+    const untried = new Set<string>(), busy = new Map<string, number>();
     for (const join of waitingJoins(mycoHome, now())) {
       if (now() >= deadline) return { more: true };
       const tried = await isolateRepository(join.root, err, () => tryWaiting(join, run, err)) ?? 'unasked';
-      if (tried !== 'asked') untried.add(joinKey(join));
+      if (tried === 'busy') busy.set(joinKey(join), now() + CONTENDED_RETRY_MS);
+      else if (tried !== 'asked') untried.add(joinKey(join));
       if (tried === 'unasked') recordJoinEvidence([join.rootKey], join.serverUrl, 'unasked', { mycoHome, now: now() });
     }
     if (awaitingProjectDue(mycoHome, now())) {
@@ -642,14 +638,17 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
 
     if (await maintainUncapturedReports(run, err, deadline)) return { more: true };
     if (membership !== null && !sweepDone(mycoHome) && !(await sweep(membership, run, err, deadline)).done) return { more: true };
-    const nextLook = () => earliest(...waitingJoins(mycoHome, now()).filter((join) => !untried.has(joinKey(join))).map((join) => joinLook(join, mycoHome, now())));
+    const nextLook = () => earliest(...waitingJoins(mycoHome, now()).filter((join) => !untried.has(joinKey(join))).map((join) => {
+      const at = joinLook(join, mycoHome, now()), free = busy.get(joinKey(join));
+      return at === undefined || free === undefined ? at : Math.max(at, free);
+    }));
     return { nextLook, settled: () => nextLook() === undefined };
   });
 }
 
 /** When a waiting join is tried again with no hook to ask for it; undefined unless trying again can bring the answer it lacks. */
 function joinLook(join: WaitingJoin, mycoHome: string, now: number): number | undefined {
-  const login = joinLogin(join, mycoHome);
+  const login = readDeploymentMembership(join.serverUrl, mycoHome);
   if (login === null || loginOver(login, now) || join.held?.unasked === true || readRegistryEntryResult(join.root, mycoHome).status !== 'missing') return undefined;
   const state = readAutoJoinState(join.rootKey, mycoHome, join.serverUrl);
   if (state === null) return now;
