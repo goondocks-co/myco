@@ -222,6 +222,7 @@ describe('explicit runner service opt-in', () => {
     const asset = 'myco-linux-arm64';
     const runner = (command: string, args: readonly string[]) => {
       const result = platform.runner(command, args);
+      if (args.includes('is-active') && readRunnerUpdateState(mycoHome).transaction?.phase === 'healthy') return { status: null };
       if (command === 'systemctl' && args.includes('restart') && fs.readFileSync(scoped.binaryPath, 'utf8') === candidate) {
         expect(workerHolder(scoped.lockDir, SERVER)).toBeNull();
         withRunnerUpdateState(mycoHome, state => { state.transaction!.phase = 'healthy'; });

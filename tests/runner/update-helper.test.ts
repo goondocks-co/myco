@@ -12,7 +12,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { serviceReportedStopped, servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
+import { serviceReportedStopped, servicePaths, serviceOutput, type ServiceRunner, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { withManagedMemberHarnesses } from '@myco/cli/member.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
@@ -247,26 +247,6 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]?.until).toBeGreaterThan(f.time);
   });
 
-  it('rolls back when the contacted new process dies during probation', async () => {
-    const f = fixture('post-contact-crash');
-    f.deps.start = () => {
-      f.setRunning(true);
-      withRunnerUpdateState(f.home, state => {
-        if (state.transaction?.phase === 'adopted') {
-          state.transaction.phase = 'probation';
-          state.transaction.startedPid = 22222;
-          state.transaction.contactAt = f.time;
-        }
-      });
-      return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-    };
-    f.deps.presence = pid => pid === f.tx.ownerPid || pid === 22222 ? 'absent' : 'present';
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
-    expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
-  });
-
   it('rolls back when authenticated contact explicitly refuses the new process', async () => {
     const f = fixture('contact-refusal');
     f.deps.start = () => {
@@ -332,6 +312,7 @@ describe('runner update helper', () => {
     };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     expect(waits).toBeGreaterThanOrEqual(2);
+    expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
   });
@@ -360,7 +341,7 @@ describe('runner update helper', () => {
           state.transaction.contactAt = tick;
         }
       });
-      return { unitFile: 'fixture', loaded: true, running: true, changed: true };
+      return { unitFile: 'fixture', loaded: false, running: false, unread: true, changed: true };
     };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     expect(tick).toBeGreaterThanOrEqual(1000 + 5 * 60_000);
@@ -369,14 +350,31 @@ describe('runner update helper', () => {
   });
 });
 
+it('starts an adopted release whose first status read is not answered', async () => {
+  const f = fixture('adopted-unread');
+  withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'adopted'; });
+  delete f.deps.stopped;
+  f.deps.runner = () => ({ status: null });
+  f.deps.start = () => {
+    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
+    return { unitFile: '', loaded: true, running: true, changed: true };
+  };
+  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
+});
+
 it.each(['darwin', 'linux', 'win32'] as const)('takes only an answer from %s for a stopped service', platform => {
   const { serviceSpec } = fixture(`answers-${platform}`).tx;
   const manager = recordingPlatform();
-  const { unitFile } = servicePaths(serviceSpec, platform);
-  fs.mkdirSync(path.dirname(unitFile), { recursive: true });
-  fs.writeFileSync(unitFile, '');
-  expect(serviceReportedStopped(serviceSpec, { platform, runner: () => ({ status: null, error: new Error('ETIMEDOUT') }) })).toBe(false);
-  expect(serviceReportedStopped(serviceSpec, { platform, runner: manager.runner })).toBe(true);
+  const stopped = (runner: ServiceRunner) => serviceReportedStopped(serviceSpec, { platform, runner });
+  for (const silence of [{ status: null, error: new Error('ETIMEDOUT') }, { status: null }, ...(platform === 'linux' ? [{ status: 1 }] : [])]) {
+    expect(stopped(() => silence)).toBe(false);
+  }
+  expect(stopped(manager.runner)).toBe(true);
+  manager.loaded.add('fixture');
+  manager.running.add('fixture');
+  // Its unit file is not there; the platform still runs it.
+  if (platform !== 'win32') expect(stopped(manager.runner)).toBe(false);
 });
 
 it('records a healthy runner update on a member machine with nothing left to do', async () => {

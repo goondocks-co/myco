@@ -201,12 +201,12 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
       const target = installedRunnerTarget(executorServiceTarget(serverUrl, deps, 'runner'));
       const options = { platform: target.platform, runner: deps.runner };
       await runRunnerUpdateHelper(runnerUpdateStatePath(home), {
+        runner: deps.runner,
         ...deps.updateHelper,
         now: deps.updateHelper?.now ?? deps.now,
         // This command owns the handoff it applies, so its own id is never waited for; `cannot_tell` of any other passes to the helper as it is.
         presence: pid => pid === process.pid ? 'absent' : (deps.updateHelper?.presence ?? presenceOf)(pid),
         stop: spec => stopService(spec, options),
-        stopped: () => !workerServiceStatus(target, options).running,
         start: spec => {
           instance.release();
           out('Starting runner service with the updated program.');

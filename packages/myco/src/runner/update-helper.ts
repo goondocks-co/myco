@@ -229,13 +229,13 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       active('adopted');
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = (next.transaction.startAttempts ?? 0) + 1; });
       const startedService = restart('upgrade');
-      if (!startedService.running) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
-    } else if (current.phase === 'adopted' && ended(tx.serviceSpec, tx.platform)) {
+      if (!startedService.running && !startedService.unread) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
+    } else if (current.phase === 'adopted' && ((current.startAttempts ?? 0) > 0 ? ended : stopped)(tx.serviceSpec, tx.platform)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = 1; });
       const restarted = restart('upgrade');
-      if (!restarted.running) throw new HealthRollback(restarted.detail ?? 'updated runner service did not restart');
+      if (!restarted.running && !restarted.unread) throw new HealthRollback(restarted.detail ?? 'updated runner service did not restart');
     }
     const healthStart = now();
     for (;;) {
