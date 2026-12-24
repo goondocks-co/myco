@@ -12,7 +12,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
+import { serviceReportedStopped, servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { withManagedMemberHarnesses } from '@myco/cli/member.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
@@ -339,6 +339,12 @@ describe('runner update helper', () => {
   it('holds a contacted runner in probation until the bounded window ends', async () => {
     const f = fixture('probation-window');
     let tick = 1000;
+    let reads = 0;
+    const { unitFile } = servicePaths(f.tx.serviceSpec, 'linux');
+    fs.mkdirSync(path.dirname(unitFile), { recursive: true });
+    fs.writeFileSync(unitFile, '');
+    delete f.deps.stopped;
+    f.deps.runner = () => ({ status: ++reads && null, error: new Error('ETIMEDOUT') });
     f.deps.now = () => tick;
     f.deps.wait = async () => {
       expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('probation');
@@ -358,8 +364,19 @@ describe('runner update helper', () => {
     };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     expect(tick).toBeGreaterThanOrEqual(1000 + 5 * 60_000);
+    expect(reads).toBeGreaterThan(1);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
   });
+});
+
+it.each(['darwin', 'linux', 'win32'] as const)('takes only an answer from %s for a stopped service', platform => {
+  const { serviceSpec } = fixture(`answers-${platform}`).tx;
+  const manager = recordingPlatform();
+  const { unitFile } = servicePaths(serviceSpec, platform);
+  fs.mkdirSync(path.dirname(unitFile), { recursive: true });
+  fs.writeFileSync(unitFile, '');
+  expect(serviceReportedStopped(serviceSpec, { platform, runner: () => ({ status: null, error: new Error('ETIMEDOUT') }) })).toBe(false);
+  expect(serviceReportedStopped(serviceSpec, { platform, runner: manager.runner })).toBe(true);
 });
 
 it('records a healthy runner update on a member machine with nothing left to do', async () => {

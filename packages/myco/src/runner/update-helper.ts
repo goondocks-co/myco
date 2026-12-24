@@ -5,7 +5,7 @@ import { placeExecutable } from '../install/place-binary.js';
 import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSourceAdoptionAllowed, publishAdoptedMarker, restoreInstallMarker, pendingBinaryPublication } from '../install/adoption.js';
 import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
-import { startService, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
+import { startService, serviceReportedStopped, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
 import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, cleanupRunnerUpdateGuardian, readRunnerUpdateStateStrict as readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -50,6 +50,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const start = (spec: ServiceSpec, platform: NodeJS.Platform, task?: WindowsTaskRestart) =>
     deps.start ? deps.start(spec, platform) : startService(spec, { platform, runner: deps.runner, task });
   const stopped = deps.stopped ?? ((spec, platform) => !statusOfService(spec, { platform, runner: deps.runner }).running);
+  /** Only the platform's own answer ends a trial; a read it did not answer is asked again. */
+  const ended = deps.stopped ?? ((spec, platform) => serviceReportedStopped(spec, { platform, runner: deps.runner }));
   const place = deps.place ?? placeExecutable;
   const probe = deps.probe ?? strictRunnerReleaseProbe;
   const currentProbe = runnerCurrentReleaseProbe;
@@ -228,7 +230,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = (next.transaction.startAttempts ?? 0) + 1; });
       const startedService = restart('upgrade');
       if (!startedService.running) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
-    } else if (current.phase === 'adopted' && stopped(tx.serviceSpec, tx.platform)) {
+    } else if (current.phase === 'adopted' && ended(tx.serviceSpec, tx.platform)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
       withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = 1; });
@@ -241,7 +243,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (observed?.id !== tx.id) throw new Error('runner update handoff changed during health watch');
       if (observed.healthRefusal) throw new HealthRollback(`updated runner contact was refused: ${observed.healthRefusal}`);
       if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
-      if (stopped(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
+      if (ended(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
       if (runnerUpdateHealthReady(observed, now())) {
         // The first helper an agent's hook starts from this build sets that home's agents up again.
         console.log(isMemberHome(tx.home)

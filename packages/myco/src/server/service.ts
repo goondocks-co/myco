@@ -953,7 +953,22 @@ export interface ServiceStatus {
   loaded: boolean;
   /** Whether the platform reports its process running now. */
   running: boolean;
+  /** Whether the platform gave no answer, so `loaded` and `running` are not known. */
+  unread?: true;
   detail?: string;
+}
+
+/**
+ * Whether the platform says the service is not running. A platform that gives
+ * no answer has not said so: one slow read is no evidence that a process ended.
+ */
+export function serviceReportedStopped(spec: ServiceSpec, options: ServiceOptions = {}): boolean {
+  if ((options.platform ?? process.platform) === 'win32') {
+    try { return !statusOfService(spec, options).running; }
+    catch { return false; }
+  }
+  const status = statusOfService(spec, options);
+  return !status.running && status.unread !== true;
 }
 
 /**
@@ -970,6 +985,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
   const ask = (probe: readonly string[]): CommandResult => runner(probe[0]!, probe.slice(1), { timeoutMs: probe[0] === 'powershell.exe' ? POWERSHELL_READ_TIMEOUT_MS : SERVICE_OWNERSHIP_READ_TIMEOUT_MS });
   let loaded: CommandResult;
   let running: boolean;
+  let unread = false;
   let pid: number | undefined;
   if (platform === 'darwin') {
     loaded = ask(['launchctl', 'list', spec.unit.label]);
@@ -978,7 +994,9 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
     running = pid !== undefined && pid > 0;
   } else if (platform === 'linux') {
     loaded = ask(['systemctl', '--user', 'is-enabled', `${spec.unit.unitName}.service`]);
-    running = loaded.error === undefined && ask(['systemctl', '--user', 'is-active', `${spec.unit.unitName}.service`]).status === 0;
+    const active = loaded.error === undefined ? ask(['systemctl', '--user', 'is-active', `${spec.unit.unitName}.service`]) : undefined;
+    running = active?.status === 0;
+    unread = active?.error !== undefined;
     if (running && options.includePid) {
       const reportedPid = ask(['systemctl', '--user', 'show', `${spec.unit.unitName}.service`, '--property=MainPID', '--value']);
       const value = Number(reportedPid.stdout?.trim());
@@ -1006,7 +1024,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
       if (reported.status === 0 && Number.isInteger(value) && value > 0) pid = value;
     }
   }
-  if (loaded.error !== undefined) return { installed, loaded: false, running: false, detail: `the platform's service manager could not be run` };
+  if (loaded.error !== undefined || unread) return { installed, loaded: false, running: false, unread: true, detail: `the platform's service manager could not be run` };
   if (loaded.status !== 0) return { installed, loaded: false, running, detail: UNIT_NOT_HELD };
   return running
     ? { installed, loaded: true, running: true, ...(pid === undefined ? {} : { pid }) }
