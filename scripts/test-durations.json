@@ -405,7 +405,7 @@
     "tests/myco-server/after-response.test.ts": 662,
     "tests/myco-server/agent-runs-api.test.ts": 894,
     "tests/myco-server/agent-takeover.test.ts": 11600,
-    "tests/myco-server/agents-list-migration.test.ts": 21000,
+    "tests/myco-server/agents-list-migration.test.ts": 12000,
     "tests/myco-server/agents-list.test.ts": 9500,
     "tests/myco-server/api.test.ts": 1586,
     "tests/myco-server/archival.test.ts": 511,

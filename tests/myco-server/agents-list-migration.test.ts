@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { NEXT_AGENTS_LIST } from '@myco-server-worker/db/schema-vNEXT-agents-list.js';
 import { applySchemaSteps } from './helpers/migrate.js';
-import { withDocumentStores } from './helpers/document-stores.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { schemaSqlite } from './helpers/schema-image.js';
 
 interface Saved {
   settings?: Record<string, unknown>;
@@ -28,8 +29,12 @@ async function moved(db: RelationalStore, saved: Saved) {
   return lists;
 }
 
-const check = (saved: Saved, after: (lists: Record<string, string[]>, db: RelationalStore) => Promise<void> | void) =>
-  withDocumentStores(async db => after(await moved(db, saved), db), NEXT_AGENTS_LIST - 1);
+/** On SQLite alone: the shared D1 template applies the same step to a D1. */
+async function check(saved: Saved, after: (lists: Record<string, string[]>, db: RelationalStore) => Promise<void> | void) {
+  const sqlite = schemaSqlite({ through: NEXT_AGENTS_LIST - 1 });
+  const db = sqliteRelationalStore(sqlite);
+  try { await after(await moved(db, saved), db); } finally { sqlite.close(); }
+}
 
 describe('moving the saved agents to one ordered list', () => {
   it('gives the work server Claude, then Codex, each on the laptop’s own sign-in', () => check({

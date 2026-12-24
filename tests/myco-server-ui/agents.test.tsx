@@ -2,12 +2,13 @@
  * Who does Myco's work, as an administrator changes it: a backup added, a login replaced, a test that fails or never
  * starts, a change by someone else, a list for one runner, and what a reader who is no administrator is shown.
  */
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
+import { NoteBar } from '../../packages/myco-server/ui/src/design/patterns/NoteBar';
 import { endWords, noticeWords, standingOf, testProblem } from '../../packages/myco-server/ui/src/features/admin/agents/words';
 import type { RunnerOnList, SaveAgents, StartTest } from '../../packages/myco-shared/src/agents-list';
 import { passedAgent } from '../../packages/myco-shared/src/agent-work';
@@ -218,6 +219,23 @@ describe('why a test ended, in words', () => {
     expect(ended(loginFailed('claude-code', 'machine-sign-in', 'signed_out')).text).toContain('Run claude, then /login on mini.');
     expect(ended(testFailed('claude-code', 'not_run'))).toMatchObject({ title: 'The test didn’t run', login: false, ran: false });
   });
+});
+
+it('keeps a note while its Undo holds the focus, though the pointer has left', () => {
+  jest.useFakeTimers();
+  try {
+    let gone = 0;
+    render(<NoteBar words="Codex moved up" onUndo={() => {}} onDone={() => { gone += 1; }} />);
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    fireEvent.mouseEnter(screen.getByRole('status'));
+    fireEvent.focus(undo);
+    fireEvent.mouseLeave(screen.getByRole('status'));
+    jest.advanceTimersByTime(60_000);
+    expect(gone).toBe(0);
+    fireEvent.blur(undo);
+    jest.advanceTimersByTime(60_000);
+    expect(gone).toBe(1);
+  } finally { jest.useRealTimers(); }
 });
 
 describe('how an entry stands, in words', () => {
