@@ -385,7 +385,8 @@ function discardAfter(meta: Pick<PendingMeta, 'root' | 'rootKey' | 'serverUrl' |
 
 /** Whether the repository's pending spool takes another hook's records. */
 function takesMore(repo: { root: string; rootKey: string; serverUrl?: string }, spool: MemberSpool, opts: { mycoHome: string; now: number }): boolean {
-  return recordsIn(spool) < PENDING_MAX_RECORDS || discardAfter({ ...repo, createdAt: opts.now }, opts.mycoHome) === null;
+  // The hold is asked first: counting reads every record held, and a hook in a long outage would pay for all of them.
+  return discardAfter({ ...repo, createdAt: opts.now }, opts.mycoHome) === null || recordsIn(spool) < PENDING_MAX_RECORDS;
 }
 
 function recordsIn(spool: MemberSpool): number {
