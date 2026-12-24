@@ -153,6 +153,8 @@ export function expectQuiet(watch: PageWatch): void {
 export async function expectAxeClean(page: Page, include: readonly string[] = []): Promise<void> {
   let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
   for (const selector of include) builder = builder.include(selector);
+  // A button on its way back from disabled is measured at a colour nobody is left with. Loops that never end are not waited for.
+  await page.waitForFunction(() => document.getAnimations().every((each) => each.playState !== 'running' || each.effect?.getComputedTiming().endTime === Infinity));
   const results = await builder.analyze();
   const blocking = results.violations
     .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')

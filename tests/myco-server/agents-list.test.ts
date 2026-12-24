@@ -272,7 +272,7 @@ it('registers an older runner, and offers it what its claim can be handed and sa
   expect((await r.claim()).test).toMatchObject({ testId: id, signIn: true });
   await r.report(id, { done: TEST_STEPS, state: 'worked' });
   await r.listed([{ testId: id, agent: 'codex' }, { testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
-  expect(await r.list()).toMatchObject({ logins: [{ kind: 'runner-sign-in', pays: 'plan' }, { kind: 'api-key', pays: 'use' }], cannotDo: { 'claude-code': [], codex: ['curate-spores', 'curate-plans'] } });
+  expect(await r.list()).toMatchObject({ logins: [{ kind: 'runner-sign-in', pays: 'unknown' }, { kind: 'api-key', pays: 'use' }], cannotDo: { 'claude-code': [], codex: ['curate-spores', 'curate-plans'] } });
   await r.queueTitling();
   const run = (await r.claim(r.runner.token, OLDER)).run;
   expect(run).toMatchObject({ harness: 'claude-code', credentialEnv: { ANTHROPIC_API_KEY: KEY } });

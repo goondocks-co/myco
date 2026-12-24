@@ -11,7 +11,7 @@ const NONE = { low: null, default: null, high: null };
 const MERGING = ['curate-spores', 'curate-plans'];
 const PROVIDER: Record<string, string> = { 'claude-code': 'anthropic', codex: 'openai', opencode: 'anthropic', antigravity: 'google' };
 const refusal = (reason: SaveRefusal, detail: string) => ({ applied: false, reason, detail });
-const PAYS: Record<LoginKind, Login['pays']> = { token: 'plan', 'api-key': 'use', 'runner-sign-in': 'plan', 'machine-sign-in': 'unknown' };
+const PAYS: Record<LoginKind, Login['pays']> = { token: 'unknown', 'api-key': 'use', 'runner-sign-in': 'unknown', 'machine-sign-in': 'unknown' };
 /** Every capability a current runner reports, for the fleet's own row of it. */
 export const CURRENT_CAPABILITIES = [AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY];
 

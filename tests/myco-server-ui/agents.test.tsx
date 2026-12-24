@@ -164,7 +164,7 @@ describe('the list of who does Myco’s work', () => {
     open(server, '/settings/people/runners/rn_mini');
     const standings = await screen.findByRole('list', { name: 'Who does Myco’s work on mini' });
     expect(within(standings).getAllByRole('listitem').map((each) => each.textContent)).toEqual([
-      expect.stringMatching(/^1\. Claude CodeCan’t runTeam subscription · covered by the planClaude Code’s login has ended\./), expect.stringContaining('2. CodexDoing the workChatGPT plan'),
+      expect.stringMatching(/^1\. Claude CodeCan’t runTeam subscription · uses a Claude accountClaude Code’s login has ended\./), expect.stringContaining('2. CodexDoing the workChatGPT plan'),
     ]);
     await press('Give mini its own list');
     expect(await screen.findByText('It has a list of its own')).toBeTruthy();

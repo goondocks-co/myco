@@ -22,7 +22,7 @@ export function runAccounting(raw: unknown, canonicalProvenance?: unknown): { id
 
 /** What a claim recorded of the login it took, in the columns runs and attempts share. */
 export interface PaidRow { runner_payer?: unknown; runner_fallback_reason?: unknown; runner_secret_slot?: unknown; login_name?: unknown; login_pays?: unknown }
-const paysOf = (value: unknown): LoginPays => value === 'plan' || value === 'use' ? value : 'unknown';
+const paysOf = (value: unknown): LoginPays => value === 'use' ? value : 'unknown';
 
 /** Report only the login the claim recorded, including a recorded stored-key generation on older runs. */
 export function recordedRunPayer(includeSignIn: boolean, row: PaidRow): RunPayer | null {

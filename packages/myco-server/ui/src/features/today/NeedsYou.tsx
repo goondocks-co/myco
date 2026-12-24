@@ -7,7 +7,7 @@ import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from
 import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
-import { takenOverPays } from '../admin/agents/words';
+import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRootItem } from './wire';
 import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
@@ -110,7 +110,7 @@ export interface NeedsYouProps {
   repositories: RepositoriesRead;
   /** What the dashboard reads beside the attention answer: store checks, automatic backups and server updates; an admin's alone. */
   server: ServerItemsRead;
-  /** Who does Myco's work, read only while an item says it moved, for who pays now. */
+  /** Who does Myco's work, read only while an item says it moved, for what the login is. */
   agents: AgentsList | undefined;
   /** The projects a repository can be connected to. */
   projects: readonly ConnectTarget[];
@@ -141,7 +141,7 @@ function rowsOf({ admin, answer, repositories, server, agents, now, projectName 
   const items = needsItems(needsPerson(answer), server.items);
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
-    const words = attentionWords(item, now, projectName, (moved) => takenOverPays(agents, moved));
+    const words = attentionWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
     // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task name it.
     const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}`;
     const nth = seen.get(named) ?? 0;

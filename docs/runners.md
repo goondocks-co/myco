@@ -46,7 +46,7 @@ On the runner machine, run `myco runner status --server <address>` to check its 
 
 For a machine without a sign-in of its own, install the agent and register the runner. Then in **Settings › Agents** give the agent **a Claude subscription** token, **a ChatGPT plan** or **an API key**. Myco tests it on the runner, stores it on the server and hands it to a runner with each job. Every runner that uses the server's list uses it.
 
-A login billed for use is never reached without your yes. If a login stops working, work moves to the next agent on the list, or waits when there is none.
+An API key is billed for use, and is never reached without your yes. If a login stops working, work moves to the next agent on the list, or waits when there is none.
 
 To let one runner work differently, open its page and choose **Give … its own list**. It starts as a copy of the server's list. **Use the server’s list** returns it.
 

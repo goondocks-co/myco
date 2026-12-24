@@ -6,7 +6,7 @@ const tiers = z.strictObject({ low: z.nullable(z.string()), default: z.nullable(
 const passed = z.strictObject({ agent: z.nullable(z.string()), reason: z.string(), words: z.string() });
 const entry = z.strictObject({ id: z.string(), agent: z.string(), loginId: z.string(), models: tiers, efforts: tiers });
 const login = z.strictObject({
-  id: z.string(), provider: z.string(), kind: z.enum(LOGIN_KINDS), name: z.string(), pays: z.enum(['plan', 'use', 'unknown']),
+  id: z.string(), provider: z.string(), kind: z.enum(LOGIN_KINDS), name: z.string(), pays: z.enum(['use', 'unknown']),
   masked: z.nullable(z.string()), readable: z.boolean(), endsAt: z.nullable(z.number()), lastWorkedAt: z.nullable(z.number()),
   usedBy: z.strictObject({ entries: z.array(z.string()), other: z.array(z.string()) }),
 });
