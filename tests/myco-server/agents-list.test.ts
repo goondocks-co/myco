@@ -156,6 +156,8 @@ describe('a test of a login', () => {
     expect((await r.claim()).test.testId).toBe(id);
     await r.report(id, { done: ['agent'], state: 'running', approve: { url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234', endsAt: r.now() + 60_000 } });
     expect(await r.answer('DELETE', `/api/agents/tests/${id}`)).toMatchObject({ status: 200, body: { state: 'failed', approve: null, problem: { reason: 'test_failed:codex:cancelled' } } });
+    // Nobody approved the sign-in, so no model was asked and the day's budget is not touched.
+    expect(r.e.sqlite.query('SELECT cost_usd FROM agent_tests WHERE id=?').get(id)).toEqual({ cost_usd: 0 });
     expect(await r.report(id, { done: ['agent'], state: 'running' })).toMatchObject({ held: false });
     // One that has ended stays as it ended.
     const worked = await r.tested(pasted(KEY));

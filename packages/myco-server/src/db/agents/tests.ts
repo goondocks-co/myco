@@ -57,8 +57,10 @@ const refuse = write<[id: string, problem: string, now: number, unopened: number
 export const refuseTest = (id: string, problem: string, unopened: boolean, now: number): Bound => refuse.bind(id, problem, now, Number(unopened));
 
 const cancel = write<[id: string, problem: string, now: number]>({ name: 'agents.cancelTest', sql:
-  "UPDATE agent_tests SET state='failed',approve=NULL,problem=?2,finished_at=?3 WHERE id=?1 AND state IN ('waiting','running')" });
-/** Ends a test nobody wants any more. A runner on it is told so at its next report, and goes back to work. */
+  `UPDATE agent_tests SET state='failed',approve=NULL,problem=?2,finished_at=?3,
+    cost_usd=CASE WHEN done='[]' OR (sign_in=1 AND instr(done,'"login"')=0) THEN 0 ELSE cost_usd END WHERE id=?1 AND state IN ('waiting','running')` });
+/** Ends a test nobody wants any more. A runner on it is told so at its next report, and goes back to work.
+ * One that had not asked a model anything, as while a sign-in waits for approval, costs nothing. */
 export const cancelTest = (id: string, problem: string, now: number): Bound => cancel.bind(id, problem, now);
 
 const NOT_HELD = refusalCode('agent_test_not_held');

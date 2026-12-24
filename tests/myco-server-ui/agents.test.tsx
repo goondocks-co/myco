@@ -114,6 +114,20 @@ describe('the list of who does Myco’s work', () => {
     expect(server.sent.filter(({ method }) => method === 'DELETE')).toEqual([]);
   });
 
+  it('cancels a test that began just as the person left', async () => {
+    const server = agentsServer('ended', { now: NOW });
+    server.next = 'not-taken';
+    open(server);
+    const answers = globalThis.fetch;
+    let begin = () => {};
+    const held = new Promise<void>((resolve) => { begin = resolve; });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => { if (init?.method === 'POST') await held; return answers(input, init); }) as typeof fetch;
+    await giveNewLogin();
+    await press('Cancel');
+    begin();
+    await waitFor(() => expect(server.sent.map(({ method }) => method)).toEqual(['POST', 'DELETE']));
+  });
+
   it('ends the wait for a test no runner takes with a plain reason', async () => {
     const server = agentsServer('ended', { now: NOW });
     server.next = 'not-taken';

@@ -48,6 +48,8 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
   const waitedOut = test !== null && result?.state === 'waiting' && Math.max(read.dataUpdatedAt, Date.now()) - test.at >= TEST_WAIT_MS;
   useEffect(() => { if (waitedOut) setStopped(true); }, [waitedOut]);
   // A test left before it ended, however the person leaves it, is cancelled: its runner takes no work until it does.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const testId = test?.id;
   const ended = useRef<string | null>(null);
   if (result !== undefined && !testRuns(result)) ended.current = result.id;
@@ -69,6 +71,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
     setValue('');
     try {
       const begun = await starting.start({ agent, login, ...(where === undefined ? {} : { runnerId: where }) });
+      if (!mounted.current) { cancelTest(begun.id); return; }
       setStopped(false);
       setTest({ id: begun.id, at: Date.now(), choice: tried });
       setStep('test');
