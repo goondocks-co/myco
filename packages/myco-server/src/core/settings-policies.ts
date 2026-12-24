@@ -21,7 +21,7 @@ import {
   DEPLOYMENT_TARGETS, EMBEDDING_CATALOGUE, embeddingProvidersFor,
   type DeploymentTarget, type EffectiveSetting, type EmbeddingChoices, type EmbeddingProviderChoice, type SettingSource, type SettingState,
 } from '@goondocks/myco-shared/settings-contract';
-import { STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
+import { STORAGE_PLAN_FROM_SIZE_WORDS, STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
 import type { ServerEnv } from './adapters.js';
 import {
   DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES, heldPartitions, leafRuleViolation,
@@ -46,7 +46,7 @@ import { scheduledIntervalHours } from './recovery-schedule.js';
 import { keptStagings } from './staging-retention.js';
 import { backupRetentionPolicy } from './backup-retention.js';
 import { cadenceOf, MAINTENANCE_CHECKS, MAINTENANCE_SETTINGS } from './store-maintenance.js';
-import { STORAGE_PLAN_SETTING, statedStoragePlan } from './storage-report.js';
+import { STORAGE_PLAN_SETTING, knownStoragePlan } from './storage-report.js';
 import { importPolicy, sporeImportEnabled } from './import-policy.js';
 import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetentionFact } from '../ingest/retention.js';
 import { autoCreateProjects } from '../db/storage/projects.js';
@@ -241,9 +241,9 @@ const storage: SettingPolicy = {
   async resolve(env) {
     if (env.platform.name !== 'cloudflare') return { [STORAGE_PLAN_SETTING]: { effective: null, state: 'not-applicable', appliesTo: ['cloudflare'],
       reason: 'This server’s database is limited by its disk, not by a plan.' } };
-    const plan = await statedStoragePlan(env);
+    const { plan, stated } = await knownStoragePlan(env);
     return { [STORAGE_PLAN_SETTING]: { effective: plan, appliesTo: ['cloudflare'], meanwhile: 'The database’s limit is not known',
-      ...(plan === null ? { reason: STORAGE_UNKNOWN_WORDS.plan_not_stated } : {}) } };
+      ...(plan === null ? { reason: STORAGE_UNKNOWN_WORDS.plan_not_stated } : stated ? {} : { reason: STORAGE_PLAN_FROM_SIZE_WORDS }) } };
   },
 };
 

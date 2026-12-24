@@ -142,9 +142,20 @@ async function spaceOf(env: ServerEnv, days: readonly SizeDay[], now: number): P
 }
 
 /** The plan the administrator stated, or null while none that this server knows is stored. */
-export async function statedStoragePlan(env: Pick<ServerEnv, 'db'>): Promise<StoragePlan | null> {
+async function statedStoragePlan(env: Pick<ServerEnv, 'db'>): Promise<StoragePlan | null> {
   const held = (await storedSettings(env.db, [STORAGE_PLAN_SETTING])).get(STORAGE_PLAN_SETTING);
   return held !== undefined && held.violation === null && storagePlan.has(held.value) ? held.value : null;
+}
+
+/** The plan a database is on: the one stated, else Paid for one larger than Free allows; null while its size leaves both open. */
+const planFor = (stated: StoragePlan | null, size: number | null): StoragePlan | null =>
+  stated ?? (size !== null && size > STORAGE_PLAN_LIMITS.free.databaseBytes ? storagePlan.key.paid : null);
+
+/** The plan this server's database is on, as far as anything says, and whether it was stated; the database is measured only where it was not. */
+export async function knownStoragePlan(env: Pick<ServerEnv, 'db' | 'storeMaintenance'>): Promise<{ plan: StoragePlan | null; stated: boolean }> {
+  const stated = await statedStoragePlan(env);
+  if (stated !== null) return { plan: stated, stated: true };
+  return { plan: planFor(null, measuredValue(await env.storeMaintenance?.measure() ?? [], 'size')), stated: false };
 }
 
 /** The plan's daily row limits; null where no daily limit applies. */
@@ -160,7 +171,7 @@ function dailyRowsOf(plan: StoragePlan | null): StorageAnswer['dailyRows'] | nul
 export async function readStorage(env: ServerEnv, now: number): Promise<StorageAnswer> {
   const port = env.storeMaintenance;
   const limitedBy = port?.limitedBy ?? 'disk';
-  const [measurements, days, plan] = await Promise.all([
+  const [measurements, days, stated] = await Promise.all([
     port?.measure() ?? [], sizeDaysBetween(env.db, dayOf(now - STORAGE_GROWTH_DAYS * DAY_MS), dayOf(now)), limitedBy === 'plan' ? statedStoragePlan(env) : null,
   ]);
   const measured = (name: MeasurementName, otherwise: StorageUnknown): StorageFigure => {
@@ -168,6 +179,7 @@ export async function readStorage(env: ServerEnv, now: number): Promise<StorageA
     return value === null ? unknown(otherwise) : known(value);
   };
   const size = measured('size', 'size_not_reported');
+  const plan = limitedBy === 'plan' ? planFor(stated, measuredValue(measurements, 'size')) : null;
   const reusable = measuredValue(measurements, 'reclaimable');
   const limit = limitedBy === 'disk' ? measured('size_limit', 'disk_not_readable')
     : plan === null ? unknown('plan_not_stated') : known(STORAGE_PLAN_LIMITS[plan].databaseBytes);

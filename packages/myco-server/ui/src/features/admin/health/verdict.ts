@@ -291,9 +291,11 @@ function storageFacts({ attention }: HealthFacts): Fact[] {
   if (storage === null) return [];
   const { size, limit } = storage;
   if (size.state === 'known' && limit.state === 'known') return [fact('yes', 'Yes', storageSentence(storage))];
+  // A plan nobody chose, on a database whose size leaves it open, is a note on a line that is otherwise well.
+  const planOpen = size.state === 'known' && limit.state === 'unknown' && limit.reason === 'plan_not_stated';
   const reasons = [size, limit].flatMap((figure) => figure.state === 'unknown' ? [figure.reason] : []);
   return [{
-    ...fact('unknown', size.state === 'unknown' ? 'Size unknown' : 'Limit unknown', [storageSentence(storage), ...reasons.map(unknownWords)].join(' ')),
+    ...fact(planOpen ? 'yes' : 'unknown', planOpen ? 'Yes' : size.state === 'unknown' ? 'Size unknown' : 'Limit unknown', [storageSentence(storage), ...reasons.map(unknownWords)].join(' ')),
     ...(reasons.includes('plan_not_stated') ? { links: [{ label: 'Choose the plan', to: STORAGE_ADDRESS }] } : {}),
   }];
 }

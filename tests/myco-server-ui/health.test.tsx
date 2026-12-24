@@ -186,11 +186,11 @@ describe('Health', () => {
     expect(well.textContent).not.toContain('MYCO_BLOBS');
   });
 
-  it('does not call a database well while its limit is unknown, and leads to where its plan is chosen', async () => {
+  it('notes a plan nobody chose without asking for attention, and leads to where it is chosen', async () => {
     const { asked } = server(routes({ '/api/attention': () => Response.json({ items: [], unavailable: [], storage: hostedStorage(NOW) }) }));
     mount();
     const well = await verdictFor();
-    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toContain('Needs attention'));
+    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toMatch(/^Yes/));
     const line = within(well.querySelector<HTMLElement>('[data-well-line="database"]')!);
     expect(line.getByText(/It holds 420 MB; its limit is not known\. Cloudflare does not tell this server which plan it is on\./)).toBeTruthy();
     expect(line.getByRole('link', { name: 'Choose the plan' }).getAttribute('href')).toBe('/settings/storage');
@@ -225,7 +225,7 @@ describe('Health', () => {
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['the database not answering', { database: { readable: false } }, {}, { database: 'no' }],
-      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, { database: 'unknown' }],
+      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, {}],
       ['no storage reported', { capabilities: [] }, {}, { database: 'unknown' }],
       ['the store checks unread', {}, { unchecked: ['store checks'] }, { database: 'unknown' }],
       ['an integrity finding', {}, { server: storeCheckItems({ checks: [{ check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }) }, { database: 'attention' }],

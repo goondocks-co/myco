@@ -78,7 +78,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     id: 'plan',
     section: 'storage',
     label: 'Which Cloudflare plan are you on?',
-    note: 'The plan sets how large the database may grow. Cloudflare doesn’t tell this server which one you have, so choose it here.',
+    note: 'The plan sets how large the database may grow. Cloudflare doesn’t tell this server which one you have, so choose it here unless the database’s size already shows it.',
     leaves: [
       { leaf: 'storage.plan', label: 'Cloudflare plan', kind: 'select', unset: 'Not chosen yet. Choose Free or Paid, as your Cloudflare bill says, so Myco knows how much room there is.', resettable: true, options: storagePlan.values,
         optionLabels: Object.fromEntries(storagePlan.values.map((plan) => [plan, STORAGE_PLAN_LIMITS[plan].label])) },
