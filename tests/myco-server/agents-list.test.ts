@@ -84,7 +84,10 @@ describe('the list', () => {
     const r = await rig();
     await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }]);
     await r.tested(pasted(TOKEN, 'Never saved'));
+    // A value held for a running job is nobody's to give again.
+    r.e.sqlite.run("INSERT INTO deployment_secrets(name,ciphertext,iv,key_version,updated_at,updated_by) SELECT 'held:'||iv||':'||name,ciphertext,iv,key_version,updated_at,updated_by FROM deployment_secrets LIMIT 1");
     const left = recoveryCredentialLines(await discardRecoveredCredentials(r.e.db));
+    expect(left.join()).not.toContain('Unused stored credential');
     expect(left).toContain('  Work key: Settings → Agents');
     expect(left).toContain('  Never saved: no re-entry is needed.');
     await prepareRecoveredTenant(r.e.db, 'fork', r.now());

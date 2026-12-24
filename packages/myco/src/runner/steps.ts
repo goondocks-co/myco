@@ -15,6 +15,7 @@
  * the harness's manifest names that shape as one that never carries a call (`notSteps`).
  */
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
+import { maskSecretShapes } from '@goondocks/myco-shared/secret-shapes';
 import {
   MAX_RUN_STEPS, MAX_SHAPE_CHARS, MAX_STEP_CALL_ID_CHARS, MAX_UNRECOGNIZED_SHAPES, stepName, stepTarget,
   type StepKind, type StepOutcome, type UnrecognizedCount, type WorkerStep,
@@ -42,8 +43,8 @@ export function relativeToRoots(raw: string, roots: readonly string[]): string {
   return out;
 }
 
-/** `text` without any of `secrets`. */
-const without = (text: string, secrets: readonly string[]): string => secrets.reduce((left, secret) => secret === '' ? left : left.replaceAll(secret, '…'), text);
+/** `text` without any of `secrets`, one inside another or overlapping it included. */
+const without = (text: string, secrets: readonly string[]): string => maskSecretShapes(text, { exact: secrets, replacement: '…' });
 
 /** The step a call's rule makes of it: its kind, and its target read from the first named field that holds text, without any of `secrets` and written relative to `roots`. */
 export function stepOf(rules: Harness['steps'], call: Pick<CallEvent, 'name' | 'category' | 'input'>, roots: readonly string[] = [], secrets: readonly string[] = []): { kind: StepKind; target: string | null; byName: boolean } {
@@ -54,7 +55,7 @@ export function stepOf(rules: Harness['steps'], call: Pick<CallEvent, 'name' | '
   const byName = rule.category === undefined;
   for (const field of rule.target) {
     const value = call.input === undefined ? undefined : getAtPath(call.input, field);
-    if (typeof value === 'string' && value.trim() !== '') return { kind: rule.kind, target: stepTarget(relativeToRoots(without(value, secrets), roots), rule.kind), byName };
+    if (typeof value === 'string' && value.trim() !== '') return { kind: rule.kind, target: stepTarget(without(relativeToRoots(value, roots), secrets), rule.kind), byName };
   }
   return { kind: rule.kind, target: null, byName };
 }

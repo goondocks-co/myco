@@ -6,8 +6,9 @@ import {
 } from '@goondocks/myco-shared/settings-contract';
 import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
+import { deploymentSecretStore } from '../secrets.js';
 import { storedSettings, type StoredSetting } from '../settings.js';
-import { openCompletionCredential, openProviderCredential, providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
+import { providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
 import { boundedCompletion, catalogPrice, completionInput, CompletionUnavailable, DEFAULT_COMPLETION_MODEL, type CompletionProvider, type QuickJobsCompletion, type QuickJobsHeld } from './provider.js';
 
@@ -126,17 +127,21 @@ export async function quickJobsHold(db: RelationalStore, key: SecretWrappingKey,
 
 /**
  * One OpenAI-shaped completion at `<base>/chat/completions`, carrying `credential` to that address and nowhere else, its
- * output limit named as the answerer takes it.
+ * output limit named as the answerer takes it. `mask` covers that credential, so an answer that repeats it reads without
+ * it, whatever the slot holds by then.
  */
 function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null,
   { outputLimit, mask }: { outputLimit?: CompletionOutputLimit; mask: CaptureMask }): CompletionProvider {
   const post = providerHttp(outbound, (response, kind) => new CompletionUnavailable(kind, response.status));
   return {
     model,
-    complete: (request) => boundedCompletion(async signal => {
-      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit, mask) } });
-      try { return await response.json(); } catch { throw new CompletionUnavailable('invalid_response'); }
-    }, request.timeoutMs),
+    complete: async (request) => {
+      const answer = await boundedCompletion(async signal => {
+        const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit, mask) } });
+        try { return await response.json(); } catch { throw new CompletionUnavailable('invalid_response'); }
+      }, request.timeoutMs);
+      return { ...answer, text: mask(answer.text) };
+    },
   };
 }
 
@@ -155,22 +160,24 @@ export async function configuredCompletionProvider(db: RelationalStore, key: Sec
     const held = await providerHold(db, key, route.provider);
     if (held !== null) return { held };
   }
-  const mask = await openCaptureMask({ db, wrappingKey: key });
-  if (mask === null) return { held: { reason: 'unreadable', store: true } };
+  const unreadable: QuickJobsHeld = { held: { reason: 'unreadable', store: true } };
   if (route.answeredBy === 'included') {
+    const mask = await openCaptureMask({ db, wrappingKey: key });
+    if (mask === null) return unreadable;
     const included = platform.bindingProvider?.(route.model, mask);
     return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
   }
+  const sealed = await deploymentSecretStore(db, key).snapshot(route.answeredBy === 'provider' ? route.provider!.slot : 'single-turn');
+  if (sealed.kind === 'unreadable') return unreadable;
+  const { mask } = sealed, credential = sealed.key?.value ?? null;
   if (route.answeredBy === 'provider') {
     const provider = route.provider!;
     const model = route.model!;
     const hold = (reason: QuickJobsProviderKey): QuickJobsHeld => ({ held: { reason: reason as Exclude<QuickJobsProviderKey, 'ready'>, provider: { id: provider.id, label: provider.label } } });
-    let credential: string | null;
-    try { credential = await openProviderCredential(db, key, provider.slot); } catch { return hold('unreadable'); }
     if (credential === null) return hold('none');
     const verdict = providerKeyVerdict(provider.slot, credentialKind(credential));
     if (verdict !== 'ready') return hold(verdict);
     return { ...chatCompletions(outbound, provider.base, model, credential, { outputLimit: provider.outputLimit, mask }), price: catalogPrice(provider.models.find((option) => option.id === model)) };
   }
-  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key), { mask });
+  return chatCompletions(outbound, route.base, route.model, credential, { mask });
 }

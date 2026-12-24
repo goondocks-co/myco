@@ -238,13 +238,13 @@ async function leased<Ask, Result>(decision: Authorized, { body, now }: RunnerIn
 }
 
 type LeaseName = keyof typeof leaseOperations;
-const ofLease: { readonly [N in LeaseName]: (caller: LeaseCaller & { db: RelationalStore }, input: AskOf<typeof leaseOperations, N>) => Promise<ResultOf<typeof leaseOperations, N>> } = leaseOperations;
+const ofLease: { readonly [N in LeaseName]: (caller: LeaseCaller & ServerEnv, input: AskOf<typeof leaseOperations, N>) => Promise<ResultOf<typeof leaseOperations, N>> } = leaseOperations;
 
 /** What a runner does with the run its request names. The run, its attempt and how it stood are the decision's, so the handler decodes only the rest. */
 export function leaseOperation<const N extends LeaseName>(name: N, ask: LeaseAsk<AskOf<typeof leaseOperations, N>>,
   present: (result: ResultOf<typeof leaseOperations, N>) => Response, refuse: (error: unknown) => Response): RunnerOperation {
   return new AdmittedOperation(issuer, leasePolicies[name], (decision, input, clock) =>
-    leased(decision, input, clock, ask, (caller, asked) => ofLease[name]({ ...caller, db: admittedStore(decision, clock) }, asked), present, refuse), name);
+    leased(decision, input, clock, ask, (caller, asked) => ofLease[name]({ ...input.env, ...caller, db: admittedStore(decision, clock) }, asked), present, refuse), name);
 }
 
 /** The same for the repository of the run it holds, the one operation on a lease that may mint a credential for it. */

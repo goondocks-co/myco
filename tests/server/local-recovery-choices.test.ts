@@ -2,7 +2,7 @@ import { machineEntry } from '../myco-server/helpers/agents-list.js';
 import { prepareDispatch } from '@myco-server-worker/core/harness.js';
 import { run as serverCommand } from '@myco/cli/server.js';
 import { releaseProvenance } from '@myco-server-worker/core/release-provenance.js';
-import { providerCredentialReady, openCompletionCredential } from '@myco-server-worker/core/provider-credentials.js';
+import { providerCredentialReady } from '@myco-server-worker/core/provider-credentials.js';
 import { sealedLoginUsable } from '@myco-server-worker/core/secrets.js';
 import { serve } from '@myco-server-worker/entry/bun.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
@@ -165,7 +165,7 @@ it('restores without held wrapping material, starts the server and names each cr
       expect((await releaseProvenance(server.env.db).describe('proj_1')).repository).toEqual({ url: 'https://github.com/example/source', branch: 'main' });
       expect(await providerCredentialReady(server.env.db, key, 'openai')).toBe(false);
       expect(await sealedLoginUsable(server.env.db, key)(STORED)).toBe(false);
-      expect(await openCompletionCredential(server.env.db, key)).toBeNull();
+      expect(await deploymentSecretStore(server.env.db, key).get('single-turn')).toBeNull();
       expect(lines.join('\n')).toContain('OpenAI: Settings → Connections');
       expect(lines.join('\n')).not.toMatch(/repository:|release-provenance:|proj_1/);
       expect(lines.join('\n')).toContain('Settings → Connections');

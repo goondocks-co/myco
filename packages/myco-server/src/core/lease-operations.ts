@@ -1,6 +1,7 @@
 import type { StepPage } from '@goondocks/myco-shared/worker-steps';
 import { STEP_ATTEMPT_UNHELD, storeStepPage } from '../db/runs/steps.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
+import { captureMask, maskFields } from './capture-mask.js';
 import { endLeasedRun, renewLease } from './harness.js';
 import { LEASE_UNHELD, type NamedLease, type WorkerPrincipal } from './worker-lease.js';
 import { prepareWorkerRepository } from './worker-repository.js';
@@ -13,6 +14,9 @@ export interface LeaseCaller {
   now: number;
   clock: () => number;
 }
+
+/** The fields of a step whose words come from the agent. */
+const STEP_TEXT = ['callId', 'tool', 'target'] as const;
 
 type RunEnd = Omit<Parameters<typeof endLeasedRun>[2], 'projectId' | 'runId' | 'attemptId'>;
 
@@ -28,9 +32,14 @@ export const leaseOperations = {
     const { standing, ...run } = lease;
     return standing === 'held' ? endLeasedRun({ db }, { principal: worker, now, clock }, { ...report, ...run }) : { ended: false, reason: LEASE_UNHELD[standing] };
   },
-  /** The attempt admits a page, not a live lease: a log delivered after its run ended or changed hands is still that attempt's. */
-  async storeSteps({ db, worker, lease, now }: LeaseCaller & { db: RelationalStore }, page: StepPage): ReturnType<typeof storeStepPage> {
-    return lease.standing === 'held' ? storeStepPage(db, { projectId: lease.projectId }, lease.runId, page, worker, now) : { stored: false, reason: STEP_ATTEMPT_UNHELD };
+  /** The attempt admits a page, not a live lease: a log delivered after its run ended or changed hands is still that attempt's. Its text is
+   * masked with every stored and held key: a runner of an earlier release masks none, and one that can't be read is sent again. */
+  async storeSteps({ db, wrappingKey, worker, lease, now }: LeaseCaller & Pick<ServerEnv, 'db' | 'wrappingKey'>, page: StepPage): ReturnType<typeof storeStepPage> {
+    if (lease.standing !== 'held') return { stored: false, reason: STEP_ATTEMPT_UNHELD };
+    const mask = await captureMask({ db, wrappingKey });
+    const steps = page.steps.map((step) => ({ ...step, ...maskFields(mask, { ...step }, STEP_TEXT) }));
+    const shapes = Object.fromEntries(Object.entries(page.unrecognized.shapes).map(([shape, count]) => [mask(shape), count]));
+    return storeStepPage(db, { projectId: lease.projectId }, lease.runId, { ...page, steps, unrecognized: { ...page.unrecognized, shapes } }, worker, now);
   },
 };
 

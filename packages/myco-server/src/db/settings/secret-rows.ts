@@ -13,10 +13,12 @@ export interface SecretRow {
 const HELD_PREFIX = 'held:';
 /** Whether a row holds a value its slot no longer has, kept only to mask what a job that was handed it reports. */
 export const HELD = (name: string): string => `substr(${name},1,${HELD_PREFIX.length})='${HELD_PREFIX}'`;
-/** The name a slot's row is held under, which no slot or login names. */
-export const heldName = (row: string): string => `'${HELD_PREFIX}'||${row}.iv||':'||${row}.name`;
-/** The slot a row's value was sealed for. */
-export const sealedFor = ({ name, iv }: Pick<SecretRow, 'name' | 'iv'>): string => name.startsWith(HELD_PREFIX) ? name.slice(HELD_PREFIX.length + iv.length + 1) : name;
+/** The version a held row's value had in its slot. */
+export const HELD_VERSION = (name: string): string => `substr(${name},${HELD_PREFIX.length + 1},instr(substr(${name},${HELD_PREFIX.length + 1}),':')-1)`;
+/** The name the value a slot had as `version` is held under, which no slot or login names. */
+export const heldName = (slot: string, version: string): string => `${HELD_PREFIX}${version}:${slot}`;
+/** The slot a row's value was given for: its own name, or for a held row the slot it was in. */
+export const slotOf = (name: string): string => name.startsWith(HELD_PREFIX) ? name.slice(name.indexOf(':', HELD_PREFIX.length) + 1) : name;
 
 const one = read<[name: string], SecretRow>({ name: 'settings.secret', sql:
   'SELECT name,ciphertext,iv,key_version,updated_at,updated_by FROM deployment_secrets WHERE name=?1' });
