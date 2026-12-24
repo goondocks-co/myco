@@ -7,7 +7,7 @@ import type { EnclosingFolder, HeldState, UncapturedReason } from '@goondocks/my
 import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
 import { commit, commitNamed, refused, type Bound } from '../db/index.js';
 import { isPlacing } from '../db/identity/placement-guard.js';
-import { clearUncaptured, clearUncapturedUnder, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
+import { clearUncaptured, clearUncapturedRoots, clearUncapturedUnder, heldUncaptured, recordUncaptured, remotelessRoots } from '../db/sessions/uncaptured-reports.js';
 import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
 import { capturingRead, creationStillAllowed } from '../db/storage/projects.js';
@@ -16,8 +16,8 @@ import { ownMachineNames } from '../read/capture.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
-import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
-import { folderAround, sharedNames, tellingFolder, waitingGroups } from './waiting-folders.js';
+import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoots, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
+import { folderAround, remotelessGroups, sharedNames, tellingFolder, waitingGroups } from './waiting-folders.js';
 import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
@@ -158,11 +158,23 @@ async function dismiss({ db, memberId, now, placed }: PlacementActor, { folder }
     if (detail !== null) return { refused: 'folder' as const, detail };
   }
   const kept = folder as string | null;
-  const written = await dismissMachineRoot(db, { machineId, rootKey, label: reported.label, folder: kept, actor: memberId, now },
+  const written = await dismissMachineRoots(db, { machineId, roots: [{ rootKey, label: reported.label }], folder: kept, actor: memberId, now },
     { documents, guards: [stillReported(machineId, rootKey, memberId, reported.remote)], writes: [clearUncaptured(machineId, rootKey)] });
   if (!written.applied) return { refused: written.leaf === DISMISSED_ROOTS_LEAF ? 'dismissed_list' as const : written.reason, detail: written.detail };
   emit({ kind: 'repository_dismissed', machineId, actor: memberId });
   return { machineId, rootKey, folder: kept };
+}
+
+/** Stops asking about every folder of the machine that waits with no git remote, this one among them. Nothing is captured or discarded. */
+async function dismissRemoteless({ db, memberId, now, placed }: PlacementActor) {
+  const { machineId, rootKey, reported, documents } = placed;
+  if (reported === null || reported.remote !== null) return { refused: 'absent' as const };
+  const roots = await remotelessRoots(db, machineId, memberId);
+  const written = await dismissMachineRoots(db, { machineId, roots, folder: null, actor: memberId, now },
+    { documents, guards: [stillReported(machineId, rootKey, memberId, null)], writes: [clearUncapturedRoots(machineId, roots.map(root => root.rootKey))] });
+  if (!written.applied) return { refused: written.leaf === DISMISSED_ROOTS_LEAF ? 'dismissed_list' as const : written.reason, detail: written.detail };
+  emit({ kind: 'repository_dismissed', machineId, actor: memberId });
+  return { machineId, rootKey, folder: null };
 }
 
 /** Never asks about the repositories in one folder around this one. Every one of them leaves the list with the choice, and nothing is captured or discarded. */
@@ -187,7 +199,8 @@ async function restore({ db, memberId, now, placed: { machineId, rootKey, docume
 export const placementOperations = {
   resolve: (actor: PlacementActor, input: Sighting & { asked: boolean }) => unlessMoved(() => resolve(actor, input)),
   connect: (actor: PlacementActor, input: { unreadable: boolean }) => unlessMoved(() => connect(actor, input)),
-  dismiss: (actor: PlacementActor, input: { folder: unknown } | { folderKey: string }) => unlessMoved(() => 'folderKey' in input ? quiet(actor, input.folderKey) : dismiss(actor, input)),
+  dismiss: (actor: PlacementActor, input: { folder: unknown } | { folderKey: string } | { withoutRemote: true }) =>
+    unlessMoved(() => 'withoutRemote' in input ? dismissRemoteless(actor) : 'folderKey' in input ? quiet(actor, input.folderKey) : dismiss(actor, input)),
   restore,
 };
 
@@ -222,6 +235,7 @@ export async function uncapturedRepositories({ db, memberId, now, admitted }: Me
   if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
   const { waiting, ...page } = await listUncaptured(db, { memberId, admitted, now }, { cursor });
   const groups = waitingGroups(waiting);
-  const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups].map(row => row.machineId))]);
-  return { ...page, waiting, groups, within: tellingFolder(waiting), sharedFolders: sharedNames(groups.map(group => group.folder.name)), names };
+  const remoteless = remotelessGroups(waiting);
+  const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups, ...remoteless].map(row => row.machineId))]);
+  return { ...page, waiting, groups, remoteless, within: tellingFolder(waiting), sharedFolders: sharedNames(groups.map(group => group.folder.name)), names };
 }

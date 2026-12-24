@@ -382,7 +382,7 @@ const keyOf = (n: number): string => n.toString(16).padStart(32, '0');
 const folder = (name: string) => ({ key: Buffer.from(name.padEnd(16, '.')).toString('hex'), name });
 
 describe('sorting waiting repositories into folders', () => {
-  const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, held: 'held', folders: folders.map(folder) });
+  const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, remote: null, held: 'held', folders: folders.map(folder) });
   const sorted = (roots: WaitingRoot[]) => waitingGroups(roots).map(({ folder: { name }, within, roots }) => [within === null ? name : `${name} in ${within}`, roots.length]);
   const many = (count: number, from: number, ...folders: string[]) => Array.from({ length: count }, (_, i) => repo(from + i, ...folders));
   it.each([
@@ -470,6 +470,24 @@ for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waitin
       expect((await r.browser(`/api/uncaptured/machine_2/${scratch.key}/restore`, { folder: true })).status).toBe(200);
       expect([await leaf('capture.quiet_folders'), await r.report(41, around)]).toEqual([{}, { persisted: true }]);
       expect((await r.waiting()).alone).toEqual(['s1', 's41']);
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('tells the folders with no git remote apart from the rest, and one choice dismisses them all', async () => {
+    const r = await folderRig(target), scratch = folder('claude');
+    try {
+      for (let n = 0; n < 3; n += 1) await r.report(n, n === 0 ? [] : [scratch, folder('work')], n === 2 ? { held: 'full' } : {});
+      await r.report(9, [scratch], { remote: 'https://github.com/acme/s9' });
+      const { items, groups, remoteless } = (await r.browser('/api/uncaptured')).body;
+      expect(Object.fromEntries(items.map((item: any) => [item.label, item.place]))).toEqual({ s0: null, s1: 'work/claude', s2: 'work/claude', s9: 'claude' });
+      expect([groups.map((group: any) => [group.repositories, group.withoutRemote]), remoteless.map((group: any) => [group.machineId, group.repositories, group.losing])]).toEqual([[[3, 2]], [['machine_2', 3, 1]]]);
+
+      expect((await r.choose(0, { withoutRemote: true }, LINKED_SUB)).status).toBe(404);
+      expect((await r.choose(9, { withoutRemote: true })).status).toBe(404);
+      expect((await r.choose(0, { withoutRemote: true, folder: '~/x' })).status).toBe(400);
+      expect((await r.choose(0, { withoutRemote: true })).status).toBe(200);
+      expect(await r.report(1, [scratch])).toEqual({ persisted: false });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s9'] });
     } finally { await r.close(); }
   }, 60_000);
 

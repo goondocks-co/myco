@@ -103,7 +103,7 @@ async function expectWaitingRepositories(within: Locator, role: 'admin' | 'membe
   await group.getByRole('button', { name: 'Review' }).click();
   const review = within.page().getByRole('dialog', { name: /repositories aren’t being captured yet/ });
   const rows = review.locator('[data-repository]');
-  await expect(rows).toHaveCount(role === 'admin' ? 2 : 4);
+  await expect(rows).toHaveCount(role === 'admin' ? 2 : 3);
   if (role === 'admin') await expectOwnersRepositories(review);
   else await expectMembersRepositories(review);
   await expect(review).not.toContainText(/uncaptured/i);
@@ -122,13 +122,14 @@ async function expectOwnersRepositories(review: Locator): Promise<void> {
 
 async function expectMembersRepositories(review: Locator): Promise<void> {
   const rows = review.locator('[data-repository]');
-  // Three in one folder are one item, which opens to each.
-  const folder = review.locator('[data-repository-folder]');
-  await expect(folder).toContainText('3 repositories in claude');
-  await expect(folder.getByRole('button', { name: 'Never ask about this folder' })).toBeVisible();
-  await folder.getByRole('button', { name: 'Show them' }).click();
+  // The four with no git remote are one item, which opens to each and where it lies.
+  const group = review.locator('[data-remoteless]');
+  await expect(group).toContainText('4 folders with no git remote on Lin’s build box');
+  await expect(group.getByRole('button', { name: 'Dismiss all 4' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Never ask about claude' })).toBeVisible();
+  await group.getByRole('button', { name: 'Show them' }).click();
   await expect(rows).toHaveCount(7);
-  await expect(folder.locator('[data-repository]').first()).toContainText('s1 isn’t being captured yet');
+  await expect(rows.filter({ hasText: '…/claude/s1' })).toHaveCount(1);
   // An archived project holds old-site: nothing connects it until an admin restores the project.
   const oldSite = rows.filter({ hasText: 'old-site isn’t being captured yet' });
   await expect(oldSite).toContainText('The project it belongs to is archived. An admin can restore it from Projects.');

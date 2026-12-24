@@ -26,7 +26,8 @@ function useWaitingOn(machineId: string, own: boolean) {
   useEffect(() => { if (own && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [own, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   const items = useMemo(() => (query.data?.items ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
   const groups = useMemo(() => (query.data?.groups ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
-  return { query, items, groups, complete: query.isSuccess && !hasNextPage };
+  const remoteless = useMemo(() => (query.data?.remoteless ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
+  return { query, items, groups, remoteless, complete: query.isSuccess && !hasNextPage };
 }
 
 /**

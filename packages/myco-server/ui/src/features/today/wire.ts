@@ -178,6 +178,8 @@ export interface UncapturedRootItem {
   groups: string[];
   /** The folder that tells it from the other waiting repositories of its name, as a path where one name does not; null where none has its name. */
   within: string | null;
+  /** The nearest folders around it, up to three, the outermost first as a path; null where its machine named none. */
+  place: string | null;
 }
 
 /** Three or more waiting repositories in one folder of a machine, asked about as one. */
@@ -193,6 +195,19 @@ export interface UncapturedGroup {
   /** How many wait in it, and in how many work is no longer kept, over every page. */
   repositories: number;
   losing: number;
+  /** How many of them have no git remote. */
+  withoutRemote: number;
+}
+
+/** The folders with no git remote that wait on one machine, asked about as one. */
+export interface UncapturedRemoteless {
+  machineId: string;
+  machineName: string | null;
+  /** One of them, which a dismissal of them all names. */
+  rootKey: string;
+  /** How many wait, and in how many work is no longer kept, over every page. */
+  repositories: number;
+  losing: number;
 }
 
 /** `GET /api/uncaptured`. */
@@ -200,6 +215,8 @@ export interface UncapturedAnswer {
   items: UncapturedRootItem[];
   /** The folders that hold three or more of every repository that waits, the same on every page. */
   groups: UncapturedGroup[];
+  /** The folders with no git remote, one entry a machine, the same on every page. */
+  remoteless: UncapturedRemoteless[];
   /** How many repositories wait, each counted once, and in how many work is no longer kept, over every page. */
   waiting: { repositories: number; losing: number };
   /** Passed back as `cursor` for the next page; null on the last. */
@@ -207,7 +224,7 @@ export interface UncapturedAnswer {
 }
 
 /** The pages of `GET /api/uncaptured` read so far, as one list: each repository once, with the newest word on the folders and the counts. */
-export type UncapturedList = Pick<UncapturedAnswer, 'items' | 'groups' | 'waiting'>;
+export type UncapturedList = Pick<UncapturedAnswer, 'items' | 'groups' | 'remoteless' | 'waiting'>;
 
 /** `POST /api/uncaptured/{machineId}/{rootKey}/connect`: the project to join, or none for the one its remote names, or a new one. */
 export interface ConnectRequest {
@@ -227,6 +244,7 @@ export interface ConnectRefusal {
 export interface DismissRequest {
   folder?: string;
   folderKey?: string;
+  withoutRemote?: true;
 }
 
 /** What the dismissal answers: the repository is no longer listed, and the folder rule, when given, is saved. */

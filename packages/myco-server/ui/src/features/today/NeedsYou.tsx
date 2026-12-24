@@ -2,14 +2,14 @@ import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
-import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositories, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from './Repositories';
+import { ConnectDialog, connectedWords, loneRepositories, RemotelessGroup, remotelessGroups, remotelessOf, remotelessTitle, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from './Repositories';
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
 import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
-import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRootItem } from './wire';
+import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRemoteless, type UncapturedRootItem } from './wire';
 import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { warn: 'Needs attention', bad: 'Failing' } as const;
@@ -92,6 +92,7 @@ function TurnOff({ label, projectId, capability, done }: { label: string; projec
 export interface RepositoriesRead {
   items: UncapturedRootItem[] | undefined;
   groups: UncapturedGroup[] | undefined;
+  remoteless: UncapturedRemoteless[] | undefined;
   waiting: UncapturedList['waiting'] | undefined;
   pending: boolean;
   error: unknown;
@@ -153,19 +154,19 @@ function rowsOf({ admin, answer, repositories, server, agents, now, projectName 
     const words = serverItemWords(item);
     return { key: serverItemKey(item), tone: item.tone, title: words.title, render: () => <NeedsYouItem key={serverItemKey(item)} tone={item.tone} words={words} /> };
   });
-  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
+  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: repositories.remoteless ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
 }
 
-/** One repository, or one folder that holds them all, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
+/** One repository, or one machine's folders with no git remote, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
 function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, admin: boolean): Row[] {
   const tone = waiting.waiting.losing > 0 ? 'bad' : 'warn';
-  const [group, ...groups] = waiting.groups, [alone, ...others] = loneRepositories(waiting);
+  const [group, ...groups] = remotelessGroups(waiting), [alone, ...others] = loneRepositories(waiting);
   if (group === undefined && alone === undefined) return [];
   if (group === undefined && others.length === 0 && !rest.hasMore) {
     return [{ key: 'repository', tone, title: repositoryWords(alone!, now).title, render: (connect) => <RepositoryItem key="repository" item={alone!} now={now} admin={admin} onConnect={connect} /> }];
   }
   if (group !== undefined && groups.length === 0 && group.repositories === waiting.waiting.repositories) {
-    return [{ key: 'folder', tone, title: folderTitle(group), render: (connect) => <FolderGroup key="folder" group={group} items={waiting.items} rest={rest} now={now} admin={admin} onConnect={connect} /> }];
+    return [{ key: 'remoteless', tone, title: remotelessTitle(group), render: (connect) => <RemotelessGroup key="remoteless" group={group} {...remotelessOf(waiting, group)} rest={rest} now={now} onConnect={connect} /> }];
   }
   return [{ key: 'repositories', tone, title: repositoriesTitle(waiting), render: (connect) => <RepositoryGroup key="repositories" waiting={waiting} rest={rest} now={now} admin={admin} onConnect={connect} /> }];
 }

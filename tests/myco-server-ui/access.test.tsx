@@ -96,7 +96,7 @@ function accessServer(credentials: { member?: unknown[]; run?: unknown[] }, rout
     ...Object.fromEntries(machines.map((row) => [`/api/machines/${row.machineId}`, () => Response.json({ machine: row, contactFacts: 'ready' })])),
     '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/runners/removed': () => Response.json({ runners: [], cursor: null }),
-    '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
+    '/api/uncaptured': () => Response.json({ items: [], groups: [], remoteless: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
     ...routes,
   });
 }

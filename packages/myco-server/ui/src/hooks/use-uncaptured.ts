@@ -10,10 +10,10 @@ export type { UncapturedAnswer, UncapturedRootItem } from '../features/today/wir
  * about no more stands alone, and one that moved between two pages is listed once.
  */
 function listOf({ pages }: InfiniteData<UncapturedAnswer, string | null>): UncapturedList {
-  const { groups, waiting } = pages.at(-1)!;
+  const { groups, remoteless, waiting } = pages.at(-1)!;
   const asked = new Set(groups.map(({ machineId, folder }) => `${machineId}:${folder.key}`));
   const items = new Map(pages.flatMap((page) => page.items).map((item) => [`${item.machineId}:${item.rootKey}`, { ...item, groups: item.groups.filter((key) => asked.has(`${item.machineId}:${key}`)) }]));
-  return { items: [...items.values()], groups, waiting };
+  return { items: [...items.values()], groups, remoteless, waiting };
 }
 
 /**
@@ -45,12 +45,12 @@ export function useConnectUncaptured() {
   });
 }
 
-/** Stop asking about one of them, or about every repository in a folder: one named by its path on that machine, or by the key of a folder around this one. The list and that machine's settings are read again after. */
+/** Stop asking about one of them, or about every repository in a folder: one named by its path on that machine, or by the key of a folder around this one; or about every folder there with no git remote. The list and that machine's settings are read again after. */
 export function useDismissUncaptured() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ item, ...folder }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'> } & DismissRequest) =>
-      postJson<DismissAnswer>(`/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/dismiss`, folder),
+    mutationFn: ({ item, ...choice }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'> } & DismissRequest) =>
+      postJson<DismissAnswer>(`/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/dismiss`, choice),
     onSuccess: (_answer, { item }) => Promise.all([['uncaptured'], ['machine-settings', item.machineId]].map((queryKey) => client.invalidateQueries({ queryKey }))),
   });
 }

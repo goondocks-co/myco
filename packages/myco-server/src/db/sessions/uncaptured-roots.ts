@@ -30,7 +30,7 @@ export interface UncapturedRoot {
 }
 
 /** What sorting waiting repositories into folders reads of each. */
-export type WaitingRoot = Pick<UncapturedRoot, 'machineId' | 'rootKey' | 'label' | 'held' | 'folders'>;
+export type WaitingRoot = Pick<UncapturedRoot, 'machineId' | 'rootKey' | 'label' | 'remote' | 'held' | 'folders'>;
 
 interface UncapturedRow {
   machine_id: string; root_key: string; label: string; held: string; folders: string | null;

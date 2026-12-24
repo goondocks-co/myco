@@ -10,6 +10,7 @@ import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
  * Another member's machine answers as an unknown one does.
  */
 import { HELD_STATES, isUncapturedReason, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import { placeWords } from '../core/waiting-folders.js';
 import { ownResource, repositoryOperation } from '../auth/operation-handler.js';
 import { badRequest, notFound, ok } from './scope.js';
 
@@ -38,6 +39,8 @@ export interface UncapturedRootItem {
   groups: string[];
   /** The folder that tells it from the other waiting repositories of its name, as a path where one name does not; null where none has its name. */
   within: string | null;
+  /** The nearest folders around it, up to three, the outermost first as a path; null where its machine named none. The whole path never leaves the machine. */
+  place: string | null;
 }
 
 /** Three or more waiting repositories in one folder of a machine, asked about as one. */
@@ -53,6 +56,19 @@ export interface UncapturedGroup {
   /** How many wait in it, which are those a dismissal of it clears, and in how many work is no longer kept, over every page. */
   repositories: number;
   losing: number;
+  /** How many of them have no git remote. */
+  withoutRemote: number;
+}
+
+/** The folders with no git remote that wait on one machine, asked about as one. */
+export interface UncapturedRemoteless {
+  machineId: string;
+  machineName: string | null;
+  /** One of them, which a dismissal of them all names. */
+  rootKey: string;
+  /** How many wait, and in how many work is no longer kept, over every page. */
+  repositories: number;
+  losing: number;
 }
 
 /** `GET /api/uncaptured`. */
@@ -60,6 +76,8 @@ export interface UncapturedAnswer {
   items: UncapturedRootItem[];
   /** The folders that hold three or more of every repository that waits, the same on every page. */
   groups: UncapturedGroup[];
+  /** The folders with no git remote, one entry a machine, the same on every page. */
+  remoteless: UncapturedRemoteless[];
   /** How many repositories wait, each counted once, and in how many work is no longer kept, over every page. */
   waiting: { repositories: number; losing: number };
   /** Passed back as `cursor` for the next page; null on the last. */
@@ -78,12 +96,16 @@ export const handleListUncaptured = ownResource('uncaptured', ({ searchParams })
     machineId: row.machineId, machineName: result.names.get(row.machineId) ?? null, member: row.member, rootKey: row.rootKey, label: row.label,
     remote: row.remote, reason: isUncapturedReason(row.reason) ? row.reason : 'refused', misses: row.misses, held: isHeldState(row.held) ? row.held : 'held', firstSeenAt: row.firstSeenAt, lastSeenAt: row.lastSeenAt,
     groups: held.filter(group => group.machineId === row.machineId && group.holds.has(row.rootKey)).map(group => group.folder.key),
-    within: result.within(row),
+    within: result.within(row), place: placeWords(row),
   }));
   const groups = result.groups.map(({ machineId, folder, within, rootKey, roots }): UncapturedGroup => ({
     machineId, machineName: result.names.get(machineId) ?? null, folder, within: result.sharedFolders.has(folder.name) ? within : null, rootKey, repositories: roots.length, losing: losing(roots),
+    withoutRemote: roots.filter(root => root.remote === null).length,
   }));
-  return ok({ items, groups, waiting: { repositories: result.waiting.length, losing: losing(result.waiting) }, cursor: result.cursor } satisfies UncapturedAnswer);
+  const remoteless = result.remoteless.map(({ machineId, rootKey, roots }): UncapturedRemoteless => ({
+    machineId, machineName: result.names.get(machineId) ?? null, rootKey, repositories: roots.length, losing: losing(roots),
+  }));
+  return ok({ items, groups, remoteless, waiting: { repositories: result.waiting.length, losing: losing(result.waiting) }, cursor: result.cursor } satisfies UncapturedAnswer);
 });
 
 /** What the connect takes: the project to join, or none for the one the remote names, or one created for it. */
@@ -131,10 +153,11 @@ export const handleConnectUncaptured = repositoryOperation('connect', ({ fields:
   }
 });
 
-/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder never to ask about again, as its path on that machine, or as the key of one around the repository. */
+/** `POST /api/uncaptured/{machineId}/{rootKey}/dismiss`: optionally a folder never to ask about again, as its path on that machine, or as the key of one around the repository; or with `withoutRemote`, every folder of the machine that waits with no git remote. */
 export interface DismissRequest {
   folder?: string;
   folderKey?: string;
+  withoutRemote?: true;
 }
 
 /** What the dismissal answers: the repository is no longer listed, and the folder rule, when one was given, is saved. `folder` is the path given, or the name of the folder a key named. */
@@ -149,9 +172,14 @@ export interface DismissAnswer {
  * Stop asking about a repository: it leaves "Needs you" and a later report of it is not listed. With `{ folder }`, the
  * machine also never asks about any repository under that folder; it stops reporting each at its next attempt there.
  * With `{ folderKey }`, the key of a folder around this repository, every repository waiting in that folder leaves with
- * the choice, and this one is not dismissed by itself. Only the member the machine belongs to may, as for connecting it. Nothing is captured or discarded.
+ * the choice, and this one is not dismissed by itself.
+ * With `{ withoutRemote: true }`, every folder of that machine that waits with no git remote is dismissed, this one among them. Only the member the machine belongs to may, as for connecting it. Nothing is captured or discarded.
  */
-export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields: { folder, folderKey } }) => {
+export const handleDismissUncaptured = repositoryOperation('dismiss', ({ fields: { folder, folderKey, withoutRemote } }) => {
+  if (withoutRemote !== undefined) {
+    return withoutRemote === true && folder === undefined && folderKey === undefined ? { withoutRemote: true as const }
+      : badRequest('Nothing was dismissed: withoutRemote is true and stands alone. Next call: the same request with {"withoutRemote":true}, or with {} to dismiss this repository alone.');
+  }
   if (folderKey === undefined) return { folder: folder === undefined ? null : folder };
   return typeof folderKey === 'string' && folder === undefined ? { folderKey } : badRequest('Nothing was dismissed: name one folder, by its path as folder or by its key as folderKey. Next call: the same request with one of them.');
 }, (result, { machineId, rootKey }) => {

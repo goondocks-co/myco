@@ -47,6 +47,25 @@ function askedBy(roots: readonly WaitingRoot[]): string | null {
   return stands.filter(([key]) => !nested.has(key)).sort((a, b) => b[1] - a[1] || ordered(a[0], b[0]))[0]?.[0] ?? null;
 }
 
+/** The folders of one machine that wait with no git remote. */
+export interface RemotelessGroup {
+  machineId: string;
+  /** One of them, which a dismissal of them all names. */
+  rootKey: string;
+  roots: readonly WaitingRoot[];
+}
+
+/** The waiting folders with no git remote, those of each machine together. */
+export function remotelessGroups(waiting: readonly WaitingRoot[]): RemotelessGroup[] {
+  const machines = new Map<string, WaitingRoot[]>();
+  for (const root of waiting) if (root.remote === null) machines.set(root.machineId, [...machines.get(root.machineId) ?? [], root]);
+  return [...machines].map(([machineId, roots]) => ({ machineId, rootKey: roots[0]!.rootKey, roots }));
+}
+
+/** The folders around a waiting repository as its machine named them, the outermost first; null where it named none. */
+export const placeWords = ({ folders }: Pick<WaitingRoot, 'folders'>): string | null =>
+  folders.length === 0 ? null : folders.map(({ name }) => name).reverse().join('/');
+
 /** Sorts waiting repositories into the folders they are asked about by, each machine apart, one folder after another from what is left. The order of `waiting` makes no difference. */
 export function waitingGroups(waiting: readonly WaitingRoot[]): WaitingGroup[] {
   const machines = new Map<string, WaitingRoot[]>();

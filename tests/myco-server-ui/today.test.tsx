@@ -22,7 +22,7 @@ import { ranOn } from '../../packages/myco-server/ui/src/features/work/words';
 import { cleanSessionText, sessionHeading, sessionHeadingText } from '../../packages/myco-server/ui/src/lib/session-text';
 import { memberDisplayName, memberLabel } from '../../packages/myco-server/ui/src/lib/member-name';
 import type {
-  AttentionAnswer, AttentionItem, CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRootItem, WorkAnswer, WorkRun,
+  AttentionAnswer, AttentionItem, CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRemoteless, UncapturedRootItem, WorkAnswer, WorkRun,
 } from '../../packages/myco-server/ui/src/features/today/wire';
 import { RAW_ID } from '../helpers/raw-ids';
 
@@ -120,14 +120,15 @@ const ATTENTION: AttentionAnswer = {
 /** A repository a member's machine is not capturing yet. */
 const repository = (over: Partial<UncapturedRootItem> = {}): UncapturedRootItem => ({
   machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: ADMIN.member.id, label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR, groups: [], within: null,
+  label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 2 * 24 * HOUR, lastSeenAt: NOW - 2 * HOUR, groups: [], within: null, place: null,
   ...over,
 });
 /** What `GET /api/uncaptured` answers while only these wait, none in a folder asked about as one. */
-const waitingOn = (items: UncapturedRootItem[] = []) => ({ items, groups: [] as UncapturedGroup[], waiting: { repositories: items.length, losing: items.filter((item) => item.held !== 'held').length } });
-/** Three of them in one folder of Ada's, and the folder they are asked about by. */
-const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, within: null, rootKey: 'e1', repositories: 3, losing: 0 };
-const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, rootKey: `e${index + 1}`, groups: [CLAUDE.folder.key], within: label === 's1' ? 'claude' : null }));
+const waitingOn = (items: UncapturedRootItem[] = []) => ({ items, groups: [] as UncapturedGroup[], remoteless: [] as UncapturedRemoteless[], waiting: { repositories: items.length, losing: items.filter((item) => item.held !== 'held').length } });
+/** Three folders of Ada's with no git remote, asked about as one, and the folder that holds them. */
+const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, within: null, rootKey: 'e1', repositories: 3, losing: 0, withoutRemote: 3 };
+const REMOTELESS: UncapturedRemoteless = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', rootKey: 'e1', repositories: 3, losing: 0 };
+const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, remote: null, reason: 'no_remote', place: 'work/claude', rootKey: `e${index + 1}`, groups: [CLAUDE.folder.key], within: label === 's1' ? 'claude' : null }));
 
 /** Capture as Ada reads it: her own machine by its name, and Lin's, whose name is served to Lin alone, as Lin's. */
 const CAPTURE: CaptureRow[] = [
@@ -871,7 +872,7 @@ describe('Today', () => {
     mount('/');
     const row = await present('[data-repository]');
     fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }));
-    expect((await within(row).findByRole('alert')).textContent).toBe('This machine’s list of dismissed repositories can’t take another. Ask again about one on the machine’s page first.');
+    expect((await within(row).findByRole('alert')).textContent).toBe('This machine’s list of dismissed repositories can’t take any more. Ask again about some on the machine’s page first.');
     bodies.length = 0;
     fireEvent.click(within(row).getByRole('button', { name: 'Never ask about a folder…' }));
     const folder = within(row).getByLabelText('Never ask about anything under this folder');
@@ -885,10 +886,10 @@ describe('Today', () => {
     expect(bodies).toEqual([{ folder: 'scratch' }, { folder: '~/scratch' }]);
   });
 
-  it('asks about a folder of repositories once, shows them when asked, and ends it with one choice', async () => {
+  it('asks about the folders with no git remote once, shows where each lies when asked, and ends them with one choice', async () => {
     screenWidth(1280);
     const bodies: unknown[] = [];
-    let answer = { ...waitingOn(IN_CLAUDE), groups: [CLAUDE] }, refuse = true;
+    let answer = { ...waitingOn(IN_CLAUDE), groups: [CLAUDE], remoteless: [REMOTELESS] }, refuse = true;
     server({
       ...day(),
       '/api/uncaptured': () => Response.json(answer),
@@ -896,29 +897,30 @@ describe('Today', () => {
         bodies.push(JSON.parse(String(init?.body)));
         if (refuse) { refuse = false; return Response.json({ error: 'bad_request', reason: 'words the dashboard never matches' }, { status: 400 }); }
         answer = waitingOn();
-        return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'e1', folder: 'claude' });
+        return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'e1', folder: null });
       },
     });
     mount('/');
-    const row = await present('[data-repository-folder]');
-    expect(row.textContent).toContain('3 repositories in claude');
-    expect(row.textContent).toContain('held for 7 days and then discarded, whether or not Myco asks. To undo “Never ask”, choose Change folders on the machine’s page.');
+    const row = await present('[data-remoteless]');
+    expect(row.textContent).toContain('3 folders with no git remote on Ada’s studio Mac');
+    expect(within(row.closest('[data-needs-you]') as HTMLElement).getByText('4')).toBeTruthy();
     expect(row.querySelector('[data-repository]')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
-    expect([...row.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent)).toEqual(['s1 in claude isn’t being captured yet', 's2 isn’t being captured yet', 's3 isn’t being captured yet']);
-    fireEvent.click(within(row).getByRole('button', { name: 'Never ask about this folder' }));
+    expect([...row.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent)).toEqual(['s1 in claude', 's2', 's3']);
+    expect([...row.querySelectorAll('[data-place]')].map((place) => place.textContent)).toEqual(['…/work/claude/s1', '…/work/claude/s2', '…/work/claude/s3']);
+    fireEvent.click(within(row).getByRole('button', { name: 'Never ask about claude' }));
     expect((await within(row).findByRole('alert')).textContent).toBe('This machine holds as many folders as it can. Remove one from its settings first.');
-    fireEvent.click(within(row).getByRole('button', { name: 'Never ask about this folder' }));
-    await waitFor(() => expect(document.querySelector('[data-repository-folder]')).toBeNull());
-    expect(bodies).toEqual([{ folderKey: 'f01de5' }, { folderKey: 'f01de5' }]);
+    fireEvent.click(within(row).getByRole('button', { name: 'Dismiss all 3' }));
+    await waitFor(() => expect(document.querySelector('[data-remoteless]')).toBeNull());
+    expect(bodies).toEqual([{ folderKey: 'f01de5' }, { withoutRemote: true }]);
   });
 
-  it('counts a folder\'s repositories with the rest in one line, and reviews the folder beside each one alone', async () => {
+  it('counts folders with no git remote with the rest in one line, and reviews them as one beside each repository with a remote', async () => {
     screenWidth(1280);
-    const all = { groups: [{ ...CLAUDE, within: 'work', repositories: 120, losing: 2 }], waiting: { repositories: 121, losing: 2 } };
-    // Between the two reads the folder falls below the fewest one is asked about for, and a repository moves to the next page.
+    const all = { groups: [{ ...CLAUDE, within: 'work', repositories: 120, losing: 2 }], remoteless: [{ ...REMOTELESS, repositories: 120, losing: 2 }], waiting: { repositories: 121, losing: 2 } };
+    // Between the two reads most of them are dismissed elsewhere, and a repository moves to the next page.
     const older = [repository(), repository({ label: 'older', rootKey: 'ee' }), repository({ label: 'elsewhere', machineId: 'mt_laptop_machine' })];
-    const left = { groups: [], waiting: { repositories: 6, losing: 0 } };
+    const left = { groups: [], remoteless: [REMOTELESS], waiting: { repositories: 6, losing: 0 } };
     let reads = 0;
     server({ ...day(), '/api/uncaptured': (url) => url.searchParams.get('cursor') === null ? Response.json({ ...all, items: [...IN_CLAUDE, repository()], cursor: 'next' })
       : (reads += 1) === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ ...left, items: older, cursor: null }) });
@@ -930,8 +932,8 @@ describe('Today', () => {
     expect(review.querySelectorAll('[data-repository]')).toHaveLength(1);
     fireEvent.click(within(review).getByRole('button', { name: 'Show them' }));
     expect(review.querySelectorAll('[data-repository]')).toHaveLength(4);
-    expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('120 repositories in claude in work');
-    expect(review.querySelector('[data-repository-folder]')!.textContent).toContain('These are the 3 most recent. The machine’s page lists every one.');
+    expect(review.querySelector('[data-remoteless]')!.textContent).toContain('120 folders with no git remote on Ada’s studio Mac');
+    expect(review.querySelector('[data-remoteless]')!.textContent).toContain('These are the 3 most recent. The machine’s page lists every one.');
     // Those past the first page are read when asked for, again after a read that failed, and each is listed once.
     expect(review.textContent).toContain('Showing 4 of 121 repositories');
     fireEvent.click(within(review).getByRole('button', { name: 'Show more' }));
@@ -939,27 +941,26 @@ describe('Today', () => {
     fireEvent.click(within(review).getByRole('button', { name: 'Show more' }));
     await within(review).findByText('older isn’t being captured yet');
     expect([...review.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent!.replace(' isn’t being captured yet', '')))
-      .toEqual(['s1 in claude', 's2', 's3', 'widget', 'older', 'elsewhere']);
-    expect(review.querySelector('[data-repository-folder]')).toBeNull();
+      .toEqual(['widget', 'older', 'elsewhere', 's1 in claude', 's2', 's3']);
     expect(screen.getByRole('dialog', { name: '6 repositories aren’t being captured yet' })).toBe(review);
     expect(within(review).queryByRole('button', { name: 'Show more' })).toBeNull();
     expect(within(review).queryByRole('alert')).toBeNull();
   });
 
-  it('reads on in a folder that holds them all, again after a read that failed', async () => {
+  it('reads on where every one has no git remote, again after a read that failed', async () => {
     screenWidth(1280);
-    const all = { groups: [{ ...CLAUDE, repositories: 4 }], waiting: { repositories: 4, losing: 0 } };
+    const all = { groups: [], remoteless: [{ ...REMOTELESS, repositories: 4 }], waiting: { repositories: 4, losing: 0 } };
     let reads = 0;
     server({ ...day(), '/api/uncaptured': (url) => url.searchParams.get('cursor') === null ? Response.json({ ...all, items: IN_CLAUDE, cursor: 'next' })
-      : (reads += 1) === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ ...all, items: [repository({ label: 'older', rootKey: 'ee', groups: [CLAUDE.folder.key] })], cursor: null }) });
+      : (reads += 1) === 1 ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ ...all, items: [repository({ label: 'older', rootKey: 'ee', remote: null, reason: 'no_remote' })], cursor: null }) });
     mount('/');
-    const row = await present('[data-repository-folder]');
+    const row = await present('[data-remoteless]');
     fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
     expect(row.textContent).toContain('Showing 3 of 4 repositories');
     fireEvent.click(within(row).getByRole('button', { name: 'Show more' }));
     await within(row).findByRole('alert');
     fireEvent.click(within(row).getByRole('button', { name: 'Show more' }));
-    await within(row).findByText('older isn’t being captured yet');
+    await within(row).findByText('older');
     expect(row.querySelectorAll('[data-repository]')).toHaveLength(4);
     expect(within(row).queryByRole('button', { name: 'Show more' })).toBeNull();
   });

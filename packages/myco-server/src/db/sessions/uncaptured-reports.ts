@@ -7,7 +7,7 @@
  */
 import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, type EnclosingFolder, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
-import { rows, write, type Bound } from '../index.js';
+import { read, rows, write, type Bound } from '../index.js';
 
 /** One report of a repository a machine could not capture. */
 interface UncapturedReport {
@@ -45,6 +45,10 @@ const clear = write<[machine: string, root: string], { machine_id: string }>({ n
 const clearUnder = write<[machine: string, folder: string], { machine_id: string }>({ name: 'uncaptured.clearUnder', sql:
   `DELETE FROM uncaptured_roots WHERE machine_id = ?1 AND EXISTS (SELECT 1 FROM json_each(uncaptured_roots.folders) f WHERE json_extract(f.value, '$.key') = ?2)
      RETURNING machine_id` });
+const clearMany = write<[machine: string, roots: string], { machine_id: string }>({ name: 'uncaptured.clearMany', sql:
+  `DELETE FROM uncaptured_roots WHERE machine_id = ?1 AND root_key IN (SELECT value FROM json_each(?2)) RETURNING machine_id` });
+const remoteless = read<[machine: string, member: string], { root_key: string; label: string }>({ name: 'uncaptured.remoteless', sql:
+  `SELECT root_key, label FROM uncaptured_roots WHERE machine_id = ?1 AND member_id = ?2 AND remote IS NULL ORDER BY root_key` });
 const held = write<[held: string, machine: string, root: string], { machine_id: string }>({ name: 'uncaptured.held', sql:
   `UPDATE uncaptured_roots SET held = ?1 WHERE machine_id = ?2 AND root_key = ?3 RETURNING machine_id` });
 const prune = write<[before: number, batch: number], { machine_id: string }>({ name: 'uncaptured.prune', sql:
@@ -66,6 +70,13 @@ export const clearUncaptured = (machineId: string, rootKey: string): Bound<{ mac
 
 /** Forget every repository of a machine that lies in one folder, by the folder's key. */
 export const clearUncapturedUnder = (machineId: string, folderKey: string): Bound<{ machine_id: string }, 'write'> => clearUnder.bind(machineId, folderKey);
+
+/** Forget each repository of a machine that `rootKeys` names. */
+export const clearUncapturedRoots = (machineId: string, rootKeys: readonly string[]): Bound<{ machine_id: string }, 'write'> => clearMany.bind(machineId, JSON.stringify(rootKeys));
+
+/** The folders with no git remote a member's machine reported and nobody answered yet, by key and folder name. */
+export const remotelessRoots = async (db: RelationalStore, machineId: string, memberId: string): Promise<Array<{ rootKey: string; label: string }>> =>
+  (await rows(db, remoteless.bind(machineId, memberId))).map(({ root_key: rootKey, label }) => ({ rootKey, label }));
 
 /** Record that a machine no longer holds a repository's capture: past its cap, or discarded with age. */
 export const heldUncaptured = (machineId: string, rootKey: string, state: Exclude<HeldState, 'held'>): Bound<{ machine_id: string }, 'write'> => held.bind(state, machineId, rootKey);

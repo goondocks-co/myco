@@ -87,7 +87,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
     needsYou: [{ key: 'sign-in:rn_mini', projectId: null, what: 'homelab-mini can’t sign in to a coding agent', why: 'Sign in to a coding agent on this runner.', at: NOW, runId: null, retryAt: null }] }),
   '/api/settings': () => Response.json({ leaves: [], taskTiers: [], embedding: null, quickJobs: { answeredBy: 'included', offered: ['included'] } }),
-  '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
+  '/api/uncaptured': () => Response.json({ items: [], groups: [], remoteless: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
   '/api/agents': () => Response.json(agents()),
   '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 0, sources: [] }),
   '/api/embedding/switch': () => Response.json({ switch: null }),
@@ -307,7 +307,7 @@ describe('Health', () => {
   it('says one count in the list and beside Health, counting the repositories not captured yet', async () => {
     server(routes({
       '/api/uncaptured': () => Response.json({ items: [{ machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: 'mem_ada', label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null }], groups: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
+        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null, place: null }], groups: [], remoteless: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });

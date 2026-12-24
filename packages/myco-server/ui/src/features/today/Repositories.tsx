@@ -5,7 +5,7 @@ import { ActionLink, Button, Dialog, DialogContent, DialogFooter, ErrorState, He
 import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-uncaptured';
 import { ApiError } from '../../lib/api';
 import { PROJECTS_PATH } from '../../routes/nav';
-import type { ConnectRefusalCode, UncapturedGroup, UncapturedList, UncapturedRootItem } from './wire';
+import type { ConnectRefusalCode, UncapturedGroup, UncapturedList, UncapturedRemoteless, UncapturedRootItem } from './wire';
 import { count, repositoryMachine, repositoryWords, waitingName } from './words';
 
 const TONE_LABEL = { warn: 'Not captured yet', bad: 'Work there isn’t being kept' } as const;
@@ -46,9 +46,14 @@ export function refusalWords(error: unknown): string {
   return 'Myco couldn’t connect it just now. Try again.';
 }
 
-/** One repository the viewer's own machine is not capturing yet: the problem, why, what is kept meanwhile, and a way to connect it. */
-export function RepositoryItem({ item, now, admin, onConnect }: {
-  item: UncapturedRootItem; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+/** Where a waiting repository lies: the folders around it that its machine named, or nothing where it named none. */
+function PlaceLine({ item }: { item: UncapturedRootItem }) {
+  return item.place === null ? null : <p className="t-meta text-muted wrap-anywhere" data-place="">…/{item.place}/{item.label}</p>;
+}
+
+/** One repository the viewer's own machine is not capturing yet: the problem, where it lies, why, what is kept meanwhile, and a way to connect it, or to stop asking about it or a folder around it. */
+export function RepositoryItem({ item, folders = [], now, admin, onConnect }: {
+  item: UncapturedRootItem; folders?: readonly UncapturedGroup[]; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const words = repositoryWords(item, now);
   // An archived project holds it: nothing connects it until an admin restores that project.
@@ -58,12 +63,14 @@ export function RepositoryItem({ item, now, admin, onConnect }: {
       <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={words.tone} label={TONE_LABEL[words.tone]} /></span>
       <div className="flex min-w-0 flex-col gap-s1">
         <p className="t-body font-medium text-ink break-words">{words.title}</p>
+        <PlaceLine item={item} />
         <p className="t-small text-muted">{words.detail} {words.held}</p>
         <p className="t-meta text-faint">{words.seen}</p>
         {archived
           ? admin && <ActionLink to={PROJECTS_PATH}>Open Projects →</ActionLink>
           : <div><Button size="sm" onClick={() => onConnect(item)}>Connect {waitingName(item)}</Button></div>}
         <DismissControls item={item} machine={repositoryMachine(item)} />
+        {folders.length > 0 && <ul className="flex flex-col gap-s1">{folders.map((folder) => <NeverAskFolder key={folder.folder.key} group={folder} />)}</ul>}
       </div>
     </li>
   );
@@ -71,7 +78,7 @@ export function RepositoryItem({ item, now, admin, onConnect }: {
 
 /** A refused dismissal in words, by what the server answered, never by its own words. */
 function dismissRefusalWords(error: unknown): string {
-  if (error instanceof ApiError && error.code === 'dismissed_list') return 'This machine’s list of dismissed repositories can’t take another. Ask again about one on the machine’s page first.';
+  if (error instanceof ApiError && error.code === 'dismissed_list') return 'This machine’s list of dismissed repositories can’t take any more. Ask again about some on the machine’s page first.';
   if (error instanceof ApiError && error.status === 404) return 'It’s no longer waiting: it was connected or dismissed already, or its machine left.';
   if (error instanceof ApiError && error.status === 400) return 'Myco couldn’t use that folder. Start it with ~/ or / and name a folder below it.';
   return 'Myco couldn’t dismiss it just now. Try again.';
@@ -105,8 +112,8 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
   );
 }
 
-/** What waits, as the viewer is asked about it: the folders that hold many, and each repository, which names those that hold it. */
-export type Waiting = Pick<UncapturedList, 'items' | 'groups'>;
+/** What waits, as the viewer is asked about it: the folders with no git remote as one a machine, each repository, and the folders around that hold many. */
+export type Waiting = Pick<UncapturedList, 'items' | 'groups' | 'remoteless'>;
 
 /** The waiting repositories past those read so far: whether there are any, and reading the next of them. */
 export interface RestOfWaiting {
@@ -125,8 +132,14 @@ function MoreWaiting({ rest, shown, total }: { rest: RestOfWaiting; shown: numbe
   </>;
 }
 
-/** The repositories asked about one by one. */
-export const loneRepositories = ({ items }: Waiting): UncapturedRootItem[] => items.filter((item) => item.groups.length === 0);
+/** The machines asked about their folders with no git remote as one: those where two or more wait. */
+export const remotelessGroups = ({ remoteless }: Pick<Waiting, 'remoteless'>): UncapturedRemoteless[] => remoteless.filter(({ repositories }) => repositories > 1);
+
+/** The repositories asked about one by one: each with a git remote, and a folder with none that waits alone on its machine. */
+export function loneRepositories(waiting: Pick<Waiting, 'items' | 'remoteless'>): UncapturedRootItem[] {
+  const grouped = new Set(remotelessGroups(waiting).map(({ machineId }) => machineId));
+  return waiting.items.filter((item) => item.remote !== null || !grouped.has(item.machineId));
+}
 
 /** How many of a group's repositories are losing work, as a sentence, or nothing when none is. */
 function losingWords(losing: number, of: number): string {
@@ -138,8 +151,8 @@ function losingWords(losing: number, of: number): string {
 /** The title "Needs you" gives two or more repositories Myco isn't capturing yet, as one line. */
 export const repositoriesTitle = ({ waiting }: UncapturedList): string => `${count(waiting.repositories, 'repository', 'repositories')} aren’t being captured yet`;
 
-/** The title of a folder that holds many waiting repositories, with the folder around it where another one asked about shares its name. */
-export const folderTitle = (group: UncapturedGroup): string => `${count(group.repositories, 'repository', 'repositories')} in ${waitingName({ label: group.folder.name, within: group.within })}`;
+/** The title of a machine's folders with no git remote. */
+export const remotelessTitle = (group: UncapturedRemoteless): string => `${count(group.repositories, 'folder')} with no git remote on ${repositoryMachine(group)}`;
 
 /** A refused choice of a folder in words, by what the server answered, never by its own words. */
 function folderRefusalWords(error: unknown): string {
@@ -148,32 +161,71 @@ function folderRefusalWords(error: unknown): string {
   return 'Myco couldn’t save that just now. Try again.';
 }
 
+/** Never ask about one folder that holds many waiting repositories, which ends it for every one there now and later. */
+function NeverAskFolder({ group }: { group: UncapturedGroup }) {
+  const dismiss = useDismissUncaptured();
+  const name = waitingName({ label: group.folder.name, within: group.within });
+  const remotes = group.repositories - group.withoutRemote;
+  return (
+    <li className="flex flex-col gap-s1" data-never-ask="">
+      <div className="flex flex-wrap items-center gap-x-s3 gap-y-s1">
+        <Button size="sm" pending={dismiss.isPending} onClick={() => dismiss.mutate({ item: group, folderKey: group.folder.key })}>Never ask about {name}</Button>
+        <span className="t-small text-muted">{group.repositories} waiting there{remotes > 0 && group.withoutRemote > 0 ? `, ${remotes} of them with a git remote` : ''}</span>
+      </div>
+      {dismiss.error !== null && <p role="alert" className="t-small text-bad">{folderRefusalWords(dismiss.error)}</p>}
+    </li>
+  );
+}
+
+const NEVER_ASK_NOTE = 'Myco stops asking about everything in that folder, now and later. To undo it, choose Change folders on the machine’s page.';
+
+/** One folder with no git remote: its name, where it lies, when an agent was last there, and what to do about it. */
+function RemotelessRow({ item, now, onConnect }: { item: UncapturedRootItem; now: number; onConnect: (item: UncapturedRootItem) => void }) {
+  const words = repositoryWords(item, now);
+  return (
+    <li className="flex flex-col gap-s1 border-t border-line pt-s2" data-repository="">
+      <p className="t-small font-medium text-ink break-words">{waitingName(item)}</p>
+      <PlaceLine item={item} />
+      <p className="t-meta text-faint">{words.seen}{item.held === 'held' ? '' : ` ${words.held}`}</p>
+      <div className="flex flex-wrap items-start gap-s2">
+        <Button size="sm" onClick={() => onConnect(item)}>Connect {waitingName(item)}</Button>
+        <DismissControls item={item} machine={repositoryMachine(item)} />
+      </div>
+    </li>
+  );
+}
+
 /**
- * The waiting repositories in one folder, as one thing that needs the viewer: never ask about the folder, which ends it
- * for every one there now and later, or show them to act on each, and the `rest` of them where nothing around it does.
+ * The folders with no git remote on one machine, as one thing that needs the viewer: dismiss them all, or show them to
+ * act on each, or on a folder that holds many of them. `rest` is those not read yet, where nothing around it reads them.
  */
-export function FolderGroup({ group, items, rest, now, admin, onConnect }: {
-  group: UncapturedGroup; items: readonly UncapturedRootItem[]; rest?: RestOfWaiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void;
+export function RemotelessGroup({ group, folders, items, rest, now, onConnect }: {
+  group: UncapturedRemoteless; folders: readonly UncapturedGroup[]; items: readonly UncapturedRootItem[]; rest?: RestOfWaiting; now: number; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const dismiss = useDismissUncaptured();
   const [open, setOpen] = useState(false);
   const title = useId();
   const tone = group.losing > 0 ? 'bad' : 'warn';
-  const machine = repositoryMachine(group);
   return (
-    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone} data-repository-folder="">
+    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone} data-remoteless="">
       <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
       <div className="flex min-w-0 flex-1 flex-col gap-s2">
-        <p id={title} className="t-body font-medium text-ink break-words">{folderTitle(group)}</p>
-        <p className="t-small text-muted">{losingWords(group.losing, group.repositories)}None of them is being captured yet on {machine}. Work there is held for {HELD_CAPTURE_TTL_DAYS} days and then discarded, whether or not Myco asks. To undo “Never ask”, choose Change folders on the machine’s page. In a folder it captures, one that can join a project by itself still does.</p>
+        <p id={title} className="t-body font-medium text-ink break-words">{remotelessTitle(group)}</p>
+        <p className="t-small text-muted">{losingWords(group.losing, group.repositories)}Myco can’t tell which project they belong to, so none is captured. Work there is held for {HELD_CAPTURE_TTL_DAYS} days and then discarded.</p>
         <div className="flex flex-wrap gap-s2">
-          <Button size="sm" aria-describedby={title} pending={dismiss.isPending} onClick={() => dismiss.mutate({ item: group, folderKey: group.folder.key })}>Never ask about this folder</Button>
+          <Button size="sm" aria-describedby={title} pending={dismiss.isPending} onClick={() => dismiss.mutate({ item: group, withoutRemote: true })}>Dismiss all {group.repositories}</Button>
           <Button size="sm" variant="ghost" aria-describedby={title} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide them' : 'Show them'}</Button>
         </div>
-        {dismiss.error !== null && <p role="alert" className="t-small text-bad">{folderRefusalWords(dismiss.error)}</p>}
+        {dismiss.error !== null && <p role="alert" className="t-small text-bad">{dismissRefusalWords(dismiss.error)}</p>}
         {open && <>
-          <ul className="flex flex-col gap-s3" aria-labelledby={title}>
-            {items.map((item) => <RepositoryItem key={item.rootKey} item={item} now={now} admin={admin} onConnect={onConnect} />)}
+          {folders.length > 0 && <div className="flex flex-col gap-s2">
+            <ul className="flex flex-col gap-s2" aria-label="Folders that hold many of them">
+              {folders.map((folder) => <NeverAskFolder key={folder.folder.key} group={folder} />)}
+            </ul>
+            <p className="t-small text-muted">{NEVER_ASK_NOTE}</p>
+          </div>}
+          <ul className="flex flex-col gap-s2" aria-labelledby={title}>
+            {items.map((item) => <RemotelessRow key={item.rootKey} item={item} now={now} onConnect={onConnect} />)}
           </ul>
           {rest !== undefined && <MoreWaiting rest={rest} shown={items.length} total={group.repositories} />}
           {rest?.hasMore !== true && items.length < group.repositories && <p className="t-small text-muted">{items.length === 0 ? 'These are older than the ones listed here.' : `These are the ${items.length} most recent.`} The machine’s page lists every one.</p>}
@@ -183,14 +235,20 @@ export function FolderGroup({ group, items, rest, now, admin, onConnect }: {
   );
 }
 
-/** Every waiting repository as the viewer is asked about it: each folder that holds many, then each of the rest. */
+/** What a machine's group of folders with no git remote shows: the ones read so far, and the folders that hold many of them. */
+export const remotelessOf = (waiting: Waiting, { machineId }: UncapturedRemoteless): { items: UncapturedRootItem[]; folders: UncapturedGroup[] } => ({
+  items: waiting.items.filter((item) => item.machineId === machineId && item.remote === null),
+  folders: waiting.groups.filter((group) => group.machineId === machineId && group.withoutRemote > 0),
+});
+
+/** Every waiting repository as the viewer is asked about it: each with a git remote by itself, then each machine's folders with none as one. */
 export function WaitingItems({ waiting, now, admin, onConnect }: { waiting: Waiting; now: number; admin: boolean; onConnect: (item: UncapturedRootItem) => void }) {
   return <>
-    {waiting.groups.map((group) => (
-      <FolderGroup key={`${group.machineId}:${group.folder.key}`} group={group} items={waiting.items.filter((item) => item.machineId === group.machineId && item.groups.includes(group.folder.key))}
-        now={now} admin={admin} onConnect={onConnect} />
+    {loneRepositories(waiting).map((item) => (
+      <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} admin={admin} onConnect={onConnect}
+        folders={waiting.groups.filter((group) => group.machineId === item.machineId && item.groups.includes(group.folder.key))} />
     ))}
-    {loneRepositories(waiting).map((item) => <RepositoryItem key={`${item.machineId}:${item.rootKey}`} item={item} now={now} admin={admin} onConnect={onConnect} />)}
+    {remotelessGroups(waiting).map((group) => <RemotelessGroup key={group.machineId} group={group} {...remotelessOf(waiting, group)} now={now} onConnect={onConnect} />)}
   </>;
 }
 
