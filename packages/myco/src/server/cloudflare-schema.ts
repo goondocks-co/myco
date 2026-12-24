@@ -4,7 +4,7 @@ import {
   claimedSql, migrationFileAfter,
 } from '@goondocks/myco-server/hosted';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { cloudflareSchemaVersion, currentTimeTravelBookmark, runCloudflareCommand, queryCloudflareDatabase, queryCloudflareDatabaseBatch, runCloudflareStatement, D1_STATEMENT_TIMEOUT_MS, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
+import { cloudflareSchemaVersion, currentTimeTravelBookmark, runCloudflareCommand, readCloudflareDatabase, queryCloudflareDatabaseBatch, runCloudflareStatement, D1_STATEMENT_TIMEOUT_MS, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { CommandFailed } from './runner.js';
 import { transientReadFailure } from './object-read.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
@@ -47,7 +47,7 @@ interface SchemaOptions extends CloudflareOptions {
 export async function admitCloudflareUpgrade(database: MaintenanceDatabase, from: number, report?: (line: string) => void): Promise<void> {
   const admission = thinLearningUpgradeAdmission(from, SERVER_SCHEMA_VERSION, line => report?.(line));
   let admitted = admission.next();
-  while (!admitted.done) admitted = admission.next(await queryCloudflareDatabase({ ...database, sql: admitted.value, timeoutMs: D1_STATEMENT_TIMEOUT_MS }) as Record<string, unknown>[]);
+  while (!admitted.done) admitted = admission.next(await readCloudflareDatabase({ ...database, sql: admitted.value, timeoutMs: D1_STATEMENT_TIMEOUT_MS }) as Record<string, unknown>[]);
 }
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -203,7 +203,7 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
     const request = { ...database, sql: step.sql, timeoutMs: D1_STATEMENT_TIMEOUT_MS };
     let rows:Record<string,unknown>[];
     try {
-      if (step.read) rows = await queryCloudflareDatabase(request) as Record<string, unknown>[];
+      if (step.read) rows = await readCloudflareDatabase(request) as Record<string, unknown>[];
       else {
         if (guardedOwner === undefined) await runCloudflareStatement(request);
         else await queryCloudflareDatabaseBatch({ ...request, sql: claimedSql(guardedOwner, step.sql) }, 2);

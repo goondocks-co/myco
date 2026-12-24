@@ -84,8 +84,6 @@ export interface LifecycleOptions extends Omit<CloudflareOptions, 'configFile' |
   overloadRetry?: OverloadRetry;
   /** Clock and backoff for the bounded Worker upload and activation retries. */
   workerRetry?: WorkerRetry;
-  /** Clock and wait for post-deploy observations. */
-  readRetry?: WorkerRetry;
   /** Clock and wait for live runner leases blocking a claim. */
   claimRetry?: WorkerRetry;
   fetchImpl?: typeof fetch;

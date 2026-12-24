@@ -101,7 +101,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   const migrationStage = !receipt.codeOnly && stageCloudflareClaimedMigrations(record, receipt, options.mycoHome);
   const bound: MaintenanceDatabase = !migrationStage ? options : {
     accountId: options.accountId, databaseName: options.databaseName, mycoHome: options.mycoHome,
-    runner: options.runner, configDir: migrationStage.dir, configFile: migrationStage.configFile,
+    runner: options.runner, readRetry: options.readRetry, configDir: migrationStage.dir, configFile: migrationStage.configFile,
   };
   const state = await readCloudflareMaintenance(bound);
   requireCloudflareUpdateState(record, receipt, state);

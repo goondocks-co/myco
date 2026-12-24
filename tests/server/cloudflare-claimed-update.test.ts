@@ -46,7 +46,7 @@ function rig() {
   const lines: string[] = [];
   const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
     oldWorker: false, noWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
-    afterProbes: [] as Response[] };
+    afterProbes: [] as Response[], unanswered: 0 };
   let probes = 0;
   const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
     serving: undefined as (() => Promise<void>) | undefined, activate: undefined as (() => void) | undefined,
@@ -60,6 +60,8 @@ function rig() {
   const eventRows = (source = db) => source.query('SELECT event_id FROM events').values().flat();
   const runner = fakeWranglerRunner({ async run(_command, args, runOptions) {
     const [product, action] = args.slice(2);
+    const reads = product === 'd1' ? args[args.indexOf('--command') + 1]!.startsWith('SELECT') : action === 'status';
+    if (faults.unanswered > 0 && reads) { faults.unanswered--; return failed('fetch failed'); }
     if (product === '--version') return okay();
     if (product === 'whoami') return json(operatorIdentity(ACCOUNT));
     if (product === 'd1' && action === 'list') return json([{ name: 'fixture', uuid: OLD }]);
@@ -152,6 +154,7 @@ function rig() {
   const placing = d1Api(() => db);
   const options = {
     placement: placing.operator, accountId: ACCOUNT, mycoHome: home, runner, report: (line: string) => lines.push(line),
+    readRetry: { now: () => clock, sleep: async (ms: number) => { clock += ms; } },
     claimRetry: { now: () => clock, sleep: async (ms: number) => { clock += ms; during.wait?.(); } },
     fetchImpl: Object.assign(async () => {
       probes++;
@@ -160,7 +163,7 @@ function rig() {
         : Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }));
     }, { preconnect: () => {} }),
   };
-  return { home, options, placing, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
+  return { home, options, placing, log, lines, faults, during, schema, claim, eventRows, get clock() { return clock; }, get probes() { return probes; },
     atPoint: () => Database.deserialize(snapshot!), get db() { return db; },
     restore(image = snapshot!) { db.close(); db = Database.deserialize(image); },
     close() { db.close(); } };
@@ -296,6 +299,23 @@ it('resumes a lost claim and bookmark answer, a partial migration, and a lost ac
     await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
     expect(f.claim()).toBeUndefined();
     expect(f.log.slice(-2)).toEqual(['rollback', `release at ${START} with ${OLD}`]);
+  } finally { f.close(); }
+});
+
+it('finishes an update whose reads pass unanswered, and names the command that resumes one whose reads stay unanswered', async () => {
+  const f = rig();
+  try {
+    f.during.point = f.during.activate = f.during.release = () => { f.faults.unanswered = 2; };
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect([f.faults.unanswered, f.claim(), f.log.filter(entry => entry === 'activate')]).toEqual([0, undefined, ['activate']]);
+
+    const point = f.atPoint();
+    f.db.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, f.claim(point)!]);
+    point.close();
+    f.during.release = () => { f.faults.unanswered = Infinity; };
+    const before = f.clock;
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('could not confirm release of the maintenance claim. Run myco server update --target cloudflare.');
+    expect(f.clock - before).toBeLessThanOrEqual(60_000);
   } finally { f.close(); }
 });
 
