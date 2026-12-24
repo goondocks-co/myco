@@ -938,7 +938,7 @@ Disposition here is about the **data class**, and separately about **migration**
 | `work_lists` | NEW | Core | Blk | The server's list of who does Myco's work, and one for each runner set apart. The server's row carries the revision every change moves and every claim checks | — |
 | `work_entries` | NEW | Core | Blk | Each entry of a list in order: an agent, its login, and its models and efforts by size of work. A removed entry is kept for 15 minutes, so it can be brought back | — |
 | `agent_models` | NEW | Core | Blk | The models and efforts last chosen for each agent, which a new entry of it starts with | — |
-| `login_health` | NEW | Core | Blk | Why a login stands down, since when and when it is tried again: once for a sealed value, by runner for a sign-in | — |
+| `login_health` | NEW | Core | Blk | Why a login stands down, since when, when it last failed and when it is tried again: once for a sealed value, by runner for a sign-in | — |
 | `entry_proofs` | NEW | Core | Blk | What a real run or a test last proved on one runner, by login, agent, model, effort and agent version | — |
 | `agent_tests` | NEW | Core | Blk | Tests of a login: which runner was asked, the steps finished, and the estimated cost the work budget counts. Kept for the budget's window | — |
 | `legacy_worker_audit` | NEW | Core, W | Blk | From schema step 81, immutable attributed receipts from when offline legacy contacts could be forgotten one by one; the route is retired and the table stays as the audit trail in portable backups | #1594, #1144 |
