@@ -2,6 +2,7 @@
 import { AGENT_WORK_TASKS, passedAgent } from '@goondocks/myco-shared/agent-work';
 import { NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, type AgentEntry, type AgentsList, type EntryStanding, type ListNotice, type LoginKind, type RunnerOnList } from '@goondocks/myco-shared/agents-list';
 import { REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
+import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { offersAgentInstalled } from '@goondocks/myco-shared/runner-fleet';
 import type { ServerEnv } from './adapters.js';
 import { entriesFor, lastWorked, loginPays, standingDown, type ListEntry, type TierChoices } from './agent-list.js';
@@ -14,7 +15,7 @@ import { readLogins } from '../db/agents/logins.js';
 import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
 
 const everyTier = (choices: TierChoices): AgentEntry['models'] => Object.fromEntries(REASONING_TIERS.map(tier => [tier, choices[tier] ?? null])) as AgentEntry['models'];
-const entryOf = (entry: ListEntry): AgentEntry => ({ id: entry.id, agent: entry.agent, loginId: entry.login.id, models: everyTier(entry.models), efforts: everyTier(entry.efforts), cannotDo: cannotDo(entry.agent) });
+const entryOf = (entry: ListEntry): AgentEntry => ({ id: entry.id, agent: entry.agent, loginId: entry.login.id, models: everyTier(entry.models), efforts: everyTier(entry.efforts) });
 
 /** How one entry stands on one runner: ready once it has worked there, and never said to be able on a stale report. */
 async function standingOf(row: WorkerFleetRow, entry: ListEntry, settings: ReadonlyMap<string, string>, login: LoginStep<true>, judged: Judged): Promise<EntryStanding> {
@@ -81,6 +82,6 @@ export async function readAgentsList(env: ServerEnv, now: number): Promise<Agent
       waiting: !row.recent || own?.length === 0 ? [] : (row.work ?? []).filter(work => work.selected === null).map(work => work.task) };
   }));
   const ownLists = [...lists.own].filter(([id]) => fleet.some(row => row.runner!.id === id));
-  return { revision: lists.revision, entries: entries.map(entryOf), ownLists: Object.fromEntries(ownLists.map(([id, own]) => [id, own.map(entryOf)])),
+  return { revision: lists.revision, entries: entries.map(entryOf), cannotDo: Object.fromEntries(Object.keys(HARNESS_CREDENTIALS).map(agent => [agent, cannotDo(agent)])), ownLists: Object.fromEntries(ownLists.map(([id, own]) => [id, own.map(entryOf)])),
     logins: await readableLogins(env, lists, [...entries, ...ownLists.flatMap(([, own]) => own)], records), runners, notices: await listNotices(env, fleet, judged, now) };
 }

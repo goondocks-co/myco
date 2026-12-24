@@ -25,12 +25,15 @@ export interface AgentsServer {
   next: 'works' | 'refused' | 'not-taken';
 }
 
+/** What each agent never takes, as the server answers it. */
+const CANNOT: Record<string, string[]> = { 'claude-code': [], codex: MERGING, opencode: [], antigravity: [] };
+
 export function agentsServer(situation: Situation, options: { now: number; runners?: ReadonlyArray<Pick<RunnerOnList, 'id' | 'name'> & Partial<RunnerOnList>>; logins?: Partial<Login>[] }): AgentsServer {
   const { now } = options;
   const hour = 3_600_000;
   const login = (id: string, kind: LoginKind, name: string, agent: string, over: Partial<Login> = {}): Login => ({ id, provider: PROVIDER[agent]!, kind, name, pays: PAYS[kind], readable: true, endsAt: null,
     masked: kind === 'token' || kind === 'api-key' ? 'sk-…4f2a' : null, lastWorkedAt: now - hour, usedBy: { entries: [], other: [] }, ...over });
-  const entry = (id: string, agent: string, loginId: string): AgentEntry => ({ id, agent, loginId, models: { ...NONE }, efforts: { ...NONE }, cannotDo: agent === 'codex' ? MERGING : [] });
+  const entry = (id: string, agent: string, loginId: string): AgentEntry => ({ id, agent, loginId, models: { ...NONE }, efforts: { ...NONE } });
   const logins: Login[] = [login('login_team', 'token', 'Team subscription', 'claude-code'), login('login_chat', 'runner-sign-in', 'ChatGPT plan', 'codex')]
     .map((each, index) => ({ ...each, ...options.logins?.[index] }));
   const known = new Map<string, AgentEntry>();
@@ -49,7 +52,7 @@ export function agentsServer(situation: Situation, options: { now: number; runne
       let left: string[] = [...AGENT_WORK_TASKS];
       const standings = mine.map((each): EntryStanding => {
         const bad = failed.has(each.loginId);
-        const takes = bad ? [] : left.filter((task) => !each.cannotDo.includes(task));
+        const takes = bad ? [] : left.filter((task) => !CANNOT[each.agent]!.includes(task));
         left = left.filter((task) => !takes.includes(task));
         const agent = each.agent === 'codex' ? 'Codex' : 'Claude Code';
         return { entryId: each.id, state: bad ? 'cannot' : 'ready', takes, since: bad ? now - 20 * 60_000 : null, lastWorkedAt: now - hour,
@@ -61,9 +64,9 @@ export function agentsServer(situation: Situation, options: { now: number; runne
     const next = entries.find((each) => !failed.has(each.loginId));
     const everywhere = runnerRows.map(({ id }) => id);
     const notice = first === undefined || next === first ? [] : [{ kind: next === undefined ? 'stopped' as const : 'moved' as const, runnerIds: everywhere, entryId: first.id, toEntryId: next?.id ?? null, since: now - 20 * 60_000,
-      billed: next !== undefined && logins.find((each) => each.id === next.loginId)?.pays === 'use', waiting: next === undefined ? [...AGENT_WORK_TASKS] : next.cannotDo }];
+      billed: next !== undefined && logins.find((each) => each.id === next.loginId)?.pays === 'use', waiting: next === undefined ? [...AGENT_WORK_TASKS] : CANNOT[next.agent]! }];
     const every = [...entries, ...Object.values(ownLists).flat()];
-    return structuredClone({ revision, entries, ownLists, runners, notices: notice,
+    return structuredClone({ revision, entries, cannotDo: CANNOT, ownLists, runners, notices: notice,
       logins: logins.filter((each) => every.some((one) => one.loginId === each.id)).map((each) => ({ ...each, usedBy: { ...each.usedBy, entries: every.filter((one) => one.loginId === each.id).map((one) => one.id) } })) });
   };
 

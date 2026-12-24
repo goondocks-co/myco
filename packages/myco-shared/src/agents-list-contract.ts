@@ -4,7 +4,7 @@ import { LOGIN_KINDS } from './agents-list.js';
 
 const tiers = z.strictObject({ low: z.nullable(z.string()), default: z.nullable(z.string()), high: z.nullable(z.string()) });
 const passed = z.strictObject({ agent: z.nullable(z.string()), reason: z.string(), words: z.string() });
-const entry = z.strictObject({ id: z.string(), agent: z.string(), loginId: z.string(), models: tiers, efforts: tiers, cannotDo: z.array(z.string()) });
+const entry = z.strictObject({ id: z.string(), agent: z.string(), loginId: z.string(), models: tiers, efforts: tiers });
 const login = z.strictObject({
   id: z.string(), provider: z.string(), kind: z.enum(LOGIN_KINDS), name: z.string(), pays: z.enum(['plan', 'use', 'unknown']),
   masked: z.nullable(z.string()), readable: z.boolean(), endsAt: z.nullable(z.number()), lastWorkedAt: z.nullable(z.number()),
@@ -23,7 +23,7 @@ const notice = z.strictObject({
   since: z.number(), billed: z.boolean(), waiting: z.array(z.string()),
 });
 const answer: z.ZodMiniObject & { _zod: { output: AgentsList } } = z.strictObject({
-  revision: z.number(), entries: z.array(entry), ownLists: z.record(z.string(), z.array(entry)),
+  revision: z.number(), entries: z.array(entry), cannotDo: z.record(z.string(), z.array(z.string())), ownLists: z.record(z.string(), z.array(entry)),
   logins: z.array(login), runners: z.array(runner), notices: z.array(notice),
 });
 

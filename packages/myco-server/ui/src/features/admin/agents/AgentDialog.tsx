@@ -140,9 +140,8 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
           <ChoiceGroup legend="Which agent?">
             {Object.keys(HARNESS_CREDENTIALS).map((id) => {
               const found = able(id);
-              const cannotDo = [...list.entries, ...Object.values(list.ownLists).flat()].find((entry) => entry.agent === id)?.cannotDo;
               return <Choice key={id} name="agent" value={id} title={harnessLabel(id)} picked={agent === id} disabled={found.length === 0} onPick={() => { setAgent(id); setChoice(null); }}
-                detail={found.length === 0 ? unableWords(id) : `Found on ${listed(found.map((runner) => runner.name))}.${cannotDo === undefined ? '' : ` ${canDoWords(cannotDo)}`}`} />;
+                detail={found.length === 0 ? unableWords(id) : `Found on ${listed(found.map((runner) => runner.name))}. ${canDoWords(list.cannotDo[id] ?? [])}`} />;
             })}
           </ChoiceGroup>
           <DialogFooter>

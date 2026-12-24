@@ -66,7 +66,7 @@ export function AgentList({ list, scope, works, changes, onTask }: ListProps) {
                       {standing.problems.map((words) => <p key={words}>{words}</p>)}
                       <p>{[
                         standing.problems.length > 0 && !standing.doing || standing.lastWorkedAt === null ? null : `Last worked ${whenWithTime(standing.lastWorkedAt, now)}.`,
-                        canDoWords(entry.cannotDo), standing.also,
+                        canDoWords(list.cannotDo[entry.agent] ?? []), standing.also,
                       ].filter((part) => part !== null).join(' ')}</p>
                       {ends !== null && <p className="text-warn">{ends}</p>}
                     </div>

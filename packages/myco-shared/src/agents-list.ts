@@ -40,8 +40,6 @@ export interface AgentEntry {
   loginId: string;
   models: Record<ReasoningTier, string | null>;
   efforts: Record<ReasoningTier, string | null>;
-  /** Kinds of work this agent never takes, by task. */
-  cannotDo: string[];
 }
 
 /** `ready` has worked there with this login, models and agent version; `untested` has not; `unknown` has no fresh report. */
@@ -92,6 +90,8 @@ export interface AgentsList {
   /** Moves with every change of an entry, its order or its login. A write carries the revision it started from. */
   revision: number;
   entries: AgentEntry[];
+  /** Kinds of work each agent never takes, by task: for every agent that could be listed. */
+  cannotDo: Record<string, string[]>;
   /** A runner's own list, by runner id. An empty one means no agent work there. */
   ownLists: Record<string, AgentEntry[]>;
   logins: Login[];

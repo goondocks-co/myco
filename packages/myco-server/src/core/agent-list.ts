@@ -102,8 +102,8 @@ export function standingDown(list: Pick<RunnerList, 'runnerId' | 'health'>, logi
 
 export const recheckDue = (health: LoginHealth, now: number): boolean => health.retryAt <= now && !health.probing;
 
-/** Who pays, as far as it is known: a sign-in may be a plan or a metered account. */
-export const loginPays = (kind: LoginKind | null): LoginPays => kind === 'token' ? 'plan' : kind === 'api-key' ? 'use' : 'unknown';
+/** Who pays, as far as it is known: Myco's own sign-in on a runner is made with a plan, and a machine's may be a plan or a metered account. */
+export const loginPays = (kind: LoginKind | null): LoginPays => kind === 'token' || kind === 'runner-sign-in' ? 'plan' : kind === 'api-key' ? 'use' : 'unknown';
 
 /** Agents whose own sign-in a person can approve elsewhere, so a runner can hold one. */
 const RUNNER_SIGN_IN_AGENTS: readonly string[] = ['codex'];

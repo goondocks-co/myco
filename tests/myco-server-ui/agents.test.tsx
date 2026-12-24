@@ -193,7 +193,7 @@ describe('the list of who does Myco’s work', () => {
 describe('how an entry stands, in words', () => {
   const on = (id: string, state: 'ready' | 'cannot' | 'untested', connected = true): RunnerOnList => ({ id, name: id, connected, ownList: false, waiting: [], agents: [], hands: [], standings: [
     { entryId: 'e', state, since: null, lastWorkedAt: null, takes: state === 'ready' ? ['extract-curate'] : [], problem: state === 'cannot' ? { agent: 'codex', reason: 'agent_missing:codex', words: 'Codex isn’t installed.' } : null }] });
-  const entry = { id: 'e', agent: 'codex', loginId: 'l', models: { low: null, default: null, high: null }, efforts: { low: null, default: null, high: null }, cannotDo: [] };
+  const entry = { id: 'e', agent: 'codex', loginId: 'l', models: { low: null, default: null, high: null }, efforts: { low: null, default: null, high: null } };
   const words = (...runners: RunnerOnList[]) => { const { chips, problems } = standingOf(entry, runners, { works: true, now: NOW }); return [...chips.map((chip) => chip.words), ...problems]; };
 
   it('names runners only where they differ, and never calls an untried entry ready', () => {
