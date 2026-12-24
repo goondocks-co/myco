@@ -1068,7 +1068,7 @@ describe('Connections', () => {
     }));
     mount('/settings/connections');
     const login = await waitFor(() => connection('Team subscription'));
-    expect(login.textContent).toContain('Used by Claude Code and quick jobs. Covered by the plan.');
+    expect(login.textContent).toContain('Used by Claude Code and quick jobs. Uses a Claude account.');
     expect(login.textContent).toContain('Claude Code’s login has ended.');
     const label = SECRET_SLOTS.find((slot) => slot.name === 'openai')!.label;
     const key = await waitFor(() => connection(`${label} key`));

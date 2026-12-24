@@ -11,8 +11,8 @@ import type { PassedAgent } from './agent-work.js';
  */
 export const LOGIN_KINDS = ['token', 'api-key', 'runner-sign-in', 'machine-sign-in'] as const;
 export type LoginKind = (typeof LOGIN_KINDS)[number];
-/** Who pays, as far as it is known: a machine's sign-in may be a plan or a metered key. */
-export type LoginPays = 'plan' | 'use' | 'unknown';
+/** How a login is billed, as far as its kind says: an API key for its use. An account can be on a plan, billed for use, or both. */
+export type LoginPays = 'use' | 'unknown';
 
 /** A login as an administrator reads it. */
 export interface Login {

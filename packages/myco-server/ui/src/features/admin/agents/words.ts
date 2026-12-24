@@ -14,9 +14,13 @@ import { listed, sinceWords, whenWithTime } from '../../today/words';
 
 export const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
-export const PAYS_WORDS: Readonly<Record<LoginPays, string>> = {
-  plan: 'covered by the plan', use: 'billed for use', unknown: 'by whoever is signed in there',
-};
+const ACCOUNT: Readonly<Record<string, string>> = { anthropic: 'a Claude account', openai: 'a ChatGPT account' };
+type HeldLogin = Pick<Login, 'kind' | 'provider'>;
+/** A login beside its name in a sentence. How an account is billed is not said, because Myco can't know it. */
+export const loginIs = (login: HeldLogin): string => login.kind === 'machine-sign-in' ? 'by whoever is signed in there'
+  : login.kind === 'api-key' ? 'billed for use' : ACCOUNT[login.provider] ?? 'an account';
+/** What a login uses, on its own row. */
+export const loginUses = (login: HeldLogin): string => login.kind === 'machine-sign-in' ? loginIs(login) : `uses ${login.kind === 'api-key' ? 'an API key' : loginIs(login)}`;
 
 /** Kinds of work as one phrase: "merging notes and plans", "the code map and merging notes and plans". */
 export function kindsWords(tasks: readonly string[]): string {
@@ -108,13 +112,13 @@ export function standingOf(entry: AgentEntry, runners: readonly RunnerOnList[], 
   };
 }
 
-/** Who pays for the login that took over on a runner, in words, or null while the list is not read or doesn't say. */
-export function takenOverPays(list: AgentsList | undefined, moved: { runnerId: string; to: string; toLogin: string }): string | null {
+/** What the login that took over on a runner is, in words, or null while the list is not read or doesn't say. */
+export function takenOverLogin(list: AgentsList | undefined, moved: { runnerId: string; to: string; toLogin: string }): string | null {
   if (list === undefined) return null;
   const own = list.runners.find((runner) => runner.id === moved.runnerId)?.ownList === true;
   const logins = entriesOf(list, own ? moved.runnerId : null).filter((entry) => entry.agent === moved.to).map((entry) => loginOf(list, entry));
-  const pays = new Set(logins.filter((login) => login?.name === moved.toLogin).map((login) => login!.pays));
-  return pays.size === 1 ? PAYS_WORDS[[...pays][0]!] : null;
+  const said = new Set(logins.filter((login) => login?.name === moved.toLogin).map((login) => loginIs(login!)));
+  return said.size === 1 ? [...said][0]! : null;
 }
 
 /** The rule work follows, above the list it is about. */
@@ -150,7 +154,7 @@ export function noticeWords(notice: ListNotice, list: AgentsList, now: number): 
     title: `${toName} took over from ${fromName}${on} ${whenWithTime(notice.since, now)}`,
     text: [
       problem ?? null,
-      login === undefined ? null : `Work now uses ${login.name}, ${notice.billed ? PAYS_WORDS.use : PAYS_WORDS[login.pays]}.`,
+      login === undefined ? null : `Work now uses ${login.name}, ${loginIs(login)}.`,
       notice.waiting.length === 0 ? null : `${capital(kindsWords(notice.waiting))} waits, because ${toName} can’t do it.`,
     ].filter((part) => part !== null).join(' '),
   };
@@ -193,16 +197,16 @@ export function loginChoices(agent: string, runners: readonly RunnerOnList[], lo
       : login.kind === 'api-key' ? login.provider === declared.provider && accepts.includes('api-key')
       : used.some((entry) => entry.agent === agent && entry.loginId === login.id));
   const kinds: LoginChoice[] = [
-    ...(accepts.includes('subscription') ? [{ id: 'token', kind: 'token' as const, pays: 'plan' as const, title: 'A Claude subscription', name: 'Claude subscription', detail: 'Covered by the plan. Lasts one year.',
+    ...(accepts.includes('subscription') ? [{ id: 'token', kind: 'token' as const, pays: 'unknown' as const, title: 'A Claude subscription', name: 'Claude subscription', detail: 'Uses that account. Lasts one year.',
       paste: { label: 'Token', how: 'On a computer signed in to that subscription, run this and paste what it prints.', command: 'claude setup-token' } }] : []),
-    ...(declared.provider === 'openai' ? [{ id: 'runner-sign-in', kind: 'runner-sign-in' as const, pays: 'plan' as const, title: 'A ChatGPT plan', name: 'ChatGPT plan', detail: 'Covered by the plan. Myco gets a sign-in of its own, apart from yours.' }] : []),
+    ...(declared.provider === 'openai' ? [{ id: 'runner-sign-in', kind: 'runner-sign-in' as const, pays: 'unknown' as const, title: 'A ChatGPT plan', name: 'ChatGPT plan', detail: 'Uses that account. Myco gets a sign-in of its own, apart from yours.' }] : []),
     ...(accepts.includes('api-key') ? [{ id: 'api-key', kind: 'api-key' as const, pays: 'use' as const, title: `${capital(article(provider))} ${provider} API key`, name: `${provider} API key`,
       detail: declared.provider === 'openai' ? `Billed for use. The monthly credits that come with ChatGPT don’t cover ${name}.` : 'Billed for use.', paste: { label: 'API key', how: null } }] : []),
     { id: 'machine-sign-in', kind: 'machine-sign-in', pays: 'unknown', title: `The ${short} sign-in already on ${where}`, name: `${short} sign-in on ${where}`, detail: 'Nothing to enter. It stops when that sign-in ends.' },
   ];
   return [
     ...logins.filter(fits).map((login): LoginChoice => ({ id: `saved:${login.id}`, kind: login.kind, pays: login.pays, title: login.name, name: login.name, saved: login,
-      detail: `Already here${login.masked === null ? '' : `, ${login.masked}`}. ${capital(PAYS_WORDS[login.pays])}.` })),
+      detail: `Already here${login.masked === null ? '' : `, ${login.masked}`}. ${capital(loginUses(login))}.` })),
     ...kinds.filter((choice) => hands.has(choice.kind)),
   ];
 }

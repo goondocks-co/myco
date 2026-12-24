@@ -7,7 +7,7 @@ import { harnessLabel } from '../../../lib/harness';
 import { listed, whenWithTime } from '../../today/words';
 import { AgentDialog, type AgentTask } from '../agents/AgentDialog';
 import { useListChanges } from '../agents/use-list-changes';
-import { capital, endWords, entriesOf, loginIsTheProblem, PAYS_WORDS } from '../agents/words';
+import { capital, endWords, entriesOf, loginIsTheProblem, loginUses } from '../agents/words';
 import { ConnectionRow } from './ConnectionRow';
 import type { SecretRow } from './wire';
 
@@ -48,7 +48,7 @@ export function LoginRows({ list }: { list: AgentsList }) {
             key={login.id}
             kind="login"
             label={login.name}
-            use={`Used by ${listed(used)}. ${capital(PAYS_WORDS[login.pays])}. ${login.lastWorkedAt === null ? 'Not tried yet.' : `Last worked ${whenWithTime(login.lastWorkedAt, now)}.`}`}
+            use={`Used by ${listed(used)}. ${capital(loginUses(login))}. ${login.lastWorkedAt === null ? 'Not tried yet.' : `Last worked ${whenWithTime(login.lastWorkedAt, now)}.`}`}
             status={problem !== null ? { words: 'Can’t be used', tone: 'bad' } : login.lastWorkedAt === null ? { words: 'Not tried yet', tone: 'neutral' } : { words: 'Working', tone: 'ok' }}
             note={<>
               {login.masked !== null && <p className="t-mono">{login.masked}</p>}

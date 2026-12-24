@@ -114,7 +114,6 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
 
   const tried = test?.choice ?? null;
   const billed = tried !== null && tried.pays === 'use' && result !== undefined && !entries.some((entry) => entry.loginId === result.loginId);
-  const firstBilled = !list.logins.some((login) => login.pays === 'use' && login.id !== result?.loginId && entries.some((entry) => entry.loginId === login.id));
   const replaced = (entry: AgentEntry): boolean => task.mode !== 'add' && (entry.id === task.entry.id || (task.everywhere === true && entry.agent === task.entry.agent && entry.loginId === task.entry.loginId));
   const save = async () => {
     if (agent === null || test === null || tried === null) return;
@@ -208,7 +207,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
             </ChoiceGroup>
           )}
           {worked && billed && <p className="t-small text-warn" data-billed="">
-            {`${firstBilled ? 'This is the first login here that is billed for use.' : 'This login is billed for use.'} When work reaches it, on ${listed(runners.map((runner) => runner.name))}, it costs money without asking again.`}
+            {`An API key is billed for use. When work reaches it, on ${listed(runners.map((runner) => runner.name))}, it costs money without asking again.`}
           </p>}
           {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
           <DialogFooter>

@@ -12,7 +12,7 @@ import { listedModels, modelWords } from './models';
 import { listed, whenWithTime } from '../../today/words';
 import type { AgentTask } from './AgentDialog';
 import { kept, type useListChanges } from './use-list-changes';
-import { canDoWords, doerOn, endWords, entriesOf, entryName, loginOf, PAYS_WORDS, runnersOf, standingOf } from './words';
+import { canDoWords, doerOn, endWords, entriesOf, entryName, loginOf, loginUses, runnersOf, standingOf } from './words';
 
 interface ListProps {
   list: AgentsList;
@@ -61,7 +61,7 @@ export function AgentList({ list, scope, works, changes, onTask }: ListProps) {
                       {standing.chips.map((chip) => <StatusChip key={chip.words} tone={chip.tone}>{chip.words}</StatusChip>)}
                     </div>
                     <p className="t-body text-ink break-words" data-entry-login="">{login === undefined ? <span className="text-bad">Its login is gone. Give it a new one.</span>
-                      : <>{login.name} <span className="t-small text-muted">· {PAYS_WORDS[login.pays]}</span></>}</p>
+                      : <>{login.name} <span className="t-small text-muted">· {loginUses(login)}</span></>}</p>
                     <div className="max-w-measure t-small text-muted" data-entry-standing="">
                       {standing.problems.map((words) => <p key={words}>{words}</p>)}
                       <p>{[

@@ -8,7 +8,7 @@ import { AGENTS_ADDRESS } from '../../../routes/nav';
 import { kept, useListChanges } from './use-list-changes';
 import { SCHEDULE_LEAF } from './WhenItWorks';
 import { runnerNowWords } from './WhereItRuns';
-import { entriesOf, loginOf, ownListAnchor, PAYS_WORDS, standingOf, waitingWords } from './words';
+import { entriesOf, loginOf, loginUses, ownListAnchor, standingOf, waitingWords } from './words';
 
 /**
  * Which list a runner follows and how it stands there, for an administrator. The runner can be given a list of its own
@@ -68,7 +68,7 @@ export function RunnerStandings({ list, runner, works }: { list: AgentsList; run
               <span className="t-small text-ink">{index + 1}. {harnessLabel(entry.agent)}</span>
               {standing.chips.map((chip) => <StatusChip key={chip.words} tone={chip.tone}>{chip.words}</StatusChip>)}
             </div>
-            <span className="t-small text-muted break-words">{login === undefined ? 'Its login is gone. Give it a new one.' : `${login.name} · ${PAYS_WORDS[login.pays]}`}</span>
+            <span className="t-small text-muted break-words">{login === undefined ? 'Its login is gone. Give it a new one.' : `${login.name} · ${loginUses(login)}`}</span>
             {standing.problems.map((words) => <p key={words} className="max-w-measure t-small text-bad">{words}</p>)}
           </li>
         );

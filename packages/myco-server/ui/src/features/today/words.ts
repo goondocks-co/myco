@@ -242,8 +242,8 @@ const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, 
 
 type TookOver = Extract<AttentionItem, { kind: 'agent_took_over' }>;
 
-/** One item in words. `paysWords` says who pays for a login that took over, where the reader knows. */
-export function attentionWords(item: AttentionItem, now: number, projectName: (projectId: string) => string | null, paysWords: (item: TookOver) => string | null = () => null): NeedsYouWords {
+/** One item in words. `loginWords` says what a login that took over is, where the reader knows. */
+export function attentionWords(item: AttentionItem, now: number, projectName: (projectId: string) => string | null, loginWords: (item: TookOver) => string | null = () => null): NeedsYouWords {
   const inProject = (projectId: string) => {
     const name = projectName(projectId);
     return name === null ? 'In a project you can’t see here.' : `In ${name}.`;
@@ -334,10 +334,10 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'agent_took_over': {
       const named = (agent: string, login: string) => (item.from === item.to ? `${harnessLabel(agent)} (${login})` : harnessLabel(agent));
       const [from, to] = [named(item.from, item.fromLogin), named(item.to, item.toLogin)];
-      const pays = paysWords(item);
+      const login = loginWords(item);
       return {
         title: item.since === null ? `${to} has taken over from ${from} on ${item.runnerName}` : `${to} took over from ${from} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
-        detail: `${item.words} Work now uses ${item.toLogin}, ${pays === null ? '' : `${pays}, `}instead of ${item.fromLogin}. This is for ${listed(item.tasks.map(agentWorkKind))}.`,
+        detail: `${item.words} Work now uses ${item.toLogin}, ${login === null ? '' : `${login}, `}instead of ${item.fromLogin}. This is for ${listed(item.tasks.map(agentWorkKind))}.`,
         action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     }

@@ -136,7 +136,7 @@ for (const viewport of VIEWS) {
       const { page } = opened;
       try {
         const login = page.locator('[data-connection="login"]').filter({ hasText: 'Team subscription' });
-        await expect(login).toContainText('Used by Claude Code. Covered by the plan.');
+        await expect(login).toContainText('Used by Claude Code. Uses a Claude account.');
         await expect(login).toContainText('Claude Code’s login has ended.');
         await expect(login.getByRole('button', { name: /^Replace/ })).toBeVisible();
         await page.waitForLoadState('networkidle');
@@ -181,7 +181,7 @@ for (const viewport of VIEWS) {
         try {
           const standings = page.getByRole('list', { name: 'Who does Myco’s work on homelab-mini' }).getByRole('listitem');
           await expect(standings.first()).toContainText('Claude Code’s login has ended.');
-          await expect(standings.last()).toContainText('OpenAI API key · billed for use');
+          await expect(standings.last()).toContainText('OpenAI API key · uses an API key');
           await expect(page.getByRole('link', { name: 'Change it in Settings › Agents' })).toHaveAttribute('href', '/settings');
           await page.waitForLoadState('networkidle');
           await check(page, viewport, mode, name);
