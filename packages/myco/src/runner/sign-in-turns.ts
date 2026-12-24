@@ -92,8 +92,8 @@ function standing({ pid, born }: StartedAgent): 'gone' | 'proven' | 'unproven' {
   return presenceOf(pid) === 'absent' && !groupAlive(pid) ? 'gone' : 'unproven';
 }
 
-/** Whether the group of an agent that was proven is still its own: its leader is that process, or has gone and left members that keep the number. */
-const stillOurs = (agent: StartedAgent): boolean => standing(agent) === 'proven' || (presenceOf(agent.pid) === 'absent' && groupAlive(agent.pid));
+/** Whether the group of an agent that was proven is still its own: its leader is that process, or has gone and left members that keep the number, which Windows, having no groups, never does. */
+const stillOurs = (agent: StartedAgent): boolean => standing(agent) === 'proven' || (process.platform !== 'win32' && presenceOf(agent.pid) === 'absent' && groupAlive(agent.pid));
 
 /** The agents started on one turn, kept on disk by whoever holds it. */
 class TurnRecord implements StartWitness {

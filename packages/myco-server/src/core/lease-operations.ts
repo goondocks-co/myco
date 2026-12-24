@@ -38,7 +38,8 @@ export const leaseOperations = {
     if (lease.standing !== 'held') return { stored: false, reason: STEP_ATTEMPT_UNHELD };
     const mask = await captureMask({ db, wrappingKey });
     const steps = page.steps.map((step) => ({ ...step, ...maskFields(mask, { ...step }, STEP_TEXT) }));
-    const shapes = Object.fromEntries(Object.entries(page.unrecognized.shapes).map(([shape, count]) => [mask(shape), count]));
+    const shapes: Record<string, number> = {};
+    for (const [shape, count] of Object.entries(page.unrecognized.shapes)) { const masked = mask(shape); shapes[masked] = (shapes[masked] ?? 0) + count; }
     return storeStepPage(db, { projectId: lease.projectId }, lease.runId, { ...page, steps, unrecognized: { ...page.unrecognized, shapes } }, worker, now);
   },
 };
