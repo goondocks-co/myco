@@ -15,7 +15,7 @@ import { RUN_SIGN_INS_ANCHOR, runPath, runnerPath } from '../../routes/nav';
 import { WorkTabs } from '../work/WorkTabs';
 import { AdminPage, AdminSection, useAnchorScroll } from '../admin/AdminFrame';
 import { RunCredentials } from '../admin/people/PeoplePage';
-import { taskWords } from '../admin/workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { runErrorWords, shortTime } from '../work/words';
 import { collapseQuietRuns, quietRunsWords } from './quiet-runs';
 import { gapReading, gapsOf, presenceOf, slicesOf, type Presence, type QuietSpell, type RunsWindow } from './timeline';
@@ -59,7 +59,6 @@ const DIMENSIONS: ReadonlyArray<{ value: Dimension; label: string; param: string
 const FILTERS = ['outcome', ...DIMENSIONS.flatMap((d) => [d.param, d.none])];
 /** The project choice that reads every project: `*` is never a project id's character. */
 const ALL_PROJECTS = '*';
-const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 
 /** A failure group's name in the reader's words. */
@@ -68,7 +67,7 @@ function groupWords(dimension: Dimension, group: Pick<FailureGroup, 'key' | 'nam
   if (dimension === 'cause') return runErrorWords(group.key);
   if (dimension === 'runner') return group.name ?? 'A runner no longer registered';
   if (dimension === 'agent') return harnessLabel(group.key);
-  return capital(taskWords(group.key));
+  return taskWords(group.key).name;
 }
 
 /** How a group's failures compare with the window before: new, up, down or the same. */
@@ -181,7 +180,7 @@ function RunRow({ run, now }: { run: FinishedRun; now: number }) {
   return (
     <li className="flex items-center" data-runs-run={outcomeOf(run.result)}>
       <ListRow className="flex-1" to={runPath(run.projectId, run.runId)} leading={<HealthDot tone={outcome.tone} label={outcome.words} />}
-        title={`${capital(taskWords(run.task))}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
+        title={`${taskWords(run.task).name}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
         meta={[run.dryRun ? 'Preview: nothing was changed' : outcome.words, run.errorCode === null || !['failed','interrupted'].includes(outcomeOf(run.result)) ? null : storedRunFailureWords(run.errorCode, run.harness, run.fallbackQueued) ?? runErrorWords(run.errorCode, null, null, run.interruptionMachine ?? run.runner?.name ?? null, run.result === 'interrupted' ? 'skipped' : 'failed'), run.harness === null ? null : harnessLabel(run.harness), run.payment === undefined ? null : runPaymentWords(run.payment), `finished ${shortTime(run.completedAt, now)}`].filter((part) => part !== null).join(' · ')} wrap />
       {run.runner !== null && <Link to={runnerPath(run.runner.id)} className="shrink-0 px-s3 t-small">{run.runner.name ?? 'Its runner'}</Link>}
     </li>

@@ -180,8 +180,9 @@ export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: n
   const spent = budget?.automaticUsd == null ? null : budget.automaticUsd + (budget.manualUsd ?? 0);
   const ready = status.dueSessions > 0 || status.turnsAwaitingCards > 0 || status.state === 'building';
   const parts = [
-    `${n(status.dueSessions, 'session')} ready to learn (${n(status.dueCards, 'summary', 'summaries')} to learn from)`,
-    `${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized`,
+    ...(ready ? [] : ['Nothing is waiting to be learned']),
+    ...(status.dueSessions > 0 || status.state === 'building' ? [`${n(status.dueSessions, 'session')} ready to learn (${n(status.dueCards, 'summary', 'summaries')} to learn from)`] : []),
+    ...(status.turnsAwaitingCards > 0 || status.state === 'building' ? [`${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized`] : []),
     ...(status.partialTurns > 0 ? [`${n(status.partialTurns, 'turn')} summarized from only part of the turn`] : []),
     ...(status.awaitingPublication > 0 ? [`${n(status.awaitingPublication, 'session')} waiting to become readable`] : []),
     ...(ready && waitingForSignIn ? ['waiting for a runner that can sign in'] : []),

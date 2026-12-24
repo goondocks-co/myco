@@ -179,7 +179,7 @@ describe('Health', () => {
     expect(line('learning')).toContain('Last learning completed 2 min ago.');
     expect(line('learning')).toContain(STATUS.learning.line);
     expect(line('learning')).toContain('3 transcripts (4.0 KB) waiting to be read into sessions.');
-    expect(line('learning')).toContain('Running now: learning. 1,297 older sessions are kept as a record and were not learned.');
+    expect(line('learning')).toContain('Running now: learning from sessions. 1,297 older sessions are kept as a record and were not learned.');
     expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
     expect(line('budget')).toContain('$2.00 counts against it now');
     expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB of 10 GB, with 9.6 GB left.Yes');
@@ -264,9 +264,9 @@ describe('Health', () => {
     expect(line('database').textContent).toContain('Answering, at the version this server expects (57).');
     expect(line('database').textContent).toContain('Integrity check found a problem.');
     expect(line('learning').textContent).toContain('Last learning completed 2 min ago.');
-    expect(line('learning').textContent).toContain('3 learning attempts failed.');
+    expect(line('learning').textContent).toContain('3 learning runs failed.');
     expect(line('sessions').textContent).toContain('Quiet since then. Last capture received 2 days ago');
-    expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning attempts failed')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning runs failed')).toBeNull();
   });
 
   it('gives No when any line is No, Needs attention when any is unsure, Checking while a read has yet to answer, and Yes only when all are Yes', () => {

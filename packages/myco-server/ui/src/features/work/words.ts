@@ -17,7 +17,7 @@ import { causeSentence, count, sinceWords, when } from '../today/words';
 import { memberLabel } from '../../lib/member-name';
 import type { CapabilityOffRefusal, DailyLimitRefusal, FreshNeedsAdminRefusal, RunFields, RunOutcomeCounts, RunWorker } from './wire';
 import { clockWords } from '@goondocks/myco-shared/time-words';
-import { ADDITIONAL_WORK_COPY } from './task-copy';
+import { taskDoing, taskVerb, taskWords, type TaskWords } from '@goondocks/myco-shared/task-words';
 
 /** The task behind each kind of work. */
 export const KIND_TASKS: Readonly<Record<OutcomeKind, string>> = {
@@ -39,30 +39,12 @@ export function kindOf(task: string | null): OutcomeKind | null {
   return task === null ? null : TASK_KINDS.get(task) ?? null;
 }
 
-/** A kind as the outcome filter names it. */
-export const KIND_WORDS: Readonly<Record<OutcomeKind, string>> = {
-  learn: 'Learning',
-  title: 'Titles',
-  map: 'Code map',
-  seed: 'Learning from the code',
-  card: ADDITIONAL_WORK_COPY.card.name,
-  'spore-curation': ADDITIONAL_WORK_COPY['spore-curation'].name,
-  'plan-curation': ADDITIONAL_WORK_COPY['plan-curation'].name,
-};
+/** What the pages call a kind of work and what a run of it did. */
+export const kindWords = (kind: OutcomeKind): TaskWords => taskWords(KIND_TASKS[kind]);
 
 /** What one run of a kind is called, and more than one: "learning run", "learning runs". */
-const RUN_NOUN: Readonly<Record<OutcomeKind, readonly [string, string]>> = {
-  learn: ['learning run', 'learning runs'],
-  title: ['titling run', 'titling runs'],
-  map: ['code map update', 'code map updates'],
-  seed: ['run over the code', 'runs over the code'],
-  card: ['turn-card run', 'turn-card runs'],
-  'spore-curation': ['spore curation run', 'spore curation runs'],
-  'plan-curation': ['plan curation run', 'plan curation runs'],
-};
-
 export function runNoun(kind: OutcomeKind | null, n = 1): string {
-  const [one, many] = kind === null ? ['run', 'runs'] : RUN_NOUN[kind];
+  const [one, many] = taskWords(kind === null ? null : KIND_TASKS[kind]).run;
   return n === 1 ? one : many;
 }
 
@@ -94,55 +76,48 @@ export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
   const queued = c.runs?.queued ?? 0;
   const completed = c.runs?.completed ?? Math.max(0, c.finished - c.failed);
   const skipped = c.runs?.skipped ?? 0;
+  const words = kindWords(kind);
+  const made = producedWords(kind, c);
+  if (made !== null) return made;
+  if (liveCount > 0) return `${taskDoing(words)} now`;
+  if (queued > 0) return `Waiting to ${taskVerb(words)}`;
+  if (c.failed > 0 && c.failed === c.finished) return `Couldn’t ${taskVerb(words)}`;
+  if (completed > 0) return NOTHING_NEW[kind];
+  if (skipped > 0) return `${taskDoing(words)} was held off`;
+  return kind === 'map' && (c.alreadyCurrent ?? 0) > 0 ? 'The code map was already current' : `${taskDoing(words)} hasn’t run yet`;
+}
+
+/** What the runs of a kind made, or null when they made nothing. */
+function producedWords(kind: OutcomeKind, c: OutcomeCounts): string | null {
   switch (kind) {
-    case 'learn':
-      if (c.spores > 0) return `Learned ${count(c.spores, 'spore')}${c.sessions > 0 ? ` from ${count(c.sessions, 'session')}` : ''}`;
-      if (liveCount > 0) return 'Learning from recent sessions now';
-      if (queued > 0) return 'Waiting to learn from recent sessions';
-      if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t learn from recent sessions';
-      if (completed > 0) return 'Read new sessions and found nothing new to keep';
-      return skipped > 0 ? 'Learning was held off' : 'Learning hasn’t run yet';
-    case 'seed':
-      if (c.spores > 0) return `Learned ${count(c.spores, 'spore')} from the project’s code`;
-      if (liveCount > 0) return 'Learning from the project’s code now';
-      if (queued > 0) return 'Waiting to learn from the project’s code';
-      if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t learn from the project’s code';
-      if (completed > 0) return 'Read the project’s code and found nothing new to keep';
-      return skipped > 0 ? 'Learning from the code was held off' : 'Learning from the code hasn’t run yet';
-    case 'title':
-      if (c.sessions > 0) return `Titled and summarized ${count(c.sessions, 'session')}`;
-      if (liveCount > 0) return 'Titling sessions now';
-      if (queued > 0) return 'Waiting to title sessions';
-      if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t title sessions';
-      if (completed > 0) return 'Checked for sessions to title; none needed one';
-      return skipped > 0 ? 'Titling was held off' : 'Titling hasn’t run yet';
-    case 'map':
-      if (c.maps > 0) return `Updated the code map ${times(c.maps)}`;
-      if (liveCount > 0) return 'Updating the code map now';
-      if (queued > 0) return 'Waiting to update the code map';
-      if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t update the code map';
-      if (completed > 0) return 'Checked the code map; nothing to change';
-      if (skipped > 0) return 'The code map update was held off';
-      return (c.alreadyCurrent ?? 0) > 0 ? 'The code map was already current' : 'The code map hasn’t been updated yet';
+    case 'learn': return c.spores > 0 ? `Learned ${count(c.spores, 'spore')}${c.sessions > 0 ? ` from ${count(c.sessions, 'session')}` : ''}` : null;
+    case 'seed': return c.spores > 0 ? `Learned ${count(c.spores, 'spore')} from the code` : null;
+    case 'title': return c.sessions > 0 ? `Titled and summarized ${count(c.sessions, 'session')}` : null;
+    case 'map': return c.maps > 0 ? `${kindWords(kind).did} ${times(c.maps)}` : null;
     case 'card':
     case 'spore-curation':
-    case 'plan-curation': {
-      const copy = ADDITIONAL_WORK_COPY[kind];
-      if (c.produced > 0) return copy.output;
-      if (liveCount > 0 || queued > 0) return copy.name;
-      if (c.failed > 0 && c.failed === c.finished) return copy.failure.charAt(0).toUpperCase() + copy.failure.slice(1);
-      if (completed > 0) return 'Checked and changed nothing';
-      return copy.name;
-    }
+    case 'plan-curation':
+      return c.produced > 0 ? kindWords(kind).did : null;
   }
 }
+
+/** What a kind's finished runs came to when none of them made anything. */
+const NOTHING_NEW: Readonly<Record<OutcomeKind, string>> = {
+  learn: 'Read new sessions and found nothing new to keep',
+  seed: 'Read the project’s code and found nothing new to keep',
+  title: 'Checked for sessions to title; none needed one',
+  map: 'Checked the code map; nothing to change',
+  card: 'Checked and changed nothing',
+  'spore-curation': 'Checked and changed nothing',
+  'plan-curation': 'Checked and changed nothing',
+};
 
 /** A lede's clause for a kind: "learned 180 spores from 20 sessions", or null when it came to nothing. */
 export function ledeClause(kind: OutcomeKind, c: OutcomeCounts): string | null {
   switch (kind) {
     case 'learn': return c.spores > 0 ? `learned ${count(c.spores, 'spore')}${c.sessions > 0 ? ` from ${count(c.sessions, 'session')}` : ''}` : null;
-    case 'seed': return c.spores > 0 ? `learned ${count(c.spores, 'spore')} from the project’s code` : null;
-    case 'title': return c.sessions > 0 ? `titled ${count(c.sessions, 'session')}` : null;
+    case 'seed': return c.spores > 0 ? `learned ${count(c.spores, 'spore')} from the code` : null;
+    case 'title': return c.sessions > 0 ? `titled and summarized ${count(c.sessions, 'session')}` : null;
     case 'map': return c.maps > 0 ? `updated the code map ${times(c.maps)}` : null;
     case 'card':
     case 'spore-curation':
@@ -207,17 +182,17 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
       if (outcome.spores > 0) return `${count(outcome.spores, 'spore')}${outcome.sessions > 0 ? ` from ${count(outcome.sessions, 'session')}` : ''}${failed ? ', then stopped' : ''}`;
       return failed ? 'Stopped before saving anything' : 'Nothing new to keep';
     case 'title':
-      if (run.result === 'produced') return 'Titled a session';
-      if (failed) return 'Couldn’t title a session';
-      return outcome.sessions > 0 ? 'Titled a session' : 'Titled nothing';
+      if (run.result === 'produced') return 'Titled and summarized a session';
+      if (failed) return 'Couldn’t title and summarize a session';
+      return outcome.sessions > 0 ? 'Titled and summarized a session' : 'Titled nothing';
     case 'map':
-      if (run.result === 'produced') return 'Updated the map';
-      if (failed) return 'Couldn’t update the map';
-      return outcome.maps === 0 ? 'Nothing to change' : 'Updated the map';
+      if (run.result === 'produced') return 'Updated the code map';
+      if (failed) return 'Couldn’t update the code map';
+      return outcome.maps === 0 ? 'Nothing to change' : 'Updated the code map';
     case 'card':
     case 'spore-curation':
     case 'plan-curation':
-      return ADDITIONAL_WORK_COPY[kind].output;
+      return kindWords(kind).did;
     case null:
     default:
       return failed ? 'Failed' : 'Finished';
@@ -263,7 +238,7 @@ export function startedByChip(startedBy: string | null, name: (id: string) => st
 /** A capability as the reader knows it. */
 export const CAPABILITY_NAMES: Readonly<Record<string, string>> = {
   vault_evolution: 'Learning',
-  spore_curation: 'Spore curation',
+  spore_curation: 'Curating overlapping spores',
   canopy: 'The code map',
   cortex: 'Context for sessions',
 };

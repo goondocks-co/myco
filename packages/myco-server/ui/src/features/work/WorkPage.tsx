@@ -32,7 +32,7 @@ import { PageScope } from '../../routes/scope';
 import { LiveMark, WorkNow } from '../now/WorkNow';
 import { useWorkNow } from '../../hooks/use-live';
 import {
-  atWords, isCarriedMap, failureDetail, failureWords, dollars, KIND_ORDER, KIND_TASKS, KIND_WORDS, ledeClause, outcomeHeadline, queuedWords, ranOn, runLineWords, runNoun, shortTime, startedByChip, times, tokenWords,
+  atWords, isCarriedMap, failureDetail, failureWords, dollars, KIND_ORDER, KIND_TASKS, kindWords, ledeClause, outcomeHeadline, queuedWords, ranOn, runLineWords, runNoun, shortTime, startedByChip, times, tokenWords,
   WINDOW_WORDS, type WorkWindow,
 } from './words';
 
@@ -48,7 +48,7 @@ const WINDOW_FILTER: FilterDefinition = {
 const OUTCOME_FILTER: FilterDefinition = {
   key: 'outcome',
   label: 'Outcome',
-  options: [{ value: 'all', label: 'All outcomes' }, ...KIND_ORDER.map((kind) => ({ value: kind, label: KIND_WORDS[kind] }))],
+  options: [{ value: 'all', label: 'All outcomes' }, ...KIND_ORDER.map((kind) => ({ value: kind, label: kindWords(kind).name }))],
 };
 
 /** How many of an outcome's evidence lines, and of its runs, a card lists. */
@@ -143,7 +143,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
         <section aria-label="What Myco did" className="flex min-w-0 flex-col gap-s4">
           {work.data === undefined ? null : shown.length === 0 ? (
             <EmptyState
-              title={work.data.state === 'building' ? 'Measuring past work' : picked === null ? `Nothing ran ${WINDOW_WORDS[window].noun}` : `No ${KIND_WORDS[picked].toLowerCase()} ${WINDOW_WORDS[window].noun}`}
+              title={work.data.state === 'building' ? 'Measuring past work' : picked === null ? `Nothing ran ${WINDOW_WORDS[window].noun}` : `No ${runNoun(picked, 2)} ${WINDOW_WORDS[window].noun}`}
               action={<>
                 {window === 'today' && <Button variant="ghost" size="sm" onClick={() => filters.setFilter('window', 'week')}>Show this week</Button>}
                 {projectId !== null && <Button variant="secondary" size="sm" onClick={() => setHistoryParams((previous) => { const next = new URLSearchParams(previous); next.set('runs', 'all'); return next; })}>Show all · all time</Button>}

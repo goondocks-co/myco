@@ -10,7 +10,7 @@ import { runnerMachinePath, RUNNERS_PATH, runPath, WORK_SUFFIX } from '../../../
 import { atWords } from '../../work/words';
 import { SourceMark } from '../../work/RunStory';
 import { AdminPage, AdminSection } from '../AdminFrame';
-import { taskWords } from '../workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { listAddress, RunnerStandings } from '../agents/RunnerList';
 import { SCHEDULE_LEAF } from '../agents/WhenItWorks';
 import { agentVersionWords, modelDrift, runnerVersionWords, type DriftFacts } from './drift';
@@ -89,7 +89,7 @@ export function RunnerPage() {
                 <ListRow
                   to={runPath(run.projectId, run.runId)}
                   leading={<HealthDot tone={outcome.tone} label={outcome.words} />}
-                  title={`${taskWords(run.task).charAt(0).toUpperCase()}${taskWords(run.task).slice(1)}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
+                  title={`${taskWords(run.task).name}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
                   meta={[`${outcome.words} · started ${atWords(run.claimedAt, now)}`, run.payment == null ? null : runPaymentWords(run.payment)].filter(Boolean).join(' · ')}
                   wrap
                 />

@@ -23,9 +23,8 @@ import { AskedVersusDid, SourceMark, Tries, WhatHappened } from './RunStory';
 import { CurationDecision } from './CurationDecision';
 import { inferredEnd, recordedOutputWords, runStory, SOURCE_WORDS, type Source } from './story';
 import { stepsKnown } from './activity';
-import { ADDITIONAL_WORK_COPY } from './task-copy';
 import {
-  atWords, runOpening, isCarriedMap, runErrorWords, lateSessionWords, SESSION_ENDING_FIELD_LABELS, fullErrorWords, dollars, fleetWaitWords, kindOf, queuedWords, ranOn, runNoun, skipWords, startedByWords, tokenWords,
+  atWords, runOpening, isCarriedMap, runErrorWords, lateSessionWords, SESSION_ENDING_FIELD_LABELS, fullErrorWords, dollars, fleetWaitWords, kindOf, kindWords, queuedWords, ranOn, runNoun, skipWords, startedByWords, tokenWords,
 } from './words';
 
 export interface RunPanelProps {
@@ -291,7 +290,7 @@ function resultHeadline({ run, read, produced }: RunDetailAnswer): string {
   if ((kind === 'learn' || kind === 'seed') && produced.spores.total > 0) return `Learned ${count(produced.spores.total, 'spore')}${read.total > 0 && kind === 'learn' ? ` from ${count(read.total, 'session')}` : ''}`;
   if (kind === 'title') return 'Titled and summarized a session';
   if (kind === 'map') return 'Updated the code map';
-  if (kind === 'card' || kind === 'spore-curation' || kind === 'plan-curation') return ADDITIONAL_WORK_COPY[kind].output;
+  if (kind === 'card' || kind === 'spore-curation' || kind === 'plan-curation') return kindWords(kind).did;
   return 'Wrote output';
 }
 

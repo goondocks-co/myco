@@ -5,11 +5,12 @@ import { Link } from 'react-router-dom';
 import type { RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { runPath } from '../../../routes/nav';
-import { REASON_WORDS, taskWords } from '../workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
+import { REASON_WORDS } from '../workers';
 
 function RunFact({ label, run }: { label: string; run: FleetRun | null }) {
   if (run === null) return null;
-  return <p><span className="text-ink-2">{label}: </span><Link className="underline underline-offset-2" to={runPath(run.projectId, run.runId)}>{taskWords(run.task)}{run.projectName === null ? '' : ` · ${run.projectName}`}</Link> · {agoWords(run.at)}</p>;
+  return <p><span className="text-ink-2">{label}: </span><Link className="underline underline-offset-2" to={runPath(run.projectId, run.runId)}>{taskWords(run.task).name}{run.projectName === null ? '' : ` · ${run.projectName}`}</Link> · {agoWords(run.at)}</p>;
 }
 
 /** Everything else the runner reported and the server recorded of it, folded: its runs, models and id, and to an administrator its agents and why it is not ready. How each login stands is the list's to say. */

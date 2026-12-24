@@ -80,7 +80,7 @@ try {
       await expect(card.locator('details[open]')).toHaveCount(0);
       await card.screenshot({path:path.join(output,mode+'-'+id+'.png')});
     }
-    await expect(page.locator('[data-runner="rn_busy"]')).toContainText('Writing a title for Myco');
+    await expect(page.locator('[data-runner="rn_busy"]')).toContainText('Titling and summarizing sessions for Myco');
     await expect(page.locator('[data-runner="rn_paused"]')).toContainText('Busy · draining');
     await expect(page.locator('[data-queue-warning]')).toContainText('3 runs waiting');
     await page.evaluate(() => window.scrollTo(0,0));

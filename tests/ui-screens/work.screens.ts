@@ -200,17 +200,17 @@ test.describe('Myco’s work', () => {
         await page.getByRole('button', { name: 'Run a task' }).click();
         const menu = page.getByRole('menu');
         await expect(menu.getByRole('menuitem')).toHaveCount(4);
-        await expect(menu.getByRole('menuitem', { name: /Learn from new sessions now/ })).toHaveCount(1);
+        await expect(menu.getByRole('menuitem', { name: /Learn from sessions/ })).toHaveCount(1);
         // One way to start the map: the menu. The map's card carries no button of its own.
         await expect(card(page, 'map').getByRole('button', { name: 'Update now' })).toHaveCount(0);
         await expectAxeClean(page, ['[role="menu"]']);
-        await menu.getByRole('menuitem', { name: /Update the code map now/ }).click();
-        const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+        await menu.getByRole('menuitem', { name: /Update the code map/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
         await expect(dialog).toBeVisible();
         // Where it would run, as the server resolves it now, or what it would wait for.
         await expect(dialog.locator('[data-run-on]')).toHaveText(/^(It will run on .+|At its \w+ tier, it will run on whichever machine is free first: .+|No machine that runs Myco’s tasks has checked in lately.+|[A-Z].+\.)$/);
         await expect(dialog.locator('[data-spend]')).toContainText('This spends model tokens.');
-        if (onFixture()) await expect(dialog.locator('[data-spend]')).toContainText('This week’s updates each used 24K tokens, about $0.48 by the agent’s estimate.');
+        if (onFixture()) await expect(dialog.locator('[data-spend]')).toContainText('This week’s code map updates each used 24K tokens, about $0.48 by the agent’s estimate.');
         // Only an admin may start a task fresh; a member never sees the choice.
         await expect(dialog.getByRole('switch', { name: 'Start fresh' })).toHaveCount(role === 'admin' ? 1 : 0);
         await expectFits(page, viewport);
@@ -236,8 +236,8 @@ test.describe('Myco’s work', () => {
         await expect(page.locator('main [data-scope-current]')).toHaveText('All projects');
         // The same menu as under a project: a task started here asks which project first.
         await page.getByRole('button', { name: 'Run a task' }).click();
-        await page.getByRole('menu').getByRole('menuitem', { name: /Update the code map now/ }).click();
-        const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+        await page.getByRole('menu').getByRole('menuitem', { name: /Update the code map/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
         await expect(dialog.locator('[data-run-task-project]')).toContainText('Which project?');
         await expect(dialog.getByRole('button', { name: 'Update the code map' })).toBeDisabled();
         await expectAxeClean(page, ['[role="dialog"]']);

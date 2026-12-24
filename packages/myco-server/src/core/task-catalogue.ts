@@ -25,6 +25,7 @@
  */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { declared } from './declared.js';
 import type { RunAdmissionGate } from './runs.js';
@@ -147,16 +148,19 @@ export function admissionForTask(taskName: string): RunAdmissionGate | null {
 }
 
 /** Reader descriptions owned by the task declarations. */
-export const TASK_WORDS: Readonly<Record<RetainedTask, { name: string; description: string }>> = {
-  [CURATION_TASK]: { name: 'Curate overlapping spores', description: 'Return one checked answer for a group: merge the same situation, split distinct situations, keep or retire against group evidence. Evidence outside the group and dropped-feature records are unused by this task.' },
-  [PLAN_CURATION_TASK]: { name: 'Curate stale plans', description: 'Review plans nobody has touched for two weeks and record whether each landed, was dropped, was superseded or is still open, citing the evidence.' },
-  [CARD_TASK]: { name: 'Card session turns', description: 'Write a short card for each finished turn of a session, keeping errors, fixes and decisions word for word.' },
-  [EXTRACTION_TASK]: { name: 'Learn from sessions', description: 'Save durable knowledge from sessions as spores, and retire knowledge they replace.' },
-  [SEEDING_TASK]: { name: 'Seed project memory', description: 'Read the connected code and git history to write the project’s first spores.' },
-  [TITLING_TASK]: { name: 'Title and summarize sessions', description: 'Read a session’s prompts and write a title and summary of what was accomplished.' },
-  [MAP_TASK]: { name: 'Keep the code map', description: 'Read the connected code to keep a grounded guide to its directories and key files.' },
-  'embedding-reconcile': { name: 'Keep search current', description: 'Keep the search index for project memory current so similar knowledge can be found.' },
+const TASK_DESCRIPTIONS: Readonly<Record<RetainedTask, string>> = {
+  [CURATION_TASK]: 'Merge spores that describe the same situation, split ones that cover several, and retire what no longer holds.',
+  [PLAN_CURATION_TASK]: 'Review plans nobody has touched for two weeks and record whether each landed, was dropped, was superseded or is still open, citing the evidence.',
+  [CARD_TASK]: 'Write a short summary of each finished turn of a session, keeping errors, fixes and decisions word for word.',
+  [EXTRACTION_TASK]: 'Save durable knowledge from sessions as spores, and retire knowledge they replace.',
+  [SEEDING_TASK]: 'Read the connected code and git history to write the project’s first spores.',
+  [TITLING_TASK]: 'Read a session’s prompts and write a title and summary of what was accomplished.',
+  [MAP_TASK]: 'Read the connected code to keep a grounded guide to its directories and key files.',
+  'embedding-reconcile': 'Keep the search index for project memory current so similar knowledge can be found.',
 };
+
+/** Each task's name and description, as a reader meets them. */
+export const TASK_WORDS = Object.fromEntries(Object.entries(TASK_DESCRIPTIONS).map(([task, description]) => [task, { name: taskWords(task).name, description }])) as Readonly<Record<RetainedTask, { name: string; description: string }>>;
 
 /** Curation previews carry no authority to apply Project changes. */
 export const isCurationPreview = (task: string | null, options: { dryRun?: boolean }): boolean => task === CURATION_TASK && options.dryRun === true;

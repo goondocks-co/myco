@@ -24,7 +24,7 @@ import { attentionWords, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSession
 import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-text';
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
-import { taskWords } from '../workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { agedOutWords, backlogWords, capabilityWords, lastLearningWords } from './words';
 
 /** How one line stands: Yes, a known impairment, a known outage, or not known (unread, counting, or no recent evidence). */
@@ -211,7 +211,7 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
   const stuck = work.data.needsYou.filter((need) => need.key.startsWith(UNCLAIMED_KEY) && processesSessions(need.key.slice(need.key.lastIndexOf(':') + 1)));
   if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
-  if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task)))].join(', ')}.`);
+  if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
   return fact('yes', 'Catching up', `${said} It starts on its schedule.`);
 }
 
@@ -253,8 +253,8 @@ function budgetFacts(status: StatusResponse): Fact[] {
   const facts = [spent >= budget.dailyUsd ? fact('attention', 'Reached', `${words} ${limit}; Myco waits until it has room again.`) : fact('yes', 'Yes', `${words} ${limit}.`)];
   for (const head of budget.heldHeads ?? []) {
     facts.push(fact('attention', 'Holding work', head.reason === 'budget_too_small'
-      ? `Held: ${taskWords(head.task)} needs a budget of at least ${head.requiredUsd === null ? 'more than this' : `$${head.requiredUsd.toFixed(2)}`} to start.`
-      : `Held: ${taskWords(head.task)} waits for room in the budget.`));
+      ? `Held: ${taskWords(head.task).doing} needs a budget of at least ${head.requiredUsd === null ? 'more than this' : `$${head.requiredUsd.toFixed(2)}`} to start.`
+      : `Held: ${taskWords(head.task).doing} waits for room in the budget.`));
   }
   return facts;
 }

@@ -43,9 +43,10 @@ Across projects, **Runs of one task at once** defaults to 2. Further work waits 
 
 Under **Myco’s work**, **Run a task** offers:
 
-- **Learn from new sessions now**
-- **Update the code map now**
-- **Learn from the project's code**
+- **Learn from sessions**
+- **Update the code map**
+- **Learn from the code**
+- **Curate stale plans**
 
 Any member can start these tasks without enabling the schedule. The project switch, repository requirements and runner still apply. By default a member who is not an administrator can start each task four times in a rolling day, across all projects. Administrators have no member daily limit. The dashboard says when that limit is reached.
 

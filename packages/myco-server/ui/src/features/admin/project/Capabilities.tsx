@@ -9,7 +9,7 @@ import { PROJECT_SETTINGS_ANCHORS, projectRepositoryPath } from '../../../routes
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { CurationPreview } from './CurationPreview';
-import { startableEntry } from '../../work/RunTask';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import type { RepositoryRow } from './wire';
 import type { TaskDescription } from '../../tasks/wire';
 
@@ -22,7 +22,7 @@ export const CAPABILITY_WORDS: Readonly<Record<string, { label: string; note: st
 };
 
 /** A task as the page names it in a sentence: "learning from the code". */
-const startedName = (task: TaskDescription): string => startableEntry(task.task, task.name).started.toLowerCase();
+const startedName = (task: TaskDescription): string => taskWords(task.task).doing;
 const sentence = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 function repositoryName(connection: RepositoryRow): string {
@@ -40,7 +40,7 @@ function CapabilityRow({ projectId, capability, enabled, revision, repository, a
   const [error, setError] = useState<string | null>(null);
   const words = CAPABILITY_WORDS[capability] ?? { label: capability, note: undefined };
   const id = `capability-${capability}`;
-  // The tasks a person can run under this capability; a stage another task pulls, like turn cards for learning, is part of it.
+  // The tasks a person can run under this capability; a stage another task pulls, like turn summaries for learning, is part of it.
   const capabilityTasks = tasks?.filter((task) => task.capability === capability && task.startable) ?? [];
   const repositoryTasks = capabilityTasks.filter((task) => REQUIRED_REPOSITORY_TASKS.includes(task.task));
   const independentTasks = capabilityTasks.filter((task) => !REQUIRED_REPOSITORY_TASKS.includes(task.task));

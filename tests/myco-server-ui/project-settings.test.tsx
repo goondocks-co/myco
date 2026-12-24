@@ -286,7 +286,7 @@ describe('a project\'s settings', () => {
     mount(`/p/${P}/settings`);
     for (const [capability, requirement] of [
       ['canopy', 'Needs this project’s repository to read its code.'],
-      ['vault_evolution', 'Learning runs now; connect the repository so learning from the code can run too.'],
+      ['vault_evolution', 'Learning from sessions runs now; connect the repository so learning from the code can run too.'],
     ]) {
       const row = await waitFor(() => {
         const found = document.querySelector(`[data-setting="capability.${capability}"]`) as HTMLElement | null;
@@ -317,7 +317,7 @@ describe('a project\'s settings', () => {
     }));
     mount(`/p/${P}/settings`);
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
-    await waitFor(() => expect(row.textContent).toContain('Learning runs once this is on; connect the repository so learning from the code can run too.'));
+    await waitFor(() => expect(row.textContent).toContain('Learning from sessions runs once this is on; connect the repository so learning from the code can run too.'));
     expect(within(row).queryByRole('link', { name: 'Connect repository' })).toBeNull();
     expect(row.textContent).toContain('Off');
   });
@@ -331,7 +331,7 @@ describe('a project\'s settings', () => {
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
     await waitFor(() => expect(row.textContent).toContain('Needs this project’s repository to read its code.'));
     expect(row.textContent).toContain('On · Code tasks cannot run until a repository is connected');
-    expect(row.textContent).not.toContain('Learning runs now');
+    expect(row.textContent).not.toContain('Learning from sessions runs now');
   });
 
   it('names the available work and every repository-dependent task for another mixed subset', async () => {
@@ -341,7 +341,7 @@ describe('a project\'s settings', () => {
     }));
     mount(`/p/${P}/settings`);
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
-    await waitFor(() => expect(row.textContent).toContain('Learning runs now; connect the repository so the code map update and learning from the code can run too.'));
+    await waitFor(() => expect(row.textContent).toContain('Learning from sessions runs now; connect the repository so updating the code map and learning from the code can run too.'));
     expect(row.textContent).toContain('On · Some tasks need a repository');
     expect(row.textContent).not.toContain('Code tasks cannot run');
   });

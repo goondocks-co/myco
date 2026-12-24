@@ -1451,12 +1451,12 @@ describe('When it works, how much, and where', () => {
     const mini = await waitFor(() => found('[data-runner-row="rn_mini"]'));
     await waitFor(() => expect(mini.textContent).toContain('Working now with Claude Code.'));
     expect(mini.textContent).toContain('Uses the list above');
-    expect(mini.textContent).toContain('Last ran a code map update 13 h ago');
+    expect(mini.textContent).toContain('Last run: Update the code map · 13 h ago');
     expect(within(mini).getByRole('link', { name: 'Manage homelab-mini' }).getAttribute('href')).toBe('/settings/people/runners/rn_mini');
     expect(document.querySelector('[data-runner-row="rn_win"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Show more/ }));
     const win = await waitFor(() => found('[data-runner-row="rn_win"]'));
-    expect(win.textContent).toContain('Last run, learning, failed 2 h ago');
+    expect(win.textContent).toContain('Last run: Learn from sessions · failed 2 h ago');
     expect(win.textContent).toContain('Not in contact now.');
     expect(win.textContent).toContain('Needs an update');
     fireEvent.click(screen.getByRole('button', { name: 'Add a runner' }));

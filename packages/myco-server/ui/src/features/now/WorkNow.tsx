@@ -31,6 +31,7 @@ export function WorkNow({ answer, pending, error, onRetry, now, projectName }: W
         {(data) => {
           const across = data.scope === 'deployment';
           const needsAttention = data.needsYou.filter(item => !item.information);
+          const waits = sameWaits(data.waiting);
           const information = data.needsYou.filter(item => item.information);
           const where = (projectId: string | null): ReactNode => (across && projectId !== null ? <ChipGroup items={[projectName(projectId) ?? 'A project']} /> : null);
           return (
@@ -45,8 +46,8 @@ export function WorkNow({ answer, pending, error, onRetry, now, projectName }: W
                 {data.runningHasMore && <li className="t-small text-muted">Showing {data.running.length} of {data.runningTotal} running runs. Open a project to see its work.</li>}
                 {data.running.map((run) => <RunningRow key={run.runId} run={run} now={now} kicker={where(run.projectId)} />)}
               </Part>
-              <Part title="Waiting" part="waiting" data={data} onRetry={onRetry} empty="Nothing is waiting." count={data.waiting.length}>
-                {sameWaits(data.waiting).map((group) => <WaitingRow key={group[0]!.key} item={group[0]!} now={now}
+              <Part title="Waiting" part="waiting" data={data} onRetry={onRetry} empty="Nothing is waiting." count={waits.length}>
+                {waits.map((group) => <WaitingRow key={group[0]!.key} item={group[0]!} now={now}
                   kicker={group.length === 1 ? where(group[0]!.projectId) : across ? <ChipGroup items={group.map((item) => (item.projectId === null ? null : projectName(item.projectId)) ?? 'A project')} /> : null} />)}
               </Part>
               <Part title="Stuck or failing" part="needsYou" data={data} onRetry={onRetry} empty="Nothing is stuck or failing." count={needsAttention.length} tone="warn">

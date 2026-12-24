@@ -90,7 +90,7 @@ for (const { role, cookie } of ROLES) for (const { viewport, mode } of SHOT_MATR
       expect(registry.tasks.find((task) => task.task === 'turn-cards')!.startable).toBe(false);
       const map = registry.tasks.find((task) => task.task === 'canopy-map')!;
       await page.getByRole('button', { name: `Run now: ${map.name}` }).click();
-      const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+      const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-run-task-project]')).toHaveCount(0);
       await expect(dialog.locator('[data-run-on]')).toHaveText(/^(It will run on .+|At its \w+ tier, it will run on whichever machine is free first: .+|No machine that runs Myco’s tasks has checked in lately.+|[A-Z].+\.)$/);
@@ -114,7 +114,7 @@ for (const { viewport, mode } of SHOT_MATRIX) {
     try {
       await expect(page.locator('main [data-scope-current]')).toHaveText('All projects');
       await page.locator('article[data-task="canopy-map"] [data-run-now]').click();
-      const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+      const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
       await expect(dialog.locator('[data-run-task-project]')).toContainText('Which project?');
       await expect(dialog.getByRole('button', { name: 'Update the code map' })).toBeDisabled();
       await expectFits(page, viewport);

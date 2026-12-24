@@ -165,7 +165,7 @@ for (const viewport of VIEWS) {
           if (name === 'today' && viewport === 'phone') await page.getByRole('button', { name: /things? needs? you/ }).click();
           const item = page.locator('[data-needs-you-item]').filter({ hasText: 'took over' });
           await expect(item).toContainText('Codex took over from Claude Code on homelab-mini at');
-          await expect(item).toContainText('Work now uses OpenAI API key, billed for use, instead of Team subscription. This is for learning from sessions and turn summaries.');
+          await expect(item).toContainText('Work now uses OpenAI API key, billed for use, instead of Team subscription. This is for learning from sessions and summarizing session turns.');
           await expect(item.getByRole('link', { name: 'Open Agents' })).toHaveAttribute('href', '/settings');
           await page.waitForLoadState('networkidle');
           await check(page, viewport, mode, name);

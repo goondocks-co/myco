@@ -217,7 +217,7 @@ describe('starting a task from the Tasks view', () => {
     mount(`/p/${P}/work/tasks`);
     const mapTask = TASK_DESCRIPTIONS.find((task) => task.task === 'canopy-map')!;
     fireEvent.click(await screen.findByRole('button', { name: `Run now: ${mapTask.name}` }));
-    const dialog = await screen.findByRole('dialog', { name: 'Update the code map now?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Update the code map?' });
     expect(dialog.querySelector('[data-run-task-project]')).toBeNull();
     await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Codex with gpt-6 at high effort, its high tier'));
     expect(dialog.querySelector('[data-readiness="unmet"]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
@@ -233,10 +233,10 @@ describe('starting a task from the Tasks view', () => {
     server(TASK_DESCRIPTIONS, { startError: 'The machine could not open the repository.' });
     mount(`/p/${P}/work/tasks`);
     fireEvent.click(await screen.findByRole('button', { name: 'Run now: Curate stale plans' }));
-    const confirm = await screen.findByRole('button', { name: 'Curate plans now' });
+    const confirm = await screen.findByRole('button', { name: 'Curate stale plans' });
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
     fireEvent.click(confirm);
-    const failure = await screen.findByText('Plan curation couldn’t start. The machine could not open the repository.');
+    const failure = await screen.findByText('The plan curation run couldn’t start. The machine could not open the repository.');
     expect(failure.closest('[role="alert"]')).not.toBeNull();
   });
 
@@ -248,7 +248,7 @@ describe('starting a task from the Tasks view', () => {
     mount(`/p/${P}/work/tasks`);
     const mapTask = TASK_DESCRIPTIONS.find((task) => task.task === 'canopy-map')!;
     fireEvent.click(await screen.findByRole('button', { name: `Run now: ${mapTask.name}` }));
-    const dialog = await screen.findByRole('dialog', { name: 'Update the code map now?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Update the code map?' });
     const confirm = within(dialog).getByRole('button', { name: 'Update the code map' });
     expect(confirm.hasAttribute('disabled')).toBe(true);
     expect(dialog.querySelector('[data-spend]')).toBeNull();
@@ -272,7 +272,7 @@ describe('starting a task from the Tasks view', () => {
     mount('/work/tasks');
     const map = TASK_DESCRIPTIONS.find((task) => task.task === 'canopy-map')!;
     fireEvent.click(await screen.findByRole('button', { name: `Run now: ${map.name}` }));
-    const dialog = await screen.findByRole('dialog', { name: 'Update the code map now?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Update the code map?' });
     expect(dialog.querySelector('[data-run-task-project]')!.textContent).toContain('Which project?');
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
     fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Project: Choose a project' }), { key: 'Enter' });
@@ -295,6 +295,6 @@ it('offers a hand start of learning and none of its card stage', async () => {
   mount(`/p/${P}/work/tasks`);
   const card=await screen.findByRole('heading',{name:'Learn from sessions'}).then(node=>node.closest('article')!);
   expect(within(card).getByRole('button',{name:'Run now: Learn from sessions'})).toBeTruthy();
-  const cards=await screen.findByRole('heading',{name:'Card session turns'}).then(node=>node.closest('article')!);
-  expect(within(cards).queryByRole('button',{name:'Run now: Card session turns'})).toBeNull();
+  const cards=await screen.findByRole('heading',{name:'Summarize session turns'}).then(node=>node.closest('article')!);
+  expect(within(cards).queryByRole('button',{name:'Run now: Summarize session turns'})).toBeNull();
 });

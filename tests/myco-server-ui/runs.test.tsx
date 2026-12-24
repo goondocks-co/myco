@@ -75,7 +75,7 @@ describe('Runs page', () => {
     expect(within(failing).getByRole('link', { name: /No runner/ }).getAttribute('href')).toBe('/work/history?group=runner&outcome=failed&noRunner=1#runs-all');
 
     const all = screen.getByRole('region', { name: 'All runs' });
-    const row = await within(all).findByRole('link', { name: /A search index update · Myco/ });
+    const row = await within(all).findByRole('link', { name: /Update the search index · Myco/ });
     expect(row.getAttribute('href')).toBe('/p/proj_1/work/runs/run_1');
     expect(row.textContent).toContain(`Failed · ${RUN_FAILURE_WORDS.machine_unresponsive}`);
     expect(within(all).getByRole('link', { name: 'homelab-mini' }).getAttribute('href')).toBe('/work/runners/rn_mini');
@@ -104,7 +104,7 @@ describe('Runs page', () => {
   it('keeps looking when a page checked its share of runs and found none yet', async () => {
     const asked = mount('/work/history?outcome=failed&cause=machine_unresponsive&runner=rn_mini', (cursor) => cursor === null ? { rows: [], cursor: 'next' } : { rows: [RUN], cursor: null });
     fireEvent.click(await screen.findByRole('button', { name: 'Keep looking' }));
-    expect((await screen.findByRole('link', { name: /A search index update · Myco/ })).getAttribute('href')).toBe('/p/proj_1/work/runs/run_1');
+    expect((await screen.findByRole('link', { name: /Update the search index · Myco/ })).getAttribute('href')).toBe('/p/proj_1/work/runs/run_1');
     expect(asked.at(-1)).toContain('cursor=next');
   });
 

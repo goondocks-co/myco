@@ -57,7 +57,7 @@ async function expectFixtureDay(page: Page): Promise<void> {
   await expect(map).not.toContainText('repo.sha256');
   await expect(map).toContainText('Open the run to see where it stopped.');
   await expect(map.getByRole('link', { name: 'Open the run →' })).toBeVisible();
-  const titled = list.locator('li[data-timeline-item]', { hasText: 'Myco titled 2 sessions' });
+  const titled = list.locator('li[data-timeline-item]', { hasText: 'Myco titled and summarized 2 sessions' });
   await expect(titled.getByRole('list', { name: 'Sessions it titled' }).getByRole('link')).toHaveCount(2);
   // "in" and the project it names stay on one line: a phone never leaves "in" at a line's end with the name below it.
   const split = await page.locator('[data-in-project]').evaluateAll((parts) => parts
@@ -94,7 +94,7 @@ async function expectCapture(page: Page, viewport: ViewportName, role: 'admin' |
  * The fixture's repositories the viewer's own machines are not capturing yet. They are one line of "Needs you", a count
  * with no names, whose Review lists each; it is closed again before returning.
  */
-async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member'): Promise<void> {
+async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member', shot?: { viewport: ViewportName; mode: 'light' | 'dark' }): Promise<void> {
   const group = within.locator('[data-repositories]');
   await expect(group).toHaveAttribute('data-needs-you-item', role === 'admin' ? 'warn' : 'bad');
   await expect(group).toContainText(role === 'admin' ? '2 repositories aren’t being captured yet' : '7 repositories aren’t being captured yet');
@@ -107,6 +107,7 @@ async function expectWaitingRepositories(within: Locator, role: 'admin' | 'membe
   if (role === 'admin') await expectOwnersRepositories(review);
   else await expectMembersRepositories(review);
   await expect(review).not.toContainText(/uncaptured/i);
+  if (shot !== undefined) await shoot(within.page(), 'today-remoteless', shot.viewport, shot.mode);
   await within.page().keyboard.press('Escape');
   await expect(review).toHaveCount(0);
 }
@@ -126,8 +127,8 @@ async function expectMembersRepositories(review: Locator): Promise<void> {
   const group = review.locator('[data-remoteless]');
   await expect(group).toContainText('4 folders with no git remote on Lin’s build box');
   await expect(group.getByRole('button', { name: 'Dismiss all 4' })).toBeVisible();
-  await expect(group.getByRole('button', { name: 'Never ask about claude' })).toBeVisible();
   await group.getByRole('button', { name: 'Show them' }).click();
+  await expect(group.getByRole('button', { name: 'Never ask about claude' })).toBeVisible();
   await expect(rows).toHaveCount(7);
   await expect(rows.filter({ hasText: '…/claude/s1' })).toHaveCount(1);
   // An archived project holds old-site: nothing connects it until an admin restores the project.
@@ -136,9 +137,8 @@ async function expectMembersRepositories(review: Locator): Promise<void> {
   await expect(oldSite.getByRole('button', { name: /^Connect/ })).toHaveCount(0);
   await expect(oldSite.getByRole('link', { name: 'Open Projects →' })).toHaveCount(0);
   await expect(rows.filter({ hasText: 'prototype isn’t being captured yet' })).toContainText('No project holds it yet, and only an admin can start a new one.');
-  const notes = rows.filter({ hasText: 'field-notes isn’t being captured yet' });
-  await expect(notes).toHaveAttribute('data-needs-you-item', 'bad');
-  await expect(notes).toContainText('It has no git remote');
+  await expect(group).toHaveAttribute('data-needs-you-item', 'bad');
+  const notes = group.locator('[data-repository]').filter({ hasText: 'field-notes' });
   await expect(notes).toContainText('Lin’s build box has kept all it can');
   await expect(rows.filter({ hasText: 'sketches isn’t being captured yet' })).toContainText('Work there older than 7 days wasn’t kept.');
   await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toBeVisible();
@@ -169,7 +169,7 @@ test.describe('Today', () => {
             await expect(panel).toBeInViewport();
             if (onFixture()) {
               await expect(panel.getByRole('heading', { name: 'Needs you' })).toBeVisible();
-              await expect(panel.locator('[data-needs-you-item="bad"]').first()).toContainText('A code map update failed');
+              await expect(panel.locator('[data-needs-you-item="bad"]').first()).toContainText('Updating the code map failed');
               await expect(panel.locator('[data-needs-you-item="warn"]').filter({ hasText: 'Access key' })).toContainText('Access key “CI deploys” expires');
               await expect(panel).toContainText('Connect Myco’s repository so Myco can map its code');
               await expectWaitingRepositories(panel, role);
@@ -194,7 +194,7 @@ test.describe('Today', () => {
           const needsYou = page.locator('[data-needs-you]');
           if (viewport === 'phone') await needsYou.getByRole('button', { name: /1 thing needs you/ }).click();
           await expect(needsYou.locator('[data-needs-you-item]')).toHaveCount(1);
-          await expectWaitingRepositories(needsYou, role);
+          await expectWaitingRepositories(needsYou, role, { viewport, mode });
           await expect(needsYou).not.toContainText('code map');
           if (viewport === 'phone') await needsYou.getByRole('button', { name: /1 thing needs you/ }).click();
         }

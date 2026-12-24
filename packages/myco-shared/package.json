@@ -221,6 +221,10 @@
       "import": "./dist/server-update-words.js",
       "types": "./dist/server-update-words.d.ts"
     },
+    "./task-words": {
+      "import": "./dist/task-words.js",
+      "types": "./dist/task-words.d.ts"
+    },
     "./agent-work": {
       "import": "./dist/agent-work.js",
       "types": "./dist/agent-work.d.ts"

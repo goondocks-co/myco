@@ -312,7 +312,7 @@ export function recordedOutputWords({ run, reports }: RunDetailAnswer): string |
     const summary = said('embedding');
     return summary === null ? 'An update to the search index.' : `An update to the search index. Its report: ${summary}`;
   }
-  if (run.task === 'turn-cards') return 'Turn cards for its session’s turns.';
+  if (run.task === 'turn-cards') return 'Summaries of its session’s turns.';
   if (run.task === 'curate-plans') return 'Decisions about what happened to stale plans.';
   if (run.task === 'curate-spores') {
     const lines = reports.filter((report) => report.action === 'curated').at(-1)?.summary.split('\n') ?? [];
