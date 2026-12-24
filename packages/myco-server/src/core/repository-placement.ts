@@ -11,7 +11,7 @@ import { clearUncaptured, clearUncapturedRoots, clearUncapturedUnder, heldUncapt
 import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
 import { capturingRead, creationStillAllowed } from '../db/storage/projects.js';
-import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
+import { PLACEMENT_CHANGED, stillHeld, stillRemoteless, stillReported, stillTold } from '../db/storage/repository-placement.js';
 import { ownMachineNames } from '../read/capture.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
@@ -169,9 +169,9 @@ async function dismiss({ db, memberId, now, placed }: PlacementActor, { folder }
 async function dismissRemoteless({ db, memberId, now, placed }: PlacementActor) {
   const { machineId, rootKey, reported, documents } = placed;
   if (reported === null || reported.remote !== null) return { refused: 'absent' as const };
-  const roots = await remotelessRoots(db, machineId, memberId);
+  const roots = await remotelessRoots(db, machineId, memberId), keys = roots.map(root => root.rootKey);
   const written = await dismissMachineRoots(db, { machineId, roots, folder: null, actor: memberId, now },
-    { documents, guards: [stillReported(machineId, rootKey, memberId, null)], writes: [clearUncapturedRoots(machineId, roots.map(root => root.rootKey))] });
+    { documents, guards: [stillRemoteless(machineId, memberId, keys)], writes: [clearUncapturedRoots(machineId, keys)] });
   if (!written.applied) return { refused: written.leaf === DISMISSED_ROOTS_LEAF ? 'dismissed_list' as const : written.reason, detail: written.detail };
   emit({ kind: 'repository_dismissed', machineId, actor: memberId });
   return { machineId, rootKey, folder: null };

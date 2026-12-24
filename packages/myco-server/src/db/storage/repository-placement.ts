@@ -13,9 +13,14 @@ const holder = assertion<[remote: string, project: string | null]>({ name: 'stor
 const reported = assertion<[machine: string, root: string, member: string, remote: string | null]>({ name: 'storage.repositoryStillReported', refusal: PLACEMENT_CHANGED,
   when: 'EXISTS (SELECT 1 FROM uncaptured_roots WHERE machine_id=?1 AND root_key=?2 AND member_id=?3 AND remote IS ?4)' });
 
+const remoteless = assertion<[machine: string, member: string, roots: string]>({ name: 'storage.repositoriesStillRemoteless', refusal: PLACEMENT_CHANGED,
+  when: `NOT EXISTS (SELECT 1 FROM json_each(?3) j WHERE NOT EXISTS (SELECT 1 FROM uncaptured_roots WHERE machine_id=?1 AND root_key=j.value AND member_id=?2 AND remote IS NULL))` });
+
 /** The machine is still told the same of the repository: `entry` is the stored text, null for none. */
 export const stillTold = (machineId: string, rootKey: string, entry: string | null): Bound => told.bind(machineId, rootKey, entry);
 /** The same Project still holds the remote, or still none does. */
 export const stillHeld = (remote: string, projectId: string | null): Bound => holder.bind(projectRemoteName(remote), projectId);
 /** The member's machine still reports the repository, with the same remote. */
 export const stillReported = (machineId: string, rootKey: string, memberId: string, remote: string | null): Bound => reported.bind(machineId, rootKey, memberId, remote);
+/** The member's machine still reports each of the repositories, with no remote. */
+export const stillRemoteless = (machineId: string, memberId: string, rootKeys: readonly string[]): Bound => remoteless.bind(machineId, memberId, JSON.stringify(rootKeys));

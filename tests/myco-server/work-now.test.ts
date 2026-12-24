@@ -287,6 +287,12 @@ describe('Myco’s work now', () => {
     const deployment = (await h.read({ all: true })).waiting.find((item) => item.key === 'learning');
     expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, why: '1 turn waiting to be summarized.' });
     expect(deployment?.why).toContain('1 turn waiting to be summarized');
+    h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','due','m1','tok_1',?,?)", [NOW - 1000, NOW - 1000]);
+    h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at) VALUES('proj_1','due','ready',?)", [NOW - HOUR]);
+    h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,input_hash,card,signal,created_at,carded_at) VALUES('proj_1','due','turn','carded','input','{}','high',?1,?1)", [NOW - HOUR]);
+    h.sqlite.run("UPDATE learning_sessions SET eligible_at=?1,learning_promoted_at=MAX(quiet_at,?1) WHERE session_id='due'", [NOW - HOUR]);
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ what: 'Summarize session turns', count: 1, why: expect.stringContaining('1 session ready to learn') });
+    for (const table of ['turn_cards', 'learning_sessions']) h.sqlite.run(`DELETE FROM ${table} WHERE session_id='due'`);
     expect((await h.read({ projectId: 'proj_2' })).waiting.find((item) => item.key === 'learning')).toBeUndefined();
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,covered,partial_reason,created_at) VALUES('proj_1','waiting','partial','carded',1,'source_cap',?)", [NOW]);
     h.sqlite.run("UPDATE learning_sessions SET pending_cards=0 WHERE project_id='proj_1' AND session_id='waiting'");

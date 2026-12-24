@@ -593,11 +593,13 @@ describe('Today', () => {
         session({ sessionId: 'b0000000-0000-5000-8000-000000000001', projectId: P_MYCO, title: 'Yesterday one', ...yesterdayAt(2) }),
         session({ sessionId: 'b0000000-0000-5000-8000-000000000002', projectId: P_ATLAS, title: 'Yesterday two', ...yesterdayAt(5) }),
       ] },
-      work: { ...WORK, timeline: [] },
+      work: { ...WORK, timeline: [0, 1].map(i => run({ id: `card-${i}`, kind: 'card', task: 'turn-cards', at: yesterdayAt(3).startedAt - i * MINUTE })) },
     }));
     mount(`/?day=${YESTERDAY}`);
     const list = await timeline();
-    await waitFor(() => expect(items(list)).toHaveLength(2));
+    await waitFor(() => expect(items(list)).toHaveLength(3));
+    // Runs starts with the last 24 hours, which an older day is not in.
+    expect(within(list).getByRole('link', { name: 'Myco summarized session turns in 2 runs' }).getAttribute('href')).toBe(`/p/${P_MYCO}/work?outcome=card&runs=all`);
     expect(lede()).toBe('Your agents ran 2 sessions in Myco and Atlas web.');
   });
 
