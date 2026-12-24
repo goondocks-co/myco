@@ -236,7 +236,7 @@ describe('Settings, in seven sections', () => {
       '/api/settings': () => Response.json({
         ...leaves(),
         taskTiers: OUTCOME_TASKS.map((task) => task === 'title-summary'
-          ? { task, name: taskName(task), tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'Correct the tier in Settings or reset the task tier.' }
+          ? { task, name: taskName(task), tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'The stored size isn’t valid. Choose one, or reset it.' }
           : { task, name: taskName(task), tier: TASK_TIERS[task], source: 'task' }),
       }),
       '/api/settings/agent.tasks': () => Response.json({ applied: true }),
@@ -248,7 +248,7 @@ describe('Settings, in seven sections', () => {
     expect(editor.getByText('Curate overlapping spores')).toBeTruthy();
     expect(editor.getByText('Curate stale plans')).toBeTruthy();
     expect(editor.queryByText('A task')).toBeNull();
-    expect(statusOf('task-tier-title-summary')).toContain('Correct the tier in Settings or reset the task tier.');
+    expect(statusOf('task-tier-title-summary')).toContain('The stored size isn’t valid. Choose one, or reset it.');
     fireEvent.click(editor.getByRole('button', { name: 'Reset Title and summarize sessions size' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PATCH', path: '/api/settings/agent.tasks', body: { task: 'title-summary', tier: null } });

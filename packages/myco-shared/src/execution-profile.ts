@@ -8,6 +8,8 @@ export const EXECUTION_PROFILE_FEATURE = 'execution-profile';
 
 export const REASONING_TIERS = ['low', 'default', 'high'] as const;
 export type ReasoningTier = typeof REASONING_TIERS[number];
+/** A tier as the size of the jobs it serves. */
+export const JOB_SIZES: Readonly<Record<string, string>> = { low: 'small', default: 'medium', high: 'large' };
 export const MODEL_MISMATCH = 'model_mismatch';
 /** A run asked for a model its provider resolves at each request, that reported another, with no resolution to judge it by. */
 export const MODEL_UNCONFIRMED = 'model_unconfirmed';

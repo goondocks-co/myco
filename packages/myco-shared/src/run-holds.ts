@@ -20,7 +20,7 @@ import { RETIRED_RUNNER_HOLD_PREFIX, RETIRED_RUNNER_HOLD_WORDS, type RetiredRunn
 import { agentHasStoredKey, storedKeyFailureWords } from './runner-fleet.js';
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
-import { harnessName, PROFILE_HARNESSES } from './execution-profile.js';
+import { harnessName, JOB_SIZES, PROFILE_HARNESSES } from './execution-profile.js';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from './repository.js';
 
 export const CARDS_PENDING_HOLD = 'cards_pending';
@@ -72,13 +72,13 @@ const profileUnsupportedHold = {
 };
 const invalidTaskTierHold = {
   key: 'invalid_task_tier',
-  words: () => 'This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.',
+  words: () => 'The size set for this task isn’t valid. Choose one in Settings, or reset it.',
 };
 const noModelForTierHold = {
   key: 'no_model_for_tier',
   words: (value: string) => {
     const [harness = '', tier = ''] = value.split(':');
-    return `${harnessName(harness)} has no model chosen for the ${tier} tier. Choose one under Settings → Agents.`;
+    return `${harnessName(harness)} has no model chosen for ${JOB_SIZES[tier] ?? tier} jobs. Choose one under Settings → Agents.`;
   },
 };
 const credentialUnavailableHold = {

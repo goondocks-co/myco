@@ -17,6 +17,7 @@ import type { WorkOutcome } from '../today/wire';
 import type { TaskStartPreview } from '../tasks/wire';
 import { displayModel } from './ModelSummary';
 import { useStarterNames } from './names';
+import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
 import { TASK_WORDS, taskWords } from '@goondocks/myco-shared/task-words';
 import { OnwardLink } from './OutcomeCard';
 import type { DispatchAnswer } from './wire';
@@ -239,7 +240,7 @@ function StartPreview({ preview, pending, failed, took }: { preview: TaskStartPr
         <p data-run-on="">It will run on {model(executions[0]!, true)}.{took === null ? '' : ` ${took}`}</p>
       ) : executions.length > 1 ? (
         <p data-run-on="" data-run-choice="">
-          At its {executions[0]!.tier} tier, it will run on whichever machine is free first:{' '}
+          As a {JOB_SIZES[executions[0]!.tier] ?? executions[0]!.tier} job, it will run on whichever machine is free first:{' '}
           {executions.map((execution, index) => (
             <Fragment key={`${execution.harness}/${execution.model}/${execution.effort ?? ''}/${execution.tier}`}>
               {index > 0 && (index === executions.length - 1 ? ', or ' : ', ')}

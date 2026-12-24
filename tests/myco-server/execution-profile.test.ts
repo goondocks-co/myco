@@ -61,8 +61,8 @@ describe('task execution profiles', () => {
     const r = await rig();
     const cases = [
       ['unsupported', profileUnsupported('claude-code'), 'That machine’s Myco is too old to use the chosen model with Claude Code. Update it.'],
-      ['invalid_tier', invalidTaskTier('vault-seed'), 'This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.'],
-      ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for the high tier. Choose one under Settings → Agents.'],
+      ['invalid_tier', invalidTaskTier('vault-seed'), 'The size set for this task isn’t valid. Choose one in Settings, or reset it.'],
+      ['missing_model', noModelForTier('opencode', 'high'), 'OpenCode has no model chosen for large jobs. Choose one under Settings → Agents.'],
       ['missing_credential', credentialUnavailable('claude-code'), 'Claude Code needs a login this server can open. Give it one under Settings → Agents.'],
       ['unbounded_source', sourceReadUnavailable('antigravity'), 'Google Antigravity cannot safely read repository source. Choose another agent for this task.'],
       ['retired_agent', retiredRunnerHold('cursor')!, 'Cursor is no longer a runner: choose another agent.'],
@@ -365,7 +365,7 @@ describe('task execution profiles', () => {
     expect(await r.claim()).toEqual({ claimed: false, reason: 'no_harness' });
     const held = (await hold(r,'bad_tier') as { held_by: string }).held_by;
     expect(held).toBe('invalid_task_tier:vault-seed');
-    expect(holdSentence(held)).toBe('This task’s tier setting isn’t valid. Correct it in Settings, or reset the task’s tier.');
+    expect(holdSentence(held)).toBe('The size set for this task isn’t valid. Choose one in Settings, or reset it.');
   });
 
   it('keeps malformed task Settings ahead of repository capability holds across repeat polls', async () => {

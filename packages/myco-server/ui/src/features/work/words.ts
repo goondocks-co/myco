@@ -7,6 +7,7 @@ import { RUN_FAILURE_WORDS, interruptionWords, storedRunFailureWords } from '@go
  * machine by its name, a member by theirs, and Myco's own schedule as "its
  * schedule". Nothing here names a mechanism or shows an id.
  */
+import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { WORKER_DIAGNOSTIC_LOG } from '@goondocks/myco-shared/worker-log';
@@ -455,9 +456,9 @@ export function agentWords(execution: { harness: string; model: string; effort: 
   return `${label(execution.harness)} with ${model(execution.model)}${execution.effort === null ? '' : ` at ${execution.effort} effort`}`;
 }
 
-/** "Claude Code with Sonnet at medium effort, its default tier". */
+/** "Claude Code with Sonnet at medium effort, as a medium job". */
 export function executionWords(execution: { harness: string; tier: string; model: string; effort: string | null }, label: (harness: string) => string, model: (id: string) => string): string {
-  return `${agentWords(execution, label, model)}, its ${execution.tier} tier`;
+  return `${agentWords(execution, label, model)}, as a ${JOB_SIZES[execution.tier] ?? execution.tier} job`;
 }
 
 /** Why a run started now would wait, from what the server says would hold it and how many machines have checked in lately. */

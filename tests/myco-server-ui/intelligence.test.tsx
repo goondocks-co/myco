@@ -333,7 +333,7 @@ describe('running a task by hand', () => {
     await settled(dialog);
     expect(dialog.textContent).toContain(`${TASK_DESCRIPTIONS.find((task) => task.task === 'canopy-map')!.description.replace(/\.$/, '')} in the Myco project.`);
     // The agent and model come from the server's own resolution, never worked out on the page.
-    await waitFor(() => expect(dialog.querySelector('[data-run-on]')!.textContent).toBe('It will run on Claude Code with Sonnet at medium effort, its default tier. Recent ones took 4 to 10 minutes.'));
+    await waitFor(() => expect(dialog.querySelector('[data-run-on]')!.textContent).toBe('It will run on Claude Code with Sonnet at medium effort, as a medium job. Recent ones took 4 to 10 minutes.'));
     expect(asked.some((url) => url.pathname === '/api/tasks/start' && url.searchParams.get('project') === P && url.searchParams.get('task') === 'canopy-map')).toBe(true);
     expect(dialog.querySelector('[data-allowance]')!.textContent).toBe('You can start this 4 times in 24 hours.');
     expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s code map updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
@@ -462,7 +462,7 @@ describe('running a task by hand', () => {
     expect(list.querySelector('[data-scope-option="all"]')).toBeNull();
     fireEvent.click(within(list).getAllByRole('menuitemradio').find((item) => item.textContent!.startsWith('Myco'))!);
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Project: Myco' })).toBeTruthy());
-    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Claude Code with Sonnet at medium effort, its default tier'));
+    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Claude Code with Sonnet at medium effort, as a medium job'));
     expect(dialog.getAttribute('aria-describedby')).not.toBeNull();
     expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toMatch(/ in the Myco project\.$/);
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
@@ -478,7 +478,7 @@ describe('running a task by hand', () => {
     const dialog = await startFromMenu(/Update the code map/);
     const held = await waitFor(() => { const line = dialog.querySelector('[data-run-held]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
     expect(held.getAttribute('data-run-held')).toBe('no_model_for_tier:opencode:default');
-    expect(held.textContent).toBe('OpenCode has no model chosen for the default tier. Choose one under Settings → Agents. Recent ones took 4 to 10 minutes.');
+    expect(held.textContent).toBe('OpenCode has no model chosen for medium jobs. Choose one under Settings → Agents. Recent ones took 4 to 10 minutes.');
     expect(dialog.querySelector('[data-run-model]')).toBeNull();
     expect(dialog.querySelector('[data-readiness]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
     expect(dialog.querySelector('[data-already-live]')!.textContent).toBe('One is already waiting or running in this project. Starting another queues a second run.');
@@ -519,7 +519,7 @@ describe('running a task by hand', () => {
     mount(`/p/${P}/work`);
     const dialog = await startFromMenu(/Update the code map/);
     const line = await waitFor(() => { const found = dialog.querySelector('[data-run-choice]'); if (found === null) throw new Error('not yet'); return found as HTMLElement; });
-    expect(line.textContent).toBe('At its default tier, it will run on whichever machine is free first: Claude Code with Sonnet at medium effort on Ada’s studio Mac, or Codex with gpt-6-sol at medium effort on Lin’s machine. Recent ones took 18 to 30 minutes.'.replace(' Recent ones took 18 to 30 minutes.', line.textContent!.slice(line.textContent!.indexOf('machine.') + 'machine.'.length)));
+    expect(line.textContent).toBe('As a medium job, it will run on whichever machine is free first: Claude Code with Sonnet at medium effort on Ada’s studio Mac, or Codex with gpt-6-sol at medium effort on Lin’s machine. Recent ones took 18 to 30 minutes.'.replace(' Recent ones took 18 to 30 minutes.', line.textContent!.slice(line.textContent!.indexOf('machine.') + 'machine.'.length)));
     expect(line.textContent).not.toContain('first free machine');
     expect([...dialog.querySelectorAll('[data-run-model]')].map((node) => node.textContent)).toEqual(['Claude Code with Sonnet at medium effort', 'Codex with gpt-6-sol at medium effort']);
     expect(rawIdsInPage()).toEqual([]);

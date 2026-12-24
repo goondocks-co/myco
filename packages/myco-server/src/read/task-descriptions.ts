@@ -1,5 +1,5 @@
 /** Read-only descriptions assembled from the definitions that govern task execution. */
-import { callWords } from '@goondocks/myco-shared/call-words';
+import { permissionWords } from '@goondocks/myco-shared/call-words';
 import { harnessName, isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { POWER_STATE_DEPTH, type PowerState } from '../core/power.js';
@@ -37,7 +37,7 @@ import {
   UNLANDED_TASKS,
 } from '../core/task-catalogue.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
-import { curationPrompt, CURATION_SEED_CLOSENESS } from '../core/spore-curation.js';
+import { curationPrompt } from '../core/spore-curation.js';
 import { TURN_CARD_PROMPT } from '../core/turn-card-prompt.js';
 import { EXTRACTION_RULES } from '../core/extraction-rules.js';
 import { inputBuilderFor, type TaskTemplate } from '../core/task-inputs.js';
@@ -82,11 +82,13 @@ function taskTemplate(task: string, patterns: readonly string[]): TaskTemplate {
 const unitWords = (count: number, unit: string): string => `${count} ${unit}${count === 1 ? '' : 's'}`;
 const STATE_WORDS: Readonly<Record<PowerState, string>> = { active: 'in use', idle: 'idle', sleep: 'asleep', deep_sleep: 'deeply asleep' };
 
+const eitherOf = (words: readonly string[]): string => words.length < 3 ? words.join(' or ') : `${words.slice(0, -1).join(', ')} or ${words.at(-1)}`;
+
 /** A schedule's effective gates in reader words. */
 export function scheduleWords(schedule: TaskSchedule, enabled: boolean): string[] {
   const minutes = schedule.intervalSeconds / 60;
   const period = minutes >= 60 && minutes % 60 === 0 ? unitWords(minutes / 60, 'hour') : unitWords(minutes, 'minute');
-  const words = [`At least ${period} between runs; ${enabled && schedule.enabled !== false ? 'on' : 'off'} in Settings.`, `Runs while Myco is ${schedule.runIn.map((state) => STATE_WORDS[state]).join(' or ')}.`];
+  const words = [`At least ${period} between runs. Its schedule is ${enabled && schedule.enabled !== false ? 'on' : 'off'} in Settings.`, `Runs while Myco is ${eitherOf(schedule.runIn.map((state) => STATE_WORDS[state]))}.`];
   if (schedule.maxRunsPerDay !== undefined) words.push(`At most ${schedule.maxRunsPerDay} runs in a day.`);
   if (schedule.preCondition !== undefined) words.push(PRE_CONDITIONS[schedule.preCondition]?.description ?? 'The chosen condition is unavailable. Correct it in Settings.');
   if (schedule.accelerator !== undefined && Object.hasOwn(ACCELERATORS, schedule.accelerator.name)) {
@@ -102,7 +104,7 @@ export function scheduleWords(schedule: TaskSchedule, enabled: boolean): string[
 
 /** What a task runs with on each agent of the server's list, in the order it tries them, or on every agent while nobody has chosen. */
 export function descriptionProfile(task: string, settings: ReadonlyMap<string, string>, lists: Pick<AgentLists, 'entries' | 'saved' | 'chosen'>): Pick<TaskDescription, 'tier' | 'profiles' | 'profileNote'> {
-  if (RUNTIME_SERVED_TASKS.includes(task)) return { tier: null, profiles: [], profileNote: 'This task does not use a reasoning tier or a server-built prompt.' };
+  if (RUNTIME_SERVED_TASKS.includes(task)) return { tier: null, profiles: [], profileNote: 'It needs no coding agent.' };
   const refusal = taskExecutionHold(task, settings);
   if (refusal !== null) return { tier: null, profiles: [], profileNote: holdSentence(refusal) };
   const fixed = TASK_EXECUTION_PROFILES[task];
@@ -122,7 +124,7 @@ export function descriptionProfile(task: string, settings: ReadonlyMap<string, s
     if ('reason' in resolved) return { harness, model: null, effort: null, note: holdSentence(resolved.reason) };
     return { harness, model: resolved.profile.model, effort: resolved.profile.effort, note: null };
   });
-  return { tier: isReasoningTier(tier) ? tier : null, profiles, profileNote: fixed !== undefined ? 'This task uses its declared model and effort.' : open
+  return { tier: isReasoningTier(tier) ? tier : null, profiles, profileNote: fixed !== undefined ? 'Its model and effort are fixed; Settings doesn’t change them.' : open
     ? 'Which agent runs it depends on what is signed in on your machines.'
     : listed.length === 0 && awaited !== null ? `It waits for ${harnessName(awaited)}, the agent chosen for it.`
     : profiles.length === 0 ? 'No agent is on the list, so it waits. Add one under Settings → Agents.'
@@ -170,17 +172,17 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
         ...(schedule.runWhenCold === true ? [] : [`Waits if the project has been quiet for more than ${leaves.coldThresholdDays} days.`])]),
     ];
     if (task === TITLING_TASK) triggers.push('After a session ends and its material is ready.', 'When a person asks for a fresh session title.', ...scheduleWords(scheduleFor(task, TITLING_BACKFILL_SCHEDULE, leaves.overrides), leaves.enabled).map((line) => `Untitled past sessions: ${line}`));
-    else if (task === CURATION_TASK) triggers.push(`After an opted-in Project has an undecided spore cluster at mutual closeness of ${CURATION_SEED_CLOSENESS.toFixed(1)} standard deviations or higher, within its configured daily limit, after session learning.`);
+    else if (task === CURATION_TASK) triggers.push('After learning, when several spores say much the same thing, in projects where curation is on and up to their daily limit.');
     else if (task === CARD_TASK) triggers.push('After a turn of a session finishes, while learning is on.');
-    else if (startableByHand(task)) triggers.push(...(task === EXTRACTION_TASK ? ['After a session’s turns are carded, while learning is on.'] : []), 'When a person chooses Run a task.');
+    else if (startableByHand(task)) triggers.push(...(task === EXTRACTION_TASK ? ['After a session’s turns are summarized, while learning is on.'] : []), 'When a person chooses Run a task.');
     else if (task === 'embedding-reconcile') {
       const job = SERVER_JOBS.find((job) => job.name === task);
       if (job === undefined) throw new Error(`No upkeep job for ${task}`);
       const states = Object.keys(POWER_STATE_DEPTH).filter((state) => jobDispatchesAt(task, state as PowerState)).reverse().map((state) => STATE_WORDS[state as PowerState]);
-      triggers.push(`When the search index has pending work and Myco is ${states.join(' or ')}. At least ${unitWords(EMBEDDING_RETRY_MS / 1000, 'second')} between runs.`);
+      triggers.push(`When the search index has pending work and Myco is ${eitherOf(states)}. At least ${unitWords(EMBEDDING_RETRY_MS / 1000, 'second')} between runs.`);
     } else triggers.push('When a person requests this task.');
     const allowlist = runAllowlist(TASK_TOOLS[task], { dryRun: false });
-    const tools = runtimeServed ? [] : [...new Set([...allowlist].flatMap(([tool, ops]) => [...ops].map((op) => callWords(tool, op))))];
+    const tools = runtimeServed ? [] : [...new Set([...allowlist].flatMap(([tool, ops]) => [...ops].map((op) => permissionWords(tool, op))))];
     return {
       task, ...words, triggers, tools, done: close.description, startable: startableByHand(task), capability: capabilityOf(task),
       availabilityNote: availability.get(task) ?? null,

@@ -1,5 +1,6 @@
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
+import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
 import { storagePlan } from '@goondocks/myco-shared/vocabulary';
 import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
@@ -70,8 +71,8 @@ export interface LeafGroup {
   leaves: readonly LeafField[];
 }
 
-/** A reasoning tier as the jobs it serves: small, medium and large. */
-export const SIZE_WORDS: Readonly<Record<string, string>> = { low: 'Small', default: 'Medium', high: 'Large' };
+/** A reasoning tier as the size of the jobs it serves, as a label. */
+export const SIZE_WORDS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(JOB_SIZES).map(([tier, size]) => [tier, `${size.charAt(0).toUpperCase()}${size.slice(1)}`]));
 
 export const LEAF_GROUPS: readonly LeafGroup[] = [
   {

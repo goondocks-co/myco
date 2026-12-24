@@ -23,7 +23,7 @@ it('uses singular and plural schedule units and reader state names', () => {
   const schedule = TASK_SCHEDULE['canopy-map']!;
   for (const [seconds, unit] of [[3600, '1 hour'], [21600, '6 hours'], [900, '15 minutes']] as const) {
     const words = scheduleWords({ ...schedule, enabled: true, intervalSeconds: seconds, runIn: ['idle', 'sleep'] }, true);
-    expect(words).toContain(`At least ${unit} between runs; on in Settings.`);
+    expect(words).toContain(`At least ${unit} between runs. Its schedule is on in Settings.`);
     expect(words).toContain('Runs while Myco is idle or asleep.');
     expect(words.join(' ')).not.toMatch(MECHANISM_WORDS);
   }
@@ -36,7 +36,7 @@ it('runtime-served tasks describe their own surface rather than an agent run', a
     const answer = await tasks(f);
     for (const name of RUNTIME_SERVED_TASKS) {
       const task = answer.tasks.find((task) => task.task === name)!;
-      expect(task).toMatchObject({ tools: [], budget: null, tier: null, profiles: [], promptTemplate: null, standingRules: null, profileNote: 'This task does not use a reasoning tier or a server-built prompt.' });
+      expect(task).toMatchObject({ tools: [], budget: null, tier: null, profiles: [], promptTemplate: null, standingRules: null, profileNote: 'It needs no coding agent.' });
       expect((task.triggers as string[]).join(' ')).not.toMatch(/Only for projects|quiet for more|Reported/);
     }
     expect(answer.tasks.find((task) => task.task === 'embedding-reconcile')!.triggers).toEqual(['When the search index has pending work and Myco is idle or in use. At least 60 seconds between runs.']);
@@ -78,9 +78,9 @@ it('returns task names without prompts, rules or settings', async () => {
 });
 
 it('pins close-rule product and skip wording and all scheduled condition labels', () => {
-  const products: Record<string, string> = { 'canopy-map': 'code map', 'title-summary': 'title', 'extract-curate': 'learning slice', 'turn-cards': 'turn cards', 'vault-seed': 'spore', 'curate-spores': 'answer', 'curate-plans': 'assigned plan' };
+  const products: Record<string, string> = { 'canopy-map': 'code map', 'title-summary': 'title', 'extract-curate': 'session material', 'turn-cards': 'summary', 'vault-seed': 'spore', 'curate-spores': 'answer', 'curate-plans': 'Every plan' };
   for (const [task, rule] of Object.entries(RUN_CLOSE_RULES)) {
-    if (rule.skipHolds !== undefined) expect(rule.description.join(' ')).toMatch(/skip/);
+    if (rule.skipHolds !== undefined) expect(rule.description.join(' ')).toMatch(/already/);
     if (rule.artifact !== undefined) expect(rule.description.join(' ')).toContain(products[task]!);
   }
   for (const schedule of Object.values(TASK_SCHEDULE)) {

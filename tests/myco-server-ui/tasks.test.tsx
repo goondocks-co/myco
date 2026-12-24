@@ -88,7 +88,7 @@ describe('the Tasks view reads the registry', () => {
     for (const task of TASKS) {
       const card = document.getElementById(task.task)!;
       for (const text of [task.name, task.description, ...task.triggers, ...task.tools, ...task.done, task.profiles[0]!.model!]) expect(card.textContent).toContain(text);
-      expect(card.textContent).toContain(String(task.budget!.timeoutSeconds));
+      expect(card.textContent).toContain('Up to 7 minutes per run.');
     }
     expect(asked.find((url) => url.pathname === '/api/tasks')?.searchParams.get('project')).toBe(P);
   });
@@ -132,7 +132,7 @@ describe('the Tasks view reads the registry', () => {
     window.HTMLElement.prototype.scrollIntoView ??= () => undefined;
     fireEvent.click(await screen.findByLabelText(/^Title and summarize sessions size(?::|$)/));
     fireEvent.click(await screen.findByRole('option', { name: 'Small' }));
-    await waitFor(() => expect(screen.getByText(/changed-model/).textContent).toContain('low tier'));
+    await waitFor(() => expect(screen.getByText(/changed-model/).textContent).toContain('low effort'));
     expect(screen.queryByText(/model-from-registry-0/)).toBeNull();
   });
 
@@ -150,15 +150,15 @@ describe('the Tasks view reads the registry', () => {
     mount(`/p/${P}/work/tasks`);
     const card = await screen.findByRole('heading', { name: task.name }).then((node) => node.closest('article')!);
     expect(card.textContent).toContain('Sonnet');
-    expect(card.textContent).toContain('default tier');
+    expect(card.textContent).toContain('Medium job');
     expect(card.textContent).toContain('Claude Code: Sonnet, medium effort');
     expect(card.textContent).toContain('Codex: gpt-6, high effort');
     expect(card.textContent).toContain('Choose a model for OpenCode.');
     expect(card.textContent).toContain(task.profileNote);
     expect(Array.from(card.querySelectorAll('[data-task-profile]')).map((line) => line.textContent)).toEqual([
-      'default tier · Claude Code: Sonnet, medium effort',
-      'default tier · Codex: gpt-6, high effort',
-      'default tier · OpenCode',
+      'Claude Code: Sonnet, medium effort',
+      'Codex: gpt-6, high effort',
+      'OpenCode',
     ]);
   });
 
@@ -169,8 +169,8 @@ describe('the Tasks view reads the registry', () => {
     mount(`/p/${P}/work/tasks`);
     const shortCard = await screen.findByRole('heading', { name: short.name }).then((node) => node.closest('article')!);
     const longCard = await screen.findByRole('heading', { name: long.name }).then((node) => node.closest('article')!);
-    expect(within(shortCard).queryByRole('button', { name: 'What it may use' })).toBeNull();
-    const disclosure = within(longCard).getByRole('button', { name: 'What it may use' });
+    expect(within(shortCard).queryByRole('button', { name: 'What it may do' })).toBeNull();
+    const disclosure = within(longCard).getByRole('button', { name: 'What it may do' });
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(disclosure);
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
@@ -185,7 +185,7 @@ describe('the Tasks view reads the registry', () => {
     server([task]);
     mount(`/p/${P}/work/tasks`);
     const card = await screen.findByRole('heading', { name: task.name }).then((node) => node.closest('article')!);
-    expect(within(card).queryByRole('region', { name: 'What it may use' })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'What it may do' })).toBeNull();
     expect(card.textContent).toContain('Runs without a model.');
     expect(card.textContent).toContain('Switched off for this project');
     expect(card.textContent).not.toContain('Up to');
@@ -219,7 +219,7 @@ describe('starting a task from the Tasks view', () => {
     fireEvent.click(await screen.findByRole('button', { name: `Run now: ${mapTask.name}` }));
     const dialog = await screen.findByRole('dialog', { name: 'Update the code map?' });
     expect(dialog.querySelector('[data-run-task-project]')).toBeNull();
-    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Codex with gpt-6 at high effort, its high tier'));
+    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Codex with gpt-6 at high effort, as a large job'));
     expect(dialog.querySelector('[data-readiness="unmet"]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
     expect(asked.find((url) => url.pathname === '/api/tasks/start')!.searchParams.toString()).toBe(new URLSearchParams({ project: P, task: 'canopy-map' }).toString());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
