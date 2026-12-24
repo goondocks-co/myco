@@ -13,6 +13,10 @@
  * machine, are the ones recorded: a number alone may name another process by now. What can't be told apart is never
  * signalled: it is waited for, and the work that wanted the turn fails if it is still there after `LEFTOVER_WAIT_MS`.
  *
+ * The record delays a login and never stops one for good. No job runs longer than `MAX_WORKER_RUN_SECONDS`, so what is
+ * still in the way that long after the last start is set aside: the runner's log names it, and the login is used again. A
+ * record that can't be read is set aside at once, and the agents it named are not known.
+ *
  * An agent has no recorded number in the moment between its start and the record of it. On macOS and Linux it is started
  * holding a second lock, so the kernel says whether one started in that moment is still alive. On Windows an agent whose
  * runner was killed in that moment is not known to the next, a helper of a recorded agent that has ended is not looked
@@ -20,7 +24,9 @@
  */
 import crypto from 'node:crypto';
 import nodeFs from 'node:fs';
+import os from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { bootIdentity, groupExited, processBirth } from '../utils/process-birth.js';
@@ -39,7 +45,7 @@ const LEFTOVER_WAIT_MS = 30_000;
 export type OnTurn = <T>(work: () => Promise<T>) => Promise<T>;
 /** Runs work that needs no turn. */
 export const offTurn: OnTurn = (work) => work();
-/** Wait for the turn on `loginFile`; null where `signal` aborts first. Fails where a leftover agent does not go. */
+/** Wait for the turn on `loginFile`; null where `signal` aborts first. Fails with `LoginInUseError` where a leftover agent does not go. */
 export type TakeTurn = (loginFile: string, signal: AbortSignal, onWait?: () => void) => Promise<OnTurn | null>;
 
 /** The file as the filesystem holds it, by its folder: the login itself may not exist yet, and is replaced when renewed. */
@@ -50,9 +56,32 @@ function physical(loginFile: string): string {
   }
 }
 
+/** An agent an earlier runner started may still be using the login. */
+export class LoginInUseError extends Error {}
+
 /** An agent started on a turn: the number of the process leading its group, and that process's birth where it could be read. */
 interface StartedAgent { pid: number; born: string | null }
-interface TurnState { boot: string; /** One was being started, and is not among `agents` yet. */ starting: boolean; agents: StartedAgent[] }
+interface TurnState {
+  boot: string;
+  /** The machine's uptime in seconds at the latest start. */
+  at: number;
+  /** One was being started, and is not among `agents` yet. */
+  starting: boolean;
+  agents: StartedAgent[];
+}
+/** What an earlier holder left: its agents that are still here, and whether one that has no number is among them. */
+interface Leftovers { agents: { agent: StartedAgent; proven: boolean }[]; unnamed: boolean }
+
+/** The first number a process this runner starts can have: a signal to a lower one reaches others. */
+const LOWEST_AGENT_PID = 2;
+
+function isTurnState(value: unknown): value is TurnState {
+  const { boot, at, starting, agents } = Object(value) as Partial<TurnState>;
+  return typeof boot === 'string' && Number.isFinite(at) && typeof starting === 'boolean' && Array.isArray(agents) && agents.every((agent: unknown) => {
+    const { pid, born } = Object(agent) as Partial<StartedAgent>;
+    return Number.isSafeInteger(pid) && pid! >= LOWEST_AGENT_PID && (born === null || typeof born === 'string');
+  });
+}
 
 /** Whether a recorded agent is gone, is proven to be the process its number names, or can't be told from another. */
 function standing({ pid, born }: StartedAgent): 'gone' | 'proven' | 'unproven' {
@@ -63,21 +92,24 @@ function standing({ pid, born }: StartedAgent): 'gone' | 'proven' | 'unproven' {
   return presenceOf(pid) === 'absent' && !groupAlive(pid) ? 'gone' : 'unproven';
 }
 
+/** Whether the group of an agent that was proven is still its own: its leader is that process, or has gone and left members that keep the number. */
+const stillOurs = (agent: StartedAgent): boolean => standing(agent) === 'proven' || (presenceOf(agent.pid) === 'absent' && groupAlive(agent.pid));
+
 /** The agents started on one turn, kept on disk by whoever holds it. */
 class TurnRecord implements StartWitness {
   private readonly startLock: string;
-  private state: TurnState;
+  private state: TurnState = { boot: bootIdentity(), at: 0, starting: false, agents: [] };
   private over = false;
 
-  constructor(private readonly path: string) {
+  constructor(private readonly path: string, private readonly log: (line: string) => void) {
     this.startLock = `${path}.start`;
-    const none: TurnState = { boot: bootIdentity(), starting: false, agents: [] };
-    try { this.state = JSON.parse(nodeFs.readFileSync(path, 'utf8')) as TurnState; } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`the record of agents on this login can't be read: ${path}`, { cause: error });
-      this.state = none;
+    let found: unknown;
+    try { found = JSON.parse(nodeFs.readFileSync(path, 'utf8')); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     }
-    // No process outlives the boot it was started in.
-    if (this.state.boot !== none.boot) this.state = none;
+    if (!isTurnState(found)) this.setAside('the record of the agents started on it is damaged');
+    // No process outlives the boot it was started in. Where a boot has no name, an uptime that went back tells of another.
+    else if (found.boot === this.state.boot && (found.boot !== '' || found.at <= os.uptime())) this.state = found;
   }
 
   starting(): ReturnType<StartWitness['starting']> {
@@ -85,7 +117,7 @@ class TurnRecord implements StartWitness {
     if (this.over) return { holds: undefined, settled: () => {} };
     const attempt = LifecycleLock.acquire(this.startLock, { command: 'myco runner agent start' });
     if (!attempt.acquired) throw new Error('an agent on this login is still being started');
-    this.write({ ...this.state, starting: true });
+    try { this.write({ ...this.state, at: os.uptime(), starting: true }); } catch (error) { attempt.lock.release(); throw error; }
     return {
       holds: attempt.lock.fd,
       settled: (pid) => {
@@ -94,18 +126,28 @@ class TurnRecord implements StartWitness {
     };
   }
 
-  /** Forget the agents that are gone, and answer those that are not, with whether one that has no number yet is among them. */
-  left(): { agents: { agent: StartedAgent; proven: boolean }[]; unnamed: boolean } {
+  /** Forget the agents that are gone, and answer what is left, or null where nothing is. */
+  left(): Leftovers | null {
     const agents = this.state.agents.map((agent) => ({ agent, now: standing(agent) })).filter(({ now }) => now !== 'gone');
     const unnamed = this.state.starting && this.startHeld();
-    this.write({ ...this.state, starting: unnamed, agents: agents.map(({ agent }) => agent) });
-    return { agents: agents.map(({ agent, now }) => ({ agent, proven: now === 'proven' })), unnamed };
+    if (unnamed !== this.state.starting || agents.length !== this.state.agents.length) this.write({ ...this.state, starting: unnamed, agents: agents.map(({ agent }) => agent) });
+    return agents.length === 0 && !unnamed ? null : { agents: agents.map(({ agent, now }) => ({ agent, proven: now === 'proven' })), unnamed };
   }
 
-  /** Leave the record to the next holder, naming only agents that are still here. */
+  /** Whether the last start here is longer ago than any job may run. */
+  outlasted(): boolean { return os.uptime() - this.state.at > MAX_WORKER_RUN_SECONDS; }
+
+  /** Let the login be used whatever is left of an earlier holder, saying why. An agent left holding the start lock keeps only the file it was started with. */
+  setAside(why: string): void {
+    this.log(`a sign-in is used again though ${why}`);
+    this.state = { ...this.state, starting: false, agents: [] };
+    for (const file of [this.path, this.startLock]) try { nodeFs.rmSync(file, { force: true, recursive: true }); } catch (error) { this.log(`${file} could not be removed: ${String(error)}`); }
+  }
+
+  /** Leave the record to the next holder, naming only agents that are still here. The work is over, so nothing here fails it. */
   end(): void {
     this.over = true;
-    this.left();
+    try { this.left(); } catch (error) { this.log(`the record of a sign-in's agents could not be written: ${String(error)}`); }
   }
 
   private startHeld(): boolean {
@@ -114,27 +156,36 @@ class TurnRecord implements StartWitness {
     return !attempt.acquired;
   }
 
+  /** Memory follows the disk: a write that fails leaves both as they were. */
   private write(state: TurnState): void {
-    this.state = state;
     if (state.starting || state.agents.length > 0) atomicWriteFileSync(this.path, JSON.stringify(state), { mode: 0o600 });
     else nodeFs.rmSync(this.path, { force: true });
+    this.state = state;
   }
 }
 
-/** See every agent an earlier holder left gone, ending those proven to be Myco's. False where `signal` aborts first. */
-async function settle(record: TurnRecord, signal: AbortSignal, onWait: () => void): Promise<boolean> {
+/** See every agent an earlier holder left gone, ending those proven to be Myco's, or set aside. False where `signal` aborts first. */
+async function settle(record: TurnRecord, signal: AbortSignal, onWait: () => void, log: (line: string) => void): Promise<boolean> {
   for (const deadline = performance.now() + LEFTOVER_WAIT_MS; ;) {
-    const { agents, unnamed } = record.left();
-    if (agents.length === 0 && !unnamed) return true;
+    const found = record.left();
+    if (found === null) return true;
     onWait();
     if (signal.aborted) return false;
-    if (performance.now() > deadline) throw new Error(`an agent an earlier runner started may still be using this login (${unnamed ? 'its number is not known' : `process group ${agents.map(({ agent }) => agent.pid).join(', ')}`}); end it, then try again`);
-    await Promise.all(agents.filter(({ proven }) => proven).map(({ agent }) => endGroup(agent.pid, () => standing(agent) !== 'gone')));
+    await Promise.all(found.agents.filter(({ proven }) => proven).map(({ agent }) => endGroup(agent.pid, () => stillOurs(agent))));
+    const left = record.left();
+    if (left === null) return true;
+    const why = `an agent an earlier runner started may still be using it (${left.unnamed ? 'its number is not known' : `process group ${left.agents.map(({ agent }) => agent.pid).join(', ')}`})`;
+    if (record.outlasted()) { record.setAside(why); return true; }
+    if (performance.now() > deadline) {
+      log(`a sign-in can't be used yet: ${why}; end it to use the sign-in sooner`);
+      throw new LoginInUseError(why);
+    }
     await sleep(TURN_POLL_MS);
   }
 }
 
-export function signInTurns(lockDir: string): TakeTurn {
+/** `log` is the runner's own: it is told of each agent that delays a login, and of each set aside. */
+export function signInTurns(lockDir: string, log: (line: string) => void): TakeTurn {
   return async (loginFile, signal, onWait) => {
     nodeFs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
     const turn = join(lockDir, crypto.createHash('sha256').update(physical(loginFile)).digest('hex'));
@@ -150,8 +201,8 @@ export function signInTurns(lockDir: string): TakeTurn {
       const { lock } = attempt;
       let settled = false;
       try {
-        const record = new TurnRecord(`${turn}.agents`);
-        settled = await settle(record, signal, waiting);
+        const record = new TurnRecord(`${turn}.agents`, log);
+        settled = await settle(record, signal, waiting, log);
         if (!settled) return null;
         return async (work) => {
           try { return await witnessingStarts(record, work); } finally { try { record.end(); } finally { lock.release(); } }

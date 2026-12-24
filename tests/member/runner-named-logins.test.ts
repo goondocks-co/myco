@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
+import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
+import { diagnosticLogPath } from '@myco/runner/diagnostic-log.js';
+import { groupAlive, spawnOwnedGroup } from '@myco/runner/process-group.js';
+import * as births from '@myco/utils/process-birth.js';
 import { codexDriver } from '@myco/runner/drivers/codex.js';
 import { driverFor } from '@myco/runner/drivers/registry.js';
 import { launchEnvironment } from '@myco/runner/drivers/stream.js';
@@ -12,8 +17,9 @@ import { signInTurns } from '@myco/runner/sign-in-turns.js';
 import { sleep } from '@myco/utils/sleep.js';
 import { agentTest, codexRunner, job, type Start } from '../helpers/codex-stand-in.js';
 import { processAlive } from '../support/process-alive.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 
+const { bootIdentity, processBirth } = births;
 const OWN = { id: 'login_own', kind: 'runner-sign-in' };
 const MACHINE = { id: 'login_machine', kind: 'machine-sign-in' };
 const SIGNED_OUT = 'the harness stopped: error (login_missing)';
@@ -32,12 +38,13 @@ describe('the login a job names', () => {
     expect(readFileSync(join(folder, 'auth.json'), 'utf8')).toBe('{"tokens":"runner-own"}');
   });
 
-  it('is the sealed key it came with, or the machine\'s sign-in', async () => {
-    const runner = codexRunner();
+  it('is the sealed key it came with, which its step log does not name, or the machine\'s sign-in', async () => {
+    const runner = codexRunner({ runs: 'cat notes/sealed' });
     await runner.serve([job({ id: 'login_key', kind: 'api-key' }, { OPENAI_API_KEY: 'sealed' }), job(MACHINE)]);
     expect(runner.starts().map(({ login, inherited }) => ({ login: JSON.parse(login), inherited }))).toEqual([
       { login: { OPENAI_API_KEY: 'sealed' }, inherited: ['OPENAI_API_KEY'] }, { login: JSON.parse(PERSON), inherited: ['CODEX_API_KEY'] },
     ]);
+    expect(runner.steps().filter(({ kind }) => kind === 'command').map(({ target }) => target)).toEqual(['cat …', 'cat notes/sealed']);
   });
 
   it('never falls to the person\'s where it can\'t be used', async () => {
@@ -98,14 +105,14 @@ it('waits its turn on a sign-in another process holds, and goes on when that pro
   const locks = runner.at('locks', 'sign-ins');
   const login = runner.at('home', '.codex', 'auth.json');
   writeFileSync(runner.at('holder.ts'), `import { signInTurns } from ${JSON.stringify(resolve('packages/myco/src/runner/sign-in-turns.ts'))};
-await signInTurns(${JSON.stringify(locks)})(${JSON.stringify(login)}, new AbortController().signal);
+await signInTurns(${JSON.stringify(locks)}, () => {})(${JSON.stringify(login)}, new AbortController().signal);
 console.log('held'); setInterval(() => {}, 1000);`);
   const holder = spawn(process.execPath, ['--no-env-file', runner.at('holder.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
   const gone = once(holder, 'close');
   try {
     await once(holder.stdout, 'data');
     const listing = new AbortController();
-    const listed = await runner.asRunner(() => listHarnessModels('codex', runner.at('runner', 'runs'), listing.signal, Date.now, (file, signal) => signInTurns(locks)(file, signal, () => listing.abort())));
+    const listed = await runner.asRunner(() => listHarnessModels('codex', runner.at('runner', 'runs'), listing.signal, Date.now, (file, signal) => signInTurns(locks, () => {})(file, signal, () => listing.abort())));
     expect(listed).toMatchObject({ ok: false });
     let startsWhileHeld = -1;
     await runner.serve([job(MACHINE)], { log: (line) => { if (line.includes('waits for its turn')) { startsWhileHeld = runner.starts().length; holder.kill('SIGKILL'); } } });
@@ -121,7 +128,7 @@ describe('a runner killed while its agent runs', () => {
     writeFileSync(runner.at('killed.ts'), `import { listHarnessModels } from ${JSON.stringify(resolve('packages/myco/src/runner/models.ts'))};
 import { signInTurns } from ${JSON.stringify(resolve('packages/myco/src/runner/sign-in-turns.ts'))};
 ${early ? "AbortSignal.prototype.addEventListener = () => process.kill(process.pid, 'SIGKILL');" : ''}
-await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))}, new AbortController().signal, Date.now, signInTurns(${JSON.stringify(runner.at('locks', 'sign-ins'))}));`);
+await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))}, new AbortController().signal, Date.now, signInTurns(${JSON.stringify(runner.at('locks', 'sign-ins'))}, () => {}));`);
     const killed = spawn(process.execPath, ['--no-env-file', runner.at('killed.ts')], { env: { ...process.env, ...runner.env }, stdio: 'inherit' });
     const gone = once(killed, 'close');
     while (runner.starts().length === 0) await sleep(20);
@@ -142,19 +149,105 @@ await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))},
     } finally { if (processAlive(pid)) process.kill(pid, 'SIGKILL'); }
   }, 30_000);
 
-  it('leaves another process that was given that agent\'s number alone', async () => {
-    const { runner, pid } = await leftover(60_000);
-    const [record] = readdirSync(runner.at('locks', 'sign-ins')).filter((name) => name.endsWith('.agents')) as [string];
-    process.kill(pid, 'SIGKILL');
-    const other = spawn('/bin/sleep', ['60'], { detached: true, stdio: 'ignore' });
+  it('sets aside an agent whose number was never kept, though it still runs', async () => {
+    const { runner, pid } = await leftover(60_000, true), locks = runner.at('locks', 'sign-ins');
     try {
-      const kept = readFileSync(runner.at('locks', 'sign-ins', record), 'utf8');
-      writeFileSync(runner.at('locks', 'sign-ins', record), kept.replace(`"pid":${pid}`, `"pid":${other.pid}`));
+      const record = join(locks, readdirSync(locks).find((name) => name.endsWith('.agents'))!);
+      writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')) as object, at: os.uptime() - MAX_WORKER_RUN_SECONDS - 1 }));
       await runner.serve([job(MACHINE)]);
       expect(runner.ends()).toMatchObject([{ status: 'completed' }]);
-      expect(processAlive(other.pid!)).toBe(true);
-    } finally { other.kill('SIGKILL'); }
+      expect(processAlive(pid)).toBe(true);
+    } finally { if (processAlive(pid)) process.kill(pid, 'SIGKILL'); }
   }, 30_000);
+
+  /** A runner whose last one left `agents` on the machine's sign-in, the latest started `ago` seconds ago. */
+  async function recorded(agents: unknown, ago = 0) {
+    const runner = codexRunner(), locks = runner.at('locks', 'sign-ins'), login = runner.at('home', '.codex', 'auth.json');
+    await runner.serve([job(MACHINE)]);
+    const record = join(locks, readdirSync(locks).find((name) => name.endsWith('.lock'))!.replace('.lock', '.agents'));
+    writeFileSync(record, typeof agents === 'string' ? agents : JSON.stringify({ boot: bootIdentity(), at: os.uptime() - ago, starting: false, agents }));
+    return { runner, record, turn: () => signInTurns(locks, (line) => runner.lines.push(line))(login, new AbortController().signal) };
+  }
+  /** Do `work` with every wait on the clock twenty times as fast. */
+  async function hurried<T>(work: () => Promise<T>): Promise<T> {
+    const now = performance.now.bind(performance), began = now(), clock = spyOn(performance, 'now').mockImplementation(() => began + (now() - began) * 20);
+    try { return await work(); } finally { clock.mockRestore(); }
+  }
+  /** Do `work` beside a process group that `script` leads, once it has said it is ready. */
+  async function beside(script: string, work: (pid: number) => Promise<void>) {
+    const leader = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    await once(leader.stdout, 'data');
+    try { await work(leader.pid!); } finally { if (groupAlive(leader.pid!)) process.kill(-leader.pid!, 'SIGKILL'); }
+  }
+  const STAYS = 'echo up; exec sleep 60', LEAVES_A_HELPER = '(trap "" TERM; echo up; exec sleep 60) &', ENDS_BEFORE_ITS_HELPER = `${LEAVES_A_HELPER} wait`;
+
+  it('leaves another process that was given that agent\'s number alone', () => beside(STAYS, async (pid) => {
+    const { runner } = await recorded([{ pid, born: 'before' }]);
+    await runner.serve([job(MACHINE)]);
+    expect(runner.ends()).toMatchObject([{ status: 'completed' }, { status: 'completed' }]);
+    expect(groupAlive(pid)).toBe(true);
+  }), 30_000);
+
+  for (const [what, before, now, uptime] of [['another boot', 'before', 'now', 0], ['a later uptime, where boots have no name', '', '', 1_000]] as const) it(`leaves a process alone that matches a record from ${what}`, () => beside(STAYS, async (pid) => {
+    const { record, turn } = await recorded([]), boot = spyOn(births, 'bootIdentity').mockReturnValue(now);
+    writeFileSync(record, JSON.stringify({ boot: before, at: os.uptime() + uptime, starting: false, agents: [{ pid, born: processBirth(pid) }] }));
+    try { expect(await turn()).toBeFunction(); } finally { boot.mockRestore(); }
+    expect(groupAlive(pid)).toBe(true);
+  }), 30_000);
+
+  it('ends a helper of that agent that outlives it', () => beside(ENDS_BEFORE_ITS_HELPER, async (pid) => {
+    const { turn } = await recorded([{ pid, born: processBirth(pid) }]);
+    await hurried(turn);
+    expect(groupAlive(pid)).toBe(false);
+  }), 30_000);
+
+  for (const [what, script] of [['an agent it can\'t prove', STAYS], ['a helper whose agent has ended', LEAVES_A_HELPER]] as const) it(`fails a job on ${what} with a reason, and sets it aside after the longest a job may run`, () => beside(script, async (pid) => {
+    const { runner, record } = await recorded([{ pid, born: null }]), diagnosticRoot = runner.at('diagnostics');
+    await hurried(() => runner.serve([job(MACHINE)], { diagnosticRoot }));
+    expect(runner.ends().at(-1)).toMatchObject({ status: 'failed', error: 'the worker could not start the run (login_in_use)' });
+    for (const said of [runner.lines.join('\n'), readFileSync(diagnosticLogPath(diagnosticRoot), 'utf8')]) expect(said).toContain(`process group ${pid}`);
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')) as object, at: os.uptime() - MAX_WORKER_RUN_SECONDS - 1 }));
+    await runner.serve([job(MACHINE)]);
+    expect(runner.ends().at(-1)).toMatchObject({ status: 'completed' });
+    expect(runner.lines.filter((line) => line.includes('is used again') && line.includes(`process group ${pid}`))).toHaveLength(1);
+    expect(groupAlive(pid)).toBe(true);
+  }), 30_000);
+
+  it('signals no process it can no longer prove is that agent', () => beside('trap "" TERM; echo up; while :; do sleep 1; done', async (pid) => {
+    const { turn } = await recorded([{ pid, born: processBirth(pid) }]);
+    let looks = 0;
+    const real = births.processBirth, birth = spyOn(births, 'processBirth').mockImplementation((asked) => asked !== pid || (looks += 1) <= 2 ? real(asked) : null);
+    try { await expect(hurried(turn)).rejects.toThrow(`process group ${pid}`); } finally { birth.mockRestore(); }
+    expect(processAlive(pid)).toBe(true);
+  }), 30_000);
+
+  it('uses a sign-in again though its record is damaged', async () => {
+    const { runner, record } = await recorded('{"boot"');
+    for (const damage of ['{"boot"', 'null', JSON.stringify({ boot: bootIdentity(), at: os.uptime(), starting: false, agents: [{ pid: -1, born: null }] })]) {
+      writeFileSync(record, damage);
+      await runner.serve([job(MACHINE)]);
+      expect(runner.ends().at(-1)).toMatchObject({ status: 'completed' });
+    }
+    expect(runner.lines.filter((line) => line.includes('damaged'))).toHaveLength(3);
+  }, 30_000);
+
+  it('starts an agent once its record can be written again, and keeps what a job did where it can\'t be', async () => {
+    const { record, turn } = await recorded([]);
+    const start = () => spawnOwnedGroup('/bin/sh', ['-c', 'exit 0'], { stdio: 'ignore' }, new AbortController().signal);
+    const blocked = join(record, 'in the way');
+    rmSync(record);
+    expect(await (await turn())!(async () => {
+      mkdirSync(blocked, { recursive: true });
+      expect(start).toThrow();
+      rmSync(record, { recursive: true });
+      const agent = start();
+      agent.assertStarted();
+      expect(await agent.exit).toBe(0);
+      rmSync(record);
+      mkdirSync(blocked, { recursive: true });
+      return 'done';
+    })).toBe('done');
+  });
 });
 
 describe('a claimed test', () => {

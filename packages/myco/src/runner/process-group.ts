@@ -147,14 +147,14 @@ export async function stopGroup(child: ChildProcess, graceMs: number = STOP_GRAC
 async function signalUntil(gone: () => boolean, send: (signal: NodeJS.Signals) => void, graceMs: number): Promise<void> {
   if (gone()) return;
   send('SIGTERM');
-  const deadline = Date.now() + graceMs;
-  while (!gone() && Date.now() < deadline) await pause(STOP_POLL_MS);
+  const deadline = performance.now() + graceMs;
+  while (!gone() && performance.now() < deadline) await pause(STOP_POLL_MS);
   if (!gone()) send('SIGKILL');
 }
 
 /**
- * End the group `pid` leads where another process started it. The caller has proven the group is its own; `still` is
- * asked again before the SIGKILL, and a group seen at every look since keeps its number from being given out again.
+ * End the group `pid` leads where another process started it. `ours` is asked just before each signal, which is sent
+ * only where it says the number still names the caller's own group.
  */
-export const endGroup = (pid: number, still: () => boolean): Promise<void> =>
-  signalUntil(() => !groupAlive(pid), (signal) => { if (still()) signalGroup(pid, signal); }, STOP_GRACE_MS);
+export const endGroup = (pid: number, ours: () => boolean): Promise<void> =>
+  signalUntil(() => !groupAlive(pid), (signal) => { if (ours()) signalGroup(pid, signal); }, STOP_GRACE_MS);

@@ -39,29 +39,35 @@ function loadDarwin() {
   }).symbols;
 }
 let darwin: ReturnType<typeof loadDarwin> | undefined;
+/** The kernel's answer to `ask`, or null where it can't be asked. */
+const fromDarwin = (ask: (kernel: ReturnType<typeof loadDarwin>) => number): number | null => {
+  try { return ask(darwin ??= loadDarwin()); } catch { return null; }
+};
 
 // Each buffer is held in a local across its call: `ptr` answers a plain address.
 function darwinBirth(pid: number): string | null {
   const name = new Int32Array([...KERN_PROC_PID, pid]), entry = new Uint8Array(KINFO_PROC_BYTES), length = new BigUint64Array([BigInt(KINFO_PROC_BYTES)]);
   // No process is an empty entry.
-  if ((darwin ??= loadDarwin()).sysctl(ptr(name), name.length, ptr(entry), ptr(length), 0n, 0n) !== 0 || length[0] === 0n) return null;
+  if (fromDarwin((kernel) => kernel.sysctl(ptr(name), name.length, ptr(entry), ptr(length), 0n, 0n)) !== 0 || length[0] === 0n) return null;
   const view = new DataView(entry.buffer);
   return `${view.getBigInt64(0, true)}.${view.getInt32(KINFO_MICROSECONDS_AT, true)}`;
 }
 
 function darwinBoot(): string {
   const name = Buffer.from('kern.bootsessionuuid\0'), value = Buffer.alloc(BOOT_ID_BYTES), length = new BigUint64Array([BigInt(BOOT_ID_BYTES)]);
-  if ((darwin ??= loadDarwin()).sysctlbyname(ptr(name), ptr(value), ptr(length), 0n, 0n) !== 0) throw new Error('This boot of the machine could not be read.');
-  return value.toString('utf8', 0, value.indexOf(0));
+  return fromDarwin((kernel) => kernel.sysctlbyname(ptr(name), ptr(value), ptr(length), 0n, 0n)) !== 0 ? '' : value.toString('utf8', 0, value.indexOf(0));
 }
 
-/** What Linux says of a process, from the field after its program's name; null where none is running. */
+/** The codes Linux answers for a process that is not there, or that is another user's and may not be looked at: this user's own always may. */
+const NOT_OURS: ReadonlySet<string | undefined> = new Set(['ENOENT', 'ESRCH', 'EACCES', 'EPERM']);
+
+/** What Linux says of a process, from the field after its program's name; null where none of this user's is running. */
 function linuxStat(pid: number | string): string[] | null {
   try {
     const stat = nodeFs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     return stat.slice(stat.lastIndexOf(')') + 2).split(' ');
   } catch (error) {
-    if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
+    if (NOT_OURS.has((error as NodeJS.ErrnoException).code)) return null;
     throw error;
   }
 }
@@ -74,19 +80,22 @@ export function processBirth(pid: number): string | null {
 }
 
 /**
- * Whether Linux says every process of the group `pid` led has exited. One stays listed until its parent reaps it, which
- * the first process of a container may never do. False on other systems, whose own first process reaps.
+ * Whether Linux lists processes of the group `pid` led and every one has exited. One stays listed until its parent reaps
+ * it, which the first process of a container may never do. False where none is seen, and on other systems, whose own first
+ * process reaps.
  */
 export function groupExited(pid: number): boolean {
   if (process.platform !== 'linux') return false;
-  return nodeFs.readdirSync('/proc').filter((name) => /^\d+$/.test(name)).every((name) => {
-    const stat = linuxStat(name);
-    return stat === null || stat[LINUX_GROUP_FIELD] !== String(pid) || LINUX_EXITED.has(stat[LINUX_STATE_FIELD]);
-  });
+  const members = nodeFs.readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map(linuxStat).filter((stat) => stat?.[LINUX_GROUP_FIELD] === String(pid));
+  return members.length > 0 && members.every((stat) => LINUX_EXITED.has(stat![LINUX_STATE_FIELD]));
+}
+
+function linuxBoot(): string {
+  try { return nodeFs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch { return ''; }
 }
 
 let boot: string | undefined;
-/** This boot of the machine; empty on Windows, where a birth is an instant and needs none. */
+/** This boot of the machine; empty where it can't be told, and on Windows, where a birth is an instant and needs none. */
 export function bootIdentity(): string {
-  return boot ??= process.platform === 'linux' ? nodeFs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() : process.platform === 'darwin' ? darwinBoot() : '';
+  return boot ??= process.platform === 'linux' ? linuxBoot() : process.platform === 'darwin' ? darwinBoot() : '';
 }

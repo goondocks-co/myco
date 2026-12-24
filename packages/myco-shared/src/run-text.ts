@@ -37,8 +37,8 @@ const ELIDED = '…';
 // Diagnostics: a coded reason with bounded, sanitized detail.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Why a worker did not start a run's harness. */
-export const WORKER_START_CODES = ['harness_not_offered', 'no_driver', 'profile_unapplied', 'no_instruction'] as const;
+/** Why a worker did not start a run's harness; `login_in_use`: an agent an earlier runner started may still be using its login. */
+export const WORKER_START_CODES = ['harness_not_offered', 'no_driver', 'profile_unapplied', 'no_instruction', 'login_in_use'] as const;
 export type WorkerStartCode = (typeof WORKER_START_CODES)[number];
 
 /** Why a worker stopped driving a run it had started: its repository could not be prepared, or anything else. */

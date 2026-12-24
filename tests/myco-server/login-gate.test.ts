@@ -79,7 +79,8 @@ it('keeps a login while a test of it or a job on it runs, and a new one for the 
   const lease = { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId };
   await pass(17, async () => expect(await r.asRunner(r.runner.token, '/worker/lease', lease)).toMatchObject({ held: true }));
   expect(held()).toBe(1);
-  await r.end(run, { status: 'failed', error: 'stopped' });
+  await r.end(run, { status: 'failed', error: 'the worker could not start the run (login_in_use)' });
+  expect(r.e.sqlite.query('SELECT error_code AS code FROM agent_runs WHERE id=?').get(run.id)).toEqual({ code: 'agent_login_in_use' });
   await pass(1);
   expect(held()).toBe(0);
 });

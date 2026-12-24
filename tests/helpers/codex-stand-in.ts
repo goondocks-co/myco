@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { WORKER_STEPS_FEATURE } from '@goondocks/myco-shared/worker-steps';
 import { HARNESS_DETECTION_TTL_MS } from '@myco/runner/detect.js';
 import { runWorker, type WorkerOptions } from '@myco/runner/loop.js';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 import { profileWorkerServer } from './profile-worker-server.js';
 
-/** Codex as a runner meets it: it notes what it was started with and which earlier starts still run, stays for `staysMs` whatever asks it to end, answers as its login file says, and signs in as `sign-in.json` says. */
+/** Codex as a runner meets it: it notes what it was started with and which earlier starts still run, stays for `staysMs` whatever asks it to end, runs `runs`, answers as its login file says, and signs in as `sign-in.json` says. */
 const PROGRAM = (root: string): string => `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path');
 const root = ${JSON.stringify(root)}, args = process.argv.slice(2), home = process.env.CODEX_HOME;
@@ -35,6 +37,7 @@ if (args.includes('app-server')) {
   fs.readFileSync(0);
   if (login === '' || plan.refused) say({ type: 'turn.failed', error: { message: '401 Unauthorized' } });
   else {
+    if (plan.runs) say({ type: 'item.completed', item: { id: 'c', type: 'command_execution', command: plan.runs, status: 'completed', exit_code: 0 } });
     say({ type: 'item.completed', item: { id: 'a', type: 'mcp_tool_call', server: 'myco', tool: 'myco_run', status: 'completed' } });
     say({ type: 'item.completed', item: { id: 'b', type: 'agent_message', text: plan.answer } });
     say({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -45,7 +48,7 @@ if (args.includes('app-server')) {
 export interface Start { pid: number; beside: number[]; command: string; program: string; home: string; login: string; config: string; args: string[]; inherited: string[] }
 type Body = Record<string, unknown>;
 
-export function codexRunner(plan: { version?: string; answer?: string; refused?: boolean; approved?: boolean; staysMs?: number } = {}) {
+export function codexRunner(plan: { version?: string; answer?: string; refused?: boolean; approved?: boolean; staysMs?: number; runs?: string } = {}) {
   const root = realpathSync(removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-codex-runner-'))));
   const at = (...parts: string[]): string => join(root, ...parts);
   for (const folder of ['bin', 'installed', 'home/.codex', 'home/.myco', 'runner', 'locks']) mkdirSync(at(folder), { recursive: true });
@@ -86,7 +89,7 @@ export function codexRunner(plan: { version?: string; answer?: string; refused?:
         if (queue.length > 0 && !when(body)) { now += HARNESS_DETECTION_TTL_MS; return Response.json({ persisted: true, claimed: false, reason: 'no_work', pollAfterMs: 5 }); }
         const next = queue.shift();
         if (next === undefined) { stop.abort(); return Response.json({ persisted: true, claimed: false, reason: 'no_work' }); }
-        return Response.json({ persisted: true, claimed: true, heartbeatMs: 10_000, ...next });
+        return Response.json({ persisted: true, claimed: true, heartbeatMs: 10_000, ...next }, { headers: { [FEATURES_HEADER]: WORKER_STEPS_FEATURE } });
       }) as typeof fetch), ...rest,
     }));
   }
@@ -95,6 +98,7 @@ export function codexRunner(plan: { version?: string; answer?: string; refused?:
     at, env, lines, claims, setPlan, asRunner, serve, now: () => now,
     starts: (): Start[] => existsSync(at('starts.jsonl')) ? readFileSync(at('starts.jsonl'), 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as Start) : [],
     ends: (): Body[] => sent.filter(({ path }) => path === '/worker/end').map(({ body }) => body),
+    steps: (): Body[] => sent.filter(({ path }) => path === '/worker/steps').flatMap(({ body }) => body.steps as Body[]),
     reports: (testId: string): Body[] => sent.filter(({ path }) => path === `/worker/agent-tests/${testId}`).map(({ body }) => body),
     /** Put a sign-in of the runner's own in place, as an earlier sign-in would have. */
     hold(loginId: string): string {
@@ -107,7 +111,7 @@ export function codexRunner(plan: { version?: string; answer?: string; refused?:
 
 /** A claimed job, on `login` where one is named. */
 export const job = (login?: unknown, credentialEnv: Record<string, string> = {}): Body => ({ run: {
-  id: 'run_1', projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'codex', runToken: MYCO_TOKENS.run.format('t'.repeat(43)), credentialEnv, timeoutSeconds: 60,
+  id: 'run_1', attemptId: 'attempt_1', projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'codex', runToken: MYCO_TOKENS.run.format('t'.repeat(43)), credentialEnv, timeoutSeconds: 60,
   profile: { tier: 'default', model: 'gpt-6.2-sol', effort: 'medium', sources: { tier: 'task', model: 'configured' } }, ...(login === undefined ? {} : { login }),
 } });
 
