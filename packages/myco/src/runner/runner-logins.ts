@@ -92,13 +92,17 @@ export function runnerLogins(root: string): RunnerLogins {
       if (name === null) throw new Error('This agent keeps its login in no file.');
       privateFolder(root);
       privateFolder(join(root, agent));
-      return { folder, file: join(folder, name), created: privateFolder(folder) };
+      const created = privateFolder(folder);
+      const at = join(folder, name), found = entryAt(at);
+      if (found !== null && found !== 'file') throw new Error('A runner sign-in file is not a file.');
+      return { folder, file: at, created };
     },
     observed(agent, loginId, accepted) {
       const folder = folderOf(agent, loginId);
       if (!reached(agent, folder)) return;
-      if (accepted) rmSync(join(folder, ENDED_MARKER), { force: true });
-      else writeFileSync(join(folder, ENDED_MARKER), '', { mode: LOGIN_FILE_MODE });
+      const marker = join(folder, ENDED_MARKER);
+      rmSync(marker, { recursive: true, force: true });
+      if (!accepted) writeFileSync(marker, '', { mode: LOGIN_FILE_MODE, flag: 'wx' });
     },
     held: () => folders().map(({ agent, loginId, folder }) => ({ loginId, agent, signedIn: file(agent, loginId) !== null && entryAt(join(folder, ENDED_MARKER)) === null })),
     remove(loginIds) {

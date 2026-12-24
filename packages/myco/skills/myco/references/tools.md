@@ -20,6 +20,8 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `prompt_preview` | what memory one prompt would attach, and why |
 | `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |
 | `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |
+| `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen and the last request |
+| `agents` | administrators only: who does Myco's own work, in order, with each login by name and never its value, how each stands on each runner and why, what waits, and what moved to a later agent or stopped. The list is changed on the dashboard, under Settings → Agents |
 
 `instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.
 

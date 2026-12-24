@@ -32,6 +32,7 @@ import { credentialFile, harnessById, type Harness } from '../harnesses.js';
 import type { Driver, Launch, LaunchSpec, RunEvent, RunSpec } from '../events.js';
 import { MCP_SERVER_NAME } from '../mcp-config.js';
 import { workerLogLine } from '../log.js';
+import { namesAnotherLogin, omittedBy } from './named-login.js';
 import { freshRunHome, runHomeName } from './run-home.js';
 import { confinedGitEnv } from './source-git.js';
 import { resolveHomeDir, resolveMycoHome } from '../../paths/home.js';
@@ -44,12 +45,6 @@ const MCP_TABLE = 'mcp_servers';
 const CREDENTIAL_VARIABLE = HARNESS_CREDENTIALS.codex.variables[0]!;
 /** The field this harness reads a key from in its login file, which is the only form it takes one in. */
 const LOGIN_KEY_FIELD = 'OPENAI_API_KEY';
-
-/** The machine's variables that would sign Codex in as someone other than the login a job names. */
-const INHERITED_LOGINS = ['CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', CREDENTIAL_VARIABLE] as const;
-
-/** Whether the start names a login that is not the machine's, so nothing the person signed in with may reach it. */
-const namesAnotherLogin = (spec: LaunchSpec): boolean => spec.login !== undefined && spec.login.source !== 'machine';
 
 /** The key the Deployment handed, or null where it handed none. */
 function storedKey(spec: LaunchSpec): string | null {
@@ -457,8 +452,8 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
   // A harness keeps its login inside its configuration home, so the directory
   // holding the declared login file is the home this run is additive over.
   const machinePath = login === null ? null : join(dirname(login), 'config.toml');
-  // The runner's own sign-in starts from no settings: the person's can name a provider and a key of their own.
-  const machine = (spec.login?.source !== 'runner' && machinePath !== null && existsSync(machinePath)
+  // A login that is not the machine's starts from no settings: the person's can name a provider and a key of their own.
+  const machine = (!namesAnotherLogin(spec) && machinePath !== null && existsSync(machinePath)
     ? parse(readFileSync(machinePath, 'utf8'))
     : {}) as Record<string, unknown>;
   const profile = typeof machine.profile === 'string' ? recordOf(recordOf(machine.profiles)?.[machine.profile]) : null;
@@ -574,7 +569,7 @@ function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: str
   const installed = locate(harness.binary);
   const home = runHome(spec, harness, installed, probe, log);
   return { home, launch: { program: programOf(harness, installed), env: { ...spec.credentialEnv, ...homeEnv(harness, home) },
-    omitInherited: [...(harness.omitInherited ?? []), ...(namesAnotherLogin(spec) ? INHERITED_LOGINS : [])] } };
+    omitInherited: omittedBy(harness, namesAnotherLogin(spec)) } };
 }
 
 function programOf(harness: Harness, installed: string | null): Launch['program'] {
@@ -586,7 +581,7 @@ const homeEnv = (harness: Harness, home: string): Record<string, string> => (har
 /** Codex signing in to `folder` as its home, with no login of the person's in reach. */
 function signInLaunch(folder: string): Launch {
   const harness = harnessById('codex')!;
-  return { program: programOf(harness, locate(harness.binary)), env: homeEnv(harness, folder), omitInherited: [...(harness.omitInherited ?? []), ...INHERITED_LOGINS] };
+  return { program: programOf(harness, locate(harness.binary)), env: homeEnv(harness, folder), omitInherited: omittedBy(harness, true) };
 }
 
 export const codexDriver: Driver = codexDriverWith(SYSTEM_DEVELOPER_DIR_PROBE);

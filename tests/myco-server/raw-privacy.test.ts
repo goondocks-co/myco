@@ -48,7 +48,7 @@ describe('raw capture privacy regression gate', () => {
       const now = Date.now();
       expect(await publishFixtureDocuments(e.serverEnv, now)).toEqual({ held: 'unreadable_secrets', changed: 0, more: false });
       expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toEqual([]);
-      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringMatching(/^Capture, .*saves, prompt memory, run reports/), action: expect.stringContaining('Settings › Provider keys') });
+      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringMatching(/^Capture, .*saves, prompt memory, run reports/), action: expect.stringContaining('Settings → Connections') });
       expect(await read('status')).toMatchObject({ findings: expect.arrayContaining([finding]) });
       expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
       expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
@@ -60,7 +60,7 @@ describe('raw capture privacy regression gate', () => {
       expect(new Set(withheld.rows.map(row => row.key)).size).toBe(3);
       const saved = await worker.fetch(memberPost(token.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores',
         arguments: { project: 'proj_1', op: 'save', type: 'gotcha', content: 'held text', agent_line: 'When a save waits, read why.' } } }, '/mcp'), e.env);
-      expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/Capture, .*saves.* are paused.*Settings › Provider keys/s) } } } });
+      expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/Capture, .*saves.* are paused.*Settings → Connections/s) } } } });
       const exported = await worker.fetch(new Request('https://s/v1/traces', { method: 'POST',
         headers: { authorization: `Bearer ${sender.key}`, 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' }, body: '{}' }), e.env);
       expect([exported.status, exported.headers.get('retry-after')]).toEqual([503, '60']);

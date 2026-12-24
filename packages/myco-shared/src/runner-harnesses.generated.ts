@@ -91,7 +91,8 @@ export const RUNNER_HARNESSES = [
       "slot": "codex",
       "variables": [
         "OPENAI_API_KEY"
-      ]
+      ],
+      "runnerSignIn": true
     },
     "profile": {
       "models": {

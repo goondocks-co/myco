@@ -114,7 +114,7 @@ describe('Myco’s work now', () => {
     h.sqlite.run("UPDATE agent_state SET value=?1 WHERE project_id='proj_1' AND key=?2", [JSON.stringify({ estimate: 3 }), key]);
     expect(await poll(NOW + 1)).toMatchObject({ claimed: false });
     expect((await h.read({ projectId: 'proj_2' }, NOW + 1)).waiting.find(item => item.key === 'budget')?.why)
-      .toBe('The next learn from sessions run needs about $3.00, more than the whole daily budget of $2.00. Raise the daily budget in Settings.');
+      .toBe('The next learn from sessions run needs about $3.00, more than the whole daily budget of $2.00. Raise the daily budget under Settings → Agents.');
     const expiredAt = NOW + PULLED_BUDGET_HOLD_MS + 2;
     expect((await h.read({ projectId: 'proj_2' }, expiredAt)).needsYou).toContainEqual(expect.objectContaining({ key: 'pulled:proj_2:extract-curate' }));
     expect(await poll(expiredAt + 1)).toMatchObject({ claimed: false });
@@ -276,7 +276,7 @@ describe('Myco’s work now', () => {
     expect((await h.read()).waiting.find((item) => item.key === 'budget')).toMatchObject({ projectId: null, what: 'Automatic work',
       why: 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
     h.sqlite.run(`UPDATE agent_runs SET run_context = json_object('budgetEstimateUsd', 500) WHERE id = 'run_held'`);
-    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learn from sessions run needs about \$500\.00, more than the whole daily budget of \$[0-9.]+\. Raise the daily budget in Settings\.$/);
+    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learn from sessions run needs about \$500\.00, more than the whole daily budget of \$[0-9.]+\. Raise the daily budget under Settings → Agents\.$/);
   });
 
   it('shows a project’s due learning in its own scope, by the same status line as every project', async () => {

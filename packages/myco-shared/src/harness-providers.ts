@@ -16,6 +16,8 @@ export interface HarnessCredential {
   variables: readonly string[];
   /** Credential kinds this harness can use from its Deployment slot. Omitted means API keys only. */
   accepts?: readonly HarnessCredentialKind[];
+  /** Whether a runner can hold a sign-in of its own for this harness, approved by a person on another device. */
+  runnerSignIn?: boolean;
 }
 
 /** Each offered harness's credential, from its manifest's `runner.credential` (`runner-harnesses.generated.ts`), in the order a worker ranks them. */

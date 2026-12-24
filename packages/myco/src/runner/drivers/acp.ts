@@ -25,12 +25,13 @@ import { readFileSync } from 'node:fs';
 import { harnessById, type Harness } from '../harnesses.js';
 import type { Driver, Launch, LaunchSpec, RunEvent, RunSpec, StopReason } from '../events.js';
 import { RUN_INSTRUCTIONS_FILES, MCP_SERVER_NAME } from '../mcp-config.js';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { AcpEvents } from './acp-events.js';
 import { EFFORT_UNAPPLIED, PROFILE_UNAPPLIED } from '@goondocks/myco-shared/execution-profile';
 import { applyProfile, optionsOf, type AnnouncedOptions } from './acp-profile.js';
 import { answerPermission, ToolCalls } from './acp-permission.js';
 import { runGrant, type RunGrant } from './grant.js';
+import { namedLoginEnv, namesAnotherLogin, omittedBy } from './named-login.js';
 import { listRunTools, type RunServer, type RunTools } from './run-tools.js';
 import { heldStderr, launchEnvironment, recordOf, stringOf } from './stream.js';
 
@@ -192,9 +193,9 @@ export interface RunAsking {
  * run's own agent under a name drawn for it and the environment that keeps the
  * machine's extensions out. Every other harness needs nothing here.
  */
-export function runAsking(harness: Harness | null, agent: string = runAgentName(), profile?: RunSpec['profile']): RunAsking {
+export function runAsking(harness: Harness | null, agent: string = runAgentName(), profile?: RunSpec['profile'], settings: Readonly<Record<string, unknown>> = {}): RunAsking {
   if (harness?.asking.kind !== 'run-agent') return { env: {}, mode: null };
-  return { env: { ...harness.asking.extensionsOff, [harness.asking.env]: JSON.stringify(runAgentConfig(agent, process.platform, profile, harness.asking.sourceReads)) }, mode: agent };
+  return { env: { ...harness.asking.extensionsOff, [harness.asking.env]: JSON.stringify({ ...settings, ...runAgentConfig(agent, process.platform, profile, harness.asking.sourceReads) }) }, mode: agent };
 }
 
 /** The mode a session reports it started in: a configuration option named `mode`, or the protocol's own current mode. */
@@ -367,8 +368,12 @@ function acpServerOf(server: RunServer): Record<string, unknown> {
 
 /** Build the same run-agent configuration for a run or a model listing. */
 function acpLaunch(harness: Harness, spec: LaunchSpec): { launch: Launch; asking: RunAsking } {
-  const asking = runAsking(harness, runAgentName(), spec.profile);
-  return { asking, launch: { program: { command: commandOf(harness).command }, env: { ...spec.credentialEnv, ...asking.env }, omitInherited: harness.omitInherited ?? [] } };
+  const alone = namesAnotherLogin(spec);
+  // Such a start reads no project configuration, and the harness skips the project's instructions with it: the run's are named.
+  const settings = alone && harness.namedLogin?.config !== undefined
+    ? { ...harness.namedLogin.config, instructions: [join(spec.scratchDir, RUN_INSTRUCTIONS_FILES[0]!)] } : undefined;
+  const asking = runAsking(harness, runAgentName(), spec.profile, settings);
+  return { asking, launch: { program: { command: commandOf(harness).command }, env: { ...spec.credentialEnv, ...namedLoginEnv(harness, spec), ...asking.env }, omitInherited: omittedBy(harness, alone) } };
 }
 
 export function acpDriver(id: string): Driver {

@@ -422,6 +422,8 @@ runner:
     slot: own
     ownSlotLabel: Codex (OpenAI)
     variables: [OPENAI_API_KEY]
+    # Its device code sign-in is approved on any device, so a runner can hold a sign-in of its own.
+    runnerSignIn: true
   profile:
     models: { low: gpt-6-luna, default: gpt-6.2-sol, high: gpt-6.3-astra }
     efforts: { low: low, default: medium, high: high }
@@ -449,6 +451,10 @@ runner:
     login: { kind: file, path: ~/.codex/auth.json, requires: [OPENAI_API_KEY, tokens, personal_access_token], oneAtATime: true }
     isolation: { kind: home, env: CODEX_HOME }
     runHomeFiles: [auth.json, config.toml]
+    # The variables Codex signs in with (`login/src/auth/manager.rs`), and the two it names the paying organization and
+    # project by on every request to OpenAI (`model-provider-info/src/lib.rs`).
+    namedLogin:
+      omitInherited: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_API_KEY, OPENAI_ORGANIZATION, OPENAI_PROJECT]
     # Its driver holds a run to a sandbox rather than to the run's grant.
     sourceGit: none
     modelSetting: config

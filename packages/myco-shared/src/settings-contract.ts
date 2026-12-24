@@ -106,7 +106,7 @@ export interface QuickJobsProviderChoice {
   label: string;
   /** What answers, as the choice's help names it after the provider: "Anthropic’s Claude", "OpenAI’s model". */
   family: string;
-  /** The Provider keys slot its key is read from. */
+  /** The key slot its key is read from. */
   slot: ProviderSlotName;
   defaultModel: string;
   models: readonly QuickJobsModelOption[];
@@ -156,7 +156,7 @@ export const QUICK_JOBS_CATALOGUE_SOURCE = {
 /** The name a chat-completions request gives its output limit: `max_tokens`, or `max_completion_tokens` where a provider refuses the older name. */
 export type CompletionOutputLimit = 'max_tokens' | 'max_completion_tokens';
 
-/** A provider Myco bundles for quick jobs: called at its own fixed address, with the key in its own Provider keys slot. */
+/** A provider Myco bundles for quick jobs: called at its own fixed address, with the key in its own key slot. */
 export interface QuickJobsProviderSpec {
   id: string;
   label: string;
@@ -164,7 +164,7 @@ export interface QuickJobsProviderSpec {
   family: string;
   /** The fixed OpenAI-compatible base address; quick jobs go to `<base>/chat/completions` and nowhere else. */
   base: string;
-  /** The Provider keys slot its key is read from; a key travels only to this provider's own address. */
+  /** The key slot its key is read from; a key travels only to this provider's own address. */
   slot: ProviderSlotName;
   /** The name its requests give the output limit. */
   outputLimit: CompletionOutputLimit;

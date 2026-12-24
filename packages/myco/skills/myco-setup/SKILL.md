@@ -106,9 +106,9 @@ myco setup --runner <address>
 myco runner doctor --server <address>
 ```
 
-An owner or administrator approves the printed device code. Check contact and agent sign-in on **Runners**. Registered runners use their own machine's sign-ins; server-held provider credentials do not sign them in.
+An owner or administrator approves the printed device code. Check contact and agent sign-in on **Runners**. An administrator chooses the agents and the login each one uses under **Settings › Agents**: the sign-in already on the runner, or one given to Myco there. Each is tested on a runner before it is saved.
 
-**Context for sessions**, **Code map** and **Learning** default on per project. Enable **Work on its own** in **Settings** for automatic work. **Runs of one task at once** defaults to 2 across projects; a large initial history has a separate first-extraction ramp. See [Runners](https://myco.sh/runners).
+**Context for sessions**, **Code map** and **Learning** default on per project. Enable **Work without being asked** under **Settings › Agents** for automatic work. **Runs of one task at once** defaults to 2 across projects; a large initial history has a separate first-extraction ramp. See [Runners](https://myco.sh/runners).
 
 To retire a runner, remove it from its machine page under **Settings › People and machines**. On the runner machine, check `myco runner status --server <address>`, then run `myco runner uninstall --server <address>`. Once the server confirms removal, uninstall clears the local registration and credential as well as the service. To enroll it again, run `myco runner register <address>` and get its new device code approved.
 

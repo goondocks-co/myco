@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { prepareRecoveredDeployment, readDatabaseFile, type NativeSqlite } from '@goondocks/myco-server/native';
 import {
-  assertRecoveryTenantChoice, assertStoredCredentialsOpen, describeRecoveryCredentials, type RecoveryCredential, type RecoveryTenantMode,
+  assertRecoveryTenantChoice, assertStoredCredentialsOpen, type RecoveryCredential, type RecoveryTenantMode,
 } from '@goondocks/myco-server/recovery';
 import { holdCloudflareWrappingKey, readCloudflareWrappingKey, cloudflareWrappingKeyLine, cloudflareWrappingKeyPath } from './cloudflare-wrapping-key.js';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
@@ -41,7 +41,7 @@ const journalSchema = z.object({
   cpuLimitRefusedRelease: z.string().optional(),
   schemaVersion: z.number().int().positive().optional(), preparedFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   newSignIn: z.boolean().default(false),
-  newCredentials: z.boolean().default(false), discardedCredentials: z.array(z.union([z.string(), z.object({ name: z.string() })])).default([]),
+  newCredentials: z.boolean().default(false), discardedCredentials: z.array(z.union([z.string(), z.object({ name: z.string(), login: z.string().optional(), agentWork: z.boolean().optional() })])).default([]),
   storageKeyUsed: z.boolean().optional(),
   tenantMode: z.enum(['replacement', 'fork']).default('replacement'),
   vectorProvisioned: z.boolean().default(false),
@@ -127,14 +127,8 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
       return result;
     }, receipt);
 
-  const credentialDetails = async (): Promise<RecoveryCredential[]> => {
-    const credentials = held().discardedCredentials;
-    if (credentials.every((credential): credential is RecoveryCredential => typeof credential !== 'string')) return credentials;
-    const names = credentials.map(credential => typeof credential === 'string' ? credential : credential.name);
-    const details = [...await readDatabaseFile(path.join(root, 'recovery.sqlite'), db => describeRecoveryCredentials(db, names))];
-    confirmed({ discardedCredentials: details });
-    return details;
-  };
+  /** What was left out, for its owner to enter again. A journal an earlier release began holds the names alone. */
+  const credentialDetails = (): RecoveryCredential[] => held().discardedCredentials.map(credential => typeof credential === 'string' ? { name: credential } : credential);
 
   const name = held().name;
   const carried = restoredFleet(manifest.snapshot!.configuration);
@@ -162,7 +156,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     if (held().schemaVersion === undefined || held().deployedAt === undefined || held().url === undefined
       || held().databaseId === undefined || held().storeId === undefined) throw new Error('hosted recovery publication receipt is incomplete');
     const record = makeRecord();
-    const credentials = options.newCredentials ? await credentialDetails() : undefined;
+    const credentials = options.newCredentials ? credentialDetails() : undefined;
     publish(record);
     return { record, schemaVersion: held().schemaVersion!, rebuildEmbeddings: true, ...(credentials === undefined ? {} : { credentialsToReenter: credentials }) };
   }
@@ -249,7 +243,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     return { versionId: deployed.versionId, deployedAt: new Date().toISOString(), schemaVersion: restored.schemaVersion };
   });
   record = recordCloudflareVersion(makeRecord(), held().versionId ?? null);
-  const credentials = options.newCredentials ? await credentialDetails() : undefined;
+  const credentials = options.newCredentials ? credentialDetails() : undefined;
   publish(record);
   options.report?.('Replacement deployed. Verify sign-in, persisted artifacts, workers and embedding readiness before cutover.');
   return { record, schemaVersion: restored.schemaVersion, rebuildEmbeddings: true, ...(credentials === undefined ? {} : { credentialsToReenter: credentials }) };

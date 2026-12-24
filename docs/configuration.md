@@ -82,7 +82,7 @@ Map work and learning from code need **Project settings › Repository** connect
 
 Every member can use **Myco’s work › Run a task**. By default a member who is not an administrator can start each task four times in a rolling day, across all projects. Administrators have no member daily limit.
 
-To change that allowance for one task, set `memberRunsPerDay` in **Models › Advanced › Overrides for each task**. For example:
+To change that allowance for one task, set `memberRunsPerDay` in **Settings › Advanced › Pace › Overrides for each task**. For example:
 
 ```json
 {"extract-curate": {"schedule": {"memberRunsPerDay": 10}}}

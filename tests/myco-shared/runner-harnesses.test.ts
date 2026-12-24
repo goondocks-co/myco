@@ -12,6 +12,7 @@ import { SECRET_SLOTS, SECRET_SLOT_NAMES, harnessesReading } from '@goondocks/my
 import { CONFIGURABLE_PROFILE_HARNESSES, HARNESS_ASKING, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, profileModelMatches, profileModelVerdict } from '@goondocks/myco-shared/execution-profile';
 import { RUNNER_HARNESSES } from '../../packages/myco-shared/src/runner-harnesses.generated.ts';
 import { HARNESSES } from '@myco/runner/harnesses.js';
+import { driverFor } from '@myco/runner/drivers/registry.js';
 import YAML from 'yaml';
 import { SymbiontManifestSchema } from '@myco/symbionts/manifest-schema.js';
 
@@ -23,6 +24,8 @@ describe('the harness facts the manifests\' runner blocks hold', () => {
   it('are each harness\'s credential, in the order a worker ranks them', () => {
     expect(asJson(HARNESS_CREDENTIALS)).toMatchObject(BEFORE.HARNESS_CREDENTIALS as Record<string, unknown>);
     expect(Object.keys(HARNESS_CREDENTIALS)).toEqual(Object.keys(BEFORE.HARNESS_CREDENTIALS as object));
+    // A sign-in a runner makes for itself is offered exactly where its driver can make one.
+    for (const { id, credential } of RUNNER_HARNESSES) expect({ id, signIn: 'runnerSignIn' in credential }).toEqual({ id, signIn: driverFor(id)?.signIn !== undefined });
   });
 
   it('are the Deployment\'s secret slots, a harness\'s own among them, in the order the settings page lists them', () => {
@@ -98,8 +101,8 @@ describe('the harness facts the manifests\' runner blocks hold', () => {
   it('are how a worker runs each harness: binary, launch, login, isolation, permissions, source git, model setting and accounting, in rank order', () => {
     expect(HARNESSES.map((h) => h.id)).toEqual((BEFORE.HARNESSES as Array<{ id: string }>).map((h) => h.id));
     for (const [i, harness] of HARNESSES.entries()) {
-      // Step rules, step naming, the records that never carry a call and how calls name Myco's tools are new with the step log, and `offered` and `runHomeFiles` are new too; `tests/member/worker-steps.test.ts` and `tests/myco-shared/command-shape.test.ts` hold them.
-      const { steps: _steps, stepTool: _stepTool, notSteps: _notSteps, mycoCalls: _mycoCalls, offered: _offered, runHomeFiles: _runHomeFiles, ...facts } = asJson(harness) as Record<string, unknown>;
+      // Step rules, step naming, the records that never carry a call and how calls name Myco's tools are new with the step log, and `offered`, `runHomeFiles` and `namedLogin` are new too; `tests/member/worker-steps.test.ts` and `tests/myco-shared/command-shape.test.ts` hold them.
+      const { steps: _steps, stepTool: _stepTool, notSteps: _notSteps, mycoCalls: _mycoCalls, offered: _offered, runHomeFiles: _runHomeFiles, namedLogin: _namedLogin, ...facts } = asJson(harness) as Record<string, unknown>;
       expect({ harness: harness.id, facts }).toEqual({ harness: harness.id, facts: (BEFORE.HARNESSES as Array<Record<string, unknown>>)[i]! });
     }
   });

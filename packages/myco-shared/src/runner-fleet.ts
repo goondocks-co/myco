@@ -7,8 +7,6 @@ import type { LoginPays } from './agents-list.js';
 import type { AgentWorkStanding } from './agent-work.js';
 import type { RunnerBlockedVersion, RunnerUpdateRequest, RunnerUpdateResult, RunnerUpdateState } from './runner-update.js';
 
-export const RUNNER_CREDENTIAL_CHOICES = ['own', 'stored', 'stored-first'] as const;
-export type RunnerCredentialChoice = typeof RUNNER_CREDENTIAL_CHOICES[number];
 export type RunnerSignInSource = 'own' | 'stored';
 export type RunnerFallbackReason = StoredKeyFailure | 'no_key';
 export const RUNNER_KEY_RECHECK_MS = 60 * 60_000;
@@ -43,11 +41,6 @@ export function paidByWords(payer: RunPayer): string {
   if (payer.login !== undefined) return `Paid by ${payer.login.name}${payer.login.pays === 'use' ? ', billed for use' : ''}`;
   return `Paid by ${RUNNER_SIGN_IN_WORDS[payer.payer]}${payer.fallbackReason === undefined ? '' : `: ${runnerFallbackReasonWords(payer.fallbackReason)}`}`;
 }
-export const RUNNER_PAYER_LABELS: Readonly<Record<RunnerCredentialChoice, string>> = {
-  own: 'Each runner’s own sign-in',
-  stored: 'A stored key',
-  'stored-first': 'A stored key first, then the runner’s own sign-in',
-};
 export const RUNNER_SIGN_IN_WORDS: Readonly<Record<RunnerSignInSource, string>> = {
   own: 'the runner’s own sign-in', stored: 'the stored key',
 };
@@ -55,24 +48,7 @@ export const agentHasStoredKey = (agent: string): boolean => {
   const manifest = HARNESS_CREDENTIALS[agent];
   return manifest?.slot != null && manifest.variables.length > 0;
 };
-export const isRunnerCredentialChoice = (value: unknown): value is RunnerCredentialChoice =>
-  RUNNER_CREDENTIAL_CHOICES.some(choice => choice === value);
-export const runnerCredentialChoiceAllowed = (agent: string, choice: unknown): choice is RunnerCredentialChoice =>
-  Object.hasOwn(HARNESS_CREDENTIALS, agent) && isRunnerCredentialChoice(choice)
-    && (choice !== 'stored-first' || agentHasStoredKey(agent));
-export type RunnerCredentialChoices = Readonly<Record<string, RunnerCredentialChoice>>;
-/** Null marks a persisted source this build cannot use. */
-export type StoredRunnerCredentialChoices = Readonly<Record<string, RunnerCredentialChoice | null>>;
-
-/** Input choices name only supported agents and explicit sign-in sources. */
-export function parseRunnerCredentialChoices(text: string): RunnerCredentialChoices {
-  const value: unknown = JSON.parse(text);
-  if (value === null || typeof value !== 'object' || Array.isArray(value)
-    || Object.entries(value).some(([agent, choice]) => !runnerCredentialChoiceAllowed(agent, choice))) throw new Error('invalid runner sign-in choices');
-  return value as RunnerCredentialChoices;
-}
-
-/** Whether a runner's reported offer names `agent` as installed on its machine: the rule claims and sign-in choices share. */
+/** Whether a runner's reported offer names `agent` as installed on its machine: the rule claims and tests share. */
 export const offersAgentInstalled = (offer: { id: string; installed?: boolean }, agent: string): boolean => offer.id === agent && offer.installed !== false;
 
 /**
@@ -89,16 +65,6 @@ export const isOfferUnavailableReason = (value: unknown): value is OfferUnavaila
 
 export const runnerOwnSignInReady = (offer: { authenticated: boolean; unavailableReason?: OfferUnavailableReason }): boolean =>
   offer.authenticated && offer.unavailableReason === undefined;
-
-/** Stored sign-in admits a reported agent independently of its machine's authentication status. */
-export function runnerAgentLoginReady(offer: { id: string; authenticated: boolean; installed?: boolean; unavailableReason?: OfferUnavailableReason }, choices?: StoredRunnerCredentialChoices, storedAvailable?: Readonly<Record<string, boolean>>): boolean {
-  const choice = choices?.[offer.id];
-  if (!offersAgentInstalled(offer, offer.id) || choice === null || offer.unavailableReason === 'installation_refused') return false;
-  const own = runnerOwnSignInReady(offer);
-  const stored = storedAvailable === undefined || storedAvailable[offer.id] === true;
-  if (choice === 'stored-first') return own || stored;
-  return offer.unavailableReason !== 'login_missing' && (choice === 'stored' ? stored : own);
-}
 
 export interface HarnessSignInFailure {
   name: string;
@@ -151,7 +117,6 @@ export interface RunnerFleetRecord {
   retiredHarnessNotices?: string[];
   offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: OfferUnavailableReason; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;
-  credentialChoices?: StoredRunnerCredentialChoices;
   storedKeyFailures?: StoredKeyFailureNotice[];
   fallbackNotices?: RunnerFallbackNotice[];
   /** Each kind of automatic work that needs an agent, as the server's evaluator answers it for this runner. */

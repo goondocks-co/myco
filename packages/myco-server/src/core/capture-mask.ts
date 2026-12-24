@@ -24,7 +24,7 @@ export async function openCaptureMask(env: CaptureStore): Promise<CaptureMask | 
  */
 export const UNREADABLE_SECRETS: { paused: string; action: string } = {
   paused: 'Capture, session publishing, saves, prompt memory, run reports and telemetry are paused',
-  action: 'In Settings › Provider keys, enter the key again, or remove it if nothing uses it.',
+  action: 'Give an agent’s login again under Settings → Agents, and enter any other key again under Settings → Connections, or remove it there if nothing uses it.',
 };
 
 /** The stored keys that cannot be opened, with what that pauses and the fix; null when every key opens. */

@@ -5,7 +5,7 @@ import { commit, refused } from '../db/index.js';
 import { sweepList } from '../db/agents/list-writes.js';
 import { otherUses } from './logins.js';
 import { sweepTests } from '../db/agents/tests.js';
-import { CARDS_PENDING_HOLD, TEST_UNANSWERED_PREFIX } from '@goondocks/myco-shared/run-holds';
+import { CARDS_PENDING_HOLD, testLapsed } from '@goondocks/myco-shared/run-holds';
 import { manualLearningNeedsCards } from '../db/learning/manual.js';
 import { queuedPriority, queuedAdmissible } from '../db/runs/pull-policy.js';
 import { ensureAgentWrite as ensureAgentStatement } from '../db/runs/claim.js';
@@ -1214,6 +1214,6 @@ export async function expireLeases(env: ServerEnv, now: number): Promise<number>
   // And forgets a repository no machine has reported for a month, bounded the same way.
   await pruneUncaptured(env.db, now, DRAIN_BATCH);
   // And logins nobody saved, entries removed longer ago than an undo reaches, and tests nobody answered.
-  await commit(env.db, ...sweepTests(now, TEST_UNANSWERED_PREFIX), ...sweepList(now, [...(await otherUses(env.db)).keys()]));
+  await commit(env.db, ...sweepTests(now, { unanswered: testLapsed('', false), notReached: testLapsed('', true) }), ...sweepList(now, [...(await otherUses(env.db)).keys()]));
   return settled;
 }

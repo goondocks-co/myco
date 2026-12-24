@@ -21,7 +21,8 @@ export const handleDevicePoll = enrollmentOperation('pollDevice', polled, device
 
 /** `POST /auth/runner/start`: a machine asks a person to register it as a runner, under the bearer its client generated. */
 export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body): RunnerRegistration | Response => {
-  const { name, machineId, machineName, os, candidate, replace, runnerId, credentialChoices, ...rest } = body.form === 'object' ? body.fields : {};
+  // A CLI from before the one list may send sign-in choices; which login its agents use is the list's to say.
+  const { name, machineId, machineName, os, candidate, replace, runnerId, credentialChoices: _choices, ...rest } = body.form === 'object' ? body.fields : {};
   if (Object.keys(rest).length || (replace !== undefined && typeof replace !== 'boolean')
     || (runnerId !== undefined && (replace !== true || typeof runnerId !== 'string' || !ENROLLMENT_IDENTITY_PATTERN.test(runnerId)))
     || typeof name !== 'string' || !RUNNER_NAME_PATTERN.test(name)
@@ -29,7 +30,6 @@ export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body)
     || typeof candidate !== 'string' || !RUNNER_TOKEN_PATTERN.test(candidate)) {
     return badRequest('name, machineId, machineName, os and candidate are required');
   }
-  if (credentialChoices !== undefined && JSON.stringify(credentialChoices) !== '{}') return badRequest('a runner is registered without sign-in choices: register it, then choose its agents and logins in Settings → Agents');
   return { name, machineId, machineName, os, candidate, ...(replace === true ? { replacing: { runnerId } } : {}) };
 }, result => 'candidateKnown' in result ? badRequest('stage a fresh candidate') : deviceAnswer(result));
 

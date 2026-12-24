@@ -1,5 +1,4 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { runnerAgentLoginReady } from '@goondocks/myco-shared/runner-fleet';
 import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
@@ -246,15 +245,13 @@ describe('worker detection snapshots', () => {
   });
 });
 
-it('reports absent and signed-out agents while stored sign-in admits only installed agents', () => {
+it('reports absent and signed-out agents apart', () => {
   const { offered } = offerOf([
     { id: 'claude-code', installed: true, authenticated: false },
     { id: 'codex', installed: false, authenticated: false },
   ]);
   expect(offered.map(offer => ({ id: offer.id, installed: offer.installed, authenticated: offer.authenticated })))
     .toEqual([{ id: 'claude-code', installed: true, authenticated: false }, { id: 'codex', installed: false, authenticated: false }]);
-  expect(runnerAgentLoginReady(offered[0]!, { 'claude-code': 'stored' })).toBe(true);
-  expect(runnerAgentLoginReady(offered[1]!, { codex: 'stored' })).toBe(false);
 });
 
 it('a failing command probe is not rescued by a credential file in either detection mode', async () => {
@@ -335,19 +332,18 @@ it('releases stored-sign-in holds on schedule even without a local login', async
     probes++;
     return [{ id: 'claude-code', installed: true, authenticated: false }];
   } });
-  const stored = { 'claude-code': 'stored' as const };
   const offer = async () => offerOf(await detection.read()).offered[0]!;
-  expect(runnerAgentLoginReady(await offer(), stored)).toBe(true);
+  expect((await offer()).unavailableReason).toBeUndefined();
   for (let recheck = 0; recheck < 20; recheck++) {
     detection.loginMissing('claude-code', 'stored');
     const held = await offer();
-    expect(runnerAgentLoginReady(held, stored)).toBe(false);
+    expect(held.unavailableReason).toBe('login_missing');
     expect(held.signInFailure).toMatchObject({ name: 'Claude Code', source: 'stored' });
     expect(held.signInFailure?.hint).toContain('Settings → Agents');
     expect(held.signInFailure?.hint).not.toContain('GUI Terminal');
     for (let poll = 0; poll < 10; poll++) {
       detection.invalidate();
-      expect(runnerAgentLoginReady(await offer(), stored)).toBe(false);
+      expect((await offer()).unavailableReason).toBe('login_missing');
       expect(probes).toBe(recheck + 1);
     }
     now += HARNESS_LOGIN_RECHECK_MS + 1;
@@ -355,7 +351,6 @@ it('releases stored-sign-in holds on schedule even without a local login', async
     const recovered = await offer();
     expect(recovered.authenticated).toBe(false);
     expect(recovered.unavailableReason).toBeUndefined();
-    expect(runnerAgentLoginReady(recovered, stored)).toBe(true);
   }
   expect(probes).toBe(21);
 });

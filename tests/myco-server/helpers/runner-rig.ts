@@ -46,9 +46,9 @@ export function runnerRig() {
   const get = (path: string) => json(asked('GET', path));
   const asRunner = (token: string, path: string, body: unknown) => json(post(path, body, { authorization: `Bearer ${token}`, ...PROTOCOL }));
   /** A runner registered through the device flow, approved by the owner. */
-  const register = async (name: string) => {
+  const register = async (name: string, over: Json = {}) => {
     const candidate = `mycorun_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
-    const started = await json(post('/auth/runner/start', { name, machineId: `rm_${crypto.randomUUID()}`, machineName: 'Mac mini', os: 'darwin', candidate }));
+    const started = await json(post('/auth/runner/start', { name, machineId: `rm_${crypto.randomUUID()}`, machineName: 'Mac mini', os: 'darwin', candidate, ...over }));
     const approved = await json(post('/api/device/approve-runner', { user_code: started.user_code }, { cookie: await ownerCookie(e.db, now, OWNER_SUB) }));
     now += 5_000;
     expect(await json(post('/auth/runner/poll', { device_code: started.device_code }))).toMatchObject({ registered: true });

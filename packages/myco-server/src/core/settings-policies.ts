@@ -84,7 +84,7 @@ interface SettingPolicy {
   resolve(env: SettingsEnv): Promise<Readonly<Record<string, LeafAnswer>>>;
 }
 
-const SCHEDULE_OFF = 'Work on its own is off, so this waits until it is turned on.';
+const SCHEDULE_OFF = 'Work without being asked is off, so this waits until it is turned on.';
 
 /** The embedding platform a Deployment resolves against. */
 const embeddingPlatformOf = (env: SettingsEnv): EmbeddingPlatform => env.embeddingPlatform ?? { target: env.platform.name };
@@ -276,7 +276,7 @@ const singleTurn: SettingPolicy = {
     return {
       'single_turn.provider': chosen === null
         ? { effective: null, reason: notOffered }
-        : { effective: chosen?.id ?? null, reason: 'A provider Myco bundles answers at its own address, with its key under Provider keys.' },
+        : { effective: chosen?.id ?? null, reason: 'A provider Myco bundles answers at its own address, with its key under Settings → Connections.' },
       'single_turn.model': { effective: route.answeredBy === 'runner' ? stored.model ?? null : route.model, reason: 'Quick jobs use at most ' + DIRECT_CALLS_PER_MINUTE + ' model calls per minute, including validation retries.' },
       // While a provider is stored the address is dormant whatever it holds: none is in effect, and the stored one stays.
       'single_turn.base_url': chosen !== undefined

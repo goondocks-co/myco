@@ -22,5 +22,5 @@ export const handleSetTitlingBackfill = administerServer('setTitlingBackfill', (
   if (result.applied) return ok(result.progress);
   const { refusal } = result;
   if (refusal.reason === 'conflict') return Response.json({ applied: false, ...refusal }, { status: 409 });
-  return badRequest(`the task overrides could not be written: ${refusal.reason === 'invalid_value' ? refusal.detail : refusal.reason}; correct them under Settings → Advanced → Model sizes → Overrides for each task first`);
+  return badRequest(`the task overrides could not be written: ${refusal.reason === 'invalid_value' ? refusal.detail : refusal.reason}; correct them under Settings → Advanced → Pace → Overrides for each task first`);
 });
