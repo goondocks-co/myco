@@ -1,6 +1,7 @@
 import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
 import { admitClaimedEntry, type LoginVersion } from '../agents/health.js';
+import { RUNNER_TAKES_WORK } from '../runners/registration.js';
 import { healthRunner, loginPays, signInSource } from '../../core/agent-list.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { runFallbackText } from '@goondocks/myco-shared/runner-fleet';
@@ -303,7 +304,7 @@ export function workerClaimAdmission(candidate: ClaimCandidate, admission: Write
 
 function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; params: unknown[] } {
   return {
-    sql: `EXISTS (SELECT 1 FROM runners claimant WHERE claimant.id = ? AND claimant.state = 'enabled')
+    sql: `${RUNNER_TAKES_WORK('?')}
       AND NOT EXISTS (SELECT 1 FROM agent_runs held INDEXED BY idx_agent_runs_runner_lease
         WHERE held.leased_runner_id = ? AND held.status = '${runStatus.key.running}' AND held.lease_expires_at > ?)`,
     params: [worker.runnerId, worker.runnerId, now],
@@ -551,7 +552,7 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
   const candidate = form.kind === 'queued' ? form.candidate : form.pull;
   const curation = claim.input?.context?.curation as { members: readonly CurationMember[] } | undefined;
   return [
-    admitClaimedEntry(claim.entry.revision, claimedLogin(claim), claim.now),
+    ...admitClaimedEntry(claim.entry.revision, claimedLogin(claim), claim.now),
     claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId),
     runInputSessionAvailable(candidate.projectId, candidate.task, JSON.stringify(claim.input?.context ?? {}), form.kind === 'queued' ? form.candidate.dispatchSpec : null),
     definition.guard.bind(...authority),

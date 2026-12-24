@@ -123,8 +123,8 @@ export interface SecretStore {
   describe(name: string): Promise<SecretDescription>;
   /** Every stored secret's description, including the private slots recovery has to carry. */
   list(): Promise<Array<SecretDescription & { name: string }>>;
-  /** `deleted` is false when no row existed under `name`. */
-  delete(name: string, actor: string, nowMs: number): Promise<{ deleted: boolean }>;
+  /** `deleted` is false when no row existed under `name`. `beside` settles in the same commit, ahead of the deletion. */
+  delete(name: string, actor: string, nowMs: number, beside?: readonly Bound[]): Promise<{ deleted: boolean }>;
   /** Removes rows under names no slot admits any more, in one bounded statement; answers the names removed. */
   removeRetired(actor: string, nowMs: number): Promise<string[]>;
 }
@@ -291,8 +291,8 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
       return Promise.all((await listSecrets(db)).map(described));
     },
 
-    async delete(name, actor, nowMs) {
-      const results = await commit(db, ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
+    async delete(name, actor, nowMs, beside = []) {
+      const results = await commit(db, ...beside, ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
       const result = results.at(-1)!;
       const deleted = result.results.length === 1;
       // Every other mutation on this table records its actor on the row. Deletion

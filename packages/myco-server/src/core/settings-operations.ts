@@ -1,9 +1,8 @@
 import type { QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { SECRET_SLOTS, SECRET_SLOT_NAMES, secretSlotLabel, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
-import { dropSlotLogin, keepSlotLogin } from '../db/agents/logins.js';
-import { readAgentLists } from '../db/agents/lists.js';
-import { commit } from '../db/index.js';
+import { dropSlotLogin, keepSlotLogin, keyUnlisted, KEY_ON_LIST } from '../db/agents/logins.js';
+import { commit, refused } from '../db/index.js';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { ON_THE_LIST } from './logins.js';
 import { readDecisionState, type DecisionEnv } from './decision/decisions.js';
@@ -43,12 +42,8 @@ const embedding = {
 /** The provider a stored key's login belongs to, by its slot. */
 const slotProvider = (name: SecretSlotName): string => 
   name === 'single-turn' ? 'own' : Object.values(HARNESS_CREDENTIALS).find(credential => credential.slot === name)?.provider ?? name;
-/** Why a key can't be changed here: agent work runs on it, or nothing but agent work ever would. */
-async function agentKey(env: SettingsAdministrator['env'], name: SecretSlotName, now: number, storing: boolean): Promise<string | null> {
-  const lists = await readAgentLists(env.db, now);
-  const listed = [...lists.entries, ...[...lists.own.values()].flat()].some(entry => entry.login.sealedName === name);
-  return listed || (storing && SECRET_SLOTS.find(slot => slot.name === name)?.alsoUsedFor == null) ? ON_THE_LIST : null;
-}
+/** Whether nothing but agent work would ever use a key, so it is given on the list alone. */
+const agentsAlone = (name: SecretSlotName): boolean => SECRET_SLOTS.find(slot => slot.name === name)?.alsoUsedFor == null;
 
 /** Provider credentials. A stored value is written and never returned: every answer is its description. */
 export const secretOperations = {
@@ -58,22 +53,24 @@ export const secretOperations = {
     return Promise.all(SECRET_SLOT_NAMES.map(async name => ({ name, ...await store.describe(name) })));
   },
   async storeSecret({ env, memberId, now }: SettingsAdministrator, { name, value }: { name: SecretSlotName; value: string }) {
-    const listed = await agentKey(env, name, now, true);
-    if (listed !== null) return { name, refused: listed };
+    if (agentsAlone(name)) return { name, refused: ON_THE_LIST };
     const store = deploymentSecretStore(env.db, env.wrappingKey);
-    try { await commit(env.db, (await store.preparePut(name, value, memberId, now)).write, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
+    try { await commit(env.db, keyUnlisted(name), (await store.preparePut(name, value, memberId, now)).write, keepSlotLogin(name, slotProvider(name), secretSlotLabel(name), now, memberId)); }
     catch (error) {
       if (error instanceof SecretValueError) return { name, refused: error.reason };
+      if (refused(error, KEY_ON_LIST)) return { name, refused: ON_THE_LIST };
       throw error;
     }
     await rearmPublication(env);
     return { name, ...await store.describe(name) };
   },
   async deleteSecret({ env, memberId, now }: SettingsAdministrator, { name }: { name: SecretSlotName }): Promise<{ deleted: boolean } | { refused: string; name: SecretSlotName }> {
-    const listed = await agentKey(env, name, now, false);
-    if (listed !== null) return { name, refused: listed };
-    const result = await deploymentSecretStore(env.db, env.wrappingKey).delete(name, memberId, now);
-    await commit(env.db, dropSlotLogin(name));
+    let result: { deleted: boolean };
+    try { result = await deploymentSecretStore(env.db, env.wrappingKey).delete(name, memberId, now, [keyUnlisted(name), dropSlotLogin(name)]); }
+    catch (error) {
+      if (refused(error, KEY_ON_LIST)) return { name, refused: ON_THE_LIST };
+      throw error;
+    }
     await rearmPublication(env);
     return result;
   },

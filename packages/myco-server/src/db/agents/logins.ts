@@ -2,7 +2,7 @@
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ListLogin } from '../../core/agent-list.js';
-import { read, rows, write, type Bound } from '../index.js';
+import { assertion, read, refusalCode, rows, write, type Bound } from '../index.js';
 import { LOGIN_COLUMNS } from './lists.js';
 
 export interface LoginRecord extends ListLogin { draftUntil: number | null; removedAt: number | null }
@@ -23,6 +23,11 @@ const slotLogin = write<[id: string, provider: string, name: string, slot: strin
     ON CONFLICT(sealed_name) DO UPDATE SET removed_at=NULL` });
 /** The login a key kept for quick jobs, search or decisions is; what it is used for is not decided here. */
 export const keepSlotLogin = (slot: string, provider: string, name: string, now: number, by: string): Bound => slotLogin.bind(`lg_${slot}`, provider, name, slot, now, by);
+/** Agent work runs on the key, so only a save of the list changes it. */
+export const KEY_ON_LIST = refusalCode('key_on_list');
+const unlisted = assertion<[slot: string]>({ name: 'agents.keyUnlisted', refusal: KEY_ON_LIST,
+  when: 'NOT EXISTS (SELECT 1 FROM logins l JOIN work_entries e ON e.login_id=l.id WHERE l.sealed_name=?1 AND e.removed_at IS NULL)' });
+export const keyUnlisted = (slot: string): Bound => unlisted.bind(slot);
 const slotGone = write<[slot: string]>({ name: 'agents.dropSlotLogin', sql: 'DELETE FROM logins WHERE sealed_name=?1' });
 export const dropSlotLogin = (slot: string): Bound => slotGone.bind(slot);
 

@@ -70,7 +70,7 @@ export const AGENTS_LIST_STEP: SchemaStep = {
     `CREATE TABLE IF NOT EXISTS agent_models (
       agent TEXT PRIMARY KEY, models TEXT NOT NULL CHECK (json_valid(models)), efforts TEXT NOT NULL CHECK (json_valid(efforts))) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS login_health (
-      login_id TEXT NOT NULL, runner_id TEXT NOT NULL, version TEXT NOT NULL, failure TEXT, since INTEGER, retry_at INTEGER, probe TEXT,
+      login_id TEXT NOT NULL, runner_id TEXT NOT NULL, version TEXT NOT NULL, failure TEXT, since INTEGER, failed_at INTEGER, retry_at INTEGER, probe TEXT,
       PRIMARY KEY (login_id,runner_id)) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS entry_proofs (
       runner_id TEXT NOT NULL, login_id TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
@@ -115,8 +115,8 @@ export const AGENTS_LIST_STEP: SchemaStep = {
       SELECT '',1,EXISTS (SELECT 1 FROM (${NAMED})) UNION ALL SELECT DISTINCT runner_id,1,1 FROM work_entries WHERE runner_id<>''`,
     'DROP TABLE _agents_move',
 
-    `INSERT OR IGNORE INTO login_health(login_id,runner_id,version,failure,since,retry_at)
-      SELECT 'lg_'||name,'',iv,runner_failure,runner_failure_since,runner_retry_at FROM deployment_secrets WHERE runner_failure IS NOT NULL`,
+    `INSERT OR IGNORE INTO login_health(login_id,runner_id,version,failure,since,failed_at,retry_at)
+      SELECT 'lg_'||name,'',iv,runner_failure,runner_failure_since,COALESCE(runner_failure_since,0),runner_retry_at FROM deployment_secrets WHERE runner_failure IS NOT NULL`,
     `INSERT OR IGNORE INTO retired_deployment_settings(leaf,value,updated_at,updated_by,retired_at)
       SELECT leaf,value,updated_at,updated_by,unixepoch()*1000 FROM deployment_settings WHERE ${MOVED_LEAVES}`,
     `DELETE FROM deployment_settings WHERE ${MOVED_LEAVES}`,

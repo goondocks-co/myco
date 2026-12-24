@@ -9,7 +9,7 @@ import { readLogins, type LoginRecord } from '../db/agents/logins.js';
 import { readTest } from '../db/agents/tests.js';
 import { refused } from '../db/index.js';
 import type { ServerEnv } from './adapters.js';
-import { isUnchosenEntry, loginFitsAgent, loginPays, machineLogin, type ListLogin, type TierChoices } from './agent-list.js';
+import { isSealed, isUnchosenEntry, loginFitsAgent, loginPays, machineLogin, type ListLogin, type TierChoices } from './agent-list.js';
 import { knownKind, otherUses, sealedDescriptions } from './logins.js';
 import { readWorkerFleet } from './worker-contacts.js';
 import { cannotDo } from './worker-selection.js';
@@ -62,7 +62,7 @@ export async function saveAgents(env: ServerEnv, save: SaveAgents, by: string, n
   const live = new Map([...lists.entries, ...[...lists.own.values()].flat()].map(entry => [entry.login.id, entry.login]));
   const loginOf = (id: string, agent: string): ListLogin | undefined => byId.get(id) ?? live.get(id) ?? (id === machineLogin(agent).id ? machineLogin(agent) : undefined);
   const describe = sealedDescriptions(env);
-  const entries: StoredEntry[] = [], models: StoredEntry[] = [], required = new Set<string>();
+  const entries: StoredEntry[] = [], models: StoredEntry[] = [], required = new Map<string, string | null>();
   const machines = new Map<string, ListLogin>();
   for (const asked of save.entries ?? []) {
     const { agent } = asked;
@@ -75,7 +75,7 @@ export async function saveAgents(env: ServerEnv, save: SaveAgents, by: string, n
     if ((held !== undefined && held.agent !== agent) || !loginFitsAgent(agent, { ...login, kind: login.version === null ? null : await knownKind(login, describe) })) return refuse('login_not_for_agent', `${harnessName(agent)} can’t use that login`);
     const stored = byId.get(login.id);
     if (stored === undefined && login.kind === 'machine-sign-in') machines.set(login.id, login);
-    else if (stored !== undefined && (stored.draftUntil !== null || stored.removedAt !== null)) required.add(login.id);
+    else if (stored !== undefined) required.set(login.id, isSealed(stored) ? stored.version : null);
     const kept = held ?? null, saved = lists.saved.get(agent);
     const chosen = asked.models === undefined ? kept === null ? saved?.models ?? {} : JSON.parse(kept.models) as TierChoices : tierChoices(agent, asked.models, modelRefusal);
     const efforts = asked.efforts === undefined ? kept === null ? saved?.efforts ?? {} : JSON.parse(kept.efforts) as TierChoices : tierChoices(agent, asked.efforts, effortRefusal);
@@ -103,7 +103,7 @@ export async function saveAgents(env: ServerEnv, save: SaveAgents, by: string, n
   const leaving = records.filter(record => record.runnerId === runner && record.removedAt === null).map(record => byId.get(record.loginId)).filter((login): login is LoginRecord => login !== undefined && !uses.has(login.sealedName ?? ''));
   try {
     await saveList(env.db, { revision: save.revision, now, by, runner, entries: save.entries === null ? null : entries, models,
-      machineLogins: [...machines.values()].map(({ id, provider, name, agent }) => ({ id, provider, name, agent: agent! })), required: [...required], leaving: leaving.map(login => login.id) });
+      machineLogins: [...machines.values()].map(({ id, provider, name, agent }) => ({ id, provider, name, agent: agent! })), required: [...required].map(([id, value]) => ({ id, value })), leaving: leaving.map(login => login.id) });
   } catch (error) {
     if (refused(error, AGENTS_LIST_CONFLICT)) return conflict();
     throw error;
@@ -121,7 +121,8 @@ async function loginAsked(env: ServerEnv, asked: { id?: string; testId?: string;
     if (test.agent !== asked.agent) return refuse('login_not_for_agent', 'That login was tested with another agent');
     if (test.state !== 'worked') return refuse('test_not_passed', 'That login has not passed its test. Test it again');
     const draft = logins.get(test.loginId);
-    return draft === undefined || (draft.draftUntil !== null && draft.draftUntil <= now) ? refuse('test_expired', 'That login was not saved in time and is gone. Test it again') : { login: test.loginId };
+    if (draft === undefined || (draft.draftUntil !== null && draft.draftUntil <= now)) return refuse('test_expired', 'That login was not saved in time and is gone. Test it again');
+    return draft.version === test.version ? { login: test.loginId } : refuse('test_expired', 'That login has another value since its test. Test it again');
   }
   if (held !== undefined) return { login: held.loginId };
   if (asked.id !== undefined && isUnchosenEntry(asked.id, asked.agent)) return { login: machineLogin(asked.agent).id };

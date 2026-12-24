@@ -15,10 +15,10 @@ import { agentMissing, credentialUnavailable, installationRefused, loginFailed, 
 import { runErrorDiagnostic } from '@goondocks/myco-shared/run-text';
 import { offersAgentInstalled } from '@goondocks/myco-shared/runner-fleet';
 import { WORKER_LEASE_MS } from '../constants.js';
-import { reserveRecheck } from '../db/agents/health.js';
+import type { LoginVersion } from '../db/agents/health.js';
 import { readAgentLists } from '../db/agents/lists.js';
 import { draftLogin, readLogins, type DraftLogin, type LoginRecord } from '../db/agents/logins.js';
-import { askTest, keepDraft, nextTest, readTest, reportTest, takeTest, type TestRow } from '../db/agents/tests.js';
+import { askTest, keepDraft, nextTest, readTest, refuseTest, reportTest, takeTest, type TestRow } from '../db/agents/tests.js';
 import { commit, type Bound } from '../db/index.js';
 import type { ServerEnv } from './adapters.js';
 import { healthRunner, lastWorked, loginFitsAgent, machineLogin, recheckDue, runnerList, standingDown, type AgentLists, type ListEntry, type ListLogin, type TriedEntry } from './agent-list.js';
@@ -82,6 +82,10 @@ function loginName(name: string): string | null {
   return trimmed === '' || trimmed.length > 80 || /[\u0000-\u001f\u007f]/.test(trimmed) ? null : trimmed;
 }
 
+/** The login a test names. The machine's own sign-in is used before a list is chosen, and so before it is kept as a login. */
+const testedLogin = async (env: Pick<ServerEnv, 'db'>, id: string, agent: string): Promise<LoginRecord | null> =>
+  (await readLogins(env.db)).find(login => login.id === id) ?? (id === machineLogin(agent).id ? { ...machineLogin(agent), draftUntil: 0, removedAt: null } : null);
+
 interface TestedLogin { login: ListLogin; stored: Bound[]; version: string; signIn: boolean }
 
 /** The new login a test asks for: a value sealed at once under its own id, or a sign-in. */
@@ -112,9 +116,7 @@ function testProfile(agent: string, offer: OfferedHarness | undefined, lists: Ag
 export async function startAgentTest(env: ServerEnv, { agent, login: asked, runnerId }: StartTest, by: string, now: number): Promise<AgentTest | TestRefusal> {
   if (!Object.hasOwn(HARNESS_CREDENTIALS, agent)) return refuse('malformed', 'Unknown agent');
   const [fleet, lists] = await Promise.all([readWorkerFleet(env.db, { kind: 'unrestricted' }, now), readAgentLists(env.db, now)]);
-  const known: LoginRecord | null = 'id' in asked ? (await readLogins(env.db)).find(login => login.id === asked.id)
-    // The machine's own sign-in is on a list nobody has chosen before it is kept as a login.
-    ?? (asked.id === machineLogin(agent).id ? { ...machineLogin(agent), draftUntil: now, removedAt: null } : null) : null;
+  const known = 'id' in asked ? await testedLogin(env, asked.id, agent) : null;
   if ('id' in asked && known === null) return refuse('unknown_login', 'That login is no longer here. Read the list again');
   if (known !== null && !loginFitsAgent(agent, known)) return refuse('login_not_for_agent', `${harnessName(agent)} can’t use that login`);
   const kind = known === null ? (asked as { kind: LoginKind }).kind : known.kind;
@@ -136,7 +138,7 @@ export async function startAgentTest(env: ServerEnv, { agent, login: asked, runn
   return (await readAgentTest(env, id, now))!;
 }
 
-const loginVersion = (login: Pick<ListLogin, 'id' | 'sealedName'>, runner: string, version: string) => ({ login: login.id, runner: healthRunner(login, runner), version, sealedName: login.sealedName });
+const loginVersion = (login: Pick<ListLogin, 'id' | 'sealedName'>, runner: string, version: string): LoginVersion => ({ login: login.id, runner: healthRunner(login, runner), version, sealedName: login.sealedName });
 
 export interface ClaimedTest { test: TestJob; credentialEnv: Record<string, string> }
 /** The oldest test waiting for this runner, with the login it names opened for it alone; null where none waits. */
@@ -144,15 +146,13 @@ export async function claimTest(env: ServerEnv, { runnerId, harnesses, capabilit
   if (!capabilities.includes(AGENT_TEST_CAPABILITY)) return null;
   const row = await nextTest(env.db, runnerId, now);
   if (row === null) return null;
-  const login = (await readLogins(env.db)).find(candidate => candidate.id === row.loginId) ?? machineLogin(row.agent);
-  const used = loginVersion(login, runnerId, row.version);
-  const opened = login.id !== row.loginId ? { reason: '' } : await claimLogin(env)({ id: '', agent: row.agent, login, models: {}, efforts: {} });
-  const claim = { now, endsAt: now + WORKER_LEASE_MS, agentVersion: harnesses.find(offer => offer.id === row.agent)?.version ?? null };
-  if (!('login' in opened) || opened.login.version !== row.version) {
-    if (await takeTest(env.db, row.id, claim)) await reportTest(env.db, row.id, runnerId, { done: [], state: 'failed', approve: null, problem: credentialUnavailable(row.agent), endsAt: now, costUsd: 0 }, now, []);
+  const login = await testedLogin(env, row.loginId, row.agent);
+  const opened = login === null ? null : await claimLogin(env)({ id: '', agent: row.agent, login, models: {}, efforts: {} });
+  const usable = login !== null && opened !== null && 'login' in opened && opened.login.version === row.version;
+  if (!usable || !await takeTest(env.db, row.id, { runner: runnerId, login: loginVersion(login, runnerId, row.version), now, endsAt: now + WORKER_LEASE_MS, agentVersion: harnesses.find(offer => offer.id === row.agent)?.version ?? null })) {
+    await commit(env.db, refuseTest(row.id, credentialUnavailable(row.agent), !usable, now));
     return null;
   }
-  if (!await takeTest(env.db, row.id, claim, reserveRecheck(row.id, used, now))) return null;
   return { credentialEnv: opened.login.credentialEnv,
     test: { testId: row.id, agent: row.agent, login: { id: login.id, kind: opened.login.kind }, model: row.model, effort: row.effort, signIn: row.signIn === 1 } };
 }
@@ -208,14 +208,14 @@ function testProblem(row: TestRow, kind: LoginKind | null, sealed: boolean, repo
 export async function reportAgentTest(env: Pick<ServerEnv, 'db'>, runnerId: string, testId: string, report: TestReport, now: number): Promise<{ held: boolean }> {
   const row = await readTest(env.db, testId);
   if (row === null || row.runnerId !== runnerId || row.state !== 'running') return { held: false };
-  const login = (await readLogins(env.db)).find(candidate => candidate.id === row.loginId) ?? null;
+  const login = await testedLogin(env, row.loginId, row.agent);
   const approve = report.state === 'running' && row.signIn === 1 && report.approve != null && report.approve.endsAt <= now + APPROVAL_MAX_MS ? JSON.stringify(report.approve) : null;
   const running = report.state === 'running';
   const failed = report.state === 'failed' ? testProblem(row, login?.kind ?? null, login?.sealedName != null, report.problem) : null;
   const settled: Bound[] = running || login === null ? [] : [
     ...entrySettlement({ holder: testId, agent: row.agent, login: loginVersion(login, runnerId, row.version), runner: runnerId, agentVersion: row.agentVersion }, { model: row.model, effort: row.effort },
       { worked: failed === null, failure: failed?.failure ?? null, modelRefused: failed?.modelRefused ?? false })(now),
-    ...(failed === null && row.signIn === 1 ? [keepDraft(login.id, now)] : []),
+    ...(failed === null ? [keepDraft(login.id, now)] : []),
   ];
   // A login the provider never took was never charged.
   return { held: await reportTest(env.db, testId, runnerId, { done: report.done, state: report.state, approve, problem: failed?.problem ?? null,

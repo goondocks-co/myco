@@ -1,5 +1,6 @@
 /** Changes to the list of who does Myco's work: the whole list at once, its logins with it, and what is swept once undo has passed. */
 import { DRAFT_LOGIN_MS } from '@goondocks/myco-shared/agents-list';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { TierChoices } from '../../core/agent-list.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, read, refusalCode, rows, write, type Bound } from '../index.js';
@@ -9,10 +10,16 @@ export const AGENTS_LIST_CONFLICT = refusalCode('agents_list_conflict');
 /** How long a removed entry and its login can be brought back. */
 export const UNDO_MS = DRAFT_LOGIN_MS;
 
+/** An entry names the login. */
 const LIVE_LOGIN = (id: string) => `EXISTS (SELECT 1 FROM work_entries e WHERE e.login_id=${id} AND e.removed_at IS NULL)`;
+/** Something holds the login now: an entry, a test in time, or a job still running, whose text its value masks. */
+const IN_USE = (id: string, now: string) => `(${LIVE_LOGIN(id)}
+  OR EXISTS (SELECT 1 FROM agent_tests t INDEXED BY idx_agent_tests_open WHERE t.state IN ('waiting','running') AND t.login_id=${id} AND t.ends_at>${now})
+  OR EXISTS (SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='${runStatus.key.running}' AND r.login_id=${id}))`;
 
 const unchanged = assertion<[revision: number, logins: string]>({ name: 'agents.listUnchanged', refusal: AGENTS_LIST_CONFLICT,
-  when: `COALESCE((SELECT revision FROM work_lists WHERE runner_id=''),0)=?1 AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE NOT EXISTS (SELECT 1 FROM logins l WHERE l.id=j.value))` });
+  when: `COALESCE((SELECT revision FROM work_lists WHERE runner_id=''),0)=?1 AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE NOT EXISTS (
+    SELECT 1 FROM logins l WHERE l.id=json_extract(j.value,'$.id') AND (SELECT k.iv FROM deployment_secrets k WHERE k.name=l.sealed_name) IS json_extract(j.value,'$.value')))` });
 const bump = write<[chosen: number, now: number, by: string]>({ name: 'agents.bumpRevision', sql:
   `INSERT INTO work_lists(runner_id,revision,chosen,changed_at,changed_by) VALUES('',1,?1,?2,?3)
     ON CONFLICT(runner_id) DO UPDATE SET revision=revision+1,chosen=MAX(chosen,excluded.chosen),changed_at=excluded.changed_at,changed_by=excluded.changed_by` });
@@ -50,8 +57,8 @@ export interface ListSave {
   /** The entries whose models were named, so an entry added later for the same agent starts from them. */
   models: readonly StoredEntry[];
   machineLogins: readonly { id: string; provider: string; name: string; agent: string }[];
-  /** Logins that must still be here: tested ones, and ones an undo brings back. */
-  required: readonly string[];
+  /** Every stored login the entries name, each on the sealed value it was judged with; null for a sign-in or a missing value. */
+  required: readonly { id: string; value: string | null }[];
   /** Logins that go when this save leaves nothing using them. */
   leaving: readonly string[];
 }
@@ -76,7 +83,7 @@ const entries = read<[since: number], EntryRecord>({ name: 'agents.entriesToSave
 /** Every entry, with those an undo can still bring back. */
 export const entriesToSave = (db: RelationalStore, now: number): Promise<readonly EntryRecord[]> => rows(db, entries.bind(now - UNDO_MS));
 
-const GONE = `(removed_at<=?1 OR draft_until<=?2) AND NOT ${LIVE_LOGIN('logins.id')}`;
+const GONE = `(removed_at<=?1 OR draft_until<=?2) AND NOT ${IN_USE('logins.id', '?2')}`;
 const keepInUse = write<[slots: string]>({ name: 'agents.keepLoginsInUse', sql:
   'UPDATE logins SET removed_at=NULL WHERE removed_at IS NOT NULL AND sealed_name IN (SELECT value FROM json_each(?1))' });
 const goneSecrets = write<[cut: number, now: number]>({ name: 'agents.sweepSecrets', sql: `DELETE FROM deployment_secrets WHERE name IN (SELECT sealed_name FROM logins WHERE sealed_name IS NOT NULL AND ${GONE})` });
