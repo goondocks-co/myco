@@ -32,7 +32,9 @@ function emptyText(field: LeafField, row: LeafRow | undefined): string {
 /** The consumer's value and source, followed by its reason and the saved override's attribution. */
 export function effectiveWords(field: LeafField, row: LeafRow | undefined, name: string | null = null): string {
   if (row === undefined) return 'Myco has not reported what this setting uses.';
-  if (row.source === 'unset' && row.state !== 'unknown' && field.unset !== undefined) return field.unset;
+  if (row.source === 'unset' && row.state !== 'unknown' && field.unset !== undefined) {
+    return row.effective === null ? field.unset : [`Myco uses ${valueWords(field, row.effective)}.`, row.reason].filter(Boolean).join(' ');
+  }
   const sources = { configured: 'stored value', default: 'server default', 'task-override': 'per-task override', platform: 'platform', derived: 'built into Myco', unset: 'not set', invalid: 'stored value does not apply', 'member-cache': 'confirmed by the machine' };
   const inactive = row.state === 'inactive';
   const verb = field.kind === 'toggle' ? `${inactive ? 'this' : 'This'} setting is` : 'Myco uses';

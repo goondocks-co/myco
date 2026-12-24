@@ -23,6 +23,7 @@ import { pruneUncaptured, UNCAPTURED_RETENTION_MS } from '@myco-server-worker/db
 import { connectMachineRoot, disconnectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
 import { memberHeaders, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { schemaD1Root } from './helpers/schema-template.js';
+import { interleaveAt } from './helpers/store-faults.js';
 import { runnerCredential } from './helpers/worker-principal.js';
 import { MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
 import { LINKED_SUB, MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, PRINCIPAL, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -382,7 +383,7 @@ const keyOf = (n: number): string => n.toString(16).padStart(32, '0');
 const folder = (name: string) => ({ key: Buffer.from(name.padEnd(16, '.')).toString('hex'), name });
 
 describe('sorting waiting repositories into folders', () => {
-  const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, held: 'held', folders: folders.map(folder) });
+  const repo = (n: number, ...folders: string[]): WaitingRoot => ({ machineId: 'm', rootKey: keyOf(n), label: `r${n}`, remote: null, held: 'held', folders: folders.map(folder) });
   const sorted = (roots: WaitingRoot[]) => waitingGroups(roots).map(({ folder: { name }, within, roots }) => [within === null ? name : `${name} in ${within}`, roots.length]);
   const many = (count: number, from: number, ...folders: string[]) => Array.from({ length: count }, (_, i) => repo(from + i, ...folders));
   it.each([
@@ -427,10 +428,10 @@ async function folderRig(target: 'self-hosted' | 'D1') {
   await db.prepare("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES ('proj_1','one',1)").run();
   const signIn = async (memberId: string, machineId: string) => (await issueMemberToken(db, { memberId, machineId }, now)).token;
   const mine = await signIn(MEMBER_PRINCIPAL.id, 'machine_2');
-  const ask = async (request: Request) => { const res = await worker.fetch(request, env); return { status: res.status, body: await res.json() as Record<string, any> }; };
+  const ask = async (request: Request, store = db) => { const res = await worker.fetch(request, { ...env, MYCO_DB: store }); return { status: res.status, body: await res.json() as Record<string, any> }; };
   const machine = async (path: string, body: object) => (await ask(memberPost(mine, body, path))).body;
-  const browser = async (path: string, body?: object, sub = MEMBER_SUB) => ask(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', body: body && JSON.stringify(body),
-    headers: { cookie: await ownerCookie(db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' } }));
+  const browser = async (path: string, body?: object, sub = MEMBER_SUB, store = db) => ask(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', body: body && JSON.stringify(body),
+    headers: { cookie: await ownerCookie(db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' } }), store);
   return {
     db, now, ask, mine, signIn, machine, browser, close: async () => { await mf?.dispose(); fixture.sqlite.close(); },
     report: (n: number, folders: object[], more: object = {}) => machine('/members/uncaptured', { rootKey: keyOf(n), label: `s${n}`, reason: 'outside_folders', folders, ...more }),
@@ -440,7 +441,7 @@ async function folderRig(target: 'self-hosted' | 'D1') {
       const named = (name: string, within: string | null) => within === null ? name : `${name} in ${within}`;
       return { groups: body.groups.map((g: any) => [named(g.folder.name, g.within), g.repositories, g.losing]), alone: body.items.filter((i: any) => i.groups.length === 0).map((i: any) => named(i.label, i.within)).sort() };
     },
-    choose: (n: number, body: object, sub?: string) => browser(`/api/uncaptured/machine_2/${keyOf(n)}/dismiss`, body, sub),
+    choose: (n: number, body: object, sub?: string, store?: RelationalStore) => browser(`/api/uncaptured/machine_2/${keyOf(n)}/dismiss`, body, sub, store),
   };
 }
 
@@ -470,6 +471,33 @@ for (const target of ['self-hosted', 'D1'] as const) describe(`${target}: waitin
       expect((await r.browser(`/api/uncaptured/machine_2/${scratch.key}/restore`, { folder: true })).status).toBe(200);
       expect([await leaf('capture.quiet_folders'), await r.report(41, around)]).toEqual([{}, { persisted: true }]);
       expect((await r.waiting()).alone).toEqual(['s1', 's41']);
+    } finally { await r.close(); }
+  }, 60_000);
+
+  it('tells the folders with no git remote apart from the rest, and one choice dismisses them all', async () => {
+    const r = await folderRig(target), scratch = folder('claude');
+    try {
+      for (let n = 0; n < 3; n += 1) await r.report(n, n === 0 ? [] : [scratch, folder('work')], n === 2 ? { held: 'full' } : {});
+      await r.report(9, [scratch], { remote: 'https://github.com/acme/s9' });
+      const { items, groups, remoteless } = (await r.browser('/api/uncaptured')).body;
+      expect(Object.fromEntries(items.map((item: any) => [item.label, item.place]))).toEqual({ s0: null, s1: 'work/claude', s2: 'work/claude', s9: 'claude' });
+      expect([groups.map((group: any) => [group.repositories, group.withoutRemote]), remoteless.map((group: any) => [group.machineId, group.repositories, group.losing])]).toEqual([[[3, 2]], [['machine_2', 3, 1]]]);
+
+      expect((await r.choose(0, { withoutRemote: true }, LINKED_SUB)).status).toBe(404);
+      expect((await r.choose(9, { withoutRemote: true })).status).toBe(404);
+      expect((await r.choose(0, { withoutRemote: true, folder: '~/x' })).status).toBe(400);
+      expect((await r.choose(0, { withoutRemote: true })).status).toBe(200);
+      expect(await r.report(1, [scratch])).toEqual({ persisted: false });
+      expect(await r.waiting()).toEqual({ groups: [], alone: ['s9'] });
+
+      // One that gains a remote while the choice is made is asked about still.
+      for (let calls = 0, inside = true; inside; calls += 1) {
+        for (const n of [0, 1]) await r.browser(`/api/uncaptured/machine_2/${keyOf(n)}/restore`, {});
+        for (const n of [0, 1]) await r.report(n, []);
+        const raced = await interleaveAt(r.db, store => r.choose(0, { withoutRemote: true }, undefined, store), () => r.report(1, [], { remote: 'https://github.com/acme/s1' }), calls);
+        ({ inside } = raced);
+        expect((await r.waiting()).alone.includes('s1')).toBe(raced.results[1].persisted);
+      }
     } finally { await r.close(); }
   }, 60_000);
 

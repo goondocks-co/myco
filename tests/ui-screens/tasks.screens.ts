@@ -29,21 +29,21 @@ for (const { viewport, mode } of SHOT_MATRIX) {
         await expect(card.getByRole('heading', { level: 2 })).toHaveText(task.name);
         await expect(card).toContainText(task.description);
         for (const words of [...task.triggers, ...task.done]) await expect(card).toContainText(words);
-        if (task.tools.length === 0) await expect(card.getByRole('button', { name: 'What it may use' })).toHaveCount(0);
+        if (task.tools.length === 0) await expect(card.getByRole('button', { name: 'What it may do' })).toHaveCount(0);
         else if (viewport === 'phone' && task.tools.length > 4) {
-          const tools = card.getByRole('button', { name: 'What it may use' });
+          const tools = card.getByRole('button', { name: 'What it may do' });
           await tools.click();
           for (const words of task.tools) await expect(card).toContainText(words);
           await tools.click();
         } else for (const words of task.tools) await expect(card).toContainText(words);
-        if (task.tier !== null) await expect(card.locator('[data-task-model]')).toContainText(`${task.tier} tier`);
+        if (task.tier !== null) await expect(card.locator('[data-task-model]')).toContainText({ low: 'Small job', default: 'Medium job', high: 'Large job' }[task.tier]);
         for (const profile of task.profiles) {
           if (profile.model !== null) expect((await card.locator('[data-task-model]').textContent())?.toLowerCase()).toContain(profile.model.toLowerCase());
           if (profile.note !== null) await expect(card).toContainText(profile.note);
         }
         if (task.budget === null) {
           await expect(card.getByRole('button', { name: 'Reading limits' })).toHaveCount(0);
-          await expect(card).not.toContainText('seconds per run');
+          await expect(card).not.toContainText('per run');
         }
         if (task.availabilityNote !== null) await expect(card.locator('[data-task-availability]')).toHaveText(task.availabilityNote);
       }
@@ -90,10 +90,10 @@ for (const { role, cookie } of ROLES) for (const { viewport, mode } of SHOT_MATR
       expect(registry.tasks.find((task) => task.task === 'turn-cards')!.startable).toBe(false);
       const map = registry.tasks.find((task) => task.task === 'canopy-map')!;
       await page.getByRole('button', { name: `Run now: ${map.name}` }).click();
-      const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+      const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-run-task-project]')).toHaveCount(0);
-      await expect(dialog.locator('[data-run-on]')).toHaveText(/^(It will run on .+|At its \w+ tier, it will run on whichever machine is free first: .+|No machine that runs Myco’s tasks has checked in lately.+|[A-Z].+\.)$/);
+      await expect(dialog.locator('[data-run-on]')).toHaveText(/^(It will run on .+|As a \w+ job, it will run on whichever machine is free first: .+|No machine that runs Myco’s tasks has checked in lately.+|[A-Z].+\.)$/);
       await expect(dialog.getByRole('switch', { name: 'Start fresh' })).toHaveCount(role === 'admin' ? 1 : 0);
       if (role === 'member') await expect(dialog.locator('[data-allowance]')).toBeVisible();
       await expectFits(page, viewport);
@@ -114,7 +114,7 @@ for (const { viewport, mode } of SHOT_MATRIX) {
     try {
       await expect(page.locator('main [data-scope-current]')).toHaveText('All projects');
       await page.locator('article[data-task="canopy-map"] [data-run-now]').click();
-      const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+      const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
       await expect(dialog.locator('[data-run-task-project]')).toContainText('Which project?');
       await expect(dialog.getByRole('button', { name: 'Update the code map' })).toBeDisabled();
       await expectFits(page, viewport);

@@ -59,7 +59,7 @@ export function scopeWords(pathname: string, name: (projectId: string) => string
  * place to change it. Picking a project keeps the page; "All projects" leads
  * to the page's all-projects form, where it has one.
  */
-export function PageScope() {
+export function PageScope({ className }: { className?: string }) {
   const location = useLocation();
   const projects = useProjects();
   const all = projects.data?.projects ?? [];
@@ -79,6 +79,7 @@ export function PageScope() {
       }))}
       all={scopeAll(location)}
       more={{ href: PROJECTS_PATH, label: 'Every project, in detail' }}
+      className={className}
     />
   );
 }

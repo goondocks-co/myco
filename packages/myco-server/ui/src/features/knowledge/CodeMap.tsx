@@ -1,12 +1,13 @@
 import { ActionLink, Card, Markdown, Skeleton } from '../../design';
 import { useCanopyMap, type CanopyMapRow } from '../../hooks/use-canopy-map';
 import { projectPath } from '../../routes/nav';
-import { STARTABLE_TASKS } from '../work/RunTask';
+import { MAP_TASK } from '@goondocks/myco-shared/canopy';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
 /** How much of a commit id the map names. */
 const SHORT_COMMIT_CHARS = 8;
-const MAP_TASK_LABEL = STARTABLE_TASKS.find((task) => task.task === 'canopy-map')?.label ?? 'Update the code map now';
+const MAP_TASK_LABEL = taskWords(MAP_TASK).name;
 
 /** A project's code map: where things live, read from one commit. */
 export function CodeMap({ projectId }: { projectId: string }) {

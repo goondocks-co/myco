@@ -24,7 +24,7 @@ for (const [viewport, mode] of [['desktop', 'light'], ['phone', 'dark']] as cons
         error: 'repository_missing', message: 'Connect the project repository in Settings before running a code task.',
       } }));
       await page.getByRole('button', { name: 'Run a task' }).click();
-      await page.getByRole('menuitem', { name: /Update the code map now/ }).click();
+      await page.getByRole('menuitem', { name: /Update the code map/ }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('button', { name: 'Update the code map', exact: true }).click();
       await expect(dialog.locator('[data-refusal]')).toContainText('The code map and other code tasks need this project’s repository before they can run.');

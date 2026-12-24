@@ -9,7 +9,7 @@ import type { RunHoursAnswer } from '../../runs/RunsPage';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { RunnerList } from '../agents/RunnerList';
 import { refreshFleet } from '../runners/refresh-fleet';
-import { taskWords } from '../workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { RemoveRunnerRow, RunnerMenu } from './RunnerControls';
 import { RunnerDetails } from './RunnerDetails';
 
@@ -127,7 +127,7 @@ function LastDay({ runner }: { runner: RunnerRow }) {
     : hours.isError ? 'Its runs couldn’t be counted.'
     : total === 0 ? (counting ? `${since}, none counted yet; earlier runs are still being counted.` : `${since}, no runs finished on it.`)
     : `${since}: ${total.toLocaleString()} ${total === 1 ? 'run' : 'runs'}, ${sum('worked')} worked, ${sum('unchanged')} changed nothing, ${sum('failed')} failed${sum('interrupted') > 0 ? `, ${sum('interrupted')} interrupted` : ''}.`;
-  const last = finished === undefined ? '' : ` The last that finished, ${taskWords(finished.task)}${finished.projectName === null ? '' : ` for ${finished.projectName}`}, finished ${agoWords(finished.at)}.`;
+  const last = finished === undefined ? '' : ` The last to finish: ${taskWords(finished.task).name}${finished.projectName === null ? '' : ` · ${finished.projectName}`}, ${agoWords(finished.at)}.`;
   return (
     <SettingRow
       setting="runner-last-day"

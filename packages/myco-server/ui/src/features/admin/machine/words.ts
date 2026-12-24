@@ -8,7 +8,7 @@ import { heldRun, type FleetRun, type RunnerFleetRecord } from '@goondocks/myco-
 import { agoWords, dayWords, isInstant } from '@goondocks/myco-shared/time-words';
 import type { HealthTone } from '../../../design';
 import type { Machine } from '../machines';
-import { taskWords } from '../workers';
+import { taskDoing, taskWords } from '@goondocks/myco-shared/task-words';
 
 /** How long after a machine last captured anything it reads as capturing. */
 export const CAPTURING_MS = 86_400_000;
@@ -45,17 +45,17 @@ const WORKING = 'Working';
 /** A runner's latest run whatever its outcome, in one phrase, or what it is running now. */
 export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompleted' | 'lastFailed' | 'lastAttempted'>, now: number): string {
   const held = heldRun(runner.busy);
-  if (runner.busy !== null) return held === null ? WORKING : `Running ${taskWords(held.task)} now`;
+  if (runner.busy !== null) return held === null ? WORKING : `${taskDoing(taskWords(held.task))} now`;
   const latest = latestRun(runner);
   if (latest === null) return 'Has not run anything yet';
-  const task = taskWords(latest.run.task);
+  const task = taskWords(latest.run.task).name;
   const when = agoWords(latest.run.endedAt ?? latest.run.at, now);
   switch (latest.outcome) {
     case 'unknown': return `${task} · ${latest.run.status} · ${when}`;
-    case 'ran': return `Last ran ${task} ${when}`;
-    case 'failed': return `Last run, ${task}, failed ${when}`;
-    case 'skipped': return `Last run, ${task}, was skipped ${when}`;
-    case 'started': return `Last started ${task} ${when}, with no outcome reported`;
+    case 'ran': return `Last run: ${task} · ${when}`;
+    case 'failed': return `Last run: ${task} · failed ${when}`;
+    case 'skipped': return `Last run: ${task} · skipped ${when}`;
+    case 'started': return `Last started: ${task} · ${when}, with no outcome reported`;
   }
 }
 
@@ -84,8 +84,7 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
   if (runner.busy !== null) {
     const held = heldRun(runner.busy);
     if (held === null) return WORKING;
-    const work = held.task === 'title-summary' ? 'Writing a title' : held.task === 'extract-curate' ? 'Learning from sessions' : held.task === 'canopy-map' ? 'Updating a code map' : `Running ${taskWords(held.task)}`;
-    return `${work}${held.projectName ? ` for ${held.projectName}` : ''}, started ${agoWords(held.at, now)}`;
+    return `${taskDoing(taskWords(held.task))}${held.projectName ? ` for ${held.projectName}` : ''}, started ${agoWords(held.at, now)}`;
   }
   if (runner.display === 'Not ready') {
     if (runner.reasonHidden === true) return 'Not ready; an administrator can see why';

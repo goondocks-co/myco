@@ -17,6 +17,8 @@ import type { WorkOutcome } from '../today/wire';
 import type { TaskStartPreview } from '../tasks/wire';
 import { displayModel } from './ModelSummary';
 import { useStarterNames } from './names';
+import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
+import { TASK_WORDS, taskWords } from '@goondocks/myco-shared/task-words';
 import { OnwardLink } from './OutcomeCard';
 import type { DispatchAnswer } from './wire';
 import { workBounds } from './window';
@@ -24,61 +26,9 @@ import {
   agentWords, allowanceWords, atWords, capabilityOffWords, dailyLimitWords, executionWords, isCapabilityOff, isDailyLimit, isFreshNeedsAdmin, ranOn, readinessWords, skipWords, spendWords, waitWords,
 } from './words';
 
-/** What the page calls a task started by hand: its menu line, its confirming button, its runs and its started line. Which tasks may be started is the server's answer (`TaskDescription.startable`). */
-export interface StartableTask {
-  task: string;
-  label: string;
-  /** Its confirming button. */
-  confirm: string;
-  /** Its runs, plural, as the spend line names them: "learning runs". */
-  noun: string;
-  /** What the line after it starts calls it: "Learning". */
-  started: string;
-}
-
-export const STARTABLE_TASKS: readonly StartableTask[] = [
-  {
-    task: 'extract-curate',
-    label: 'Learn from new sessions now',
-    confirm: 'Learn now',
-    noun: 'learning runs',
-    started: 'Learning',
-  },
-  {
-    task: 'canopy-map',
-    label: 'Update the code map now',
-    confirm: 'Update the code map',
-    noun: 'updates',
-    started: 'The code map update',
-  },
-  {
-    task: 'vault-seed',
-    label: 'Learn from the project’s code',
-    confirm: 'Learn from the code',
-    noun: 'runs over the code',
-    started: 'Learning from the code',
-  },
-  {
-    task: 'curate-plans',
-    label: 'Curate stale plans now',
-    confirm: 'Curate plans now',
-    noun: 'plan curation runs',
-    started: 'Plan curation',
-  },
-];
-
-/** Where a task sits in the menu: in the order the page has words for, any other after them. */
-const wordsOrder = (task: string): number => {
-  const at = STARTABLE_TASKS.findIndex((entry) => entry.task === task);
-  return at === -1 ? STARTABLE_TASKS.length : at;
-};
-
-/** The words for a task started by hand: its own, or for a task the server starts by hand that the page has no words for, ones built from its name. */
-export function startableEntry(task: string, name: string | null): StartableTask {
-  return STARTABLE_TASKS.find((entry) => entry.task === task) ?? {
-    task, label: `Run ${name ?? 'this task'} now`, confirm: 'Run it now', noun: 'runs', started: name ?? 'The task',
-  };
-}
+const TASK_ORDER = Object.keys(TASK_WORDS);
+/** Where a task sits in the menu: in the order the pages list tasks, any other after them. */
+const wordsOrder = (task: string): number => TASK_ORDER.includes(task) ? TASK_ORDER.indexOf(task) : TASK_ORDER.length;
 
 export interface RunTaskMenuProps {
   /** The project the page shows, or null across every project, where the confirmation asks which. */
@@ -99,11 +49,10 @@ export function RunTaskMenu({ projectId, week, now, onPick }: RunTaskMenuProps) 
       label="Run a task"
       icon={<Play aria-hidden className="size-s4" />}
       items={(descriptions.data?.tasks ?? []).filter((task) => task.startable).sort((a, b) => wordsOrder(a.task) - wordsOrder(b.task)).map((task) => {
-        const entry = startableEntry(task.task, task.name);
         const off = task.capability !== null && on !== undefined && on[task.capability] === false;
         const latest = week?.find((outcome) => outcome.task === task.task)?.latestAt ?? null;
         return {
-          label: entry.label,
+          label: task.name,
           detail: off ? capabilityOffWords(task.capability!) : latest === null ? task.description : `Last ran ${atWords(latest, now)}`,
           onSelect: () => onPick(task.task),
         };
@@ -149,7 +98,8 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
   const projectName = chosen === null ? null : projects.data?.projects.find((project) => project.projectId === chosen)?.name ?? 'this project';
   const descriptions = useTaskDescriptions(chosen ?? projectId);
   const description = descriptions.data?.tasks.find((row) => row.task === task);
-  const entry = startableEntry(task, description?.name ?? null);
+  const label = description?.name ?? taskWords(task).name;
+  const runs = taskWords(task).run[1];
   const dispatch = useDispatchTask(chosen ?? '');
   const capabilities = useCapabilities(chosen ?? '', { enabled: chosen !== null });
   const preview = useTaskStartPreview(chosen, task);
@@ -168,7 +118,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
   // Nothing is started on a confirmation still reading what it would say.
   const reading = chosen !== null && (preview.isPending || week.isPending);
   const outcome = week.data?.summary?.find((candidate) => candidate.task === task);
-  const spend = spendWords(outcome?.spend, entry.noun, 'This week');
+  const spend = spendWords(outcome?.spend, runs, 'This week');
   const refusal = dispatch.error === null ? null : refusalOf(dispatch.error, task);
   const offCapability = refusal?.capability ?? (switchedOff ? capability! : null);
   const allowance = preview.data?.allowance ?? null;
@@ -177,7 +127,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
   return (
     <Dialog open onOpenChange={close}>
       <DialogContent
-        title={`${entry.label}?`}
+        title={`${label}?`}
         description={description === undefined
           ? (where === null ? undefined : `${where.charAt(0).toUpperCase()}${where.slice(1)}.`)
           : where === null ? description.description : `${description.description.replace(/\.$/, '')} ${where}.`}
@@ -213,7 +163,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
                 <span className="font-medium text-ink">This spends model tokens.</span>{' '}
                 {week.data === undefined
                   ? 'This week’s spend couldn’t be read.'
-                  : spend.spend ?? `No ${entry.noun} finished this week, so there’s no recent spend to go by.`}
+                  : spend.spend ?? `No ${runs} finished this week, so there’s no recent spend to go by.`}
               </p>
             )}
             {admin && (
@@ -248,7 +198,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
                 });
               }}
             >
-              {entry.confirm}
+              {label}
             </Button>
           )}
         </DialogFooter>
@@ -290,7 +240,7 @@ function StartPreview({ preview, pending, failed, took }: { preview: TaskStartPr
         <p data-run-on="">It will run on {model(executions[0]!, true)}.{took === null ? '' : ` ${took}`}</p>
       ) : executions.length > 1 ? (
         <p data-run-on="" data-run-choice="">
-          At its {executions[0]!.tier} tier, it will run on whichever machine is free first:{' '}
+          As a {JOB_SIZES[executions[0]!.tier] ?? executions[0]!.tier} job, it will run on whichever machine is free first:{' '}
           {executions.map((execution, index) => (
             <Fragment key={`${execution.harness}/${execution.model}/${execution.effort ?? ''}/${execution.tier}`}>
               {index > 0 && (index === executions.length - 1 ? ', or ' : ', ')}
@@ -336,7 +286,7 @@ function StartedRunLine({ started, runId, queued, className }: { started: Starte
   const detail = useRunDetail(started.projectId, runId, { retry: false });
   const run = detail.data?.run;
   const status = run?.status ?? (queued ? 'queued' : 'running');
-  const noun = startableEntry(started.task, null).started;
+  const noun = `The ${taskWords(started.task).run[0]}`;
   const startFailed = status === runStatus.key.failed && run?.errorCode === 'task_start_failed';
   const decoded = runStatus.decode(status);
   const state = startFailed ? 'start-failed' : typeof decoded === 'string' ? startedState[decoded] : 'unknown';

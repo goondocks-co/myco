@@ -19,6 +19,7 @@
       "@goondocks/myco-shared/shell-command": ["../myco-shared/src/shell-command.ts"],
       "@goondocks/myco-shared/mcp-protocol": ["../myco-shared/src/mcp-protocol.ts"],
       "@goondocks/myco-shared/budget-status": ["../myco-shared/src/budget-status.ts"],
+      "@goondocks/myco-shared/task-words": ["../myco-shared/src/task-words.ts"],
       "@goondocks/myco-shared/agent-work": ["../myco-shared/src/agent-work.ts"],
       "@goondocks/myco-shared/agents-list": ["../myco-shared/src/agents-list.ts"],
       "@goondocks/myco-shared/agents-list-contract": ["../myco-shared/src/agents-list-contract.ts"],

@@ -224,8 +224,8 @@ export function KeptNote({ summary }: { summary: Pick<KindSummary, 'kind' | 'fai
     learn: 'spores saved from recent sessions',
     title: 'session titles and summaries written',
     map: 'code map updates written',
-    seed: 'spores saved from the project’s code',
-    card: 'turn cards written',
+    seed: 'spores saved from the code',
+    card: 'turn summaries written',
     'spore-curation': 'changes to overlapping spores',
     'plan-curation': 'decisions recorded for stale plans',
   }[kind];

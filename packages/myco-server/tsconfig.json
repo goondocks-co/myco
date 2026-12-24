@@ -23,6 +23,7 @@
       "@goondocks/myco-shared/storage-contract": ["../myco-shared/src/storage-contract.ts"],
       "@goondocks/myco-shared/storage-terms": ["../myco-shared/src/storage-terms.ts"],
       "@goondocks/myco-shared/agents-list": ["../myco-shared/src/agents-list.ts"],
+      "@goondocks/myco-shared/task-words": ["../myco-shared/src/task-words.ts"],
       "@goondocks/myco-shared/agent-work": ["../myco-shared/src/agent-work.ts"],
       "@goondocks/myco-shared/runner-fleet": ["../myco-shared/src/runner-fleet.ts"],
       "@goondocks/myco-shared/report-order": ["../myco-shared/src/report-order.ts"],

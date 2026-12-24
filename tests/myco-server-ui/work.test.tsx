@@ -41,7 +41,7 @@ it('shows genuine map holds separately from carry decisions in the same card', a
   const map = await findCard('map');
   const runs = await within(map).findByRole('list', { name: 'Latest code map updates' });
   expect(runs.textContent).toContain('The code map was already current');
-  expect(within(map).getByRole('heading', { level: 2 }).textContent).toBe('The code map update was held off');
+  expect(within(map).getByRole('heading', { level: 2 }).textContent).toBe('Updating the code map was held off');
   expect(map.textContent).toContain('held off once');
   expect(map.textContent).toContain('already current 3 times');
   expect(runs.textContent).toContain('Held off: today’s run limit was reached');
@@ -123,10 +123,10 @@ const rawIdsInPage = (): string[] => rawIdsIn(document.body, ['[data-testid="loc
 describe('what Myco’s work came to', () => {
   it('names queued, running, skipped, completed, produced and failed states for every outcome', () => {
     const states = {
-      learn: ['Waiting to learn from recent sessions', 'Learning from recent sessions now', 'Learning was held off', 'Read new sessions and found nothing new to keep', 'Learned 1 spore', 'Couldn’t learn from recent sessions'],
-      title: ['Waiting to title sessions', 'Titling sessions now', 'Titling was held off', 'Checked for sessions to title; none needed one', 'Titled and summarized 1 session', 'Couldn’t title sessions'],
-      map: ['Waiting to update the code map', 'Updating the code map now', 'The code map update was held off', 'Checked the code map; nothing to change', 'Updated the code map once', 'Couldn’t update the code map'],
-      seed: ['Waiting to learn from the project’s code', 'Learning from the project’s code now', 'Learning from the code was held off', 'Read the project’s code and found nothing new to keep', 'Learned 1 spore from the project’s code', 'Couldn’t learn from the project’s code'],
+      learn: ['Waiting to learn from sessions', 'Learning from sessions now', 'Learning from sessions was held off', 'Read new sessions and found nothing new to keep', 'Learned 1 spore', 'Couldn’t learn from sessions'],
+      title: ['Waiting to title and summarize sessions', 'Titling and summarizing sessions now', 'Titling and summarizing sessions was held off', 'Checked for sessions to title; none needed one', 'Titled and summarized 1 session', 'Couldn’t title and summarize sessions'],
+      map: ['Waiting to update the code map', 'Updating the code map now', 'Updating the code map was held off', 'Checked the code map; nothing to change', 'Updated the code map once', 'Couldn’t update the code map'],
+      seed: ['Waiting to learn from the code', 'Learning from the code now', 'Learning from the code was held off', 'Read the project’s code and found nothing new to keep', 'Learned 1 spore from the code', 'Couldn’t learn from the code'],
     } as const;
     for (const kind of ['learn', 'title', 'map', 'seed'] as const) {
       const base = { spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0 };
@@ -207,13 +207,13 @@ describe('Myco’s work', () => {
     } }));
     mount(`/p/${P}/work`);
     const seed = await findCard('seed');
-    expect(within(seed).getByRole('heading', { level: 2 }).textContent).toBe('Waiting to learn from the project’s code');
+    expect(within(seed).getByRole('heading', { level: 2 }).textContent).toBe('Waiting to learn from the code');
     expect(seed.textContent).not.toContain('Read the project’s code');
   });
 
   for (const { kind, task, output, noun, saved } of [
     { kind: 'learn', task: 'extract-curate', output: { spores: 1, sessions: 1, maps: 0 }, noun: 'learning run', saved: 'spores saved from recent sessions' },
-    { kind: 'seed', task: 'vault-seed', output: { spores: 1, sessions: 0, maps: 0 }, noun: 'run over the code', saved: 'spores saved from the project’s code' },
+    { kind: 'seed', task: 'vault-seed', output: { spores: 1, sessions: 0, maps: 0 }, noun: 'run over the code', saved: 'spores saved from the code' },
     { kind: 'title', task: 'title-summary', output: { spores: 0, sessions: 1, maps: 0 }, noun: 'titling run', saved: 'session titles and summaries written' },
     { kind: 'map', task: 'canopy-map', output: { spores: 0, sessions: 0, maps: 1 }, noun: 'code map update', saved: 'code map updates written' },
   ] as const) {
@@ -271,7 +271,7 @@ describe('Myco’s work', () => {
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Myco’s work');
     await waitFor(() => expect(document.querySelector('[data-lede]')).not.toBeNull());
     expect(document.querySelector('[data-lede]')!.textContent).toBe(
-      'This week in Myco, it learned 6 spores from 4 sessions, titled 2 sessions and updated the code map once. 1 code map update failed, and none has worked since.',
+      'This week in Myco, it learned 6 spores from 4 sessions, titled and summarized 2 sessions and updated the code map once. 1 code map update failed, and none has worked since.',
     );
     const work = asked.find((url) => url.pathname === '/api/work')!;
     expect([work.searchParams.get('project'), Number(work.searchParams.get('since')), Number(work.searchParams.get('until'))]).toEqual([P, WEEK.since, WEEK.until]);
@@ -485,8 +485,8 @@ describe('Myco’s work', () => {
     const links = await waitFor(() => { const found = card('learn')?.querySelector('[data-all-runs]'); if (found == null) throw new Error('not yet'); return found as HTMLElement; });
     expect(within(links).getByRole('link', { name: 'All runs in Myco · all time →' }).getAttribute('href')).toBe(`/p/${P}/work?outcome=learn&runs=all`);
     const cardList = within(await findCard('card'));
-    expect(cardList.getByRole('heading', { level: 2 }).textContent).toBe('Wrote session turn cards');
-    expect(await cardList.findByRole('link', { name: /Wrote session turn cards/ })).toBeTruthy();
+    expect(cardList.getByRole('heading', { level: 2 }).textContent).toBe('Summarized session turns');
+    expect(await cardList.findByRole('link', { name: /Summarized session turns/ })).toBeTruthy();
     expect(within(await findCard('spore-curation')).getByRole('heading', { level: 2 }).textContent).toBe('Couldn’t curate overlapping spores');
   });
 
@@ -550,7 +550,7 @@ describe('Myco’s work', () => {
     expect(windows).toContainEqual([TODAY.since, TODAY.until]);
     expect(windows).toContainEqual([WEEK.since, WEEK.until]);
     expect(screen.getByRole('combobox', { name: /^When(?::|$)/ }).textContent).toBe('Today (UTC)');
-    expect(screen.getByRole('combobox', { name: /^Outcome(?::|$)/ }).textContent).toBe('Code map');
+    expect(screen.getByRole('combobox', { name: /^Outcome(?::|$)/ }).textContent).toBe('Update the code map');
   });
 
   it('reads again whenever runs move, never by the clock', async () => {

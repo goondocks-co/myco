@@ -69,11 +69,11 @@ describe('Runners page', () => {
     ];
     const writes = mount('admin', RUNNER, { rows });
     await screen.findByText('Busy machine');
-    expect(card('Busy machine').textContent).toContain('Writing a title for Myco');
+    expect(card('Busy machine').textContent).toContain('Titling and summarizing sessions for Myco');
     expect(card('Hold machine').textContent).toContain('Its agent needs an update');
     expect(card('Paused machine').textContent).toContain('Paused; it takes no new work');
     expect(card('Stale machine').textContent).toContain('last seen 30 min ago');
-    expect(card('Skipped machine').textContent).toContain('Last run, a code map update, was skipped 2 h ago');
+    expect(card('Skipped machine').textContent).toContain('Last run: Update the code map · skipped 2 h ago');
     expect(within(card('Busy machine')).getByRole('link', { name: 'Its machine' }).getAttribute('href')).toBe('/settings/people/runners/busy');
     expect(within(card('Joined machine')).getByRole('link', { name: 'Its machine' }).getAttribute('href')).toBe('/settings/people/machines/mac_1#runner-on_mac');
     for (const name of ['Update now', 'Use this machine’s sign-in', 'More actions for Busy machine']) expect(screen.queryByRole('button', { name })).toBeNull();
@@ -84,7 +84,7 @@ describe('Runners page', () => {
 describe('a runner’s machine page', () => {
   it('leads with Working only while it holds a run, then whose list it follows, its recent runs and the release it reported, and updates it between runs', async () => {
     const writes = mount('admin', { ...RUNNER, busy: { projectId: 'proj_1', projectName: 'Myco', task: 'title-summary', at: NOW, status: 'running', runId: 'run_1', leaseExpiresAt: NOW + 60000 } }, { route: MACHINE });
-    expect((await verdictOf('Working')).textContent).toContain('Writing a title for Myco');
+    expect((await verdictOf('Working')).textContent).toContain('Titling and summarizing sessions for Myco');
     expect(screen.getByText(/It reported macOS, arm64, version 2.0.0-alpha.2/)).toBeTruthy();
     expect((await screen.findByText('It uses the server’s list')).closest('[data-runner-agents]')!.textContent).toContain('Ready.');
     expect(await screen.findByText(/^Since .+: 6 runs, 3 worked, 2 changed nothing, 1 failed\./)).toBeTruthy();

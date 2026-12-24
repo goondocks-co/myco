@@ -321,22 +321,22 @@ describe('running a task by hand', () => {
     fireEvent.keyDown(await screen.findByRole('button', { name: 'Run a task' }), { key: 'Enter' });
     const menu = await screen.findByRole('menu');
     await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Learn from new sessions nowLast ran today at 14:00',
-      'Update the code map nowLast ran today at 12:30',
-      `Learn from the project’s code${TASK_DESCRIPTIONS.find((task) => task.task === 'vault-seed')!.description}`,
-      `Curate stale plans now${TASK_DESCRIPTIONS.find((task) => task.task === 'curate-plans')!.description}`,
+      'Learn from sessionsLast ran today at 14:00',
+      'Update the code mapLast ran today at 12:30',
+      `Learn from the code${TASK_DESCRIPTIONS.find((task) => task.task === 'vault-seed')!.description}`,
+      `Curate stale plans${TASK_DESCRIPTIONS.find((task) => task.task === 'curate-plans')!.description}`,
     ]));
-    fireEvent.click(within(menu).getByRole('menuitem', { name: /Update the code map now/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Update the code map now?' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Update the code map/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Update the code map?' });
     // Until it has read where the run would go and what this week spent, the confirmation starts nothing.
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
     await settled(dialog);
     expect(dialog.textContent).toContain(`${TASK_DESCRIPTIONS.find((task) => task.task === 'canopy-map')!.description.replace(/\.$/, '')} in the Myco project.`);
     // The agent and model come from the server's own resolution, never worked out on the page.
-    await waitFor(() => expect(dialog.querySelector('[data-run-on]')!.textContent).toBe('It will run on Claude Code with Sonnet at medium effort, its default tier. Recent ones took 4 to 10 minutes.'));
+    await waitFor(() => expect(dialog.querySelector('[data-run-on]')!.textContent).toBe('It will run on Claude Code with Sonnet at medium effort, as a medium job. Recent ones took 4 to 10 minutes.'));
     expect(asked.some((url) => url.pathname === '/api/tasks/start' && url.searchParams.get('project') === P && url.searchParams.get('task') === 'canopy-map')).toBe(true);
     expect(dialog.querySelector('[data-allowance]')!.textContent).toBe('You can start this 4 times in 24 hours.');
-    expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
+    expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s code map updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
     expect(within(dialog).queryByRole('switch', { name: 'Start fresh' })).toBeNull();
     const reads = asked.filter((url) => url.pathname === '/api/work').length;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
@@ -355,7 +355,7 @@ describe('running a task by hand', () => {
     let answer: (value: Response) => void = () => undefined;
     const { sent } = server(routes({ dispatch: () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     const confirm = within(dialog).getByRole('button', { name: 'Update the code map' });
     // Two clicks in one tick, before the page can render the pending state.
     confirm.click();
@@ -370,8 +370,8 @@ describe('running a task by hand', () => {
   it('lets an admin start a task fresh', async () => {
     const { sent } = server(routes());
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
-    expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
+    const dialog = await startFromMenu(/Update the code map/);
+    expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s code map updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
     fireEvent.click(within(dialog).getByRole('switch', { name: 'Start fresh' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     await waitFor(() => expect(sent).toEqual([{ path: '/api/harness/dispatch', body: { projectId: P, task: 'canopy-map', fresh: true } }]));
@@ -382,7 +382,7 @@ describe('running a task by hand', () => {
     mount(`/p/${P}/work`);
     await waitFor(() => expect(document.querySelector('article[data-outcome="map"]')).not.toBeNull());
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     expect(dialog.getAttribute('data-run-task-confirm')).toBe('canopy-map');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     expect((await screen.findByText('Nothing has changed since the last run, so Myco didn’t start one and spent nothing.')).closest('[data-started]')).not.toBeNull();
@@ -392,7 +392,7 @@ describe('running a task by hand', () => {
   it('says when a member’s day of a task is spent', async () => {
     server(routes({ who: MEMBER, dispatch: () => Response.json({ error: 'daily_limit', task: 'canopy-map', perDay: 4 }, { status: 429 }) }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe('You’ve started this task 4 times in the last 24 hours, the most you can. You can start it again once the first of those is a day old.');
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
@@ -402,7 +402,7 @@ describe('running a task by hand', () => {
     const off = () => Response.json({ error: 'capability_off', capability: 'canopy', message: 'this task is turned off for the project' }, { status: 409 });
     server(routes({ dispatch: off }));
     mount(`/p/${P}/work`);
-    let dialog = await startFromMenu(/Update the code map now/);
+    let dialog = await startFromMenu(/Update the code map/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     const said = await within(dialog).findByRole('alert');
     expect(said.textContent).toContain('The code map is switched off for this project.');
@@ -415,8 +415,8 @@ describe('running a task by hand', () => {
     mount(`/p/${P}/work`);
     fireEvent.keyDown(await screen.findByRole('button', { name: 'Run a task' }), { key: 'Enter' });
     const menu = await screen.findByRole('menu');
-    const mapItem = await within(menu).findByRole('menuitem', { name: /Update the code map now/ });
-    await waitFor(() => expect(mapItem.textContent).toBe('Update the code map nowThe code map is switched off for this project.'));
+    const mapItem = await within(menu).findByRole('menuitem', { name: /Update the code map/ });
+    await waitFor(() => expect(mapItem.textContent).toBe('Update the code mapThe code map is switched off for this project.'));
     fireEvent.click(mapItem);
     dialog = await screen.findByRole('dialog');
     const offLine = dialog.querySelector('[data-capability-off]') as HTMLElement;
@@ -430,7 +430,7 @@ describe('running a task by hand', () => {
     let answer: Response = Response.json({ error: 'fresh_needs_admin' }, { status: 403 });
     server(routes({ who: MEMBER, dispatch: () => answer }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Learn from the project’s code/);
+    const dialog = await startFromMenu(/Learn from the code/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Learn from the code' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Only an admin can start a task fresh.');
     // A 403 that is not about starting fresh is not worded as one.
@@ -449,7 +449,7 @@ describe('running a task by hand', () => {
     mount('/work');
     await waitFor(() => expect(document.querySelector('article[data-outcome]')).not.toBeNull());
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     expect(dialog.querySelector('[data-run-task-project]')!.textContent).toContain('Which project?');
     const confirm = within(dialog).getByRole('button', { name: 'Update the code map' });
     expect(confirm.hasAttribute('disabled')).toBe(true);
@@ -462,7 +462,7 @@ describe('running a task by hand', () => {
     expect(list.querySelector('[data-scope-option="all"]')).toBeNull();
     fireEvent.click(within(list).getAllByRole('menuitemradio').find((item) => item.textContent!.startsWith('Myco'))!);
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Project: Myco' })).toBeTruthy());
-    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Claude Code with Sonnet at medium effort, its default tier'));
+    await waitFor(() => expect(dialog.querySelector('[data-run-model]')!.textContent).toBe('Claude Code with Sonnet at medium effort, as a medium job'));
     expect(dialog.getAttribute('aria-describedby')).not.toBeNull();
     expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toMatch(/ in the Myco project\.$/);
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
@@ -475,10 +475,10 @@ describe('running a task by hand', () => {
   it('shows what the server says a run would wait for, whether there is anything to do, and one already under way', async () => {
     server(routes({ start: { executions: [], heldBy: 'no_model_for_tier:opencode:default', readiness: { condition: 'has-capture-since-map', met: false }, live: true } }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     const held = await waitFor(() => { const line = dialog.querySelector('[data-run-held]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
     expect(held.getAttribute('data-run-held')).toBe('no_model_for_tier:opencode:default');
-    expect(held.textContent).toBe('OpenCode has no model chosen for the default tier. Choose one under Settings → Agents. Recent ones took 4 to 10 minutes.');
+    expect(held.textContent).toBe('OpenCode has no model chosen for medium jobs. Choose one under Settings → Agents. Recent ones took 4 to 10 minutes.');
     expect(dialog.querySelector('[data-run-model]')).toBeNull();
     expect(dialog.querySelector('[data-readiness]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
     expect(dialog.querySelector('[data-already-live]')!.textContent).toBe('One is already waiting or running in this project. Starting another queues a second run.');
@@ -488,7 +488,7 @@ describe('running a task by hand', () => {
     client.clear();
     server(routes({ start: { executions: [], heldBy: 'worker', workers: 0, readiness: { condition: 'has-capture-since-map', met: true } } }));
     mount(`/p/${P}/work`);
-    const again = await startFromMenu(/Update the code map now/);
+    const again = await startFromMenu(/Update the code map/);
     await waitFor(() => expect(again.querySelector('[data-run-held]')!.textContent).toContain('No machine that runs Myco’s tasks has checked in lately, so it would wait until one does.'));
     expect(again.querySelector('[data-readiness]')!.textContent).toBe('New sessions have arrived since the code map was last updated.');
   });
@@ -496,7 +496,7 @@ describe('running a task by hand', () => {
   it('shows that existing runs are still being checked while the preview is building', async () => {
     server(routes({ start: { live: null, fleetWait: { reason: 'queue_building', observedAt: NOW } } }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     await waitFor(() => expect(within(dialog).getByText('Checking for runs already waiting or running in this project.')).toBeTruthy());
     expect(dialog.querySelector('[data-already-live]')).toBeNull();
   });
@@ -506,7 +506,7 @@ describe('running a task by hand', () => {
     mount(`/p/${P}/work`);
     fireEvent.keyDown(await screen.findByRole('button', { name: 'Run a task' }), { key: 'Enter' });
     const menu = await screen.findByRole('menu');
-    await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Update the code map nowLast ran today at 12:30']));
+    await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Update the code mapLast ran today at 12:30']));
   });
 
   it('names each way the machines would run it when they disagree, with each machine, and promises none', async () => {
@@ -517,9 +517,9 @@ describe('running a task by hand', () => {
       { harness: 'codex', tier: 'default', model: 'gpt-6-sol', effort: 'medium', workers: [lin] },
     ] } }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     const line = await waitFor(() => { const found = dialog.querySelector('[data-run-choice]'); if (found === null) throw new Error('not yet'); return found as HTMLElement; });
-    expect(line.textContent).toBe('At its default tier, it will run on whichever machine is free first: Claude Code with Sonnet at medium effort on Ada’s studio Mac, or Codex with gpt-6-sol at medium effort on Lin’s machine. Recent ones took 18 to 30 minutes.'.replace(' Recent ones took 18 to 30 minutes.', line.textContent!.slice(line.textContent!.indexOf('machine.') + 'machine.'.length)));
+    expect(line.textContent).toBe('As a medium job, it will run on whichever machine is free first: Claude Code with Sonnet at medium effort on Ada’s studio Mac, or Codex with gpt-6-sol at medium effort on Lin’s machine. Recent ones took 18 to 30 minutes.'.replace(' Recent ones took 18 to 30 minutes.', line.textContent!.slice(line.textContent!.indexOf('machine.') + 'machine.'.length)));
     expect(line.textContent).not.toContain('first free machine');
     expect([...dialog.querySelectorAll('[data-run-model]')].map((node) => node.textContent)).toEqual(['Claude Code with Sonnet at medium effort', 'Codex with gpt-6-sol at medium effort']);
     expect(rawIdsInPage()).toEqual([]);
@@ -528,14 +528,14 @@ describe('running a task by hand', () => {
   it('tells a member whose day of a task is spent, or who may not start it, why, and offers no start', async () => {
     const { sent } = server(routes({ who: MEMBER, start: { allowance: { perDay: 2, spent: true } } }));
     mount(`/p/${P}/work`);
-    let dialog = await startFromMenu(/Update the code map now/);
+    let dialog = await startFromMenu(/Update the code map/);
     await waitFor(() => expect(dialog.querySelector('[data-allowance="spent"]')!.textContent).toBe('You’ve started this task twice in the last 24 hours, the most you can. You can start it again once the first of those is a day old.'));
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
     cleanup();
     client.clear();
     server(routes({ who: MEMBER, start: { allowance: { perDay: 0, spent: true } } }));
     mount(`/p/${P}/work`);
-    dialog = await startFromMenu(/Update the code map now/);
+    dialog = await startFromMenu(/Update the code map/);
     await waitFor(() => expect(dialog.querySelector('[data-allowance="spent"]')!.textContent).toBe('Only an admin can start this task on this server.'));
     expect(within(dialog).getByRole('button', { name: 'Update the code map' }).hasAttribute('disabled')).toBe(true);
     expect(sent).toEqual([]);
@@ -546,7 +546,7 @@ describe('running a task by hand', () => {
     const waiting = () => Response.json(runDetail({ ...mapRuns[0]!, id: 'run_new0000001', status, heldBy: status === 'queued' ? 'repository-checkout' : null, completedAt: null }));
     server(routes({ detail: { [`/api/projects/${P}/runs/run_new0000001`]: waiting } }));
     mount(`/p/${P}/work`);
-    const dialog = await startFromMenu(/Update the code map now/);
+    const dialog = await startFromMenu(/Update the code map/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     const started = await waitFor(() => { const line = document.querySelector('[data-started="queued"]'); if (line === null || !line.textContent!.includes('repository')) throw new Error('not yet'); return line as HTMLElement; });
     expect(started.textContent).toBe('The code map update is queued. Waiting for a machine that can read the repository. None that checked in lately can.Open the run →');
@@ -1050,7 +1050,7 @@ it('uses the registry description when confirming a task', async () => {
   const description = 'The server’s changed declaration is shown before starting this task.';
   server({ ...routes(), '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS.map((task) => task.task === 'vault-seed' ? { ...task, description } : task) }) });
   mount(`/p/${P}/work`);
-  const dialog = await startFromMenu(/Learn from the project’s code/);
+  const dialog = await startFromMenu(/Learn from the code/);
   await waitFor(() => expect(dialog.textContent).toContain(`${description.replace(/\.$/, '')} in the Myco project.`));
 });
 
@@ -1074,7 +1074,7 @@ it('makes settled dispatch refusals final and keeps task guidance', () => {
 it('links a missing repository to its connection form and prevents unchanged retry', async () => {
   server(routes({ dispatch: () => Response.json({ error: 'repository_missing', message: 'operator words' }, { status: 400 }) }));
   mount(`/p/${P}/work`);
-  const dialog = await startFromMenu(/Update the code map now/);
+  const dialog = await startFromMenu(/Update the code map/);
   fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
   const alert = await within(dialog).findByRole('alert');
   expect(alert.textContent).toBe('The code map and other code tasks need this project’s repository before they can run.Connect repository →');

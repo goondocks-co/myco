@@ -26,7 +26,7 @@ const ANSWER: WorkNowAnswer = {
   running: [{ runId: 'run_live', projectId: MYCO, task: 'curate-spores', what: 'Curate overlapping spores', machine: 'homelab-mini', runnerId: 'rn_mini', heardAt: NOW - 8_000,
     harness: 'claude-code', model: 'claude-sonnet-4-5', startedAt: NOW - 130_000, step: { words: 'Read a spore', at: NOW - 5_000 } }],
   waiting: [
-    { key: 'learning', projectId: null, what: 'Learning from sessions', count: 3, why: 'Waiting for a runner that can sign in.', since: null, nextAt: null },
+    { key: 'learning', projectId: null, what: 'Learn from sessions', count: 3, why: 'Waiting for a runner that can sign in.', since: null, nextAt: null },
     { key: `curation:${MYCO}`, projectId: MYCO, what: 'Curation', count: null, why: 'Paused: 10 of 10 curation runs in the last 24 hours. The next starts as the earliest leaves that window.', since: null, nextAt: NOW + 2 * 3_600_000 },
   ],
   needsYou: [{ key: `curation-group:${MYCO}:k`, projectId: MYCO, what: 'A curation group failed twice', why: 'agent_line was 171 characters; the limit is 158.',
@@ -50,7 +50,7 @@ describe('Myco’s work now', () => {
     expect(within(running).getByText(/homelab-mini · /)).toBeTruthy();
     expect(within(running).getByText('2m 10s')).toBeTruthy();
     const waiting = document.querySelector('[data-now-part="waiting"]') as HTMLElement;
-    expect(within(waiting).getByText('Learning from sessions (3)')).toBeTruthy();
+    expect(within(waiting).getByText('Learn from sessions (3)')).toBeTruthy();
     expect(within(waiting).getByText(ANSWER.waiting[1]!.why)).toBeTruthy();
     expect(within(waiting).getByText('due in 2h')).toBeTruthy();
     const need = screen.getByText('A curation group failed twice').closest('a')!;
@@ -65,14 +65,16 @@ describe('Myco’s work now', () => {
   });
 
   it('folds the same wait in several projects into one row naming them', () => {
-    const map = (projectId: string) => ({ key: `map:${projectId}`, projectId, what: 'Code map', count: null, why: 'Due now. It starts when the server next checks.', since: null, nextAt: null });
+    const map = (projectId: string) => ({ key: `map:${projectId}`, projectId, what: 'Update the code map', count: null, why: 'Due now. It starts when the server next checks.', since: null, nextAt: null });
     render(<WorkNow answer={{ ...ANSWER, scope: 'deployment', waiting: [map('a'), map('b'), ANSWER.waiting[1]!] }} pending={false} error={null} onRetry={() => {}} now={NOW}
       projectName={(id) => ({ a: 'Atlas', b: 'Ledger', [MYCO]: 'Myco' } as Record<string, string>)[id] ?? null} />, { wrapper: wrap(new QueryClient()) });
     const waiting = document.querySelector('[data-now-part="waiting"]') as HTMLElement;
-    expect(within(waiting).getAllByText('Code map')).toHaveLength(1);
+    expect(within(waiting).getAllByText('Update the code map')).toHaveLength(1);
     const names = waiting.querySelector('[data-chip-group]:has(> :nth-child(2))') as HTMLElement;
     expect([...names.children].map((chip) => chip.textContent)).toEqual(['Atlas', 'Ledger']);
     expect(names.className).toContain('flex-wrap');
+    // The part counts the rows it shows.
+    expect(within(waiting.querySelector('header')!).getByText('2')).toBeTruthy();
     expect(within(waiting).getByText('Myco')).toBeTruthy();
   });
 

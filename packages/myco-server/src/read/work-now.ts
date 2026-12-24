@@ -21,8 +21,9 @@ import { callWords } from '@goondocks/myco-shared/call-words';
 import type { StepKind } from '@goondocks/myco-shared/worker-steps';
 import type { Marks } from '@goondocks/myco-shared/live-marks';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
-import { CURATION_TASK, EXTRACTION_TASK, TASK_WORDS } from '../core/task-catalogue.js';
+import { CURATION_TASK, EXTRACTION_TASK } from '../core/task-catalogue.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
+import { taskDoing, taskWords } from '@goondocks/myco-shared/task-words';
 import type { WorkerFleetRow } from '../core/worker-contacts.js';
 import {
   fleetAvailability,
@@ -146,7 +147,7 @@ function oneProject(admitted: AdmittedProjects): string | null {
   return admitted.projectIds[0]!;
 }
 
-const taskName = (task: string | null): string => (task !== null && task in TASK_WORDS ? TASK_WORDS[task as keyof typeof TASK_WORDS].name : task ?? 'A task');
+const taskName = (task: string | null): string => taskWords(task).name;
 const num = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
 const str = (value: unknown): string | null => (value === null || value === undefined ? null : String(value));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -250,7 +251,7 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
       ? `Paused: ${started} of ${limit} new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.`
       : dueAt > now ? 'Its next group of overlapping spores comes due at the time shown.'
         : 'A group of overlapping spores is due; it starts when the server next checks, inside the daily budget.';
-    waiting.push({ key: `curation:${projectId}`, projectId, what: 'Curation', count: null, why, since: null,
+    waiting.push({ key: `curation:${projectId}`, projectId, what: taskName(CURATION_TASK), count: null, why, since: null,
       nextAt: started >= limit && oldest !== null ? oldest + BUDGET_WINDOW_MS : dueAt > now ? dueAt : null });
   });
   const mapSchedule = scheduleFor(MAP_TASK, TASK_SCHEDULE[MAP_TASK]!, leaves.overrides);
@@ -266,7 +267,7 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
     mapSchedule, mapSchedule.runIn[0]!, leaves, now, undefined, () => runner ??= repositoryWorkerAvailable(env, MAP_TASK, now), passOver);
   const rows = await Promise.all(due.map(async (projectId): Promise<NowWaiting | null> => {
     const last = num((answers[curating.length * 3 + mapping.indexOf(projectId)]![0] as Record<string, unknown> | undefined)?.at);
-    const row = (why: string, nextAt: number | null): NowWaiting => ({ key: `map:${projectId}`, projectId, what: 'Code map', count: null, since: last, nextAt, why });
+    const row = (why: string, nextAt: number | null): NowWaiting => ({ key: `map:${projectId}`, projectId, what: taskName(MAP_TASK), count: null, since: last, nextAt, why });
     // The waits a later wake clears are passed over first, so what stands behind them is said while the interval runs.
     const skip = await decide(projectId, LATER_WAKE_SKIPS);
     if (skip !== null) {
@@ -298,7 +299,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   if (held.length > 0 || pulledHold !== null) {
     waiting.push({ key: 'budget', projectId: null, what: 'Automatic work', count: null, since: pulledHold?.at ?? null, nextAt: null,
       why: tooSmall !== undefined && tooSmall.requiredUsd !== null
-        ? `The next ${taskName(tooSmall.task).toLowerCase()} run needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget under Settings → Agents.`
+        ? `The next ${taskWords(tooSmall.task).run[0]} needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget under Settings → Agents.`
         : 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
   }
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
@@ -309,7 +310,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
     const reason = [...waits.values()][0]?.reason;
     const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
       held.some((head) => head.task === task));
-    waiting.push({ key: 'learning', projectId, what: 'Learning from sessions', count: learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null, nextAt: null });
+    waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null, nextAt: null });
   }
   if (recovery !== null && (ADVANCING_STAGES as readonly string[]).includes(recovery.stage)) {
     waiting.push({ key: 'backup', projectId: null, what: 'Backup', count: null, since: recovery.startedAt, nextAt: null,
@@ -359,7 +360,7 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     ...failing.map((f): NowNeed => ({
       key: `failed:${f.projectId}:${f.task}`, projectId: f.projectId,
       what: stopped.has(f.runId) ? 'Curation stopped on a group without a decision'
-        : `${taskName(f.task)} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
+        : `${taskDoing(taskWords(f.task))} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
       why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.at, runId: f.runId, retryAt: null,
     })),
     // Which runner can't sign in, and which login failed, is an administrator's to know.
@@ -380,7 +381,7 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     })),
     ...pulled.map((due): NowNeed => ({
       key: `pulled:${due.projectId}:${due.task}`, projectId: due.projectId,
-      what: `${due.task === CARD_TASK ? 'Summarize session turns' : taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
+      what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
       why: 'Open Runners to check that a machine is available and signed in to a coding agent.',
       at: due.since, runId: null, retryAt: null,
     })),

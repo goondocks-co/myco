@@ -18,19 +18,4 @@ export const REASON_WORDS: Record<NonNullable<WorkerRow['lastReason']>, string> 
   paused: 'paused; assigned work may finish',
 };
 
-/** What Myco's tasks are called, by the task name a run carries. */
-const TASK_WORDS: Readonly<Record<string, string>> = {
-  'extract-curate': 'learning',
-  'title-summary': 'titling',
-  'canopy-map': 'a code map update',
-  'embedding-reconcile': 'a search index update',
-  'vault-seed': 'seeding',
-  'turn-cards': 'learning turn cards',
-  'curate-spores': 'curating overlapping spores',
-  'curate-plans': 'curating stale plans',
-};
-
-/** A task in words: "learning", "titling", else "a task". */
-export const taskWords = (task: string | null): string => (task === null ? 'a task' : TASK_WORDS[task] ?? 'a task');
-
 export const LEGACY_WORKER_LABEL = 'Legacy worker, signed in as its member';

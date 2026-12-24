@@ -1,5 +1,6 @@
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
+import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
 import { storagePlan } from '@goondocks/myco-shared/vocabulary';
 import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
@@ -70,15 +71,15 @@ export interface LeafGroup {
   leaves: readonly LeafField[];
 }
 
-/** A reasoning tier as the jobs it serves: small, medium and large. */
-export const SIZE_WORDS: Readonly<Record<string, string>> = { low: 'Small', default: 'Medium', high: 'Large' };
+/** A reasoning tier as the size of the jobs it serves, as a label. */
+export const SIZE_WORDS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(JOB_SIZES).map(([tier, size]) => [tier, `${size.charAt(0).toUpperCase()}${size.slice(1)}`]));
 
 export const LEAF_GROUPS: readonly LeafGroup[] = [
   {
     id: 'plan',
     section: 'storage',
     label: 'Which Cloudflare plan are you on?',
-    note: 'The plan sets how large the database may grow. Cloudflare doesn’t tell this server which one you have, so choose it here.',
+    note: 'The plan sets how large the database may grow. Cloudflare doesn’t tell this server which one you have, so choose it here unless the database’s size already shows it.',
     leaves: [
       { leaf: 'storage.plan', label: 'Cloudflare plan', kind: 'select', unset: 'Not chosen yet. Choose Free or Paid, as your Cloudflare bill says, so Myco knows how much room there is.', resettable: true, options: storagePlan.values,
         optionLabels: Object.fromEntries(storagePlan.values.map((plan) => [plan, STORAGE_PLAN_LIMITS[plan].label])) },

@@ -1,19 +1,22 @@
-const CALL_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  myco_run_curation: { answer: 'Submitted its curation answer' },
-  myco_run_map: { get: 'Read the code map', write: 'Wrote the code map' },
-  myco_run: { report: 'Reported', state_get: 'Read its saved progress', state_set: 'Saved its progress' },
-  myco_run_spores: { list: 'Listed spores', get: 'Read a spore' },
-  myco_run_sessions: { list: 'Listed sessions', material: 'Read session material', title: 'Wrote a session title and summary' },
-  myco_run_cards: { material: 'Read turns to card', write: 'Wrote turn cards' },
-  myco_run_learning: { material: 'Read session cards', get: 'Read a raw turn', complete: 'Completed a learning slice' },
-  myco_spores: { save: 'Saved a spore', supersede: 'Replaced a spore', obsolete: 'Retired a spore', consolidate: 'Combined spores' },
-  myco_search: { '*': 'Searched Myco' },
-  '/runs/claim': { '*': 'Claimed the run' },
-  '/runs/update': { '*': 'Sent its status' },
-  '/runs/report': { '*': 'Reported' },
-  '/runs/embedding-step': { '*': 'Advanced the search index' },
+/** Each call a run may make: what it did when it made one, and what the task may do with it. */
+const CALL_WORDS: Readonly<Record<string, Readonly<Record<string, readonly [did: string, may: string]>>>> = {
+  myco_run_curation: { answer: ['Submitted its curation answer', 'Submit a curation answer'] },
+  myco_run_map: { get: ['Read the code map', 'Read the code map'], write: ['Wrote the code map', 'Write the code map'] },
+  myco_run: { report: ['Reported', 'Report what it did'], state_get: ['Read its saved progress', 'Read its saved progress'], state_set: ['Saved its progress', 'Save its progress'] },
+  myco_run_spores: { list: ['Listed spores', 'List spores'], get: ['Read a spore', 'Read a spore'] },
+  myco_run_sessions: { list: ['Listed sessions', 'List sessions'], material: ['Read session material', 'Read what a session holds'], title: ['Wrote a session title and summary', 'Write a session’s title and summary'] },
+  myco_run_cards: { material: ['Read turns to summarize', 'Read a session’s turns'], get: ['Read a turn in full', 'Read a turn in full'], write: ['Wrote turn summaries', 'Write turn summaries'] },
+  myco_run_plans: { resolve: ['Recorded a decision about a plan', 'Record a decision about a plan'] },
+  myco_run_learning: { material: ['Read turn summaries', 'Read turn summaries'], get: ['Read a turn in full', 'Read a turn in full'], complete: ['Finished learning from its material', 'Mark its material as learned'] },
+  myco_spores: { save: ['Saved a spore', 'Save a spore'], supersede: ['Replaced a spore', 'Replace a spore'], obsolete: ['Retired a spore', 'Retire a spore'], consolidate: ['Combined spores', 'Combine spores'] },
+  myco_search: { '*': ['Searched Myco', 'Search Myco'] },
+  '/runs/claim': { '*': ['Claimed the run', 'Claim the run'] },
+  '/runs/update': { '*': ['Sent its status', 'Send its status'] },
+  '/runs/report': { '*': ['Reported', 'Report what it did'] },
+  '/runs/embedding-step': { '*': ['Advanced the search index', 'Advance the search index'] },
 };
 const labels = new Map(Object.entries(CALL_WORDS).flatMap(([tool, ops]) => Object.entries(ops).map(([op, words]) => [`${tool}/${op}`, words] as const)));
+const wordsOf = (tool: string, op: string | null) => labels.get(`${tool}/${op ?? '*'}`) ?? labels.get(`${tool}/*`);
 
 /** What a route call's recorded step did, in reader words, by route and step; a step not named here is not described. */
 const STEP_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -38,7 +41,12 @@ export function callStepWords(tool: string, op: string | null): string | null {
 
 /** A call's operation in reader words; unfamiliar operations make no claim about their effect. */
 export function callWords(tool: string, op: string | null): string {
-  return labels.get(`${tool}/${op ?? '*'}`) ?? labels.get(`${tool}/*`) ?? 'Called Myco';
+  return wordsOf(tool, op)?.[0] ?? 'Called Myco';
+}
+
+/** What a task given a call may do with it: "Read the code map". */
+export function permissionWords(tool: string, op: string): string {
+  return wordsOf(tool, op)?.[1] ?? 'Call Myco';
 }
 
 /** The words a refused curation answer names a note body over the length limit with; a run's account reads the cause from them. */

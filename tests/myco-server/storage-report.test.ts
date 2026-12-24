@@ -9,6 +9,7 @@ import { readAttention } from '@myco-server-worker/core/attention.js';
 import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
 import { readStorage, recordStorageDay } from '@myco-server-worker/core/storage-report.js';
 import type { StoreMeasurement } from '@myco-server-worker/core/store-maintenance.js';
+import { effectiveSettings } from '@myco-server-worker/core/settings-policies.js';
 import { setupSteps } from '@myco-server-worker/core/setup.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import type { StorageUnknown } from '@goondocks/myco-shared/vocabulary';
@@ -59,6 +60,12 @@ it('dates the limit from the size now at the recorded growth, and says it is rea
   const paid = await readStorage(s.env, NOW);
   expect(paid.limit).toEqual(known(10_000 * MB));
   expect(paid).not.toHaveProperty('dailyRows');
+});
+
+it('takes a database larger than the free plan allows to be on the paid one when nobody stated a plan', async () => {
+  const s = server(3_000 * MB);
+  expect(await readStorage(s.env, NOW)).toMatchObject({ plan: 'paid', limit: known(10_000 * MB) });
+  expect((await effectiveSettings(s.env)).get('storage.plan')).toMatchObject({ effective: 'paid' });
 });
 
 it('reads no rate from under a week of sizes, from a shrinking database, or across space given back', async () => {

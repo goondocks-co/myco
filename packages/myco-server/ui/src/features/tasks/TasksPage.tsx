@@ -8,12 +8,14 @@ import { useTaskRuns } from '../../hooks/use-work';
 import { useNow } from '../../hooks/use-today';
 import { harnessLabel } from '../../lib/harness';
 import { projectPath, runPath, TASKS_SUFFIX } from '../../routes/nav';
-import { PageScope } from '../../routes/scope';
 import { WorkTabs } from '../work/WorkTabs';
 import { RunTaskConfirm, StartedLine, type StartedRun } from '../work/RunTask';
 import { ModelSummary, displayModel } from '../work/ModelSummary';
 import { OnwardLink } from '../work/OutcomeCard';
 import { kindOf, runLineWords, shortTime } from '../work/words';
+import { PageHeader } from '../admin/AdminFrame';
+import { SIZE_WORDS } from '../admin/settings/catalogue';
+import { count } from '../today/words';
 import type { TaskDescription } from './wire';
 
 const LONG_TOOLS_THRESHOLD = 4;
@@ -36,19 +38,18 @@ export function TasksPage({ projectId }: { projectId: string | null }) {
   }, [location.hash, tasks.data]);
   return (
     <div className="flex w-full min-w-0 flex-col gap-s5" data-tasks="">
-      <header className="flex flex-wrap items-start justify-between gap-s3">
-        <div className="flex min-w-0 flex-col gap-s2">
-          <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
-            <h1 className="t-display text-ink">Myco’s work</h1>
-            <PageScope />
-          </div>
-          <p className="max-w-measure t-body text-muted">What Myco does, when it runs, and what each task must leave behind. Start one by hand with Run now.</p>
-        </div>
-      </header>
-      <WorkTabs projectId={projectId} section="tasks" />
+      <PageHeader
+        title="Myco’s work"
+        scope="project"
+        tabs={<WorkTabs projectId={projectId} section="tasks" />}
+        lede="What Myco does, when it runs, and what each task must leave behind. Start one by hand with Run now."
+      />
       <ReadState data={tasks.data} pending={tasks.isPending} error={tasks.error} onRetry={() => void tasks.refetch()} label="tasks">
         {(data) => <section aria-label="Myco’s tasks" className="grid min-w-0 items-start gap-s4 xl:grid-cols-2">
-          {data.tasks.map((task) => <TaskCard key={task.task} task={task} projectId={projectId} started={started?.task === task.task ? started : null} onRun={() => { setStarted(null); setAsking(task.task); }} />)}
+          {/* Two stacks, each its own column on a wide screen, so a short card leaves no hole beside a long one. */}
+          {twoStacks(data.tasks).map((tasks, stack) => <div key={stack} className="flex min-w-0 flex-col gap-s4">
+            {tasks.map((task) => <TaskCard key={task.task} task={task} projectId={projectId} started={started?.task === task.task ? started : null} onRun={() => { setStarted(null); setAsking(task.task); }} />)}
+          </div>)}
         </section>}
       </ReadState>
       <RunTaskConfirm
@@ -61,6 +62,18 @@ export function TasksPage({ projectId }: { projectId: string | null }) {
       />
     </div>
   );
+}
+
+/** About how many lines a task's card takes before anything in it is opened. */
+const cardLines = (task: TaskDescription): number => CARD_FRAME_LINES + task.triggers.length + task.tools.length + task.done.length + task.profiles.length;
+const CARD_FRAME_LINES = 14;
+
+/** The tasks in their order, cut in two where the stacks come closest in height. */
+function twoStacks(tasks: readonly TaskDescription[]): [TaskDescription[], TaskDescription[]] {
+  const height = (some: readonly TaskDescription[]) => some.reduce((lines, task) => lines + cardLines(task), 0);
+  const uneven = (cut: number) => Math.abs(height(tasks.slice(0, cut)) - height(tasks.slice(cut)));
+  const cut = tasks.reduce((best, _, i) => (uneven(i + 1) <= uneven(best) ? i + 1 : best), 0);
+  return [tasks.slice(0, cut), tasks.slice(cut)];
 }
 
 function TaskCard({ task, projectId, started, onRun }: { task: TaskDescription; projectId: string | null; started: StartedRun | null; onRun: () => void }) {
@@ -80,22 +93,22 @@ function TaskCard({ task, projectId, started, onRun }: { task: TaskDescription; 
       </header>
       <Facts label="When it runs" lines={task.triggers} />
       {task.tools.length > LONG_TOOLS_THRESHOLD ? <>
-        <div className="sm:hidden"><Disclosure summary="What it may use"><Facts label="What it may use" lines={task.tools} /></Disclosure></div>
-        <div className="hidden sm:block"><Facts label="What it may use" lines={task.tools} /></div>
-      </> : task.tools.length > 0 && <Facts label="What it may use" lines={task.tools} />}
+        <div className="sm:hidden"><Disclosure summary="What it may do"><Facts label="What it may do" lines={task.tools} /></Disclosure></div>
+        <div className="hidden sm:block"><Facts label="What it may do" lines={task.tools} /></div>
+      </> : task.tools.length > 0 && <Facts label="What it may do" lines={task.tools} />}
       <Facts label="What done means" lines={task.done} />
       {task.availabilityNote !== null && <p className="t-small text-warn" data-task-availability="">{task.availabilityNote}</p>}
-      {(task.tier !== null || task.profiles.length > 0 || task.profileNote !== null || task.budget !== null) && <section aria-label={task.budget === null ? 'How it runs' : 'Model and budget'} className="flex flex-col gap-s2">
-        <h3 className="t-label text-muted">{task.budget === null ? 'How it runs' : 'Model and budget'}</h3>
+      {(task.tier !== null || task.profiles.length > 0 || task.profileNote !== null || task.budget !== null) && <section aria-label={task.budget === null ? 'How it runs' : 'Model and limits'} className="flex flex-col gap-s2">
+        <h3 className="t-label text-muted">{task.budget === null ? 'How it runs' : 'Model and limits'}</h3>
         {(task.tier !== null || task.profiles.length > 0) && <div className="flex flex-col gap-s1 break-words t-small text-ink-2" data-task-model="">
-          {task.profiles.length === 0 && task.tier !== null && <p>{task.tier} tier</p>}
+          {task.tier !== null && <p>{SIZE_WORDS[task.tier] ?? task.tier} job</p>}
           {task.profiles.map((profile) => <p key={profile.harness} data-task-profile="">
-            {task.tier === null ? '' : `${task.tier} tier · `}{harnessLabel(profile.harness)}{profile.model === null ? '' : `: ${displayModel(profile.model)}${profile.effort === null ? '' : `, ${profile.effort} effort`}`}
+            {harnessLabel(profile.harness)}{profile.model === null ? '' : `: ${displayModel(profile.model)}${profile.effort === null ? '' : `, ${profile.effort} effort`}`}
           </p>)}
         </div>}
         {task.profiles.filter((profile) => profile.note !== null).map((profile) => <p key={profile.harness} className="t-small text-muted">{profile.note}</p>)}
         {task.profileNote !== null && <p className="t-small text-muted">{task.profileNote}</p>}
-        {task.budget !== null && <><p className="t-small text-ink-2">Up to {task.budget.timeoutSeconds.toLocaleString()} seconds per run.</p>
+        {task.budget !== null && <><p className="t-small text-ink-2">Up to {count(Math.max(1, Math.round(task.budget.timeoutSeconds / 60)), 'minute')} per run.</p>
         <Disclosure summary="Reading limits">
           <dl className="grid grid-cols-2 gap-x-s3 gap-y-s2 t-small text-ink-2">
             <dt>Spores per page</dt><dd>{task.budget.readWindow.sporePage}</dd>

@@ -28,7 +28,7 @@ function effectiveTaskTiers(value: unknown): TaskTierRow[] {
       return { task, name, tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-leaf', remedy: 'Reset task overrides to restore defaults.' };
     }
     if ((entry !== undefined && record(entry) === null) || (tier !== undefined && !isReasoningTier(tier))) {
-      return { task, name, tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'Correct the tier in Settings or reset the task tier.' };
+      return { task, name, tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'The stored size isn’t valid. Choose one, or reset it.' };
     }
     return { task, name, tier: tier ?? TASK_TIERS[task]!, source: tier === undefined ? 'task' : 'task-override' };
   });

@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import { ActionLink, TabLinks } from '../../design';
 import { CODE_MAP_SUFFIX, KNOWLEDGE_SUFFIX, MEASURES_PATH, PLANS_SUFFIX, projectPath } from '../../routes/nav';
-import { PageScope } from '../../routes/scope';
+import { PageHeader } from '../admin/AdminFrame';
 import { useIsAdmin } from '../../hooks/use-me';
 
 /** Knowledge's sections, each at its own address. */
@@ -35,15 +35,13 @@ export function KnowledgeFrame({ projectId, section, children }: KnowledgeFrameP
   ];
   return (
     <div className="flex w-full flex-col gap-s5" data-knowledge={section}>
-      <header className="flex flex-col gap-s2">
-        <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
-          <h1 className="t-display text-ink">Knowledge</h1>
-          <PageScope />
-        </div>
-        <p className="max-w-measure t-body text-muted">{LEDE[section]}</p>
-        {admin && <ActionLink to={MEASURES_PATH}>Is Myco helping? →</ActionLink>}
-      </header>
-      <TabLinks label="Knowledge sections" items={tabs} />
+      <PageHeader
+        title="Knowledge"
+        scope="project"
+        tabs={<TabLinks label="Knowledge sections" items={tabs} />}
+        lede={LEDE[section]}
+        actions={admin ? <ActionLink to={MEASURES_PATH}>Is Myco helping? →</ActionLink> : undefined}
+      />
       {children}
     </div>
   );

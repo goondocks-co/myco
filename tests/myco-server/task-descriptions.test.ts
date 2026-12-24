@@ -21,7 +21,7 @@ import { TURN_CARD_PROMPT } from '@myco-server-worker/core/turn-card-prompt.js';
 import { RUN_CLOSE_RULES } from '@myco-server-worker/core/run-postconditions.js';
 import { TASK_SCHEDULE } from '@myco-server-worker/core/jobs.js';
 import { runAllowlist } from '@myco-server-worker/mcp/run-surface.js';
-import { callWords } from '@goondocks/myco-shared/call-words';
+import { permissionWords } from '@goondocks/myco-shared/call-words';
 import { readWindowFor } from '@myco-server-worker/core/read-window.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '@myco-server-worker/core/run-deadline.js';
 import { RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
@@ -51,6 +51,7 @@ describe('task description registry gates', () => {
         } else {
           expect(task.triggers.length).toBeGreaterThan(0);
           expect(task.tools.length).toBeGreaterThan(0);
+          expect(task.tools).not.toContain('Call Myco');
           expect(task.budget?.timeoutSeconds).toBeGreaterThan(0);
         }
         expect(task.done.length).toBeGreaterThan(0);
@@ -70,7 +71,7 @@ describe('task description registry gates', () => {
         expect(task.done).toEqual(RUN_CLOSE_RULES[task.task].description);
         expect(task.budget).toEqual(RUNTIME_SERVED_TASKS.includes(task.task) ? null : { timeoutSeconds: runTimeoutForTask(task.task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS, readWindow: readWindowFor(task.task) });
         const allow = runAllowlist(TASK_TOOLS[task.task], { dryRun: false });
-        expect(task.tools).toEqual(RUNTIME_SERVED_TASKS.includes(task.task) ? [] : [...new Set([...allow].flatMap(([tool, ops]) => [...ops].map((op) => callWords(tool, op))))]);
+        expect(task.tools).toEqual(RUNTIME_SERVED_TASKS.includes(task.task) ? [] : [...new Set([...allow].flatMap(([tool, ops]) => [...ops].map((op) => permissionWords(tool, op))))]);
         if (task.task === 'extract-curate') expect(task).toMatchObject({ startable: true, availabilityNote: null, standingRules: EXTRACTION_RULES });
         else if (task.task === CARD_TASK) expect(task).toMatchObject({ startable: false, promptTemplate: TURN_CARD_PROMPT });
         else if (TASK_SCHEDULE[task.task] != null) expect(task.triggers).toContain(`At most ${TASK_SCHEDULE[task.task]!.maxRunsPerDay} runs in a day.`);

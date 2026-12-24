@@ -185,7 +185,7 @@ describe('settings API', () => {
     const ownerTiers = (await json(owner)).taskTiers as Array<Record<string, unknown>>;
     expect(ownerTiers.find((tier) => tier.task === 'title-summary')).toEqual({
       task: 'title-summary', name: 'Title and summarize sessions', tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task',
-      remedy: 'Correct the tier in Settings or reset the task tier.',
+      remedy: 'The stored size isn’t valid. Choose one, or reset it.',
     });
     expect(ownerTiers.find((tier) => tier.task === 'extract-curate')).toEqual({ task: 'extract-curate', name: 'Learn from sessions', tier: 'default', source: 'task' });
     const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now())).token;

@@ -14,7 +14,7 @@ function Line({ line }: { line: WellLine }) {
         <span className="t-body font-medium text-ink">{line.label}</span>
         <span className="t-small text-muted">{line.detail}</span>
         {line.links !== undefined && (
-          <ul className="flex flex-col gap-s1 pt-s1 t-small" aria-label="Sessions to look at">
+          <ul className="flex flex-col gap-s1 pt-s1 t-small" aria-label="Where to look">
             {line.links.map((link) => <li key={link.to} className="min-w-0 truncate"><Link to={link.to}>{link.label}</Link></li>)}
           </ul>
         )}
@@ -44,7 +44,7 @@ export function ServerWell({ facts, reading, onRetry }: { facts: HealthFacts; re
   const unread = lines?.some((line) => line.state === 'failed' || line.state === 'unknown') === true || facts.status.failed;
   return (
     <AdminSection id={HEALTH_ANCHORS.status} title="Is the server well?"
-      actions={unread ? <Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button> : undefined}>
+      actions={unread ? <Button size="sm" variant="ghost" onClick={onRetry}>Check again</Button> : undefined}>
       <Card padding="flush" className="flex flex-col" data-server-well={verdict?.verdict ?? 'reading'}>
         {verdict === null || lines === null ? (
           <div role="status" aria-label="Reading this server’s status" className="flex flex-col gap-s3 p-s4">

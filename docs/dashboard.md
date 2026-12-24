@@ -22,7 +22,7 @@ Today, Sessions, Knowledge and Myco's work each show one project, or every proje
 
 **Today** shows what happened today: the sessions your agents captured, and what Myco made of them, in a timeline. Earlier days are a click away.
 
-Beside the timeline, **Capture** shows which agents have sent sessions lately, and from which machines. An administrator also sees **Needs you**: anything on the server that is waiting for an administrator.
+Beside the timeline, **Capture** shows which agents have sent sessions lately, and from which machines. An administrator also sees **Needs you**: anything on the server that is waiting for an administrator. Repositories Myco does not capture yet are listed there; folders with no Git remote are one item for each machine, dismissed together or left out by the folder above them.
 
 ### Sessions
 
@@ -52,9 +52,10 @@ Open pages keep themselves up to date while they are in view, and update sooner 
 
 **Run a task** starts work now instead of waiting for the schedule:
 
-- **Learn from new sessions now**
-- **Update the code map now**
-- **Learn from the project's code**
+- **Learn from sessions**
+- **Update the code map**
+- **Learn from the code**
+- **Curate stale plans**
 
 Every member can run a task in a project. A member who is not an administrator can start each task four times in a rolling day, across every project. Once that limit is reached the dashboard says so and starts nothing. An administrator has no daily limit. Work you start waits for a registered runner, like the rest of Myco's work. See [How Myco learns](how-myco-learns.md).
 
@@ -128,7 +129,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Health** answers two questions about the server itself:
 
-- **Is the server well?** One answer, **Yes**, **Needs attention** or **No**, with a sentence saying why, over five lines: **Sessions arriving** (when capture was last received, from whom and for which project; quiet after a day without any), **Learning from them** (when learning last completed, what waits, and whether it is moving, held or failing), **Somewhere to run** (runners that can do Myco's work now, of how many, and runs held for a reason you can change), **Within budget** (what counts against the daily budget now, or Not applied) and **Database and storage** (answering, at the expected version, with its storage set up, and how full it is, unknown until its size and limit are; it also reflects a store check that found a problem and a failed or overdue automatic backup). Each line takes the worst of its facts, including failures Myco is still retrying. The answer is **No** when any line is No, **Needs attention** when any line needs attention, is unknown or could not be read, and **Yes** only when every line is Yes.
+- **Is the server well?** One answer, **Yes**, **Needs attention** or **No**, with a sentence saying why, over five lines: **Sessions arriving** (when capture was last received, from whom and for which project; quiet after a day without any), **Learning from them** (when learning last completed, what waits, and whether it is moving, held or failing), **Somewhere to run** (runners that can do Myco's work now, of how many, and runs held for a reason you can change), **Within budget** (what counts against the daily budget now, or Not applied) and **Database and storage** (answering, at the expected version, with its storage set up, and how full it is, unknown until its size and limit are, though a Cloudflare plan not chosen yet is only a note; it also reflects a store check that found a problem and a failed or overdue automatic backup). Each line takes the worst of its facts, including failures Myco is still retrying. The answer is **No** when any line is No, **Needs attention** when any line needs attention, is unknown or could not be read, and **Yes** only when every line is Yes.
 - **What needs you:** each thing waiting for an administrator, with a way to finish it and, where Myco has one, a way to decline it: dismiss it, never ask again, or turn the capability off for that project. A store check that found a problem, a stored key that was rejected and a failed automatic backup appear here too.
 
 **Download diagnostics** at the foot of Health writes one file describing the server, with no keys and no captured content, to attach to an issue.

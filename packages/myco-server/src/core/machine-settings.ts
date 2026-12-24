@@ -341,19 +341,19 @@ export const disconnectMachineRoot = (db: RelationalStore, machineId: string, ro
   editMachineRoots(db, machineId, actor, now, [without(CONNECT_ROOTS_LEAF, rootKey)], alongside);
 
 /**
- * Dismiss one repository of a machine from "Needs you", and with `folder`, never ask about any repository under that
+ * Dismiss repositories of a machine from "Needs you", and with `folder`, never ask about any repository under that
  * folder: both leaves and what is `alongside` change in one commit, rechecked against what this read, or nothing does.
  */
-export function dismissMachineRoot(
-  db: RelationalStore, input: { machineId: string; rootKey: string; label: string; folder: string | null; actor: string; now: number }, alongside: Alongside = {},
+export function dismissMachineRoots(
+  db: RelationalStore, input: { machineId: string; roots: ReadonlyArray<{ rootKey: string; label: string }>; folder: string | null; actor: string; now: number }, alongside: Alongside = {},
 ): Promise<RootsWrite> {
-  const { machineId, rootKey, label, folder, actor, now } = input;
+  const { machineId, roots, folder, actor, now } = input;
   const limit = MACHINE_SETTING_SPECS[DISMISSED_ROOTS_LEAF].maxItems;
   return editMachineRoots(db, machineId, actor, now, [
-    { leaf: DISMISSED_ROOTS_LEAF, edit: current => ({ ...current, [rootKey]: label }) },
+    { leaf: DISMISSED_ROOTS_LEAF, edit: current => ({ ...current, ...Object.fromEntries(roots.map(({ rootKey, label }) => [rootKey, label])) }) },
     ...(folder === null ? [] : [{ leaf: QUIET_ROOTS_LEAF, edit: (current: object) => (current as string[]).includes(folder) ? current : [...current as string[], folder] }]),
-  ], alongside, ({ leaf }, { refused, current }) => leaf === DISMISSED_ROOTS_LEAF && Object.keys(current ?? {}).length >= limit
-    ? `this machine already holds ${limit} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one that GET /api/machines/${machineId}/settings lists under ${DISMISSED_ROOTS_LEAF}`
+  ], alongside, ({ leaf }, { refused, current }) => leaf === DISMISSED_ROOTS_LEAF && Object.keys(current ?? {}).length + roots.length > limit
+    ? `this machine holds ${Object.keys(current ?? {}).length} dismissed repositories and can hold ${limit}; dismissing ${roots.length} more would pass that; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one that GET /api/machines/${machineId}/settings lists under ${DISMISSED_ROOTS_LEAF}`
     : refused);
 }
 

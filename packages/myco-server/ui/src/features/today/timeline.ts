@@ -3,14 +3,14 @@
  *
  * A session sits at its start, a live one at the top. Each of Myco's runs sits
  * at the instant its outcome landed; a learning run carries the spores it wrote,
- * and a project's title or turn-card runs within an hour of each other fold into one item. The
+ * and a project's title or turn summary runs within an hour of each other fold into one item. The
  * lede's counts are read off the same entries the list renders, so the
  * sentence and the list can never disagree.
  */
 import type { OutcomeKind, TodaySession, TodaySpore, WorkRun } from './wire';
 import { isLive } from '../../lib/session-state';
 
-/** How close together a project's title or turn-card runs must land to read as one item. */
+/** How close together a project's title or turn summary runs must land to read as one item. */
 export const WORK_FOLD_MS = 60 * 60_000;
 
 export interface SessionEntry {

@@ -75,7 +75,7 @@ function deployment(viewer: ReturnType<typeof me>, credentials: CredentialRow[],
   return server({
     '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/runners/removed': () => Response.json({ runners: [], cursor: null }),
-    '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
+    '/api/uncaptured': () => Response.json({ items: [], groups: [], remoteless: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
     ...one,
     '/auth/me': () => Response.json(dashboardMe(viewer)),
     '/api/projects': () => Response.json({ projects: [{ projectId: PROJECT, name: 'Myco', createdAt: 0, sessionCount: 1, lastActivityAt: NOW_MS, archivedAt: null, archivedBy: null }] }),
@@ -151,14 +151,19 @@ describe('People and machines', () => {
     expect(within(dialog).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) }).textContent).toContain('A teammate');
   });
 
-  it('shows what a machine wrote: what, where and when, with its session linked and no id shown', async () => {
+  it('shows which agents need something, and what a machine wrote: what, where and when, with its session linked and no id shown', async () => {
     deployment(me(ADA, 'Ada', 'admin'), [credential()], {
       '/api/machines/ada_5a2d54af/activity': () => Response.json({ rows: [
         { eventId: 'ev_1', projectId: PROJECT, sessionId: SESSION, kind: 'prompt', createdAt: NOW_MS - 5 * 60_000, receivedAt: NOW_MS },
         { eventId: 'ev_2', projectId: 'proj_ffffffffffffffffffffffffffffffff', sessionId: SESSION, kind: 'mystery', createdAt: NOW_MS - 2 * 3_600_000, receivedAt: NOW_MS },
       ], cursor: null }),
+      '/api/status': () => Response.json({ schema: { expected: 1, found: 1, matches: true }, target: 'bun', capabilities: [], projects: [], harnesses: [
+        { id: 'claude-code', state: 'ready' }, { id: 'codex', state: 'trust_required', action: 'Approve its hooks.' }, { id: 'opencode', state: 'binary_missing', action: 'Install it again.' },
+      ].map((row) => ({ provisioned: true, machineId: 'ada_5a2d54af', machineName: null, ...row })) }),
     });
     mount(machinePage('ada_5a2d54af'));
+    expect(await screen.findByText('2 of 3 agents set up, as it reported')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Agents to look at on it' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['OpenCode on this machine: Install it again.']);
     fireEvent.click(await screen.findByRole('button', { name: 'What it sent' }));
     const dialog = await screen.findByRole('dialog', { name: 'What Ada’s MacBook wrote' });
     const rows = await within(dialog).findByRole('list', { name: 'What it wrote' });

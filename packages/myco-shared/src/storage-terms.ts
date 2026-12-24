@@ -8,6 +8,9 @@ export const STORAGE_PLAN_LIMITS: Readonly<Record<StoragePlan, PlanLimits>> = {
   paid: { label: 'Workers Paid', databaseBytes: 10_000_000_000, dailyRows: null },
 };
 
+/** Why a plan nobody stated is known. */
+export const STORAGE_PLAN_FROM_SIZE_WORDS = `The database is larger than ${STORAGE_PLAN_LIMITS.free.label} allows, so it is on the paid plan.`;
+
 /** How far ahead of the date the limit would be reached an administrator is told. */
 export const STORAGE_NOTICE_DAYS = 30;
 /** Days of sizes growth is read over, and the least that gives a rate. */

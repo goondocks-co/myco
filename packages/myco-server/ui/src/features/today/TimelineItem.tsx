@@ -83,8 +83,8 @@ export interface NestedLine {
 
 /** The lines an item carries under it, the first `shown`, then "and N more" for the rest `total` counts. */
 export function NestedLines({ lines, total, label }: { lines: readonly NestedLine[]; total: number; label: string }) {
+  if (lines.length === 0) return null;
   const more = Math.max(0, total - lines.length);
-  if (lines.length === 0 && more === 0) return null;
   return (
     <ul aria-label={label} className="mt-s2 flex flex-col gap-s2">
       {lines.map((line) => (

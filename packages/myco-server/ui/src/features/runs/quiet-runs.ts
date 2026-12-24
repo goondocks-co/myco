@@ -3,7 +3,7 @@
  * and a row each buries the runs that did something. Runs of one task in one project that changed nothing become one
  * line at the place of the newest of them; runs that worked, failed, were interrupted or were previews stay as rows.
  */
-import { taskWords } from '../admin/workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 
 /** The fields of a finished run the collapse reads. */
 export interface CollapsibleRun { projectId: string; task: string | null; result: string; dryRun?: boolean; completedAt: number }
@@ -34,10 +34,8 @@ export function collapseQuietRuns<R extends CollapsibleRun>(runs: readonly R[]):
   return entries;
 }
 
-/** "12 search index updates changed nothing", or "Learning ran 12 times and changed nothing" for a task with no countable name. */
+/** "12 search index updates changed nothing". */
 export function quietRunsWords(task: string | null, count: number): string {
-  const name = taskWords(task);
-  const n = count.toLocaleString();
-  if (name.startsWith('a ')) return `${n} ${name.slice(2)}s changed nothing`;
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ran ${n} times and changed nothing`;
+  const [one, many] = taskWords(task).run;
+  return `${count.toLocaleString()} ${count === 1 ? one : many} changed nothing`;
 }

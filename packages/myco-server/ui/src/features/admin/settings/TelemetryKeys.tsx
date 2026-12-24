@@ -2,7 +2,7 @@ import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { agoWords } from '@goondocks/myco-shared/time-words';
+import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { Button, CommandBlock, ConfirmDialog, Dialog, DialogContent, DialogFooter, Disclosure, ErrorState, errorWords, Input, type Tone } from '../../../design';
 import { deleteJson, fetchJson, postJson } from '../../../lib/api';
 import { formatCount, formatNumber } from '../../../lib/format';
@@ -57,8 +57,8 @@ export function skewWords(skewMs: number): string {
 const rejectedWords = (n: number): string => (n === 0 ? 'none rejected' : `${formatNumber(n)} rejected`);
 
 function keyEnd(key: TelemetryKey, now: number): string {
-  if (key.revokedAt !== null) return `Removal requested ${new Date(key.revokedAt).toLocaleString()}`;
-  const date = new Date(key.expiresAt).toLocaleString();
+  if (key.revokedAt !== null) return `Removal requested ${dateTimeWords(key.revokedAt)}`;
+  const date = dateTimeWords(key.expiresAt);
   if (key.rotatedTo !== null) return `Rotated ${date}`;
   return `${key.expiresAt > now ? 'Expiry' : 'Expired'} ${date} · ${formatCount(key.ttlDays, 'day')}`;
 }
@@ -145,7 +145,7 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
     return (
       <div className="flex flex-col gap-s3">
         <CommandBlock caption="Set these in the launcher’s environment" command={telemetryEnvironment(revealed.endpoint, revealed.headers)} />
-        <p className="t-small text-muted">Save this now. The key is not shown again. It expires {new Date(revealed.expiresAt).toLocaleString()}.</p>
+        <p className="t-small text-muted">Save this now. The key is not shown again. It expires {dateTimeWords(revealed.expiresAt)}.</p>
         <DialogFooter><Button onClick={close}>Done</Button></DialogFooter>
       </div>
     );

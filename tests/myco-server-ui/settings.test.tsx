@@ -236,7 +236,7 @@ describe('Settings, in seven sections', () => {
       '/api/settings': () => Response.json({
         ...leaves(),
         taskTiers: OUTCOME_TASKS.map((task) => task === 'title-summary'
-          ? { task, name: taskName(task), tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'Correct the tier in Settings or reset the task tier.' }
+          ? { task, name: taskName(task), tier: null, source: 'invalid', error: 'invalid_task_tier', repair: 'reset-task', remedy: 'The stored size isn’t valid. Choose one, or reset it.' }
           : { task, name: taskName(task), tier: TASK_TIERS[task], source: 'task' }),
       }),
       '/api/settings/agent.tasks': () => Response.json({ applied: true }),
@@ -248,7 +248,7 @@ describe('Settings, in seven sections', () => {
     expect(editor.getByText('Curate overlapping spores')).toBeTruthy();
     expect(editor.getByText('Curate stale plans')).toBeTruthy();
     expect(editor.queryByText('A task')).toBeNull();
-    expect(statusOf('task-tier-title-summary')).toContain('Correct the tier in Settings or reset the task tier.');
+    expect(statusOf('task-tier-title-summary')).toContain('The stored size isn’t valid. Choose one, or reset it.');
     fireEvent.click(editor.getByRole('button', { name: 'Reset Title and summarize sessions size' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PATCH', path: '/api/settings/agent.tasks', body: { task: 'title-summary', tier: null } });
@@ -1122,8 +1122,8 @@ describe('Connections', () => {
     }));
     mount('/settings/connections');
     const row = await waitFor(() => connection('Build launcher'));
-    expect(row.textContent).toContain(new Date(key.expiresAt).toLocaleString());
-    expect(connection('Previous sender').textContent).toContain(`Rotated ${new Date(1000).toLocaleString()}`);
+    expect(row.textContent).toContain(`Expiry ${dateTimeWords(key.expiresAt)}`);
+    expect(connection('Previous sender').textContent).toContain(`Rotated ${dateTimeWords(1000)}`);
     expect(connection('Old sender').textContent).toContain('30 days');
     expect(within(connection('Old sender')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(connection('Old sender')).getByText('Expired')).toBeTruthy();
@@ -1353,7 +1353,7 @@ describe('GitHub on Repositories', () => {
     expect(within(installed).getByText('Installed by an account this server has not approved: second-org (an organization)')).toBeTruthy();
     expect(within(installed).getByRole('button', { name: 'Approve' })).toBeTruthy();
     expect(within(installed).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    await screen.findByText('No project an administrator joined has a remote naming a repository the App reads now. Each project’s Settings → Repository says why.');
+    await screen.findByText('No project was connected. Of the projects an admin has joined, none has a git remote that matches a repository the GitHub App can read. Each project’s Settings → Repository says why.');
     expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
     const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
     expect(waiting.textContent).toContain('goondocks-co/x · joined by');
@@ -1451,12 +1451,12 @@ describe('When it works, how much, and where', () => {
     const mini = await waitFor(() => found('[data-runner-row="rn_mini"]'));
     await waitFor(() => expect(mini.textContent).toContain('Working now with Claude Code.'));
     expect(mini.textContent).toContain('Uses the list above');
-    expect(mini.textContent).toContain('Last ran a code map update 13 h ago');
+    expect(mini.textContent).toContain('Last run: Update the code map · 13 h ago');
     expect(within(mini).getByRole('link', { name: 'Manage homelab-mini' }).getAttribute('href')).toBe('/settings/people/runners/rn_mini');
     expect(document.querySelector('[data-runner-row="rn_win"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Show more/ }));
     const win = await waitFor(() => found('[data-runner-row="rn_win"]'));
-    expect(win.textContent).toContain('Last run, learning, failed 2 h ago');
+    expect(win.textContent).toContain('Last run: Learn from sessions · failed 2 h ago');
     expect(win.textContent).toContain('Not in contact now.');
     expect(win.textContent).toContain('Needs an update');
     fireEvent.click(screen.getByRole('button', { name: 'Add a runner' }));

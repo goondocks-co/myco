@@ -86,7 +86,7 @@ export const keyImportCommands = (target: OperatorTarget, origin: string): strin
 export const INSTALL_WORDS = {
   reads: 'The App reads repositories read-only: their contents, pull requests and metadata. It cannot change anything, and it reads nothing else of the account.',
   choose: 'GitHub’s install page asks which repositories Myco may read: all of the account’s, or only the ones you select. Either works; Myco connects only the repositories your projects were joined from. Press Install, and GitHub returns you to Myco.',
-  connects: 'A project an administrator joined connects by itself to the repository its remote names, once the App can read it; an administrator connects any other project one at a time.',
+  connects: 'A project an admin has joined connects by itself when its git remote matches a repository the App can read. An admin connects any other project by hand.',
 } as const;
 
 /** Guidance the checklist and the Project settings share. */

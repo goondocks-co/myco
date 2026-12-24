@@ -32,7 +32,7 @@ test.describe('repository requirements in Project settings', () => {
         const map = page.locator('[data-setting="capability.canopy"]');
         const learning = page.locator('[data-setting="capability.vault_evolution"]');
         await expect(map).toContainText('Needs this project’s repository to read its code.');
-        await expect(learning).toContainText('Learning runs now; connect the repository so learning from the code can run too.');
+        await expect(learning).toContainText('Learning from sessions runs now; connect the repository so learning from the code can run too.');
         await expect(learning).toContainText('On · Some tasks need a repository');
         await expect(learning).not.toContainText('Code tasks cannot run');
         await expect(map.getByRole('link', { name: 'Connect repository' })).toHaveAttribute('href', `${route}?connect=repository#repository`);

@@ -208,14 +208,14 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
     {accounts.approve.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(accounts.approve.error)}</p>}
     {passes.error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(passes.error)}</p>}
     {approved !== undefined && <p role="status" className="t-small" data-connected="">
-      {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No project was connected by its remote: ${approved.notConnected}`
+      {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No project was connected: ${approved.notConnected}`
         : approved.next !== null && !passes.done ? ASKING_GITHUB : connectedWords([...approved.connected, ...passes.connected])}`}
     </p>}
   </div>;
 }
 
 const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
-  ? 'No project an administrator joined has a remote naming a repository the App reads now. Each project’s Settings → Repository says why.'
+  ? 'No project was connected. Of the projects an admin has joined, none has a git remote that matches a repository the GitHub App can read. Each project’s Settings → Repository says why.'
   : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
 
 /** The name a Project's remote spells, when GitHub now names the repository otherwise: it was renamed. */

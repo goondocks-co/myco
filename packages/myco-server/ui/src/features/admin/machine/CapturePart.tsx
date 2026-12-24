@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ErrorState, StatusChip } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
@@ -11,7 +12,7 @@ import { harnessLabel } from '../../../lib/harness';
 import { live } from '../../../lib/live';
 import { ConnectDialog, connectedWords, WaitingItems } from '../../today/Repositories';
 import type { UncapturedRootItem } from '../../today/wire';
-import { harnessHealthWords } from '../../today/words';
+import { count, harnessHealthWords } from '../../today/words';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
 import { ActivityDialog } from '../people/ActivityDialog';
@@ -26,7 +27,8 @@ function useWaitingOn(machineId: string, own: boolean) {
   useEffect(() => { if (own && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage(); }, [own, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   const items = useMemo(() => (query.data?.items ?? []).filter((item) => item.machineId === machineId), [query.data, machineId]);
   const groups = useMemo(() => (query.data?.groups ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
-  return { query, items, groups, complete: query.isSuccess && !hasNextPage };
+  const remoteless = useMemo(() => (query.data?.remoteless ?? []).filter((group) => group.machineId === machineId), [query.data, machineId]);
+  return { query, items, groups, remoteless, complete: query.isSuccess && !hasNextPage };
 }
 
 /**
@@ -83,20 +85,22 @@ function Agents({ claim }: { claim: Machine }) {
   const status = useStatus();
   const facts = (status.data?.harnesses ?? []).filter((fact) => fact.machineId === claim.machineId);
   const failed = status.isError || status.data?.unavailable?.includes('installedAgents') === true;
-  const needing = facts.filter((fact) => fact.state !== 'ready' && fact.state !== 'trust_required' && fact.state !== 'held_elsewhere');
+  // One whose tools are ready, or wait only for its first run, needs nothing and is only counted.
+  const remarks = facts.filter((fact) => fact.state !== 'ready' && (fact.state !== 'trust_required' || ranSinceHookRepair(fact)));
+  const needing = remarks.filter((fact) => fact.state !== 'held_elsewhere');
   const sending = claim.capturedAgents.map(harnessLabel);
   const label = status.isPending ? 'Reading its agents…'
     : failed ? 'Which agents are set up on it couldn’t be read'
     : facts.length === 0 ? (sending.length === 0 ? 'No agent setup reported' : `${sending.length === 1 ? 'One agent' : `${sending.length} agents`} sending, no setup reported`)
-    : `${facts.length === 1 ? 'One agent' : `${facts.length} agents`} set up, as it reported`;
+    : `${needing.length === 0 ? (facts.length === 1 ? 'One agent' : `${facts.length} agents`) : `${facts.length - needing.length} of ${count(facts.length, 'agent')}`} set up, as it reported`;
   return (
     <SettingRow
       setting="machine-agents"
       label={label}
       note={sending.length === 0 ? 'No coding agent on it has sent anything lately.' : `Sending lately: ${sending.join(', ')}.`}
-      details={facts.length === 0 ? (failed ? <ErrorState error={status.error ?? new Error('installed agents unavailable')} onRetry={() => void status.refetch()} /> : undefined) : (
-        <ul className="flex flex-col gap-s1 t-meta text-faint" aria-label="Agents set up on it" data-machine-agents="">
-          {facts.map((fact) => <li key={fact.id}>{harnessHealthWords({ ...fact, machineName: 'this machine' })}</li>)}
+      details={remarks.length === 0 ? (failed ? <ErrorState error={status.error ?? new Error('installed agents unavailable')} onRetry={() => void status.refetch()} /> : undefined) : (
+        <ul className="flex flex-col gap-s1 t-meta text-faint" aria-label="Agents to look at on it" data-machine-agents="">
+          {remarks.map((fact) => <li key={fact.id}>{harnessHealthWords({ ...fact, machineName: 'this machine' })}</li>)}
         </ul>
       )}
       control={facts.length === 0 ? <span /> : needing.length === 0 ? <StatusChip tone="ok">All set up</StatusChip> : <StatusChip tone="warn">{needing.length === 1 ? 'One needs you' : `${needing.length} need you`}</StatusChip>}

@@ -45,7 +45,7 @@ An entry reads **Not tried yet** until it has been tested or has done a job. A l
 
 How full this server's database is: its size now, how much it grows a day, and about when it would reach its limit from that size at that rate. Thirty days before that date, Health's **What needs you** says so.
 
-On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Which Cloudflare plan are you on?** Until you do, the limit shows as unknown. On your own server the limit is what the disk allows with the space free on it now.
+On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Which Cloudflare plan are you on?** A database larger than the free plan allows is on the paid plan, so Myco uses that limit. Until the size or your choice settles it, the limit shows as unknown. On your own server the limit is what the disk allows with the space free on it now.
 
 **What holds the space** is told by kind of record and by project. Those figures are estimates: once a day Myco reads up to 500 rows of each table and works out the rest, and the page says when it last did. If an estimate adds up to more than the database held, the page says it is not reliable and gives no shares. A new server shows growth after a week. Nothing on this page deletes or moves anything.
 

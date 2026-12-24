@@ -1,7 +1,7 @@
 import { GetStarted } from '../features/today/GetStarted';
 import { pendingDeviceCode } from '../lib/pending-device';
 import { ReadState } from '../design';
-import { failureWords } from '../features/work/words';
+import { failureWords, KIND_TASKS } from '../features/work/words';
 import { type ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { ActionLink, COMPACT_QUERY, EmptyState, ErrorState, LoadingState, PHONE_QUERY, Skeleton, StatusChip } from '../design';
@@ -28,7 +28,7 @@ import { readPendingLink } from '../lib/pending-link';
 import { sessionState } from '../lib/session-state';
 import { SessionStateMark } from '../features/sessions/SessionStateMark';
 import { useRouteProject } from './route-project';
-import { CODE_MAP_SUFFIX, projectPath, runPath, UPKEEP_ADDRESS } from './nav';
+import { CODE_MAP_SUFFIX, projectPath, runPath, RUNS_PATH, UPKEEP_ADDRESS, WORK_SUFFIX } from './nav';
 import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 /** How many of a run's spores, or of the sessions it titled, an item lists before "and N more". */
@@ -114,6 +114,7 @@ function TodayPage({ projectId, waiting }: { projectId: string | null; waiting: 
             error={today.error}
             onRetry={today.retry}
             work={today.work}
+            isToday={window.isToday}
             scoped={scoped}
             projectName={projectName}
             truncated={today.truncated}
@@ -141,6 +142,7 @@ interface TimelineProps {
   error: unknown;
   onRetry: () => void;
   work: WorkAnswer | undefined;
+  isToday: boolean;
   scoped: boolean;
   projectName: (projectId: string) => string | null;
   /** Whether the day held more than was read: then an empty list is not a quiet day. */
@@ -152,12 +154,12 @@ interface TimelineProps {
 
 const TRUNCATED = 'This day held more than the timeline lists; the newest are shown.';
 
-function Timeline({ entries, pending, error, onRetry, work, scoped, projectName, truncated, quiet, earlier, now }: TimelineProps) {
+function Timeline({ entries, pending, error, onRetry, work, isToday, scoped, projectName, truncated, quiet, earlier, now }: TimelineProps) {
   if (entries === undefined) {
     if (pending) return <LoadingState label="Loading the day" count={4} />;
     return <ErrorState error={error} onRetry={onRetry} />;
   }
-  if (error) return <ReadState data={entries} pending={pending} error={error} onRetry={onRetry} label="the day">{(retained) => <Timeline entries={retained} pending={false} error={null} onRetry={onRetry} work={work} scoped={scoped} projectName={projectName} truncated={truncated} quiet="No entries in the last successful read" earlier={earlier} now={now} />}</ReadState>;
+  if (error) return <ReadState data={entries} pending={pending} error={error} onRetry={onRetry} label="the day">{(retained) => <Timeline entries={retained} pending={false} error={null} onRetry={onRetry} work={work} isToday={isToday} scoped={scoped} projectName={projectName} truncated={truncated} quiet="No entries in the last successful read" earlier={earlier} now={now} />}</ReadState>;
   if (entries.length === 0) {
     if (work?.state === 'building') return earlier;
     return truncated ? <p className="t-small text-muted" data-truncated="">{TRUNCATED}</p> : <EmptyState title={quiet} action={earlier} />;
@@ -167,7 +169,7 @@ function Timeline({ entries, pending, error, onRetry, work, scoped, projectName,
       <ol aria-label="What happened" className="flex flex-col">
         {entries.map((entry) => (entry.type === 'session'
           ? <SessionItem key={entry.key} entry={entry} scoped={scoped} projectName={projectName} now={now} />
-          : <WorkItem key={entry.key} entry={entry} scoped={scoped} projectName={projectName} work={work} />))}
+          : <WorkItem key={entry.key} entry={entry} isToday={isToday} scoped={scoped} projectName={projectName} work={work} />))}
       </ol>
       {truncated && <p className="t-small text-muted" data-truncated="">{TRUNCATED}</p>}
     </>
@@ -239,7 +241,12 @@ function UntitledHeading({ firstPrompt }: { firstPrompt: string | null }) {
   );
 }
 
-function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scoped: boolean; projectName: (projectId: string) => string | null; work: WorkAnswer | undefined }) {
+/** The list of one kind of work's runs in a project: the last day's, which is all Runs starts with, or for an older day its whole history. */
+const runsOf = (projectId: string, kind: WorkEntry['kind'], isToday: boolean): string => isToday
+  ? `${RUNS_PATH}?${new URLSearchParams({ project: projectId, task: KIND_TASKS[kind] })}#runs-all`
+  : `${projectPath(projectId, WORK_SUFFIX)}?${new URLSearchParams({ outcome: kind, runs: 'all' })}`;
+
+function WorkItem({ entry, isToday, scoped, projectName, work }: { entry: WorkEntry; isToday: boolean; scoped: boolean; projectName: (projectId: string) => string | null; work: WorkAnswer | undefined }) {
   const produced = entry.runs.filter(hasRunOutput);
   const failed = entry.runs.filter((run) => run.result === 'failed');
   const kept = entry.runs.filter((run) => run.result === 'failed_with_output');
@@ -263,7 +270,7 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
         <span className="min-w-0">
           <span className={cn('font-medium', tone === 'bad' ? 'text-ink' : 'text-ink-2')}>
             {mapLinked ? <TitleLink inline to={`${projectPath(entry.projectId)}${CODE_MAP_SUFFIX}`}>{headline}</TitleLink>
-              : single !== null ? <TitleLink inline to={runAt(single.id)}>{headline}</TitleLink> : headline}
+              : <TitleLink inline to={single !== null ? runAt(single.id) : runsOf(entry.projectId, entry.kind, isToday)}>{headline}</TitleLink>}
           </span>
           {map !== null && <span><span aria-hidden className="mx-s2">·</span>now at {map.branch} @ {map.commit.slice(0, 7)}</span>}
           {!scoped && <span><span aria-hidden className="mx-s2">·</span><span className="whitespace-nowrap" data-in-project="">in {projectName(entry.projectId) ?? 'a project'}</span></span>}
@@ -290,17 +297,6 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
             key: session.sessionId,
             text: sessionHeadingText(session),
             to: `${projectPath(session.projectId)}/sessions/${encodeURIComponent(session.sessionId)}`,
-          }))}
-        />
-      )}
-      {entry.kind === 'card' && single === null && (
-        <NestedLines
-          label="Turn-card runs"
-          total={entry.runs.length}
-          lines={entry.runs.slice(0, NESTED_SHOWN).map((run) => ({
-            key: run.id,
-            text: clockWords(run.at ?? entry.at),
-            to: runAt(run.id),
           }))}
         />
       )}

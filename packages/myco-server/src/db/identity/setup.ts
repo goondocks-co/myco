@@ -12,7 +12,7 @@ import type { RelationalStore, ServerEnv } from '../../core/adapters.js';
 import { credentialLive } from '../liveness.js';
 import { applyFleetStanding, fleetSelectionContext } from '../runs/fleet.js';
 import { readWorkerFleet } from '../../core/worker-contacts.js';
-import { statedStoragePlan } from '../../core/storage-report.js';
+import { knownStoragePlan } from '../../core/storage-report.js';
 import type { AdmittedProjects, MachineScope } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 
@@ -30,8 +30,8 @@ export interface SetupObservations {
   liveCapture: boolean;
   runnersReady: number | null;
   workProduced: boolean;
-  /** Whether the hosted plan is stated; null where no plan limits the database, and for a member. */
-  storagePlanStated: boolean | null;
+  /** Whether the hosted plan is stated, or settled by the database's size; null where no plan limits the database, and for a member. */
+  storagePlanKnown: boolean | null;
 
   queuedWithoutRunner: boolean;
 }
@@ -54,7 +54,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, adm
     repositoriesConnected,
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,
     runnersReady, workProduced: produced?.produced === 1,
-    storagePlanStated: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? await statedStoragePlan(env) !== null : null,
+    storagePlanKnown: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? (await knownStoragePlan(env)).plan !== null : null,
 
     queuedWithoutRunner: held !== undefined && row.enabled_runner === 0,
   };

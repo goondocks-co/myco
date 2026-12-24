@@ -27,11 +27,6 @@ export function formatUntil(ts: number, now: number = Date.now(), coarse = false
   return `${n}${unit[0]}`;
 }
 
-export function formatDateTime(ts: number | null, options?: Intl.DateTimeFormatOptions): string {
-  if (ts === null) return '—';
-  return new Date(toMillis(ts)).toLocaleString(undefined, options);
-}
-
 /** A count as the viewer's locale writes it, with its thousands separator: the one number formatter on every page. */
 export function formatNumber(n: number): string {
   return n.toLocaleString();

@@ -28,7 +28,7 @@ export function setupSteps(observed: SetupObservations & { ownerLinked: boolean 
     capture: observed.liveCapture,
     runner: (observed.runnersReady ?? 0) > 0,
     work: observed.workProduced,
-    ...(observed.storagePlanStated === null ? {} : { 'storage-plan': observed.storagePlanStated }),
+    ...(observed.storagePlanKnown === null ? {} : { 'storage-plan': observed.storagePlanKnown }),
   } : { machine, 'project-capture': observed.liveCapture };
   return Object.entries(done).map(([id, value]) => ({ id: id as SetupStepId, done: value === true }));
 }

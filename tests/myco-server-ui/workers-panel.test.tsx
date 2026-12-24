@@ -5,7 +5,7 @@
  * provider, and one machine's check is not a verdict on the queue).
  */
 import { describe, expect, it } from 'bun:test';
-import { taskWords } from '../../packages/myco-server/ui/src/features/admin/workers';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { machineVerdict } from '../../packages/myco-server/ui/src/features/admin/machine/words';
 import { RETAINED_TASKS } from '../../packages/myco-server/src/core/task-catalogue';
 
@@ -13,10 +13,10 @@ const NOW = 1_800_000_000_000;
 
 describe('the task names', () => {
   it('names every task the catalogue serves, each differently', () => {
-    const words = RETAINED_TASKS.map((task) => taskWords(task));
-    expect(words.filter((word) => word === 'a task')).toEqual([]);
+    const words = RETAINED_TASKS.map((task) => taskWords(task).name);
+    expect(words.filter((word) => word === 'A task')).toEqual([]);
     expect(new Set(words).size).toBe(RETAINED_TASKS.length);
-    expect(taskWords('something-new')).toBe('a task');
+    expect(taskWords('something-new').name).toBe('A task');
   });
 });
 
@@ -29,8 +29,8 @@ describe('the verdict a machine page leads with', () => {
 
   it('says Working only while a runner holds a run, Online while one waits for work, and never Working for an idle one', () => {
     const busy = { runId: 'r2', projectId: 'p', projectName: 'Myco', task: 'title-summary', at: NOW - 60_000, status: 'running', leaseExpiresAt: NOW + 60_000 };
-    expect(machineVerdict(claim(), [runner({ display: 'Busy', busy })], NOW)).toEqual({ label: 'Working', tone: 'ok', line: 'Writing a title for Myco, started 1 min ago.' });
-    expect(machineVerdict(null, [runner()], NOW)).toEqual({ label: 'Online', tone: 'ok', line: 'Waiting for work. Last ran learning 2 h ago.' });
+    expect(machineVerdict(claim(), [runner({ display: 'Busy', busy })], NOW)).toEqual({ label: 'Working', tone: 'ok', line: 'Titling and summarizing sessions for Myco, started 1 min ago.' });
+    expect(machineVerdict(null, [runner()], NOW)).toEqual({ label: 'Online', tone: 'ok', line: 'Waiting for work. Last run: Learn from sessions · 2 h ago.' });
     expect(machineVerdict(claim(), [runner()], NOW).label).toBe('Capturing');
   });
 

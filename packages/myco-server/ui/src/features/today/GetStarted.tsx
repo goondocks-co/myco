@@ -33,7 +33,7 @@ function setupItems(answer: Incomplete): Item[] {
       nextAction: <>Start your agent in a repository on a signed-in machine; it joins on its own, or run <code>myco member join</code>.</>,
       to: '/projects', link: 'Projects' },
     'repository-access': { title: connectedTitle(answer.repositoriesConnected ?? 0),
-      nextAction: <>Install this server’s GitHub App on the account that owns your repositories. Projects an administrator joined then connect to their repositories by themselves; Repositories lists the others for you to connect.</>,
+      nextAction: <>Install this server’s GitHub App on the account that owns your repositories. Projects an admin has joined then connect by themselves; the others are listed under Repositories for you to connect.</>,
       to: GITHUB_APP_SETUP_PATH, link: 'Repositories' },
     capture: { title: 'Capture a live session',
       nextAction: <>Start a session in your agent in that repository. Imported history doesn’t count here.</>, to: '/sessions', link: 'Sessions' },

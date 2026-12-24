@@ -118,7 +118,7 @@ describe('who wrote a spore', () => {
     h.spore('proj_1', 'sp_seeded', { author: 'run_seed' });
     h.spore('proj_1', 'sp_lost', { author: 'run_gone' });
     const authorTask = async (id: string) => (await h.get(`/api/projects/proj_1/spores/${id}`)).body.authorTask;
-    expect(await authorTask('sp_seeded')).toBe('Seed project memory');
+    expect(await authorTask('sp_seeded')).toBe('Learn from the code');
     expect(await authorTask('sp_lost')).toBeNull();
   });
 });

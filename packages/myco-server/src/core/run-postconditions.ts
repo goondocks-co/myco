@@ -159,18 +159,18 @@ async function titleStands(db: RelationalStore, scope: ProjectKey, run: RunRow):
 
 /** What each task's run must have left behind, by task. Every retained task appears. */
 export const RUN_CLOSE_RULES: Readonly<Record<string, RunCloseRule>> = {
-  'curate-spores': { description: ['One checked revision-bound answer, applied atomically or stored as a dry-run preview.'], reports: [], artifact: curationAnswerPresent },
-  [PLAN_CURATION_TASK]: { description: ['A revision-bound decision with its note for every assigned plan, each status change citing its evidence, and a curation report with its audit.'], reports: ['curated'], artifact: planCurationCompletedBy, audited: true },
-  [MAP_TASK]: { description: ['A report with its audit and a code map written by this run, or a report with its audit that the map is unchanged.'], reports: [MAP_ACTION, MAP_UNCHANGED_ACTION], artifact: canopyMapWrittenBy, audited: true },
-  [EMBEDDING_TASK]: { description: ['A report of the search index update.'], reports: [EMBEDDING_REPORT_ACTION] },
+  'curate-spores': { description: ['Its answer passed Myco’s checks and was applied, or kept as a preview.'], reports: [], artifact: curationAnswerPresent },
+  [PLAN_CURATION_TASK]: { description: ['Every plan it was given has a decision and a note, each change cites its evidence, and the run reported what it did.'], reports: ['curated'], artifact: planCurationCompletedBy, audited: true },
+  [MAP_TASK]: { description: ['It wrote a new code map, or reported that the map needed no change.'], reports: [MAP_ACTION, MAP_UNCHANGED_ACTION], artifact: canopyMapWrittenBy, audited: true },
+  [EMBEDDING_TASK]: { description: ['It reported what it updated.'], reports: [EMBEDDING_REPORT_ACTION] },
   // The whole product of a titling run is the title on the session its dispatch
   // named, which is why it names an artifact and not the report alone.
   // A write refused for a title already standing is a pass with nothing to do, and closes as one.
-  [TITLING_TASK]: { description: ['A report with its audit and a title written by this run for its session, or a supported skip when a title already stands.'], reports: [TITLING_REPORT_ACTION, RUN_SKIP_ACTION], artifact: titleWrittenBy, skipHolds: titleStands, audited: true },
-  [EXTRACTION_TASK]: { description: ['A report with its audit and the learning slice completed by this run.'], reports: [EXTRACTION_REPORT_ACTION], artifact: learningCompletedBy, audited: true },
-  [CARD_TASK]: { description: ['A report and turn cards for every assigned turn whose material is unchanged.'], reports: [CARD_REPORT_ACTION], artifact: cardsWrittenBy },
+  [TITLING_TASK]: { description: ['It wrote a title for its session, or the session already had one, and the run reported what it did.'], reports: [TITLING_REPORT_ACTION, RUN_SKIP_ACTION], artifact: titleWrittenBy, skipHolds: titleStands, audited: true },
+  [EXTRACTION_TASK]: { description: ['It worked through all the session material it was given and reported what it did.'], reports: [EXTRACTION_REPORT_ACTION], artifact: learningCompletedBy, audited: true },
+  [CARD_TASK]: { description: ['Every turn it was given has a summary, except one that changed meanwhile, and the run reported what it did.'], reports: [CARD_REPORT_ACTION], artifact: cardsWrittenBy },
   // Seeding owes spores authored by the run, or a skip supported by the Project's active spores.
-  [SEEDING_TASK]: { description: ['A report with its audit and a spore written by this run, or a supported skip when the project already has enough active spores.'], reports: [SEEDING_REPORT_ACTION, RUN_SKIP_ACTION], artifact: sporesWrittenBy, skipHolds: (db, scope) => alreadySeeded(db, scope), audited: true },
+  [SEEDING_TASK]: { description: ['It saved at least one spore, or the project already had enough, and the run reported what it did.'], reports: [SEEDING_REPORT_ACTION, RUN_SKIP_ACTION], artifact: sporesWrittenBy, skipHolds: (db, scope) => alreadySeeded(db, scope), audited: true },
 };
 
 /** The rule this task's runs close under, or undefined for a name this Deployment does not serve. */

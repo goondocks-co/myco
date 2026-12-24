@@ -41,7 +41,7 @@ const card = (page: Page, kind: string) => page.locator(`article[data-outcome="$
 /** What the fixture's week shows, whoever reads it. */
 async function expectFixtureWeek(page: Page, role: 'admin' | 'member'): Promise<void> {
   await expect(page.locator('[data-lede]')).toContainText('learned 6 spores');
-  await expect(page.locator('[data-lede]')).toContainText('titled 2 sessions');
+  await expect(page.locator('[data-lede]')).toContainText('titled and summarized 2 sessions');
   await expect(page.locator('[data-lede]')).toContainText('1 code map update failed, and none has worked since.');
 
   const learn = card(page, 'learn');
@@ -200,17 +200,17 @@ test.describe('Myco’s work', () => {
         await page.getByRole('button', { name: 'Run a task' }).click();
         const menu = page.getByRole('menu');
         await expect(menu.getByRole('menuitem')).toHaveCount(4);
-        await expect(menu.getByRole('menuitem', { name: /Learn from new sessions now/ })).toHaveCount(1);
+        await expect(menu.getByRole('menuitem', { name: /Learn from sessions/ })).toHaveCount(1);
         // One way to start the map: the menu. The map's card carries no button of its own.
         await expect(card(page, 'map').getByRole('button', { name: 'Update now' })).toHaveCount(0);
         await expectAxeClean(page, ['[role="menu"]']);
-        await menu.getByRole('menuitem', { name: /Update the code map now/ }).click();
-        const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+        await menu.getByRole('menuitem', { name: /Update the code map/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
         await expect(dialog).toBeVisible();
         // Where it would run, as the server resolves it now, or what it would wait for.
         await expect(dialog.locator('[data-run-on]')).toHaveText(/^(It will run on .+|At its \w+ tier, it will run on whichever machine is free first: .+|No machine that runs Myco’s tasks has checked in lately.+|[A-Z].+\.)$/);
         await expect(dialog.locator('[data-spend]')).toContainText('This spends model tokens.');
-        if (onFixture()) await expect(dialog.locator('[data-spend]')).toContainText('This week’s updates each used 24K tokens, about $0.48 by the agent’s estimate.');
+        if (onFixture()) await expect(dialog.locator('[data-spend]')).toContainText('This week’s code map updates each used 24K tokens, about $0.48 by the agent’s estimate.');
         // Only an admin may start a task fresh; a member never sees the choice.
         await expect(dialog.getByRole('switch', { name: 'Start fresh' })).toHaveCount(role === 'admin' ? 1 : 0);
         await expectFits(page, viewport);
@@ -236,8 +236,8 @@ test.describe('Myco’s work', () => {
         await expect(page.locator('main [data-scope-current]')).toHaveText('All projects');
         // The same menu as under a project: a task started here asks which project first.
         await page.getByRole('button', { name: 'Run a task' }).click();
-        await page.getByRole('menu').getByRole('menuitem', { name: /Update the code map now/ }).click();
-        const dialog = page.getByRole('dialog', { name: 'Update the code map now?' });
+        await page.getByRole('menu').getByRole('menuitem', { name: /Update the code map/ }).click();
+        const dialog = page.getByRole('dialog', { name: 'Update the code map?' });
         await expect(dialog.locator('[data-run-task-project]')).toContainText('Which project?');
         await expect(dialog.getByRole('button', { name: 'Update the code map' })).toBeDisabled();
         await expectAxeClean(page, ['[role="dialog"]']);
@@ -273,13 +273,31 @@ test.describe('Myco’s work', () => {
   });
 });
 
+for (const viewport of ['desktop', 'phone'] as const) for (const [label, path] of [['Myco’s work sections', '/work'], ['Knowledge sections', '/knowledge'], ['Settings sections', '/settings']] as const) {
+  test(`${label} stay where they are as each is opened ${viewport}`, async ({ browser }) => {
+    const under = path === '/settings' ? path : `/p/${encodeURIComponent(fixtureProject().projectId)}${path}`;
+    const { context, page } = await openPage(browser, { path: under, viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
+    try {
+      const tabs = page.getByRole('navigation', { name: label });
+      const top = async () => (await tabs.boundingBox())!.y;
+      const first = await top();
+      for (const name of (await tabs.getByRole('link').allTextContents())) {
+        await tabs.getByRole('link', { name, exact: true }).click();
+        await expect(tabs.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+        expect({ name, top: await top() }).toEqual({ name, top: first });
+        if (path === '/work') await shoot(page, `work-tab-${name.toLowerCase()}`, viewport, 'light', process.env.MYCO_RUN_PANEL_SHOTS);
+      }
+    } finally { await context.close(); }
+  });
+}
+
 for (const viewport of ['desktop', 'phone'] as const) for (const mode of ['light', 'dark'] as const) {
   test(`empty work window all-time history ${viewport} ${mode}`, async ({ browser }) => {
     test.skip(!onFixture(), 'Requires a project with no recorded work.');
     const quietProject = (JSON.parse(screensEnv('projects')) as Array<{ projectId: string }>)[1]!;
     const { context, page, watch } = await openPage(browser, { path: `/p/${encodeURIComponent(quietProject.projectId)}/work?window=today&outcome=map`, viewport, mode, cookie: screensEnv('ownerCookie') });
     try {
-      await expect(page.getByRole('status').filter({ hasText: 'No code map today' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'No code map updates today' })).toBeVisible();
       await expect(page.locator('[data-lede]')).toHaveCount(0);
       const all = page.getByRole('button', { name: 'Show all · all time' });
       await expect(all).toBeVisible();

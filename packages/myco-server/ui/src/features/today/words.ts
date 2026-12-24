@@ -8,14 +8,14 @@ import { interruptionWords } from '@goondocks/myco-shared/run-control';
  * signs in as reads "Myco".
  */
 import { runErrorWords } from '../work/words';
-import { ADDITIONAL_WORK_COPY } from '../work/task-copy';
+import { kindWords, runNoun } from '../work/words';
+import { taskDoing, taskVerb, taskWords } from '@goondocks/myco-shared/task-words';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@goondocks/myco-shared/repository';
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { agentWorkKind } from '@goondocks/myco-shared/agent-work';
 import { AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
@@ -116,31 +116,25 @@ export function workHeadline(kind: OutcomeKind, runs: readonly WorkRun[]): strin
   const produced = runs.filter(hasRunOutput);
   if (produced.length === 0) {
     const failed = runs.filter((run) => run.result === 'failed');
-    return failed.length > 0 ? FAILED_HEADLINE[kind](failed.length) : 'Myco checked and changed nothing';
+    return failed.length > 0 ? failedHeadline(kind, failed.length) : 'Myco checked and changed nothing';
   }
   const spores = produced.reduce((sum, run) => sum + run.outcome.spores, 0);
   const sessions = produced.reduce((sum, run) => sum + run.outcome.sessions, 0);
   switch (kind) {
     case 'learn': return `Myco learned ${count(spores, 'spore')}${sessions > 0 ? ` from ${count(sessions, 'session')}` : ''}`;
-    case 'seed': return `Myco learned ${count(spores, 'spore')} from the project’s code and history`;
-    case 'title': return `Myco titled ${count(Math.max(sessions, produced.length), 'session')}`;
-    case 'map': return 'Myco updated the code map';
-    case 'card': return `Myco ${ADDITIONAL_WORK_COPY.card.output.toLowerCase()}${produced.length > 1 ? ` in ${count(produced.length, 'run')}` : ''}`;
+    case 'seed': return `Myco learned ${count(spores, 'spore')} from the code`;
+    case 'title': return `Myco titled and summarized ${count(Math.max(sessions, produced.length), 'session')}`;
+    case 'map':
+    case 'card':
     case 'spore-curation':
     case 'plan-curation':
-      return `Myco ${ADDITIONAL_WORK_COPY[kind].output.toLowerCase()}`;
+      return `Myco ${kindWords(kind).did.toLowerCase()}${kind === 'card' && produced.length > 1 ? ` in ${count(produced.length, 'run')}` : ''}`;
   }
 }
 
-const FAILED_HEADLINE: Readonly<Record<OutcomeKind, (runs: number) => string>> = {
-  learn: () => 'Myco couldn’t learn from recent sessions',
-  seed: () => 'Myco couldn’t learn from the project’s code',
-  title: (runs) => (runs === 1 ? 'Myco couldn’t title a session' : `Myco couldn’t title ${count(runs, 'session')}`),
-  map: () => 'Myco couldn’t update the code map',
-  card: () => `Myco ${ADDITIONAL_WORK_COPY.card.failure}`,
-  'spore-curation': () => `Myco ${ADDITIONAL_WORK_COPY['spore-curation'].failure}`,
-  'plan-curation': () => `Myco ${ADDITIONAL_WORK_COPY['plan-curation'].failure}`,
-};
+function failedHeadline(kind: OutcomeKind, runs: number): string {
+  return `Myco couldn’t ${kind === 'title' ? `title and summarize ${runs === 1 ? 'a session' : count(runs, 'session')}` : taskVerb(kindWords(kind))}`;
+}
 
 /** What to do about a run that failed, by what it was for and whether it kept anything. */
 export function failureNextStep(kind: OutcomeKind, keptOutput: boolean): string {
@@ -275,7 +269,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       };
     case 'outcome_failed':
       return {
-        title: item.failures === 1 ? `${OUTCOME_NOUN[item.outcome]} failed` : `${count(item.failures, OUTCOME_UPDATE[item.outcome])} failed`,
+        title: item.failures === 1 ? `${taskDoing(kindWords(item.outcome))} failed` : `${count(item.failures, runNoun(item.outcome), runNoun(item.outcome, 2))} failed`,
         detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${interruptionWords(item.interruptionCode ?? 'run_interrupted_repeated', item.interruptionMachine)}` : `${inProject(item.projectId)} Nothing has succeeded since the first failure ${when(item.since, now)}.`,
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
         decline: { turnOffTask: { projectId: item.projectId, task: item.task, projectName: projectName(item.projectId) ?? 'this project' } },
@@ -326,7 +320,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'agent_work_stopped': {
       const reasons = item.runners.map((runner) => runner.passed.map((candidate) => candidate.words).join(' ') || `No agent this server uses can run on ${runner.name}.`);
       return {
-        title: `${capitalized(listed(item.tasks.map(agentWorkKind)))} can’t run on any runner`,
+        title: `${capitalized(listed(item.tasks.map((task) => taskWords(task).doing)))} can’t run on any runner`,
         detail: `${item.runs > 0 ? `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting` : 'Work is waiting'} ${sinceWords(item.since, now)}. ${reasons.join(' ')}`,
         action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
@@ -337,7 +331,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const login = loginWords(item);
       return {
         title: item.since === null ? `${to} has taken over from ${from} on ${item.runnerName}` : `${to} took over from ${from} on ${item.runnerName} ${whenWithTime(item.since, now)}`,
-        detail: `${item.words} Work now uses ${item.toLogin}, ${login === null ? '' : `${login}, `}instead of ${item.fromLogin}. This is for ${listed(item.tasks.map(agentWorkKind))}.`,
+        detail: `${item.words} Work now uses ${item.toLogin}, ${login === null ? '' : `${login}, `}instead of ${item.fromLogin}. This is for ${listed(item.tasks.map((task) => taskWords(task).doing))}.`,
         action: { label: 'Open Agents', to: AGENTS_ADDRESS },
       };
     }
@@ -510,26 +504,6 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   decision_provider_held: 'decision models',
   harness_needs_repair: 'installed agents',
   harness_capture_silent: 'agent capture',
-};
-
-const OUTCOME_NOUN: Readonly<Record<OutcomeKind, string>> = {
-  learn: 'Learning from sessions',
-  seed: 'Learning from the code',
-  title: 'Titling a session',
-  map: 'A code map update',
-  card: 'Writing turn cards',
-  'spore-curation': 'Curating overlapping spores',
-  'plan-curation': 'Curating stale plans',
-};
-
-const OUTCOME_UPDATE: Readonly<Record<OutcomeKind, string>> = {
-  learn: 'learning attempt',
-  seed: 'attempt to learn from the code',
-  title: 'titling attempt',
-  map: 'code map update',
-  card: 'turn-card run',
-  'spore-curation': 'spore curation run',
-  'plan-curation': 'plan curation run',
 };
 
 const HOLD_WORDS: Readonly<Record<string, string>> = {

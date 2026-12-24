@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { RawClaimPreview } from '@goondocks/myco-shared/raw-claims';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { formatDateTime } from '../../packages/myco-server/ui/src/lib/format';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 (window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView ??= () => undefined;
 const originalFetch = globalThis.fetch;
@@ -72,7 +72,7 @@ describe('owner raw claims', () => {
     expect(within(list).getByText('Second archive')).toBeTruthy();
     for (const project of preview.projects) for (const kind of project.kinds) {
       const names = { blob: 'Stored files', event: 'Captured events', transcript: 'Transcripts' };
-      const at = (value: number | null) => value === null ? 'Unknown' : formatDateTime(value);
+      const at = (value: number | null) => value === null ? 'Unknown' : dateTimeWords(value);
       expect(within(list).getByText(`${names[kind.kind]} · Count: ${kind.count} · Oldest: ${at(kind.oldestAt)} · Newest: ${at(kind.newestAt)}`)).toBeTruthy();
     }
     expect(within(dialog).getByRole('button', { name: CONFIRM }).hasAttribute('disabled')).toBe(true);

@@ -87,7 +87,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
     needsYou: [{ key: 'sign-in:rn_mini', projectId: null, what: 'homelab-mini can’t sign in to a coding agent', why: 'Sign in to a coding agent on this runner.', at: NOW, runId: null, retryAt: null }] }),
   '/api/settings': () => Response.json({ leaves: [], taskTiers: [], embedding: null, quickJobs: { answeredBy: 'included', offered: ['included'] } }),
-  '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
+  '/api/uncaptured': () => Response.json({ items: [], groups: [], remoteless: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
   '/api/agents': () => Response.json(agents()),
   '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 0, sources: [] }),
   '/api/embedding/switch': () => Response.json({ switch: null }),
@@ -179,18 +179,18 @@ describe('Health', () => {
     expect(line('learning')).toContain('Last learning completed 2 min ago.');
     expect(line('learning')).toContain(STATUS.learning.line);
     expect(line('learning')).toContain('3 transcripts (4.0 KB) waiting to be read into sessions.');
-    expect(line('learning')).toContain('Running now: learning. 1,297 older sessions are kept as a record and were not learned.');
+    expect(line('learning')).toContain('Running now: learning from sessions. 1,297 older sessions are kept as a record and were not learned.');
     expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
     expect(line('budget')).toContain('$2.00 counts against it now');
     expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB of 10 GB, with 9.6 GB left.Yes');
     expect(well.textContent).not.toContain('MYCO_BLOBS');
   });
 
-  it('does not call a database well while its limit is unknown, and leads to where its plan is chosen', async () => {
+  it('notes a plan nobody chose without asking for attention, and leads to where it is chosen', async () => {
     const { asked } = server(routes({ '/api/attention': () => Response.json({ items: [], unavailable: [], storage: hostedStorage(NOW) }) }));
     mount();
     const well = await verdictFor();
-    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toContain('Needs attention'));
+    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toMatch(/^Yes/));
     const line = within(well.querySelector<HTMLElement>('[data-well-line="database"]')!);
     expect(line.getByText(/It holds 420 MB; its limit is not known\. Cloudflare does not tell this server which plan it is on\./)).toBeTruthy();
     expect(line.getByRole('link', { name: 'Choose the plan' }).getAttribute('href')).toBe('/settings/storage');
@@ -225,7 +225,7 @@ describe('Health', () => {
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['the database not answering', { database: { readable: false } }, {}, { database: 'no' }],
-      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, { database: 'unknown' }],
+      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, {}],
       ['no storage reported', { capabilities: [] }, {}, { database: 'unknown' }],
       ['the store checks unread', {}, { unchecked: ['store checks'] }, { database: 'unknown' }],
       ['an integrity finding', {}, { server: storeCheckItems({ checks: [{ check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }) }, { database: 'attention' }],
@@ -264,9 +264,9 @@ describe('Health', () => {
     expect(line('database').textContent).toContain('Answering, at the version this server expects (57).');
     expect(line('database').textContent).toContain('Integrity check found a problem.');
     expect(line('learning').textContent).toContain('Last learning completed 2 min ago.');
-    expect(line('learning').textContent).toContain('3 learning attempts failed.');
+    expect(line('learning').textContent).toContain('3 learning runs failed.');
     expect(line('sessions').textContent).toContain('Quiet since then. Last capture received 2 days ago');
-    expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning attempts failed')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning runs failed')).toBeNull();
   });
 
   it('gives No when any line is No, Needs attention when any is unsure, Checking while a read has yet to answer, and Yes only when all are Yes', () => {
@@ -307,7 +307,7 @@ describe('Health', () => {
   it('says one count in the list and beside Health, counting the repositories not captured yet', async () => {
     server(routes({
       '/api/uncaptured': () => Response.json({ items: [{ machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: 'mem_ada', label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null }], groups: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
+        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null, place: null }], groups: [], remoteless: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });

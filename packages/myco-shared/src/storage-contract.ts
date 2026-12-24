@@ -10,7 +10,7 @@ const dailyRows = z.strictObject({ limit: figure, used: figure });
 const fullness = {
   /** The database's size now, in bytes. */
   size: figure,
-  /** Where the limit comes from: the plan the administrator stated, or the disk the database is on. */
+  /** Where the limit comes from: the hosted plan, or the disk the database is on. */
   limitedBy: z.enum(['plan', 'disk']),
   /** A plan's limit; on a disk, what the database holds and the room free there now, which moves with everything else on it. */
   limit: figure,
@@ -53,6 +53,7 @@ const answer = z.strictObject({
   ...fullness,
   /** Bytes inside the file that new records can use; only where the server can read it. */
   reusable: z.optional(figure),
+  /** The plan the administrator stated, or the one the size alone settles; null while nothing says. */
   plan: z.nullable(z.enum(storagePlan.values)),
   /** Bytes a day over the recorded days, and the first of them. */
   growth: z.strictObject({ bytesPerDay: figure, since: z.nullable(z.number()) }),
