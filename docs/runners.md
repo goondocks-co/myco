@@ -64,7 +64,7 @@ Check **Myco’s work** to see completed runs and why further work is waiting. S
 
 ## Updates between runs
 
-Installed runner services check for eligible releases every six to ten hours and update between runs. On **Runners**, choose **Update now** when an update is available; a busy runner finishes its run before applying it. The page reports checks, availability, health verification and the last result.
+Installed runner services check for eligible releases every six to ten hours and update between runs. On **Runners**, open the runner's machine and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet; a busy runner finishes its run first. The page reports checks, availability, health verification and the last result.
 
 On the runner machine:
 

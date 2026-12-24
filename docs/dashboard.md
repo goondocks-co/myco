@@ -74,7 +74,7 @@ An administrator sets what Myco does in each project under **Project settings**:
 
 - **Does it do Myco's work?** One card for each runner registered on the machine, each with its own controls: turn it on or off, for an administrator whether it uses the server’s list of agents or one of its own, its recent runs, and removing it as a runner. A machine runs as a runner when its registration was approved for it, whatever its later check-ins report. Otherwise, the one command that makes it a runner.
 - **What does it capture?** The agents set up on it, the folders whose repositories it captures by themselves (**Change folders** holds **Folders it captures**, **Extra plan folders** and the rest of its folder settings), repositories waiting outside them with **Connect**, when it last captured, and **What it sent**.
-- **How does it stay current?** Its update preferences, and for a runner the release it reported with **Update now**.
+- **How does it stay current?** Its update preferences, and for a runner the release it reported, with **Update … now**, or **Check … for an update now** when no newer release is known.
 - **Stop it capturing** ends its sign-ins, so it sends nothing more; a runner on it keeps taking work until it is removed in its own card. What it sent is kept. The ⋯ menu beside its name renames it.
 
 A machine is described only by what the server recorded. A runner reports its operating system, CPU type and version; a machine that only captures reports none of these, so its page leaves them out.

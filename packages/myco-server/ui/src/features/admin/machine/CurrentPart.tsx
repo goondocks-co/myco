@@ -39,7 +39,7 @@ export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | nul
 const behindNote = (release: string, serving: string | undefined): string | null =>
   (typeof releaseAge([release], serving) === 'object' ? `Older than this server, which runs ${serving}. Run myco update on it.` : null);
 
-/** The release its runner reported, whether a newer one is out, and a way to update it between runs. */
+/** The release its runner reported, whether a newer one is out, and a way to update it between runs or have it look for one. */
 function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string | undefined }) {
   const admin = useIsAdmin();
   const client = useQueryClient();
@@ -47,10 +47,13 @@ function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string
   const result = runner.lastResult;
   const state = runner.updateState;
   const blocked = runner.blockedVersion;
+  const newer = runner.updateAvailable === true;
+  const reachable = runner.connected && runner.channel !== null;
+  const asks = newer ? `update ${runner.name}` : `check ${runner.name} for an update`;
   const lines = [
     runner.version === null ? null : behindNote(runner.version, serving),
     runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `It follows the ${runner.channel} releases and updates between runs.`,
-    runner.updateAvailable === true ? `A newer release, ${runner.latestVersion}, is out.` : runner.updateMetadataUnavailable ? 'Whether a newer release is out is unknown.' : null,
+    newer ? `A newer release, ${runner.latestVersion}, is out.` : runner.updateMetadataUnavailable ? 'Whether a newer release is out is unknown.' : null,
     runner.lastCheckAt === null ? null : `It last checked for an update ${agoWords(runner.lastCheckAt)}.`,
     runner.updateRequest !== null ? `Update requested; ${runner.busy === null ? 'waiting for the machine' : 'waiting for its current run to finish'}.` : null,
     state == null ? null : `${state.phase === 'updating' ? 'Updating' : state.phase === 'probation' ? 'Checking the update is healthy' : 'Finishing update cleanup'} since ${dateTimeWords(state.since)}${state.reason ? `: ${state.reason}` : ''}.`,
@@ -65,8 +68,8 @@ function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string
       label={runner.version === null ? `${runner.name} reported no version` : `${runner.name} is on ${runner.version}`}
       note={lines.join(' ')}
       details={update.isError ? <ErrorState error={update.error} onRetry={() => update.mutate()} /> : undefined}
-      control={admin && runner.updateAvailable === true
-        ? <Button size="sm" disabled={!runner.connected || runner.channel === null || runner.updateRequest !== null} pending={update.isPending} onClick={() => update.mutate()}>{blocked != null ? `Clear the hold and update ${runner.name}` : `Update ${runner.name} now`}</Button>
+      control={admin && (newer || reachable)
+        ? <Button size="sm" disabled={!reachable || runner.updateRequest !== null} pending={update.isPending} onClick={() => update.mutate()}>{blocked != null ? `Clear the hold and ${asks}` : `${asks[0]!.toUpperCase()}${asks.slice(1)} now`}</Button>
         : <span />}
     />
   );
