@@ -17,7 +17,7 @@ import { run as runMemberCli } from '@myco/cli/member.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { MEMBER_TOKEN_REFRESH_WINDOW_MS, PROJECT_HEADER, REFRESH_NO_PROJECT_BACKOFF_MS, TERMINAL_RETRY_INTERVAL_MS } from '@myco/member/constants.js';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL, resolveMemberProjectRoot } from '@myco/member/credential.js';
-import { buildIdentity, refreshDue, refreshMemberCredential, refreshMembership, refreshableRoot } from '@myco/member/refresh.js';
+import { buildIdentity, loginEnded, refreshDue, refreshMemberCredential, refreshMembership, refreshableRoot } from '@myco/member/refresh.js';
 import { readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { deliveryNotice } from '@myco/member/delivery-notice.js';
@@ -88,6 +88,7 @@ describe('member token rotation', () => {
     await refreshMembership(SERVER_URL, { mycoHome, force: true, fetch: async () => new Response(null, { status: 401 }), budget: budget() });
     const refused = readDeploymentMembership(SERVER_URL, mycoHome)!;
     expect(refused.refreshTerminal).toBe(true);
+    expect(loginEnded(refused)).toBe(false);
     expect(deliveryNotice(refused, Date.now())).toMatch(/myco login.*that is refused too, update the Deployment.*myco update/i);
     writeDeploymentMembership({ ...base, serverUrl: 'https://damaged.invalid', token: 'invalid' }, { mycoHome });
     const prior = process.exitCode;
@@ -296,6 +297,7 @@ describe('member token rotation', () => {
     expect(status).toBe('lineage-expired');
     const held = readDeploymentMembership(SERVER_URL, mycoHome)!;
     expect(held.refreshTerminal).toBe(true);
+    expect(loginEnded(held)).toBe(true);
     expect(lines.join('')).toContain('this machine was inactive too long, or its credential ended');
     expect(lines.join('')).toContain(`myco login ${SERVER_URL}`);
     expect(lines.join('')).not.toMatch(/90 days|lifetime|ceiling/);

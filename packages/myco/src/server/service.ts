@@ -597,10 +597,13 @@ function ownedTask(spec: ServiceSpec, xml: string): WindowsAction {
 const HRESULT_FILE_NOT_FOUND = -2147024894; // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 const TASK_DISABLED = '1', TASK_QUEUED = '2', TASK_READY = '3', TASK_RUNNING = '4';
 
-function taskReadFailure(spec: ServiceSpec, result: CommandResult, detail?: string): Error {
+/** The platform did not say what it holds or whether it runs. Thrown before a step changes anything, so the step can be asked again. */
+export class ServiceUnread extends Error {}
+
+function taskReadFailure(spec: ServiceSpec, result: CommandResult, detail?: string): ServiceUnread {
   const name = spec.unit.unitName;
   const reason = result.error?.message ?? ('exit ' + result.status + (result.stderr ? ' ' + result.stderr : ''));
-  return new Error('Windows task ' + name + ' ownership could not be read (' + reason + ')' + (detail ? ' ' + detail : '') +
+  return new ServiceUnread('Windows task ' + name + ' ownership could not be read (' + reason + ')' + (detail ? ' ' + detail : '') +
     '. Inspect with schtasks /Query /TN "' + name + '" /XML and resolve the read failure before retrying.');
 }
 
@@ -687,6 +690,15 @@ function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): Comma
 const taskPublication = (unitFile: string) => unitFile + '.publishing';
 const taskBytes = (xml: string) => Buffer.from('\uFEFF' + xml, 'utf16le');
 
+/** The state of a task Windows registered and agreed to start. A read it does not answer leaves that start in place. */
+function startedTask(spec: ServiceSpec, options: ServiceOptions): Pick<ServiceStatus, 'loaded' | 'running' | 'unread' | 'detail'> {
+  try { return statusOfService(spec, { ...options, inspectMissing: true }); }
+  catch (error) {
+    if (!(error instanceof ServiceUnread)) throw error;
+    return { loaded: true, running: false, unread: true, detail: error.message };
+  }
+}
+
 function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publishOnly?: boolean }, xml: string, previous: WindowsSnapshot, publication = taskBytes(xml)): ServiceOutcome {
   const runner = options.runner ?? platformRunner;
   const { unitFile, logDir } = servicePaths(spec, 'win32');
@@ -728,10 +740,10 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
     }
     checkedTask(runner, commands.run);
     started = true;
-    const state = statusOfService(spec, { ...options, inspectMissing: true });
+    const state = startedTask(spec, options);
     if (!state.loaded) throw new Error(state.detail ?? 'Task Scheduler lost the task');
     rmSync(journal, { force: true });
-    return { unitFile, loaded: true, running: state.running, changed: true, detail: state.detail };
+    return { unitFile, loaded: true, running: state.running, changed: true, ...(state.unread && { unread: true }), detail: state.detail };
   } catch (cause) {
     let detail = String(cause);
     try {

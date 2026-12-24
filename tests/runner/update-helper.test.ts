@@ -431,7 +431,15 @@ it('waits for a held Windows executable owner and stops its service before local
   delete f.deps.start;
   delete f.deps.stop;
   delete f.deps.stopped;
-  f.deps.runner = manager.runner;
+  // After the new program is placed, one state read before its start and one after it go unanswered.
+  let silent = false;
+  f.deps.runner = (command, args) => {
+    const answer = manager.runner(command, args);
+    if (placed && args[0] === '/Run') silent = true;
+    if (command !== 'powershell.exe' || !silent) return answer;
+    silent = false;
+    return { status: null, error: new Error('ETIMEDOUT') };
+  };
   withRunnerUpdateState(f.home, state => {
     state.transaction!.serviceSpec = spec;
     state.transaction!.platform = 'win32';
@@ -447,6 +455,7 @@ it('waits for a held Windows executable owner and stops its service before local
   f.deps.presence = () => ownerHeld ? 'present' : 'absent';
   f.deps.wait = async () => {
     if (placed) {
+      if (!manager.running.has(spec.unit.unitName)) return;
       withRunnerUpdateState(f.home, state => {
         expect(state.transaction!.previousTask?.xml).toBe(legacy);
         state.transaction!.phase = 'healthy';
@@ -460,7 +469,7 @@ it('waits for a held Windows executable owner and stops its service before local
     expect(ownerHeld).toBe(false);
     expect(manager.running.has(spec.unit.unitName)).toBe(false);
     expect(opts?.platform).toBe('win32');
-    placed = true;
+    placed = silent = true;
     placeExecutable(src, dest, { ...opts, platform: 'linux' });
   };
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);

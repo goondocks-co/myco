@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { getPluginVersion } from '../version.js';
 import { runCloudflareCommand, wranglerJson, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
-import { OPERATOR_AUTH_TIMEOUT_MS } from './cloudflare-read.js';
+import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflareAnswer } from './cloudflare-read.js';
 import { CLOUDFLARE_STATUS_COMMAND, CloudflareMaintenanceRefused, readCloudflareMaintenance, type MaintenanceDatabase, type MaintenanceState } from './cloudflare-maintenance.js';
 import { CLOUDFLARE_UPDATE_COMMAND, MANUAL_CLAIM_RECOVERY } from './cloudflare-update-receipt.js';
 
@@ -35,9 +35,9 @@ const versionAnswer = z.object({
 export async function cloudflareVersionEvidence(
   options: CloudflareOptions, record: DeploymentRecord, versionId: string,
 ): Promise<WorkerVersionEvidence | null> {
-  const result = await runCloudflareCommand(
+  const result = await readCloudflareAnswer(options.readRetry, () => runCloudflareCommand(
     options, ['versions', 'view', versionId, '--name', record.workerName, '--json'], OPERATOR_AUTH_TIMEOUT_MS,
-  );
+  ));
   const answer = versionAnswer.safeParse(wranglerJson(result.stdout));
   if (!answer.success || answer.data.id !== versionId) throw new Error('Cloudflare did not return the requested Worker version');
   const message = answer.data.annotations?.['workers/message'];
@@ -56,9 +56,9 @@ const deploymentAnswer = z.object({
 
 /** The latest deployment must name one version with its full traffic share. */
 export async function cloudflareTraffic(options: CloudflareOptions & { workerName: string }) {
-  const result = await runCloudflareCommand(
+  const result = await readCloudflareAnswer(options.readRetry, () => runCloudflareCommand(
     options, ['deployments', 'status', '--name', options.workerName, '--json'], OPERATOR_AUTH_TIMEOUT_MS,
-  );
+  ));
   const answer = deploymentAnswer.safeParse(wranglerJson(result.stdout));
   if (!answer.success) throw new Error('Cloudflare did not return a readable Worker traffic allocation');
   const { versions } = answer.data;

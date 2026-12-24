@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { type Identity, operatorSnapshotSql, renderOperatorSql, requestTablesSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
-  WranglerNotReady, cloudflareCredentialSource, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase,
+  WranglerNotReady, cloudflareCredentialSource, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase, readCloudflareDatabase,
   runCloudflareCommand, wranglerJson, type DeploymentRecord, type CloudflareOptions,
 } from './cloudflare.js';
 import { cloudflareVersionEvidence, soleCloudflareVersion } from './cloudflare-version-evidence.js';
-import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflarePropagation } from './cloudflare-read.js';
+import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflareAnswer, readCloudflarePropagation } from './cloudflare-read.js';
 import { cloudflareRunner } from './cloudflare-runner.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import type { CommandRunner } from './runner.js';
@@ -64,7 +64,7 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
       }
     }
   }
-  const list = await runCloudflareCommand(database, ['d1', 'list', '--json'], OPERATOR_AUTH_TIMEOUT_MS);
+  const list = await readCloudflareAnswer(database.readRetry, () => runCloudflareCommand(database, ['d1', 'list', '--json'], OPERATOR_AUTH_TIMEOUT_MS));
   const databases = z.array(z.object({ name: z.string(), uuid: z.string() })).parse(wranglerJson(list.stdout));
   if (!databases.some(db => db.name === target.databaseName && db.uuid === target.database)) {
     throw new OperatorRefusal('The recorded database name and id do not match Cloudflare. Check myco server status.');
@@ -95,11 +95,12 @@ export async function operatorRelease(origin: string, fetchImpl = fetch, timeout
 }
 
 export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>, origin: string, fetchImpl = fetch, propagation?: { retry?: LifecycleOptions['readRetry'] }) {
+  const ask = (command: OperatorSql) => propagation ? readCloudflareAnswer(propagation.retry, () => rows(command)) : rows(command);
   const release = (timeoutMs?: number) => operatorRelease(origin, fetchImpl, timeoutMs);
   return {
     release,
-    tracked: async () => z.array(z.unknown()).parse(await rows(requestTablesSql())).length > 0,
-    read: async () => snapshot.parse(await rows(operatorSnapshotSql()))[0],
+    tracked: async () => z.array(z.unknown()).parse(await ask(requestTablesSql())).length > 0,
+    read: async () => snapshot.parse(await ask(operatorSnapshotSql()))[0],
     async write(command: OperatorSql | null) {
       if (!command) return undefined;
       return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)
@@ -119,7 +120,7 @@ export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>,
 export type OperatorDatabase = Awaited<ReturnType<typeof operatorDatabase>>;
 
 export async function readOperator(database: CloudflareOptions & { databaseName: string }) {
-  return snapshot.parse(await queryCloudflareDatabase({ ...database, sql: renderOperatorSql(operatorSnapshotSql()), timeoutMs: D1_STATEMENT_TIMEOUT_MS }))[0];
+  return snapshot.parse(await readCloudflareDatabase({ ...database, sql: renderOperatorSql(operatorSnapshotSql()), timeoutMs: D1_STATEMENT_TIMEOUT_MS }))[0];
 }
 
 export function observedIdentity(row: Awaited<ReturnType<typeof readOperator>>): Identity | null {

@@ -65,7 +65,7 @@ const fetchImpl = Object.assign(async () => {
 }, { preconnect() {} });
 setPluginVersion(path.basename(path.dirname(process.argv[2]!)));
 try {
-  const options = { mycoHome: home, report: console.log, settings: async () => { interrupt('published'); return {}; },
+  const options = { mycoHome: home, report: console.log, settings: async () => { if (fs.existsSync(phase) && fs.readFileSync(phase, 'utf8') === 'new') interrupt('published'); return {}; },
     local: { userHome, binaryPath: process.argv[2], native: { library: null, vec0: null }, service: { platform: 'win32' as const, runner }, fetchImpl } };
   if (process.argv.includes('replace')) await operateServer({ ...options, replacement: process.argv.at(-1)! }, 'manual');
   else if (process.argv.includes('recover')) await operateServer(options, 'recover');

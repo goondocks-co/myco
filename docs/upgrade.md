@@ -47,7 +47,7 @@ Re-running the installer without `--channel` installs from the channel recorded 
 
 ## Update runners
 
-Installed runners check for releases and update themselves **between runs**, within their recorded channel. In **Runners**, an owner or administrator can choose **Update now** when a connected runner reports an available update. A busy runner finishes its run first. The page shows its version, channel and last update result.
+Installed runners check for releases and update themselves **between runs**, within their recorded channel. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. A busy runner finishes its run first. The page shows its version, channel and last update result.
 
 An installed runner on the same machine keeps updating between runs even when automatic member updates are off.
 

@@ -4,7 +4,7 @@ import {
 } from '@goondocks/myco-server/hosted';
 import {
   CloudflareAuthenticationError, cloudflareDatabaseHasTables, D1_STATEMENT_TIMEOUT_MS,
-  queryCloudflareDatabase, runCloudflareCommand, wranglerJson,
+  queryCloudflareDatabase, readCloudflareDatabase, runCloudflareCommand, wranglerJson,
   type CloudflareOptions, type DeploymentRecord,
 } from './cloudflare.js';
 import { CommandFailed } from './runner.js';
@@ -49,7 +49,7 @@ export class CloudflareClaimLost extends Error {
 export async function readCloudflareMaintenance(options: MaintenanceDatabase, timeoutMs = D1_STATEMENT_TIMEOUT_MS): Promise<MaintenanceState> {
   let rows: unknown;
   try {
-    rows = await queryCloudflareDatabase({
+    rows = await readCloudflareDatabase({
       ...options,
       sql: MAINTENANCE_STATE_SQL,
       timeoutMs,
@@ -71,7 +71,7 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
 
 /** Whether a database at this build's schema holds people an update has still to place in projects. */
 export async function peopleUnplaced(options: MaintenanceDatabase): Promise<boolean> {
-  const [row] = unplacedRow.parse(await queryCloudflareDatabase({ ...options, sql: UNPLACED_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
+  const [row] = unplacedRow.parse(await readCloudflareDatabase({ ...options, sql: UNPLACED_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
   return row.unplaced === 1;
 }
 
@@ -182,8 +182,8 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
       } catch (cause) {
         failure = cloudflareGuardedError(cause, receipt.owner);
       }
-      const state = await readCloudflareMaintenance(options, Math.max(CLAIM_CONFIRM_MIN_MS, timeout())).catch(() => {
-        throw new Error(`D1 could not confirm the maintenance claim. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+      const state = await readCloudflareMaintenance(options, Math.max(CLAIM_CONFIRM_MIN_MS, timeout())).catch(cause => {
+        throw new Error(`D1 could not confirm the maintenance claim. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause });
       });
       if (state.deploymentId !== receipt.deploymentId || state.schema !== receipt.start) {
         if (state.claim?.owner === receipt.owner) {
@@ -196,7 +196,7 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
       verifiedEmpty = empty;
       if (failure !== undefined) throw new Error(`The claim request failed and D1 currently shows no claim. ${failure.message}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       if (now() >= deadline) break;
-      const result = await queryCloudflareDatabase({ ...options,
+      const result = await readCloudflareDatabase({ ...options,
         sql: claimBlockersSql(receipt.start),
         timeoutMs: timeout(),
       });
@@ -231,8 +231,8 @@ export async function releaseCloudflareClaim(options: MaintenanceDatabase, recei
   } catch {
     // The read below settles an unacknowledged deletion.
   }
-  const state = await readCloudflareMaintenance(options).catch(() => {
-    throw new Error(`D1 could not confirm release of the maintenance claim. Run ${completion.next}.`);
+  const state = await readCloudflareMaintenance(options).catch(cause => {
+    throw new Error(`D1 could not confirm release of the maintenance claim. Run ${completion.next}.`, { cause });
   });
   if (state.deploymentId !== receipt.deploymentId) throw new Error(`The database changed during claim release. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
   if (state.schema !== completion.schema) {

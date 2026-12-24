@@ -116,6 +116,21 @@ describe('a runner’s machine page', () => {
     expect((screen.getByRole('button', { name: 'Update homelab-mini now' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('offers a check to a runner in contact that knows of no newer release, and to no other', async () => {
+    const current = { ...RUNNER, latestVersion: RUNNER.version, updateAvailable: false };
+    const writes = mount('admin', current, { route: MACHINE });
+    const check = { name: 'Check homelab-mini for an update now' };
+    fireEvent.click(await screen.findByRole('button', check));
+    await waitFor(() => expect((screen.getByRole('button', check) as HTMLButtonElement).disabled).toBe(true));
+    expect(writes).toEqual(['POST /api/runners/rn_mini/update']);
+    for (const unreachable of [{ connected: false }, { channel: null }]) {
+      cleanup();
+      mount('admin', { ...current, ...unreachable }, { route: MACHINE });
+      await screen.findByText('homelab-mini is on 2.0.0-alpha.2');
+      expect(screen.queryByRole('button', check)).toBeNull();
+    }
+  });
+
   it('shows a held release with its end, its update phase since when, and a missing channel', async () => {
     mount('admin', { ...RUNNER, channel: null, lastCheckAt: NOW - 3_600_000, blockedVersion: { version: '2.0.0-alpha.3', until: NOW - 60_000, reason: 'Launch failed' }, updateState: { phase: 'cleanup_pending', since: NOW - 120_000, reason: 'Guardian cleanup failed' } }, { route: MACHINE });
     const release = await screen.findByText('homelab-mini is on 2.0.0-alpha.2');

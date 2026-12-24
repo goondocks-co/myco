@@ -1,6 +1,5 @@
 import { readCloudflarePropagation } from '@myco/server/cloudflare-read.js';
 import type { CloudflareOptions } from '@myco/server/cloudflare.js';
-import type { WorkerRetry } from '@myco/server/cloudflare-worker-update.js';
 import { password } from '@inquirer/prompts';
 import type { Readable } from 'node:stream';
 import { readD1ExportAnswer } from '@goondocks/myco-shared/d1-export';
@@ -26,7 +25,6 @@ export function backupCredentialNotice(observation: BackupCredentialObservation,
 /** Read-only confirmation shared by update and the operator's status re-check. */
 export async function backupCredentialObservation(options: CloudflareOptions & {
   workerName: string;
-  readRetry?: WorkerRetry;
 }): Promise<BackupCredentialObservation> {
   try {
     const names = await readCloudflarePropagation({

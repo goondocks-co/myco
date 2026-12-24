@@ -488,7 +488,7 @@ The 1.4 URL shape is Grove- and machine-scoped (`/g/:groveSlug/...`, `/machine`)
 | `/p/:projectId/work` | NEW | UI, Core | Blk | Myco's work narrowed to one project | #1518 |
 | `/p/:projectId/work/runs/:runId` | NEW | UI, Core | Blk | One run in its panel over a project's work | #1518 |
 | `/people` | NEW | UI | Blk | A moved address: leads to Settings › People and machines, keeping its anchors | #1162 |
-| `/runners` | NEW | UI, Core | Blk | Registered execution machines and their version, release channel, update availability and last result; owner/admin Update now is applied at the next idle point | #1594, #1144 |
+| `/runners` | NEW | UI, Core | Blk | Registered execution machines and their version, release channel, update availability and last result; owner/admin Update now, or a check when no newer release is known, is applied at the next idle point | #1594, #1144 |
 | `/me/machines` | NEW | UI | Blk | A moved address: leads to the machines on Settings › People and machines | #1393 |
 | `/settings/people/machines/{machineId}` | NEW | UI, Core | Blk | One machine's page, for an admin or its member: what it is doing, whether it runs Myco's work and whose list of agents it uses, what it captures, how it updates, rename and remove; a runner with no reported machine id has its page at `/settings/people/runners/{runnerId}` | — |
 | `/settings/people` | NEW | UI, Core | Blk | Settings' people and machines section: who can sign in and the viewer's machines, each leading to its page | #1518 |

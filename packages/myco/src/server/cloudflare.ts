@@ -8,7 +8,7 @@
  * against the operator's own login. The Worker holds bindings, not an API
  * token that could re-provision the account it runs in.
  */
-import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflarePropagation } from '@myco/server/cloudflare-read.js';
+import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflareAnswer, readCloudflarePropagation } from '@myco/server/cloudflare-read.js';
 import type { WorkerRetry } from '@myco/server/cloudflare-worker-update.js';
 import type { WorkerVersionEvidence } from './cloudflare-version-evidence.js';
 import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
@@ -65,6 +65,8 @@ export interface CloudflareOptions {
   configDir: string;
   /** A derived config inside `configDir` (`wrangler.deploy.toml`); commands read the committed file without one. */
   configFile?: string;
+  /** Clock and wait for asking a read again. */
+  readRetry?: WorkerRetry;
 }
 
 function resolved(options: CloudflareOptions): { runner: CommandRunner; env: NodeJS.ProcessEnv } {
@@ -343,7 +345,7 @@ export async function currentTimeTravelBookmark(options: CloudflareOptions & { d
 }
 
 export async function cloudflareDatabaseHasTables(options: CloudflareOptions & { databaseName: string }): Promise<boolean> {
-  const tables = z.array(z.object({ name: z.string() })).parse(await queryCloudflareDatabase({ ...options,
+  const tables = z.array(z.object({ name: z.string() })).parse(await readCloudflareDatabase({ ...options,
     sql: HOSTED_TABLES_SQL,
     timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
   return tables.length > 0;
@@ -352,7 +354,7 @@ export async function cloudflareDatabaseHasTables(options: CloudflareOptions & {
 /** Zero names an empty database; populated databases require a positive live schema stamp. */
 export async function cloudflareSchemaVersion(options: CloudflareOptions & { databaseName: string }): Promise<number> {
   if (!await cloudflareDatabaseHasTables(options)) return 0;
-  const rows = await queryCloudflareDatabase({ ...options,
+  const rows = await readCloudflareDatabase({ ...options,
     sql: HOSTED_STAMP_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const answer = z.array(z.object({ value: z.string().regex(/^[1-9][0-9]*$/) })).length(1).safeParse(rows);
   if (!answer.success) throw new Error('D1 returned no valid schema version; schema update refused');
@@ -603,7 +605,6 @@ export async function cloudflareStatus(options: CloudflareOptions & {
   workerName: string;
   activeVersion?: string | null;
   deployedAt?: string;
-  readRetry?: WorkerRetry;
 }): Promise<CloudflareStatus> {
   const { runner, env } = resolved(options);
   const args = wrangler('deployments', 'list', '--name', options.workerName);
@@ -680,7 +681,14 @@ export async function runCloudflareStatement(
   return { changes: Number(answer[0].meta?.changes ?? 0) };
 }
 
-/** Read operator metadata from the explicitly bound remote database, inside the window the caller gives it. */
+/** Reads the bound remote database, asking again inside the retry window while no answer comes. Each ask has the window the caller gives. */
+export function readCloudflareDatabase(
+  options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number },
+): Promise<unknown> {
+  return readCloudflareAnswer(options.readRetry, () => queryCloudflareDatabase(options));
+}
+
+/** Send one statement to the explicitly bound remote database once, inside the window the caller gives it. */
 export async function queryCloudflareDatabase(
   options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number },
 ): Promise<unknown> {
