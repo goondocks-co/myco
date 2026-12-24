@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { helperPass, runHelperVerb } from '@myco/cli/member-helper.js';
-import { HELPER_START_GRACE_MS, helperLogPath, helperPaths, kickHelper, runHelper, shipsInline, type KickOutcome } from '@myco/member/helper.js';
+import { HELPER_START_GRACE_MS, helperLogPath, helperPaths, kickHelper, runHelper, shipsInline, type HelperPassResult, type KickOutcome } from '@myco/member/helper.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { promptContextLogPrefix } from '@myco/member/context-diagnostics.js';
 import { routeStderrToHelperLog } from '@myco/member/helper.js';
@@ -20,7 +20,10 @@ import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { classifySqliteError } from '@myco-server-worker/platform/bun/sqlite.js';
-import { memberRig, tempMycoHome } from './helpers/server.js';
+import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
+import { drainEntryBacklog } from '@myco/member/backlog.js';
+import { runDrain } from '@myco/cli/member.js';
+import { readDeploymentMembership, writeDeploymentMembership, type DeploymentMembership } from '@myco/member/registry.js';
 import { SWEEP_INTERVAL_MS } from '@myco/member/sweep.js';
 import { registerTestMember } from './helpers/hooks.js';
 import { withAsk } from '@myco/member/context-cache.js';
@@ -485,6 +488,90 @@ describe('the offline latch', () => {
     }
     expect(holds).toEqual({ depth: 40, hold: 'store_size' });
     expect({ depth: spool.depth('sess-full'), stored: rig.rows('events'), latch: spool.readLatch() }).toEqual({ depth: 0, stored: 40, latch: null });
+  });
+});
+
+describe('the next look at undelivered capture', () => {
+  const route = { projectId: PROJECT, serverUrl: 'https://s' };
+  /** A project with one record waiting, and one pass over it against `answer`. */
+  async function waiting(answer: (request: Request, rig: MemberRig) => Promise<Response>, member: Partial<DeploymentMembership> = {}) {
+    const rig = await memberRig();
+    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
+    writeDeploymentMembership({ ...readDeploymentMembership('https://s', mycoHome)!, ...member }, { mycoHome });
+    const spool = new MemberSpool(route, { mycoHome });
+    const clock = fakeTime(Date.now());
+    spool.append('sess-look', promptEvent({ agent: 'claude-code', sessionId: 'sess-look', stage: spool.stagerFor('sess-look'), version: 't' }, { promptId: mintId(), text: 'waits' }));
+    const server = { answer };
+    const fetch = (input: string | URL | Request, init?: RequestInit) => server.answer(new Request(input, init), rig);
+    const pass = async () => await helperPass(route, mycoHome, { fetch, now: clock.now })(clock.now() + 60_000, { force: false }) as HelperPassResult;
+    return { rig, spool, clock, server, fetch, pass };
+  }
+  const answering = (status: number, only = '') => async (request: Request, rig: MemberRig) =>
+    new URL(request.url).pathname.startsWith(only) ? Response.json({ code: 'unavailable' }, { status, headers: { 'x-myco-protocol': '1' } }) : rig.fetch(request);
+  const open = (request: Request, rig: MemberRig) => rig.fetch(request);
+
+  it('is due at once when the retry came due before it was asked for, and is none once all is delivered', async () => {
+    const { clock, server, pass, spool } = await waiting(answering(503));
+    await pass();
+    const result = await pass();
+    clock.advance(3_600_000);
+    expect(result.nextLook?.()).toBeLessThanOrEqual(clock.now());
+    server.answer = open;
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    expect(spool.depth('sess-look')).toBe(0);
+  });
+
+  it('is made when the login could not be renewed, and not once the server refused to renew it', async () => {
+    let refresh = 503;
+    const { clock, server, pass, spool } = await waiting(async (request) => new URL(request.url).pathname === '/tokens/refresh'
+      ? Response.json({ code: 'unauthorized' }, { status: refresh }) : Response.json({ code: 'unauthorized' }, { status: 401 }));
+    expect((await pass()).nextLook?.()).toBeGreaterThan(clock.now());
+    clock.advance(3_600_000);
+    refresh = 401;
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    // A login that is over waits out no hold either.
+    server.answer = answering(503);
+    clock.advance(3_600_000);
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    expect(spool.depth('sess-look')).toBe(1);
+  });
+
+  it.each([413, 409])('is none after an answer about the record or the protocol (HTTP %i)', async (status) => {
+    const { pass, spool } = await waiting(answering(status, '/events'));
+    expect((await pass()).nextLook?.()).toBeUndefined();
+    expect(spool.depth('sess-look')).toBe(1);
+  });
+
+  it('is made at once under a clock set back past the hold it waits out', async () => {
+    const { clock, server, pass, spool } = await waiting(answering(503));
+    await pass();
+    server.answer = open;
+    clock.advance(-86_400_000);
+    await pass();
+    expect(spool.depth('sess-look')).toBe(0);
+  });
+
+  it.each([[503, 1], [413, 0]])('is the helper\'s after a drain by hand that a retry can change alone (HTTP %i)', async (status, starts) => {
+    const { clock, fetch } = await waiting(answering(status, '/events'));
+    let started = 0;
+    await runDrain(['--all'], { mycoHome, now: clock.now, fetch, spawn: () => { started += 1; return { started: true }; }, stdout: () => {}, stderr: () => {} });
+    expect(started).toBe(starts);
+  });
+
+  it('starts no successor for what another process delivered meanwhile', async () => {
+    const { clock, server, fetch, spool, rig } = await waiting(answering(503));
+    let successors = 0;
+    const start = clock.now();
+    await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], {
+      now: clock.now, fetch, keepStderr: true, spawn: () => { successors += 1; return { started: true }; },
+      sleep: async (ms) => {
+        clock.advance(ms);
+        if (clock.now() < start + 100_000 || !spool.holdsWork()) return;
+        server.answer = open;
+        await drainEntryBacklog({ ...readDeploymentMembership('https://s', mycoHome)!, projectId: PROJECT, root: '' }, { mycoHome, fetch, now: clock.now });
+      },
+    });
+    expect({ stored: rig.rows('events'), successors }).toEqual({ stored: 1, successors: 0 });
   });
 });
 

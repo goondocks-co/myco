@@ -17,9 +17,14 @@ import path from 'node:path';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run } from '@myco/cli/login.js';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
+import { rootKeyFor } from '@myco/member/auto-join.js';
+import { mintId, promptEvent } from '@myco/member/envelope.js';
+import { appendPending, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { runtimeLabelOf } from '@myco/member/join-code.js';
 import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
 import { unjoinedRig } from '../member/helpers/server.js';
+import { registerTestMember } from '../member/helpers/hooks.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 
 describe('myco login', () => {
@@ -157,6 +162,27 @@ describe('myco login', () => {
     expect(await run([`https://t/join#${memberKey}`, '--root', root], deps(member, untouched))).toBe(true);
     expect(workerUnits()).toEqual([]);
     expect(out.join('\n')).not.toMatch(/worker/);
+  });
+
+  it('leaves what still waits after it signs in to the helpers: a join to ask about, and capture the Deployment could not take', async () => {
+    const rig = unjoinedRig();
+    registerTestMember({ mycoHome: home, root, serverUrl: 'https://s', projectId: 'proj_1', token: 'expired', tokenId: 'mt_old', expiresAt: 1 });
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: home });
+    const event = (stage: MemberSpool, sessionId: string) => promptEvent({ agent: 'claude-code', sessionId, stage: stage.stagerFor(sessionId), version: 't' }, { promptId: mintId(), text: 'waits' });
+    spool.append('sess-sent', event(spool, 'sess-sent'));
+    const folder = path.join(root, 'unjoined');
+    const repo = { root: folder, rootKey: rootKeyFor(folder, home), serverUrl: 'https://s' };
+    const at = Date.now() - 1000;
+    appendPending(repo, 'sess-held', [event(pendingSpool(repo, { mycoHome: home, now: at })!, 'sess-held')], undefined, { mycoHome: home, now: at });
+    recordJoinEvidence([repo.rootKey], 'https://s', 'unasked', { mycoHome: home, now: at });
+    const started: string[][] = [];
+    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'admin' });
+    expect(await run([`https://s/join#${issued.key}`], {
+      ...deps(rig), spawn: (_command, args) => { started.push(args.slice(args.indexOf('helper') + 1, -2)); return { started: true, pid: process.pid }; },
+      fetch: (async (input, init) => new URL(new Request(input, init).url).pathname === '/events'
+        ? Response.json({ code: 'unavailable' }, { status: 503, headers: { 'x-myco-protocol': '1' } }) : rig.fetch(input, init)) as typeof fetch,
+    })).toBe(true);
+    expect(started).toEqual([['--join'], ['--project', 'proj_1', '--server', 'https://s']]);
   });
 
   it('reports a spent link as spent, and writes nothing', async () => {

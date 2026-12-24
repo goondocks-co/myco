@@ -10,7 +10,11 @@ import { memberHomeFor, pinnedHomeLine } from '../member/home-for-folder.js';
 import { exchangeJoinCode, parseJoinCode, recordJoinAnswer, runtimeLabelOf, JOIN_CODE_REFUSALS } from '../member/join-code.js';
 import type { WorkerServiceDeps } from './worker-service.js';
 import { withSignInCapture } from './signin-capture.js';
-import { drainEntryBacklog } from '../member/backlog.js';
+import { drainEntryBacklog, handOver } from '../member/backlog.js';
+import { JOIN_BUCKET } from '../member/auto-join.js';
+import { kickHelper } from '../member/helper.js';
+import { heldJoinsWait } from '../member/pending.js';
+import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { deploymentUrl, listRegistryEntries } from '../member/registry.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
@@ -74,6 +78,8 @@ export interface LoginDeps {
   os?: () => string;
   sleep?: (ms: number) => Promise<void>;
   clock?: () => number;
+  /** Starts a helper; defaults to a detached process. */
+  spawn?: DetachedSpawn;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
   /** Optional executor adapter; login never installs a service. */
@@ -201,6 +207,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   }
 
   const now = deps.now ?? Date.now;
+  if (heldJoinsWait({ mycoHome, now: now() })) kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: deps.spawn, now });
   if (deps.setupCapture) return true;
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
   if (entries.length === 0) return true;
@@ -214,6 +221,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
       }
       try {
         const backlog = await drainEntryBacklog(entry, { mycoHome, fetch: fetchImpl, now, machineId, budget });
+        handOver(entry, { mycoHome, now, spawn: deps.spawn });
         const delivered = backlog.sessions.filter((s) => (s.events?.acked ?? 0) > 0 || (typeof s.transcripts === 'object' && s.transcripts.shipped > 0)).length;
         if (delivered > 0) out(`  Delivered ${delivered} session(s) captured in ${entry.root} while this machine could not reach the deployment.`);
         if (backlog.endedBy === 'retired') err(`  You are not in the Project ${entry.root} was connected to, so Myco stopped capturing there and keeps what it holds. Once an administrator adds you, it is sent by itself.`);

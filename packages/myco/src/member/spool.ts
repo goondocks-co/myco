@@ -85,11 +85,16 @@ export const blobSourceOf = (line: SpoolRecord | null): BlobSource | undefined =
 
 export interface OfflineLatch {
   since: number;
+  /** When the last probe set it. */
+  at?: number;
   nextProbeAt: number;
   backoffMs: number;
   /** What the last probe met, where the Deployment took nothing whatever it was sent. */
   hold?: ServerHold;
 }
+
+/** When the latch lets the Deployment be asked again: at once under a clock set back past the instant its wait was measured from. */
+export const nextProbe = (latch: OfflineLatch, now: number): number => (now < (latch.at ?? latch.since) ? now : latch.nextProbeAt);
 
 export interface RefusedEntry {
   serverCode?: string;
@@ -557,6 +562,11 @@ export class MemberSpool {
     return listBufferSessionIds(this.dir).filter((id) => id !== path.basename(REFUSED_LOG_FILE, '.jsonl'));
   }
 
+  /** Whether anything here is undelivered: records in a journal, or transcripts behind. */
+  holdsWork(): boolean {
+    return this.sessionIds().length > 0 || this.transcriptBacklogIds().length > 0;
+  }
+
   /**
    * Session ids with a state file. A fully delivered session keeps its state
    * after the drain deletes its spool file, so the acknowledgement it records
@@ -677,14 +687,14 @@ export class MemberSpool {
   shouldDial(now: number, force = false): boolean {
     if (force) return true;
     const latch = this.readLatch();
-    return latch === null || now >= latch.nextProbeAt;
+    return latch === null || now >= nextProbe(latch, now);
   }
 
   /** Set or extend the latch: 30 s, doubling to 10 min; a server `retry-after` stretches the probe at least that far. */
   markOffline(now: number, retryAfterMs?: number, hold?: ServerHold): OfflineLatch {
     const existing = this.readLatch();
     const backoffMs = existing === null ? OFFLINE_BACKOFF_INITIAL_MS : Math.min(existing.backoffMs * 2, OFFLINE_BACKOFF_MAX_MS);
-    const latch: OfflineLatch = { since: existing?.since ?? now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs, ...(hold === undefined ? {} : { hold }) };
+    const latch: OfflineLatch = { since: existing?.since ?? now, at: now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs, ...(hold === undefined ? {} : { hold }) };
     writePrivateFileAtomic(this.latchPath(), JSON.stringify(latch));
     return latch;
   }

@@ -27,9 +27,12 @@ const HOLD_WORDS: Readonly<Record<ServerHold, string>> = {
   unreachable: 'could not be reached',
 };
 
+/** Why a Deployment takes nothing for now. */
+export const holdWords = (serverUrl: string, hold: ServerHold): string => `${serverUrl} ${HOLD_WORDS[hold]}`;
+
 /** Why capture waits on this machine, that none of it is lost, and when it is next sent. */
 export function heldCaptureWords(held: { serverUrl: string; hold: ServerHold; nextAt: number }, now: number): string {
   const next = held.nextAt > now ? `It is sent by itself, with the next try at ${new Date(held.nextAt).toISOString()}.`
     : 'The next try is due; the next agent activity or `myco member drain` starts it.';
-  return `${held.serverUrl} ${HOLD_WORDS[held.hold]}. Nothing is lost: capture stays on this machine until the server takes it. ${next}`;
+  return `${holdWords(held.serverUrl, held.hold)}. Nothing is lost: capture stays on this machine until the server takes it. ${next}`;
 }

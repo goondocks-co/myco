@@ -15,7 +15,7 @@ import { captureQueue } from '@myco/member/capture-health.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
-import { heldAttemptAt, listAutoJoinStates } from '@myco/member/auto-join.js';
+import { attemptDueAt, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { heldCaptureSessionsForRoot } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
 import { observationInstant } from './home-observations.js';
@@ -153,9 +153,9 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   if (options.destinations === undefined) {
     try {
       for (const state of listAutoJoinStates(home)) {
-        const nextAt = heldAttemptAt(state);
-        if (nextAt === undefined || !serverHold.has(state.hold)) continue;
-        const count = heldCaptureSessionsForRoot(state.root, home);
+        if (!serverHold.has(state.hold)) continue;
+        const nextAt = attemptDueAt(state, now);
+        const count = heldCaptureSessionsForRoot(state.root, home, state.serverUrl);
         if (count > 0) holds.add({ serverUrl: state.serverUrl, hold: state.hold, nextAt }, count, state.root);
       }
     } catch (error) {

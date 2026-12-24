@@ -19,7 +19,7 @@ import { unboundedBudget, type RequestBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, UNBOUNDED_REQUEST_TIMEOUT_MS, type CredentialSource } from '../member/constants.js';
 import { ENV_MEMBER_TOKEN, ENV_SERVER_URL, isMemberTokenShape, resolveCredential, resolveMemberProjectRoot, type CredentialRecord } from '../member/credential.js';
 import { rejoinHint } from '../member/delivery-notice.js';
-import { refreshMemberCredential, refreshMembership, type RefreshStatus } from '../member/refresh.js';
+import { refreshMemberCredential, refreshMembership, type RefreshReport, type RefreshStatus } from '../member/refresh.js';
 import { deploymentUrl, readDeploymentMembershipResult, readRegistryEntryResult, registryEntryPath } from '../member/registry.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { serverHoldOf, type ServerHold } from '../member/server-hold.js';
@@ -95,14 +95,16 @@ export interface DeploymentHandle {
   get: (path: string) => Promise<DeploymentOutcome<Record<string, unknown>>>;
 }
 
+type Renewal = Pick<RefreshReport, 'status' | 'unanswered'>;
+
 /** The registry credential renewed through the membership's own rotation; `force` asks even outside the window. */
-async function renew(deps: MemberVerbDeps, force: boolean): Promise<RefreshStatus> {
+async function renew(deps: MemberVerbDeps, force: boolean): Promise<Renewal> {
   const report = await refreshMemberCredential(rootOf(deps), {
     mycoHome: homeOf(deps), budget: unboundedBudget(), force,
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
     ...(deps.now === undefined ? {} : { now: deps.now }),
   });
-  return report.status;
+  return report;
 }
 
 /** Whether the registry records this root's credential as finished: a terminal refusal no renewal asks past. */
@@ -121,7 +123,7 @@ const budgetOf = (deps: MemberVerbDeps): RequestBudget => ({
 });
 
 /** One renewal policy for project and Deployment requests, with the credential's own single writer. */
-function renewedCredential<T extends { token: string; serverUrl?: string }>(initial: T, source: CredentialSource, load: () => T | null, rotate: () => Promise<RefreshStatus>, ended: () => boolean, allowRenewal = true) {
+function renewedCredential<T extends { token: string; serverUrl?: string }>(initial: T, source: CredentialSource, load: () => T | null, rotate: () => Promise<Renewal>, ended: () => boolean, allowRenewal = true) {
   let record = initial;
   let renewedAfterRefusal = false;
   return {
@@ -131,12 +133,12 @@ function renewedCredential<T extends { token: string; serverUrl?: string }>(init
       if (first.ok || first.error.code !== 'unauthorized' || source !== 'registry' || renewedAfterRefusal || !allowRenewal) return first;
       renewedAfterRefusal = true;
       const presented = record.token;
-      const status = await rotate();
+      const { status, unanswered } = await rotate();
       const next = load();
       if (next === null || next.token === presented) {
         return { ok: false, error: { code: 'unauthorized', message: RENEWAL_TERMINAL.includes(status) || ended()
           ? `the Deployment refused this machine's credential and it cannot be renewed — ${rejoinHint(record.serverUrl)}`
-          : `the Deployment refused this machine's credential and it could not be renewed yet (${status}); try again shortly` } };
+          : `the Deployment refused this machine's credential and it could not be renewed yet (${status}); try again shortly`, ...(unanswered?.hold === undefined ? {} : { hold: unanswered.hold }) } };
       }
       record = next;
       return attempt(record);
@@ -170,7 +172,7 @@ export async function openDeploymentRequests(source: CredentialSource, deps: Mem
   };
   let record = load();
   if (record === null) return failure(source === 'env' ? `set a valid ${ENV_MEMBER_TOKEN}` : 'the selected Deployment membership is missing or unreadable; sign in with myco login');
-  const rotate = async (force: boolean) => (await refreshMembership(serverUrl, { mycoHome: home, budget, force, fetch: deps.fetch, now: deps.now })).status;
+  const rotate = (force: boolean): Promise<Renewal> => refreshMembership(serverUrl, { mycoHome: home, budget, force, fetch: deps.fetch, now: deps.now });
   const allowRenewal = deps.renew !== false && snapshot === undefined;
   if (source === 'registry' && allowRenewal) { await rotate(false); record = load(); }
   if (record === null) return failure('the selected Deployment membership could not be read after renewal');

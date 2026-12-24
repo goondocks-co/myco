@@ -40,7 +40,7 @@ import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
-import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
+import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readDeploymentMembership, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
 
 export const AUTO_JOIN_DIRNAME = 'auto-join';
@@ -182,13 +182,8 @@ export interface AutoJoinState {
   attemptAt: number;
   /** When the next attempt is due, after a miss: backed off while the same miss repeats under the same settings. */
   nextAttemptAt?: number;
-  /** Why the Deployment could not answer the last attempt, where it took nothing for now: what is held here waits for it without an end date. */
+  /** Why the Deployment could not answer the last attempt, where it took nothing for now. */
   hold?: ServerHold;
-  /** When the hold that stands began. */
-  heldSince?: number;
-  /** How long holds that ended lasted, all told, and when the last of them did. */
-  heldMs?: number;
-  answeredAt?: number;
   /** How many attempts in a row came to the same miss under the same settings. */
   repeats?: number;
   /** Where the settings the attempt read placed the repository, and what they told it to connect to: a hook whose cached settings disagree tries again at once. */
@@ -609,26 +604,13 @@ export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'w
     && !askedAbout(state, machineAutoJoinLeaves(state.serverUrl, mycoHome), mycoHome) ? 'quiet' : null;
 }
 
-/** What an attempt leaves of the holds this repository met: one begins, stands or ends with what it found. */
-export function holdAfter(previous: AutoJoinState | null, hold: ServerHold | undefined, now: number): Pick<AutoJoinState, 'hold' | 'heldSince' | 'heldMs' | 'answeredAt'> {
-  const { heldSince, heldMs = 0, answeredAt } = previous ?? {};
-  if (hold !== undefined) return { hold, heldSince: heldSince ?? now, heldMs, answeredAt };
-  return heldSince === undefined ? { heldMs, answeredAt } : { heldMs: heldMs + Math.max(0, now - heldSince), answeredAt: now };
-}
-
-/** How much of the time since `createdAt` holds that have ended kept the Deployment from answering. */
-export function heldTimeSince(state: AutoJoinState | null, createdAt: number): number {
-  return Math.min(state?.heldMs ?? 0, Math.max(0, (state?.answeredAt ?? 0) - createdAt));
-}
-
-/** When an attempt a hold kept the Deployment from answering is made again; undefined once it answers, or where none was made. */
-export function heldAttemptAt(state: AutoJoinState | null): number | undefined {
-  return state?.hold === undefined ? undefined : state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS;
-}
+/** When a repository that did not join is tried again: at once under a clock set back past the last attempt. */
+export const attemptDueAt = (state: Pick<AutoJoinState, 'attemptAt' | 'nextAttemptAt'>, now: number): number =>
+  now < state.attemptAt ? now : state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS;
 
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */
 export function autoJoinDue(state: AutoJoinState | null, now: number): boolean {
-  return state === null || (state.outcome !== 'joined' && now >= (state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS));
+  return state === null || (state.outcome !== 'joined' && now >= attemptDueAt(state, now));
 }
 
 /** The longest an attempt that keeps missing waits for the next. */
@@ -687,7 +669,15 @@ export function joinStanding(root: string, rootKey: string, serverUrl: string, m
 }
 
 /** A repository a hook asked the helper to try joining, when, and for which Deployment. */
-export interface JoinRequest { root: string; rootKey: string; at: number; serverUrl?: string }
+export interface JoinRequest {
+  root: string; rootKey: string; at: number; serverUrl?: string;
+  /** The member signed in when it was asked: another member's login does not make it. Absent where that was not known. */
+  memberId?: string;
+}
+
+/** Whether what `owner` asked for or captured is for a login of `memberId` to send: the member counts, whatever its token; one that is not known is anyone's. */
+export const sameMember = (owner: string | undefined, memberId: string | undefined): boolean =>
+  owner === undefined || memberId === undefined || owner === memberId;
 
 function verifiedRootRecord<T extends { root: string; rootKey: string }>(value: T, file: string, label: string, mycoHome: string): T[] {
   const physical = canonicalPath(value.root);
@@ -706,7 +696,7 @@ export function requestJoin(root: string, rootKey: string, serverUrl: string, my
   if (rootKey !== rootKeyFor(root, mycoHome)) throw new Error('Join request repository identity mismatch');
   const file = requestPath(rootKey, mycoHome, serverUrl);
   ensureMemberDir(path.dirname(file), mycoHome);
-  writePrivateFileAtomic(file, `${JSON.stringify({ root: canonicalPath(root), rootKey, at: now, serverUrl: deploymentUrl(serverUrl) })}\n`);
+  writePrivateFileAtomic(file, `${JSON.stringify({ root: canonicalPath(root), rootKey, at: now, serverUrl: deploymentUrl(serverUrl), memberId: readDeploymentMembership(serverUrl, mycoHome)?.memberId })}\n`);
 }
 
 /** Every repository waiting for an attempt, the oldest asked first. */

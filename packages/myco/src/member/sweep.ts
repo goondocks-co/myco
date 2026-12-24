@@ -13,6 +13,7 @@ import { kickHelper, type KickOutcome } from './helper.js';
 import { listRoutingEntries, routingKey, type MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
+import { heldJoinsWait } from './pending.js';
 import { autoJoinDir, awaitingProjectDue, JOIN_BUCKET, listAutoJoinStates, needsReportMaintenance } from './auto-join.js';
 import { assertMemberPathContained } from './store.js';
 
@@ -20,11 +21,6 @@ import { assertMemberPathContained } from './store.js';
 export const SWEEP_INTERVAL_MS = 10 * 60_000;
 /** Written in a project's spool when a sweep kicks it: the kick's time, as the file's own. */
 export const HELPER_SWEPT_FILE = 'helper.swept';
-
-/** Whether a project's spool holds work no helper has delivered: records in a journal, or transcripts behind. */
-function holdsWork(spool: MemberSpool): boolean {
-  return spool.sessionIds().length > 0 || spool.transcriptBacklogIds().length > 0;
-}
 
 function sweptRecently(dir: string, now: number): boolean {
   try {
@@ -53,7 +49,7 @@ export function kickWaitingProjects(mycoHome: string, self: MemberRoutingIdentit
     if (typeof self !== 'string' && key === routingKey(self)) continue;
     const { projectId, serverUrl } = route;
     const spool = new MemberSpool(route, { mycoHome });
-    if (!fs.existsSync(spool.dir) || !holdsWork(spool) || !spool.shouldDial(now(), false) || sweptRecently(spool.dir, now())) continue;
+    if (!fs.existsSync(spool.dir) || !spool.holdsWork() || !spool.shouldDial(now(), false) || sweptRecently(spool.dir, now())) continue;
     markSwept(spool.dir, now());
     kicked.push({ projectId, outcome: kickHelper({ projectId, serverUrl, mycoHome, reason: 'capture', spawn: opts.spawn, now }) });
   }
@@ -62,7 +58,8 @@ export function kickWaitingProjects(mycoHome: string, self: MemberRoutingIdentit
   if (typeof self !== 'string' && fs.existsSync(joinDir) && !sweptRecently(joinDir, now())) {
     assertMemberPathContained(joinDir, mycoHome);
     markSwept(joinDir, now());
-    if (listAutoJoinStates(mycoHome).some(needsReportMaintenance) || awaitingProjectDue(mycoHome, now())) {
+    if (listAutoJoinStates(mycoHome).some(needsReportMaintenance) || awaitingProjectDue(mycoHome, now())
+      || heldJoinsWait({ mycoHome, now: now() })) {
       kicked.push({ projectId: JOIN_BUCKET, outcome: kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: opts.spawn, now }) });
     }
   }

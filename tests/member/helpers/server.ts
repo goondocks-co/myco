@@ -36,6 +36,8 @@ export interface MemberRig {
   rows: (table: string) => number;
   /** A second member token in the same project under another machine. */
   otherMachine: () => Promise<{ token: string; tokenId: string }>;
+  /** Another token of the rig's own member and machine, as a later sign-in gets one. */
+  renewedToken: () => Promise<{ token: string; tokenId: string }>;
 }
 
 /**
@@ -107,6 +109,7 @@ export async function memberRig(opts: { now?: number; projectId?: string; machin
       return res.json() as Promise<Record<string, unknown>>;
     },
     rows: (table) => count(env.sqlite, table),
+    renewedToken: () => issueMemberToken(env.db, { memberId: `mem_${machineId}`, machineId }, now),
     otherMachine: () => issueMemberToken(env.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now),
   };
 }

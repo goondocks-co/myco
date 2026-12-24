@@ -9,7 +9,7 @@ import {
   noticeOnce, queueImport, readAutoJoinState, recordSessionSeen, requestJoin, unreportedSessions, writeAutoJoinState,
 } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listPending, pendingDir, pendingSpool, PENDING_TTL_MS } from '@myco/member/pending.js';
+import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS } from '@myco/member/pending.js';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -78,6 +78,7 @@ describe('pending capture destination', () => {
     const now = PENDING_TTL_MS + 10;
     for (const [serverUrl, sessionId] of [[FIRST, 'first'], [SECOND, 'second']] as const) {
       appendPending({ ...repo, serverUrl }, sessionId, [event(sessionId)], undefined, { mycoHome, now: 1 });
+      recordJoinEvidence([repo.rootKey], serverUrl, 'answered', { mycoHome, now: 1 });
     }
     expect(listPending({ mycoHome, now }).map((entry) => entry.serverUrl)).toEqual([undefined]);
     expect(listHeldEnds(mycoHome).map((entry) => entry.serverUrl).sort()).toEqual([FIRST, SECOND]);
