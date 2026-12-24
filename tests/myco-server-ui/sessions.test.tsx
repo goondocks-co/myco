@@ -1262,7 +1262,7 @@ describe('the session reading page', () => {
         tools: { complete: true, total: 3, failed: 1, byTool: [{ toolName: 'Read', count: 2 }, { toolName: 'Bash', count: 1 }], files: ['src/read.ts'], filesNamed: 3,
           myco: [{ tool: 'myco_search', op: null, count: 1, failed: 0 }],
           failures: [{ toolCallId: 'failed-call', promptId: P1, toolName: 'Bash', mycoTool: null, mycoOp: null, inputPreview: 'npm test', inputBytes: 8,
-            inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'exit 1',
+            inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, outcome: 'failed', errorMessage: '\u001b[31m[lint error]\u001b[0m: exit 1, rows[0m]',
             durationMs: null, filesAffected: null, createdAt: NOW, orderedAt: NOW }] },
         injection: { sporeIds: ['sp1'], spores: [{ id: 'sp1', observationType: 'decision', preview: 'Shared read path' }], planIds: ['plan1'], plans: [{ planKey: 'plan1', title: 'Session audit plan' }], createdAt: NOW },
         answers: [{ id: 'empty-answer', outcome: 'empty', contextChars: 0, parts: [], skipped: ['spores:empty'], failures: [], selection: { ...emptyInjectionCounts(), sporeRawMatches: 12 }, createdAt: NOW }, { id: 'answer', outcome: 'empty', contextChars: 0, parts: [], skipped: ['spores', 'plan-nudge:no_intent'], failures: [{ contributor: 'spores', error: 'store_quota', operation: 'hydrate_spores' }], selection: emptyInjectionCounts(), createdAt: NOW }],
@@ -1286,7 +1286,7 @@ describe('the session reading page', () => {
     // The turn's tool calls in brief: its Myco call named, its failure open to read, the files it edited folded.
     const summary = within(parent).getAllByTestId('tool-use').at(-1)!;
     expect(within(summary).getByText('myco_search')).toBeTruthy();
-    expect(within(within(summary).getByRole('list', { name: 'Failed tool calls' })).getByTestId('failed-call-failed-call').textContent).toContain('exit 1');
+    expect(within(within(summary).getByRole('list', { name: 'Failed tool calls' })).getByTestId('failed-call-failed-call').textContent).toContain('[lint error]: exit 1, rows[0m]');
     expect(within(summary).getByText('1 file edited · 3 named')).toBeTruthy();
     expect(within(parent).getByText('1.2s')).toBeTruthy();
     fireEvent.click(within(parent).getByRole('button', { name: 'Myco context lookup failed' }));

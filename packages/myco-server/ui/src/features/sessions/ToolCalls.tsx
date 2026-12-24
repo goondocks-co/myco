@@ -4,6 +4,7 @@ import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 import { Button, Disclosure, ExternalLink, Skeleton } from '../../design';
 import { processedBodyUrl, useTurnToolCalls, type ToolCallRow, type ToolRollup, type ToolSummary as ToolSummaryRow } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
+import { withoutTerminalCodes } from '../../lib/terminal-text';
 import { formatBytes, formatMillis } from '../../lib/format';
 import { count } from './words';
 
@@ -32,7 +33,7 @@ function ToolCallDetail({ projectId, sessionId, row }: { projectId: string; sess
         <div className="flex flex-col gap-s1">
           <span className="t-meta font-medium text-muted">Input{row.inputBytes !== null ? ` · ${formatBytes(row.inputBytes)}` : ''}</span>
           {row.inputPreview !== null && (
-            <pre className={block}>{row.inputPreview}{row.inputTruncated ? '…' : ''}</pre>
+            <pre className={block}>{withoutTerminalCodes(row.inputPreview)}{row.inputTruncated ? '…' : ''}</pre>
           )}
           {(row.inputTruncated || row.inputBlobKey !== null) && <ExternalLink href={processedBodyUrl(projectId, { kind: 'tool-input', id: row.toolCallId, at: row.locator === undefined ? undefined : { ...row.locator, sessionId } })} className="w-fit t-small">Full input</ExternalLink>}
         </div>
@@ -40,14 +41,14 @@ function ToolCallDetail({ projectId, sessionId, row }: { projectId: string; sess
       {(row.outputPreview !== null || row.outputBlobKey !== null) && (
         <div className="flex flex-col gap-s1">
           <span className="t-meta font-medium text-muted">Output</span>
-          {row.outputPreview !== null && <pre className={block}>{row.outputPreview}</pre>}
+          {row.outputPreview !== null && <pre className={block}>{withoutTerminalCodes(row.outputPreview)}</pre>}
           {row.outputBlobKey !== null && <ExternalLink href={processedBodyUrl(projectId, { kind: 'tool-output', id: row.toolCallId })} className="w-fit t-small">Full output</ExternalLink>}
         </div>
       )}
       {row.errorMessage !== null && (
         <div className="flex flex-col gap-s1">
           <span className="t-meta font-medium text-bad">Error</span>
-          <pre className={`${block} text-bad`}>{row.errorMessage}</pre>
+          <pre className={`${block} text-bad`}>{withoutTerminalCodes(row.errorMessage)}</pre>
         </div>
       )}
     </div>
@@ -87,7 +88,7 @@ function FailedCall({ projectId, sessionId, row }: { projectId: string; sessionI
     <li data-testid={`failed-call-${row.toolCallId}`} className="flex flex-col gap-s1 rounded-control bg-bad-bg px-s3 py-s2">
       <span className="t-small font-medium text-ink">{callName(row)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
       {file !== null && <code className="t-mono break-all text-ink-2">{file}</code>}
-      {said !== null && <pre className="max-h-[256px] overflow-auto whitespace-pre-wrap break-words t-mono text-bad">{said}</pre>}
+      {said !== null && <pre className="max-h-[256px] overflow-auto whitespace-pre-wrap break-words t-mono text-bad">{withoutTerminalCodes(said)}</pre>}
       <Disclosure summary="Input and output">
         <ToolCallDetail projectId={projectId} sessionId={sessionId} row={row} />
       </Disclosure>
