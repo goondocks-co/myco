@@ -1,7 +1,7 @@
 import { GetStarted } from '../features/today/GetStarted';
 import { pendingDeviceCode } from '../lib/pending-device';
 import { ReadState } from '../design';
-import { failureWords } from '../features/work/words';
+import { failureWords, KIND_TASKS } from '../features/work/words';
 import { type ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { ActionLink, COMPACT_QUERY, EmptyState, ErrorState, LoadingState, PHONE_QUERY, Skeleton, StatusChip } from '../design';
@@ -28,7 +28,7 @@ import { readPendingLink } from '../lib/pending-link';
 import { sessionState } from '../lib/session-state';
 import { SessionStateMark } from '../features/sessions/SessionStateMark';
 import { useRouteProject } from './route-project';
-import { CODE_MAP_SUFFIX, projectPath, runPath, UPKEEP_ADDRESS } from './nav';
+import { CODE_MAP_SUFFIX, projectPath, runPath, RUNS_PATH, UPKEEP_ADDRESS } from './nav';
 import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 /** How many of a run's spores, or of the sessions it titled, an item lists before "and N more". */
@@ -239,6 +239,9 @@ function UntitledHeading({ firstPrompt }: { firstPrompt: string | null }) {
   );
 }
 
+/** The list of one task's runs in a project. */
+const runsOf = (projectId: string, task: string): string => `${RUNS_PATH}?${new URLSearchParams({ project: projectId, task })}#runs-all`;
+
 function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scoped: boolean; projectName: (projectId: string) => string | null; work: WorkAnswer | undefined }) {
   const produced = entry.runs.filter(hasRunOutput);
   const failed = entry.runs.filter((run) => run.result === 'failed');
@@ -263,7 +266,7 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
         <span className="min-w-0">
           <span className={cn('font-medium', tone === 'bad' ? 'text-ink' : 'text-ink-2')}>
             {mapLinked ? <TitleLink inline to={`${projectPath(entry.projectId)}${CODE_MAP_SUFFIX}`}>{headline}</TitleLink>
-              : single !== null ? <TitleLink inline to={runAt(single.id)}>{headline}</TitleLink> : headline}
+              : <TitleLink inline to={single !== null ? runAt(single.id) : runsOf(entry.projectId, KIND_TASKS[entry.kind])}>{headline}</TitleLink>}
           </span>
           {map !== null && <span><span aria-hidden className="mx-s2">·</span>now at {map.branch} @ {map.commit.slice(0, 7)}</span>}
           {!scoped && <span><span aria-hidden className="mx-s2">·</span><span className="whitespace-nowrap" data-in-project="">in {projectName(entry.projectId) ?? 'a project'}</span></span>}
@@ -290,17 +293,6 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
             key: session.sessionId,
             text: sessionHeadingText(session),
             to: `${projectPath(session.projectId)}/sessions/${encodeURIComponent(session.sessionId)}`,
-          }))}
-        />
-      )}
-      {entry.kind === 'card' && single === null && (
-        <NestedLines
-          label="Turn-card runs"
-          total={entry.runs.length}
-          lines={entry.runs.slice(0, NESTED_SHOWN).map((run) => ({
-            key: run.id,
-            text: clockWords(run.at ?? entry.at),
-            to: runAt(run.id),
           }))}
         />
       )}

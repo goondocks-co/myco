@@ -253,7 +253,7 @@ describe('Today', () => {
     expect(rows[0]).toContain('Live');
     expect(rows[0]).toContain('Canopy parity verified');
     expect(rows[1]).toContain('Myco learned 2 spores from 3 sessions');
-    expect(rows[2]).toContain('Myco titled 2 sessions');
+    expect(rows[2]).toContain('Myco titled and summarized 2 sessions');
     expect(rows[3]).toContain('Checkout errors rewritten');
     expect(rows[4]).toContain('Myco learned 5 spores from 4 sessions');
     expect(rows[5]).toContain('Myco couldn’t update the code map');
@@ -312,7 +312,7 @@ describe('Today', () => {
       'and 2 more',
     ]);
     expect(within(list).queryByText('A spore an agent saved during a session.')).toBeNull();
-    const titled = within(list).getByText('Myco titled 2 sessions').closest('li')!;
+    const titled = within(list).getByText('Myco titled and summarized 2 sessions').closest('li')!;
     expect(within(titled).getByRole('link', { name: 'Checkout errors rewritten' }).getAttribute('href')).toBe(`/p/${P_ATLAS}/sessions/1c7a1a66-9b47-5e1f-8d2c-7c2e1e4a3b22`);
     expect(within(titled).getByText('and 1 more')).toBeTruthy();
   });
@@ -641,7 +641,7 @@ describe('Today', () => {
   it('folds card runs and names both curation outcomes while keeping unchanged title checks out of their group', async () => {
     const titled = Array.from({ length: 4 }, (_, i) => run({ id: `titled-${i}`, kind: 'title', task: 'title-summary', at: NOW - HOUR - i * MINUTE, outcome: { spores: 0, sessions: 1, maps: 0 } }));
     const unchanged = Array.from({ length: 4 }, (_, i) => run({ id: `unchanged-${i}`, kind: 'title', task: 'title-summary', result: 'unchanged', at: NOW - HOUR - (i + 4) * MINUTE }));
-    expect(workHeadline('title', [...titled, ...unchanged])).toBe('Myco titled 4 sessions');
+    expect(workHeadline('title', [...titled, ...unchanged])).toBe('Myco titled and summarized 4 sessions');
     const cards = [0, 1].map(i => run({ id: `card-${i}`, kind: 'card', task: 'turn-cards', at: NOW - i * MINUTE }));
     const curated = [
       run({ id: 'spore-decision', kind: 'spore-curation', task: 'curate-spores' }),
@@ -650,10 +650,12 @@ describe('Today', () => {
     server(day({ work: { ...WORK, timeline: [...titled, ...unchanged, ...cards, ...curated] }, spores: { spores: [], total: 0 } }));
     mount('/');
     const list = await timeline();
-    const group = within(list).getByText('Myco titled 4 sessions').closest('li')!;
-    expect(group.textContent).toContain('and 4 more');
-    expect(group.textContent).not.toContain('and 8 more');
-    expect(within(list).getAllByText('Myco wrote session turn cards in 2 runs')).toHaveLength(1);
+    const group = within(list).getByText('Myco titled and summarized 4 sessions').closest('li')!;
+    // None of the titled sessions is among the day's, so no row follows the line.
+    expect(within(group).queryByRole('list')).toBeNull();
+    const summarized = within(list).getByRole('link', { name: 'Myco summarized session turns in 2 runs' });
+    expect(summarized.getAttribute('href')).toBe(`/work/history?project=${P_MYCO}&task=turn-cards#runs-all`);
+    expect(within(summarized.closest('li')!).queryByRole('list')).toBeNull();
     expect(within(list).getByRole('link', { name: 'Myco curated overlapping spores' })).toBeTruthy();
     expect(within(list).getByRole('link', { name: 'Myco curated stale plans' })).toBeTruthy();
   });
