@@ -5,6 +5,7 @@
  * machines and repositories leading to their pages, and everything else folded
  * under Advanced.
  */
+import { agentsServer, CURRENT_CAPABILITIES } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { hostedStorage } from '../helpers/storage-answer';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
@@ -16,7 +17,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { ADVANCED_FOLDS, LEAF_FIELDS, LEAF_GROUPS, groupsOf } from '../../packages/myco-server/ui/src/features/admin/settings/catalogue';
-import { agentListRefusal, deadlineWords, LeafControl, savedWords, WORKER_AGENTS } from '../../packages/myco-server/ui/src/features/admin/settings/LeafControl';
+import { deadlineWords, LeafControl, savedWords } from '../../packages/myco-server/ui/src/features/admin/settings/LeafControl';
 import { isRetired } from '../../packages/myco-server/ui/src/features/admin/settings/retired';
 import { effectiveSettings } from '../../packages/myco-server/src/core/settings-policies';
 import { sqliteEnv } from '../myco-server/helpers/fixtures';
@@ -30,6 +31,7 @@ const taskName = (task: string): string => TASK_WORDS[task as RetainedTask].name
 import { rawIdsIn } from '../helpers/raw-ids';
 import { settingsMoving } from '../../packages/myco-server/ui/src/hooks/use-settings';
 import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, type EmbeddingSwitchStatus, type QuickJobsModelOption } from '../../packages/myco-shared/src/settings-contract';
+import { SECRET_SLOTS } from '../../packages/myco-shared/src/secret-slots';
 import { formatUsd } from '../../packages/myco-server/ui/src/lib/format';
 
 const ADA = 'mem_q3Vb8xRk2LmT7wYz';
@@ -119,15 +121,6 @@ const secrets = (anthropicConfigured: boolean) => ({ secrets: [
   { name: 'openai', configured: false, readable: true, maskedValue: null, kind: null, updatedAt: null, updatedBy: null },
   { name: 'openrouter', configured: false, readable: true, maskedValue: null, kind: null, updatedAt: null, updatedBy: null },
 ] });
-type Choice = 'own' | 'stored' | null;
-/** `GET /api/runners/agents`: each agent offered, with the runners offering it and what each pays with, and the agent each uses today. */
-const payers = (agents: Array<{ agent: string; storedUsable?: boolean; runners: Array<[id: string, name: string, choice: Choice]> }>, today: Array<[id: string, name: string, agent: string | null]> = []) => ({
-  agents: agents.map(({ agent, storedUsable = false, runners }) => ({ agent, storedUsable, runners: runners.map(([id, name, choice]) => ({ id, name, choice })) })),
-  today: today.map(([id, name, agent]) => ({ id, name, agent })),
-  fixed: [{ agent: 'claude-code', tasks: ['curate-spores', 'curate-plans'] }],
-});
-/** One runner offering the agents whose model sizes Models lists, each paid by its own sign-in. */
-const ONE_RUNNER = payers(['claude-code', 'codex', 'opencode'].map((agent) => ({ agent, runners: [['rn_mini', 'homelab-mini', 'own'] as [string, string, Choice]] })), [['rn_mini', 'homelab-mini', 'claude-code']]);
 const TITLING = { scheduledTasksEnabled: true, backfillEnabled: true, runsPerDay: 24, intervalSeconds: 900, directCallsPerMinute: null, runIn: ['active', 'idle'], overlap: 'queue', enabled: true, building: false, remaining: 12, owed: 0, usedToday: 3, inFlight: 1, completedToday: 2, failedToday: 0, waiting: null };
 
 interface Sent { method: string; path: string; body: unknown; headers: Record<string, string> }
@@ -166,7 +159,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/decision-models': () => Response.json({ answering: null, askedAgain: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
   '/api/titling-backfill': () => Response.json(TITLING),
-  '/api/runners/agents': () => Response.json(ONE_RUNNER),
+  '/api/agents': () => Response.json(agentsServer('working', { now: NOW }).list()),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', retentionDays: 30, keys: [] }),
   '/api/repositories': () => Response.json({ repositories: [], cursor: null }),
   '/api/github-app/remote-projects': () => Response.json({ remotes: [], next: null }),
@@ -215,7 +208,7 @@ async function section(label: string) {
 /** The Advanced group each folded settings group sits in, by label. */
 const FOLD_OF = new Map<string, string>([
   ...LEAF_GROUPS.flatMap((g) => (g.fold === undefined ? [] : [[g.label, ADVANCED_FOLDS.find((f) => f.id === g.fold)!.label] as [string, string]])),
-  ['Size of each job', 'Model sizes'],
+  ['Size of each job', ADVANCED_FOLDS.find((f) => f.id === 'pace')!.label],
 ]);
 /** A settings group's card by its label, opening its fold under Advanced first where it is folded. */
 const group = (label: string) => waitFor(() => {
@@ -248,7 +241,7 @@ describe('Settings, in seven sections', () => {
       }),
       '/api/settings/agent.tasks': () => Response.json({ applied: true }),
     }));
-    mount('/settings/advanced#model-sizes');
+    mount('/settings/advanced#pace');
     const editor = within(await group('Size of each job'));
     const labels = OUTCOME_TASKS.map((task) => editor.getByRole('combobox', { name: new RegExp(`^${taskName(task)} size(?::|$)`) }));
     expect(labels).toHaveLength(OUTCOME_TASKS.length);
@@ -259,8 +252,6 @@ describe('Settings, in seven sections', () => {
     fireEvent.click(editor.getByRole('button', { name: 'Reset Title and summarize sessions size' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PATCH', path: '/api/settings/agent.tasks', body: { task: 'title-summary', tier: null } });
-    expect(LEAF_GROUPS.filter((g) => g.fold === 'model-sizes')[0]?.id).toBe('claude-profile');
-    expect(LEAF_GROUPS.findIndex((group) => group.id === 'claude-profile')).toBeLessThan(LEAF_GROUPS.findIndex((group) => group.id === 'codex-profile'));
   });
 
   it('offers a whole-document reset when task overrides are malformed', async () => {
@@ -271,7 +262,7 @@ describe('Settings, in seven sections', () => {
       }),
       '/api/settings/agent.tasks': () => Response.json({ applied: true }),
     }));
-    mount('/settings/advanced#model-sizes');
+    mount('/settings/advanced#pace');
     const editor = within(await group('Size of each job'));
     expect(editor.queryByRole('button', { name: 'Reset Title and summarize sessions size' })).toBeNull();
     fireEvent.click(editor.getByRole('button', { name: 'Reset task overrides' }));
@@ -279,28 +270,9 @@ describe('Settings, in seven sections', () => {
     expect(sent[0]).toMatchObject({ method: 'DELETE', path: '/api/settings/agent.tasks' });
   });
 
-  it('shows an invalid stored profile value and its reset remedy', async () => {
-    const leaf = 'agent.effort_map.codex.high';
-    const { sent } = server(base({
-      '/api/settings': () => Response.json({
-        ...leaves({ [leaf]: { value: 'impossible' } }),
-        leaves: leaves({ [leaf]: { value: 'impossible' } }).leaves.map((row) => row.leaf === leaf
-          ? { ...row, source: 'invalid', state: 'invalid', error: 'invalid_value', remedy: 'Stored value is invalid. Correct it or reset this setting.' } : row),
-      }),
-      [`/api/settings/${leaf}`]: () => Response.json({ applied: true }),
-    }));
-    mount('/settings/advanced#model-sizes');
-    await group('Codex model sizes');
-    expect(statusOf(leaf)).toContain('stored value does not apply');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear the stored value for Large jobs effort' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'DELETE', path: `/api/settings/${leaf}` });
-  });
-
   it('shows the API effective value and neutral reason on each settings section, with one clear action', async () => {
     const changed = {
       'cortex.spores.inject_on_prompt_submit': { stored: false, effective: true, state: 'invalid', source: 'default', reason: 'The stored switch is invalid; spores are served.' },
-      'agent.reasoning_map.claude-code.low': { stored: 'old-model', effective: 'haiku', state: 'not-applicable', source: 'default', reason: 'The stored model is unavailable; Haiku runs.' },
       'import.window_days': { stored: 99, effective: 7, state: 'inactive', source: 'task-override', reason: 'Importing past sessions is off.' },
       'backup.auto_interval_hours': { stored: 99, effective: 6, state: 'invalid', source: 'default', reason: 'The stored cadence is invalid; backups use six hours.' },
     };
@@ -317,7 +289,6 @@ describe('Settings, in seven sections', () => {
     expect(screen.getByText(/Each hosted backup pauses database requests/).textContent).toContain('larger databases take longer');
     for (const [leaf, words] of [
       ['cortex.spores.inject_on_prompt_submit', 'This setting is on'],
-      ['agent.reasoning_map.claude-code.low', 'Myco uses haiku'],
       ['import.window_days', 'When active, Myco uses 7 days'],
       ['backup.auto_interval_hours', 'Myco uses 6 hours'],
     ]) {
@@ -356,7 +327,7 @@ describe('Settings, in seven sections', () => {
         return Response.json({ applied: true });
       },
     }));
-    mount('/settings/advanced#model-sizes');
+    mount('/settings/advanced#pace');
     const editor = within(await group('Size of each job'));
     expect(editor.getByText('Changed for this task')).toBeTruthy();
     document = {
@@ -380,31 +351,12 @@ describe('Settings, in seven sections', () => {
     await waitFor(() => expect(statusOf('task-tier-title-summary')).toBe('Declared size'));
   });
 
-  it('edits a tier model and resets that leaf alone', async () => {
-    const model = 'agent.reasoning_map.claude-code.low';
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves({ [model]: { value: 'sonnet', updatedBy: ADA, updatedAt: NOW } })),
-      [`/api/settings/${model}`]: () => Response.json({ applied: true }),
-    }));
-    mount('/settings/advanced#model-sizes');
-    const tiers = within(await group('Claude Code model sizes'));
-    const input = tiers.getByLabelText('Small jobs model');
-    expect((input as HTMLInputElement).value).toBe('sonnet');
-    fireEvent.change(input, { target: { value: 'haiku' } });
-    fireEvent.blur(input);
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: `/api/settings/${model}`, body: { value: 'haiku' } });
-    fireEvent.click(tiers.getByRole('button', { name: 'Clear the stored value for Small jobs model' }));
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({ method: 'DELETE', path: `/api/settings/${model}` });
-  });
-
   it('lists the sections as one strip of tabs, each at its own address, the first current on /settings', async () => {
     server(base());
     mount('/settings');
     const nav = await sectionsNav();
     const links = within(nav).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['Myco’s work', 'People and machines', 'Repositories', 'Models', 'Connections', 'Storage', 'Advanced']);
+    expect(links.map((a) => a.textContent)).toEqual(['Agents', 'People and machines', 'Repositories', 'Titles and search', 'Connections', 'Storage', 'Advanced']);
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/storage', '/settings/advanced']);
     expect(links[0]!.getAttribute('aria-current')).toBe('page');
     // The strip never wraps: it scrolls in its own box.
@@ -412,7 +364,7 @@ describe('Settings, in seven sections', () => {
     await section('Advanced');
     expect(location()).toBe('/settings/advanced');
     expect(await group('Backups')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Should Myco work on its own?' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Who does Myco’s work' })).toBeNull();
   });
 
   it('shows how full the database is, says why a figure is unknown, and dates what it shows when a refresh fails', async () => {
@@ -427,9 +379,10 @@ describe('Settings, in seven sections', () => {
     expect(now().textContent).toContain('Limit unknown. Cloudflare does not tell this server which plan it is on.');
     expect(screen.getByRole('group', { name: 'Space by kind of record' }).textContent).toContain('Captured eventsAbout 210 MB · 50%SearchSome of its tables are not counted.At least about 105 MB · 25%');
     expect(screen.getByRole('group', { name: 'Space by project' }).textContent).toContain('Project XAbout 252 MB · 60%');
-    expect(screen.getByRole('group', { name: 'Rows a day' }).textContent).toContain('Rows readLimit Unknown · used today Unknown');
+    expect(document.body.textContent).not.toContain('Rows a day');
+    expect(statusOf('storage.plan')).toContain('Not chosen yet. Choose Free or Paid');
     fail = true;
-    fireEvent.click(within(await group('Which plan is this server on?')).getByRole('combobox', { name: /^Cloudflare plan/ }));
+    fireEvent.click(within(await group('Which Cloudflare plan are you on?')).getByRole('combobox', { name: /^Cloudflare plan/ }));
     fireEvent.click(await screen.findByRole('option', { name: 'Workers Free' }));
     // The plan is saved, but the figures beside it are the earlier ones: they are dated, with a way to read them again.
     const kept = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-read-stale]'); if (found === null) throw new Error('not said yet'); return found; });
@@ -479,7 +432,7 @@ describe('Settings, in seven sections', () => {
     expect(new Set(LEAF_GROUPS.map((g) => g.id)).size).toBe(LEAF_GROUPS.length);
     for (const g of LEAF_GROUPS) expect(SECTION_LABEL[g.section]).toBeDefined();
     for (const id of ['people', 'repositories', 'connections'] as const) expect(groupsOf(id)).toEqual([]);
-    for (const id of ['work', 'models', 'advanced'] as const) expect(groupsOf(id).length).toBeGreaterThan(0);
+    for (const id of ['agents', 'models', 'advanced'] as const) expect(groupsOf(id).length).toBeGreaterThan(0);
     for (const g of LEAF_GROUPS) expect({ group: g.id, folded: g.fold !== undefined }).toEqual({ group: g.id, folded: g.section === 'advanced' });
   });
 
@@ -561,7 +514,7 @@ describe('Settings, in seven sections', () => {
 
   it('keeps a switch from starting when the server cannot estimate it, and says so', async () => {
     const { sent } = server(base({
-      '/api/embedding/switch/estimate': () => Response.json({ applied: false, reason: 'invalid_value', leaf: 'embedding.model', detail: 'No OpenRouter key is stored. Add one under Provider keys' }, { status: 400 }),
+      '/api/embedding/switch/estimate': () => Response.json({ applied: false, reason: 'invalid_value', leaf: 'embedding.model', detail: 'No OpenRouter key is stored. Add one under Connections' }, { status: 400 }),
     }));
     mount('/settings/models#embedding');
     await waitFor(() => expect(statusOf('embedding.model')).toContain('Choosing another model offers to switch search to it'));
@@ -569,7 +522,7 @@ describe('Settings, in seven sections', () => {
     await pick('Embedding model', 'baai/bge-m3 · 1024 dimensions · rebuilds search');
     fireEvent.click(within(await waitFor(() => found('[data-embedding-offer]'))).getByRole('button', { name: 'Switch to this model' }));
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog.textContent).toContain('No OpenRouter key is stored. Add one under Provider keys.'));
+    await waitFor(() => expect(dialog.textContent).toContain('No OpenRouter key is stored. Add one under Connections.'));
     expect((within(dialog).getByRole('button', { name: 'Switch to this model' }) as HTMLButtonElement).disabled).toBe(true);
     expect(sent.map((r) => r.path)).toEqual(['/api/embedding/switch/estimate']);
   });
@@ -651,7 +604,7 @@ describe('Settings, in seven sections', () => {
   });
 
   it('shows a paused switch with its reason and resumes it', async () => {
-    const paused = { ...BUILDING, state: 'paused' as const, reason: 'The new model\'s provider turned down its key (HTTP 401). Check the key under Provider keys, then resume.' };
+    const paused = { ...BUILDING, state: 'paused' as const, reason: 'The new model\'s provider turned down its key (HTTP 401). Check the key under Connections, then resume.' };
     const { sent } = server(base({
       '/api/settings': () => Response.json({ ...leaves(), embedding: { ...HOSTED_CHOICES, switch: paused } }),
       [`/api/embedding/switch/${BUILDING.id}/resume`]: () => Response.json({ applied: true, switch: BUILDING }),
@@ -752,47 +705,6 @@ describe('Settings, in seven sections', () => {
     expect(sent[0]).toMatchObject({ path: '/api/settings/agent.tasks', body: { value: { 'title-summary': { harness: 'codex' } } } });
   });
 
-  it('keeps the fallback agents in order, and saves a list only of agents a machine can run, each once', async () => {
-    const held = { value: ['bogus', 'codex'] as unknown[] };
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves({ 'worker.harness_fallback': { value: held.value, updatedBy: ADA, updatedAt: NOW } })),
-      '/api/settings/worker.harness_fallback': (init) => { held.value = JSON.parse(String(init!.body)).value; return Response.json({ applied: true }); },
-    }));
-    mount('/settings/models#workers');
-    const list = await screen.findByRole('list', { name: 'Backup agents' });
-    expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('data-agent'))).toEqual(['bogus', 'codex']);
-    expect(list.textContent).toContain('bogus (not an agent a machine can run)');
-    // A change that keeps the unknown entry is refused before it leaves.
-    fireEvent.click(screen.getByRole('button', { name: 'Move Codex up' }));
-    await waitFor(() => expect(statusOf('worker.harness_fallback')).toBe('Not an agent a machine can run: bogus.'));
-    expect(sent).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove bogus' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ path: '/api/settings/worker.harness_fallback', body: { value: ['codex'] } });
-    await pick('Add to backup agents', 'Claude Code');
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({ body: { value: ['codex', 'claude-code'] } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Move Claude Code up' }));
-    await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toMatchObject({ body: { value: ['claude-code', 'codex'] } });
-    // Removing the last one is no backup; the row shows the list and nothing about stored values.
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Claude Code' }));
-    await waitFor(() => expect(sent).toHaveLength(4));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove Claude Code' })).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Codex' }));
-    await waitFor(() => expect(sent).toHaveLength(5));
-    expect(sent[4]).toMatchObject({ body: { value: [] } });
-    expect((await screen.findByRole('list', { name: 'Backup agents' })).textContent).toBe('No backup.');
-    expect((list.closest('[data-setting]') as HTMLElement).textContent).not.toMatch(/stored value|Clear|restores/i);
-  });
-
-  it('refuses a fallback list with an unknown agent or one listed twice, by the same agents the server opens a key for', () => {
-    expect(WORKER_AGENTS).toEqual(['claude-code', 'codex', 'opencode', 'antigravity']);
-    expect(agentListRefusal(['codex', 'opencode'])).toBeNull();
-    expect(agentListRefusal(['codex', 'codex'])).toBe('Each agent can be listed once.');
-    expect(agentListRefusal(['codex', 7])).toBe('Not an agent a machine can run: 7.');
-  });
-
   it('adds and removes a path the code map leaves out, writing the whole list to its leaf', async () => {
     const { sent } = server(base({
       '/api/settings': () => Response.json(leaves({ 'cortex.canopy.exclude.patterns': { value: ['fixtures'], updatedBy: ADA, updatedAt: NOW } })),
@@ -819,7 +731,6 @@ describe('Settings, in seven sections', () => {
   it('writes each 2.0 leaf on its own and leaves every sibling reading what the server holds', async () => {
     const CONFIGURED: Record<string, unknown> = {
       'instructions.template': '# House rules',
-      'worker.harness': 'claude-code',
       'retention.raw_days': 30,
       'import.window_days': 45,
       'import.max_sessions_per_harness': 25,
@@ -854,8 +765,6 @@ describe('Settings, in seven sections', () => {
       const field = await screen.findByLabelText(label);
       expect({ leaf, value: (field as HTMLInputElement).value }).toEqual({ leaf, value: String(CONFIGURED[leaf]) });
     }
-    await section('Models');
-    expect((await screen.findByLabelText(/^Agent(?::|$)/)).textContent).toContain('Claude Code');
     expect(sent).toHaveLength(1);
   });
 
@@ -941,17 +850,17 @@ describe('older links to a Settings tab', () => {
   it('lead each tab to the section that holds its group now, at the group', () => {
     expect(oldTabTarget('secrets')).toBe('/settings/connections#credentials');
     expect(oldTabTarget('single-turn')).toBe('/settings/models#single-turn');
-    expect(oldTabTarget('workers')).toBe('/settings/models#workers');
+    expect(oldTabTarget('workers')).toBe('/settings#agents');
     expect(oldTabTarget('capabilities')).toBe('/settings/repositories#projects');
     expect(oldTabTarget('records')).toBe('/settings/advanced#records');
-    expect(oldTabTarget('agent')).toBe('/settings/models');
+    expect(oldTabTarget('agent')).toBe('/settings');
     expect(oldTabTarget('backup')).toBe('/settings/advanced#backup');
     expect(oldTabTarget('maintenance')).toBe('/settings/advanced#maintenance');
     expect(oldTabTarget('cortex')).toBe('/settings/advanced#cortex');
     expect(oldTabTarget('scheduling')).toBe('/settings#scheduling');
     expect(oldTabTarget('embedding')).toBe('/settings/models#embedding');
     expect(oldTabTarget('nope')).toBe('/settings');
-    for (const old of ['scheduling', 'limits', 'cortex', 'code-map', 'embedding', 'workers', 'backup', 'maintenance', 'records', 'import', 'advanced']) {
+    for (const old of ['scheduling', 'limits', 'cortex', 'code-map', 'embedding', 'backup', 'maintenance', 'records', 'import', 'advanced']) {
       expect({ old, group: LEAF_GROUPS.some((g) => g.id === old) }).toEqual({ old, group: true });
     }
   });
@@ -959,13 +868,18 @@ describe('older links to a Settings tab', () => {
   it('lead every older address to the place that holds its content now, and show that content', async () => {
     const byId = (id: string) => () => found(`#${CSS.escape(id)}`);
     const addresses: Array<[old: string, now: string, content: () => HTMLElement | Promise<HTMLElement>]> = [
-      ['/settings?tab=secrets', '/settings/connections#credentials', () => screen.findByRole('group', { name: 'Connections' })],
-      ['/settings/capture?tab=secrets', '/settings/connections#credentials', () => screen.findByRole('group', { name: 'Connections' })],
+      ['/settings?tab=secrets', '/settings/connections#credentials', byId('credentials')],
+      ['/settings/capture?tab=secrets', '/settings/connections#credentials', byId('credentials')],
       ['/settings/access#github-app', '/settings/repositories#github-app', byId('github-app')],
       ['/settings/connections#github-app', '/settings/repositories#github-app', byId('github-app')],
       ['/settings/access#telemetry', '/settings/connections#telemetry', byId('telemetry')],
       ['/settings#single-turn', '/settings/models#single-turn', byId('single-turn')],
-      ['/settings/advanced#agent-order', '/settings/models#workers', () => screen.findByRole('list', { name: 'Backup agents' })],
+      ['/settings/advanced#agent-order', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
+      ['/settings/models#workers', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
+      ['/settings/advanced#model-sizes', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
+      ['/settings/advanced#codex-profile', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
+      ['/settings/models#decision-models', '/settings/advanced#decision-models', byId('decision-models')],
+      ['/settings/people#runs', '/work/history#run-sign-ins', byId('run-sign-ins')],
       ['/settings/models#models-advanced', '/settings/advanced#advanced-settings', () => screen.findByRole('group', { name: 'Advanced' })],
       ['/settings#cortex', '/settings/advanced#cortex', () => screen.findByRole('switch', { name: 'Spores on every prompt' })],
       ['/settings/capture#import', '/settings/advanced#import', () => screen.findByLabelText('Reach back at most')],
@@ -1008,7 +922,7 @@ describe('older links to a Settings tab', () => {
   });
 });
 
-describe('Models', () => {
+describe('Titles and search', () => {
   it('names a decision provider this dashboard does not know, and offers no key change until the stored keys are read', async () => {
     let readable = false;
     server(base({
@@ -1017,8 +931,8 @@ describe('Models', () => {
         thresholds: [{ use: 'another_use', provider: 'nova', model: 'nova-2', itemsPerRequest: 1, requestsAtOnce: 1, threshold: 0.6, inUse: true }] }),
       '/api/secrets': () => readable ? Response.json(secrets(true)) : Response.json({ error: 'internal' }, { status: 500 }),
     }));
-    mount('/settings/models');
-    const section = await waitFor(() => { const found = document.querySelector<HTMLElement>('section#decision-models'); expect(found?.textContent).toContain('Nova by Example'); return found!; });
+    mount('/settings/advanced#decision-models');
+    const section = await waitFor(() => { const found = document.querySelector<HTMLElement>('#decision-models'); expect(found?.textContent).toContain('Nova by Example'); return found!; });
     expect(section.textContent).toContain('nova-2 · warming: asleep.');
     expect(section.textContent).toContain('another_use: 0.6 with nova-2');
     await within(section).findByRole('alert');
@@ -1075,7 +989,7 @@ describe('Models', () => {
     await waitFor(() => expect(sent.map(({ method, path, body }) => ({ call: `${method} ${path}`, body }))).toEqual([{ call: 'PUT /api/quick-jobs/answerer', body: { provider: anthropic.id } }]));
     expect(Object.keys(JSON.parse(sent[0]!.headers['if-match']!)).sort()).toEqual(['single_turn.base_url', 'single_turn.model', 'single_turn.provider']);
     await waitFor(() => expect(document.querySelector('[data-quick-jobs-help]')?.textContent)
-      .toBe('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, stored under Provider keys.'));
+      .toBe('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, listed under Connections.'));
     expect(screen.getByLabelText(/^Anthropic model(?::|$)/).textContent).toContain(anthropic.models[0]!.id);
     expect(screen.queryByLabelText('Address')).toBeNull();
     expect(statusOf('quick-jobs-provider-key')).toBe('None stored. Quick jobs need an Anthropic API key.');
@@ -1119,205 +1033,64 @@ describe('Models', () => {
     expect(screen.queryByLabelText(/^Cloudflare model(?::|$)/)).toBeNull();
   });
 
-  it('shows a backup that couldn’t take over on any runner, why, and where to set what pays for it', async () => {
-    const signedOut = 'The background service on homelab-mini has no working sign-in for Codex. A terminal there can still look signed in. Run codex login on homelab-mini. Or have Myco pay with a stored key instead, under Settings → Models → Paid by.';
-    const answer = payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }, { agent: 'codex', runners: [['rn_mini', 'homelab-mini', 'own']] }]);
-    server(base({
-      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' }, 'worker.harness_fallback': { value: ['codex'] } })),
-      '/api/runners/agents': () => Response.json({ ...answer, today: [{ id: 'rn_mini', name: 'homelab-mini', connected: true, agent: 'claude-code', work: [], chosen: [
-        { agent: 'claude-code', can: true, payer: 'own', passed: [] },
-        { agent: 'codex', can: false, passed: [{ agent: 'codex', reason: 'agent_signed_out:codex', words: signedOut }] },
-      ] }] }),
-    }));
-    mount('/settings/models#workers');
-    await waitFor(() => expect(document.querySelector('[data-agent-note]')?.textContent).toBe('Myco uses Claude Code. If it can’t run, work waits and Myco tells you. Codex can’t run on any runner now. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
-    expect(screen.getByRole('list', { name: 'Whether Codex could take over' }).textContent).toBe(`homelab-mini: can’t take over. ${signedOut}`);
-    expect(screen.getByLabelText(/^Paid by for Codex(?::|$)/)).toBeTruthy();
-  });
-
-  it('says with no agent chosen which agent each runner uses today, offers only agents runners report, and clears a choice back to no preference', async () => {
-    let held: string | null = null;
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves(held === null ? {} : { 'worker.harness': { value: held } })),
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }, { agent: 'codex', runners: [['rn_mini', 'homelab-mini', 'own']] }],
-        [['rn_mini', 'homelab-mini', 'claude-code'], ['rn_win', 'CHRISTOPHER63F5', null]])),
-      '/api/settings/worker.harness': (init) => { held = JSON.parse(String(init!.body)).value; return Response.json({ applied: true }); },
-    }));
-    mount('/settings/models');
-    const note = () => document.querySelector('[data-agent-note]')?.textContent ?? '';
-    await waitFor(() => expect(note()).toBe('No agent is chosen: each runner uses the first agent it can run. If none can run, work waits and Myco tells you.'));
-    expect(screen.getByLabelText(/^Agent(?::|$)/).textContent).toContain('No preference');
-    await waitFor(() => expect(document.querySelector('[data-setting="paid-by"]')?.textContent ?? '').toContain('For Claude Code, the agent your runners use today.'));
-    fireEvent.click(screen.getByLabelText(/^Agent(?::|$)/));
-    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['No preference', 'Claude Code', 'Codex']);
-    fireEvent.click(screen.getByRole('option', { name: 'Codex' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: 'codex' } });
-    await waitFor(() => expect(note()).toBe('Myco uses Codex. If it can’t run, work waits and Myco tells you. Merging notes and merging plans always use Claude Code; another agent can’t take them over.'));
-    await pick('Agent', 'No preference');
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({ method: 'PUT', path: '/api/settings/worker.harness', body: { value: null } });
-  });
-
-  it('sets who pays in one request for every runner offering the agent, refuses a stored key none is usable for and offers to add one, and checks whether a run could start', async () => {
-    let usable = false;
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' } })),
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', storedUsable: usable, runners: [['rn_win', 'CHRISTOPHER63F5', 'stored'], ['rn_mini', 'homelab-mini', 'own']] }])),
-      '/api/runners/sign-in': () => Response.json({ error: 'credential_unavailable' }, { status: 409 }),
-      '/api/runners/check': () => Response.json({ task: 'extract-curate', observedAt: NOW, reason: 'budget', takers: [{ agent: 'claude-code', runners: [{ id: 'rn_mini', name: 'homelab-mini' }] }] }),
-    }));
-    mount('/settings/models');
-    const list = await screen.findByRole('list', { name: 'What each runner uses for Claude Code' });
-    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['CHRISTOPHER63F5: the stored key', 'homelab-mini: its own sign-in']);
-    expect(screen.getByLabelText('Paid by').textContent).toContain('Differs by runner');
-    await pick('Paid by', 'A stored key');
-    expect((await screen.findByRole('alert')).textContent).toContain('No usable key is stored for Claude Code, so nothing was saved.');
-    expect(sent).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Replace the key' }));
-    expect((await screen.findByRole('dialog')).textContent).toContain('Replace the Anthropic key');
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    cleanup();
-    usable = true;
-    mount('/settings/models');
-    await screen.findByRole('list', { name: 'What each runner uses for Claude Code' });
-    await pick('Paid by', 'A stored key');
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'POST', path: '/api/runners/sign-in', body: { agent: 'claude-code', choice: 'stored' } });
-    expect((await screen.findByRole('alert')).textContent).toBe('Nothing was saved: no usable key is stored for Claude Code.');
-    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
-    await waitFor(() => expect(statusOf('agent-work-check')).toContain('Not now: homelab-mini could take it with Claude Code, but today’s work budget is used up'));
-    expect(sent).toHaveLength(1);
-  });
-
-  it('asks for the key when “stored key first” has none, and applies that choice once the key is saved', async () => {
-    let choice: Choice = 'own';
-    let keyed = false;
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves({ 'worker.harness': { value: 'claude-code' } })),
-      '/api/secrets': () => Response.json(secrets(keyed)),
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', storedUsable: keyed, runners: [['rn_mini', 'work-laptop', choice]] }])),
-      '/api/secrets/anthropic': () => { keyed = true; return Response.json({ name: 'anthropic', configured: true, readable: true, maskedValue: 's…0', kind: 'api-key', updatedAt: NOW, updatedBy: ADA }); },
-      '/api/runners/sign-in': (init) => { choice = JSON.parse(String(init!.body)).choice; return Response.json({ saved: true }); },
-    }));
-    const label = 'A stored key first, then the runner’s own sign-in';
-    mount('/settings/models');
-    await screen.findByRole('combobox', { name: /^Paid by/ });
-    await pick('Paid by', label);
-    expect((await screen.findByRole('alert')).textContent).toContain('No usable key is stored for Claude Code, so nothing was saved.');
-    expect(sent).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Add the key' }));
-    fireEvent.change(await screen.findByLabelText('Anthropic key'), { target: { value: SECRET } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
-    await waitFor(() => expect(sent.map((call) => call.path)).toEqual(['/api/secrets/anthropic', '/api/runners/sign-in']));
-    expect(sent[1]).toMatchObject({ body: { agent: 'claude-code', choice: 'stored-first' } });
-    await screen.findByRole('combobox', { name: `Paid by: ${label}` });
-  });
-
-  it('saves stored-first without a key and shows the runner’s fallback on Models and Connections', async () => {
-    let choice = 'own';
-    let ownReady = true;
-    const { sent } = server(base({
-      '/api/settings': () => Response.json(leaves(ownReady ? { 'worker.harness': { value: 'claude-code' } } : {})),
-      '/api/runners/agents': () => Response.json({ today: [], agents: [{
-        agent: 'claude-code', storedUsable: false, runners: [{ id: 'mini', name: 'Mini', choice }, { id: 'studio', name: 'Studio', choice }],
-        ...(choice === 'own' ? {} : { storedFailure: 'out_of_credit', ...(ownReady ? { fallbacks: [
-          { runnerId: 'mini', agent: 'claude-code', slot: 'anthropic', reason: 'out_of_credit', since: NOW },
-          { runnerId: 'studio', agent: 'claude-code', slot: 'anthropic', reason: 'out_of_credit', since: NOW },
-        ] } : { waiting: [{ runnerId: 'mini', agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] }) }),
-      }, {
-        agent: 'codex', storedUsable: false, runners: [{ id: 'desk', name: 'Desk', choice: 'stored-first' }],
-        fallbacks: [{ runnerId: 'desk', agent: 'codex', slot: 'codex', reason: 'out_of_credit', since: NOW }],
-      }] }),
-      '/api/runners/sign-in': () => { choice = 'stored-first'; return Response.json({ saved: true }); },
-    }));
-    const label = 'A stored key first, then the runner’s own sign-in';
-    mount('/settings/models');
-    await screen.findByRole('combobox', { name: /^Paid by/ });
-    await pick('Paid by', label);
-    await screen.findByRole('combobox', { name: `Paid by: ${label}` });
-    expect(sent[0]).toMatchObject({ path: '/api/runners/sign-in', body: { agent: 'claude-code', choice: 'stored-first' } });
-    const notice = await screen.findByRole('status', { name: 'Claude Code sign-in fallback' });
-    expect(notice.textContent).toContain('Mini, Studio');
-    expect(notice.textContent).toContain('Out of credit · using runners’ own sign-in');
-    expect(notice.textContent).toContain('Work continues on the runner’s own sign-in');
-    expect(screen.getByRole('status', { name: 'Codex sign-in fallback' }).textContent).toContain('Desk');
-    expect(statusOf('paid-by')).toContain('Using runners’ own sign-in');
-    cleanup();
-    mount('/settings/connections');
-    const key = within(await waitFor(() => connection('Anthropic key')));
-    await key.findByText('Out of credit', { exact: true });
-    await key.findByText(/Work continues on the runner’s own sign-in/);
-    cleanup();
-    ownReady = false;
-    mount('/settings/models');
-    await waitFor(() => expect(statusOf('paid-by')).toContain('Work that needs this key waits.'));
-    expect(screen.queryByRole('status', { name: 'Claude Code sign-in fallback' })).toBeNull();
-  });
-
-  it('points to Advanced for model sizes and keeps search on Models', async () => {
+  it('keeps quick jobs and search, and nothing about agents or who pays', async () => {
     server(base());
     mount('/settings/models');
     expect(await screen.findByRole('group', { name: 'Search' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Advanced › Model sizes' }).getAttribute('href')).toBe('/settings/advanced#model-sizes');
-    expect(document.querySelector('[data-fold]')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Quick jobs' })).toBeTruthy();
+    expect(document.querySelector('#decision-models, #workers, [data-agent-entry], [data-fold]')).toBeNull();
   });
 });
 
 describe('Advanced', () => {
-  it('folds every group with one line on what it holds and whether it was changed, and lists only the agents runners offer', async () => {
-    server(base({ '/api/settings': () => Response.json(leaves({ 'agent.reasoning_map.codex.low': { value: 'luna', updatedBy: ADA, updatedAt: NOW }, 'backup.retention.keep_weekly': { value: 4, updatedBy: ADA, updatedAt: NOW } })) }));
+  it('folds every group with one line on what it holds and whether it was changed', async () => {
+    server(base({ '/api/settings': () => Response.json(leaves({ 'backup.retention.keep_weekly': { value: 4, updatedBy: ADA, updatedAt: NOW } })) }));
     mount('/settings/advanced');
     await waitFor(() => {
       const states = Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-fold]')].map((fold) => [fold.dataset.fold, fold.querySelector('[data-fold-state]')?.textContent]));
-      expect(states).toEqual({ 'model-sizes': 'Changed by Ada just now', pace: 'All default', 'sessions-given': 'All default', 'new-and-past': 'imported sessions get titles',
+      expect(states).toEqual({ pace: 'All default', 'decision-models': 'Used only where this release says so', 'sessions-given': 'All default', 'new-and-past': 'imported sessions get titles',
         kept: 'All default', backups: 'Automatic backups off · Changed by Ada just now', upkeep: 'All default', 'owner-actions': 'Rarely needed' });
     });
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('A scheduled backup pauses the dashboard while it runs');
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('Cloudflare can also put the database back to a recent point without one.');
     expect(document.querySelector('[data-fold="kept"]')!.textContent).toContain('Captured event text moves to archive after 30 days.');
-    expect(screen.queryByLabelText('Small jobs model')).toBeNull();
-    cleanup();
-    server(base({ '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }])) }));
-    mount('/settings/advanced#model-sizes');
-    await waitFor(() => expect(document.getElementById('claude-profile')).not.toBeNull());
-    expect([...document.querySelectorAll<HTMLElement>('section[id$="-profile"]')].map((section) => section.id)).toEqual(['claude-profile']);
-    expect(screen.getByRole('group', { name: 'Size of each job' })).toBeTruthy();
   });
 });
 
 describe('Connections', () => {
-  it('lists each stored key with what it is for, its kind and what uses it, replaces one without ever showing it, and removes one only once confirmed', async () => {
+  it('lists each agent’s login once with what uses it, and a key beside it, replaced without ever showing it and removed only once confirmed', async () => {
+    const held = secrets(true);
     const { sent } = server(base({
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', storedUsable: true, runners: [['rn_mini', 'homelab-mini', 'stored']] }])),
-      '/api/secrets/anthropic': (init) => (init?.method === 'DELETE' ? Response.json({ deleted: true }) : Response.json({ name: 'anthropic', configured: true, readable: true, maskedValue: 's…0', kind: 'api-key', updatedAt: NOW, updatedBy: ADA })),
+      '/api/settings': () => Response.json({ ...leaves(), quickJobs: { ...HOSTED_QUICK_JOBS, answeredBy: 'provider', provider: 'anthropic', providers: providerChoices('readable') } }),
+      '/api/agents': () => Response.json(agentsServer('ended', { now: NOW, logins: [{ masked: 'c…9', usedBy: { entries: [], other: ['Quick jobs'] } }] }).list()),
+      '/api/secrets': () => Response.json({ secrets: held.secrets.map((row) => (row.name === 'openai' ? { ...row, configured: true, maskedValue: 'o…1', updatedAt: NOW, updatedBy: ADA } : row)) }),
+      '/api/secrets/openai': (init) => (init?.method === 'DELETE' ? Response.json({ reason: 'malformed', detail: 'This key does agent work.' }, { status: 400 }) : Response.json({ name: 'openai', configured: true, readable: true, maskedValue: 's…0', kind: null, updatedAt: NOW, updatedBy: ADA })),
     }));
     mount('/settings/connections');
-    const key = await waitFor(() => { const row = connection('Anthropic key'); expect(row.textContent).toContain('Used by homelab-mini (Claude Code).'); return row; });
-    expect(key.textContent).toContain('Claude Code and OpenCode use it for Myco’s work when you choose a stored key instead of each runner’s own sign-in; also used for quick jobs when Anthropic answers them.');
-    expect(key.textContent).toContain('Subscription token: draws on that subscription.');
+    const login = await waitFor(() => connection('Team subscription'));
+    expect(login.textContent).toContain('Used by Claude Code and quick jobs. Covered by the plan.');
+    expect(login.textContent).toContain('Claude Code’s login has ended.');
+    const label = SECRET_SLOTS.find((slot) => slot.name === 'openai')!.label;
+    const key = await waitFor(() => connection(`${label} key`));
     expect(key.textContent).toContain('saved by Ada');
-    expect(within(key).getByText('In use')).toBeTruthy();
-    expect(screen.queryByText('Codex (OpenAI) key')).toBeNull();
     fireEvent.click(within(key).getByRole('button', { name: 'Replace' }));
-    fireEvent.change(await screen.findByLabelText('Anthropic key'), { target: { value: SECRET } });
+    fireEvent.change(await screen.findByLabelText(`${label} key`), { target: { value: SECRET } });
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/secrets/anthropic', body: { value: SECRET } });
+    expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/secrets/openai', body: { value: SECRET } });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.innerHTML).not.toContain(SECRET);
-    for (const el of document.querySelectorAll('input, textarea')) expect((el as HTMLInputElement).value).not.toBe(SECRET);
-    fireEvent.click(within(connection('Anthropic key')).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(connection(`${label} key`)).getByRole('button', { name: 'Remove' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toContain('Work that needs this key waits until one is stored. A runner set to “A stored key first, then the runner’s own sign-in” that is signed in itself carries on with its own sign-in, on the account it signed in with; one that isn’t signed in waits too.');
     expect(sent).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({ method: 'DELETE', path: '/api/secrets/anthropic' });
+    expect(sent[1]).toMatchObject({ method: 'DELETE', path: '/api/secrets/openai' });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('This key does agent work.');
   });
 
   it('adds a key by first asking what kind of connection, then whose key, and keeps the dialog open with a refusal', async () => {
-    server(base({ '/api/secrets/codex': () => Response.json({ error: 'bad_request', reason: 'a key carries no line breaks' }, { status: 400 }) }));
+    server(base({ '/api/secrets/openrouter': () => Response.json({ error: 'bad_request', reason: 'a key carries no line breaks' }, { status: 400 }) }));
     mount('/settings/connections');
     fireEvent.click(await screen.findByRole('button', { name: 'Add a connection' }));
     const kinds = await screen.findByRole('list', { name: 'Kinds of connection' });
@@ -1325,8 +1098,8 @@ describe('Connections', () => {
     for (const name of [/^A model key/, /^A launcher that reports activity/, /^An agent that reads one project from outside/]) expect(within(kinds).getByRole('button', { name })).toBeTruthy();
     fireEvent.click(within(kinds).getByRole('button', { name: /^A model key/ }));
     expect(screen.queryByLabelText('Name it after the launcher')).toBeNull();
-    await pick('Whose key', 'Codex (OpenAI)');
-    fireEvent.change(await screen.findByLabelText('Codex (OpenAI) key'), { target: { value: 'x\ny' } });
+    await pick('Whose key', 'OpenRouter');
+    fireEvent.change(await screen.findByLabelText('OpenRouter key'), { target: { value: 'x\ny' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
     expect((await screen.findByRole('alert')).textContent).toBe('The server could not accept that.');
     expect(screen.getByRole('dialog')).toBeTruthy();
@@ -1485,7 +1258,7 @@ describe('Title imported sessions', () => {
     const base = { scheduledTasksEnabled: true, backfillEnabled: true, runsPerDay: 24, intervalSeconds: 900, directCallsPerMinute: null, runIn: ['active', 'idle'], overlap: 'queue' as const, enabled: true, building: false, remaining: 0, owed: 0, usedToday: 3, inFlight: 1, completedToday: 2, failedToday: 0, waiting: null };
     expect(progressWords(base)).toBe('No session that ended here is waiting for a title. No imported session is waiting for a title. Titles start while the server is in use or idle, at most once every 15 min. Today: 3 of 24 started, 1 in progress, 2 titled, 0 failed.');
     expect(progressWords({ ...base, owed: 4, remaining: 1, runsPerDay: null, runIn: ['idle'], intervalSeconds: 0, directCallsPerMinute: 10 })).toBe('4 sessions that ended here are waiting for a title; they are titled on their own. 1 imported session is waiting for a title. Titles start while the server is idle, at most 10 a minute. Today: 3 started, 1 in progress, 2 titled, 0 failed.');
-    expect(progressWords({ ...base, scheduledTasksEnabled: false, enabled: false, owed: 1 })).toBe('1 session that ended here is waiting for a title; they are titled on their own within the daily limit. No imported session is waiting for a title. Titling them is on, but runs only while Work on its own is on. Titles start while the server is in use or idle, at most once every 15 min. Today: 3 of 24 started, 1 in progress, 2 titled, 0 failed.');
+    expect(progressWords({ ...base, scheduledTasksEnabled: false, enabled: false, owed: 1 })).toBe('1 session that ended here is waiting for a title; they are titled on their own within the daily limit. No imported session is waiting for a title. Titling them is on, but runs only while “Work without being asked” is on. Titles start while the server is in use or idle, at most once every 15 min. Today: 3 of 24 started, 1 in progress, 2 titled, 0 failed.');
     expect(progressWords({ ...base, backfillEnabled: false, enabled: false, remaining: 2 })).toContain('2 imported sessions are waiting for a title. Titling imported sessions is off.');
     expect(policyWords({ runIn: ['active', 'idle', 'sleep'], intervalSeconds: 3600, directCallsPerMinute: null })).toBe('Titles start while the server is in use, idle or asleep, at most once every 60 min.');
     expect(policyWords({ runIn: [], intervalSeconds: 10, directCallsPerMinute: null })).toBe('Titles start in no state of the server, at most once every 1 min.');
@@ -1640,27 +1413,26 @@ describe('Repositories', () => {
 
 const QUEUE = { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false };
 const runner = (over: Record<string, unknown>) => ({ machineId: null, state: 'enabled', display: 'Online', connected: true, busy: null, lastCompleted: null, lastFailed: null, lastAttempted: null,
-  offers: [{ id: 'claude-code', authenticated: true }], credentialChoices: {}, storedKeyFailures: [], ...over });
+  offers: [{ id: 'claude-code', authenticated: true }], ...over });
 const STATUS = (budget: Record<string, unknown>) => Response.json({ workers: { available: true, fleet: [] }, budget: { active: true, reason: null, dailyUsd: 30, automaticUsd: 4, manualUsd: 0.56, liveUsd: 0, unconfirmed: null, heldHeads: [], pricedExposure: null, state: 'ready', ...budget } });
 
-describe('Myco’s work', () => {
-  it('switches work on its own and back to its default, sets the budget, says who changed each and what counts against it, and lists every runner with its latest run and how it pays', async () => {
+describe('When it works, how much, and where', () => {
+  it('switches automatic work, sets the budget, says who changed each and what counts against it, and lists every runner with its latest run and what it does now', async () => {
     const run = (task: string, ago: number) => ({ runId: `run_${task}`, task, at: NOW - ago, projectId: P_X, projectName: 'Project X', status: 'x' });
     const { sent } = server(base({
       '/api/settings': () => Response.json(leaves({ 'agent.scheduled_tasks_enabled': { value: true, updatedBy: ADA, updatedAt: NOW }, 'agent.budget.daily_usd': { value: 30, updatedBy: ADA, updatedAt: NOW } })),
       '/api/settings/agent.scheduled_tasks_enabled': () => Response.json({ applied: true }),
       '/api/settings/agent.budget.daily_usd': () => Response.json({ applied: true }),
       '/api/status': () => STATUS({}),
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own'], ['rn_win', 'win-box', 'stored']] }], [['rn_mini', 'homelab-mini', 'claude-code'], ['rn_win', 'win-box', 'claude-code']])),
+      '/api/agents': () => Response.json(agentsServer('working', { now: NOW, runners: [{ id: 'rn_mini', name: 'homelab-mini' }, { id: 'rn_win', name: 'win-box', connected: false }] }).list()),
       '/api/runners': (_init, url) => Response.json(url!.searchParams.get('cursor') === null
-        ? { observedAt: NOW, queue: QUEUE, storedCredentials: { 'claude-code': false }, totals: { active: 2 }, cursor: 'page_2',
-          runners: [runner({ id: 'rn_mini', name: 'homelab-mini', lastCompleted: run('canopy-map', 13 * 3_600_000) })] }
+        ? { observedAt: NOW, queue: QUEUE, totals: { active: 2 }, cursor: 'page_2',
+          runners: [runner({ id: 'rn_mini', name: 'homelab-mini', capabilities: CURRENT_CAPABILITIES, lastCompleted: run('canopy-map', 13 * 3_600_000) })] }
         : { observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_win', name: 'win-box', display: 'Not ready',
-          lastFailed: run('extract-curate', 2 * 3_600_000), lastAttempted: run('extract-curate', 2 * 3_600_000), credentialChoices: { 'claude-code': 'stored' }, connected: false,
-          storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] })] }),
+          lastFailed: run('extract-curate', 2 * 3_600_000), lastAttempted: run('extract-curate', 2 * 3_600_000), connected: false, capabilities: [] })] }),
     }));
     mount('/settings');
-    const own = await screen.findByRole('switch', { name: 'Work on its own' });
+    const own = await screen.findByRole('switch', { name: 'Work without being asked' });
     expect(own.getAttribute('aria-checked')).toBe('true');
     expect(statusOf('agent.scheduled_tasks_enabled')).toMatch(/^Changed by you on /);
     await waitFor(() => expect(statusOf('agent.budget.daily_usd')).toContain('$4.56 counts against it now: what was spent in the last 24 hours, plus estimates for runs still going or not yet priced'));
@@ -1673,38 +1445,22 @@ describe('Myco’s work', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use default ($20)' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ method: 'DELETE', path: '/api/settings/agent.budget.daily_usd' });
-    fireEvent.click(screen.getByRole('button', { name: 'Use the default (off)' }));
-    await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toMatchObject({ method: 'DELETE', path: '/api/settings/agent.scheduled_tasks_enabled', headers: { 'if-match': '0' } });
     fireEvent.click(own);
-    await waitFor(() => expect(sent).toHaveLength(4));
-    expect(sent[3]).toMatchObject({ method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: false } });
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toMatchObject({ method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: false } });
     const mini = await waitFor(() => found('[data-runner-row="rn_mini"]'));
-    await waitFor(() => expect(mini.textContent).toContain('Set to pay for Claude Code with its own sign-in, and can use it now'));
+    await waitFor(() => expect(mini.textContent).toContain('Working now with Claude Code.'));
+    expect(mini.textContent).toContain('Uses the list above');
     expect(mini.textContent).toContain('Last ran a code map update 13 h ago');
-    expect(within(mini).getByRole('link', { name: 'Manage' }).getAttribute('href')).toBe('/settings/people/runners/rn_mini');
+    expect(within(mini).getByRole('link', { name: 'Manage homelab-mini' }).getAttribute('href')).toBe('/settings/people/runners/rn_mini');
     expect(document.querySelector('[data-runner-row="rn_win"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Show more/ }));
     const win = await waitFor(() => found('[data-runner-row="rn_win"]'));
     expect(win.textContent).toContain('Last run, learning, failed 2 h ago');
-    expect(win.textContent).toContain('Set to pay for Claude Code with the stored key, but couldn’t use it when last seen.');
-    expect(win.textContent).toContain('ran out of API credit');
-    expect(win.textContent).toContain('Not ready');
+    expect(win.textContent).toContain('Not in contact now.');
+    expect(win.textContent).toContain('Needs an update');
     fireEvent.click(screen.getByRole('button', { name: 'Add a runner' }));
     expect(found('[data-add-runner]').textContent).toContain(`myco runner register ${window.location.origin}`);
-  });
-
-  it('says a runner set to the stored key first is on its own sign-in while that key is out of credit', async () => {
-    server(base({
-      '/api/status': () => STATUS({}),
-      '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'stored-first']] }], [['rn_mini', 'homelab-mini', 'claude-code'], ['rn_win', 'win-box', null]])),
-      '/api/runners': () => Response.json({ observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_mini', name: 'homelab-mini',
-        credentialChoices: { 'claude-code': 'stored-first' }, fallbackNotices: [{ agent: 'claude-code', slot: 'anthropic', reason: 'out_of_credit', since: NOW }] }), runner({ id: 'rn_win', name: 'win-box' })] }),
-    }));
-    mount('/settings');
-    const mini = await waitFor(() => found('[data-runner-row="rn_mini"]'));
-    await waitFor(() => expect(mini.textContent).toContain('Set to pay for Claude Code with the stored key first, then its own sign-in. The Anthropic key ran out of API credit. Work continues on the runner’s own sign-in'));
-    expect(found('[data-runner-row="rn_win"]').textContent).toContain('No agent on it can do this work now');
   });
 
   it('saves a typed budget against the revision it was read at, so a newer change by someone else refuses it', async () => {
@@ -1735,9 +1491,9 @@ describe('Myco’s work', () => {
     }));
     mount('/settings');
     await waitFor(() => expect(statusOf('agent.scheduled_tasks_enabled')).toContain('Not known right now'));
-    expect(screen.queryByRole('switch', { name: 'Work on its own' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Work without being asked' })).toBeNull();
     await waitFor(() => expect(statusOf('agent.budget.daily_usd')).toContain('Couldn’t read what counts against the budget'));
-    const runners = screen.getByRole('group', { name: 'Where the work runs' });
+    const runners = screen.getByRole('group', { name: 'Where it runs' });
     await waitFor(() => expect(screen.getAllByRole('alert').length).toBeGreaterThan(0));
     expect(runners.textContent).not.toContain('No machine runs Myco’s work yet');
     cleanup();
@@ -1820,136 +1576,6 @@ it('shows retired task preferences as metadata outside the task-overrides editor
 it('describes weekly retention by the most recent weeks containing exports', () => {
   const field = LEAF_FIELDS.find(({ leaf }) => leaf === 'backup.retention.keep_weekly')!;
   expect(field.note).toContain('most recent weeks that contain exports');
-});
-
-describe('choosing a tier\'s model from the models the machines listed', () => {
-  const listed = (harness: string, models: Array<Record<string, unknown>>) => ({ harness, source: { kind: 'command', command: harness }, signIn: 'worker-login', fetchedAt: NOW - 3_600_000, receivedAt: NOW - 3_600_000, models });
-  const CLAUDE = listed('claude-code', [
-    { id: 'haiku', label: 'Haiku 4.5', resolvesTo: 'claude-haiku-4-5-20251001' },
-    { id: 'sonnet', label: 'Sonnet 5.5', resolvesTo: 'claude-sonnet-5-5' },
-    { id: 'claude-opus-4-8', label: 'Opus 4.8' },
-  ]);
-  const CODEX = listed('codex', [
-    { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', isDefault: true },
-    { id: 'gpt-6-sol', label: 'GPT-6-Sol' },
-    { id: 'gpt-5.5', label: 'GPT-5.5', upgrade: 'gpt-6-sol' },
-  ]);
-  const OPENROUTER_LATEST = ['haiku', 'sonnet', 'opus'].map((family) => `openrouter/~anthropic/claude-${family}-latest`);
-  const openCode = (ids: string[]) => listed('opencode', ids.map((id) => ({ id, label: id, provider: id.slice(0, id.indexOf('/')) })));
-  type Over = Parameters<typeof leaves>[0];
-  const withModels = (models: unknown[], over: Over = {}, rows: (row: ReturnType<typeof leaves>['leaves'][number]) => object = (row) => row) => () => {
-    const answer = leaves(over);
-    return Response.json({ ...answer, leaves: answer.leaves.map(rows), models });
-  };
-  const optionWords = async () => (await screen.findAllByRole('option')).map((option) => option.textContent);
-
-  it('picks a listed model and writes its id; an alias the agent resolves reads as the newest of its family, and what it is now', async () => {
-    const leaf = 'agent.reasoning_map.claude-code.low';
-    const { sent } = server(base({ '/api/settings': withModels([CLAUDE]), [`/api/settings/${leaf}`]: () => Response.json({ applied: true }) }));
-    mount('/settings/advanced#model-sizes');
-    const claude = within(await group('Claude Code model sizes'));
-    expect(claude.getAllByText(/^Models listed by your machines/)).toHaveLength(1);
-    expect(document.querySelector('[data-model-listing="claude-code"]')?.textContent).toContain('Models listed by your machines 1 h ago, each with its own sign-in to Claude Code.');
-    expect(statusOf(leaf)).toBe('Myco uses haiku (server default).');
-    fireEvent.click(claude.getByLabelText('Small jobs model'));
-    expect(await optionWords()).toEqual(['haiku: newest Haiku (now Haiku 4.5)', 'sonnet: newest Sonnet (now Sonnet 5.5)', 'Opus 4.8 (claude-opus-4-8)']);
-    fireEvent.click(await screen.findByRole('option', { name: 'sonnet: newest Sonnet (now Sonnet 5.5)' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: `/api/settings/${leaf}`, body: { value: 'sonnet' } });
-  });
-
-  it('keeps a stored model no machine listed, and says so in plain words', async () => {
-    const leaf = 'agent.reasoning_map.claude-code.high';
-    server(base({ '/api/settings': withModels([CLAUDE], { [leaf]: { value: 'claude-opus-4-1', updatedBy: ADA, updatedAt: NOW } }) }));
-    mount('/settings/advanced#model-sizes');
-    await group('Claude Code model sizes');
-    expect(statusOf(leaf)).toContain('claude-opus-4-1 is not among the models your machines listed for Claude Code.');
-    fireEvent.click(within(await group('Claude Code model sizes')).getByLabelText('Large jobs model'));
-    expect((await optionWords())[0]).toBe('claude-opus-4-1 (not listed)');
-  });
-
-  it('names a stored model\'s successor where the agent names one, and switches to it', async () => {
-    const leaf = 'agent.reasoning_map.codex.high';
-    const { sent } = server(base({
-      '/api/settings': withModels([CODEX], { [leaf]: { value: 'gpt-5.5', updatedBy: ADA, updatedAt: NOW } }),
-      [`/api/settings/${leaf}`]: () => Response.json({ applied: true }),
-    }));
-    mount('/settings/advanced#model-sizes');
-    const codex = within(await group('Codex model sizes'));
-    expect(statusOf(leaf)).toContain('Codex names GPT-6-Sol as the successor to GPT-5.5.');
-    fireEvent.click(codex.getByRole('button', { name: 'Use GPT-6-Sol' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: `/api/settings/${leaf}`, body: { value: 'gpt-6-sol' } });
-  });
-
-  it('narrows a list to one provider by its name, and keeps the stored model shown whichever provider is chosen', async () => {
-    const leaf = 'agent.reasoning_map.opencode.default';
-    server(base({ '/api/settings': withModels([openCode(['openai/gpt-6', 'opencode/big-pickle', ...OPENROUTER_LATEST])], { [leaf]: { value: 'openai/gpt-6', updatedBy: ADA, updatedAt: NOW } }) }));
-    mount('/settings/advanced#model-sizes');
-    const opencode = within(await group('OpenCode model sizes'));
-    fireEvent.click(opencode.getByLabelText(/^Medium jobs model provider(?::|$)/));
-    expect(await optionWords()).toEqual(['All providers', 'OpenAI', 'OpenCode Zen', 'OpenRouter']);
-    fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
-    await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
-    expect(opencode.getByLabelText('Medium jobs model').textContent).toContain('openai/gpt-6');
-    fireEvent.click(opencode.getByLabelText('Medium jobs model'));
-    expect(await optionWords()).toEqual(['openai/gpt-6', ...OPENROUTER_LATEST]);
-  });
-
-  it('marks the model the agent runs when none is named, and says when Myco’s default is not among those listed', async () => {
-    server(base({ '/api/settings': withModels([CODEX]) }));
-    mount('/settings/advanced#model-sizes');
-    await group('Codex model sizes');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default). gpt-6-luna is not among the models your machines listed for Codex.');
-    fireEvent.click(within(await group('Codex model sizes')).getByLabelText('Small jobs model'));
-    const words = await optionWords();
-    expect(words[0]).toBe('gpt-6-luna (not listed)');
-    expect(words).toContain('GPT-6.1-Sol (gpt-6.1-sol), Codex’s default');
-  });
-
-  it('says what an unset tier means where the model is typed, too', async () => {
-    server(base({ '/api/settings': withModels([]) }));
-    mount('/settings/advanced#model-sizes');
-    await group('OpenCode model sizes');
-    expect(statusOf('agent.reasoning_map.opencode.low')).toContain('Myco uses none');
-    expect(statusOf('agent.reasoning_map.codex.low')).toContain('Myco uses gpt-6-luna (server default).');
-  });
-
-  it('offers a preset in plain words where a machine lists all its models, and applies it tier by tier through the same write', async () => {
-    const tiers = ['low', 'default', 'high'].map((tier) => `agent.reasoning_map.opencode.${tier}`);
-    const { sent } = server(base({
-      '/api/settings': withModels([openCode(['openai/gpt-6', ...OPENROUTER_LATEST])]),
-      ...Object.fromEntries(tiers.map((leaf) => [`/api/settings/${leaf}`, () => Response.json({ applied: true })])),
-    }));
-    mount('/settings/advanced#model-sizes');
-    const opencode = within(await group('OpenCode model sizes'));
-    expect(opencode.getByText('Newest Claude through OpenRouter')).toBeTruthy();
-    expect(opencode.getByText('Haiku, Sonnet and Opus through OpenRouter, always the newest version. Offered because your machines’ OpenCode lists these models from OpenRouter.')).toBeTruthy();
-    fireEvent.click(opencode.getByRole('button', { name: 'Model IDs' }));
-    expect(opencode.getByText(`Large: ${OPENROUTER_LATEST[2]}`)).toBeTruthy();
-    fireEvent.click(opencode.getByRole('button', { name: 'Use these models' }));
-    await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent.map((s) => ({ method: s.method, path: s.path, body: s.body }))).toEqual(tiers.map((leaf, i) => ({ method: 'PUT', path: `/api/settings/${leaf}`, body: { value: OPENROUTER_LATEST[i] } })));
-    expect(await opencode.findByText('Every size now uses these models.')).toBeTruthy();
-  });
-
-  it('offers no preset where no machine lists its models', async () => {
-    server(base({ '/api/settings': withModels([openCode(['openai/gpt-6', 'github-copilot/claude-opus-5.5'])]) }));
-    mount('/settings/advanced#model-sizes');
-    expect(within(await group('OpenCode model sizes')).queryByRole('button', { name: 'Use these models' })).toBeNull();
-  });
-
-  it('types a model where no machine has listed the agent\'s models, or where the person asks to', async () => {
-    server(base({ '/api/settings': withModels([CLAUDE]) }));
-    mount('/settings/advanced#model-sizes');
-    const codex = within(await group('Codex model sizes'));
-    expect(codex.getByLabelText('Small jobs model').tagName).toBe('INPUT');
-    expect(document.querySelector('[data-model-listing="codex"]')).toBeNull();
-    const claude = within(await group('Claude Code model sizes'));
-    expect(claude.getByLabelText('Small jobs model').tagName).toBe('BUTTON');
-    fireEvent.click(claude.getAllByRole('button', { name: 'Type a model name' })[0]!);
-    expect(claude.getByLabelText('Small jobs model').tagName).toBe('INPUT');
-  });
 });
 
 

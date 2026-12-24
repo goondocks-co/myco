@@ -1,6 +1,7 @@
 import type { WorkerUsage, ExecutionIdentity } from '@goondocks/myco-shared/worker-usage';
 import type { ExecutionProfile, ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
 import { identifierShape } from '@goondocks/myco-shared/command-shape';
+import type { RunDiagnosticCode } from '@goondocks/myco-shared/run-diagnostic';
 import { failedCallsError, type HarnessEnding, type RunStopReason } from '@goondocks/myco-shared/run-text';
 
 /**
@@ -42,6 +43,12 @@ export type RunEvent =
    */
   | ({ kind: 'ended'; stop: StopReason; detail: string | null; refusal?: ProfileRefusal } & Omit<HarnessEnding, 'detail'>);
 
+/**
+ * The login a job named, as a driver uses it: the credential the Deployment handed and nothing else, the machine's own
+ * sign-in, or the runner's own, in this login file. Neither of the others ever stands in for one that can't be used.
+ */
+export type RunLogin = { source: 'stored' } | { source: 'machine' } | { source: 'runner'; file: string };
+
 /** What every driver is given, and the only thing it needs to start a harness. */
 export interface RunSpec {
   mycoHome?: string;
@@ -55,6 +62,8 @@ export interface RunSpec {
   mcpConfigPath: string;
   /** The Deployment's harness credential, where it holds one; empty where the harness uses its own login. */
   credentialEnv: Record<string, string>;
+  /** The login the job named; absent where it named none, and the run signs in as its credential says. */
+  login?: RunLogin;
   /** The model and effort this run is required to apply. */
   profile?: ExecutionProfile;
   /** The run has prepared source for file and Git inspection, without repository writes. */
@@ -83,6 +92,8 @@ export interface Driver {
    * which of the worker's own variables it never inherits. A run adds only what its grant needs on top.
    */
   launch(spec: LaunchSpec): Launch;
+  /** How the harness signs in to a folder of the runner's own; absent where it can't, and no such login runs on it. */
+  signIn?: RunnerSignInDriver;
 }
 
 /**
@@ -90,12 +101,39 @@ export interface Driver {
  * harness signs in with the machine's own login. A run also names its server's configuration, its profile and
  * whether it reads source; a listing of models names none of them.
  */
-export type LaunchSpec = Pick<RunSpec, 'scratchDir' | 'credentialEnv'> & Partial<Pick<RunSpec, 'mcpConfigPath' | 'profile' | 'sourceReadOnly' | 'sourceFilesOnly'>>;
+export type LaunchSpec = Pick<RunSpec, 'scratchDir' | 'credentialEnv'> & Partial<Pick<RunSpec, 'login' | 'mcpConfigPath' | 'profile' | 'sourceReadOnly' | 'sourceFilesOnly'>>;
 
-/** The variables a harness is started with over the worker's own, and those of the worker's own it never inherits. */
+/** The program a harness is started as, the variables it is started with over the worker's own, and those of the worker's own it never inherits. */
 export interface Launch {
+  /** `argv0` is the name the program is called by, where its path is not the name it is known by. */
+  program: { command: string; argv0?: string };
   env: Record<string, string>;
   omitInherited: readonly string[];
+}
+
+/** What a person must do elsewhere for a sign-in to finish: open the page, enter the code, before it ends. */
+export interface SignInApproval { url: string; code: string; endsAt: number }
+
+export interface SignInOptions {
+  /** The folder the login is kept in, which is the harness's configuration home for the sign-in. */
+  folder: string;
+  cwd: string;
+  signal: AbortSignal;
+  /** `signal`, ended after `ms` as well. */
+  within: (signal: AbortSignal, ms: number) => AbortSignal;
+  clock: () => number;
+  /** Told once, when the harness has said what the person must approve. */
+  approve: (approval: SignInApproval) => void;
+}
+
+/** How a sign-in ended: finished, or the reason it did not, never the harness's words. */
+export type SignInResult = { ok: true } | { ok: false; code: RunDiagnosticCode };
+
+/** A harness's own sign-in to a folder of the runner's, for a harness that has one a person can approve elsewhere. */
+export interface RunnerSignInDriver {
+  /** Whether this version of the harness offers it, on a machine that can keep the folder to one user. */
+  offered(version: string | undefined, platform?: NodeJS.Platform): boolean;
+  run(options: SignInOptions): Promise<SignInResult>;
 }
 
 /**

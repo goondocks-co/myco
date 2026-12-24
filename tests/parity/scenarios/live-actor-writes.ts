@@ -33,8 +33,6 @@ export const liveActorWrites: ParityScenario = {
     const member = memberActor.session;
     expect((await putCapability(target, 'vault_evolution', true)).status).toBe(200);
     expect((await putSetting(target, 'agent.tasks', { [TASK]: { schedule: { memberRunsPerDay: 1 } } })).status).toBe(200);
-    expect((await request(target, '/api/settings/agent.reasoning_map.claude-code.default', 'PUT', admin, { value: 'claude-opus-5' })).status).toBe(200);
-    expect((await request(target, '/api/secrets/anthropic', 'PUT', admin, { value: 'synthetic-subscription' })).status).toBe(200);
     const runs = async () => (await runList(target)).map(({ id, task, status }) => ({ id, task, status }));
     const learningAsk = { task: 'extract-curate', projectId: target.projectId, fresh: true };
     const beforeLearning = await runs();

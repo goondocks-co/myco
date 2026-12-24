@@ -1,4 +1,5 @@
 let updateOrder = 0;
+import { readJudged } from '@myco-server-worker/core/fleet-execution.js';
 import { describe, expect, it } from 'bun:test';
 import { commit } from '@myco-server-worker/db/index.js';
 import { readWorkerFleet, recentWorkerReports, runnerContactWrite, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
@@ -69,7 +70,7 @@ describe('fleet corrections', () => {
       sqlite.query(`UPDATE runner_update_reports SET latest_version = '2.0.0-alpha.4' WHERE runner_id = 'rn_good'`).run();
       expect((await readWorkerFleet(db, { kind: 'unrestricted' }, NOW)).find(row => row.runner?.id === 'rn_good')?.runnerDetails?.updateAvailable).toBe(true);
       sql.length = 0;
-      expect((await recentWorkerReports(db, NOW)).map(row => row.credentialId).sort()).toEqual(['rn_bad', 'rn_good']);
+      expect((await recentWorkerReports(db, await readJudged({ db }, NOW))).map(row => row.credentialId).sort()).toEqual(['rn_bad', 'rn_good']);
       expect(sql.join('\n')).not.toContain('agent_run_attempts');
       expect(sql.join('\n')).not.toContain('idx_runner_run_terminal');
       sqlite.query(`UPDATE runner_update_reports SET last_result = ? WHERE runner_id = 'rn_bad'`)
@@ -77,7 +78,7 @@ describe('fleet corrections', () => {
       expect((await readWorkerFleet(db, { kind: 'unrestricted' }, NOW)).find(row => row.runner?.id === 'rn_bad')?.runnerDetails).toMatchObject({ updateState: null, updateMetadataUnavailable: true });
       sqlite.query(`UPDATE runner_update_reports SET last_result = ? WHERE runner_id = 'rn_bad'`)
         .run(JSON.stringify({ updateState: { phase: 'probation', since: NOW } }));
-      expect((await recentWorkerReports(db, NOW)).map(row => row.credentialId)).toEqual(['rn_good']);
+      expect((await recentWorkerReports(db, await readJudged({ db }, NOW))).map(row => row.credentialId)).toEqual(['rn_good']);
     } finally { sqlite.close(); }
   });
 });

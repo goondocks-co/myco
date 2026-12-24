@@ -1,3 +1,4 @@
+import { handleAgentsList, handleAgentTest, handleCancelAgentTest, handleSaveAgents, handleStartAgentTest } from './api/agents.js';
 import { SERVER_RELEASE } from './core/server-release.js';
 import { handleServerUpdate, handleRequestServerUpdate, handleCancelServerUpdate } from './api/server-updates.js';
 import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
@@ -11,7 +12,7 @@ import { handleSetup } from './api/setup.js';
 import { handleLegacyHistory } from './api/legacy-history.js';
 import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH, SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
 import { handleDeviceApprove, handleDeviceDeny, handleDevicePoll, handleDevicePreview, handleDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceStart } from './api/device.js';
-import { handleAgentPayers, handleAgentSignIn, handleAgentWorkCheck, handleRunnerCredentialChoice, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handlePauseRunner, handleResumeRunner, handleRemoveRunner, handleRunnerDeviceApprove, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
+import { handleAgentWorkCheck, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handlePauseRunner, handleResumeRunner, handleRemoveRunner, handleRunnerDeviceApprove, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
 import {
   handleCredentialMemberRole, handleCredentialRoles, handleMemberOwnership, handleMemberOwnershipPreview, handleMemberOwnershipTransfer, handleMemberRawClaim, handleMemberRawClaimPreview,
   handleMemberRole, handleOwnership, handleOwnershipPreview, handleOwnershipTransfer, handleRawClaim, handleRawClaimPreview,
@@ -68,7 +69,7 @@ import {
   handleProjectReleaseStates, handleProjectSpore, handleProjectSpores,
 } from './api/intelligence.js';
 import {
-  handleAgents, handleClaimRun, handleEmbeddingStep, handleRegisterAgent, handleWriteReport, handleUpdateRun,
+  handleClaimRun, handleEmbeddingStep, handleRegisterAgent, handleWriteReport, handleUpdateRun,
 } from './api/runs.js';
 import {
   handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation,
@@ -93,7 +94,7 @@ import { handleHarnessDispatch } from './api/harness.js';
 import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
-import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
+import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps, handleWorkerTest } from './api/worker.js';
 
 /**
  * Who a dashboard session route admits, as the route table states it. The route's authorization decides each request, and a
@@ -118,7 +119,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: 'POST'; path: '/mcp'; pattern?: never; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; legacyRunRoute?: never }
   | { method: string; path: string; pattern?: RegExp; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: SessionOperation; handler?: never; legacyRunRoute?: never }
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: RunnerOperation; handler?: never; legacyRunRoute?: never }
+  | { method: string; path: string; pattern?: RegExp; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: RunnerOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: SessionOperation; legacyRunRoute?: true }
   | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: TelemetryOperation }
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: SignInOperation }
@@ -154,13 +155,11 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleListRunners.declaration, method: 'GET', path: '/api/runners', auth: 'session', authority: 'member', handler: handleListRunners },
   { authorization: handleRemovedRunners.declaration, method: 'GET', path: '/api/runners/removed', auth: 'session', authority: 'member', handler: handleRemovedRunners },
   { authorization: handleAgentWorkCheck.declaration, method: 'GET', path: '/api/runners/check', auth: 'session', authority: 'admin', handler: handleAgentWorkCheck },
-  { authorization: handleAgentPayers.declaration, method: 'GET', path: '/api/runners/agents', auth: 'session', authority: 'admin', handler: handleAgentPayers },
-  { authorization: handleAgentSignIn.declaration, method: 'POST', path: '/api/runners/sign-in', auth: 'session', authority: 'admin', handler: handleAgentSignIn },
   { authorization: handleRunnerRuns.declaration, method: 'GET', path: '/api/runners/{runnerId}/runs',
     pattern: /^\/api\/runners\/(?<runnerId>[A-Za-z0-9._-]{1,64})\/runs$/, auth: 'session', authority: 'member', handler: handleRunnerRuns },
   { authorization: handleRequestRunnerUpdate.declaration, method: 'POST', path: '/api/runners/{runnerId}/update',
     pattern: /^\/api\/runners\/(?<runnerId>[A-Za-z0-9._-]{1,64})\/update$/, auth: 'session', authority: 'admin', handler: handleRequestRunnerUpdate },
-  ...([['sign-in', handleRunnerCredentialChoice], ['rename', handleRenameRunner], ['recredential', handleRecredentialRunner],
+  ...([['rename', handleRenameRunner], ['recredential', handleRecredentialRunner],
     ['pause', handlePauseRunner], ['resume', handleResumeRunner], ['remove', handleRemoveRunner]] as const).map(([action, handler]) => ({
     authorization: handler.declaration, method: 'POST', path: `/api/runners/{runnerId}/${action}`,
     pattern: new RegExp(`^/api/runners/(?<runnerId>[A-Za-z0-9._-]{1,64})/${action}$`), auth: 'session', authority: 'admin', handler,
@@ -212,6 +211,7 @@ const ROUTE_DECLARATIONS = [
   // an administrator is admitted: a claim answers with a minted run credential
   // and the Deployment's own harness credential.
   { authorization: handleWorkerClaim.declaration, method: 'POST', path: '/worker/claim', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerClaim },
+  { authorization: handleWorkerTest.declaration, method: 'POST', path: '/worker/agent-tests/{testId}', pattern: /^\/worker\/agent-tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerTest },
   { authorization: handleWorkerLease.declaration, method: 'POST', path: '/worker/lease', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerLease },
   { authorization: handleWorkerEnd.declaration, method: 'POST', path: '/worker/end', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerEnd },
   { authorization: handleWorkerSteps.declaration, method: 'POST', path: '/worker/steps', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerSteps },
@@ -299,7 +299,11 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleMintGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants$`), auth: 'session', authority: 'admin', handler: handleMintGrant },
   { authorization: handleRotateGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants/{grantId}/rotate', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants/(?<grantId>[A-Za-z0-9._-]{1,64})/rotate$`), auth: 'session', authority: 'admin', handler: handleRotateGrant },
   { authorization: handleRevokeGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants/{grantId}/revoke', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants/(?<grantId>[A-Za-z0-9._-]{1,64})/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeGrant },
-  { authorization: handleAgents.declaration, method: 'GET', path: '/api/agents', auth: 'session', authority: 'member', handler: handleAgents },
+  { authorization: handleAgentsList.declaration, method: 'GET', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleAgentsList },
+  { authorization: handleSaveAgents.declaration, method: 'PUT', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleSaveAgents },
+  { authorization: handleStartAgentTest.declaration, method: 'POST', path: '/api/agents/tests', auth: 'session', authority: 'admin', handler: handleStartAgentTest },
+  { authorization: handleAgentTest.declaration, method: 'GET', path: '/api/agents/tests/{testId}', pattern: /^\/api\/agents\/tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleAgentTest },
+  { authorization: handleCancelAgentTest.declaration, method: 'DELETE', path: '/api/agents/tests/{testId}', pattern: /^\/api\/agents\/tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleCancelAgentTest },
   { authorization: handleRegisterAgent.declaration, method: 'PUT', path: '/api/agents/{agentId}', pattern: /^\/api\/agents\/(?<agentId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleRegisterAgent },
   { authorization: handleSporeCurationUndo.declaration, method: 'GET', path: '/api/projects/{projectId}/spores/{sporeId}/curation', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/spores/(?<sporeId>[^/]{1,192})/curation$`), auth: 'session', authority: 'admin', handler: handleSporeCurationUndo },
   { authorization: handleUndoCuration.declaration, method: 'POST', path: '/api/projects/{projectId}/curation/{unitId}/undo', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/curation/(?<unitId>[^/]{1,192})/undo$`), auth: 'session', authority: 'admin', handler: handleUndoCuration },

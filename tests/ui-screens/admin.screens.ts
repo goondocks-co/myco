@@ -58,7 +58,7 @@ async function expectMemberPeople(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.invite })).toHaveCount(0);
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.button })).toHaveCount(0);
   await expect(directory.getByRole('button', { name: 'Manage' })).toHaveCount(0);
-  for (const section of ['invitations', 'runs']) await expect(page.locator(`section#${section}`)).toHaveCount(0);
+  for (const section of ['invitations', 'agents', 'credentials']) await expect(page.locator(`section#${section}`)).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Your machines' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Admin' })).toHaveCount(0);
   if (onFixture()) {
@@ -88,13 +88,13 @@ async function expectSettings(page: Page, viewport: ViewportName): Promise<void>
   await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeInViewport();
   const tabs = page.getByRole('navigation', { name: 'Settings sections' });
   await expect(tabs).toBeInViewport();
-  await expect(tabs.getByRole('link', { name: 'Myco’s work' })).toHaveAttribute('aria-current', 'page');
-  // The sections never wrap: on a phone the strip scrolls in its own box, and fades at the edge where more wait.
+  await expect(tabs.getByRole('link', { name: 'Agents' })).toHaveAttribute('aria-current', 'page');
+  // The sections never wrap: below desktop width the strip scrolls in its own box, and fades at the edge where more wait.
   await expectOneLine(page, 'nav[aria-label="Settings sections"] a');
-  await expect(page.locator('[data-more-tabs]')).toHaveCount(viewport === 'phone' ? 1 : 0);
-  await expect(page.getByRole('switch', { name: 'Work on its own' })).toBeVisible();
+  await expect(page.locator('[data-more-tabs]')).toHaveCount(viewport === 'desktop' ? 0 : 1);
+  await expect(page.getByRole('switch', { name: 'Work without being asked' })).toBeVisible();
   await expect(page.getByLabel('Daily budget in dollars')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Where the work runs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Where it runs' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add a runner' })).toBeVisible();
   const response = await page.evaluate(async () => {
     const answer = await fetch('/api/settings');
@@ -118,11 +118,9 @@ async function openFold(page: Page, id: string): Promise<void> {
 
 async function expectModels(page: Page): Promise<void> {
   const tabs = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(tabs.getByRole('link', { name: 'Models', exact: true })).toHaveAttribute('aria-current', 'page');
-  for (const heading of ['Quick jobs', 'Work that needs an agent', 'Search']) await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  await expect(tabs.getByRole('link', { name: 'Titles and search', exact: true })).toHaveAttribute('aria-current', 'page');
+  for (const heading of ['Quick jobs', 'Search']) await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: /^Answered by(?::|$)/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Check now' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Advanced › Model sizes' })).toBeVisible();
   await expect(page.getByLabel('Provider', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: /^Embedding\ provider(?::|$)/ })).toBeVisible();
   if (!onFixture()) return;
@@ -133,9 +131,10 @@ async function expectModels(page: Page): Promise<void> {
   await expect(rebuild.getByRole('button', { name: 'Cancel the switch' })).toBeVisible();
 }
 
-/** Connections: GitHub as a short row leading to Repositories, and the way to add another. */
+/** Connections: every login and key, GitHub as a short row leading to Repositories, and the way to add another. */
 async function expectConnections(page: Page): Promise<void> {
-  await expectSection(page, 'Connections', 'Everything Myco is connected to');
+  await expectSection(page, 'Connections', 'Every login and key');
+  if (onFixture()) await expect(page.locator('[data-connection="login"]')).toContainText([/Used by Claude Code\./, /Used by Codex\./]);
   const github = page.locator('[data-connection="github"]');
   await expect(github).toBeVisible();
   await expect(github.getByRole('link', { name: 'Repositories' })).toBeVisible();
@@ -143,10 +142,10 @@ async function expectConnections(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'Add a connection' })).toBeVisible();
 }
 
-/** People and machines: who can sign in, open invitations, every machine leading to its page, and Myco's run sign-ins. */
+/** People and machines: who can sign in, open invitations, and every machine leading to its page. */
 async function expectPeopleSection(page: Page): Promise<void> {
   await expectSection(page, 'People and machines', 'Who can sign in?');
-  for (const name of ['Open invitations', 'Machines', 'Myco’s run sign-ins']) await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
+  for (const name of ['Open invitations', 'Machines']) await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.invite })).toBeVisible();
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.button })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Advanced › Owner actions' })).toBeVisible();
@@ -189,7 +188,7 @@ async function expectSection(page: Page, tab: string, group: string): Promise<vo
   await expect(page.getByRole('heading', { name: group }).first()).toBeVisible();
 }
 
-/** Advanced: seven folds, each opened where a link points into it; New repositories and past sessions and Model sizes opened. */
+/** Advanced: seven folds, each opened where a link points into it; New repositories and past sessions and How often and how much opened. */
 async function expectAdvanced(page: Page): Promise<void> {
   // An older Capture and retention address lands on its group under Advanced, opened.
   await expect(page).toHaveURL(/\/settings\/advanced#import$/);
@@ -219,7 +218,7 @@ async function expectAdvanced(page: Page): Promise<void> {
   // With nothing stored, a switch the server treats as on reads on.
   if (onFixture()) await expect(page.getByRole('switch', { name: 'Instructions at session start' })).toBeChecked();
   if (onFixture()) {
-    await openFold(page, 'model-sizes');
+    await openFold(page, 'pace');
     const overrides = page.locator('[data-setting="agent.tasks"]');
     await expect(overrides).toContainText('cortex-instructions: this task no longer exists');
     await expect(overrides.getByRole('button', { name: 'Clear the stored value for Task overrides' })).toBeVisible();
@@ -352,7 +351,7 @@ test.describe('quick jobs answered by a bundled provider, as the owner', () => {
       try {
         const section = page.locator('section#single-turn');
         await expect(section.locator('#quick-jobs-answerer')).toContainText(anthropic.label);
-        await expect(section.locator('[data-quick-jobs-help]')).toHaveText('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, stored under Provider keys.');
+        await expect(section.locator('[data-quick-jobs-help]')).toHaveText('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, listed under Connections.');
         await expect(section.locator('#quick-jobs-model')).toContainText(anthropic.models[0]!.id);
         await expect(section.locator('[data-setting-status="quick-jobs-provider-key"]')).toHaveText('Stored · sk-ant-a…7Qx2');
         await expect(section.getByRole('button', { name: 'Replace key' })).toBeVisible();
@@ -386,12 +385,12 @@ test.describe('decision models with Jev held, as the owner', () => {
 
   for (const { viewport, mode } of SHOT_MATRIX) {
     test(`decision models admin ${viewport} ${mode}`, async ({ browser }) => {
-      const { context, page, watch } = await openPage(browser, { path: '/settings/models#decision-models', viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
+      const { context, page, watch } = await openPage(browser, { path: '/settings/models#decision-models', destination: /\/settings\/advanced#decision-models$/, viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
         await stubbed.route('**/api/decision-models', (route) => route.fulfill({ json: STATE }));
         await stubbed.route('**/api/secrets', (route) => route.fulfill({ json: { secrets: [{ name: 'typesafe', configured: true, readable: true, maskedValue: 'ts-k…9Qx2', kind: 'api-key', updatedAt: since, updatedBy: null }] } }));
       } });
       try {
-        const section = page.locator('section#decision-models');
+        const section = page.locator('#decision-models');
         await expect(section.locator('[data-setting="decision-answering"]')).toContainText(STATE.why);
         await expect(section.locator('[data-setting="decision-jev"]')).toContainText('goes to TypeSafe at api.typesafe.ai');
         await expect(section.locator('[data-setting-status="decision-jev"]')).toContainText('it refused the stored key');
@@ -587,6 +586,8 @@ test.describe('old admin addresses', () => {
     ['/operations', /\/settings\/advanced#upkeep$/],
     ['/access', /\/settings\/people$/],
     ['/me/machines', /\/settings\/people#machines$/],
+    ['/settings/models#workers', /\/settings#agents$/],
+    ['/settings/people#runs', /\/work\/history#run-sign-ins$/],
   ] as const) {
     test(`${from} leads to its new page`, async ({ browser }) => {
       const { context, page } = await openPage(browser, { path: from, destination: to, viewport: 'desktop', mode: 'dark', cookie: screensEnv('ownerCookie') });

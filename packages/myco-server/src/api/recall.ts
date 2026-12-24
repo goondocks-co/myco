@@ -131,7 +131,7 @@ export const handleSessionContext = contextOperation(async (machine, request) =>
   const [leaves, capabilityOn] = await recallPolicy(machine);
   const [served, settings] = await Promise.all([
     composeSessionContext(db, { projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...identity, now },
-      { mask: machine.mask, ...(admission === null ? { preview: true as const } : { admission }), classifyError: machine.classifyError }),
+      { mask: machine.mask, ...(admission === null ? { preview: true as const } : { admission }), classifyError: machine.classifyError, stoppedWork: machine.stoppedWork }),
     // The machine's own settings, where the member asking claims it; a machine keeps them from its session start.
     machine.settings(),
   ]);

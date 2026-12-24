@@ -1,6 +1,8 @@
+import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import { HARNESS_MEMBER_ID } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import { CANCELLABLE_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
+import type { LoginVersion } from '../agents/health.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
@@ -77,14 +79,22 @@ export async function getRun(db: RelationalStore, scope: ProjectKey, runId: stri
   return rows[0] ?? null;
 }
 
-const workerExecution = read<[project: string, run: string, attempt: string], { execution_overrides: string | null; stored: number; fallbackAllowed: number }>({ name: 'runs.workerExecution', sql:
-  `SELECT execution_overrides, runner_secret_slot IS NOT NULL AS stored, runner_fallback_allowed AS fallbackAllowed
-    FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status = '${runStatus.key.running}' AND dispatched_by = ?3` });
+interface ClaimedLoginRow { entryId: string | null; loginId: string | null; loginVersion: string | null; sealed: number; runnerId: string | null; kind: LoginKind | null; sealedName: string | null; agentVersion: string | null }
+const workerExecution = read<[project: string, run: string, attempt: string], ClaimedLoginRow & { execution_overrides: string | null }>({ name: 'runs.workerExecution', sql:
+  `SELECT r.execution_overrides,r.entry_id AS entryId,r.login_id AS loginId,r.login_version AS loginVersion,r.runner_payer='stored' AS sealed,r.leased_runner_id AS runnerId,r.login_kind AS kind,
+      l.sealed_name AS sealedName,(SELECT a.agent_version FROM agent_run_attempts a WHERE a.project_id=r.project_id AND a.run_id=r.id AND a.attempt_id=r.dispatched_by) AS agentVersion
+    FROM agent_runs r LEFT JOIN logins l ON l.id=r.login_id WHERE r.project_id = ?1 AND r.id = ?2 AND r.status = '${runStatus.key.running}' AND r.dispatched_by = ?3` });
 
-/** Read the requested profile only for the dispatched attempt ending its lease. */
-export async function getWorkerExecution(db: RelationalStore, scope: ProjectKey, runId: string, dispatchedBy: string): Promise<{ profile: ExecutionProfile | null; stored: boolean; fallbackAllowed: boolean }> {
+/** The entry an attempt was taken on: null for one taken before entries were recorded. */
+export interface AttemptEntry { id: string; kind: LoginKind | null; login: LoginVersion; runner: string; agentVersion: string | null }
+
+/** Read the requested profile and the entry only for the dispatched attempt ending its lease. */
+export async function getWorkerExecution(db: RelationalStore, scope: ProjectKey, runId: string, dispatchedBy: string): Promise<{ profile: ExecutionProfile | null; entry: AttemptEntry | null }> {
   const [[row]] = await readSet(db, workerExecution.bind(scope.projectId, runId, dispatchedBy));
-  return { profile: requestedProfile(row?.execution_overrides), stored: row?.stored === 1, fallbackAllowed: row?.fallbackAllowed === 1 };
+  const entry = row === undefined || row.entryId === null || row.loginId === null || row.runnerId === null ? null
+    : { id: row.entryId, kind: row.kind, runner: row.runnerId, agentVersion: row.agentVersion,
+      login: { login: row.loginId, runner: row.sealed === 1 ? '' : row.runnerId, version: row.loginVersion ?? '', sealedName: row.sealedName } };
+  return { profile: requestedProfile(row?.execution_overrides), entry };
 }
 
 /** A run row with the Project it belongs to: what a read keyed by credential answers; a credential spans every Project of its Deployment. */

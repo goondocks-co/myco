@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
+import { agentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import type { RunnerRow, WorkerRow } from '../../packages/myco-server/ui/src/lib/api';
 
@@ -17,7 +18,7 @@ const RUNNER: RunnerRow = { id: 'rn_mini', name: 'homelab-mini', machineId: null
   lastResult: { fromVersion: '2.0.0-alpha.1', toVersion: '2.0.0-alpha.2', result: 'updated', at: NOW }, blockedVersion: null, updateState: null, updateRequest: null, busy: null };
 
 function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
-  options: { rows?: RunnerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; storedCredentials?: Record<string, boolean>; runs?: (cursor: string | null) => unknown } = {}) {
+  options: { rows?: RunnerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; runs?: (cursor: string | null) => unknown } = {}) {
   let runner = initial;
   const writes: string[] = [];
   globalThis.fetch = (async (input, init) => {
@@ -30,22 +31,16 @@ function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
     if (path === '/api/members') return Response.json({ members: [] });
     if (path === '/api/projects') return Response.json({ projects: [] });
     if (path === '/api/status') return Response.json({ schema: { expected: 80, found: 80, matches: true }, capabilities: [], projects: [], workers: { available: true, runsQueued: 0, workersBusy: 0 } });
-    if (path === '/api/runners/agents') return Response.json({ agents: [{ agent: 'claude-code', storedUsable: false, runners: [{ id: 'rn_mini', name: 'homelab-mini', choice: runner.credentialChoices?.['claude-code'] ?? 'own' }] }], today: [{ id: 'rn_mini', name: 'homelab-mini', agent: 'claude-code' }] });
+    if (path === '/api/agents') return Response.json(agentsServer('working', { now: NOW, runners: [{ id: 'rn_mini', name: 'homelab-mini', connected: runner.connected }] }).list());
     if (path.startsWith('/api/machines/')) return Response.json({ machine: null, contactFacts: 'ready' });
     if (path === '/api/runs/hours') return Response.json({ counted: true, window: { name: 'day', since: NOW - 23 * 3_600_000, until: NOW, sliceMs: 3_600_000 }, lanes: [{ runnerId: 'rn_mini', name: 'homelab-mini', hours: [{ hour: NOW, worked: 3, unchanged: 2, failed: 1 }], checkins: [] }] });
     if (path === '/api/runners/removed') return Response.json({ runners: [], cursor: null });
-    if (path === '/api/runners') return options.fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ observedAt: NOW, storedCredentials: options.storedCredentials ?? {}, runners: options.rows ?? [runner], queue: options.queue ?? { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false } });
+    if (path === '/api/runners') return options.fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ observedAt: NOW, runners: options.rows ?? [runner], queue: options.queue ?? { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false } });
     if (path === '/api/device/preview') return Response.json({ subject: 'runner', runnerName: options.previewName ?? 'homelab-mini', replacingRunnerId: options.previewRunnerId ?? 'rn_mini', machineName: 'Mini in the office', os: 'macOS', ip: '192.0.2.1', approverIp: '192.0.2.2', ageSeconds: 12, scope: 'runner', expiresAt: NOW + 60000 });
     if (path === '/api/runners/rn_mini/update') {
       writes.push(`${init?.method} ${path}`);
       runner = { ...runner, updateRequest: { id: 'request_1', requestedAt: NOW, clearBlock: true } };
       return Response.json({ requested: true, updateRequest: runner.updateRequest });
-    }
-    if (path === '/api/runners/rn_mini/sign-in') {
-      const body = JSON.parse(String(init?.body));
-      writes.push(`${init?.method} ${path} ${JSON.stringify(body)}`);
-      runner = { ...runner, credentialChoices: { ...runner.credentialChoices, [body.agent]: body.choice } };
-      return Response.json({ credentialChoices: runner.credentialChoices });
     }
     if (init?.method === 'POST' && /^\/api\/runners\/rn_[^/]+\/[a-z-]+$/.test(path)) { writes.push(`${init.method} ${path}`); return Response.json({ changed: true }); }
     return new Response(null, { status: 404 });
@@ -87,12 +82,11 @@ describe('Runners page', () => {
 });
 
 describe('a runner’s machine page', () => {
-  it('leads with Working only while it holds a run, then its learning agent and payer, its recent runs and the release it reported, and updates it between runs', async () => {
+  it('leads with Working only while it holds a run, then whose list it follows, its recent runs and the release it reported, and updates it between runs', async () => {
     const writes = mount('admin', { ...RUNNER, busy: { projectId: 'proj_1', projectName: 'Myco', task: 'title-summary', at: NOW, status: 'running', runId: 'run_1', leaseExpiresAt: NOW + 60000 } }, { route: MACHINE });
     expect((await verdictOf('Working')).textContent).toContain('Writing a title for Myco');
     expect(screen.getByText(/It reported macOS, arm64, version 2.0.0-alpha.2/)).toBeTruthy();
-    expect(await screen.findByText('For learning from sessions: Claude Code, paid by its own sign-in')).toBeTruthy();
-    expect(screen.getByText(/other work may use another agent\. It is the only runner with Claude Code\./)).toBeTruthy();
+    expect((await screen.findByText('It uses the server’s list')).closest('[data-runner-agents]')!.textContent).toContain('Ready.');
     expect(await screen.findByText(/^Since .+: 6 runs, 3 worked, 2 changed nothing, 1 failed\./)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'See its runs' }).getAttribute('href')).toBe('/work/history?runner=rn_mini');
     expect(screen.getByText(/A newer release, 2.0.0-alpha.3, is out\./)).toBeTruthy();
@@ -110,16 +104,15 @@ describe('a runner’s machine page', () => {
     const writes = mount('member', RUNNER, { route: MACHINE });
     await verdictOf('Online');
     expect((screen.getByRole('switch', { name: 'homelab-mini runs Myco’s work' }) as HTMLButtonElement).disabled).toBe(true);
-    for (const name of ['Update homelab-mini now', 'Choose for homelab-mini only', 'Remove homelab-mini…', 'More for homelab-mini']) expect(screen.queryByRole('button', { name })).toBeNull();
-    expect(screen.getByText('Which agent it would use and who pays are shown to an admin.')).toBeTruthy();
+    for (const name of ['Update homelab-mini now', 'Give homelab-mini its own list', 'Remove homelab-mini…', 'More for homelab-mini']) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(document.querySelector('[data-runner-agents]')).toBeNull();
     expect(writes).toEqual([]);
   });
 
-  it('says an offline runner could use its agent by the sign-ins it last reported, and holds the update', async () => {
+  it('says an offline runner is not in contact, and holds the update', async () => {
     mount('admin', { ...RUNNER, connected: false, display: 'Offline', lastSeenAt: NOW - 3 * 3_600_000, offersObservedAt: NOW - 3 * 3_600_000 }, { route: MACHINE });
     expect((await verdictOf('Offline')).textContent).toContain('last seen 3 h ago');
-    expect(await screen.findByText(/It could use it, by the sign-ins it reported 3 h ago\./)).toBeTruthy();
-    expect(screen.queryByText(/can use it now/)).toBeNull();
+    expect(await screen.findByText('Not in contact now.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Update homelab-mini now' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -217,39 +210,6 @@ describe('a runner’s machine page', () => {
     expect((await screen.findByText(/1 run waiting; oldest/)).closest('[data-queue-warning]')?.getAttribute('data-tone')).toBe('urgent');
   });
 
-});
-
-describe('setting one machine apart', () => {
-  const apart = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Choose for homelab-mini only' })); return screen.findByRole('dialog'); };
-
-  it('saves who pays for one agent on this runner alone, with the stored key offered only when one is usable', async () => {
-    const writes = mount('admin', RUNNER, { route: MACHINE, storedCredentials: { 'claude-code': true } });
-    const dialog = await apart();
-    expect(within(dialog).getByText('Claude Code · Paid by its own sign-in')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Use the server’s stored key' }));
-    await within(dialog).findByText('Claude Code · Paid by the stored key');
-    expect(writes).toEqual(['POST /api/runners/rn_mini/sign-in {"agent":"claude-code","choice":"stored"}']);
-  });
-
-  it('disables the stored key without a usable one, and asks again for a choice this server can no longer use', async () => {
-    mount('admin', { ...RUNNER, credentialChoices: { 'claude-code': null } }, { route: MACHINE });
-    const dialog = await apart();
-    expect(within(dialog).getByText('Claude Code · Choose who pays for this agent')).toBeTruthy();
-    expect((within(dialog).getByRole('button', { name: 'Use the server’s stored key' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dialog).getByText('No stored key this agent can use.')).toBeTruthy();
-  });
-});
-
-it('shows a failed agent sign-in and a stored-key failure for another agent on the machine page while the runner stays online', async () => {
-  mount('admin', { ...RUNNER, storedKeyFailures: [{ agent: 'opencode', slot: 'anthropic', failure: 'invalid_key' }], offers: [
-    { id: 'claude-code', authenticated: false, unavailableReason: 'login_missing',
-      signInFailure: { name: 'Claude Code', source: 'own', hint: 'Open a GUI Terminal on this Mac, run claude, then /login.' } },
-    { id: 'codex', authenticated: true },
-  ] }, { route: MACHINE });
-  const failure = await screen.findByText('Claude Code could not sign in at launch. Open a GUI Terminal on this Mac, run claude, then /login.');
-  expect(await screen.findByText(/^OpenCode · The Anthropic key was rejected\./)).toBeTruthy();
-  expect(failure.closest('details')).toBeNull();
-  await verdictOf('Online');
 });
 
 describe('Runner page', () => {

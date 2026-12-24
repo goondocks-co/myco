@@ -124,7 +124,9 @@ export type AttentionItem =
   | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
   | { kind: 'agent_work_stopped'; tone: 'bad'; tasks: string[]; runs: number; since: number; runners: Array<{ id: string; name: string; passed: PassedAgent[] }> }
-  | { kind: 'agent_took_over'; tone: 'warn'; runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string; since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null }
+  | { kind: 'agent_took_over'; tone: 'warn'; runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string; since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null;
+    /** The names of the login that can't work and of the one that took over: the same agent can hold both. */
+    fromLogin: string; toLogin: string }
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }

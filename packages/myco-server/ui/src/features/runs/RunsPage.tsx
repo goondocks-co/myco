@@ -10,9 +10,11 @@ import { useProjects } from '../../hooks/use-projects';
 import { fetchJson } from '../../lib/api';
 import { harnessLabel } from '../../lib/harness';
 import { live } from '../../lib/live';
-import { runPath, runnerPath } from '../../routes/nav';
+import { useIsAdmin } from '../../hooks/use-me';
+import { RUN_SIGN_INS_ANCHOR, runPath, runnerPath } from '../../routes/nav';
 import { WorkTabs } from '../work/WorkTabs';
-import { AdminPage, AdminSection } from '../admin/AdminFrame';
+import { AdminPage, AdminSection, useAnchorScroll } from '../admin/AdminFrame';
+import { RunCredentials } from '../admin/people/PeoplePage';
 import { taskWords } from '../admin/workers';
 import { runErrorWords, shortTime } from '../work/words';
 import { collapseQuietRuns, quietRunsWords } from './quiet-runs';
@@ -104,6 +106,8 @@ export function RunsPage() {
     return next;
   }, { replace: true });
   const words = WINDOW_WORDS[window];
+  const admin = useIsAdmin();
+  useAnchorScroll(!hours.isPending && !runs.isPending);
   const answer = hours.data;
   return (
     <AdminPage name="runs" title="Myco’s work" lede="Every run Myco’s work finished: when, on which runner, and what failed."
@@ -162,6 +166,11 @@ export function RunsPage() {
         </ul>
         {runs.rows.length > 0 && <ShowMore shown={runs.rows.length} noun="runs" onMore={runs.more} pending={runs.isFetchingMore} hasMore={runs.hasMore} />}
       </AdminSection>
+      {admin && (
+        <AdminSection id={RUN_SIGN_INS_ANCHOR} title="Myco’s run sign-ins" description="Each task Myco runs signs in on its own, and the sign-in stops when its run ends.">
+          <RunCredentials />
+        </AdminSection>
+      )}
     </AdminPage>
   );
 }

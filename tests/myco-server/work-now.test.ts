@@ -114,7 +114,7 @@ describe('Myco’s work now', () => {
     h.sqlite.run("UPDATE agent_state SET value=?1 WHERE project_id='proj_1' AND key=?2", [JSON.stringify({ estimate: 3 }), key]);
     expect(await poll(NOW + 1)).toMatchObject({ claimed: false });
     expect((await h.read({ projectId: 'proj_2' }, NOW + 1)).waiting.find(item => item.key === 'budget')?.why)
-      .toBe('The next learn from sessions run needs about $3.00, more than the whole daily budget of $2.00. Raise the daily budget in Settings.');
+      .toBe('The next learn from sessions run needs about $3.00, more than the whole daily budget of $2.00. Raise the daily budget under Settings → Agents.');
     const expiredAt = NOW + PULLED_BUDGET_HOLD_MS + 2;
     expect((await h.read({ projectId: 'proj_2' }, expiredAt)).needsYou).toContainEqual(expect.objectContaining({ key: 'pulled:proj_2:extract-curate' }));
     expect(await poll(expiredAt + 1)).toMatchObject({ claimed: false });
@@ -276,7 +276,7 @@ describe('Myco’s work now', () => {
     expect((await h.read()).waiting.find((item) => item.key === 'budget')).toMatchObject({ projectId: null, what: 'Automatic work',
       why: 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
     h.sqlite.run(`UPDATE agent_runs SET run_context = json_object('budgetEstimateUsd', 500) WHERE id = 'run_held'`);
-    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learn from sessions run needs about \$500\.00, more than the whole daily budget of \$[0-9.]+\. Raise the daily budget in Settings\.$/);
+    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learn from sessions run needs about \$500\.00, more than the whole daily budget of \$[0-9.]+\. Raise the daily budget under Settings → Agents\.$/);
   });
 
   it('shows a project’s due learning in its own scope, by the same status line as every project', async () => {
@@ -337,8 +337,7 @@ describe('Myco’s work now', () => {
     h.run('proj_1', 'run_held', 'title-summary', 'queued', NOW - HOUR, { heldBy: 'budget' });
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,'no_harness',?3,?3)",
       [JSON.stringify([{ ...offeredHarness('claude-code'), authenticated: false }]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
-    // Another is to use the stored key first, which the server does not hold, so its own sign-in pays.
-    h.sqlite.run(`INSERT INTO runners(id,name,created_at,credential_choices) VALUES('rn_paid','paid',1,'{"claude-code":"stored-first"}')`);
+    h.sqlite.run("INSERT INTO runners(id,name,created_at) VALUES('rn_paid','paid',1)");
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_paid',?1,?2,'idle',?3,?3)",
       [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','waiting','m1','tok_1',?1,?1)", [NOW - 1000]);
@@ -350,7 +349,7 @@ describe('Myco’s work now', () => {
       const recovery = { status: admin ? backup : async () => { throw new Error('no answer'); } };
       const answer = await readWorkNow({ ...h.fixture.serverEnv, recovery } as never, projectIds === undefined ? everything : { kind: 'named', projectIds }, everything, NOW, admin);
       expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|sign-in|fallback)/.test(key)).sort() }).toEqual({
-        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'fallback:rn_paid:claude-code', 'learning', 'sign-in:rn_mini'] : [],
+        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'learning', 'sign-in:rn_mini'] : [],
       });
     }
   });

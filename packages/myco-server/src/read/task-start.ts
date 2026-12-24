@@ -16,7 +16,7 @@ import {
  * Project has turned its capability on. Every answer comes from the function the
  * dispatch, the clock or the claim decides by, never a copy.
  *
- * Stored-login availability is a boolean from the secret store; no key reaches this reader.
+ * Whether a login opens is a boolean from the secret store; no value reaches this reader.
  */
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
@@ -24,7 +24,7 @@ import { declared } from '../core/declared.js';
 import { TASK_SCHEDULE } from '../core/jobs.js';
 
 import { PRE_CONDITIONS, scheduleFor, scheduleLeaves } from '../core/schedule-rules.js';
-import { fleetReports, type WorkerFleetRow } from '../core/worker-contacts.js';
+import { availableRunners, type WorkerFleetRow } from '../core/worker-contacts.js';
 import { capabilityOf, capabilityOn, claimSettings } from '../core/worker-selection.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { previewOwners, previewLiveTask } from '../db/runs/preview.js';
@@ -82,17 +82,17 @@ async function startWorkers(db: RelationalStore, reports: ReadonlyArray<{ creden
 
 /** Preview one task in one Project the caller may read, over the runners as a reader of the `admitted` Projects is told them, naming machines as `viewerId` may see them. */
 export async function readTaskStartPreview(env: ServerEnv, admitted: AdmittedProjects, projectId: string, task: string, viewerId: string, now: number, includeSignIn = false): Promise<TaskStartPreview> {
-  const selection = fleetSelectionContext(env, includeSignIn);
+  const selection = fleetSelectionContext(env, includeSignIn, now);
   const declaredSchedule = TASK_SCHEDULE[task] ?? null;
   const capability = capabilityOf(task);
   const [settings, fleet, leaves, live, on] = await Promise.all([
     claimSettings(env),
-    fleetAvailability(env, admitted, now, includeSignIn),
+    fleetAvailability(env, admitted, now),
     declaredSchedule === null ? Promise.resolve(null) : scheduleLeaves(env),
     previewLiveTask(env.db, projectId, task),
     capability === null ? Promise.resolve(null) : capabilityOn(env.db, projectId, capability),
   ]);
-  const reports = fleetReports(fleet);
+  const reports = availableRunners(fleet);
   const { executions, heldBy } = await previewFleet(env, task, fleet, settings, false, selection);
   const workers = await startWorkers(env.db, reports, viewerId, now, fleet);
   const condition = declaredSchedule === null || leaves === null ? undefined : scheduleFor(task, declaredSchedule, leaves.overrides).preCondition;

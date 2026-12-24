@@ -2,7 +2,7 @@ import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { isRetiredRunnerHold, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
-import { harnessChoiceSettings, harnessPreference } from '../core/worker-selection.js';
+import { claimSettings, pinnedRetiredHold } from '../core/worker-selection.js';
 import { parseRepositoryFailure, parseHarnessStop, LATE_HARNESS_ERROR_NOTE, type HarnessStop } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { heldPartition } from '../core/embedding/policy.js';
@@ -262,9 +262,9 @@ function workerOf(row: Record<string, unknown>, ownNames: ReadonlyMap<string, st
 /** A queued run's current harness choice can hold it even before a runner polls. */
 async function currentQueuedWaits(db: RelationalStore, scope: ProjectKey, ids: readonly string[]): Promise<Map<string, QueuedWait>> {
   if (ids.length === 0) return new Map();
-  const [waits, choices] = await Promise.all([queuedWaits(db, scope, ids), harnessChoiceSettings(db)]);
+  const [waits, choices] = await Promise.all([queuedWaits(db, scope, ids), claimSettings({ db })]);
   for (const wait of waits.values()) {
-    const { retiredHold } = harnessPreference(choices, wait.task);
+    const retiredHold = pinnedRetiredHold(wait.task, choices);
     wait.reason = retiredHold ?? (isRetiredRunnerHold(wait.reason) ? 'worker' : wait.reason);
   }
   return waits;
@@ -276,7 +276,7 @@ function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, s
   const waitReason = visibleRunHolder(text(row.wait_reason), includeSignIn);
   // Terminal runs have no current worker lease.
   const ended = terminalRun(row.status);
-  const payment = recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason, row.runner_secret_slot);
+  const payment = recordedRunPayer(includeSignIn, row);
   return {
     result: text(row.result) as RunResult | null,
     requested: requestedProfile(row.requested_profile),
@@ -515,7 +515,7 @@ function unrecognizedOf(raw: string | null): UnrecognizedCount | null {
 /** A step count while its history is still being counted is null, so the attempt answers no coverage rather than zero received. */
 const attemptOf = (received: ReadonlyMap<string, number> | null, includeSignIn = false) => (row: AttemptRecord): RunAttemptRow => ({
   attemptId: row.attemptId, claimedAt: Number(row.claimedAt),
-  ...(!includeSignIn || row.runner_payer === null ? {} : { payment: recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason) }),
+  ...(!includeSignIn || row.runner_payer === null ? {} : { payment: recordedRunPayer(includeSignIn, row) }),
   executor: row.ownerKind === 'runner' && row.runnerId !== null ? { kind: 'runner', runnerId: row.runnerId, name: row.runnerName } : { kind: 'legacy-worker', memberId: row.memberId },
   steps: row.total === null || received === null ? null : { total: Number(row.total), received: received.get(row.attemptId) ?? 0, overflow: Number(row.overflow ?? 0), unrecognized: unrecognizedOf(row.unrecognized) },
   waitedFor: visibleRunHolder(row.waitedFor, includeSignIn),

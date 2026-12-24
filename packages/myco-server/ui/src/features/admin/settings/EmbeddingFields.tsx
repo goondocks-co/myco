@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { embeddingPrice, type EmbeddingChoices, type EmbeddingModelChoice, type EmbeddingProviderId } from '@goondocks/myco-shared/settings-contract';
 import { Button, ConfirmDialog, Input, Select } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
-import { isSettingsConflict, settingsRefusalText, switchRefusalText, useSettings, useSettingsActions } from '../../../hooks/use-settings';
+import { isSettingsConflict, settingsRefusalText, detailedRefusalText, useSettings, useSettingsActions } from '../../../hooks/use-settings';
 import { useNow } from '../../../hooks/use-today';
 import { SettingRow } from '../AdminFrame';
 import { StoredValue } from '../StoredValue';
@@ -217,8 +217,8 @@ export function EmbeddingRow({ field, row }: { field: LeafField; row: LeafRow | 
               confirmLabel="Switch to this model"
               pending={actions.startSwitch.isPending}
               confirmDisabled={actions.estimateSwitch.data === undefined}
-              error={actions.startSwitch.isError ? switchRefusalText(actions.startSwitch.error)
-                : actions.estimateSwitch.isError ? switchRefusalText(actions.estimateSwitch.error) : null}
+              error={actions.startSwitch.isError ? detailedRefusalText(actions.startSwitch.error)
+                : actions.estimateSwitch.isError ? detailedRefusalText(actions.estimateSwitch.error) : null}
               onConfirm={startSwitch}
             >
               <p className="t-body text-ink" data-switch-estimate="">

@@ -6,15 +6,24 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 **Settings** has seven sections for the whole server. The first six hold the few things an administrator decides; everything else is under **Advanced**, with defaults that work untouched.
 
-### Myco’s work
+### Agents
 
-**Should Myco work on its own?** holds **Work on its own** and the **Daily budget**, each saying who changed it and when; the budget also says what was spent in the last 24 hours. Work on its own starts off. Work started by hand is never held by the budget, and its spend counts.
+**Who does Myco’s work** is one list of coding agents, each with the login it uses. Myco uses the first one that can run. If it can’t, work moves to the next by itself, and moves back when the first can run again. A notice above the list says when that happened, why, and what waits.
 
-**Where the work runs** lists each registered runner: what it last ran and when, how it pays for the agent it uses, whether it is online, and **Manage**, which opens that runner's page. **Add a runner** shows the commands to run on the new machine.
+- **Add a backup** (or **Choose an agent** on an empty list) asks which agent and which login, then tests it on a runner: the agent is there, the login is accepted, and a small real job finishes. Only a login that worked is saved. An agent no runner in contact has can’t be chosen, and the page says why.
+- A login is **a Claude subscription** (a token from `claude setup-token`; covered by the plan, lasts one year), **a ChatGPT plan** (Myco signs in on the runner by itself: you open a page and enter a code), **an API key** (billed for use), or **the sign-in already on the runner** (nothing to enter; it stops when that sign-in ends). Myco asks for your yes before work can reach a login billed for use.
+- **Change** on a row holds **Use a different login**, **Test now**, **Remove** and the model for small, medium and large jobs. With no model chosen, Claude Code and Codex use Myco’s choice for the job size. The arrows change the order. **Undo** takes back the last change.
+- **New login** appears on a row whose login stopped working. The new one takes its place on the list and keeps its models.
+
+An entry reads **Not tried yet** until it has been tested or has done a job. A login whose end is known says so from 30 days before. With several runners, a row names them only where they differ.
+
+**When it works, and how much** holds **Work without being asked** and the **Daily budget**, each saying who changed it and when; the budget also says what was spent in the last 24 hours. Work without being asked starts off. Work started by hand is never held by the budget, and its spend counts.
+
+**Where it runs** lists each registered runner: what it does now, what it last ran, whether it needs an update, and whether it uses this list or has one of its own. **Manage** opens that runner’s page, where it can be given its own list and returned to the server’s. **Add a runner** shows the commands to run on the new machine. Adding an agent to the list does not register a runner.
 
 ### People and machines
 
-**Who can sign in?** lists each person with their role, how they sign in and how many machines write for them; **Manage** holds connecting their GitHub account, adding a machine for them, the projects they are in, changing their role and removing them, and **Invite a teammate** adds someone. A member sees only the projects an administrator added them to or that they created. **Open invitations** lists links nobody has used yet. **Machines** lists every machine (a member sees their own): what each captures, whether it is also a runner, and what it is doing, with **Manage** opening the machine's page and former machines folded below; **Add a machine** makes a sign-in link. **Myco’s run sign-ins** lists the sign-ins Myco's runs used. Transferring ownership and claiming raw data with no recorded uploader are under **Advanced › Owner actions**.
+**Who can sign in?** lists each person with their role, how they sign in and how many machines write for them; **Manage** holds connecting their GitHub account, adding a machine for them, the projects they are in, changing their role and removing them, and **Invite a teammate** adds someone. A member sees only the projects an administrator added them to or that they created. **Open invitations** lists links nobody has used yet. **Machines** lists every machine (a member sees their own): what each captures, whether it is also a runner, and what it is doing, with **Manage** opening the machine's page and former machines folded below; **Add a machine** makes a sign-in link. Transferring ownership and claiming raw data with no recorded uploader are under **Advanced › Owner actions**.
 
 ### Repositories
 
@@ -22,29 +31,21 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 **Projects and their repositories** lists every live project, most recently active first, with its repository and branch, or **Connect**, which opens that project's **Repository** setting. The first five show; **Show all** shows the rest. Where projects have no repository, Myco can propose the repository named like each one.
 
-### Models
+### Titles and search
 
-Two decisions, then search.
+**Quick jobs** (session titles and summaries) are **Answered by** one of the answerers this server offers: Cloudflare's included model on a Cloudflare server, **Anthropic** or **OpenAI** (Myco knows their addresses; each needs that provider's API key listed under **Connections**, and a choice of its listed models), **My own model address** (any OpenAI-compatible address, its model name and an optional key), or, on a local server, **A runner's agent**. The words under the choice say what it costs and needs.
 
-**Quick jobs** (session titles and summaries) are **Answered by** one of the answerers this server offers: Cloudflare's included model on a Cloudflare server, **Anthropic** or **OpenAI** (Myco knows their addresses; each needs that provider's API key under Provider keys, and a choice of its listed models), **My own model address** (any OpenAI-compatible address, its model name and an optional key), or, on a local server, **A runner's agent**. The words under the choice say what it costs and needs.
-
-**Work that needs an agent** is three steps. **Agent** picks the coding agent runners try first, from the agents your registered runners offer, or **No preference**, where each runner uses the first agent it is signed in to; the line under it says which agent each runner uses today. **Paid by** sets, in one change on every runner offering that agent, whether it pays with **each runner's own sign-in** (the default) or **a stored key**; every runner changes or none does, and one line per runner says what it uses now. Choosing a stored key when none is usable saves nothing and offers to add one. A stored Claude Code value says whether it is a subscription token or an API key (billed to the API account, including any monthly credit). If a chosen stored key stops working, the work waits; it never falls back to a runner's own sign-in. **Check** asks whether learning from sessions could start now, by the same rules a runner's claim follows, the daily work budget included, and names the runner that would take it or the one thing in the way.
-
-**Search** sets the embedding provider and model that finding things by meaning reads with. Cloudflare servers default to Workers AI, a local server matches words until one is configured, and changing the model rebuilds search in the background while it stays available. The model each agent uses for small, medium and large jobs is under **Advanced › Model sizes**.
-
-**Decision models** are small models that answer a yes-or-no question about a text with a probability. Nothing in this release asks them yet. With a **TypeSafe key** stored, Jev answers; without one, or while Jev is held, a Cloudflare server uses Clef on its own Workers AI. A local server with no key has none, and nothing waits for it. The entry says which one answers and why, what text leaves the server and to whom, the measured thresholds and the cost. A provider that refuses its key or stops answering is held and shown in Health; Myco asks it again by itself.
-
-Runners use agents already signed in on their machines. Registering a runner is separate from member sign-in; choosing an agent does not register one.
+**Search** sets the embedding provider and model that finding things by meaning reads with. Cloudflare servers default to Workers AI, a local server matches words until one is configured, and changing the model rebuilds search in the background while it stays available.
 
 ### Connections
 
-One list of everything Myco holds a credential for: **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up), each stored model key, and each telemetry key. Each row says what it is for, whether it works and since when, and its actions. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A telemetry key's row shows its expiry date, how to rotate a live key and how a launcher uses it. Rotation and expiry stop intake and preserve reports for 30 days from receipt. The row shows when the key ended until its data ages out. Confirming **Remove** deletes the reports and the key. See [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
+**Every login and key** lists each login an agent uses, with what uses it, who pays, when it last worked and **Replace**, which is the same tested step as on **Agents**; then each key for quick jobs, search and decision models. **What else is connected** lists **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up) and each telemetry key. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A login for an agent is added on **Agents**. A telemetry key's row shows its expiry date, how to rotate a live key and how a launcher uses it. Rotation and expiry stop intake and preserve reports for 30 days from receipt. The row shows when the key ended until its data ages out. Confirming **Remove** deletes the reports and the key. See [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
 
 ### Storage
 
 How full this server's database is: its size now, how much it grows a day, and about when it would reach its limit from that size at that rate. Thirty days before that date, Health's **What needs you** says so.
 
-On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Cloudflare plan**. Until you do, the limit shows as unknown. Workers Free also limits the rows a database may read and write in a day. On your own server the limit is what the disk allows with the space free on it now, and no daily limit applies.
+On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Which Cloudflare plan are you on?** Until you do, the limit shows as unknown. On your own server the limit is what the disk allows with the space free on it now.
 
 **What holds the space** is told by kind of record and by project. Those figures are estimates: once a day Myco reads up to 500 rows of each table and works out the rest, and the page says when it last did. If an estimate adds up to more than the database held, the page says it is not reliable and gives no shares. A new server shows growth after a week. Nothing on this page deletes or moves anything.
 
@@ -52,13 +53,13 @@ On a Cloudflare server the limit comes from your plan, which Cloudflare does not
 
 Eight folded groups, each with one line on what it holds and whether anything in it was changed, by whom and when. A link to a group, or to a setting inside one, opens it.
 
-- **Model sizes**: the model and effort each agent a runner offers uses for small, medium and large jobs, **Size of each job** and **Overrides for each task**. With no model set, Claude Code and Codex use Myco's default for the job size (Codex: gpt-6-luna, gpt-6.2-sol, gpt-6.3-astra); a model you set always wins. Unset OpenCode models hold that work until configured. **Overrides for each task** can choose a different agent, size, model, effort or schedule for one task; a model named there needs an agent beside it.
-- **Pace**: how long projects count as active, when a quiet session is ready for a title, how often release tracking checks what shipped; **Tasks at once**, **Runs of one task at once** (2 across all projects by default) and **Runs of one task per hour**, where further runs queue; and the code map's **Update every** and **Paths left out**. Automatic code map updates need Myco to work on its own, a connected repository and a ready runner.
+- **Pace**: **Size of each job** (small, medium or large, which decides the model it runs on) and **Overrides for each task**, which can choose a different agent, size, model, effort or schedule for one task (a model named there needs an agent beside it); how long projects count as active, when a quiet session is ready for a title, how often release tracking checks what shipped; **Tasks at once**, **Runs of one task at once** (2 across all projects by default) and **Runs of one task per hour**, where further runs queue; and the code map's **Update every** and **Paths left out**. Automatic code map updates need **Work without being asked** on, a connected repository and a ready runner.
 - **What sessions are given**: **Session-start instructions** (one shared template, up to 4 KB; Myco's standard text until you write your own), injection at session or subagent start, spores and plans with prompts, and the planning reminder. **Items per prompt** shares its count between spores and plans; a 300-token budget can serve fewer.
 - **New repositories and past sessions**: **Create a project for it** (whether a repository inside a machine's capture folders gets a project when none holds its remote; off, it waits for an administrator), **Importing past sessions** (turning it off also refuses manual import) and **Title imported sessions**.
 - **How long things are kept**: **Keep captured event text in the database for** (30 days by default; the text of older events moves into verified archive storage; raw transcripts are always kept in file storage) and how long task records are kept. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.
 - **Backups**: **Exports**, with **Create export**, download, pin and **Import…**, then automatic recovery and how it is doing, then the interval and retained recovery copies. A local server writes verified recovery copies while it keeps serving; on a Cloudflare server a scheduled backup pauses the dashboard while it runs, so automatic backups start off there. For operator commands, see [Run your own Myco](self-hosting.md).
 - **Upkeep**: search upkeep over the last day and the sources search by meaning passes over, housekeeping with **Run housekeeping now**, and the store checks with **Run now** and what each last found, then **Store check schedule** (automatic optimization and integrity checks). A check that found a problem also appears in Health's **What needs you**.
+- **Decision models** are small models that answer a yes-or-no question about a text with a probability. Nothing in this release asks them yet. With a **TypeSafe key** stored, Jev answers; without one, or while Jev is held, a Cloudflare server uses Clef on its own Workers AI. A local server with no key has none, and nothing waits for it. The entry says which one answers and why, what text leaves the server and to whom, the measured thresholds and the cost. A provider that refuses its key or stops answering is held and shown in Health; Myco asks it again by itself.
 - **Owner actions**: transferring ownership of the server, and, for the owner, claiming raw data with no recorded uploader.
 
 Access keys for external agents are in each project's settings; see [External agents](external-agents.md).
@@ -81,7 +82,7 @@ Map work and learning from code need **Project settings › Repository** connect
 
 Every member can use **Myco’s work › Run a task**. By default a member who is not an administrator can start each task four times in a rolling day, across all projects. Administrators have no member daily limit.
 
-To change that allowance for one task, set `memberRunsPerDay` in **Models › Advanced › Overrides for each task**. For example:
+To change that allowance for one task, set `memberRunsPerDay` in **Settings › Advanced › Pace › Overrides for each task**. For example:
 
 ```json
 {"extract-curate": {"schedule": {"memberRunsPerDay": 10}}}

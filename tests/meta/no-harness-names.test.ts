@@ -47,6 +47,7 @@ const REGISTRIES: readonly RegExp[] = [
   /^packages\/myco-shared\/src\/retired-runner-harnesses\.ts$/,
   /\.generated\.ts$/,
   /^packages\/myco-server\/src\/db\/schema-v90\.ts$/,
+  /^packages\/myco-server\/src\/db\/schema-steps-agents-list\.ts$/,
 ];
 
 /** Files that name a harness outside the registries: none. A new one fails by name. */

@@ -1,3 +1,4 @@
+import { machineEntry, setAgents } from './helpers/agents-list.js';
 import { MECHANISM_WORDS } from '../helpers/reader-vocabulary';
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -116,11 +117,11 @@ describe('task description registry gates', () => {
         expect(response.status).toBe(200);
         return (await response.json() as { tasks: import('@myco-server-worker/read/task-descriptions.js').TaskDescription[] }).tasks.find((task) => task.task === 'extract-curate')!;
       };
-      await write('worker.harness', 'claude-code');
+      await setAgents(f.db, [{ agent: 'claude-code' }], Date.now());
       expect(await read()).toMatchObject({ tier: 'default', profiles: [{ harness: 'claude-code', model: 'sonnet', effort: 'medium', note: null }] });
       await write('agent.tasks', { 'extract-curate': { reasoningLevel: 'high' } });
       expect(await read()).toMatchObject({ tier: 'high', profiles: [{ harness: 'claude-code', model: 'opus', effort: 'high', note: null }] });
-      await write('agent.reasoning_map.claude-code.high', 'claude-opus-4-6');
+      await setAgents(f.db, [{ agent: 'claude-code', models: { high: 'claude-opus-4-6' } }], Date.now());
       expect(await read()).toMatchObject({ profiles: [{ harness: 'claude-code', model: 'claude-opus-4-6', effort: 'high', note: null }] });
     } finally { f.sqlite.close(); }
   });
@@ -128,10 +129,10 @@ describe('task description registry gates', () => {
   it('resolves task pins, fallback preferences, missing models and malformed tiers visibly', async () => {
     const { descriptionProfile } = await import('@myco-server-worker/read/task-descriptions.js');
     const setting = (values: Record<string, unknown>) => new Map(Object.entries(values).map(([key, value]) => [key, JSON.stringify(value)]));
-    expect(descriptionProfile('extract-curate', setting({ 'worker.harness_fallback': ['claude-code'] }))).toMatchObject({ tier: 'default', profiles: expect.arrayContaining([expect.objectContaining({ harness: 'claude-code', model: 'sonnet' })]) });
-    expect(descriptionProfile('extract-curate', setting({ 'worker.harness': 'codex' }))).toMatchObject({ tier: 'default', profiles: [expect.objectContaining({ harness: 'codex', model: 'gpt-6.2-sol' })] });
-    expect(descriptionProfile('extract-curate', setting({ 'worker.harness': 'codex', 'agent.tasks': { 'extract-curate': { harness: 'claude-code', model: 'claude-sonnet-4-6', reasoningLevel: 'high' } } }))).toMatchObject({ tier: 'high', profiles: [expect.objectContaining({ harness: 'claude-code', model: 'claude-sonnet-4-6', effort: 'high' })] });
-    expect(descriptionProfile('extract-curate', new Map([['agent.tasks', 'broken']]))).toMatchObject({ tier: null, profiles: [] });
+    const lists = { entries: [machineEntry('codex'), machineEntry('claude-code')], saved: new Map(), chosen: true };
+    expect(descriptionProfile('extract-curate', new Map(), { ...lists, entries: lists.entries.slice(0, 1) })).toMatchObject({ tier: 'default', profiles: [expect.objectContaining({ harness: 'codex', model: 'gpt-6.2-sol' })] });
+    expect(descriptionProfile('extract-curate', setting({ 'agent.tasks': { 'extract-curate': { harness: 'claude-code', model: 'claude-sonnet-4-6', reasoningLevel: 'high' } } }), lists)).toMatchObject({ tier: 'high', profiles: [expect.objectContaining({ harness: 'claude-code', model: 'claude-sonnet-4-6', effort: 'high' }), expect.objectContaining({ harness: 'codex' })] });
+    expect(descriptionProfile('extract-curate', new Map([['agent.tasks', 'broken']]), lists)).toMatchObject({ tier: null, profiles: [] });
   });
 
   it('read authority: members read every visible project or a named project and inaccessible projects reveal no descriptions', async () => {

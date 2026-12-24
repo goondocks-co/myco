@@ -11,14 +11,13 @@
  * work stay in "What needs you".
  */
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
-import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
-import { budgetCountWords } from '../settings/MycosWork';
+import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
-import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
+import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import type { WorkNowAnswer } from '../../now/wire';
 import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
 import { attentionWords, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
@@ -95,14 +94,14 @@ export interface HealthFacts {
   projectName: (projectId: string) => string | null;
   status: Read<StatusResponse>;
   attention: Read<AttentionAnswer>;
-  /** Store checks, stored keys and automatic backups, an overdue backup already merged into a failed one. */
+  /** Store checks, automatic backups and the server's updates, an overdue backup already merged into a failed one. */
   server: readonly ServerItem[];
   /** The reads of those items that failed; an item read before them stays in `server`. */
   unchecked: readonly ServerReadName[];
   /** The reads of those items that have not answered yet. */
   checking: readonly ServerReadName[];
   work: Read<WorkNowAnswer>;
-  payers: Read<AgentPayersAnswer>;
+  agents: Read<AgentsList>;
 }
 
 /** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
@@ -140,21 +139,17 @@ function setAsideLinks(item: Extract<AttentionItem, { kind: 'records_set_aside' 
   return item.newest.map((session) => ({ label: cleanSessionText(session.title, null) ?? UNTITLED_SESSION_LABEL, to: setAsideSessionPath(session) }));
 }
 
-/** The reads of store checks and automatic backups bear on the database line; stored keys come with the status read. */
+/** The reads of store checks and automatic backups bear on the database line. */
 const UNCHECKED_ON_DATABASE: readonly ServerReadName[] = [SERVER_READS.storeChecks, SERVER_READS.backups];
 
 /**
- * What the store checks, stored keys and automatic backups say about one line, and which of their reads failed. A key
- * runners work around, and a server update, stay in What needs you.
+ * What the store checks and automatic backups say about the database, and which of their reads failed. A server update
+ * stays in What needs you.
  */
-function serverFacts(key: LineKey, { server, unchecked, checking }: HealthFacts): Fact[] {
-  const found = server.flatMap((item) => {
-    const on: LineKey | null = item.kind === 'stored_key' ? (item.waits ? 'runners' : null) : item.kind === 'server_update' ? null : 'database';
-    if (on !== key) return [];
-    return [fact('attention', NEEDS_A_LOOK, `${serverItemWords(item).title}.`)];
-  });
-  const unread = key === 'database' ? unchecked.filter((name) => UNCHECKED_ON_DATABASE.includes(name)) : [];
-  const reading = key === 'database' ? checking.filter((name) => UNCHECKED_ON_DATABASE.includes(name) && !unread.includes(name)) : [];
+function serverFacts({ server, unchecked, checking }: HealthFacts): Fact[] {
+  const found = server.filter((item) => item.kind !== 'server_update').map((item) => fact('attention', NEEDS_A_LOOK, `${serverItemWords(item).title}.`));
+  const unread = unchecked.filter((name) => UNCHECKED_ON_DATABASE.includes(name));
+  const reading = checking.filter((name) => UNCHECKED_ON_DATABASE.includes(name) && !unread.includes(name));
   return [
     ...found,
     ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', `Couldn’t check ${unread.join(' or ')} just now.`)]),
@@ -223,29 +218,29 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
 const ONLINE: ReadonlySet<string> = new Set(['Online', 'Busy']);
 
 /** The runners that can do Myco's work now (online, with an agent they can use), and runs held for a reason a person can change. */
-function runnersFacts(status: StatusResponse, { now, payers }: HealthFacts): { facts: Fact[]; counts?: WellLine['runners'] } {
+function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { facts: Fact[]; counts?: WellLine['runners'] } {
   if (missing(status, 'workers') || status.workers?.available !== true || status.workers.fleet == null) return { facts: [fact('failed', 'Couldn’t read', 'Couldn’t read the runners just now.')] };
   const runners = status.workers.fleet.flatMap((row) => (row.runnerDetails === undefined || row.runnerDetails.state === 'removed' ? [] : [row.runnerDetails]));
-  if (runners.length === 0) return { facts: [fact('yes', 'None set up', 'No machine is set to run Myco’s work. Add a runner under Settings › Myco’s work to have Myco learn from sessions.')] };
-  const agentOf = new Map((payers.data?.today ?? []).map((entry) => [entry.id, entry.agent]));
-  const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && (payers.data === undefined || agentOf.get(runner.id) != null);
+  if (runners.length === 0) return { facts: [fact('yes', 'None set up', 'No machine is set to run Myco’s work. Add a runner under Settings › Agents to have Myco learn from sessions.')] };
+  const learns = new Set((agents.data?.runners ?? []).filter((runner) => runner.standings.some((standing) => standing.takes.includes('extract-curate'))).map((runner) => runner.id));
+  const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && (agents.data === undefined || learns.has(runner.id));
   const working = runners.filter(canWork);
   const each = runners.map((runner) => (canWork(runner) ? `${runner.name} can work${runner.display === 'Busy' ? ' and is working' : ''}`
     : ONLINE.has(runner.display) ? `${runner.name} is online but has no agent it can use for learning`
       : `${runner.name} is ${runner.display.toLowerCase()}${runner.lastSeenAt === null ? '' : `, last seen ${agoWords(runner.lastSeenAt, now)}`}`)).join('. ');
   const answer = `${working.length} of ${runners.length} can work`;
   const facts: Fact[] = [working.length === 0 ? fact('no', answer, `${each}. Nothing can run Myco’s work until one can.`) : fact('yes', answer, `${each}.`)];
-  facts.push(...readFacts(payers, 'which agent each runner can use for learning'));
+  facts.push(...readFacts(agents, 'which agent each runner can use for learning'));
   const queue = status.workers.queue;
   if (queue === undefined || queue.state === 'building' || queue.count === null) facts.push(fact('unknown', 'Unknown', 'Whether runs are waiting couldn’t be read.'));
   else {
     const blocked = queue.reasons.filter(({ reason, count }) => reason !== 'ready' && reason !== 'capacity' && (count ?? 1) > 0);
-    if (blocked.length > 0) facts.push(fact('attention', 'Runs held', blocked.map(({ reason }) => (isStoredKeyFailure(reason) ? 'Runs wait on a stored key.' : QUEUE_REASON_WORDS[reason])).join(' ')));
+    if (blocked.length > 0) facts.push(fact('attention', 'Runs held', blocked.map(({ reason }) => QUEUE_REASON_WORDS[reason]).join(' ')));
   }
   return { facts, counts: { working: working.length, total: runners.length } };
 }
 
-/** What counts against the daily budget now, in the words Myco's work uses; reached or holding a task, Myco waits for room. */
+/** What counts against the daily budget now, in the words Settings › Agents uses; reached or holding a task, Myco waits for room. */
 function budgetFacts(status: StatusResponse): Fact[] {
   if (missing(status, 'budget')) return [fact('failed', 'Couldn’t read', 'Couldn’t read what counts against the budget just now.')];
   const budget = status.budget;
@@ -313,9 +308,9 @@ export function wellLines(facts: HealthFacts): WellLine[] {
   return [
     lineOf('sessions', [sessionsFact(status, facts), ...attentionFacts('sessions', facts), ...stale]),
     lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale]),
-    lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...serverFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
+    lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
     lineOf('budget', [...budgetFacts(status), ...stale]),
-    lineOf('database', [...database.facts, ...storageFacts(facts), ...attentionFacts('database', facts), ...serverFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
+    lineOf('database', [...database.facts, ...storageFacts(facts), ...attentionFacts('database', facts), ...serverFacts(facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
   ];
 }
 

@@ -9,6 +9,7 @@ import {
   acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { migrationFileAfter } from '@goondocks/myco-server/hosted';
 import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { createRunnerUpdateController, outsideRunnerUpdate } from '@myco/runner/update.js';
@@ -416,8 +417,19 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
     fs.mkdirSync(at);
     const file = (part: string) => path.join(at, part);
     if (schema < REQUEST_SCHEMA) fs.writeFileSync(file('predecessor-schema'), String(schema));
+    // A database at an earlier schema lacks the columns later steps add. Each schema's is made once and copied.
+    const kept = path.join(root, `schema-${schema}`);
+    if (!fs.existsSync(kept)) {
+      const made = budgetD1Database(kept + '-making');
+      made.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+      for (let at = schema, step; (step = migrationFileAfter(at)) !== undefined; at += 1) {
+        for (const [, table, column] of fs.readFileSync(path.join(import.meta.dir, '../../packages/myco-server/migrations', step), 'utf8').matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/g)) made.run(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      }
+      made.query('VACUUM INTO ?').run(kept);
+      made.close();
+    }
+    fs.copyFileSync(kept, file('database'));
     let live = db = budgetD1Database(file('database'));
-    live.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
     const operator = (home: string) => {
       const options = fixtureOptions(at, file(home), live);
       return { ...options, ask: async () => 'yes', releases: async () => (await options.releases()).slice(0, 1) };

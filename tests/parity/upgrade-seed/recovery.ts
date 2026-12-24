@@ -21,6 +21,10 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   copy.run("INSERT OR IGNORE INTO runner_observations(runner_id,availability,reason,observed_at) VALUES (?,'ready','ready',?)", [runner, now]);
   copy.run("INSERT INTO runner_update_requests(runner_id,id,requested_at) VALUES (?,'recovery-update',?)", [runner, now]);
   copy.run("INSERT INTO runner_update_reports(runner_id,channel,current_version) VALUES (?,'stable','2.0.0')", [runner]);
+  copy.run("INSERT INTO login_health(login_id,runner_id,version,failure,since) VALUES ('lg_recovery',?,'1','provider_auth',?)", [runner, now]);
+  copy.run("INSERT INTO entry_proofs(runner_id,login_id,agent,model,effort,version,agent_version,worked,at) VALUES (?,'lg_recovery','agent','','','1','1',1,?)", [runner, now]);
+  copy.run(`INSERT INTO agent_tests(id,runner_id,agent,login_id,version,model,sign_in,state,created_at,created_by,ends_at)
+    VALUES ('recovery-test',?,'agent','lg_recovery','1','',0,'waiting',?,'owner',?)`, [runner, now, expires]);
   copy.run("INSERT INTO store_size_days(day,measured_at,size_bytes) VALUES ('2026-01-01',?,1)", [now]);
   copy.run("INSERT INTO backup_publications(key,expires_at) VALUES ('backups/recovery-pending.json',?)", [expires]);
   copy.run('UPDATE deployment_ownership SET setup_completed_at=? WHERE id=1', [now]);

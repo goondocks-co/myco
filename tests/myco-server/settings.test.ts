@@ -287,8 +287,8 @@ describe('the instructions template leaf', () => {
 
   it('refuses a value that breaks a live leaf\'s rule, storing nothing', async () => {
     const { w } = rig();
-    expect(await w.setLeaf('worker.harness', { anything: [1, 2] }, 'member_1', NOW))
-      .toEqual({ applied: false, refusal: { reason: 'invalid_value', leaf: 'worker.harness', detail: 'expected an agent a machine can run, or none' } });
+    expect(await w.setLeaf('retention.raw_days', { anything: [1, 2] }, 'member_1', NOW))
+      .toMatchObject({ applied: false, refusal: { reason: 'invalid_value', leaf: 'retention.raw_days' } });
     expect(await w.leaves()).toEqual({});
   });
 });

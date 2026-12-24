@@ -11,7 +11,7 @@ Project instructions arrive at session start. Relevant spores and plans return w
 | Tool | Operations | What it is for |
 |---|---|---|
 | `myco_search` | Search | Find sessions, spores, plans, skills, prompts and responses. Results carry stable IDs and retrieval hints. |
-| `myco_cortex` | `instructions`, `canopy_map`, `projects_activity`, `prompt_preview`, `storage`, `decision_models` | Read standing guidance and the project ID, read the repository's code map, see project activity, preview what memory a prompt would attach and why, or, for an administrator, see how full the server's database is or which decision model answers and why. |
+| `myco_cortex` | `instructions`, `canopy_map`, `projects_activity`, `prompt_preview`, `storage`, `server_update`, `decision_models`, `agents` | Read standing guidance and the project ID, read the repository's code map, see project activity, preview what memory a prompt would attach and why, or, for an administrator, see how full the server's database is, which release it runs and whether a newer one was seen, which decision model answers and why, or which agents and logins do Myco's work and what stops each. |
 | `myco_plans` | `list`, `get`, `save` | Read and maintain plans. |
 | `myco_sessions` | `list`, `get` | Revisit captured sessions. |
 | `myco_skills` | `list`, `get` | Find the skills shipped with Myco and where their bodies are installed. |

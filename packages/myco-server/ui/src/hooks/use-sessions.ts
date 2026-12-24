@@ -539,7 +539,7 @@ export const TITLING_OUTCOME_TEXT: Record<TitlingOutcome, string> = {
   capture_pending: 'Capture is incomplete. Check the session transcript before retrying.',
   harness_unavailable: 'Myco has no way to write titles here yet',
   error: 'The title and summary couldn’t be written. Wait a minute and ask again.',
-  held: 'Quick jobs are held. See Settings › Models.',
+  held: 'Quick jobs are held. See Settings › Titles and search.',
 };
 
 /** How long the page keeps watching for a dispatched summary to land: the run's own bound plus the margin its container is held for. */

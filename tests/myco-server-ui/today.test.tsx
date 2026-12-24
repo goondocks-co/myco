@@ -1017,7 +1017,7 @@ describe('Today\'s words', () => {
 
   it('says when a later agent took over today, yesterday, on an older day, or since before the runs it reads', () => {
     const moved = (since: number | null): AttentionItem => ({ kind: 'agent_took_over', tone: 'warn', runnerId: 'rn_laptop', runnerName: 'work-laptop', from: 'claude-code', to: 'codex',
-      reason: 'agent_signed_out:claude-code', words: 'Claude Code is signed out there.', since, runs: 3, tasks: ['extract-curate'], payer: 'own' });
+      reason: 'agent_signed_out:claude-code', words: 'Claude Code is signed out there.', since, runs: 3, tasks: ['extract-curate'], payer: 'own', fromLogin: 'Team subscription', toLogin: 'OpenAI API key' });
     const at = (day: number) => new Date(2026, 8, day, 21, 42).getTime();
     expect([at(29), at(28), at(20), null].map((since) => attentionWords(moved(since), new Date(2026, 8, 29, 23, 0).getTime(), () => null).title)).toEqual([
       'Codex took over from Claude Code on work-laptop at 21:42',
@@ -1025,6 +1025,9 @@ describe('Today\'s words', () => {
       'Codex took over from Claude Code on work-laptop on Sep 20 at 21:42',
       'Codex has taken over from Claude Code on work-laptop',
     ]);
+    const { title, detail } = attentionWords({ ...moved(null), to: 'claude-code', toLogin: 'Work key' } as AttentionItem, NOW, () => null, () => 'billed for use');
+    expect(title).toBe('Claude Code (Work key) has taken over from Claude Code (Team subscription) on work-laptop');
+    expect(detail).toBe('Claude Code is signed out there. Work now uses Work key, billed for use, instead of Team subscription. This is for learning from sessions.');
   });
 
   it('reads a day parameter, and falls back to today for nothing, garbage or a day to come', () => {
@@ -1055,7 +1058,7 @@ describe('Today\'s words', () => {
     }
     expect(attentionWords(items[3]!, NOW, () => null).title).toBe('Search is falling behind');
     const unreadable = attentionWords({ kind: 'unreadable_secrets', tone: 'bad', slots: ['openai'], paused: 'Saves and run reports are paused', action: 'Enter the key again.' }, NOW, () => null);
-    expect(unreadable).toMatchObject({ title: 'Saves and run reports are paused', detail: expect.stringMatching(/openai\. Enter the key again\.$/), action: { label: 'Open Provider keys' } });
+    expect(unreadable).toMatchObject({ title: 'Saves and run reports are paused', detail: expect.stringMatching(/openai\. Enter the key again\.$/), action: { label: 'Open Connections', to: '/settings/connections#credentials' } });
     for (const reason of ['outside_folders', 'no_remote', 'refused', 'auto_create_off', 'archived'] as const) {
       for (const held of ['held', 'full', 'expired'] as const) {
         const words = repositoryWords(repository({ reason, held }), NOW);

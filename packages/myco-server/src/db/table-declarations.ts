@@ -2,6 +2,7 @@ import { RETIRED_BACKUP_TABLES } from '@goondocks/myco-shared/backup-words';
 import { NEXT_RETIRE_WORKER_TABLES } from './schema-vNEXT-retire-worker-tables.js';
 import { NEXT_RETIRE_TELEMETRY_REPORTS } from './schema-vNEXT-retire-telemetry-reports.js';
 import { ACTIVITY_TABLES } from './activity/table-declarations.js';
+import { AGENTS_TABLES } from './agents/table-declarations.js';
 import { CANOPY_TABLES } from './canopy/table-declarations.js';
 import { CAPTURE_TABLES } from './capture/table-declarations.js';
 import { CONTEXT_TABLES } from './context/table-declarations.js';
@@ -35,6 +36,7 @@ import type { ExportApply, OrderedRecoveryWrite, RecoveryTransform, RetiredTable
 
 export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...ACTIVITY_TABLES,
+  ...AGENTS_TABLES,
   ...CANOPY_TABLES,
   ...CAPTURE_TABLES,
   ...CONTEXT_TABLES,

@@ -10,7 +10,6 @@ import { capabilityCoverage } from '@myco-server-worker/db/storage/capability-co
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import { todayProjects, todayQueued, todayRunning } from '@myco-server-worker/db/runs/now.js';
 import { queuedWorkExists } from '@myco-server-worker/db/runs/queue.js';
-import { listAgents } from '@myco-server-worker/db/runs/state.js';
 import { sporeTotal, sporeTotalAndFacets } from '@myco-server-worker/db/spores/counts.js';
 import { projectsNeedingRepository } from '@myco-server-worker/db/storage/repository-notices.js';
 import { sessions_listProjects as listProjects } from '@myco-server-worker/read/catalog/sessions.js';
@@ -115,7 +114,6 @@ const aggregates = (f: Fixture, admitted: AdmittedProjects): Record<string, () =
     'capability coverage': () => capabilityCoverage(db, admitted, ['canopy', 'vault_evolution']),
     'Projects needing a repository': () => projectsNeedingRepository(db, { requests: [{ capability: 'canopy', scheduled: true }], projects: admitted, limit: 5 }),
     'setup\'s queue': () => readSetupProgress(env, { all: false, memberId: 'nobody' }, admitted, NOW).then(progress => progress.queuedWithoutRunner),
-    agents: () => listAgents(db, admitted),
     'a member\'s capture': () => captureRecency(db, NOW, 'mem_machine_1', admitted, own),
     'an administrator\'s capture': () => captureRecency(db, NOW, 'mem_machine_1', admitted, { all: true }),
     machines: () => listMachines(db, NOW, own, admitted),
@@ -192,7 +190,7 @@ it('says a runner is busy with a run outside the reader\'s admission and names n
   const { db, serverEnv, sqlite } = f;
   // The hidden Project's runner also ran two of `a`'s runs, a day before its newest.
   for (const [i, status] of ['completed', 'failed'].entries()) finishedRun(f, 'a', `old-${status}`, status, 'hidden', NOW - DAY + i);
-  const fleet = await readWorkerFleet(db, SEEN, NOW, false, true);
+  const fleet = await readWorkerFleet(db, SEEN, NOW, true);
   const rows = Object.fromEntries(fleet.map(row => [row.credentialId, row]));
   expect(rows.rn_a!.busy).toMatchObject({ runId: 'alive', projectId: 'a', task: 'canopy-map', leaseExpiresAt: NOW + HOUR });
   expect(rows.rn_hidden).toMatchObject({ busy: true, runnerDetails: { busy: true, display: 'Busy' } });

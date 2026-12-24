@@ -1,3 +1,4 @@
+import { setAgents } from './helpers/agents-list.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -33,8 +34,7 @@ async function rig(harness = 'claude-code') {
   e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,dispatch_spec,run_context,instruction)
     VALUES ('proj_1','run_usage','myco-agent','title-summary','queued',?,'worker',?,'{}','do it')`,
     [NOW, JSON.stringify({ params: { session_id: 'fixture-session', mode: 'claim' }, serverUrl: 'https://s', actor: 'deployment', timeoutSeconds: 300 })]);
-  await settingsWriter(e.db).setLeaf('agent.reasoning_map.codex.default', 'gpt-5.4-mini', 'mem_worker', NOW);
-  await settingsWriter(e.db).setLeaf('agent.reasoning_map.opencode.default', 'openai/gpt-5.4-mini', 'mem_worker', NOW);
+  await setAgents(e.db, [{ agent: 'claude-code' }, { agent: 'codex', models: { default: 'gpt-5.4-mini' } }, { agent: 'opencode', models: { default: 'openai/gpt-5.4-mini' } }], NOW);
   await settingsWriter(e.db).setLeaf('agent.tasks', { 'title-summary': { reasoningLevel: 'default' } }, 'mem_worker', NOW);
   const claim = () => claimNextRun(e.serverEnv, { principal: runnerWorker(token.tokenId, 'm1'), harnesses: [offeredHarness(harness)], now });
   const claimed = await claim();

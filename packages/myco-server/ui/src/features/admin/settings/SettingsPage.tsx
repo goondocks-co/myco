@@ -1,18 +1,17 @@
 import { useLocation } from 'react-router-dom';
-import { ErrorState, LoadingState, Link, TabLinks } from '../../../design';
+import { CONFIGURABLE_PROFILE_HARNESSES } from '@goondocks/myco-shared/execution-profile';
+import { ErrorState, LoadingState, TabLinks } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { useSettings } from '../../../hooks/use-settings';
-import { DECISION_MODELS_ANCHOR, anchorOf, HEALTH_ANCHORS, machinePath, MEASURES_PATH, MOVED_SETTINGS_SECTIONS, MY_MACHINES_PATH, PEOPLE_PATH, SETTINGS_PATH, SETTINGS_SECTIONS, type SettingsSectionId } from '../../../routes/nav';
+import { DECISION_MODELS_ANCHOR, anchorOf, HEALTH_ANCHORS, machinePath, MEASURES_PATH, MOVED_SETTINGS_SECTIONS, MY_MACHINES_PATH, PEOPLE_PATH, RUN_SIGN_INS_ADDRESS, SETTINGS_PATH, SETTINGS_SECTIONS, type SettingsSectionId } from '../../../routes/nav';
 import { AdminPage, AdminSection, useAnchorScroll } from '../AdminFrame';
+import { AGENTS_ANCHOR, AgentsPage } from '../agents/AgentsPage';
 import { ADVANCED_ANCHOR, ADVANCED_ANCHORS, AdvancedSection, GroupCard } from './AdvancedGroups';
-import { AgentWork } from './AgentWork';
 import { ADVANCED_FOLDS, groupsOf, LEAF_GROUPS, type LeafGroup } from './catalogue';
 import { Connections } from './Connections';
 import { CREDENTIALS_ANCHOR } from './Credentials';
 import { GITHUB_ANCHOR } from './GitHubApp';
-import { MycosWork } from './MycosWork';
 import { PEOPLE_ANCHORS, PeopleAndMachines, SIGN_IN_ANCHOR } from './PeopleAndMachines';
-import { DecisionModels } from './DecisionModels';
 import { QuickJobs } from './QuickJobs';
 import { StorageSection } from './StorageSection';
 import { PROJECTS_ANCHOR, Repositories } from './Repositories';
@@ -29,7 +28,9 @@ const ANCHOR_SECTION: ReadonlyMap<string, SettingsSectionId> = new Map<string, S
   [ADVANCED_ANCHOR, 'advanced'],
   [CREDENTIALS_ANCHOR, 'connections'],
   [TELEMETRY_ANCHOR, 'connections'],
-  [DECISION_MODELS_ANCHOR, 'models'],
+  [DECISION_MODELS_ANCHOR, 'advanced'],
+  [AGENTS_ANCHOR, 'agents'],
+  ['runners', 'agents'],
   [GITHUB_ANCHOR, 'repositories'],
   [PROJECTS_ANCHOR, 'repositories'],
   ...Object.values(PEOPLE_ANCHORS).map((anchor) => [anchor, 'people'] as const),
@@ -40,12 +41,13 @@ const ANCHOR_SECTION: ReadonlyMap<string, SettingsSectionId> = new Map<string, S
  * group now, at the group. Keys and the per-project list had tabs of their own.
  */
 export function oldTabTarget(tab: string): string {
-  if (tab === 'agent') return sectionPath('models');
+  if (tab === 'agent') return SETTINGS_PATH;
   if (tab === 'learning') return SETTINGS_PATH;
   if (tab === 'secrets') return `${sectionPath('connections')}#${CREDENTIALS_ANCHOR}`;
   if (tab === 'capabilities') return `${sectionPath('repositories')}#${PROJECTS_ANCHOR}`;
-  const section = ANCHOR_SECTION.get(tab);
-  return section === undefined ? SETTINGS_PATH : `${sectionPath(section)}#${tab}`;
+  const anchor = ANCHOR_ALIASES[tab] ?? tab;
+  const section = ANCHOR_SECTION.get(anchor);
+  return section === undefined ? SETTINGS_PATH : `${sectionPath(section)}#${anchor}`;
 }
 
 /** The anchor Health's measures had, which now lead to their own page. */
@@ -65,7 +67,12 @@ export function healthAddress(search: string, hash: string): string | null {
 }
 
 /** Anchors an older page named that are now another anchor. */
-const ANCHOR_ALIASES: Readonly<Record<string, string>> = { 'models-advanced': ADVANCED_ANCHOR, 'agent-order': 'workers', people: SIGN_IN_ANCHOR, 'your-machines': PEOPLE_ANCHORS.machines };
+const ANCHOR_ALIASES: Readonly<Record<string, string>> = {
+  'models-advanced': ADVANCED_ANCHOR, people: SIGN_IN_ANCHOR, 'your-machines': PEOPLE_ANCHORS.machines,
+  ...Object.fromEntries(['workers', 'agent-order', 'model-sizes', ...CONFIGURABLE_PROFILE_HARNESSES.map((agent) => `${agent.split('-')[0]}-profile`)].map((anchor) => [anchor, AGENTS_ANCHOR])),
+};
+/** The anchor the sign-ins of Myco's runs had on People and machines; they sit with the runs. */
+const RUN_SIGN_INS_FORMER_ANCHOR = 'runs';
 
 /** The anchor that names one machine on People and machines' list; on an older address it leads to that machine's page. */
 const MACHINE_ANCHOR = /^machine-(.+)$/;
@@ -89,6 +96,7 @@ export function settingsAddress(pathname: string, search: string, hash: string):
   if (section === null) return null;
   const moved = MOVED_SETTINGS_SECTIONS.find((s) => s.from === pathname.replace(/(.)\/+$/, '$1'));
   const named = anchorOf(hash) || (moved !== undefined && 'anchor' in moved ? moved.anchor : '');
+  if (section === 'people' && named === RUN_SIGN_INS_FORMER_ANCHOR) return RUN_SIGN_INS_ADDRESS;
   const machine = MACHINE_ANCHOR.exec(named);
   if (machine !== null && moved !== undefined && MACHINE_LIST_ADDRESSES.includes(moved.from)) return machinePath(machine[1]!);
   const anchor = ANCHOR_ALIASES[named] ?? named;
@@ -103,7 +111,7 @@ export function useSettingsRedirect(): string | null {
 }
 
 /** The sections that read the server's settings; the others read their own lists. */
-const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['work', 'models', 'advanced']);
+const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['agents', 'models', 'advanced']);
 
 /**
  * Settings: what this server holds for every member, in seven sections, each at
@@ -134,14 +142,14 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
         : settings.isError ? <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
         : section === 'models' ? <ModelsSection answer={settings.data} />
         : section === 'advanced' ? <AdvancedSection answer={settings.data} rows={rowsOf(settings.data)} />
-        : <MycosWork rows={rowsOf(settings.data)} />}
+        : <AgentsPage rows={rowsOf(settings.data)} />}
     </AdminPage>
   );
 }
 
 const rowsOf = (answer: SettingsAnswer): ReadonlyMap<string, LeafRow> => new Map(answer.leaves.map((l) => [l.leaf, l]));
 
-/** Models: who answers quick jobs, which agent does the rest and who pays for it, the model search reads with, and the decision models. */
+/** Titles and search: who answers quick jobs, and the model search reads with. */
 function ModelsSection({ answer }: { answer: SettingsAnswer }) {
   const rows = rowsOf(answer);
   const groups = groupsOf('models');
@@ -150,14 +158,9 @@ function ModelsSection({ answer }: { answer: SettingsAnswer }) {
   return (
     <>
       <QuickJobs group={own('single-turn')} rows={rows} fact={answer.quickJobs} />
-      <AgentWork group={own('workers')} rows={rows} />
-      <p className="-mt-s4 max-w-measure t-small text-muted" data-model-sizes-pointer="">
-        Myco picks a small, medium or large model for each job by itself. Change that under <Link to={`${sectionPath('advanced')}#model-sizes`}>Advanced › Model sizes</Link>.
-      </p>
       <AdminSection id={search.id} title={search.label} description={search.note}>
         <GroupCard group={search} rows={rows} />
       </AdminSection>
-      <DecisionModels />
     </>
   );
 }

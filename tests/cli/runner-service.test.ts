@@ -710,7 +710,10 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n').match(/removed as a runner/g)).toHaveLength(2);
     expect(await run(['register', SERVER], scoped)).toBe(false);
     expect(errors.pop()).toContain(`myco runner uninstall --server ${SERVER}`);
+    const signIns = path.join(path.dirname(runnerRecordPath(SERVER, mycoHome)), 'logins');
+    fs.mkdirSync(path.join(signIns, 'codex', 'login_own'), { recursive: true });
     expect(await run(['uninstall'], scoped)).toBe(true);
+    expect(fs.existsSync(signIns)).toBe(false);
     expect(output.join('\n')).toContain('runner service stopped and removed. Cleared the local runner registration and its credential');
     expect(platform.loaded.size).toBe(0);
     expect(readRunnerRecord(SERVER, mycoHome)).toBeNull();

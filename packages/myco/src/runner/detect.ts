@@ -284,6 +284,8 @@ export function harnessDetection(options: { detect: (excluded: readonly string[]
   read: () => Promise<DetectedHarness[]>;
   invalidate: () => void;
   loginMissing: (id: string, source?: RunnerSignInSource) => void;
+  /** The provider took this machine's own sign-in, so one held as missing is looked at again now. */
+  loginAccepted: (id: string) => void;
 } {
   const signedOut = new Map<string, { until: number; source: RunnerSignInSource; detected: DetectedHarness }>();
   let generation = 0;
@@ -327,6 +329,11 @@ export function harnessDetection(options: { detect: (excluded: readonly string[]
       const known = snapshot?.detected.find(harness => harness.id === id);
       signedOut.set(id, { until: options.clock() + HARNESS_LOGIN_RECHECK_MS, source,
         detected: { ...known, id, installed: known?.installed ?? true, authenticated: false, unavailableReason: 'login_missing', ...(source === 'stored' ? { signInSource: source } : {}) } });
+      generation += 1; snapshot = null;
+    },
+    loginAccepted(id) {
+      if (signedOut.get(id)?.source !== 'own') return;
+      signedOut.delete(id);
       generation += 1; snapshot = null;
     },
   };

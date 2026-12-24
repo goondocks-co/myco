@@ -763,15 +763,25 @@ const RunnerWorkerSchema = z.object({
   binary: z.string().min(1),
   /** Machine variables a run and a login probe never inherit: a name, or every name a prefix ending in `*` opens. */
   omitInherited: Strings.optional(),
-  /** What `--version` prints where the binary of this name is another agent's program: the machine then has no such harness. */
+  /**
+   * What keeps the person's own sign-in and provider out of a start that names a login other than the machine's:
+   * variables it does not inherit (a name, a prefix ending in `*` or an ending opening with `*`), variables it is
+   * given, folders of its own by the variable that names each, and settings that outrank any other it reads.
+   */
+  namedLogin: z.object({
+    omitInherited: Strings,
+    env: z.record(z.string(), z.string()).optional(),
+    folders: z.record(z.string(), z.string().regex(/^[a-z]+$/)).optional(),
+    config: z.record(z.string(), z.unknown()).optional(),
+  }).strict().optional(),
   launch: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('native') }).strict(),
     z.object({ kind: z.literal('subcommand'), args: Strings }).strict(),
     z.object({ kind: z.literal('sidecar'), binary: z.string().min(1) }).strict(),
   ]),
-  /** Where the harness keeps its login: a file or a command that answers. */
+  /** Where the harness keeps its login: a file or a command that answers. A file marked `oneAtATime` is used by one process of a machine's at a time. */
   login: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('file'), path: z.string().min(1), requires: Strings }).strict(),
+    z.object({ kind: z.literal('file'), path: z.string().min(1), requires: Strings, oneAtATime: z.boolean().optional() }).strict(),
     z.object({ kind: z.literal('command'), args: Strings }).strict(),
   ]),
   isolation: z.discriminatedUnion('kind', [
@@ -868,6 +878,8 @@ const RunnerManifestSchema = z.object({
     variables: z.array(z.string().min(1)).min(1),
     /** Credential kinds it can use from its slot; absent means API keys only. */
     accepts: z.array(z.enum(['api-key', 'subscription'])).optional(),
+    /** Whether a person can approve its own sign-in on another device, so a runner can hold one: its driver has a `signIn`. */
+    runnerSignIn: z.literal(true).optional(),
   }).strict(),
   profile: z.object({
     /** The model each tier asks for; null holds runs at that tier until one is configured. */

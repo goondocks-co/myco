@@ -1,16 +1,12 @@
-import { RUNNER_PAYER_LABELS, runnerFallbackSince, runnerFallbackWords } from '@goondocks/myco-shared/runner-fleet';
 import { useState } from 'react';
 import type { ReceivedDecisionState } from '@goondocks/myco-shared/decision-contract';
 import { decisionHoldWords, KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
-import { HARNESS_CREDENTIALS, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
-import { harnessesReading, SECRET_SLOTS, slotUse, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
+import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
 import type { EmbeddingChoices, QuickJobs } from '@goondocks/myco-shared/settings-contract';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ConfirmDialog } from '../../../design';
 import { permissionOf, useMe } from '../../../hooks/use-me';
-import { settingsRefusalText, useSettingsActions } from '../../../hooks/use-settings';
-import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
-import { harnessLabel } from '../../../lib/harness';
+import { detailedRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 import { quickJobsHoldWords } from '../../../lib/quick-jobs-hold';
 import { useMemberNames } from '../members';
 import { ConnectionRow } from './ConnectionRow';
@@ -20,39 +16,18 @@ import type { SecretRow } from './wire';
 /** Where an older link to the provider keys lands on Connections: before the first key, whether or not one is stored. */
 export const CREDENTIALS_ANCHOR = 'credentials';
 
-const USE: Readonly<Record<string, string>> = Object.fromEntries(SECRET_SLOTS.map((slot) => [slot.name, slotUse(slot, harnessLabel)]));
+const USE: Readonly<Record<string, string>> = Object.fromEntries(SECRET_SLOTS.map((slot) => [slot.name, slot.alsoUsedFor === null ? 'A login for an agent on the Agents page.' : `For ${slot.alsoUsedFor}.`]));
 
-const KIND_WORDS: Readonly<Record<HarnessCredentialKind, string>> = {
-  subscription: 'Subscription token: draws on that subscription.',
-  'api-key': 'API key: billed to the API account, including any monthly credit.',
-};
+/** Keys only an agent uses: a new one is given, and tested first, on the Agents page. */
+const AGENTS_ALONE: ReadonlySet<string> = new Set(SECRET_SLOTS.filter((slot) => slot.alsoUsedFor === null).map((slot) => slot.name));
 
-/** The kinds of key the agents reading a slot can use. */
-const acceptedKinds = (name: string): HarnessCredentialKind[] =>
-  [...new Set(harnessesReading(name as SecretSlotName).flatMap((agent): readonly HarnessCredentialKind[] => HARNESS_CREDENTIALS[agent]?.accepts ?? ['api-key']))];
-
-/**
- * What kind of key is stored, where the agents reading it can tell kinds apart, or that none of them can use this kind.
- * Null where the kind changes nothing.
- */
-export function keyKindWords(name: string, kind: HarnessCredentialKind | null): string | null {
-  const accepted = acceptedKinds(name);
-  if (kind === null || accepted.length === 0) return null;
-  if (!accepted.includes(kind)) return `${kind === 'subscription' ? 'Subscription token' : 'API key'}: ${harnessesReading(name as SecretSlotName).map(harnessLabel).join(' and ')} can’t use this kind of key.`;
-  return accepted.length > 1 ? KIND_WORDS[kind] : null;
-}
-
-/** What a stored key is in use for now: the runners that chose it for an agent reading it, quick jobs, search, and decision models. */
-export interface KeyUses { payers: AgentPayersAnswer['agents']; quickJobs: QuickJobs | null; embedding: EmbeddingChoices | null; decisions: ReceivedDecisionState | null }
+/** What a stored key is in use for now, beside agents: quick jobs, search, and decision models. */
+export interface KeyUses { quickJobs: QuickJobs | null; embedding: EmbeddingChoices | null; decisions: ReceivedDecisionState | null }
 
 export function keyUsedBy(name: string, uses: KeyUses): string[] {
-  const agents = harnessesReading(name as SecretSlotName);
-  const runners = uses.payers.filter((entry) => agents.includes(entry.agent)).flatMap((entry) =>
-    entry.runners.filter((runner) => runner.choice === 'stored' || runner.choice === 'stored-first').map((runner) => `${runner.name} (${harnessLabel(entry.agent)})`));
   const searchProvider = uses.embedding?.selection === null || uses.embedding === null ? null
     : uses.embedding.providers.find((provider) => provider.id === uses.embedding!.selection!.provider) ?? null;
   return [
-    ...runners,
     ...((name === 'single-turn' && uses.quickJobs?.answeredBy === 'address')
       || (uses.quickJobs?.answeredBy === 'provider' && uses.quickJobs.hold === undefined
         && uses.quickJobs.providers.find((provider) => provider.id === uses.quickJobs!.provider?.id)?.slot === name)
@@ -84,7 +59,7 @@ function keyStatus(secret: SecretRow, usedBy: readonly string[], held: string | 
 }
 
 /**
- * One row per key this server stores: what it is for, its kind, whether anything uses it now, and Replace and Remove.
+ * One row per key this server stores: what it is for, whether anything uses it now, and Replace and Remove.
  * The key itself is never shown, only its first and last characters.
  */
 export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses: KeyUses }) {
@@ -102,14 +77,9 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
         const usedBy = keyUsedBy(secret.name, uses);
         const held = quickJobsHeldOn(secret.name, uses.quickJobs);
         const decisionsHeld = decisionHeldOn(secret.name, uses.decisions);
-        const agents = harnessesReading(secret.name as SecretSlotName);
-        const failure = uses.payers.find(entry => agents.includes(entry.agent) && entry.storedFailure !== undefined)?.storedFailure;
-        const fallback = uses.payers.flatMap(entry => entry.fallbacks ?? []).find(notice => notice.slot === secret.name);
-        const status = failure === 'out_of_credit' ? { words: 'Out of credit', tone: 'neutral' as const }
-          : failure === 'invalid_key' ? { words: 'Rejected', tone: 'bad' as const } : keyStatus(secret, usedBy, held ?? decisionsHeld);
+        const status = keyStatus(secret, usedBy, held ?? decisionsHeld);
         const who = nameOf(secret.updatedBy);
         const saved = secret.updatedAt === null ? 'saved' : `saved ${who === null ? '' : `by ${who} `}${agoWords(secret.updatedAt, now)}`;
-        const kind = keyKindWords(secret.name, secret.kind);
         return (
           <ConnectionRow
             key={secret.name}
@@ -119,14 +89,12 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
             status={status}
             note={<>
               <p className="t-mono">{secret.readable ? `${secret.maskedValue ?? 'Stored'} · ${saved}` : 'Stored under a key this server can no longer open. Enter it again.'}</p>
-              {kind !== null && <p data-key-kind={secret.kind}>{kind}</p>}
-              {fallback !== undefined && <p>Since {runnerFallbackSince(fallback.since)}. {runnerFallbackWords(fallback.reason, fallback.slot)}</p>}
-              {usedBy.length > 0 && <p>{`${fallback === undefined ? 'Used' : 'Chosen'} by ${usedBy.join(', ')}.`}</p>}
+              {usedBy.length > 0 && <p>{`Used by ${usedBy.join(', ')}.`}</p>}
               {held !== null && <p data-quick-jobs-held="">{`Chosen by quick jobs, which can’t use it. ${held}`}</p>}
               {decisionsHeld !== null && <p>{decisionsHeld}</p>}
             </>}
             actions={allowed && <>
-              <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>
+              {!AGENTS_ALONE.has(secret.name) && <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>}
               <Button size="sm" variant="ghost" onClick={() => setRemoving(secret)}>Remove</Button>
             </>}
           />
@@ -137,10 +105,10 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
         open={removing !== null}
         onOpenChange={(open) => { if (!open) closeRemove(); }}
         title={`Remove the ${removing === null ? '' : keyLabel(removing.name)}?`}
-        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}${harnessesReading(removing.name as SecretSlotName).length === 0 ? '' : ` A runner set to “${RUNNER_PAYER_LABELS['stored-first']}” that is signed in itself carries on with its own sign-in, on the account it signed in with; one that isn’t signed in waits too.`}`}
+        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}`}
         confirmLabel="Remove key"
         pending={actions.deleteSecret.isPending}
-        error={actions.deleteSecret.error ? settingsRefusalText(actions.deleteSecret.error) : null}
+        error={actions.deleteSecret.error ? detailedRefusalText(actions.deleteSecret.error) : null}
         onConfirm={() => { if (removing !== null) actions.deleteSecret.mutate({ name: removing.name }, { onSuccess: closeRemove }); }}
       />
     </>

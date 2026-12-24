@@ -1,3 +1,4 @@
+import { claimedEntry, selectionFor } from './helpers/agents-list.js';
 import { readAttemptSpendOracle as readSpendRows } from './helpers/attempt-spend-oracle.js';
 import { queuedWaits, queueHeads, recordQueueHolder } from '@myco-server-worker/db/runs/queue.js';
 import { expect,it } from 'bun:test';
@@ -14,7 +15,6 @@ import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { refreshEstimates,estimateForClaim,estimateKey } from '@myco-server-worker/core/budget-estimates.js';
 import { budgetStatusLine, budgetSummaryLine } from '@goondocks/myco-shared/budget-status';
 import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
-import { selectWorkerExecution } from '@myco-server-worker/core/harness.js';
 import { capabilitiesRequiredBy, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { capture, GOTCHAS, ready, NOW as CAPTURE_NOW } from './helpers/learning-stages.js';
 import { runStaleSweep,QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
@@ -145,7 +145,7 @@ it('samples each immutable stage and model separately and bounds the last-fifty 
     const highRunner = await runnerCredential(f.db, 'high-runner', f.now);
     await f.claim(f.queue('live-title'));
     await f.claim(f.queue('live-map','automatic','proj_1','canopy-map'),f.now,mapRunner.principal);
-    expect(await claimQueuedRun(f.serverEnv,f.queue('second-title'),{worker:highRunner.principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:{...PROFILE,effort:'high'},now:f.now})).not.toBeNull();
+    expect(await claimQueuedRun(f.serverEnv,f.queue('second-title'),{worker:highRunner.principal,leaseExpiresAt:f.now+60_000,harness: 'codex', entry: claimedEntry('codex'),profile:{...PROFILE,effort:'high'},now:f.now})).not.toBeNull();
     const exposure=(await readBudgetStatus(f.db,f.now)).pricedExposure!;
     expect(exposure.usd).toBeCloseTo(12.4);
     expect(exposure).toMatchObject({sampleSize:51,missingSamples:0});
@@ -160,7 +160,7 @@ it('ends a never-affordable quoted head with a budget reason and never asserts a
   const f=await budgetFixture();
   try {
     await f.setting(1);
-    const {selected}=await selectWorkerExecution(f.serverEnv,'title-summary',[offeredHarness('claude-code')],await claimSettings(f.serverEnv),f.principal, WORKER_CAPABILITIES);
+    const {selected}=await selectionFor(f.serverEnv, 'title-summary', [offeredHarness('claude-code')], { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     if(selected===null)throw new Error('Missing fixture profile');
     await seedAgentEstimate(f.db,'proj_1',estimateKey('title-summary',selected.harness,selected.profile),JSON.stringify({estimate:2}),f.now);
     f.queue('too-big');await pollBudget(f,f.now);
@@ -220,7 +220,7 @@ it('issues nothing to a claim whose subject another runner took first, and leave
   try {
     const candidate=f.queue('second');f.queue('first');
     const other=await runnerCredential(f.db,'other-machine',f.now);
-    const take=(run:typeof candidate,principal=f.principal)=>claimQueuedRun(f.serverEnv,run,{worker:principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:PROFILE,now:f.now,
+    const take=(run:typeof candidate,principal=f.principal)=>claimQueuedRun(f.serverEnv,run,{worker:principal,leaseExpiresAt:f.now+60_000,harness: 'codex', entry: claimedEntry('codex'),profile:PROFILE,now:f.now,
       input:{instruction:'fixture input',inputHash:'h',counts:{},subject:'one-subject'}});
     expect(await take({...candidate,id:'first'},runnerWorker(other.tokenId,'other-machine'))).not.toBeNull();
     const held=()=>['agent_runs','agent_run_attempts','member_credentials','members','runner_contacts','runners'].map(table=>f.sqlite.query(`SELECT * FROM ${table}`).all());
@@ -403,7 +403,7 @@ it('returns no admitted head for an unaffordable forecast while affordable and m
   try {
     await f.setting(1);
     const harnesses=[offeredHarness('claude-code')];
-    const {selected}=await selectWorkerExecution(f.serverEnv,'canopy-map',harnesses,await claimSettings(f.serverEnv),f.principal, WORKER_CAPABILITIES);
+    const {selected}=await selectionFor(f.serverEnv, 'canopy-map', harnesses, { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     if(selected===null)throw new Error('No fixture map profile');
     await seedAgentEstimate(f.db,'proj_1',estimateKey('canopy-map',selected.harness,selected.profile),JSON.stringify({estimate:2}),f.now);
     f.queue('unaffordable','automatic','proj_1','canopy-map',f.now);
@@ -509,10 +509,10 @@ it('admits nothing pulled when the higher stage head is unaffordable, even with 
   try {
     await f.setting(1);
     const at = await f.seedCards('proj_1', 'sess-high');
-    const { selected: cardSel } = await selectWorkerExecution(f.serverEnv, 'turn-cards', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
+    const { selected: cardSel } = await selectionFor(f.serverEnv, 'turn-cards', f.harnesses, { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('turn-cards', cardSel!.harness, cardSel!.profile), JSON.stringify({ estimate: 2 }), f.now);
     await f.seedCuration('proj_1', 'cur-cheap', at);
-    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
+    const { selected: curSel } = await selectionFor(f.serverEnv, 'curate-spores', f.harnesses, { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('curate-spores', curSel!.harness, curSel!.profile), JSON.stringify({ estimate: 0.1 }), f.now);
     expect(await f.poll(at)).toEqual({ claimed: false, reason: 'no_work' });
   } finally { f.sqlite.close(); }
@@ -523,10 +523,10 @@ it('pulls affordable work past a queued head that does not fit the budget', asyn
   try {
     await f.setting(1);
     f.queue('unaffordable-queued', 'automatic', 'proj_1', 'canopy-map', f.now);
-    const { selected: mapSel } = await selectWorkerExecution(f.serverEnv, 'canopy-map', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
+    const { selected: mapSel } = await selectionFor(f.serverEnv, 'canopy-map', f.harnesses, { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('canopy-map', mapSel!.harness, mapSel!.profile), JSON.stringify({ estimate: 2 }), f.now);
     await f.seedCuration('proj_1', 'cur-affordable', f.now);
-    const { selected: curSel } = await selectWorkerExecution(f.serverEnv, 'curate-spores', f.harnesses, await claimSettings(f.serverEnv), f.principal, WORKER_CAPABILITIES);
+    const { selected: curSel } = await selectionFor(f.serverEnv, 'curate-spores', f.harnesses, { capabilities: WORKER_CAPABILITIES }, f.principal.runnerId);
     await seedAgentEstimate(f.db, 'proj_1', estimateKey('curate-spores', curSel!.harness, curSel!.profile), JSON.stringify({ estimate: 0.1 }), f.now);
     expect(await f.poll(f.now)).toMatchObject({ claimed: true, run: { task: 'curate-spores', projectId: 'proj_1' } });
     expect(f.sqlite.query("SELECT status, held_by FROM agent_runs WHERE id='unaffordable-queued'").get()).toEqual({ status: 'queued', held_by: 'budget' });

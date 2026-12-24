@@ -1,5 +1,5 @@
 /**
- * The worker's owner-only local diagnostic log: coded errors and bounded, redacted login messages.
+ * The worker's owner-only local diagnostic log: coded errors and bounded, redacted messages of logins and their tests.
  * Files rotate at the size bound and expire at the age bound.
  */
 import nodeFs from 'node:fs';
@@ -32,6 +32,8 @@ export interface DiagnosticEntry {
 export interface DiagnosticLogOptions {
   /** Values masked wherever they appear verbatim: the run's credential environment. */
   secrets?: readonly string[];
+  /** Keeps what was said, where it can hold nothing of a project: a test of a login asks only Myco's own question. */
+  words?: boolean;
   maxBytes?: number;
   maxAgeMs?: number;
 }
@@ -76,7 +78,7 @@ function harnessMessage(detail: string, secrets: readonly string[]): string {
 export function keepDiagnostic(dir: string, entry: DiagnosticEntry, now: number = Date.now(), options: DiagnosticLogOptions = {}): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   prune(dir, now, options.maxAgeMs ?? MAX_LOG_AGE_MS);
-  const line = `${JSON.stringify({ at: new Date(now).toISOString(), ...entry, detail: entry.error === harnessStoppedError('error', { code: 'login_missing' }) ? harnessMessage(entry.detail, options.secrets ?? []) : maskedDetail(entry.detail, options.secrets) })}\n`;
+  const line = `${JSON.stringify({ at: new Date(now).toISOString(), ...entry, detail: options.words === true || entry.error === harnessStoppedError('error', { code: 'login_missing' }) ? harnessMessage(entry.detail, options.secrets ?? []) : maskedDetail(entry.detail, options.secrets) })}\n`;
   rotate(dir, Buffer.byteLength(line), options.maxBytes ?? MAX_LOG_BYTES);
   const path = diagnosticLogPath(dir);
   appendFileSync(path, line, { mode: 0o600 });

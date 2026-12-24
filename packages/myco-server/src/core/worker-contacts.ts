@@ -1,8 +1,7 @@
 import { runStatus, contactOutcome } from '@goondocks/myco-shared/vocabulary';
-import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { contactAuthorityIndex, runnerContactUpsert } from '../db/runs/contact-writes.js';
 import type { Bound } from '../db/index.js';
-import { isOfferUnavailableReason, parseHarnessSignInFailure, harnessSignInFailureWords, runnerAgentLoginReady, storedRunnerCredentialChoices, type HarnessSignInFailure, type OfferUnavailableReason, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
+import { isOfferUnavailableReason, offersAgentInstalled, parseHarnessSignInFailure, harnessSignInFailureWords, runnerOwnSignInReady, type HarnessSignInFailure, type OfferUnavailableReason } from '@goondocks/myco-shared/runner-fleet';
 import type { RelationalStore } from './adapters.js';
 import { CONTACT_THROTTLE_MS, WORKER_LEASE_MS } from '../constants.js';
 import { renewingLeaseAuthority } from '../db/runners/lease-authority.js';
@@ -13,7 +12,9 @@ import type { AdmittedProjects } from '../read/scope.js';
 import { heldRun, runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import { retiredRunnerHarness, retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
-import { agentVersionOf } from './worker-selection.js';
+import type { JudgedWork } from './agent-standing.js';
+import { runnerList, type AgentLists } from './agent-list.js';
+import { agentVersionOf, type PreviewReport } from './worker-selection.js';
 import { isRunnerUpdateText, RUNNER_UPDATE_RESULTS } from '@goondocks/myco-shared/runner-update';
 import semver from 'semver';
 import type { ProfileCapability } from '@goondocks/myco-shared/execution-profile';
@@ -80,6 +81,8 @@ export interface WorkerFleetRow extends WorkerContact {
   recent: boolean;
   /** The agent the run it holds was claimed for; null where it holds none. */
   busyAgent?: string | null;
+  /** Each kind of agent work here, judged by the runner's list, where a reader asked for it. */
+  work?: JudgedWork[];
 }
 
 function boundedOffers(offers: readonly ReportedHarness[]): ReportedHarness[] {
@@ -155,10 +158,10 @@ export function runnerContactWrite(
 }
 
 /** The registered runners and the attempts they are driving, which are told for the admitted Projects alone. `lastRuns` is for a page that shows them: without it no row names a completed or failed run. */
-export async function readWorkerFleet(db: RelationalStore, admitted: AdmittedProjects, now: number, includeSignIn = false, lastRuns = false): Promise<WorkerFleetRow[]> {
+export async function readWorkerFleet(db: RelationalStore, admitted: AdmittedProjects, now: number, lastRuns = false): Promise<WorkerFleetRow[]> {
   const [runners] = await fleetRows(db, admitted, now, lastRuns);
   const heardAt = (row: WorkerFleetRow): number => row.lastSeenAt || heldRun(row.busy)?.leaseExpiresAt || 0;
-  return runners.map(row => runnerFleetRow(row, now, includeSignIn)).sort((left, right) => heardAt(right) - heardAt(left));
+  return runners.map(row => runnerFleetRow(row, now)).sort((left, right) => heardAt(right) - heardAt(left));
 }
 
 type UpdateMetadata = Pick<RunnerFleetRecord, 'lastResult' | 'blockedVersion' | 'updateState'>;
@@ -190,9 +193,9 @@ function storedUpdateMetadata(raw: unknown): { metadata: UpdateMetadata; unavail
     updateState: state as UpdateMetadata['updateState'] }, unavailable: false };
 }
 
-/** Runtime and admin readiness includes chosen sources; other readers use machine sign-in only. */
-function runnerReadiness(row: { availability: string | null; readiness_reason: string | null; observed_at: number | null; updated_at: number | null; credential_choices: string }, offers: ReportedHarness[] | null, credentialed: boolean,
-  updateState: UpdateMetadata['updateState'], now: number, includeSignIn = true): RunnerFleetRecord['readiness'] {
+/** What a runner's own report says of its readiness. Whether a listed login can run there is judged after, from the list. */
+function runnerReadiness(row: { availability: string | null; readiness_reason: string | null; observed_at: number | null; updated_at: number | null }, offers: ReportedHarness[] | null, credentialed: boolean,
+  updateState: UpdateMetadata['updateState'], now: number): RunnerFleetRecord['readiness'] {
   if (!credentialed) return { state: 'unknown', code: 'registration', reason: 'No current authority to take new work. Approve replacement registration on this machine.', observedAt: now };
   if (updateState?.phase === 'updating' || updateState?.phase === 'probation')
     return { state: 'unknown', code: 'updating', reason: 'An update is holding new work until machine health is confirmed.', observedAt: updateState.since };
@@ -201,12 +204,10 @@ function runnerReadiness(row: { availability: string | null; readiness_reason: s
     return { state: explicit, code: explicit, reason: String(row.readiness_reason), observedAt: row.observed_at };
   if (offers === null) return { state: 'unknown', code: 'unknown', reason: 'Agent sign-in and execution profiles are unavailable.',
     observedAt: row.updated_at };
-  const choices = includeSignIn ? storedRunnerCredentialChoices(row.credential_choices) : undefined;
   const signInFailure = offers.map(harnessSignInFailureWords).filter(Boolean).join(' ');
-  if (!offers.some(offer => runnerAgentLoginReady(offer, choices))) return { state: 'unknown', code: 'not_signed_in',
+  if (!offers.some(offer => offersAgentInstalled(offer, offer.id) && runnerOwnSignInReady(offer))) return { state: 'unknown', code: 'not_signed_in',
     reason: signInFailure || 'Reported no signed-in eligible agent.', observedAt: row.updated_at };
-  const readyReason = includeSignIn ? 'Reports an agent with a chosen sign-in; provider access is untested.' : 'Reports a signed-in eligible agent; provider access is untested.';
-  return { state: 'ready', code: 'ready', reason: [readyReason, signInFailure].filter(Boolean).join(' '), observedAt: row.updated_at };
+  return { state: 'ready', code: 'ready', reason: ['Reports a signed-in eligible agent; provider access is untested.', signInFailure].filter(Boolean).join(' '), observedAt: row.updated_at };
 }
 
 const fleetRun = (value: string | null): FleetRun | null => value === null ? null : JSON.parse(value) as FleetRun;
@@ -215,7 +216,7 @@ const fleetRun = (value: string | null): FleetRun | null => value === null ? nul
  * One registered runner, keyed by its stable id: a rotation never makes a second row. A runner is eligible while it is
  * enabled and holds a credential of its current epoch. Its catalogs appear as metadata; bodies are read on their own.
  */
-function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean): WorkerFleetRow {
+function runnerFleetRow(row: RunnerFleetRow, now: number): WorkerFleetRow {
   const lastSeenAt = row.last_seen_at ?? 0;
   const state = row.state as RunnerFleetRecord['state'];
   const report = parseOffers(row.offers);
@@ -224,7 +225,7 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
   const capabilities = parseCapabilities(row.capabilities);
   const busy = row.busy === 0 ? null : row.run_id === null ? true : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: runStatus.key.running, leaseExpiresAt: Number(row.lease_expires_at) };
   const { metadata, unavailable: updateMetadataUnavailable } = storedUpdateMetadata(row.last_result);
-  const readiness = runnerReadiness(row, offers, row.credentialed === 1, metadata.updateState, now, includeSignIn);
+  const readiness = runnerReadiness(row, offers, row.credentialed === 1, metadata.updateState, now);
   const lastAttempted = fleetRun(row.last_attempted);
   const displaySeenAt = Math.max(lastSeenAt, row.last_contact_at ?? 0, lastAttempted?.at ?? 0);
   const connected = state !== 'removed' && lastSeenAt > 0 && now - lastSeenAt <= CONTACT_RECENT_MS;
@@ -234,7 +235,6 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
     lastSeenAt: displaySeenAt || null, connected, busy, display: 'Never contacted',
     awaitingReplacement: row.replacement_pending === 1, updateMetadataUnavailable,
     lastAttempted, lastCompleted: fleetRun(row.last_completed), lastFailed: fleetRun(row.last_failed),
-    ...(includeSignIn ? { credentialChoices: storedRunnerCredentialChoices(row.credential_choices), credentialChoiceTimes: JSON.parse(row.credential_choice_times) as Record<string, number> } : {}),
     ...(retiredHarnessNotices.length === 0 ? {} : { retiredHarnessNotices }),
     offers, offersObservedAt: offers === null ? null : row.updated_at,
     capabilities, labels: parseCapabilities(row.labels), preference: null, os: row.os, arch: row.arch, version: row.version, readiness, lastReason: row.last_reason,
@@ -259,7 +259,7 @@ const REMOVED_PAGE_MAX = 200;
 export async function readRemovedRunners(db: RelationalStore, admitted: AdmittedProjects, now: number, limit: number, after: { removedAt: number; id: string } | null): Promise<{ runners: RunnerFleetRecord[]; cursor: { removedAt: number; id: string } | null }> {
   const bounded = Math.min(Math.max(1, limit), REMOVED_PAGE_MAX);
   const rows = await removedRunnerRows(db, admitted, now, bounded + 1, after);
-  const runners = rows.slice(0, bounded).map(row => runnerFleetRow(row, now, false).runnerDetails!);
+  const runners = rows.slice(0, bounded).map(row => runnerFleetRow(row, now).runnerDetails!);
   const last = runners.at(-1);
   return { runners, cursor: rows.length > bounded && last !== undefined ? { removedAt: last.removedAt!, id: last.id } : null };
 }
@@ -268,12 +268,23 @@ export async function readRemovedRunners(db: RelationalStore, admitted: Admitted
 export const runnerObservation = (runnerId: string, observation: { arch: string | null; state: RunnerAvailability; reason: string }, now: number): Bound =>
   runnerObservationWrite(runnerId, observation, now);
 
-/** Fresh reports share control, capacity and readiness admission across every preview. */
-export function fleetReports(fleet: readonly WorkerFleetRow[], includeBusy = false, models?: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>) {
-  return fleet.filter(row => row.recent && row.eligible && (includeBusy || row.busy === null)
-    && (row.runnerDetails === undefined || (row.runnerDetails.readiness.state === 'ready' || row.runnerDetails.readiness.code === 'credential_unavailable' || row.runnerDetails.readiness.code === 'agent_unavailable' || isStoredKeyFailure(row.runnerDetails.readiness.code))))
-    .map(row => ({ credentialId: row.credentialId, machineId: row.machineId, offers: row.offers ?? [], capabilities: row.capabilities ?? [], runner: row.runner !== null, credentialChoices: row.runnerDetails?.credentialChoices, ...(models === undefined ? {} : { models: models.get(row.credentialId) ?? {} }) }));
-}
+/** What every runner is judged by beside its own report: the lists, and each runner's fresh model lists. */
+export interface Judged { lists: AgentLists; models: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>; now: number }
+export type RunnerReport = PreviewReport & { machineId: string | null };
+
+const reportOf = (runnerId: string, machineId: string | null, offers: ReportedHarness[], capabilities: string[], { lists, models, now }: Judged): RunnerReport =>
+  ({ credentialId: runnerId, machineId, offers, capabilities, list: runnerList(lists, runnerId, offers, now), models: models.get(runnerId) ?? {} });
+
+/** A runner's report as the evaluator reads it. */
+export const rowReport = (row: WorkerFleetRow, judged: Judged): RunnerReport => reportOf(row.credentialId, row.machineId, row.offers ?? [], row.capabilities ?? [], judged);
+
+/** Readiness that leaves the answer to the runner's list: its machine is ready, whatever its agents' sign-ins say. */
+export const machineReady = (readiness: RunnerFleetRecord['readiness']): boolean =>
+  readiness.state === 'ready' || readiness.code === 'not_signed_in' || readiness.code === 'agent_unavailable';
+
+/** Runners that could take work now: heard from lately, admitted, their machine ready and, unless `includeBusy`, free. */
+export const availableRunners = (fleet: readonly WorkerFleetRow[], includeBusy = false): WorkerFleetRow[] =>
+  fleet.filter(row => row.recent && row.eligible && (includeBusy || row.busy === null) && (row.runnerDetails === undefined || machineReady(row.runnerDetails.readiness)));
 
 /** The latest instant any worker reported in, or null when none ever has. */
 export const lastWorkerContactAt = (db: RelationalStore): Promise<number | null> => lastContactAt(db);
@@ -283,16 +294,16 @@ export async function recentWorkerCapabilities(db: RelationalStore, now: number)
   return (await recentCapabilityRows(db, now - CONTACT_RECENT_MS)).map((row) => parseCapabilities(row.capabilities) ?? []);
 }
 
-/** Recent offers and repository capabilities describe a task's fleet profile gap. */
-export async function recentWorkerReports(db: RelationalStore, now: number): Promise<Array<{ credentialId: string; machineId: string | null; offers: ReportedHarness[]; capabilities: string[]; runner: boolean; credentialChoices?: StoredRunnerCredentialChoices }>> {
+/** Every runner heard from lately whose machine is ready, as the evaluator reads it. */
+export async function recentWorkerReports(db: RelationalStore, judged: Judged): Promise<RunnerReport[]> {
+  const { now } = judged;
   const [runners] = await recentReportRows(db, now - CONTACT_RECENT_MS, now);
-  const runnerReports = runners.flatMap(row => {
+  return runners.flatMap(row => {
     const offers = currentOffers(parseOffers(row.offers));
     const { metadata } = storedUpdateMetadata(row.last_result);
-    if (runnerReadiness(row, offers, true, metadata.updateState, now).state !== 'ready') return [];
-    return [{ credentialId: row.runner_id, machineId: row.machine_id, offers: offers ?? [], capabilities: parseCapabilities(row.capabilities) ?? [], runner: true, credentialChoices: storedRunnerCredentialChoices(row.credential_choices) }];
+    if (!machineReady(runnerReadiness(row, offers, true, metadata.updateState, now))) return [];
+    return [reportOf(row.runner_id, row.machine_id, offers ?? [], parseCapabilities(row.capabilities) ?? [], judged)];
   });
-  return runnerReports;
 }
 
 /**

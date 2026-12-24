@@ -1,14 +1,10 @@
-import { PROFILE_HARNESSES, isReasoningTier, modelRefusal, effortRefusal, profileSupported, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
+import { PROFILE_HARNESSES, isReasoningTier, modelRefusal, effortRefusal, profileSupported, type ExecutionProfile, type ProfileCapability, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { invalidTaskTier } from '@goondocks/myco-shared/run-holds';
 import { noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
 import { TASK_EXECUTION_PROFILES, TASK_TIERS } from './task-catalogue.js';
 
-export const PROFILE_SETTING_LEAVES = Object.keys(PROFILE_HARNESSES).flatMap((harness) => [
-  ...Object.keys(PROFILE_HARNESSES[harness]!.models).flatMap((tier) => [`agent.reasoning_map.${harness}.${tier}`, `agent.effort_map.${harness}.${tier}`]),
-]);
-
 /** Decode a stored leaf; malformed settings remain a visible resolution refusal. */
-export function profileSetting(raw: string | undefined): unknown {
+function profileSetting(raw: string | undefined): unknown {
   if (raw === undefined) return undefined;
   try { return JSON.parse(raw); } catch { return null; }
 }
@@ -42,8 +38,11 @@ export function taskTierRefusal(task: string, settings: ReadonlyMap<string, stri
   return tier === undefined || isReasoningTier(tier) ? null : invalidTaskTier(task);
 }
 
-/** Resolve settings only for the harness whose capability can apply them. */
-export function resolveExecutionProfile(task: string, harness: string, capability: ProfileCapability | undefined, settings: ReadonlyMap<string, string>): ProfileResolution {
+/** The models and efforts chosen for an agent; a tier left out or null keeps the agent's default. */
+export type ProfileChoices = { models: Partial<Record<ReasoningTier, string | null>>; efforts: Partial<Record<ReasoningTier, string | null>> };
+
+/** The model and effort one agent runs a task with: the task's own pin, then what was chosen for the agent, then its defaults. */
+export function resolveExecutionProfile(task: string, harness: string, capability: ProfileCapability | undefined, settings: ReadonlyMap<string, string>, chosen: ProfileChoices): ProfileResolution {
   const unsupported = { reason: profileUnsupported(harness) };
   const fixed = TASK_EXECUTION_PROFILES[task];
   if (fixed !== undefined) {
@@ -58,13 +57,11 @@ export function resolveExecutionProfile(task: string, harness: string, capabilit
   const tier = override.reasoningLevel === undefined ? TASK_TIERS[task] : override.reasoningLevel;
   if (!isReasoningTier(tier)) return unsupported;
   const defaults = PROFILE_HARNESSES[harness];
-  const configuredModel = profileSetting(settings.get(`agent.reasoning_map.${harness}.${tier}`));
+  const configuredModel = chosen.models[tier] ?? undefined;
   const pinned = override.harness === harness && override.model !== undefined;
   const model = pinned ? override.model : configuredModel === undefined ? defaults?.models[tier] : configuredModel;
   if (model === undefined || model === null) return { reason: noModelForTier(harness, tier) };
-  const configuredEffort = profileSetting(settings.get(`agent.effort_map.${harness}.${tier}`));
-  const effort = configuredEffort === undefined ? defaults?.efforts[tier] ?? null : configuredEffort;
-  if (configuredEffort === null) return unsupported;
+  const effort = chosen.efforts[tier] ?? defaults?.efforts[tier] ?? null;
   if (modelRefusal(harness, model) !== null || (effort !== null && effortRefusal(harness, effort) !== null)) return unsupported;
   const profile: ExecutionProfile = {
     tier, model: model as string, effort: effort as string | null,

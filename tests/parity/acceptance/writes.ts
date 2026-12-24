@@ -17,7 +17,7 @@ import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
 import { confined, reportRepository, standing, type PersonaName } from './personas.ts';
 import type { Ask, Asked } from './values.ts';
-import { cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
+import { agentTest, cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, testsLogins, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
 
 /** What a request needed and was given: the records it names. Each is a name, so a request can be made again with names no Project ever held. */
 export type Needed = Record<string, string>;
@@ -163,7 +163,7 @@ const told = (task: Task, tool: string, args: Record<string, unknown>, ...back: 
 const cancelled = (asked: Asked, _: Needed, answer: Answer) => cancelRun(in_(asked), (answer.pages[0] as { runId: string }).runId);
 const step = (attemptId: string) => ({ attemptId, page: 0, pages: 1, total: 1, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [{ seq: 0, callId: null, kind: 'command', tool: 'Bash', target: 'ls', outcome: 'ok', exitCode: 0, startedAt: 1, endedAt: 2 }] });
 const NO_RECOVERY = /this server cannot make automatic backups|recovery_configuration_unavailable/, LIMIT = 'agent.limits.task_runs_per_hour';
-const reason = 'The walk is done with it.', LINE = 'When a walk writes, say what it wrote.', SIGN_IN = { agent: 'claude-code', choice: 'stored-first' };
+const reason = 'The walk is done with it.', LINE = 'When a walk writes, say what it wrote.';
 
 /** Routes and operations that make the same request, each with what it needs. */
 const update = { channel: 'stable', release: '2.0.1' };
@@ -228,8 +228,20 @@ const GIVEN: Record<string, Writing> = {
     await bindOperator(asked);
     return { id: (await browser(asked.target, '/api/server/update', asked.target.ownerHeaders(), update)).body.id };
   }, ask: (_, { id }) => ({ body: { id } }) },
-  'POST /api/runners/sign-in': { ask: () => ({ body: SIGN_IN }) },
-  'POST /api/runners/{runnerId}/sign-in': { needs: runner, ask: (_, path) => ({ path, body: SIGN_IN }) },
+  'POST /api/agents/tests': {
+    needs: async asked => { const held = await runner(asked); await testsLogins(asked.target, held.token!); return held; },
+    ask: (_, { runnerId }) => ({ body: agentTest(runnerId!) }),
+  },
+  'DELETE /api/agents/tests/{testId}': { needs: async asked => {
+    const { token, runnerId } = await runner(asked);
+    await testsLogins(asked.target, token!);
+    return { testId: String((await posted(asked.target, '/api/agents/tests', agentTest(runnerId!))).id) };
+  } },
+  // The list as it stands, saved again.
+  'PUT /api/agents': { ask: async ({ target }) => {
+    const { revision, entries } = (await owner(target, '/api/agents')).body as { revision: number; entries: Array<{ id: string; agent: string }> };
+    return { body: { revision, entries: entries.map(({ id, agent }) => ({ id, agent })) } };
+  } },
   'POST /api/runners/{runnerId}/update': { needs: async asked => {
     const held = await runner(asked), heard = await client(asked.target, '/runners/contact', { update: { observedOrder: 1, channel: 'alpha', currentVersion: '2.0.0-alpha.2', latestVersion: '2.0.0-alpha.3', lastCheckAt: asked.now } }, held.token);
     expect(heard.body).toMatchObject({ persisted: true });
@@ -264,6 +276,7 @@ const GIVEN: Record<string, Writing> = {
     needs: async asked => ({ runId: await askTitle(in_(asked), (await prompted(asked)).sessionId) }), ask: () => ({ body: { harnesses: [offeredHarness('claude-code')], capabilities: [...WORKER_CAPABILITIES] } }),
     undo: (asked, _, answer) => { const { run: { projectId, id, attemptId } } = answer.pages[0] as { run: { id: string; attemptId: string; projectId: string } }; return stopped(asked, { projectId, runId: id, attemptId }); },
   },
+  'POST /worker/agent-tests/{testId}': { ask: () => ({ body: { done: [], state: 'running' } }) },
   'POST /worker/lease': { needs: driven, ask: (_, body) => ({ body }), undo: stopped },
   'POST /worker/end': { needs: driven, ask: (_, run) => ({ body: { ...run, status: 'failed', error: reason } }) },
   'POST /worker/steps': { needs: driven, ask: (_, run) => ({ body: { ...run, ...step(run.attemptId!) } }), undo: stopped },

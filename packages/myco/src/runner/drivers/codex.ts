@@ -32,9 +32,11 @@ import { credentialFile, harnessById, type Harness } from '../harnesses.js';
 import type { Driver, Launch, LaunchSpec, RunEvent, RunSpec } from '../events.js';
 import { MCP_SERVER_NAME } from '../mcp-config.js';
 import { workerLogLine } from '../log.js';
+import { namesAnotherLogin, omittedBy } from './named-login.js';
 import { freshRunHome, runHomeName } from './run-home.js';
 import { confinedGitEnv } from './source-git.js';
 import { resolveHomeDir, resolveMycoHome } from '../../paths/home.js';
+import { codexDeviceSignIn, LOGIN_IN_A_FILE, offersDeviceSignIn } from './codex-sign-in.js';
 import { jsonLines, numberOf, recordOf, startHarness, stringOf } from './stream.js';
 
 /** The table every MCP server this harness reads is declared under. */
@@ -43,6 +45,12 @@ const MCP_TABLE = 'mcp_servers';
 const CREDENTIAL_VARIABLE = HARNESS_CREDENTIALS.codex.variables[0]!;
 /** The field this harness reads a key from in its login file, which is the only form it takes one in. */
 const LOGIN_KEY_FIELD = 'OPENAI_API_KEY';
+
+/** The key the Deployment handed, or null where it handed none. */
+function storedKey(spec: LaunchSpec): string | null {
+  const key = spec.credentialEnv[CREDENTIAL_VARIABLE];
+  return key === undefined || key === '' ? null : key;
+}
 
 /**
  * What the run signs in as, in the home the run reads.
@@ -57,15 +65,17 @@ const LOGIN_KEY_FIELD = 'OPENAI_API_KEY';
  * The machine's login is linked rather than copied: this harness writes its
  * login file in place, so a token it refreshes lands in the file the machine
  * signs in with rather than in a copy this then deletes, and no second copy of
- * a credential is written for anything to read.
+ * a credential is written for anything to read. The runner's own sign-in, for a job that names one, is linked the same way.
  */
 function carryLogin(home: string, spec: LaunchSpec, harness: Harness): void {
-  const key = spec.credentialEnv[CREDENTIAL_VARIABLE];
-  if (key !== undefined && key !== '') {
+  const key = storedKey(spec);
+  if (key !== null) {
     writeFileSync(join(home, 'auth.json'), `${JSON.stringify({ [LOGIN_KEY_FIELD]: key }, null, 2)}\n`, { mode: 0o600 });
     return;
   }
-  const login = credentialFile(harness);
+  // A job that names a stored login runs on that or on none.
+  if (spec.login?.source === 'stored') return;
+  const login = spec.login?.source === 'runner' ? spec.login.file : credentialFile(harness);
   if (login !== null && existsSync(login)) symlinkSync(login, join(home, 'auth.json'));
 }
 
@@ -442,7 +452,8 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
   // A harness keeps its login inside its configuration home, so the directory
   // holding the declared login file is the home this run is additive over.
   const machinePath = login === null ? null : join(dirname(login), 'config.toml');
-  const machine = (machinePath !== null && existsSync(machinePath)
+  // A login that is not the machine's starts from no settings: the person's can name a provider and a key of their own.
+  const machine = (!namesAnotherLogin(spec) && machinePath !== null && existsSync(machinePath)
     ? parse(readFileSync(machinePath, 'utf8'))
     : {}) as Record<string, unknown>;
   const profile = typeof machine.profile === 'string' ? recordOf(recordOf(machine.profiles)?.[machine.profile]) : null;
@@ -457,6 +468,7 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
     if (spec.profile.effort === null) delete machine.model_reasoning_effort;
     else machine.model_reasoning_effort = spec.profile.effort;
   }
+  if (namesAnotherLogin(spec)) Object.assign(machine, LOGIN_IN_A_FILE);
   machine.approval_policy = 'never';
   // The run's permission profile is the run's whole sandbox, so the machine's
   // own sandbox settings are dropped rather than left beside it.
@@ -480,12 +492,9 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
   // Every server the machine declared, under a header or at the root, is one
   // value under one key: the run's server replaces the lot rather than joining
   // it, and a launch with no server of its own has none.
-  if (spec.mcpConfigPath === undefined) machine[MCP_TABLE] = {};
-  else {
-    const config = JSON.parse(readFileSync(spec.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, { url: string; headers: Record<string, string> }> };
-    const server = config.mcpServers[MCP_SERVER_NAME]!;
-    machine[MCP_TABLE] = { [MCP_SERVER_NAME]: { url: server.url, http_headers: server.headers } };
-  }
+  const config = spec.mcpConfigPath === undefined ? null : JSON.parse(readFileSync(spec.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, { url: string; headers: Record<string, string> }> };
+  const server = config?.mcpServers[MCP_SERVER_NAME];
+  machine[MCP_TABLE] = server === undefined ? {} : { [MCP_SERVER_NAME]: { url: server.url, http_headers: server.headers } };
   return stringify(machine as TomlTableWithoutBigInt);
 }
 
@@ -539,6 +548,11 @@ export function codexDriverWith(probe: DeveloperDirProbe, log: (line: string) =>
     id: 'codex',
     launch: (spec) => codexLaunch(spec, probe, log).launch,
     run: (spec, signal) => runCodex(spec, signal, probe, log),
+    signIn: {
+      // Windows keeps no folder to one user by its mode, so no sign-in is kept there.
+      offered: (version, platform = process.platform) => platform !== 'win32' && offersDeviceSignIn(version),
+      run: (options) => codexDeviceSignIn(signInLaunch(options.folder), options),
+    },
   };
 }
 
@@ -550,18 +564,35 @@ export function codexDriverWith(probe: DeveloperDirProbe, log: (line: string) =>
  * so a run started by name fails before its first turn. It is still called by its own name (`argv0`): a version
  * manager's link leads to one program that serves many tools and picks which to run by the name it was called.
  */
-function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: string) => void): { launch: Launch; home: string; program: string } {
+function codexLaunch(spec: LaunchSpec, probe: DeveloperDirProbe, log: (line: string) => void): { launch: Launch; home: string } {
   const harness = harnessById('codex')!;
   const installed = locate(harness.binary);
   const home = runHome(spec, harness, installed, probe, log);
-  return { home, program: installed === null ? harness.binary : installationPaths(installed).executable, launch: { env: { ...spec.credentialEnv, ...(harness.isolation.kind === 'home' ? { [harness.isolation.env]: home } : {}) }, omitInherited: harness.omitInherited ?? [] } };
+  return { home, launch: { program: programOf(harness, installed), env: { ...spec.credentialEnv, ...homeEnv(harness, home) },
+    omitInherited: omittedBy(harness, namesAnotherLogin(spec)) } };
+}
+
+function programOf(harness: Harness, installed: string | null): Launch['program'] {
+  return { command: installed === null ? harness.binary : installationPaths(installed).executable, ...(process.platform === 'win32' ? {} : { argv0: harness.binary }) };
+}
+
+const homeEnv = (harness: Harness, home: string): Record<string, string> => (harness.isolation.kind === 'home' ? { [harness.isolation.env]: home } : {});
+
+/** Codex signing in to `folder` as its home, with no login of the person's in reach. */
+function signInLaunch(folder: string): Launch {
+  const harness = harnessById('codex')!;
+  return { program: programOf(harness, locate(harness.binary)), env: homeEnv(harness, folder), omitInherited: omittedBy(harness, true) };
 }
 
 export const codexDriver: Driver = codexDriverWith(SYSTEM_DEVELOPER_DIR_PROBE);
 
 async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDirProbe, log: (line: string) => void): AsyncIterable<RunEvent> {
   const harness = harnessById('codex')!;
-  const { home, launch, program } = codexLaunch(spec, probe, log);
+  if (spec.login?.source === 'stored' && storedKey(spec) === null) {
+    yield { kind: 'ended', stop: 'error', detail: null, code: 'login_missing' };
+    return;
+  }
+  const { home, launch } = codexLaunch(spec, probe, log);
   const configured = parse(readFileSync(join(home, 'config.toml'), 'utf8')) as Record<string, unknown>;
   const launchEvents = accountingEvents(() => {
     const identity = codexLaunchIdentity(harness, configured);
@@ -573,8 +604,7 @@ async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDir
     '-c', `model=${JSON.stringify(launched.primary.model)}`,
     ...(launched.primary.provider === undefined ? [] : ['-c', `model_provider=${JSON.stringify(launched.primary.provider)}`]),
   ];
-  const started = startHarness(program, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal,
-    ...(process.platform === 'win32' ? {} : { argv0: harness.binary }) });
+  const started = startHarness(launch.program.command, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal, argv0: launch.program.argv0 });
 
   try {
     let terminal: Extract<RunEvent, { kind: 'ended' }> | null = null;

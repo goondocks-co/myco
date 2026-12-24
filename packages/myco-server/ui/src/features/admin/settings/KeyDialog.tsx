@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
 import { Button, Dialog, DialogContent, DialogFooter, Input } from '../../../design';
 import { permissionOf, useMe } from '../../../hooks/use-me';
-import { settingsRefusalText, useSettingsActions } from '../../../hooks/use-settings';
+import { detailedRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 
 const LABEL: Readonly<Record<string, string>> = Object.fromEntries(SECRET_SLOTS.map((slot) => [slot.name, slot.label]));
 
@@ -26,7 +26,7 @@ export function KeyForm({ name, onDone, onCancel }: { name: string; onDone: () =
         e.preventDefault();
         if (draft.length === 0 || !allowed.allowed) return;
         setError(null);
-        actions.setSecret.mutate({ name, value: draft }, { onSuccess: () => close(onDone), onError: (err) => setError(settingsRefusalText(err)) });
+        actions.setSecret.mutate({ name, value: draft }, { onSuccess: () => close(onDone), onError: (err) => setError(detailedRefusalText(err)) });
       }}
     >
       <Input type="password" autoComplete="off" aria-label={keyLabel(name)} value={draft} onChange={(e) => setDraft(e.target.value)} />

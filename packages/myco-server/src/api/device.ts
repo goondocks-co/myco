@@ -1,7 +1,6 @@
 import { administration, enrollmentOperation } from '../auth/operation-handler.js';
 import { deviceAnswer, deviceError, deviceUserCode, metadata, type RunnerRegistration } from '../auth/device.js';
 import { ENROLLMENT_IDENTITY_PATTERN } from '../auth/enrollment.js';
-import { parseRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { RUNNER_NAME_PATTERN, RUNNER_TOKEN_PATTERN } from '../auth/runners.js';
 import { badRequest, type DecodedBody } from './scope.js';
 
@@ -22,7 +21,8 @@ export const handleDevicePoll = enrollmentOperation('pollDevice', polled, device
 
 /** `POST /auth/runner/start`: a machine asks a person to register it as a runner, under the bearer its client generated. */
 export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body): RunnerRegistration | Response => {
-  const { name, machineId, machineName, os, candidate, replace, runnerId, credentialChoices, ...rest } = body.form === 'object' ? body.fields : {};
+  // A CLI from before the one list may send sign-in choices; which login its agents use is the list's to say.
+  const { name, machineId, machineName, os, candidate, replace, runnerId, credentialChoices: _choices, ...rest } = body.form === 'object' ? body.fields : {};
   if (Object.keys(rest).length || (replace !== undefined && typeof replace !== 'boolean')
     || (runnerId !== undefined && (replace !== true || typeof runnerId !== 'string' || !ENROLLMENT_IDENTITY_PATTERN.test(runnerId)))
     || typeof name !== 'string' || !RUNNER_NAME_PATTERN.test(name)
@@ -30,10 +30,7 @@ export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body)
     || typeof candidate !== 'string' || !RUNNER_TOKEN_PATTERN.test(candidate)) {
     return badRequest('name, machineId, machineName, os and candidate are required');
   }
-  try {
-    return { name, machineId, machineName, os, candidate, credentialChoices: parseRunnerCredentialChoices(JSON.stringify(credentialChoices === undefined ? {} : credentialChoices)),
-      ...(replace === true ? { replacing: { runnerId } } : {}) };
-  } catch { return badRequest('choose this machine or a stored key for each named agent'); }
+  return { name, machineId, machineName, os, candidate, ...(replace === true ? { replacing: { runnerId } } : {}) };
 }, result => 'candidateKnown' in result ? badRequest('stage a fresh candidate') : deviceAnswer(result));
 
 /** `POST /auth/runner/poll`: the same machine asks whether anyone has approved it, and learns which runner it is. */

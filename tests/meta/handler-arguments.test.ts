@@ -117,7 +117,7 @@ describe('handler arguments', () => {
       'myco_spores.save': ['consolidated_content', 'reason'], 'myco_spores.consolidate': ['content', 'provenance_ref'],
       'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody, 'myco_spores.erase': [...sporeBody, 'reason'],
       'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
-      'myco_cortex.server_update': ['prompt'], 'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'],
+      'myco_cortex.server_update': ['prompt'], 'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'], 'myco_cortex.agents': ['prompt'],
     };
     for (const { registry, definitions } of SURFACES) for (const { name, inputSchema } of definitions) {
       const ids = new Set(['op', PROJECT_PIVOT, ...references[name] ?? []]);

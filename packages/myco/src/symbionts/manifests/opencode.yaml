@@ -165,6 +165,18 @@ runner:
     launch: { kind: subcommand, args: [acp] }
     login: { kind: file, path: ~/.local/share/opencode/auth.json, requires: [] }
     isolation: { kind: additive }
+    # A login its data folder keeps is used before one in a variable, and a provider's settings before either: its
+    # sources merge the variable, then `auth.json`, then the configuration (1.18, `provider/provider.ts`) and list
+    # saved credentials ahead of variables (2.5, `core/src/integration.ts`). Its configuration is read from its own
+    # folder, from every folder above the run's and from the home. So it has a data and a configuration folder of its
+    # own, reads no project configuration, and is told the one provider it may use, where that is and which key it takes.
+    namedLogin:
+      omitInherited: ['*_KEY', '*_TOKEN', '*_SECRET', ANTHROPIC_BASE_URL, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR, OPENCODE_AUTH_CONTENT]
+      env: { OPENCODE_DISABLE_PROJECT_CONFIG: '1' }
+      folders: { XDG_DATA_HOME: data, XDG_CONFIG_HOME: config }
+      config:
+        enabled_providers: [anthropic]
+        provider: { anthropic: { options: { baseURL: 'https://api.anthropic.com/v1', apiKey: '{env:ANTHROPIC_API_KEY}' } } }
     sourceGit: shim
     modelSetting: config
     # It lists one provider/model per line, for the providers it is logged in to and those that need no login. Its

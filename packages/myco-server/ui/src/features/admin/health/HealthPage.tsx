@@ -1,6 +1,6 @@
 import { ActionLink, buttonVariants, Card, Link } from '../../../design';
 import { useAttention } from '../../../hooks/use-attention';
-import { useAgentPayers } from '../../../hooks/use-fleet';
+import { useAgentsList } from '../../../hooks/use-agents';
 import { useHeldRead, type HeldRead } from '../../../hooks/use-held-read';
 import { useWorkNow } from '../../../hooks/use-live';
 import { useNeedsYou } from '../../../hooks/use-needs-you';
@@ -31,17 +31,17 @@ export function HealthPage() {
   const needsYou = useNeedsYou({ now, projectName });
   const attentionQuery = useAttention({ enabled: true });
   const workQuery = useWorkNow(null);
-  const payersQuery = useAgentPayers();
+  const agentsQuery = useAgentsList();
   const attention = useHeldRead(attentionQuery);
   const work = useHeldRead(workQuery);
-  const payers = useHeldRead(payersQuery);
+  const agents = useHeldRead(agentsQuery);
   const read = <T,>(held: HeldRead<T>) => ({ data: held.data, failed: held.error !== null, pending: held.pending });
   const facts: HealthFacts = {
-    now, projectName, status: read(status), attention: read(attention), work: read(work), payers: read(payers),
+    now, projectName, status: read(status), attention: read(attention), work: read(work), agents: read(agents),
     server: needsItems((attention.data?.items ?? []), needsYou.server.items).server, unchecked: needsYou.server.unchecked, checking: needsYou.server.checking,
   };
   useAnchorScroll(!status.pending && !needsYou.pending);
-  const retry = () => { void statusQuery.refetch(); void attentionQuery.refetch(); void workQuery.refetch(); void payersQuery.refetch(); needsYou.onRetry(); };
+  const retry = () => { void statusQuery.refetch(); void attentionQuery.refetch(); void workQuery.refetch(); void agentsQuery.refetch(); needsYou.onRetry(); };
 
   return (
     <AdminPage

@@ -43,9 +43,12 @@ export type LaunchShape =
   | { kind: 'subcommand'; args: readonly string[] }
   | { kind: 'sidecar'; binary: string };
 
-/** Where a harness keeps its login, and how a probe reads it without printing it. */
+/**
+ * Where a harness keeps its login, and how a probe reads it without printing it. A file marked `oneAtATime` is renewed in
+ * place by the harness, so everything on the machine that starts the harness on it takes turns (`sign-in-turns.ts`).
+ */
 export type CredentialProbe =
-  | { kind: 'file'; path: string; requires: readonly string[] }
+  | { kind: 'file'; path: string; requires: readonly string[]; oneAtATime?: boolean }
   | { kind: 'command'; args: readonly string[] };
 
 /**
@@ -124,6 +127,16 @@ export interface MycoCallNames {
   input?: { server: string; tool: string };
 }
 
+/** What a start that names a login other than the machine's is given, and what it is kept from (`drivers/named-login.ts`). */
+export interface NamedLogin {
+  omitInherited: readonly string[];
+  env?: Readonly<Record<string, string>>;
+  /** The folders it has of its own, by the variable that names each. */
+  folders?: Readonly<Record<string, string>>;
+  /** Settings that outrank any other the harness reads. */
+  config?: Readonly<Record<string, unknown>>;
+}
+
 export interface Harness {
   id: string;
   name: string;
@@ -135,6 +148,8 @@ export interface Harness {
   binary: string;
   /** Machine variables excluded from both login probes and launches: a name, or a prefix ending in `*`. */
   omitInherited?: readonly string[];
+  /** What keeps the person's own sign-in and provider out of a start that names a login other than the machine's. */
+  namedLogin?: NamedLogin;
   launch: LaunchShape;
   credential: CredentialProbe;
   isolation: Isolation;
@@ -180,8 +195,9 @@ export function offerable(harness: Harness): boolean {
 /** The environment without the variables a harness never inherits, each a name or a prefix ending in `*`. */
 export function withoutOmitted(env: NodeJS.ProcessEnv, omitted: readonly string[] = []): NodeJS.ProcessEnv {
   const prefixes = omitted.filter((name) => name.endsWith('*')).map((name) => name.slice(0, -1));
+  const endings = omitted.filter((name) => name.startsWith('*')).map((name) => name.slice(1));
   return Object.fromEntries(Object.entries(env).filter(([name]) =>
-    !omitted.includes(name) && !prefixes.some((prefix) => name.toUpperCase().startsWith(prefix))));
+    !omitted.includes(name) && !prefixes.some((prefix) => name.toUpperCase().startsWith(prefix)) && !endings.some((ending) => name.toUpperCase().endsWith(ending))));
 }
 
 /** The harness this id names, offered or not, or null when there is no driver by that name. */

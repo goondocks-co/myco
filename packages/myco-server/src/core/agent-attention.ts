@@ -3,30 +3,27 @@
  *
  * - automatic work of a kind has waited `AGENT_WAIT_MS` while at least one enabled runner is in contact and none of
  *   those runners can run it: which runners, each agent tried there and why;
- * - on a runner, a kind of work has gone to a later agent for `AGENT_WAIT_MS` because the first could not run, and the
- *   first still cannot: what took over, from what, why, since when and who pays now.
+ * - on a runner, a kind of work has gone to a later entry of the list for `AGENT_WAIT_MS` because the first could not run, and
+ *   the first still cannot: what took over, from what, why, since when and who pays now.
  *
  * Kinds of work are judged one by one, so one that waits never hides one that moved, and one recovering clears only
  * its own item. A runner that is out of contact, paused, updating or settling is not counted.
  */
-import { AGENT_WORK_TASKS, type AgentWorkStanding, type PassedAgent } from '@goondocks/myco-shared/agent-work';
-import { holdAgent } from '@goondocks/myco-shared/run-holds';
-import { parseRunFallback, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
-import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
+import { AGENT_WORK_TASKS, type PassedAgent } from '@goondocks/myco-shared/agent-work';
+import { AGENTS_PLACE } from '@goondocks/myco-shared/run-holds';
+import type { RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import type { ServerEnv } from './adapters.js';
 import { readWorkerFleet, type WorkerFleetRow } from './worker-contacts.js';
 import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
 import { queuedTaskWaits } from '../db/runs/unclaimed.js';
 import { todayProjects } from '../db/runs/now.js';
 import { readPulledWaiting } from '../read/pulled-waiting.js';
-import { runnerAttempts } from '../db/runners/recent-runs.js';
+import { signInSource } from './agent-list.js';
+import { runnerMoves } from './agent-moves.js';
+import { countedRunner } from './agent-standing.js';
 
 /** How long work may wait, or stay moved to a later agent, before it needs someone. */
 export const AGENT_WAIT_MS = 30 * 60_000;
-/** How many of a runner's newest attempts are read to find a move between agents. */
-const MOVE_ATTEMPTS = 20;
-/** A reason that a move between agents does not need anyone for: the first agent is not on that runner at all. */
-const NOT_INSTALLED = 'agent_missing:';
 
 export interface AgentWorkStoppedItem {
   kind: 'agent_work_stopped'; tone: 'bad';
@@ -38,13 +35,8 @@ export interface AgentTookOverItem {
   runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string;
   /** When the later agent began taking this work there; null where its runs go back further than the attempts read. */
   since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null;
-}
-
-/** Runners that count: enabled, able to take work by their registration, in contact, and not held by a pause, an update or a wake. */
-function counted(row: WorkerFleetRow): boolean {
-  const code = row.runnerDetails?.readiness.code;
-  return row.runner?.state === 'enabled' && row.eligible && row.recent && row.runnerDetails?.agentWork !== undefined
-    && (row.runnerDetails.readiness.state === 'ready' || code === 'agent_unavailable' || code === 'not_signed_in' || code === 'credential_unavailable' || isStoredKeyFailure(code));
+  /** The names of the login that can't work and of the one that took over: the same agent can hold both. */
+  fromLogin: string; toLogin: string;
 }
 
 /** The oldest automatic work of each kind that has waited since before `cutoff`: queued runs and work waiting for its first run. */
@@ -76,55 +68,44 @@ function stoppedItems(runners: readonly WorkerFleetRow[], waits: ReadonlyMap<str
   return [...items.values()];
 }
 
-/** The kinds of work a runner's standing moves now from the agent chosen first, with that agent; none where the first is not installed there. */
-function movedNow(row: WorkerFleetRow): Array<{ task: string; to: string; from: string; reason: string; standing: AgentWorkStanding }> {
-  return (row.runnerDetails?.agentWork ?? []).flatMap(standing => {
-    const from = standing.moved === undefined ? null : holdAgent(standing.moved);
-    return standing.next === null || standing.moved === undefined || from === null || standing.moved.startsWith(NOT_INSTALLED) ? []
-      : [{ task: standing.task, to: standing.next, from, reason: standing.moved, standing }];
-  });
-}
-
-/**
- * Kinds of work a runner moves now from the agent chosen first, and has run on the later agent for `AGENT_WAIT_MS`,
- * joined where the move is the same. The current standing names who does the work and who pays; the runner's newest
- * attempts say since when. A page read that holds nothing but attempts moved from that agent is a take-over whose start
- * is not known; one that also holds other work says nothing about how long.
- */
+/** Work a runner has given to a later entry for `AGENT_WAIT_MS`, joined where the move is the same. */
 async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[], now: number): Promise<AgentTookOverItem[]> {
   const items: AgentTookOverItem[] = [];
   for (const row of runners) {
-    const moves = movedNow(row);
-    if (moves.length === 0) continue;
-    const attempts = await runnerAttempts(env.db, { kind: 'unrestricted' }, row.runner!.id, MOVE_ATTEMPTS);
-    const full = attempts.length === MOVE_ATTEMPTS;
-    const from = attempts.map(attempt => holdAgent(parseRunFallback(attempt.runner_fallback_reason).movedFrom ?? ''));
     const joined = new Map<string, AgentTookOverItem>();
-    for (const move of moves) {
-      const ofTask = attempts.filter(attempt => attempt.task === move.task);
-      const streak = ofTask.findIndex(attempt => attempt.harness !== move.to || holdAgent(parseRunFallback(attempt.runner_fallback_reason).movedFrom ?? '') !== move.from);
-      const length = streak < 0 ? ofTask.length : streak;
-      if (length === 0) continue;
-      const oldest = ofTask[length - 1]!.claimed_at;
-      if (now - oldest < AGENT_WAIT_MS && !(streak < 0 && full && from.every(agent => agent === move.from))) continue;
-      const since = streak < 0 && full ? null : oldest;
-      const words = move.standing.passed.find(candidate => candidate.agent === move.from)?.words ?? '';
-      const key = JSON.stringify([move.from, move.to, move.reason, move.standing.payer]);
+    for (const move of await runnerMoves(env.db, row)) {
+      if (move.since !== null && now - move.since < AGENT_WAIT_MS) continue;
+      const key = JSON.stringify([move.from.id, move.to.id, move.reason]);
       const known = joined.get(key);
       if (known === undefined) joined.set(key, { kind: 'agent_took_over', tone: 'warn', runnerId: row.runner!.id, runnerName: row.runner!.name,
-        from: move.from, to: move.to, reason: move.reason, words, since, runs: length, tasks: [move.task], payer: move.standing.payer ?? null });
-      else { known.tasks.push(move.task); known.runs += length; known.since = known.since === null || since === null ? null : Math.min(known.since, since); }
+        from: move.from.agent, to: move.to.agent, reason: move.reason, words: move.words, since: move.since, runs: move.runs, tasks: [move.task], payer: signInSource(move.to.login), fromLogin: move.from.login.name, toLogin: move.to.login.name });
+      else { known.tasks.push(move.task); known.runs += move.runs; known.since = known.since === null || move.since === null ? null : Math.min(known.since, move.since); }
     }
     items.push(...joined.values());
   }
   return items;
 }
 
+/** Every runner that counts now, each with its standing for every kind of work. */
+async function judgedRunners(env: ServerEnv, now: number): Promise<WorkerFleetRow[]> {
+  const fleet = await readWorkerFleet(env.db, { kind: 'unrestricted' }, now);
+  await applyFleetStanding(env, fleet, now, fleetSelectionContext(env, true, now));
+  return fleet.filter(countedRunner);
+}
+
+/** One line for an administrator's session where agent work has stopped, or null. What waits is read only where some kind of work has no runner. */
+export async function stoppedWorkLine(env: ServerEnv, now: number): Promise<string | null> {
+  const runners = await judgedRunners(env, now);
+  if (AGENT_WORK_TASKS.every(task => runners.some(row => row.work?.some(work => work.task === task && work.selected !== null)))) return null;
+  const [item] = stoppedItems(runners, await waitingWork(env, now, now - AGENT_WAIT_MS));
+  if (item === undefined) return null;
+  const why = item.runners.flatMap(runner => runner.passed.slice(0, 1).map(passed => passed.words))[0];
+  return `Myco’s own work has stopped: no agent on the list can run it${why === undefined ? '' : `. ${why.replace(/\.$/, '')}`}. Tell the person: fix it under ${AGENTS_PLACE} on the Myco dashboard.`;
+}
+
 /** Both kinds of item, from one fleet read with every runner's standing. */
 export async function readAgentAttention(env: ServerEnv, now: number): Promise<Array<AgentWorkStoppedItem | AgentTookOverItem>> {
-  const fleet = await readWorkerFleet(env.db, { kind: 'unrestricted' }, now, true);
-  await applyFleetStanding(env, fleet, now, fleetSelectionContext(env, true, now));
-  const runners = fleet.filter(counted);
+  const runners = await judgedRunners(env, now);
   const [waits, moves] = await Promise.all([waitingWork(env, now, now - AGENT_WAIT_MS), tookOverItems(env, runners, now)]);
   return [...stoppedItems(runners, waits), ...moves];
 }

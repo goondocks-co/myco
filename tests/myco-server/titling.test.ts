@@ -204,7 +204,7 @@ describe('titleSession', () => {
     expect(await prepareDispatch(h.env, 'title-summary', 'proj_1')).toMatchObject({ ok: true, prepared: { servedBy: 'worker' } });
 
     // A titling dispatch names no provider at all, so none of those settings decides it: each ask queues and spends its session's claim.
-    const sessions = ['unserved', 'none', 'uncredentialed', 'bad-model'];
+    const sessions = ['unserved', 'none', 'uncredentialed'];
     for (const id of sessions) {
       h.session(id);
       h.prompt(id, `p_${id}`, 'hello', NOW - 9000);
@@ -212,8 +212,6 @@ describe('titleSession', () => {
     expect((await h.ask('unserved')).outcome).toBe('queued');
     expect((await h.title('none')).outcome).toBe('queued');
     expect((await h.title('uncredentialed')).outcome).toBe('queued');
-    h.setting('agent.reasoning_map.claude-code.default', '!! invalid');
-    expect((await h.title('bad-model')).outcome).toBe('queued');
 
     expect(sessions.map((id) => h.row(id))).toEqual(sessions.map(() => ({ ...untouched, titled_at: NOW })));
     expect(h.launches).toHaveLength(0);

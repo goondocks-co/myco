@@ -1,3 +1,4 @@
+import { setAgents } from './helpers/agents-list.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -39,9 +40,7 @@ async function fixture() {
   const secrets = deploymentSecretStore(env.db, env.wrappingKey);
   const settings = settingsWriter(e.db);
   await settings.setLeaf('agent.tasks', { 'title-summary': { reasoningLevel: 'default' } }, 'mem_w', NOW);
-  for (const [harness, model] of [['codex', 'gpt-fixture'], ['opencode', 'anthropic/claude-fixture']]) {
-    await settings.setLeaf(`agent.reasoning_map.${harness}.default`, model, 'mem_w', NOW);
-  }
+  const models: Record<string, { default?: string }> = { codex: { default: 'gpt-fixture' }, opencode: { default: 'anthropic/claude-fixture' } };
   const queue = (id: string) => e.sqlite.run(
     `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
      VALUES ('proj_1', ?, 'myco-agent', 'title-summary', 'queued', ?, 'worker', ?, ?, 'do it')`,
@@ -49,7 +48,8 @@ async function fixture() {
   );
   /** What a claim hands the worker for this harness, against whatever secrets the Deployment holds. */
   const claimUnder = async (harness: string, at: number, source: 'deployment' | 'worker-login' = 'deployment') => {
-    e.sqlite.run('UPDATE runners SET credential_choices=? WHERE id=?', [JSON.stringify(source === 'deployment' && HARNESS_CREDENTIALS[harness]?.slot != null ? { [harness]: 'stored' } : {}), runnerWorker(token, 'm1').runnerId]);
+    const slot = source === 'deployment' ? HARNESS_CREDENTIALS[harness]?.slot : null;
+    await setAgents(e.db, [{ agent: harness, models: models[harness] ?? {}, ...(slot == null ? {} : { slot }) }], at);
     queue(`run_${harness}_${at}`);
     const outcome = await claimNextRun(env, { principal: runnerWorker(token, 'm1'), harnesses: [offeredHarness(harness)], now: at });
     expect(outcome.claimed).toBe(true);

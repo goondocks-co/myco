@@ -76,7 +76,7 @@ it('waits for the listener owned by the service and names registration separatel
   await expect(startLocalService(f.spec, 'http://127.0.0.1:8787', { ...deps, fetchImpl: f.deps.fetchImpl,
     service: { platform: 'darwin', runner: (command, args) => {
       const result = runner(command, args);
-      return { ...result, stdout: result.stdout?.replace(String(process.pid), '4242') };
+      return { ...result, stdout: result.stdout?.replace(String(process.pid), String(process.pid + 1)) };
     } },
   })).rejects.toThrow('did not answer');
 }, 60_000);

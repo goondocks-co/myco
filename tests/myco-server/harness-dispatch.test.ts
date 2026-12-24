@@ -59,7 +59,6 @@ describe('POST /api/harness/dispatch', () => {
   it('admits ad-hoc work with no automatic budget and keeps normal concurrency limits', async () => {
     const { env, sqlite, db } = setup();
     seedProvider(sqlite, {
-      'agent.reasoning_map.claude-code.default': 'claude-opus-5',
       'agent.tasks': { 'embedding-reconcile': { schedule: { maxRunsPerDay: 0 } } },
       'agent.limits.concurrent_runs': 1,
     });
@@ -75,7 +74,7 @@ describe('POST /api/harness/dispatch', () => {
 
   it('launches embedding with a credential that claims its dispatch and no agent provider credentials', async () => {
     const { env, sqlite, db } = setup();
-    seedProvider(sqlite, { 'agent.reasoning_map.claude-code.default': 'claude-opus-5' });
+    seedProvider(sqlite, {});
     await deploymentSecretStore(db, wrappingKeyFromText(async () => WRAP_KEY, 'test')).put('anthropic', 'sk-ant-oat-test-token', 'test', 1);
 
     // The environment is read off the dispatcher: no target hands a runtime to
@@ -124,7 +123,7 @@ describe('POST /api/harness/dispatch', () => {
 
   it('ensures the runtime agent row on dispatch, and never edits one an owner registered', async () => {
     const { env, sqlite, db } = setup();
-    seedProvider(sqlite, { 'agent.reasoning_map.claude-code.default': 'claude-opus-5' });
+    seedProvider(sqlite, {});
     await deploymentSecretStore(db, wrappingKeyFromText(async () => WRAP_KEY, 'test')).put('anthropic', 'sk-ant-oat-test-token', 'test', 1);
     const bound = { ...env, HARNESS_LAUNCH_MODE: 'record' };
 

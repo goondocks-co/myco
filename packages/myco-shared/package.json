@@ -23,12 +23,14 @@
     "./cursor-parser": { "import": "./dist/cursor-parser.js", "types": "./dist/cursor-parser.d.ts" },
     "./prompt-file-references": { "import": "./dist/prompt-file-references.js", "types": "./dist/prompt-file-references.d.ts" },
     "./prompt-text": { "import": "./dist/prompt-text.js", "types": "./dist/prompt-text.d.ts" },
+    "./agents-list": { "import": "./dist/agents-list.js", "types": "./dist/agents-list.d.ts" },
     "./contract": {
       "import": "./dist/contract.js",
       "types": "./dist/contract.d.ts"
     },
     "./key-lifetime": { "import": "./dist/key-lifetime.js", "types": "./dist/key-lifetime.d.ts" },
     "./telemetry-key-contract": { "import": "./dist/telemetry-key-contract.js", "types": "./dist/telemetry-key-contract.d.ts" },
+    "./agents-list-contract": { "import": "./dist/agents-list-contract.js", "types": "./dist/agents-list-contract.d.ts" },
     "./decision-contract": { "import": "./dist/decision-contract.js", "types": "./dist/decision-contract.d.ts" },
     "./decision-words": { "import": "./dist/decision-words.js", "types": "./dist/decision-words.d.ts" },
     "./spore-erase-contract": { "import": "./dist/spore-erase-contract.js", "types": "./dist/spore-erase-contract.d.ts" },

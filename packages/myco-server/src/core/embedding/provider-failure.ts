@@ -48,7 +48,7 @@ export function providerFailureAction(error: unknown, failures: number, now: num
         return pause(`The embedding model's provider redirected the request (HTTP ${failure.status})${diagnostic}. Redirects are refused. Check the provider and its endpoint, then resume.`);
       case 'http': {
         const { status } = failure;
-        if (status === 401 || status === 403) return pause(`The embedding model's provider turned down its key (HTTP ${status})${diagnostic}. Check the key under Provider keys, then resume.`);
+        if (status === 401 || status === 403) return pause(`The embedding model's provider turned down its key (HTTP ${status})${diagnostic}. Check the key under Settings → Connections, then resume.`);
         if (status === 429) return later(`The embedding model's provider asked Myco to slow down (HTTP 429)${diagnostic}. Myco tries again when it allows more.`, now + Math.max(backoff(failures), failure.retryAfterMs ?? 0));
         if (status >= 500 || status === 408) return later(`The embedding model's provider had a problem (HTTP ${status})${diagnostic}. Myco tries again shortly.`);
         return pause(`The embedding model's provider refused the request (HTTP ${status})${diagnostic}. Check the model name and the server it runs on, then resume.`);

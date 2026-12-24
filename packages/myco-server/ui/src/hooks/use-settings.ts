@@ -96,8 +96,8 @@ export function settingsRefusalText(err: unknown): string {
   return 'Could not reach the server.';
 }
 
-/** What the server said when it refused to start, resume or cancel a switch of the embedding model, in the person's words. */
-export function switchRefusalText(err: unknown): string {
+/** What the server itself said when it refused, where it says it in words: a switch of the embedding model, or a key that does agent work. */
+export function detailedRefusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const detail = (err.body as { detail?: unknown } | null)?.detail;
     if (typeof detail === 'string' && detail !== '') return `${detail.replace(/\.$/, '')}.`;

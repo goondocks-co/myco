@@ -1,8 +1,9 @@
 import type { NeedsYouProps } from '../features/today/NeedsYou';
 import { useRef } from 'react';
 import type { MaintenanceOutcome } from '../features/admin/health/wire';
-import { backupFailedItems, backupUnchecked, SERVER_READS, serverUpdateItems, storedKeyItems, storeCheckItems, type ServerItemsRead } from '../features/today/server-items';
+import { backupFailedItems, backupUnchecked, SERVER_READS, serverUpdateItems, storeCheckItems, type ServerItemsRead } from '../features/today/server-items';
 import { isArchived } from '../lib/api';
+import { useAgentsList } from './use-agents';
 import { useAttention } from './use-attention';
 import { useHeldRead } from './use-held-read';
 import { useMaintenance } from './use-maintenance';
@@ -10,20 +11,17 @@ import { permissionOf, useMe } from './use-me';
 import { useProjects } from './use-projects';
 import { useRecovery } from './use-recovery';
 import { useServerUpdate } from './use-server-update';
-import { useStatus } from './use-status';
 import { useUncaptured } from './use-uncaptured';
 
 /**
- * What needs an admin beside the attention answer: store checks that found a problem, stored keys that were rejected,
+ * What needs an admin beside the attention answer: store checks that found a problem,
  * a failed automatic backup and a server update that did not go through. A failed refresh keeps what was read and names the read; a store check's finding
  * stays while a new run of it is under way.
  */
 export function useServerItems({ enabled, now }: { enabled: boolean; now: number }): ServerItemsRead & { refetch: () => void } {
-  const statusQuery = useStatus({ enabled });
   const maintenanceQuery = useMaintenance({ enabled });
   const recoveryQuery = useRecovery({ enabled });
   const updateQuery = useServerUpdate({ enabled });
-  const status = useHeldRead(statusQuery);
   const update = useHeldRead(updateQuery);
   const maintenance = useHeldRead(maintenanceQuery);
   const recovery = useHeldRead(recoveryQuery);
@@ -38,27 +36,23 @@ export function useServerItems({ enabled, now }: { enabled: boolean; now: number
     else findings.current.delete(check.check);
   }
   if (!enabled) return { items: [], checking: [], unchecked: [], refetch: () => undefined };
-  const keysUnread = status.error !== null || status.data?.unavailable?.includes('workers') === true;
   return {
     items: [
       ...storeCheckItems(maintenance.data, findings.current),
-      ...storedKeyItems(status.data),
       ...backupFailedItems(recovery.data),
       ...serverUpdateItems(update.data, now),
     ],
     checking: [
       ...(maintenance.data === undefined && maintenance.pending ? [SERVER_READS.storeChecks] : []),
-      ...(status.data === undefined && status.pending ? [SERVER_READS.storedKeys] : []),
       ...(recovery.data === undefined && recovery.pending ? [SERVER_READS.backups] : []),
       ...(update.data === undefined && update.pending ? [SERVER_READS.updates] : []),
     ],
     unchecked: [
       ...(maintenance.error === null ? [] : [SERVER_READS.storeChecks]),
-      ...(keysUnread ? [SERVER_READS.storedKeys] : []),
       ...(recovery.error !== null || backupUnchecked(recovery.data) ? [SERVER_READS.backups] : []),
       ...(update.error === null ? [] : [SERVER_READS.updates]),
     ],
-    refetch: () => { void statusQuery.refetch(); void maintenanceQuery.refetch(); void recoveryQuery.refetch(); void updateQuery.refetch(); },
+    refetch: () => { void maintenanceQuery.refetch(); void recoveryQuery.refetch(); void updateQuery.refetch(); },
   };
 }
 
@@ -73,6 +67,7 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
   const attentionQuery = useAttention({ enabled: admin });
   const attention = useHeldRead(attentionQuery);
   const server = useServerItems({ enabled: admin, now });
+  const agents = useAgentsList({ enabled: admin && attention.data?.items.some((item) => item.kind === 'agent_took_over') === true });
   const repositoriesQuery = useUncaptured({ enabled: signedIn });
   const repositories = useHeldRead(repositoriesQuery);
   const projects = useProjects();
@@ -93,6 +88,7 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
         more: () => { void repositoriesQuery.fetchNextPage({ cancelRefetch: false }); },
       } },
     server,
+    agents: admin ? agents.data : undefined,
     projects: (projects.data?.projects ?? []).filter((p) => !isArchived(p)).map((p) => ({ projectId: p.projectId, name: p.name })),
     now,
     projectName,

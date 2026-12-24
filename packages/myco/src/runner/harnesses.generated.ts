@@ -24,6 +24,26 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "CLAUDE_CODE_CLIENT_DATA_URL",
       "ANTHROPIC_SMALL_FAST_MODEL"
     ],
+    "namedLogin": {
+      "omitInherited": [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_*",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+        "ANTHROPIC_ORGANIZATION_ID",
+        "ANTHROPIC_SERVICE_ACCOUNT_ID",
+        "ANTHROPIC_WORKSPACE_ID",
+        "ANTHROPIC_IDENTITY_TOKEN*",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+        "ANTHROPIC_AWS_*",
+        "ANTHROPIC_FOUNDRY_*",
+        "AWS_BEARER_TOKEN_BEDROCK"
+      ]
+    },
     "launch": {
       "kind": "native"
     },
@@ -245,6 +265,14 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "default": "Run codex login on {runner}."
     },
     "binary": "codex",
+    "namedLogin": {
+      "omitInherited": [
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "CODEX_CONNECTORS_TOKEN",
+        "OPENAI_*"
+      ]
+    },
     "launch": {
       "kind": "native"
     },
@@ -355,7 +383,8 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
         "OPENAI_API_KEY",
         "tokens",
         "personal_access_token"
-      ]
+      ],
+      "oneAtATime": true
     }
   },
   {
@@ -365,6 +394,37 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "default": "Run opencode auth login on {runner}."
     },
     "binary": "opencode",
+    "namedLogin": {
+      "omitInherited": [
+        "*_KEY",
+        "*_TOKEN",
+        "*_SECRET",
+        "ANTHROPIC_BASE_URL",
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_AUTH_CONTENT"
+      ],
+      "env": {
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1"
+      },
+      "folders": {
+        "XDG_DATA_HOME": "data",
+        "XDG_CONFIG_HOME": "config"
+      },
+      "config": {
+        "enabled_providers": [
+          "anthropic"
+        ],
+        "provider": {
+          "anthropic": {
+            "options": {
+              "baseURL": "https://api.anthropic.com/v1",
+              "apiKey": "{env:ANTHROPIC_API_KEY}"
+            }
+          }
+        }
+      }
+    },
     "launch": {
       "kind": "subcommand",
       "args": [

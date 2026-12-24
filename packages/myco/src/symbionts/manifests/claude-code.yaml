@@ -446,6 +446,26 @@ runner:
       - ANTHROPIC_BASE_URL
       - CLAUDE_CODE_CLIENT_DATA_URL
       - ANTHROPIC_SMALL_FAST_MODEL
+    # Every variable its documentation has it sign in with, pick a cloud provider by or add a request header from
+    # (code.claude.com/docs/en/authentication, "Authentication precedence", and /env-vars). The run's own is given after.
+    namedLogin:
+      omitInherited:
+        - ANTHROPIC_API_KEY
+        - ANTHROPIC_AUTH_TOKEN
+        - ANTHROPIC_CUSTOM_HEADERS
+        - CLAUDE_CODE_OAUTH_*
+        - ANTHROPIC_PROFILE
+        - ANTHROPIC_FEDERATION_RULE_ID
+        - ANTHROPIC_ORGANIZATION_ID
+        - ANTHROPIC_SERVICE_ACCOUNT_ID
+        - ANTHROPIC_WORKSPACE_ID
+        - ANTHROPIC_IDENTITY_TOKEN*
+        - CLAUDE_CODE_USE_MANTLE
+        - CLAUDE_CODE_USE_ANTHROPIC_AWS
+        - CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD
+        - ANTHROPIC_AWS_*
+        - ANTHROPIC_FOUNDRY_*
+        - AWS_BEARER_TOKEN_BEDROCK
     isolation: { kind: flag, args: [--strict-mcp-config] }
     sourceGit: shim
     modelSetting: flag

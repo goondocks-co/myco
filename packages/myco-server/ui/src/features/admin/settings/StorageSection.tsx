@@ -27,16 +27,6 @@ function Share({ label, bytes, share, note, least = false }: { label: ReactNode;
   );
 }
 
-/** One daily row limit and what is known of its use. */
-function DailyRows({ label, rows }: { label: string; rows: NonNullable<StorageAnswer['dailyRows']>['read'] }) {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-s4 gap-y-s1 px-s4 py-s3">
-      <span className="t-body text-ink">{label}</span>
-      <span className="t-small text-ink-2">Limit {figureWords(rows.limit, formatNumber)} · used today {figureWords(rows.used, formatNumber)}</span>
-    </div>
-  );
-}
-
 /** What an estimate that did not finish says: why there is none, or none newer, and when the next is. */
 const retryWords = (retryAt: number | undefined): string => retryAt === undefined ? '' : ` It is tried again after ${dateTimeWords(retryAt)}.`;
 
@@ -109,7 +99,7 @@ export function StorageSection() {
 }
 
 function Storage(answer: StorageAnswer) {
-  const { size, reusable, limitedBy, growth: { bytesPerDay, since }, dailyRows, space, asOf } = answer;
+  const { size, reusable, limitedBy, growth: { bytesPerDay, since }, space, asOf } = answer;
   return (
     <>
       <AdminSection id="storage-now" title="How full is the database?">
@@ -127,14 +117,6 @@ function Storage(answer: StorageAnswer) {
         </p>}
       </AdminSection>
       {limitedBy === 'plan' && <Plan />}
-      {dailyRows !== undefined && (
-        <AdminSection id="daily-rows" title="Rows a day" description={dailyRows.read.used.state === 'unknown' ? unknownWords(dailyRows.read.used.reason) : undefined}>
-          <RowCard label="Rows a day">
-            <DailyRows label="Rows read" rows={dailyRows.read} />
-            <DailyRows label="Rows written" rows={dailyRows.written} />
-          </RowCard>
-        </AdminSection>
-      )}
       <AdminSection id="storage-space" title="What holds the space?"><Space space={space} /></AdminSection>
     </>
   );

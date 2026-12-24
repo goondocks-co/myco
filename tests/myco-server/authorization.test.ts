@@ -140,7 +140,6 @@ describe('Deployment authorization policy', () => {
       ['GET', '/api/setup', 'processed', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
       ['GET', '/api/runners', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
       ['GET', '/api/runners/removed', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
-      ['POST', '/api/runners/{runnerId}/sign-in', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
       ['POST', '/api/runners/{runnerId}/rename', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
       ['POST', '/api/runners/{runnerId}/recredential', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
       ['POST', '/api/runners/{runnerId}/pause', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],

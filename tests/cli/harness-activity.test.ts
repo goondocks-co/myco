@@ -111,7 +111,7 @@ it('all ten manifests count session records and exclude worker identities withou
       const worker = recordPath(location, WORKER);
       touch(user, RECENT);
       touch(worker, NOW);
-      const driver = withWorkerActivity({ id: manifest.name, launch: () => ({ env: {}, omitInherited: [] }), async *run() {
+      const driver = withWorkerActivity({ id: manifest.name, launch: () => ({ program: { command: 'unused' }, env: {}, omitInherited: [] }), async *run() {
         yield { kind: 'started' as const, harness: manifest.name, sessionId: WORKER };
         throw new Error('worker crashed');
       } });
@@ -274,7 +274,7 @@ it('retains an exclusion for a run spanning the activity cutoff, and renews it w
   const db = sessionStore();
   session(db, WORKER, NOW - HARNESS_SILENT_MS + 30 * 60_000);
   const ledger = new WorkerSessionEvidence(mycoHome);
-  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ env: {}, omitInherited: [] }), async *run() {
+  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ program: { command: 'unused' }, env: {}, omitInherited: [] }), async *run() {
     yield { kind: 'started' as const, harness: 'opencode', sessionId: WORKER };
     yield { kind: 'ended' as const, stop: 'end_turn' as const, detail: null };
   } });
@@ -299,7 +299,7 @@ it('a worker row created before the harness returns its identity cannot be repor
   let opened: (() => void) | undefined;
   const opening = new Promise<void>((resolve) => { opened = resolve; });
   const identity = new Promise<void>((resolve) => { resume = resolve; });
-  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ env: {}, omitInherited: [] }), async *run() {
+  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ program: { command: 'unused' }, env: {}, omitInherited: [] }), async *run() {
     session(db, WORKER, NOW);
     opened?.();
     await identity;
@@ -495,7 +495,7 @@ it.skipIf(process.platform === 'win32')('the registered worker driver records it
 });
 
 it('records a worker session that fails admission before a started event', async () => {
-  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ env: {}, omitInherited: [] }), async *run(spec) {
+  const driver = withWorkerActivity({ id: 'opencode', launch: () => ({ program: { command: 'unused' }, env: {}, omitInherited: [] }), async *run(spec) {
     spec.sessionOpened?.(WORKER);
     yield { kind: 'ended' as const, stop: 'error' as const, detail: 'session_unasked' };
   } });

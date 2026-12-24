@@ -22,7 +22,7 @@ const insertRunner = write<[runner: string, now: number, approver: string, reque
   `INSERT INTO runners (id, name, state, credential_epoch, revision, labels, created_at, created_by_member, registration_id, machine_id)
     SELECT ?1, d.runner_name, 'enabled', 1, 1, '[]', ?2, ?3, d.id, d.machine_id FROM device_requests d WHERE d.id = ?4 AND d.subject = 'runner'` });
 const recredentialRunner = write<[epoch: number, request: string, runner: string]>({ name: 'runners.recredential', sql:
-  `UPDATE runners SET credential_epoch = ?1, revision = revision + 1, registration_id = ?2, credential_choices = '{}', credential_choice_times = '{}',
+  `UPDATE runners SET credential_epoch = ?1, revision = revision + 1, registration_id = ?2,
     machine_id = (SELECT d.machine_id FROM device_requests d WHERE d.id = ?2) WHERE id = ?3` });
 const revokeOldCredentials = write<[now: number, runner: string]>({ name: 'runners.recredentialRevoke', sql:
   `UPDATE runner_credentials SET revoked_at = ?1, revoked_by = 'runner-recredentialed' WHERE runner_id = ?2 AND revoked_at IS NULL` });
@@ -40,9 +40,7 @@ const auditDecision = write<[source: string, request: string]>({ name: 'runners.
     SELECT id, decided_by, machine_id, machine_name, os, ?1, decision, decided_at, subject FROM device_requests WHERE id = ?2 AND decision = 'approved'` });
 
 const epochRead = read<[runner: string], { epoch: number }>({ name: 'runners.credentialEpoch', sql: 'SELECT credential_epoch AS epoch FROM runners WHERE id = ?1' });
-const requestChoicesRead = read<[request: string], { runner_credential_choices: string }>({ name: 'runners.requestChoices', sql: 'SELECT runner_credential_choices FROM device_requests WHERE id = ?1' });
 export const runnerEpoch = async (db: RelationalStore, runnerId: string): Promise<number> => (await first(db, epochRead.bind(runnerId)))!.epoch;
-export const requestedCredentialChoices = async (db: RelationalStore, requestId: string): Promise<string | null> => (await first(db, requestChoicesRead.bind(requestId)))?.runner_credential_choices ?? null;
 
 export interface Registration {
   approver: string;
@@ -54,7 +52,6 @@ export interface Registration {
   epoch: number;
   expiresAt: number;
   replacing: { revision: number; invalidations: readonly Bound[] } | null;
-  signIns: readonly Bound[];
 }
 
 /** The runner, its first credential, its audit, the decision and its receipt commit together. Answers false when the request or approver no longer admits it. */
@@ -67,7 +64,6 @@ export async function commitRegistration(db: RelationalStore, r: Registration): 
       ]),
       insertFirstCredential.bind(r.credential, r.runner, r.epoch, r.now, r.expiresAt, r.request),
       r.replacing === null ? auditRegistered.bind(crypto.randomUUID(), r.runner, r.approver, r.now) : auditRecredentialed.bind(crypto.randomUUID(), r.runner, r.approver, r.replacing.revision + 1, r.now),
-      ...r.signIns,
       approveRequest.bind(r.approver, r.now, r.request),
       auditDecision.bind(r.source, r.request),
     );
@@ -91,7 +87,9 @@ export interface RunnerRecord {
 const RUNNER_COLUMNS = 'id, name, state, revision, created_at AS createdAt, created_by_member AS createdBy, removed_at AS removedAt';
 const runnerRead = read<[runner: string], RunnerRecord>({ name: 'runners.read', sql: `SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = ?1` });
 export const readRunnerRecord = (db: RelationalStore, runnerId: string): Promise<RunnerRecord | null> => first(db, runnerRead.bind(runnerId));
-const acceptsWork = read<[runner: string], { one: number }>({ name: 'runners.acceptsWork', sql: `SELECT 1 AS one FROM runners WHERE id = ?1 AND state = 'enabled'` });
+/** Whether the runner `id` may be given new work, a job or a test: neither paused nor removed. */
+export const RUNNER_TAKES_WORK = (id: string): string => `EXISTS (SELECT 1 FROM runners claimant WHERE claimant.id = ${id} AND claimant.state = 'enabled')`;
+const acceptsWork = read<[runner: string], { one: number }>({ name: 'runners.acceptsWork', sql: `SELECT 1 AS one WHERE ${RUNNER_TAKES_WORK('?1')}` });
 export const runnerAcceptsNewWork = async (db: RelationalStore, runnerId: string): Promise<boolean> => await first(db, acceptsWork.bind(runnerId)) !== null;
 const ofRegistration = read<[request: string], { id: string; name: string }>({ name: 'runners.ofRegistration', sql: 'SELECT id, name FROM runners WHERE registration_id = ?1' });
 export const registeredRunner = (db: RelationalStore, requestId: string): Promise<{ id: string; name: string } | null> => first(db, ofRegistration.bind(requestId));
@@ -137,34 +135,6 @@ export async function commitRunnerRename(db: RelationalStore, rename: { actor: s
       renameTo.bind(rename.name, rename.runner),
       auditRenamed.bind(crypto.randomUUID(), rename.runner, rename.actor, rename.revision + 1, JSON.stringify({ name: rename.name }), rename.now),
     ] : []));
-    return true;
-  } catch (error) {
-    if (refused(error, registrationRefused)) return false;
-    throw error;
-  }
-}
-
-const choicesRead = read<[runner: string], { credential_choices: string }>({ name: 'runners.credentialChoices', sql: 'SELECT credential_choices FROM runners WHERE id = ?1' });
-export const storedChoices = async (db: RelationalStore, runnerId: string): Promise<string | null> => (await first(db, choicesRead.bind(runnerId)))?.credential_choices ?? null;
-
-const setChoice = write<[path: string, choice: string, runner: string, now: number]>({ name: 'runners.setCredentialChoice', sql:
-  'UPDATE runners SET credential_choices = json_set(credential_choices, ?1, ?2), credential_choice_times = json_set(credential_choice_times, ?1, ?4), revision = revision + 1 WHERE id = ?3' });
-const auditChoice = write<[id: string, runner: string, actor: string, agent: string, choice: string, revision: number, now: number, fallback: number]>({ name: 'runners.auditCredentialChoice', sql:
-  'INSERT INTO runner_signin_audit(id,runner_id,actor_member,agent,choice,revision,at,fallback_to_own) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)' });
-
-/** The two writes a sign-in change makes, in the batch of whichever commit carries it. */
-export const signInChange = (change: { runner: string; actor: string; agent: string; choice: string; revision: number; now: number }): readonly Bound[] => [
-  setChoice.bind(`$."${change.agent}"`, change.choice, change.runner, change.now),
-  auditChoice.bind(crypto.randomUUID(), change.runner, change.actor, change.agent, change.choice === 'stored-first' ? 'stored' : change.choice, change.revision, change.now, change.choice === 'stored-first' ? 1 : 0),
-];
-
-/**
- * Sign-in changes commit with the actor guard and the revision the reader saw of every runner they change, all in one
- * batch. Answers false, writing nothing, when any guard no longer holds.
- */
-export async function commitSignInChanges(db: RelationalStore, guards: readonly { actor: string; runner: string; revision: number }[], changes: readonly Bound[]): Promise<boolean> {
-  try {
-    await commit(db, ...guards.map((guard) => adminAtRevision.bind(guard.actor, guard.runner, guard.revision)), ...changes);
     return true;
   } catch (error) {
     if (refused(error, registrationRefused)) return false;

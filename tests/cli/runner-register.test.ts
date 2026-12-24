@@ -71,15 +71,16 @@ describe('myco runner register', () => {
   });
   const callsTo = (route: string): Call[] => calls.filter((c) => c.path === route);
 
-  it('requests explicit per-agent choices at registration and refuses unknown or repeated choices', async () => {
-    const fetchImpl = serverRoutes(call => call.path === '/auth/runner/start' ? Response.json(START) : registered(String(callsTo('/auth/runner/start')[0]!.body.candidate)));
-    expect(await run(['register', SERVER, '--name', NAME, '--sign-in', 'claude-code=stored,codex=own'], deps(fetchImpl))).toBe(true);
-    expect(callsTo('/auth/runner/start')[0]!.body.credentialChoices).toEqual({ 'claude-code': 'stored', codex: 'own' });
-    calls = [];
-    for (const value of ['unknown=stored', 'claude-code=automatic', 'claude-code=own,claude-code=stored']) {
-      expect(await run(['register', SERVER, '--sign-in', value], deps(fetchImpl))).toBe(false);
-      expect(calls).toEqual([]);
-    }
+  it('finishes a registration an older command left pending with sign-in choices, and sends none on', async () => {
+    const candidate = `mycorun_${'p'.repeat(43)}`;
+    await withRunnerLock(SERVER, async (lock) => {
+      stagePending(lock, { kind: 'register', candidate, name: NAME, startedAt: NOW, deviceCode: DEVICE, userCode: CODE, deviceExpiresAt: NOW + 60_000, pollIntervalSeconds: 5,
+        ...{ credentialChoices: { 'claude-code': 'stored-first', gone: 'other' } } }, NAME);
+    }, home);
+    const fetchImpl = serverRoutes(call => call.path === '/auth/runner/poll' ? registered(candidate) : Response.json({ error: 'unauthorized' }, { status: 401 }));
+    expect(await run(['register', SERVER, '--name', NAME], deps(fetchImpl))).toBe(true);
+    expect(readRunnerRecord(SERVER, home)).toMatchObject({ runnerId: 'run_1', token: candidate });
+    expect(JSON.stringify(calls)).not.toContain('credentialChoices');
   });
 
   it('prints the link, the code and the runner name, then publishes the record once approved', async () => {

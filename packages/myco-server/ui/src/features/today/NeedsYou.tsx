@@ -6,6 +6,8 @@ import { ConnectDialog, connectedWords, FolderGroup, folderTitle, loneRepositori
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
 import { refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
+import type { AgentsList } from '@goondocks/myco-shared/agents-list';
+import { takenOverPays } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRootItem } from './wire';
 import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
@@ -106,8 +108,10 @@ export interface NeedsYouProps {
   error: unknown;
   onRetry: () => void;
   repositories: RepositoriesRead;
-  /** What the dashboard reads beside the attention answer: store checks, stored keys and automatic backups; an admin's alone. */
+  /** What the dashboard reads beside the attention answer: store checks, automatic backups and server updates; an admin's alone. */
   server: ServerItemsRead;
+  /** Who does Myco's work, read only while an item says it moved, for who pays now. */
+  agents: AgentsList | undefined;
   /** The projects a repository can be connected to. */
   projects: readonly ConnectTarget[];
   now: number;
@@ -133,11 +137,11 @@ export function needsYouCount(answer: AttentionAnswer | undefined, repositories:
 /** The attention items a person must act on: those Myco still tries again by itself are Myco's work, stuck or failing. */
 export const needsPerson = (answer: AttentionAnswer | undefined): AttentionItem[] => (answer?.items ?? []).filter((item) => !retrying(item));
 
-function rowsOf({ admin, answer, repositories, server, now, projectName }: NeedsYouProps): Row[] {
+function rowsOf({ admin, answer, repositories, server, agents, now, projectName }: NeedsYouProps): Row[] {
   const items = needsItems(needsPerson(answer), server.items);
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
-    const words = attentionWords(item, now, projectName);
+    const words = attentionWords(item, now, projectName, (moved) => takenOverPays(agents, moved));
     // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task name it.
     const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}`;
     const nth = seen.get(named) ?? 0;

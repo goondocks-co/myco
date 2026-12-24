@@ -21,6 +21,7 @@ import { ClaudeAccounting } from './claude-accounting.js';
 import { harnessById } from '../harnesses.js';
 import { type Driver, type Launch, type LaunchSpec, type RunEvent, type RunSpec, type StopReason } from '../events.js';
 import { runGrant, grantsWhole } from './grant.js';
+import { namedLoginEnv, namesAnotherLogin, omittedBy } from './named-login.js';
 import { jsonLines, launchEnvironment, recordOf, startHarness, stringOf } from './stream.js';
 
 const STOP: Readonly<Record<string, StopReason>> = {
@@ -63,7 +64,6 @@ const NO_HARNESS_TOOLS: readonly string[] = ['--tools', ''];
  * PATH as that configuration does.
  */
 const SHELL_SETUP_VARIABLE = 'CLAUDE_ENV_FILE';
-const INHERITED_CREDENTIAL_OVERRIDES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as const;
 
 /** A message's content blocks. */
 function blocksOf(message: Record<string, unknown> | null): Record<string, unknown>[] {
@@ -118,9 +118,11 @@ function refusalsOf(result: Record<string, unknown>): { tool: string; id: string
  * model, provider or credential than the run's.
  */
 function claudeLaunch(spec: LaunchSpec): Launch {
+  const harness = harnessById('claude-code')!;
   return {
-    env: { ...spec.credentialEnv },
-    omitInherited: [...(harnessById('claude-code')!.omitInherited ?? []), ...(Object.keys(spec.credentialEnv).length > 0 ? INHERITED_CREDENTIAL_OVERRIDES : [])],
+    program: { command: harness.binary },
+    env: { ...spec.credentialEnv, ...namedLoginEnv(harness, spec) },
+    omitInherited: omittedBy(harness, Object.keys(spec.credentialEnv).length > 0 || namesAnotherLogin(spec)),
   };
 }
 
@@ -136,7 +138,7 @@ export const claudeCodeDriver: Driver = {
     const launch = claudeLaunch(spec);
     const omitInherited = launch.omitInherited;
     const harnessEnv = { ...launch.env, ...env, ...(spec.singleAnswer ? { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(shellSetup === null ? {} : { [SHELL_SETUP_VARIABLE]: shellSetup }) };
-    const started = permissions.source === null ? startHarness(harness.binary, [
+    const started = permissions.source === null ? startHarness(launch.program.command, [
       '-p',
       ...(spec.profile === undefined ? [] : ['--model', spec.profile.model, ...(spec.profile.effort === null ? [] : ['--effort', spec.profile.effort])]),
       '--setting-sources', spec.singleAnswer ? '' : 'project,local',

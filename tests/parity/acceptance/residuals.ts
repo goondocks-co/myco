@@ -56,7 +56,7 @@ export async function nothingOfOthers(probe: Probe, member: Persona, stranger: R
     const { body } = await rowsOf(nowhere, path);
     expect({ path, listed: body.rows ?? body.spores ?? body.plans ?? body.sessions }).toEqual({ path, listed: [] });
   }
-  for (const path of ['/api/projects', '/api/work', '/api/work/now', '/api/runs/hours', '/api/agents', '/api/status', `/api/search?q=${own.word}&mode=fts`])
+  for (const path of ['/api/projects', '/api/work', '/api/work/now', '/api/runs/hours', '/api/status', `/api/search?q=${own.word}&mode=fts`])
     expect({ path, told: carried((await rowsOf(nowhere, path)).text.replaceAll(own.word, ''), secretsOf(own)) }).toEqual({ path, told: [] });
   expect((await fetch(`${walker.target.url}/api/projects/${own.projectId}/sessions`, { headers: stranger })).status).toBe(404);
   const finds = async (word: string) => (await rowsOf(member, `/api/search?q=${word}&mode=fts`)).body.hits.length > 0;

@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { runWorker, type WorkerOutcome } from '@myco/runner/loop.js';
 import { HARNESS_DETECTION_TTL_MS } from '@myco/runner/detect.js';
 import workerServer from '@myco-server-worker/index.js';
+import { setAgents } from '../myco-server/helpers/agents-list.js';
 import { asOwnerPost, OWNER_ENV } from '../myco-server/helpers/owner.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
@@ -187,7 +188,7 @@ describe('a worker on the real claim wire', () => {
     expect(response.headers.get('x-myco-features')?.split(',')).toContain('execution-profile');
   });
 
-  it('applies changed Settings and task tier overrides through the real claim and driver', async () => {
+  it('applies the list’s models and efforts and task tier overrides through the real claim and driver', async () => {
     const evidence = removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-profile-wire-')));
     const argsPath = join(evidence, 'arguments');
     expect(stubProfileHarness({ argumentsFile: argsPath })).toEqual(PROFILE_STUB_DETECTED);
@@ -202,13 +203,11 @@ describe('a worker on the real claim wire', () => {
     };
     for (const [id, model, effort] of [['initial', 'sonnet', 'medium'], ['configured', 'claude-sonnet-fixture', 'high'], ['low', 'haiku', 'low'], ['override', 'opus', 'high']]) {
       if (id === 'configured') {
-        await change('agent.reasoning_map.claude-code.default', model);
-        await change('agent.effort_map.claude-code.default', effort);
+        await setAgents(r.e.db, [{ agent: 'claude-code', models: { default: model }, efforts: { default: effort } }], Date.now());
       }
       if (id === 'low' || id === 'override') {
         const tier = id === 'low' ? 'low' : 'high';
-        await change(`agent.reasoning_map.claude-code.${tier}`, model);
-        await change(`agent.effort_map.claude-code.${tier}`, effort);
+        await setAgents(r.e.db, [{ agent: 'claude-code', models: { [tier]: model }, efforts: { [tier]: effort } }], Date.now());
         await change('agent.tasks', { 'title-summary': { reasoningLevel: tier } });
       }
       r.queueRun(`run_${id}`);
