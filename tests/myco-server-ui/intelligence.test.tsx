@@ -478,7 +478,7 @@ describe('running a task by hand', () => {
     const dialog = await startFromMenu(/Update the code map now/);
     const held = await waitFor(() => { const line = dialog.querySelector('[data-run-held]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
     expect(held.getAttribute('data-run-held')).toBe('no_model_for_tier:opencode:default');
-    expect(held.textContent).toBe('OpenCode has no model chosen for the default tier. Choose one in Settings. Recent ones took 4 to 10 minutes.');
+    expect(held.textContent).toBe('OpenCode has no model chosen for the default tier. Choose one under Settings → Agents. Recent ones took 4 to 10 minutes.');
     expect(dialog.querySelector('[data-run-model]')).toBeNull();
     expect(dialog.querySelector('[data-readiness]')!.textContent).toBe('The code map is current: no new sessions have arrived since it was last updated, so it will likely change nothing.');
     expect(dialog.querySelector('[data-already-live]')!.textContent).toBe('One is already waiting or running in this project. Starting another queues a second run.');
@@ -568,7 +568,7 @@ for (const [code, sentence] of [
   ['report_without_audit', 'The agent didn’t account for the steps it took, so its work couldn’t be checked.'],
   ['agent_not_signed_in', 'The agent isn’t signed in on the machine that ran it.'],
   ['agent_rate_limited', 'The agent’s provider limited how often it could ask, so it stopped.'],
-  ['stored_key_out_of_credit', 'The Anthropic key ran out of API credit. This run ended. Add credit with the provider, replace the key in Settings, or set the runner apart to use its own sign-in on its machine page. Start a new run when ready.'],
+  ['stored_key_out_of_credit', 'The Anthropic key ran out of API credit. This run ended. Add credit with the provider, or give this agent another login under Settings → Agents. Start a new run when ready.'],
   ['agent_model_refused', 'The agent’s model refused to carry on with the task.'],
   ['agent_timed_out', 'The agent ran out of time before it finished.'],
   ['agent_crashed', 'The agent quit unexpectedly before it finished.'],

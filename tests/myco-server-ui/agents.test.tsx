@@ -138,17 +138,35 @@ describe('the list of who does Myco’s work', () => {
     expect(server.list().entries.map(({ agent }) => agent)).toEqual(['codex', 'claude-code']);
   });
 
-  it('gives one runner a list of its own from its page, and returns it to the server’s', async () => {
+  it('gives one runner a list of its own from its page, which offers no login, and changes that list on Agents', async () => {
     const server = agentsServer('ended', { now: NOW, runners: [{ id: 'rn_mini', name: 'mini' }, { id: 'rn_mac', name: 'mac' }] });
     open(server, '/settings/people/runners/rn_mini');
+    const standings = await screen.findByRole('list', { name: 'Who does Myco’s work on mini' });
+    expect(within(standings).getAllByRole('listitem').map((each) => each.textContent)).toEqual([
+      expect.stringMatching(/^1\. Claude CodeCan’t runTeam subscription · covered by the planClaude Code’s login has ended\./), expect.stringContaining('2. CodexDoing the workChatGPT plan'),
+    ]);
     await press('Give mini its own list');
     expect(await screen.findByText('It has a list of its own')).toBeTruthy();
-    await press('Move Codex up');
+    for (const name of [/New login/, /Add a backup/, /^Change /]) expect(screen.queryByRole('button', { name })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Change it in Settings › Agents' }));
+    const own = within(await screen.findByRole('region', { name: 'Who does Myco’s work on mini' }));
+    fireEvent.click(own.getByRole('button', { name: 'Move Codex up' }));
     await waitFor(() => expect(server.list().ownLists.rn_mini!.map(({ agent }) => agent)).toEqual(['codex', 'claude-code']));
     expect(server.list().entries.map(({ agent }) => agent)).toEqual(['claude-code', 'codex']);
-    await press('Use the server’s list');
-    expect(await screen.findByText('It uses the server’s list')).toBeTruthy();
-    expect(server.list().ownLists).toEqual({});
+    fireEvent.click(own.getByRole('button', { name: 'Use the server’s list' }));
+    await waitFor(() => expect(server.list().ownLists).toEqual({}));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Who does Myco’s work on mini' })).toBeNull());
+  });
+
+  it('never undoes over a change someone else made after the save', async () => {
+    const server = agentsServer('ended', { now: NOW });
+    open(server);
+    await press('Move Codex up');
+    await screen.findByRole('button', { name: 'Undo' });
+    server.elsewhere((list) => { list.entries.pop(); });
+    await press('Undo');
+    expect((await screen.findByRole('alert')).textContent).toContain('Someone else changed the list after you');
+    expect(server.list().entries.map(({ agent }) => agent)).toEqual(['codex']);
   });
 
   it('offers no test on a runner that needs an update, and says so', async () => {

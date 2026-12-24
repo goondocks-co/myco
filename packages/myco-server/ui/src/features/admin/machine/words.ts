@@ -16,17 +16,16 @@ export const CAPTURING_MS = 86_400_000;
 /** The facts of a machine's sign-ins a verdict reads. */
 export type ClaimFacts = Pick<Machine, 'standing' | 'lastCaptureAt' | 'firstSeenAt' | 'stoppedBy'>;
 /** The facts of a runner registration a verdict reads. */
-export type RunnerFacts = Pick<RunnerFleetRecord, 'state' | 'display' | 'busy' | 'lastSeenAt' | 'removedAt' | 'createdAt' | 'lastCompleted' | 'lastFailed' | 'lastAttempted' | 'readiness' | 'offers' | 'awaitingReplacement'> & {
+export type RunnerFacts = Pick<RunnerFleetRecord, 'state' | 'display' | 'busy' | 'lastSeenAt' | 'removedAt' | 'createdAt' | 'lastCompleted' | 'lastFailed' | 'lastAttempted' | 'readiness' | 'awaitingReplacement'> & {
   /** Why it is not ready is a login's state, which this reader may not see. */
   reasonHidden?: boolean;
 };
 
-const LOGIN_REASONS: ReadonlySet<string | undefined> = new Set(['credential_unavailable', 'out_of_credit', 'invalid_key', 'not_signed_in']);
-const noneSignedIn = (runner: Pick<RunnerFleetRecord, 'offers'>): boolean => runner.offers !== null && runner.offers.every((offer) => !offer.authenticated);
+const LOGIN_REASONS: ReadonlySet<string | undefined> = new Set(['not_signed_in']);
 
 /** The runner as its reader may see it: how a login stands is an administrator's to know. */
 export function asRead<Runner extends RunnerFacts>(runner: Runner, admin: boolean): Runner {
-  return admin || !(LOGIN_REASONS.has(runner.readiness.code) || noneSignedIn(runner)) ? runner : { ...runner, reasonHidden: true };
+  return admin || !LOGIN_REASONS.has(runner.readiness.code) ? runner : { ...runner, reasonHidden: true };
 }
 
 /** What a machine's page leads with: one word or phrase, its tone, and one sentence. */
@@ -96,14 +95,10 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
       case 'registration': return 'Waiting for registration approval';
       case 'user_active': return 'Waiting until the machine is idle';
       case 'incompatible': return 'Its agent needs an update';
-      case 'credential_unavailable': return 'Waiting for a usable key';
-      case 'out_of_credit': return 'Waiting for API credit';
-      case 'invalid_key': return 'Waiting for a valid key';
       case 'not_signed_in': return 'No signed-in agent';
       case 'agent_unavailable': return 'No agent chosen can run here';
-      case 'ready': case 'unknown': break;
+      case 'credential_unavailable': case 'out_of_credit': case 'invalid_key': case 'ready': case 'unknown': break;
     }
-    if (noneSignedIn(runner)) return 'No signed-in agent';
     return 'Not ready, for a reason it didn’t report';
   }
   if (runner.display === 'Never contacted') return 'It hasn’t checked in since it was registered';

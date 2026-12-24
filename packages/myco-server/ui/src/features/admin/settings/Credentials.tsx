@@ -6,7 +6,7 @@ import type { EmbeddingChoices, QuickJobs } from '@goondocks/myco-shared/setting
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, ConfirmDialog } from '../../../design';
 import { permissionOf, useMe } from '../../../hooks/use-me';
-import { settingsRefusalText, useSettingsActions } from '../../../hooks/use-settings';
+import { detailedRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 import { quickJobsHoldWords } from '../../../lib/quick-jobs-hold';
 import { useMemberNames } from '../members';
 import { ConnectionRow } from './ConnectionRow';
@@ -17,6 +17,9 @@ import type { SecretRow } from './wire';
 export const CREDENTIALS_ANCHOR = 'credentials';
 
 const USE: Readonly<Record<string, string>> = Object.fromEntries(SECRET_SLOTS.map((slot) => [slot.name, slot.alsoUsedFor === null ? 'A login for an agent on the Agents page.' : `For ${slot.alsoUsedFor}.`]));
+
+/** Keys only an agent uses: a new one is given, and tested first, on the Agents page. */
+const AGENTS_ALONE: ReadonlySet<string> = new Set(SECRET_SLOTS.filter((slot) => slot.alsoUsedFor === null).map((slot) => slot.name));
 
 /** What a stored key is in use for now, beside agents: quick jobs, search, and decision models. */
 export interface KeyUses { quickJobs: QuickJobs | null; embedding: EmbeddingChoices | null; decisions: ReceivedDecisionState | null }
@@ -91,7 +94,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
               {decisionsHeld !== null && <p>{decisionsHeld}</p>}
             </>}
             actions={allowed && <>
-              <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>
+              {!AGENTS_ALONE.has(secret.name) && <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>}
               <Button size="sm" variant="ghost" onClick={() => setRemoving(secret)}>Remove</Button>
             </>}
           />
@@ -105,7 +108,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
         description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}`}
         confirmLabel="Remove key"
         pending={actions.deleteSecret.isPending}
-        error={actions.deleteSecret.error ? settingsRefusalText(actions.deleteSecret.error) : null}
+        error={actions.deleteSecret.error ? detailedRefusalText(actions.deleteSecret.error) : null}
         onConfirm={() => { if (removing !== null) actions.deleteSecret.mutate({ name: removing.name }, { onSuccess: closeRemove }); }}
       />
     </>

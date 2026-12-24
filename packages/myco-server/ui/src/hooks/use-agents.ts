@@ -56,7 +56,7 @@ export function useSaveAgents() {
   const client = useQueryClient();
   return useMutation({
     gcTime: 0,
-    mutationFn: (body: SaveAgents) => putJson<unknown>('/api/agents', body),
+    mutationFn: (body: SaveAgents) => putJson<{ applied: true; revision: number }>('/api/agents', body),
     ...thenRead(() => Promise.all(MOVED_BY_LIST.map((queryKey) => client.invalidateQueries({ queryKey: [...queryKey] })))),
   });
 }
@@ -74,20 +74,25 @@ export function saveRefusal(error: unknown): SaveRefusal | null {
   return SAVE_REFUSALS.find((code) => code === error.code || code === body.reason || code === error.reasonCode) ?? null;
 }
 
-const REFUSAL_WORDS: Readonly<Record<SaveRefusal, string>> = {
+/** The logins billed for use that a refused save would let work reach, each with the runners it would reach it on, as the server names them. */
+export function billedLogins(error: unknown): Array<{ id: string; name: string; runners: string[] }> {
+  const { logins } = Object(error instanceof ApiError ? error.body : null) as { logins?: Array<{ id: string; name: string; runners: string[] }> };
+  return logins ?? [];
+}
+
+/** Refusals this page answers with something to do here; every other one is said in the server's own words. */
+const REFUSAL_WORDS: Readonly<Partial<Record<SaveRefusal, string>>> = {
   conflict: 'Someone else changed the list while you were here, so nothing was saved. It now shows their change, and what you entered is kept. Press the button again to save yours on top.',
   revision_required: 'Nothing was saved. Reload the page and try again.',
-  test_not_passed: 'Nothing was saved, because the test did not finish. Test the login again.',
-  test_expired: 'Nothing was saved, because the test is too old. Test the login again.',
   billed_login_not_accepted: 'Nothing was saved. This would let work reach a login billed for use, and that needs your yes.',
-  login_not_for_agent: 'Nothing was saved. That login can’t be used by this agent.',
 };
 
 /** Why a change was not made, in the person's words. */
 export function saveRefusalWords(error: unknown): string {
   if (isServerUpdating(error)) return NOT_SAVED;
   const code = saveRefusal(error);
-  if (code !== null) return REFUSAL_WORDS[code];
+  const own = code === null ? undefined : REFUSAL_WORDS[code];
+  if (own !== undefined) return own;
   if (!(error instanceof ApiError)) return 'Could not reach the server. Nothing was changed.';
   const { detail } = Object(error.body) as { detail?: unknown };
   return typeof detail === 'string' && detail.trim() !== '' ? `${detail.replace(/\.$/, '')}. Nothing was changed.` : `The server refused (${error.status}). Nothing was changed.`;

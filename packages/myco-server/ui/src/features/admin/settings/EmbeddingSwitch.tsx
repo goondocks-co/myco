@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, PassedOverList, PassedOverSourceView } from '@goondocks/myco-shared/settings-contract';
 import { Button, ConfirmDialog, Progress, StatusChip } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
-import { switchRefusalText, useSettingsActions } from '../../../hooks/use-settings';
+import { detailedRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 import { formatCount } from '../../../lib/format';
 import { when } from '../../today/words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
@@ -127,7 +127,7 @@ export function EmbeddingSwitchPanel({ sw, now }: { sw: EmbeddingSwitchStatus; n
           {(sw.state === 'paused' || sw.retryAt !== null) && (
             <Button size="sm" variant="primary" pending={actions.resumeSwitch.isPending} onClick={() => {
               setError(null);
-              actions.resumeSwitch.mutate({ id: sw.id }, { onError: (err) => setError(switchRefusalText(err)) });
+              actions.resumeSwitch.mutate({ id: sw.id }, { onError: (err) => setError(detailedRefusalText(err)) });
             }}>{sw.state === 'paused' ? 'Resume' : 'Try now'}</Button>
           )}
           <Button size="sm" variant="ghost" onClick={() => { setError(null); setConfirming(true); }}>Cancel the switch</Button>
@@ -141,7 +141,7 @@ export function EmbeddingSwitchPanel({ sw, now }: { sw: EmbeddingSwitchStatus; n
         confirmLabel="Cancel the switch"
         cancelLabel="Keep switching"
         pending={actions.cancelSwitch.isPending}
-        error={actions.cancelSwitch.isError ? switchRefusalText(actions.cancelSwitch.error) : null}
+        error={actions.cancelSwitch.isError ? detailedRefusalText(actions.cancelSwitch.error) : null}
         onConfirm={() => actions.cancelSwitch.mutate({ id: sw.id }, { onSuccess: () => setConfirming(false) })}
       />
     </div>

@@ -5,7 +5,7 @@ import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { clockWords } from '@goondocks/myco-shared/time-words';
 import { Button, Choice, ChoiceGroup, CommandBlock, Dialog, DialogContent, DialogFooter, ErrorState, ExternalLink, Input, Select } from '../../../design';
 import { saveRefusalWords, testRuns, useAgentTest, useStartTest } from '../../../hooks/use-agents';
-import { useAgentPayers, useRunnerPages } from '../../../hooks/use-fleet';
+import { useRunnerPages } from '../../../hooks/use-fleet';
 import { cn } from '../../../lib/cn';
 import { harnessLabel } from '../../../lib/harness';
 import { listed } from '../../today/words';
@@ -32,7 +32,6 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
   const entries = entriesOf(list, task.scope);
   const runners = runnersOf(list, task.scope);
   const { query: recordsQuery, runners: records } = useRunnerPages({ all: true });
-  const fixed = useAgentPayers(task.mode === 'add').data?.fixed;
   const [step, setStep] = useState<'agent' | 'login' | 'test'>(task.mode === 'add' ? 'agent' : task.mode);
   const [agent, setAgent] = useState<string | null>(task.mode === 'add' ? null : task.entry.agent);
   const [choice, setChoice] = useState<LoginChoice | null>(null);
@@ -141,8 +140,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
           <ChoiceGroup legend="Which agent?">
             {Object.keys(HARNESS_CREDENTIALS).map((id) => {
               const found = able(id);
-              const cannotDo = [...list.entries, ...Object.values(list.ownLists).flat()].find((entry) => entry.agent === id)?.cannotDo
-                ?? fixed?.flatMap((work) => (work.agent === id ? [] : work.tasks));
+              const cannotDo = [...list.entries, ...Object.values(list.ownLists).flat()].find((entry) => entry.agent === id)?.cannotDo;
               return <Choice key={id} name="agent" value={id} title={harnessLabel(id)} picked={agent === id} disabled={found.length === 0} onPick={() => { setAgent(id); setChoice(null); }}
                 detail={found.length === 0 ? unableWords(id) : `Found on ${listed(found.map((runner) => runner.name))}.${cannotDo === undefined ? '' : ` ${canDoWords(cannotDo)}`}`} />;
             })}

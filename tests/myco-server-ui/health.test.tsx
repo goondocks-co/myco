@@ -1,6 +1,6 @@
 import { backlogWords } from '../../packages/myco-server/ui/src/features/admin/health/words.js';
 import { verdictOf, wellLines, type HealthFacts, type LineState, type WellLine } from '../../packages/myco-server/ui/src/features/admin/health/verdict';
-import { backupFailedItems, backupUnchecked, storeCheckItems, storedKeyItems } from '../../packages/myco-server/ui/src/features/today/server-items';
+import { backupFailedItems, backupUnchecked, storeCheckItems } from '../../packages/myco-server/ui/src/features/today/server-items';
 import { harnessHealthWords } from '../../packages/myco-server/ui/src/features/today/words';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 /**
@@ -9,6 +9,7 @@ import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
  * from their old addresses; backups, their restore and the store checks are read where they live now.
  */
 import { importNoteWords, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
+import { agentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { serverUpdate } from '../helpers/server-update';
 import { hostedStorage, ROOMY_STORAGE } from '../helpers/storage-answer';
@@ -87,7 +88,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
     needsYou: [{ key: 'sign-in:rn_mini', projectId: null, what: 'homelab-mini can’t sign in to a coding agent', why: 'Sign in to a coding agent on this runner.', at: NOW, runId: null, retryAt: null }] }),
   '/api/settings': () => Response.json({ leaves: [], taskTiers: [], embedding: null, quickJobs: { answeredBy: 'included', offered: ['included'] } }),
   '/api/uncaptured': () => Response.json({ items: [], groups: [], waiting: { repositories: 0, losing: 0 }, cursor: null }),
-  '/api/runners/agents': () => Response.json({ agents: [], today: [{ id: 'homelab-mini', name: 'homelab-mini', agent: 'claude-code' }, { id: 'studio', name: 'studio', agent: 'claude-code' }] }),
+  '/api/agents': () => Response.json(agents()),
   '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 0, sources: [] }),
   '/api/embedding/switch': () => Response.json({ switch: null }),
   '/api/kpis': () => Response.json({
@@ -133,7 +134,8 @@ const BACKUPS = '/settings/advanced#backups';
 const UPKEEP = '/settings/advanced#upkeep';
 
 const WORK = { running: [{ runId: 'r', projectId: MYCO, task: 'extract-curate' }], waiting: [], needsYou: [], unavailable: [] } as unknown as NonNullable<HealthFacts['work']['data']>;
-const PAYERS = { agents: [], today: [{ id: 'homelab-mini', name: 'homelab-mini', agent: 'claude-code' }, { id: 'studio', name: 'studio', agent: 'claude-code' }] };
+/** The list as it stands on both runners. */
+const agents = (situation: 'working' | 'stopped' = 'working') => agentsServer(situation, { now: NOW, runners: [{ id: 'homelab-mini', name: 'homelab-mini' }, { id: 'studio', name: 'studio' }] }).list();
 /** A read that answered and has not failed since. */
 const READ = { failed: false, pending: false };
 const QUIET = { '/api/attention': () => Response.json({ items: [], unavailable: [], storage: ROOMY_STORAGE }) };
@@ -142,7 +144,7 @@ const linesOf = (over: Partial<StatusResponse> = {}, facts: Partial<HealthFacts>
   now: NOW, projectName: (id) => (id === MYCO ? 'Myco' : null), server: [], unchecked: [], checking: [],
   status: { data: { ...STATUS, ...over } as unknown as StatusResponse, ...READ },
   attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, ...READ },
-  work: { data: WORK, ...READ }, payers: { data: PAYERS, ...READ }, ...facts,
+  work: { data: WORK, ...READ }, agents: { data: agents(), ...READ }, ...facts,
 });
 const stateOf = (lines: readonly WellLine[]): Record<string, LineState> => Object.fromEntries(lines.map((line) => [line.key, line.state]));
 const verdictFor = async (): Promise<HTMLElement> => {
@@ -214,12 +216,11 @@ describe('Health', () => {
       ['what needs you read before a refresh that failed', {}, { attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, failed: true, pending: false } }, { sessions: 'unknown', learning: 'unknown', runners: 'unknown', database: 'unknown' }],
       ['the store checks not answered yet', {}, { checking: ['store checks'] }, { database: 'pending' }],
       ['no runner set up, and nothing said to wait for one', { workers: { ...STATUS.workers, fleet: [] } } as unknown as Partial<StatusResponse>, {}, {}],
-      ['which agent runners can use read before a refresh that failed', {}, { payers: { data: PAYERS, failed: true, pending: false } }, { runners: 'unknown' }],
+      ['which agent runners can use read before a refresh that failed', {}, { agents: { data: agents(), failed: true, pending: false } }, { runners: 'unknown' }],
       ['a learning failure Myco is retrying', {}, attention({ kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW, latestAt: NOW, runId: 'r', retrying: true }), { learning: 'attention' }],
       ['no runner online', { workers: { ...STATUS.workers, fleet: [runner('studio', 'Offline')] } } as unknown as Partial<StatusResponse>, {}, { runners: 'no' }],
-      ['an online runner with no agent it can use', {}, { payers: { data: { agents: [], today: [{ id: 'homelab-mini', name: 'homelab-mini', agent: null }] }, ...READ } }, { runners: 'no' }],
-      ['work waiting on a rejected key', {}, { server: storedKeyItems({ ...STATUS, workers: { ...STATUS.workers, fleet: [runner('homelab-mini', 'Busy', { storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'invalid_key' }] })] } } as unknown as StatusResponse) }, { runners: 'attention' }],
-      ['runners on their own sign-in after a rejected key', {}, { server: storedKeyItems({ ...STATUS, workers: { ...STATUS.workers, fleet: [runner('homelab-mini', 'Busy', { fallbackNotices: [{ agent: 'claude-code', slot: 'anthropic', reason: 'invalid_key', since: NOW }] })] } } as unknown as StatusResponse) }, {}],
+      ['an online runner with no agent it can use', {}, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
+      ['work waiting on a rejected key', { workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, reasons: [{ reason: 'invalid_key', count: 2 }] } } } as unknown as Partial<StatusResponse>, {}, { runners: 'attention' }],
       ['no queue fact', { workers: { ...STATUS.workers, queue: undefined } } as unknown as Partial<StatusResponse>, {}, { runners: 'unknown' }],
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
@@ -315,14 +316,10 @@ describe('Health', () => {
     expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 2 things need you' })).toBeTruthy();
   });
 
-  it('lists a store check that found a problem, a rejected stored key and a failed automatic backup said once with its overdue schedule, counted beside Health', async () => {
+  it('lists a store check that found a problem and a failed automatic backup said once with its overdue schedule, counted beside Health', async () => {
     const finding = { runId: 'c1', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['A stored record is missing.'], findingCodes: ['store_problem'], findingsOmitted: 0, measurements: [] };
     server(routes({
       '/api/maintenance': () => Response.json({ checks: [{ check: 'integrity', support: { supported: true, label: 'Checks stored records' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }),
-      '/api/status': () => Response.json({ ...STATUS, workers: { ...STATUS.workers, fleet: [
-        runner('homelab-mini', 'Online', { storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'invalid_key' }] }),
-        runner('studio', 'Online', { fallbackNotices: [{ agent: 'claude-code', slot: 'anthropic', reason: 'invalid_key', since: NOW }, { agent: 'codex', slot: 'codex', reason: 'out_of_credit', since: NOW }] }),
-      ] } }),
       '/api/recovery/exports': () => Response.json({ supported: true, attempt: 4, stage: 'failed', form: 'staging', error: 'export_failed',
         schedule: { supported: true, configured: true, ready: true, intervalHours: 24, dueAt: null, due: false, latest: { attempt: 4, stage: 'failed', startedAt: NOW, failure: 'export_failed' }, available: { state: 'none' }, idleBecause: null } }),
     }));
@@ -331,13 +328,9 @@ describe('Health', () => {
     const item = async (title: string) => (await within(needsYou).findByText(title)).closest('li')!;
     const links = (li: HTMLElement) => [...li.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links(await item('Integrity check found a problem'))).toEqual([['See what it found, and run it again →', UPKEEP], ['Change when it runs →', '/settings/advanced#maintenance']]);
-    const key = await item('The Anthropic key was rejected');
-    expect(key.textContent).toContain('Seen by homelab-mini and studio.');
-    expect(links(key)).toEqual([['Open Agents →', '/settings']]);
     expect((await item('The last automatic backup failed')).textContent).toContain('Attempt 4');
     expect(within(needsYou).queryByText(/^Last backup was /)).toBeNull();
-    expect(within(needsYou).queryByText(/Codex \(OpenAI\) key/)).toBeNull();
-    expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 3 things need you' })).toBeTruthy();
+    expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 2 things need you' })).toBeTruthy();
   });
 
   it('turns off, for the item’s project alone, the switch that gates it: an untouched code map, and the switch a failing task runs under', async () => {
@@ -490,7 +483,7 @@ describe('Health', () => {
     mount(BACKUPS);
     expect((await screen.findByTestId('recovery-latest')).textContent).toBe('Attempt 5 is exporting the database.');
     expect(screen.getByTestId('recovery-unreadable').textContent).toBe('Automatic backup settings could not be read.');
-    expect(screen.getByTestId('stored-data-hold')).toBeTruthy();
+    expect(await screen.findByTestId('stored-data-hold')).toBeTruthy();
     expect(document.querySelector('[data-fold="upkeep"]')).not.toBeNull();
     expect(document.querySelector('[data-fold="pace"]')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);

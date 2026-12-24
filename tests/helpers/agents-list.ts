@@ -1,7 +1,7 @@
 /** A stand-in for the server's list of agents and logins: it holds one list, runs tests and answers in the agreed shapes. */
 import {
   RUNNER_SIGN_IN_CAPABILITY, AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY,
-  type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type RunnerOnList, type SaveAgents, type StartTest,
+  type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type RunnerOnList, type SaveAgents, type SaveRefusal, type StartTest,
 } from '../../packages/myco-shared/src/agents-list.ts';
 import { AGENT_WORK_TASKS } from '../../packages/myco-shared/src/agent-work.ts';
 
@@ -9,6 +9,7 @@ export type Situation = 'working' | 'ended' | 'stopped' | 'first-visit';
 const NONE = { low: null, default: null, high: null };
 const MERGING = ['curate-spores', 'curate-plans'];
 const PROVIDER: Record<string, string> = { 'claude-code': 'anthropic', codex: 'openai', opencode: 'anthropic', antigravity: 'google' };
+const refusal = (reason: SaveRefusal, detail: string) => ({ applied: false, reason, detail });
 const PAYS: Record<LoginKind, Login['pays']> = { token: 'plan', 'api-key': 'use', 'runner-sign-in': 'plan', 'machine-sign-in': 'unknown' };
 /** Every capability a current runner reports, for the fleet's own row of it. */
 export const CURRENT_CAPABILITIES = [AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY];
@@ -60,7 +61,7 @@ export function agentsServer(situation: Situation, options: { now: number; runne
     const next = entries.find((each) => !failed.has(each.loginId));
     const everywhere = runnerRows.map(({ id }) => id);
     const notice = first === undefined || next === first ? [] : [{ kind: next === undefined ? 'stopped' as const : 'moved' as const, runnerIds: everywhere, entryId: first.id, toEntryId: next?.id ?? null, since: now - 20 * 60_000,
-      billed: false, waiting: next === undefined ? [...AGENT_WORK_TASKS] : next.cannotDo }];
+      billed: next !== undefined && logins.find((each) => each.id === next.loginId)?.pays === 'use', waiting: next === undefined ? [...AGENT_WORK_TASKS] : next.cannotDo }];
     const every = [...entries, ...Object.values(ownLists).flat()];
     return structuredClone({ revision, entries, ownLists, runners, notices: notice,
       logins: logins.filter((each) => every.some((one) => one.loginId === each.id)).map((each) => ({ ...each, usedBy: { ...each.usedBy, entries: every.filter((one) => one.loginId === each.id).map((one) => one.id) } })) });
@@ -94,7 +95,7 @@ export function agentsServer(situation: Situation, options: { now: number; runne
       }
       if (path === '/api/agents' && method === 'PUT') {
         const saved = body as SaveAgents;
-        if (saved.revision !== revision) return { status: 409, json: { error: 'conflict', reason: 'conflict' } };
+        if (saved.revision !== revision) return { status: 409, json: refusal('conflict', 'The list changed since it was read') };
         const next = saved.entries?.map((each, index): AgentEntry => {
           const was = each.id === undefined ? undefined : known.get(each.id);
           const proven = each.testId === undefined ? undefined : tests.get(each.testId);
@@ -104,13 +105,13 @@ export function agentsServer(situation: Situation, options: { now: number; runne
         const all = [...entries, ...Object.values(ownLists).flat()];
         const billed = (next ?? []).map((each) => logins.find((one) => one.id === each.loginId)!)
           .filter((each) => each.pays === 'use' && !all.some((one) => one.loginId === each.id) && !(saved.acceptBilled ?? []).includes(each.id));
-        if (billed.length > 0) return { status: 422, json: { error: 'billed_login_not_accepted', reason: 'billed_login_not_accepted' } };
+        if (billed.length > 0) return { status: 409, json: { ...refusal('billed_login_not_accepted', 'A login is billed for use'), logins: billed.map(({ id, name }) => ({ id, name, runners: runnerRows.map((runner) => runner.name) })) } };
         if (saved.runnerId === undefined) entries = next ?? [];
         else if (next === undefined) delete ownLists[saved.runnerId];
         else ownLists[saved.runnerId] = next;
         revision += 1;
         remember();
-        return { status: 200, json: list() };
+        return { status: 200, json: { applied: true, revision } };
       }
       return { status: 404, json: { error: 'not_found' } };
     },
