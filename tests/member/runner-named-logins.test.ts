@@ -157,6 +157,8 @@ describe('a sign-in of the runner\'s own', () => {
   it('says what to approve, keeps the login in its folder alone, and tests it', async () => {
     const runner = codexRunner();
     await runner.serve([agentTest(OWN, true)], { when: canSignIn });
+    // Said from the first check-in, before any program's version is read.
+    expect(canSignIn(runner.claims[0]!)).toBe(true);
     const reports = runner.reports('test_1');
     expect(reports.find(({ approve }) => approve)).toEqual({ done: ['agent'], state: 'running', approve: { url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234', endsAt: runner.now() + 15 * 60_000 } });
     expect(reports.at(-1)).toEqual({ done: ['agent', 'login', 'job'], state: 'worked', approve: null });
@@ -182,8 +184,8 @@ describe('a sign-in of the runner\'s own', () => {
 
   it('is offered only by a Codex that has one, on a system that keeps the folder private', () => {
     const offered = (version: string | undefined, platform: NodeJS.Platform = 'linux') => codexDriver.signIn!.offered(version, platform);
-    expect(['0.118.0', '0.179.0', '1.0.0'].map((version) => offered(version))).toEqual([true, true, true]);
-    expect([offered('0.117.9'), offered('0.118.0-alpha.2'), offered(undefined), offered('0.179.0', 'win32')]).toEqual([false, false, false, false]);
+    expect(['0.118.0', '0.179.0', '1.0.0', undefined].map((version) => offered(version))).toEqual([true, true, true, true]);
+    expect([offered('0.117.9'), offered('0.118.0-alpha.2'), offered('0.179.0', 'win32'), offered(undefined, 'win32')]).toEqual([false, false, false, false]);
   });
 });
 

@@ -16,6 +16,7 @@ export const NO_CREDIT = 'Your credit balance is too low to access the Anthropic
 export async function rig(capabilities: readonly string[] = CARRIES) {
   const r = runnerRig();
   const runner = await r.register('mini');
+  const claimWith = (offers: typeof OFFERS) => r.claim(runner.token, offers, capabilities);
   const claim = (token = runner.token, carries = capabilities) => r.claim(token, OFFERS, carries);
   await claim();
   const answer = async (method: string, path: string, body?: unknown, sub?: string) => { const res = await r.asked(method, path, body, sub); return { status: res.status, body: await res.json() as Json }; };
@@ -38,6 +39,6 @@ export async function rig(capabilities: readonly string[] = CARRIES) {
     return (await list()).entries as Json[];
   };
   const end = (run: Json, over: Json) => r.asRunner(runner.token, '/worker/end', { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, ...over });
-  return { ...r, runner, claim, answer, list, start, report, tested, save, listed, end };
+  return { ...r, runner, claim, claimWith, answer, list, start, report, tested, save, listed, end };
 }
 export const pasted = (value: string, name = 'Work key') => ({ kind: value.startsWith('sk-ant-oat') ? 'token' : 'api-key', name, value });

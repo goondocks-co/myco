@@ -31,9 +31,13 @@ export const LOGIN_IN_A_FILE = { cli_auth_credentials_store: 'file' } as const;
 const MAX_URL_CHARS = 2048;
 const USER_CODE = /^[A-Za-z0-9][A-Za-z0-9-]{2,31}$/;
 
-/** Whether this version offers it. A version not read yet, and an early build of the first one, do not. */
+/**
+ * Whether this version offers it; an early build of the first one does not. A version not read yet is no reason to say
+ * so: a runner that did would pass over its own sign-in for the next login on the list each time it starts.
+ */
 export function offersDeviceSignIn(version: string | undefined): boolean {
-  const parts = /^(\d+)\.(\d+)\.(\d+)(-)?/.exec(version ?? '');
+  if (version === undefined) return true;
+  const parts = /^(\d+)\.(\d+)\.(\d+)(-)?/.exec(version);
   if (parts === null) return false;
   const at = FIRST_VERSION.findIndex((first, index) => Number(parts[index + 1]) !== first);
   return at === -1 ? parts[4] === undefined : Number(parts[at + 1]) > FIRST_VERSION[at]!;

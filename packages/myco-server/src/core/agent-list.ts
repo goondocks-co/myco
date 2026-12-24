@@ -115,12 +115,10 @@ export function loginFitsAgent(agent: string, login: Pick<ListLogin, 'provider' 
   return login.kind === null || (declared.accepts ?? ['api-key']).includes(login.kind === 'token' ? 'subscription' : 'api-key');
 }
 
-const known = (version: string | undefined): string => version ?? '';
-
-/** What is proven of a login with one model and effort on a runner, for the agent version it has now. */
+/** What is proven of a login with one model and effort on a runner, for the agent version it has now; one not read yet, as when a runner starts, takes nothing back. */
 export function proofOf(list: Pick<RunnerList, 'proofs'>, entry: Pick<ListEntry, 'agent' | 'login'>, model: string, effort: string | null, agentVersion: string | undefined): EntryProof | null {
-  return list.proofs.find(proof => proof.loginId === entry.login.id && proof.agent === entry.agent && proof.model === model && proof.effort === known(effort ?? undefined)
-    && proof.version === entry.login.version && proof.agentVersion === known(agentVersion)) ?? null;
+  return list.proofs.find(proof => proof.loginId === entry.login.id && proof.agent === entry.agent && proof.model === model && proof.effort === (effort ?? '')
+    && proof.version === entry.login.version && (agentVersion === undefined || proof.agentVersion === agentVersion)) ?? null;
 }
 
 /** When a login last worked on this runner with any model, or null. */

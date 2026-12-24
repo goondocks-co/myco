@@ -7,6 +7,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { readAgentLists } from '@myco-server-worker/db/agents/lists.js';
 import { discardRecoveredCredentials } from '@myco-server-worker/db/settings/recovery-credentials.js';
 import { HOUR, KEY, NO_CREDIT, OLDER, pasted, rig, SECOND, TOKEN } from './helpers/agents-rig.js';
+import { offeredHarness } from './helpers/offered-harness.js';
 import type { Json } from './helpers/runner-rig.js';
 import { recoveryCredentialLines } from '@myco/server/recovery-secret-report.js';
 
@@ -206,6 +207,23 @@ it('moves a job from a login that ended to the next entry and back once it is re
   await r.queueTitling();
   expect((await r.claim()).run.credentialEnv).toEqual({ ANTHROPIC_API_KEY: SECOND });
   expect((await r.list()).runners[0].standings[0]).toMatchObject({ entryId: expect.not.stringMatching(key!.id), state: 'ready' });
+});
+
+it('tries a refused model again only once the agent there is another version, not while its version is unread', async () => {
+  const r = await rig();
+  await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }, { id: 'we_own_claude-code', agent: 'claude-code' }]);
+  /** The kind of login the runner's next job is given, where the job then ends with this error. */
+  const given = async (version: string | undefined, error: string) => {
+    const { run } = await r.claimWith([{ ...offeredHarness('claude-code'), ...(version === undefined ? {} : { version }) }, offeredHarness('codex')]);
+    await r.end(run, { status: 'failed', error });
+    return run.login.kind;
+  };
+  await r.queueTitling();
+  expect([await given('2.1.0', 'the harness stopped: error (model_refused)'), await given('2.1.0', 'stopped')]).toEqual(['api-key', 'machine-sign-in']);
+  await r.queueTitling();
+  expect(await given(undefined, 'stopped')).toBe('machine-sign-in');
+  await r.queueTitling();
+  expect(await given('2.2.0', 'stopped')).toBe('api-key');
 });
 
 it('tries each entry once for a job, and goes back only when a recheck has found one working', async () => {
