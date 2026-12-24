@@ -60,7 +60,6 @@ export function sqliteRelationalStore(sqlite: Database): RelationalStore {
   };
 }
 
-/** SQLite reports constraint failures with `SQLITE_CONSTRAINT`, which the shared classifier already recognises; anything else naming the driver is this store's own. */
 /** Whether an open handle answers a trivial query: a detached volume or a half-applied migration does not. */
 export function sqliteAnswers(sqlite: Database | null | undefined): boolean {
   try {
@@ -72,4 +71,10 @@ export function sqliteAnswers(sqlite: Database | null | undefined): boolean {
   }
 }
 
-export const classifySqliteError = (message: string): 'db' | null => (/^SQLiteError|SQLITE_/i.test(message) ? 'db' : null);
+/**
+ * SQLite reports constraint failures with `SQLITE_CONSTRAINT`, which the shared classifier already recognises; anything
+ * else naming the driver is this store's own. A full disk is this store's size limit, whether the database or a stored
+ * file met it.
+ */
+export const classifySqliteError = (message: string): 'store_size' | 'db' | null =>
+  /database or disk is full|SQLITE_FULL|ENOSPC/.test(message) ? 'store_size' : /^SQLiteError|SQLITE_/i.test(message) ? 'db' : null;

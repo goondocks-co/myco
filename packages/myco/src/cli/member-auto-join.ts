@@ -26,13 +26,14 @@ import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { resolveMycoHome } from '../paths/home.js';
 import {
-  clearJoinRequest, clearPendingImport, dropJoinRequest, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
+  clearJoinRequest, clearPendingImport, dropJoinRequest, heldAttemptAt, holdAfter, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
   autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, withRepositoryRecords, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
 import { connectProject } from '../member/project-gone.js';
 import { drainEntryBacklog } from '../member/backlog.js';
-import type { HelperPass } from '../member/helper.js';
+import { earliest, type HelperPass } from '../member/helper.js';
+import type { ServerHold } from '../member/server-hold.js';
 import { defaultMembership } from '../member/default-deployment.js';
 import { assertDeploymentTokenPair } from '../member/token-pairing.js';
 import { importCompleted, importDeadlineReached, importTerminalReason, runImport } from '../member/import.js';
@@ -88,7 +89,7 @@ export type AutoJoinResult =
   | { root: string; result: 'joined'; projectId: string; moved: number; imported: number; toolsPending?: true }
   | { root: string; result: 'connected' | 'connected-elsewhere'; toolsPending?: true }
   | { root: string; result: 'silent' | 'busy' | 'left' | 'binding-unavailable' }
-  | { root: string; result: AutoJoinState['outcome']; reason?: string };
+  | { root: string; result: AutoJoinState['outcome']; reason?: string; hold?: ServerHold };
 
 interface AutoJoinArgs { root?: string; sweep: boolean; error?: string }
 
@@ -225,7 +226,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
    * Record a miss, backing the next attempt off while the same miss repeats under the same settings: twice the wait
    * each time, to the cap. A new reason, or settings that place the repository elsewhere, start the wait over.
    */
-  const recordMiss = (state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail'> & { reportedAt?: number; reportedHeld?: HeldState; quietAt?: number }): void => {
+  const recordMiss = (state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail' | 'hold'> & { reportedAt?: number; reportedHeld?: HeldState; quietAt?: number }): void => {
     const same = previous !== null && previous.outcome === state.outcome && previous.reason === state.reason
       && !settingsMoved(previous, { placement, connectTo, asked });
     const repeats = same ? (previous!.repeats ?? 1) + 1 : 1;
@@ -234,7 +235,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, placement, connectTo, quietOrigin: candidate !== null && placement !== 'connected' ? true : undefined,
       reportedAt: previous?.reportedAt, reportedHeld: previous?.reportedHeld,
       // Asked about or not, and, where not, since when the Deployment knows.
-      ...(asked ? {} : { asked, quietAt: acknowledged }), ...state,
+      ...(asked ? {} : { asked, quietAt: acknowledged }), ...state, ...holdAfter(previous, state.hold, now()),
     }, mycoHome);
   };
 
@@ -251,11 +252,12 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       || sessions > 0 || previous.reportedHeld !== held;
     const reported = due ? await client.post(REPORT_UNCAPTURED_PATH, { ...named, reason: MACHINE_UNCAPTURED_REASONS[0] }) : null;
     if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+    const hold = reported?.ok === false ? reported.error.hold : undefined;
     recordMiss({
-      outcome: 'outside_folders', reason: 'outside_folders',
+      outcome: 'outside_folders', reason: 'outside_folders', hold,
       ...(reported?.ok === true ? { reportedAt: now(), reportedHeld: held } : {}),
     });
-    return { root, result: 'outside_folders' };
+    return { root, result: 'outside_folders', ...(hold === undefined ? {} : { hold }) };
   }
 
   const answer = origin === null ? await client.post(RESOLVE_PROJECT_PATH, { ...named, rootKey: leaves.connectionRootKey ?? repo.rootKey }) : null;
@@ -268,8 +270,8 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
     recordMiss(reason !== undefined
       ? { outcome: 'missed', reason, detail: answer.error.message, ...(asked ? { reportedAt: now(), reportedHeld: held } : { quietAt: now() }) }
-      : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message });
-    return { root, result: reason !== undefined || elsewhere ? 'missed' : 'unreachable', reason: reason ?? answer.error.code };
+      : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message, hold: answer.error.hold });
+    return { root, result: reason !== undefined || elsewhere ? 'missed' : 'unreachable', reason: reason ?? answer.error.code, ...(answer.error.hold === undefined ? {} : { hold: answer.error.hold }) };
   }
   const projectId = origin?.projectId ?? String(answer?.value.projectId);
   const serverUrl = origin?.serverUrl ?? membership.serverUrl;
@@ -545,16 +547,18 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
       await isolateRepository(request.root, err, async () => {
         const destination = request.serverUrl === undefined ? null : readDeploymentMembership(request.serverUrl, mycoHome);
         if (destination === null) return;
-        const { standing } = joinStanding(request.root, request.rootKey, destination.serverUrl, mycoHome, now());
+        const { standing, state } = joinStanding(request.root, request.rootKey, destination.serverUrl, mycoHome, now());
         if (standing === 'busy') return;
         if (standing === 'left' || (standing !== 'due'
           && readRegistryEntryResult(request.root, mycoHome).status !== 'present')) {
+          // One the Deployment could not answer stands until it does.
+          if (standing === 'waiting' && state?.hold !== undefined) return;
           clearJoinRequest(request, mycoHome);
           return;
         }
         const result = await attempt(request.root, destination, run);
         err(`auto-join ${request.root}: ${result.result}${'projectId' in result ? ` ${result.projectId}` : ''}`);
-        if (result.result !== 'busy' && result.result !== 'binding-unavailable' && !('toolsPending' in result && result.toolsPending)) clearJoinRequest(request, mycoHome);
+        if (result.result !== 'busy' && result.result !== 'binding-unavailable' && !('hold' in result && result.hold) && !('toolsPending' in result && result.toolsPending)) clearJoinRequest(request, mycoHome);
       });
     }
     if (awaitingProjectDue(mycoHome, now())) {
@@ -578,7 +582,14 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
 
     if (await maintainUncapturedReports(run, err, deadline)) return { more: true };
     if (membership !== null && !sweepDone(mycoHome) && !(await sweep(membership, run, err, deadline)).done) return { more: true };
+    return { nextLook: () => nextHeldAttempt(mycoHome, now()) };
   });
+}
+
+/** When the pass must run again with no hook to ask for it: at the next attempt a hold kept a Deployment from answering. */
+function nextHeldAttempt(mycoHome: string, now: number): number | undefined {
+  return earliest(...listJoinRequests(mycoHome).map((request) => heldAttemptAt(readAutoJoinState(request.rootKey, mycoHome, request.serverUrl)))
+    .filter((at) => at !== undefined && at > now));
 }
 
 export async function runAutoJoin(args: readonly string[], deps: MemberCliDeps = {}): Promise<AutoJoinResult[]> {

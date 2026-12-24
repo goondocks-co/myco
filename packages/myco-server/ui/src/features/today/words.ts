@@ -264,7 +264,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'storage_filling':
       return {
         title: item.reachesAt === null ? 'The database is at its size limit' : `The database reaches its size limit around ${dayWords(item.reachesAt, now)} at this rate`,
-        detail: `It holds ${formatStorageBytes(item.sizeBytes)} of ${formatStorageBytes(item.limitBytes)}. ${item.reachesAt === null ? 'New sessions may not be saved until it has room.' : 'Once it is full, new sessions can’t be saved.'}`,
+        detail: `It holds ${formatStorageBytes(item.sizeBytes)} of ${formatStorageBytes(item.limitBytes)}. ${item.reachesAt === null ? 'New sessions are not saved until it has room. Each machine keeps its own and sends them then.' : 'Once it is full, new sessions are not saved until it has room; each machine keeps its own.'}`,
         action: { label: 'See what holds the space', to: STORAGE_ADDRESS },
       };
     case 'outcome_failed':

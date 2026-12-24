@@ -202,9 +202,14 @@ function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcri
   try { return fs.statSync(pointer.path).size < to.atSize; } catch { return true; }
 }
 
-/** When a pass must next look at any session's transcripts with no hook to ask for it; undefined when none needs it. */
+/**
+ * When a pass must next look with no hook to ask for it; undefined when none need: when a session's transcripts are due,
+ * and, while anything is undelivered, when a Deployment that took nothing may be asked again.
+ */
 export function nextBacklogLook(spool: MemberSpool, now: number): number | undefined {
-  const looks = spool.stateSessionIds().flatMap((sessionId) => {
+  const probeAt = spool.readLatch()?.nextProbeAt;
+  const held = probeAt !== undefined && probeAt > now && (spool.sessionIds().length > 0 || spool.transcriptBacklogIds().length > 0);
+  const looks = held ? [probeAt] : spool.stateSessionIds().flatMap((sessionId) => {
     const read = spool.peekSessionState(sessionId);
     return read.ok ? nextTranscriptLook(read.state, now) ?? [] : [];
   });

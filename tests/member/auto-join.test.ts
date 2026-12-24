@@ -30,10 +30,11 @@ import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { ServerClient } from './helpers/env-client.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
+import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
 import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { helperPass } from '@myco/cli/member-helper.js';
-import { helperLogPath, kickHelper, runHelper, type HelperPass } from '@myco/member/helper.js';
+import { helperLogPath, kickHelper, runHelper, type HelperPass, type HelperPassResult } from '@myco/member/helper.js';
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { defaultDeploymentPath } from '@myco/member/default-deployment.js';
 import { GIT_AT_TURN_END_FEATURE, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
@@ -1130,6 +1131,45 @@ describe('the pending spool', () => {
     expect(appendPending(repo, 'sess-p', many, undefined, { mycoHome, now: at })).toBe('pending');
     expect(pendingSpool(repo, { mycoHome, now: at })).toBeNull();
     expect(appendPending(repo, 'sess-q', [sessionStartEvent({ ...ctx, sessionId: 'sess-q' }, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('full');
+  });
+
+  it('keeps a repository\'s capture past the TTL and the cap while the Deployment cannot answer its join, and joins by itself once it can', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
+    await runHook('session-start', { session_id: 'sess-h', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-h'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    let now = Date.now();
+    let full = true;
+    const store = async (input: string | URL | Request, init?: RequestInit) => full
+      ? Response.json({ resolved: false, code: 'unavailable', reason: 'unavailable', reasonCode: 'store_size' }, { status: 503, headers: { 'retry-after': '60', 'x-myco-protocol': '1' } })
+      : rig.fetch(input, init);
+    const pass = () => joinPass(mycoHome, { fetch: store, now: () => now })(now + 60_000, { force: false });
+    let next = (await pass() as HelperPassResult).nextLook?.();
+    expect(next).toBeGreaterThan(now);
+    now += 2 * PENDING_TTL_MS;
+    const ctx = { agent: 'claude-code', sessionId: 'sess-h', stage: pendingSpool(repo, { mycoHome, now })!.stagerFor('sess-h'), now: () => now };
+    const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: now, originPath: root }));
+    expect([many, many.slice(0, 1)].map(events => appendPending(repo, 'sess-h', events, undefined, { mycoHome, now }))).toEqual(['pending', 'pending']);
+    expect(listPending({ mycoHome, now })).toMatchObject([{ records: PENDING_MAX_RECORDS + 2, discardAfter: null }]);
+    next = (await pass() as HelperPassResult).nextLook?.();
+    expect(captureHealthChecks(mycoHome, [], now, new Set())[0]).toMatchObject({ name: 'Capture waiting', status: 'warn',
+      summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`) });
+    full = false;
+    now = next!;
+    await pass();
+    expect({ joined: readRegistryEntry(root, mycoHome) !== null, held: listPending({ mycoHome, now }), requested: requested() }).toEqual({ joined: true, held: [], requested: [] });
+  });
+
+  it('leaves the time the Deployment could not answer out of the TTL', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', null);
+    await runHook('session-start', { session_id: 'sess-t', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-t'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const attempt = (now: number, fetch: typeof rig.fetch) => runAutoJoin(['--root', root], { mycoHome, now: () => now, fetch, stdout: () => {}, stderr: () => {} });
+    const [{ createdAt }] = listPending({ mycoHome, now: Date.now() });
+    const outage = 2 * PENDING_TTL_MS;
+    await attempt(createdAt + 1, async () => { throw new Error('offline'); });
+    await attempt(createdAt + 1 + outage, rig.fetch);
+    const end = createdAt + outage + PENDING_TTL_MS;
+    expect(listPending({ mycoHome, now: end - 1 })).toMatchObject([{ discardAfter: end }]);
+    expect(listPending({ mycoHome, now: end })).toEqual([]);
   });
 
   it('lands a hook\'s capture after what was held, when the connection is written but not yet settled', () => {

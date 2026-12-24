@@ -13,7 +13,7 @@
  * (`member/refresh.ts`) before the first request when its window is open, and
  * once more after a 401 on a credential no other process has replaced since.
  */
-import { callTool, withMcpClient, type ToolCallOutcome } from '../mcp/client-call.js';
+import { callTool, withMcpClient, type ToolCallError, type ToolCallOutcome } from '../mcp/client-call.js';
 import { declaredCredentialSource, deploymentTransport, upstreamOf } from '../mcp/deployment-upstream.js';
 import { unboundedBudget, type RequestBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, UNBOUNDED_REQUEST_TIMEOUT_MS, type CredentialSource } from '../member/constants.js';
@@ -22,8 +22,9 @@ import { rejoinHint } from '../member/delivery-notice.js';
 import { refreshMemberCredential, refreshMembership, type RefreshStatus } from '../member/refresh.js';
 import { deploymentUrl, readDeploymentMembershipResult, readRegistryEntryResult, registryEntryPath } from '../member/registry.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
+import { serverHoldOf, type ServerHold } from '../member/server-hold.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
-import { routeMissing, ServerClient, type FetchLike, type LinkOutcome } from '../member/transport.js';
+import { routeMissing, ServerClient, type FetchLike, type LinkOutcome, type RawAnswer } from '../member/transport.js';
 import { resolveMycoHome } from '../paths/home.js';
 
 export interface MemberVerbDeps {
@@ -65,8 +66,13 @@ const RENEWAL_TERMINAL: readonly RefreshStatus[] = ['unauthorized', 'terminal', 
 export const ROUTE_MISSING = 'route_missing';
 
 /** A failed request, as every Deployment request answers one. */
-export interface DeploymentError { code: string; message: string }
-export type DeploymentOutcome<T> = ToolCallOutcome<T>;
+export interface DeploymentError {
+  code: string;
+  message: string;
+  /** Why the Deployment took nothing for now, where it would have refused any request alike. */
+  hold?: ServerHold;
+}
+export type DeploymentOutcome<T> = Extract<ToolCallOutcome<T>, { ok: true }> | { ok: false; error: ToolCallError & DeploymentError };
 
 interface PostOptions {
   /** A bare `persisted: false` means an idempotent request had nothing to change. */
@@ -189,6 +195,12 @@ export async function postRoute(client: ServerClient, budget: RequestBudget, pat
 /** A Deployment-scoped JSON route, under the shared transport and refusal contract. */
 async function requestRoute(client: ServerClient, budget: RequestBudget, method: 'GET' | 'POST' | 'PUT', path: string, body?: Record<string, unknown>, options?: PostOptions): Promise<DeploymentOutcome<Record<string, unknown>>> {
   const raw = await client.request(method, path, { ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }), budget, scope: 'deployment' });
+  const answer = routeAnswer(raw, budget, path, options);
+  const hold = serverHoldOf(raw);
+  return answer.ok || hold === undefined ? answer : { ok: false, error: { ...answer.error, hold } };
+}
+
+function routeAnswer(raw: RawAnswer, budget: RequestBudget, path: string, options?: PostOptions): DeploymentOutcome<Record<string, unknown>> {
   if (raw.kind === 'timeout') return { ok: false, error: { code: 'timeout', message: `no answer within ${budget.requestTimeoutMs} ms` } };
   if (raw.kind === 'transport') return { ok: false, error: { code: 'unreachable', message: raw.detail } };
   if (raw.kind === 'deferred') return { ok: false, error: { code: 'deferred', message: raw.detail } };

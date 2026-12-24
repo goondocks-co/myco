@@ -36,6 +36,7 @@ import {
 } from './session-state.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { memberRoutingIdentity, pinSpoolDestination, ROUTING_FILE, routedSpoolDir, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
+import type { ServerHold } from './server-hold.js';
 import type { ClientRecord, Outcome, ServerClient } from './transport.js';
 import { assertClientTokenPair } from './token-pairing.js';
 import { publishStagedBlob } from './staged-blobs.js';
@@ -86,6 +87,8 @@ export interface OfflineLatch {
   since: number;
   nextProbeAt: number;
   backoffMs: number;
+  /** What the last probe met, where the Deployment took nothing whatever it was sent. */
+  hold?: ServerHold;
 }
 
 export interface RefusedEntry {
@@ -678,10 +681,10 @@ export class MemberSpool {
   }
 
   /** Set or extend the latch: 30 s, doubling to 10 min; a server `retry-after` stretches the probe at least that far. */
-  markOffline(now: number, retryAfterMs?: number): OfflineLatch {
+  markOffline(now: number, retryAfterMs?: number, hold?: ServerHold): OfflineLatch {
     const existing = this.readLatch();
     const backoffMs = existing === null ? OFFLINE_BACKOFF_INITIAL_MS : Math.min(existing.backoffMs * 2, OFFLINE_BACKOFF_MAX_MS);
-    const latch: OfflineLatch = { since: existing?.since ?? now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs };
+    const latch: OfflineLatch = { since: existing?.since ?? now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs, ...(hold === undefined ? {} : { hold }) };
     writePrivateFileAtomic(this.latchPath(), JSON.stringify(latch));
     return latch;
   }
@@ -1035,7 +1038,7 @@ export class MemberSpool {
         stderr('the Deployment refused capture for its write quota — capture stays spooled and ships once the Deployment is updated');
         return outcome.class;
       case 'retry':
-        this.markOffline(now, outcome.retryAfterMs);
+        this.markOffline(now, outcome.retryAfterMs, outcome.hold);
         return outcome.class;
       case 'slow':
         // A capped share ran out before the answer did. The server answered nothing wrong and may simply be busy,

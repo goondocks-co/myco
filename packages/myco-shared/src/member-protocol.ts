@@ -43,6 +43,12 @@ export const IDENTITY_LINK_TTL_MS = 15 * 60 * 1000;
 
 /** The protocol and project header names used by every member request. */
 export const MEMBER_PROTOCOL = 1;
+/**
+ * The `reasonCode` of the retryable `unavailable` a server answers while its database is at a limit: its maximum size
+ * or its full disk, and its daily usage. A 503 without one is any other fault.
+ */
+export const storeLimit = vocabulary('store_size', 'store_quota');
+export type StoreLimit = typeof storeLimit.values[number];
 export const PROTOCOL_HEADER = 'x-myco-protocol';
 /** The member's clock immediately before sending a request, in epoch milliseconds. */
 export const MEMBER_SENT_AT_HEADER = 'x-myco-sent-at';

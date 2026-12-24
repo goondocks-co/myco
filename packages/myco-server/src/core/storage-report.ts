@@ -15,6 +15,7 @@ import { storageKind, storagePlan, storageUnknown, type StorageKind, type Storag
 import { recordSizeDay, recordSizeDaySpace, sizeDayRecorded, sizeDaysBetween, type SizeDay } from '../db/maintenance/size-days.js';
 import { SAMPLE_ROWS, sampleSpace, type SpaceSample } from '../db/maintenance/space-sample.js';
 import { projectNames } from '../db/storage/project-names.js';
+import { MAX_BODY_BYTES } from '../ingest/body.js';
 import type { ServerEnv } from './adapters.js';
 import { storedSettings } from './settings.js';
 import type { MeasurementName, StoreMeasurement } from './store-maintenance.js';
@@ -98,11 +99,14 @@ function growthOf(days: readonly SizeDay[], size: StorageFigure, now: number): S
   return { bytesPerDay: known(Math.round((last.size_bytes - first.size_bytes) / elapsed)), since: first.measured_at };
 }
 
-/** Whether the size just measured is at its limit, or when it would be from now at the recorded rate. */
+/**
+ * Whether the size just measured is at its limit, or when it would be from now at the recorded rate. It is there once
+ * the largest event no longer fits: a store refuses the write that would pass its limit, so its size stops short of it.
+ */
 function reachesLimitOf(size: StorageFigure, limit: StorageFigure, bytesPerDay: StorageFigure, now: number): StorageAnswer['reachesLimit'] {
   if (limit.state === 'unknown') return limit;
   if (size.state === 'unknown') return size;
-  if (size.value >= limit.value) return { state: 'reached' };
+  if (size.value + MAX_BODY_BYTES > limit.value) return { state: 'reached' };
   if (bytesPerDay.state === 'unknown') return bytesPerDay;
   if (bytesPerDay.value <= 0) return unknown('not_growing');
   const away = (limit.value - size.value) / bytesPerDay.value * DAY_MS;

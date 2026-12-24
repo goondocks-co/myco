@@ -31,12 +31,12 @@ import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, r
 import { admitMemberServerUrl } from './server-url.js';
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
-import { rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { heldTimeSince, readAutoJoinState, rootKeyMatches, rootKeysFor } from './auto-join.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long capture waits for its repository to join before it is discarded. */
 export const PENDING_TTL_MS = HELD_CAPTURE_TTL_MS;
-/** The most records one repository's pending spool holds; a hook past it spools nothing more. */
+/** The most records one repository's pending spool holds, unless the Deployment cannot answer its join; a hook past it spools nothing more. */
 export const PENDING_MAX_RECORDS = 2000;
 const META_FILE = 'pending.json';
 const ASSIGNMENT_FILE = 'assignment.json';
@@ -72,6 +72,8 @@ export interface PendingSummary {
   serverUrl?: string;
   assignedTo?: MemberRoutingIdentity;
   createdAt: number;
+  /** When it is discarded unless the repository joins; null while the Deployment cannot answer the join. */
+  discardAfter: number | null;
   sessions: number;
   records: number;
 }
@@ -291,7 +293,7 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
     expireOne(repo.rootKey, { ...opts, serverUrl: repo.serverUrl });
     ensurePendingMeta(repo, opts);
     const spool = new MemberSpool(null, { mycoHome: opts.mycoHome, dir: pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl) });
-    if (recordsIn(spool) < PENDING_MAX_RECORDS) return spool;
+    if (takesMore(repo, spool, opts)) return spool;
     recordHeldEnd(repo, 'full', opts.mycoHome, opts.now);
     return null;
   });
@@ -370,6 +372,22 @@ export function assignLegacyPending(
   });
 }
 
+/**
+ * When held capture is discarded: the TTL after its first record, leaving out the time a hold kept the Deployment from
+ * answering for the repository. Null while a hold still does, in a folder that is there to be connected: only the
+ * Deployment's answer says a repository does not join.
+ */
+function discardAfter(meta: Pick<PendingMeta, 'root' | 'rootKey' | 'serverUrl' | 'createdAt'>, mycoHome: string): number | null {
+  const state = meta.serverUrl === undefined ? null : readAutoJoinState(meta.rootKey, mycoHome, meta.serverUrl);
+  if (state?.hold !== undefined && !pathIsAbsent(meta.root)) return null;
+  return meta.createdAt + PENDING_TTL_MS + heldTimeSince(state, meta.createdAt);
+}
+
+/** Whether the repository's pending spool takes another hook's records. */
+function takesMore(repo: { root: string; rootKey: string; serverUrl?: string }, spool: MemberSpool, opts: { mycoHome: string; now: number }): boolean {
+  return recordsIn(spool) < PENDING_MAX_RECORDS || discardAfter({ ...repo, createdAt: opts.now }, opts.mycoHome) === null;
+}
+
 function recordsIn(spool: MemberSpool): number {
   return spool.sessionIds().reduce((n, id) => n + spool.readRecords(id).length, 0);
 }
@@ -422,7 +440,7 @@ export function appendPending(
     if (appendJoined(repo, opts, write)) return 'project';
     const dir = ensurePendingMeta(repo, opts);
     const spool = new MemberSpool(null, { mycoHome: opts.mycoHome, dir });
-    if (recordsIn(spool) >= PENDING_MAX_RECORDS) {
+    if (!takesMore(repo, spool, opts)) {
       recordHeldEnd(repo, 'full', opts.mycoHome, opts.now);
       return 'full';
     }
@@ -454,10 +472,10 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (path.dirname(dir) === pendingRoot(opts.mycoHome)) return false;
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
-  let since: number;
+  let expiresAt: number | null;
   if (meta !== null) {
     if (readRegistryEntryResult(meta.root, opts.mycoHome).status !== 'missing') return false;
-    since = meta.createdAt;
+    expiresAt = discardAfter(meta, opts.mycoHome);
   }
   else {
     if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
@@ -466,9 +484,9 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
     if (entries.some((entry) => entry !== BLOBS_DIRNAME)) throw new Error(`Pending capture metadata missing while capture remains held: ${dir}`);
     const stat = lstatEntry(dir);
     if (stat === null) return false;
-    since = stat.mtimeMs;
+    expiresAt = stat.mtimeMs + PENDING_TTL_MS;
   }
-  if (opts.now - since < PENDING_TTL_MS) return false;
+  if (expiresAt === null || opts.now < expiresAt) return false;
   if (liveReferencesPending(dir, opts.mycoHome)) return false;
   fs.rmSync(dir, { recursive: true, force: true });
   if (meta !== null) recordHeldEnd(meta, 'expired', opts.mycoHome, opts.now);
@@ -573,7 +591,7 @@ export function listPending(opts: { mycoHome: string; now: number }): PendingSum
       const spool = new MemberSpool(null, { mycoHome: opts.mycoHome, dir, initialize: false });
       const sessions = spool.sessionIds();
       const assigned = serverUrl === undefined ? readLegacyAssignment(path.join(dir, ASSIGNMENT_FILE)) : null;
-      found.push({ rootKey, root: meta.root, ...(serverUrl === undefined ? {} : { serverUrl }), createdAt: meta.createdAt,
+      found.push({ rootKey, root: meta.root, ...(serverUrl === undefined ? {} : { serverUrl }), createdAt: meta.createdAt, discardAfter: discardAfter(meta, opts.mycoHome),
         ...(assigned === null ? {} : { assignedTo: { serverUrl: assigned.serverUrl, projectId: assigned.projectId } }),
         sessions: sessions.length, records: sessions.reduce((n, id) => n + spool.readRecords(id).length, 0) });
     });

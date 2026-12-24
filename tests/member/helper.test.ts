@@ -18,6 +18,8 @@ import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { classifySqliteError } from '@myco-server-worker/platform/bun/sqlite.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 import { SWEEP_INTERVAL_MS } from '@myco/member/sweep.js';
 import { registerTestMember } from './helpers/hooks.js';
@@ -437,7 +439,7 @@ describe('the offline latch', () => {
       const request = new Request(input, init);
       if (new URL(request.url).pathname === '/context/prompt') recalled = true;
       return rig.fetch(request);
-    }, lingerMs: 0, keepStderr: true });
+    }, lingerMs: 0, waits: false, keepStderr: true });
 
     kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'capture', spawn: noSpawn });
     await helper();
@@ -452,6 +454,38 @@ describe('the offline latch', () => {
     expect(recalled).toBe(true);
     expect(spool.readLatch()).toBeNull();
   });
+
+  it('keeps what a full database refuses, names why, and sends it once there is room, with no hook to ask for it', async () => {
+    const rig = await memberRig();
+    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
+    const ctx = { agent: 'claude-code', sessionId: 'sess-full', stage: spool.stagerFor('sess-full'), version: 't' };
+    for (let i = 0; i < 40; i++) spool.append('sess-full', promptEvent(ctx, { promptId: mintId(), text: 'x'.repeat(8_000) }));
+    rig.env.sqlite.run('VACUUM');
+    const { page_count: pages } = rig.env.sqlite.query('PRAGMA page_count').get() as { page_count: number };
+    rig.env.sqlite.run(`PRAGMA max_page_count = ${pages}`);
+    const start = Date.now();
+    const clock = fakeTime(start);
+    const { serverEnv } = rig.env;
+    const env = { ...serverEnv, platform: { ...serverEnv.platform, classifyError: classifySqliteError } };
+    const selfHosted = createServer({ now: Date.now, sourceOf: () => '192.0.2.1', fetchImpl: () => { throw new Error('no outbound request'); } });
+    const send = (input: string | URL | Request, init?: RequestInit) => selfHosted.handleRequest(new Request(input, init), env);
+    let holds: unknown;
+    // Each helper past its deadline starts its successor, as the detached one would; nothing else starts any.
+    let helpers = 1;
+    while (helpers > 0 && clock.now() < start + 3_600_000) {
+      helpers -= 1;
+      await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], {
+        ...clock, fetch: send, keepStderr: true, spawn: () => { helpers += 1; return { started: true }; },
+      });
+      if (holds === undefined && clock.now() > start + 600_000) {
+        holds = { depth: spool.depth('sess-full'), hold: spool.readLatch()?.hold };
+        rig.env.sqlite.run('PRAGMA max_page_count = 1000000');
+      }
+    }
+    expect(holds).toEqual({ depth: 40, hold: 'store_size' });
+    expect({ depth: spool.depth('sess-full'), stored: rig.rows('events'), latch: spool.readLatch() }).toEqual({ depth: 0, stored: 40, latch: null });
+  });
 });
 
 describe('a forced pass', () => {
@@ -465,7 +499,7 @@ describe('a forced pass', () => {
     updateSessionState(spool.dir, 'sess-wait', (s) => { s.eventRetry = { at: Date.now() + 60_000, backoffMs: 60_000 }; });
     spool.markOffline(Date.now());
     kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'session-end', spawn: () => ({ started: true }) });
-    await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: rig.fetch, lingerMs: 0, keepStderr: true });
+    await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: rig.fetch, lingerMs: 0, waits: false, keepStderr: true });
     expect(rig.rows('events')).toBe(0);
     expect(spool.depth('sess-wait')).toBe(1);
     // Once the wait is out, the next forced pass sends it.

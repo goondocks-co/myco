@@ -21,6 +21,7 @@ import type { BufferedDestinationIssue } from './routing.js';
 import { REGISTRY_VERSION, type RegistryEntry } from './registry.js';
 import { getPluginVersion } from '../version.js';
 import type { MissingMembershipRecord } from './no-membership.js';
+import { serverHold, type ServerHold } from './server-hold.js';
 import { type RefusedEntry } from './spool.js';
 import { MemberSpool, observeRetirement } from './capture-observations.js';
 import { MEMBER_PROTOCOL, isMemberCode, type MemberCode } from './constants.js';
@@ -86,11 +87,12 @@ export interface SpoolFacts {
   sessions: SpoolSessionFacts[];
 }
 
-/** The offline latch, by its three instants. */
+/** The offline latch, by its three instants, and the hold it was set for where it names one. */
 export interface LatchFacts {
   since: number;
   nextProbeAt: number;
   backoffMs: number;
+  hold?: ServerHold;
 }
 
 /**
@@ -339,7 +341,7 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
       lastDeliveryAt: stateReadable && lastDelivery > 0 ? lastDelivery : null,
       sessions,
     },
-    latch: latch === null ? null : { since: latch.since, nextProbeAt: latch.nextProbeAt, backoffMs: latch.backoffMs },
+    latch: latch === null ? null : { since: latch.since, nextProbeAt: latch.nextProbeAt, backoffMs: latch.backoffMs, ...(serverHold.has(latch.hold) ? { hold: latch.hold } : {}) },
     latchReadable: latchUsable,
     refusals: {
       logReadable: refused.readable,

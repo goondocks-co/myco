@@ -31,6 +31,7 @@ import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { defaultMembership, readDefaultDeployment } from '../member/default-deployment.js';
 import { selectedDeploymentMembership } from '../member/token-pairing.js';
+import { heldCaptureWords } from '../member/server-hold.js';
 import { assignLegacyPending, flushPending, listHeldEnds, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS } from '../member/pending.js';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { trustProjectPin, writeTrustedProjectPin } from '../paths/pin-trust.js';
@@ -1410,7 +1411,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     const last = refusals.entries[refusals.entries.length - 1];
     const damaged = refusals.unreadableLines > 0 ? `, ${refusals.unreadableLines} unreadable` : '';
     out(`refused:    ${refusals.logReadable ? `${refusals.loggedSinceLastReset} logged${damaged}${last ? `; last ${last.kind ?? 'unknown kind'} ${last.eventId ?? 'unknown event'} (${last.code ?? 'code not recognised'}${last.held ? ', kept spooled' : ''}) at ${last.at === null ? 'unknown' : when(last.at)}` : ''}` : 'the log could not be read'}`);
-    out(`latch:      ${!facts.latchReadable ? 'unknown — latch could not be read' : latch ? `offline since ${when(latch.since)}, next probe ${when(latch.nextProbeAt)} (backoff ${latch.backoffMs} ms)` : 'online'}`);
+    out(`latch:      ${!facts.latchReadable ? 'unknown — latch could not be read' : latch ? `offline since ${when(latch.since)}, next probe ${when(latch.nextProbeAt)} (backoff ${latch.backoffMs} ms)${latch.hold === undefined ? '' : `; ${heldCaptureWords({ serverUrl: entry.serverUrl, hold: latch.hold, nextAt: latch.nextProbeAt }, now())}`}` : 'online'}`);
     out(`worker:     ${workerServiceWords(describeWorkerService(entry.serverUrl, { ...deps.worker, mycoHome })).line}`);
   }
   for (const conflict of selection.conflicts ?? []) out(registryConflictWords(conflict));
@@ -1483,12 +1484,12 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root))) {
     const why = state.outcome === 'outside_folders'
       ? `outside the folders this machine captures${state.detail ? ` — ${state.detail}` : ''}`
-      : state.outcome === 'unreachable' ? `the Deployment could not be reached (${state.detail ?? 'no answer'}); tried again at the next hook`
+      : state.outcome === 'unreachable' ? `the Deployment could not be reached (${state.detail ?? 'no answer'}); ${state.hold === undefined ? 'tried again at the next hook' : 'tried again by itself'}`
       : `${state.reason ?? 'refused'}${state.detail ? ` — ${state.detail}` : ''}`;
     out(`not joined: ${state.root} — ${why}${state.asked === false ? '; under a folder never asked about, or dismissed' : ''} (last tried ${when(state.attemptAt)})`);
   }
   for (const pending of listPending({ mycoHome, now }).filter((p) => mine(p.root))) {
-    out(`pending:    ${pending.root} (${pending.serverUrl ?? 'destination unassigned'}) — ${pending.records} event(s) in ${pending.sessions} session(s) waiting to join since ${when(pending.createdAt)}; ${pending.assignedTo ? `assigned copy retained for ${pending.assignedTo.serverUrl}/${pending.assignedTo.projectId}` : pending.serverUrl === undefined ? `held until explicitly assigned with --root-key ${pending.rootKey} or discarded` : `discarded after ${when(pending.createdAt + PENDING_TTL_MS)}`}`);
+    out(`pending:    ${pending.root} (${pending.serverUrl ?? 'destination unassigned'}) — ${pending.records} event(s) in ${pending.sessions} session(s) waiting to join since ${when(pending.createdAt)}; ${pending.assignedTo ? `assigned copy retained for ${pending.assignedTo.serverUrl}/${pending.assignedTo.projectId}` : pending.serverUrl === undefined ? `held until explicitly assigned with --root-key ${pending.rootKey} or discarded` : pending.discardAfter === null ? 'kept until the Deployment answers' : `discarded after ${when(pending.discardAfter)}`}`);
   }
   for (const end of listHeldEnds(mycoHome).filter((e) => mine(e.root))) {
     out(`held no more: ${end.root} (${end.serverUrl ?? 'destination unassigned'}) — ${end.held === 'full' ? `the ${PENDING_MAX_RECORDS} events kept for it were reached` : `capture older than ${PENDING_TTL_MS / 86_400_000} days was discarded`} (${when(end.at)})`);

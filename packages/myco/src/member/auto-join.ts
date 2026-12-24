@@ -38,6 +38,7 @@ import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
+import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
 import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
@@ -181,6 +182,13 @@ export interface AutoJoinState {
   attemptAt: number;
   /** When the next attempt is due, after a miss: backed off while the same miss repeats under the same settings. */
   nextAttemptAt?: number;
+  /** Why the Deployment could not answer the last attempt, where it took nothing for now: what is held here waits for it without an end date. */
+  hold?: ServerHold;
+  /** When the hold that stands began. */
+  heldSince?: number;
+  /** How long holds that ended lasted, all told, and when the last of them did. */
+  heldMs?: number;
+  answeredAt?: number;
   /** How many attempts in a row came to the same miss under the same settings. */
   repeats?: number;
   /** Where the settings the attempt read placed the repository, and what they told it to connect to: a hook whose cached settings disagree tries again at once. */
@@ -599,6 +607,23 @@ export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'w
   return state.quietAt === undefined && (state.reportedAt !== undefined || state.asked === false)
     && readRegistryEntryResult(state.root, mycoHome).status === 'missing'
     && !askedAbout(state, machineAutoJoinLeaves(state.serverUrl, mycoHome), mycoHome) ? 'quiet' : null;
+}
+
+/** What an attempt leaves of the holds this repository met: one begins, stands or ends with what it found. */
+export function holdAfter(previous: AutoJoinState | null, hold: ServerHold | undefined, now: number): Pick<AutoJoinState, 'hold' | 'heldSince' | 'heldMs' | 'answeredAt'> {
+  const { heldSince, heldMs = 0, answeredAt } = previous ?? {};
+  if (hold !== undefined) return { hold, heldSince: heldSince ?? now, heldMs, answeredAt };
+  return heldSince === undefined ? { heldMs, answeredAt } : { heldMs: heldMs + Math.max(0, now - heldSince), answeredAt: now };
+}
+
+/** How much of the time since `createdAt` holds that have ended kept the Deployment from answering. */
+export function heldTimeSince(state: AutoJoinState | null, createdAt: number): number {
+  return Math.min(state?.heldMs ?? 0, Math.max(0, (state?.answeredAt ?? 0) - createdAt));
+}
+
+/** When an attempt a hold kept the Deployment from answering is made again; undefined once it answers, or where none was made. */
+export function heldAttemptAt(state: AutoJoinState | null): number | undefined {
+  return state?.hold === undefined ? undefined : state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS;
 }
 
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */

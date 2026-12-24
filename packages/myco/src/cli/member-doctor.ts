@@ -402,7 +402,8 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
     const facts = observeProjectCapture(entry, home, now);
     checks.push(row('Capture backlog', facts.spool.readable && facts.spool.unacknowledgedTotal !== null ? facts.spool.unacknowledgedTotal === 0 ? 'ok' : 'info' : 'warn',
       `${entry.root}: ${facts.spool.readable ? `${facts.spool.unacknowledgedTotal ?? 'unknown'} event(s) waiting to deliver` : 'spool unreadable'}; last delivery ${iso(facts.spool.lastDeliveryAt)}.${facts.spool.readable && facts.spool.unacknowledgedTotal === 0 ? '' : ' Run `myco member drain` from that repository.'}`));
-    if (!facts.latchReadable || facts.latch !== null) checks.push(row('Capture', 'warn', `${entry.root}: ${facts.latchReadable ? `delivery held off since ${iso(facts.latch?.since)}; next probe ${iso(facts.latch?.nextProbeAt)}` : 'offline latch unreadable'}. Run \`myco member drain\` from that repository.`));
+    // A named hold is said once, with the capture it keeps waiting.
+    if (!facts.latchReadable || (facts.latch !== null && facts.latch.hold === undefined)) checks.push(row('Capture', 'warn', `${entry.root}: ${facts.latchReadable ? `delivery held off since ${iso(facts.latch?.since)}; next probe ${iso(facts.latch?.nextProbeAt)}` : 'offline latch unreadable'}. Run \`myco member drain\` from that repository.`));
     const refusals = facts.refusalHistory;
     if (!refusals.readable || refusals.total > 0 || refusals.unreadableLines > 0) {
       checks.push(row('Refusals', !refusals.readable || refusals.recent > 0 || refusals.unreadableLines > 0 ? 'warn' : 'ok',
