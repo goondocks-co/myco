@@ -188,7 +188,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
         {step === 'test' && <>
           {read.isError ? <ErrorState error={read.error} onRetry={() => void read.refetch()}><p>How the test went couldn’t be read. Nothing was changed.</p></ErrorState> : (
             <div role="status" className="flex flex-col gap-s2" data-test-state={waitedOut ? 'not-taken' : result?.state ?? 'starting'}>
-              {error === null && result !== undefined && <Steps test={result} label={label} ended={problem !== null || worked} />}
+              {error === null && result !== undefined && <Steps test={result} label={label} ended={problem !== null || worked} ran={problem?.ran !== false} />}
               {problem !== null && <p className="t-body text-ink">{problem.text}</p>}
             </div>
           )}
@@ -219,12 +219,12 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
 }
 
 /** The three things a test does, each marked as it is done, and the one that failed. */
-function Steps({ test, label, ended }: { test: AgentTest; label: string; ended: boolean }) {
+function Steps({ test, label, ended, ran }: { test: AgentTest; label: string; ended: boolean; ran: boolean }) {
   const next = TEST_STEPS.find((step) => !test.done.includes(step));
   return (
     <ul className="flex flex-col gap-s2">
       {TEST_STEPS.map((step) => {
-        const state = test.done.includes(step) ? 'done' : step !== next ? 'later' : ended ? 'failed' : 'now';
+        const state = test.done.includes(step) ? 'done' : step !== next || !ran ? 'later' : ended ? 'failed' : 'now';
         return (
           <li key={step} className={cn('flex items-center gap-s2 t-body', state === 'done' ? 'text-ok' : state === 'failed' ? 'text-bad' : 'text-muted')} data-step={step} data-step-state={state}>
             <span className="inline-flex size-s5 shrink-0 items-center justify-center">

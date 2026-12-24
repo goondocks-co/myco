@@ -64,10 +64,14 @@ describe('the list', () => {
   it('keeps a key that left the list for as long as other work uses it', async () => {
     const r = await rig();
     const stored = async () => ((await r.answer('GET', '/api/secrets')).body.secrets as Json[]).find(secret => secret.name === 'openai')!.configured;
-    for (const [provider, kept] of [[null, false], ['openai', true]] as const) {
-      expect((await r.answer('PUT', '/api/secrets/openai', { value: 'sk-proj-fixture-openai-key' })).status).toBe(200);
+    const store = () => r.answer('PUT', '/api/secrets/openai', { value: 'sk-proj-fixture-openai-key' });
+    for (const [provider, again, kept] of [[null, false, false], ['openai', false, true], [null, true, true]] as const) {
+      expect((await store()).status).toBe(200);
       await r.listed([{ testId: await r.tested({ id: 'lg_openai' }, 'codex'), agent: 'codex' }]);
       await r.listed([]);
+      // Tested once more after it left, which gives it a draft's time and no more.
+      await r.tested({ id: 'lg_openai' }, 'codex');
+      if (again) expect((await store()).status).toBe(200);
       expect(await settingsWriter(r.e.db, { target: 'bun' }).chooseQuickJobs({ provider }, 'mem_m', r.now())).toMatchObject({ applied: true });
       r.at(r.now() + DRAFT_LOGIN_MS + 1);
       await expireLeases(r.e.serverEnv, r.now());
@@ -183,7 +187,7 @@ describe('a test of a login', () => {
     expect(await able.start(pasted(TOKEN), 'codex')).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
     expect(await able.start({ kind: 'api-key', name: 'Mislabelled', value: TOKEN })).toMatchObject({ status: 400, body: { reason: 'login_not_for_agent' } });
     // A test Myco itself could not run is not said to be the agent's fault.
-    const { body: { id } } = await able.start({ kind: 'machine-sign-in' });
+    const { body: { id } } = await able.start({ kind: 'machine-sign-in', name: 'Own' });
     await able.claim();
     await able.report(id, { done: ['agent'], state: 'failed', problem: 'the worker failed while driving the run (worker_error)' });
     expect((await able.answer('GET', `/api/agents/tests/${id}`)).body.problem.words).toStartWith('Myco on mini could not run the test of Claude Code.');

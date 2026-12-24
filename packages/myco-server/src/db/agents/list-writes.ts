@@ -85,7 +85,7 @@ export const entriesToSave = (db: RelationalStore, now: number): Promise<readonl
 
 const GONE = `(removed_at<=?1 OR draft_until<=?2) AND NOT ${IN_USE('logins.id', '?2')}`;
 const keepInUse = write<[slots: string]>({ name: 'agents.keepLoginsInUse', sql:
-  'UPDATE logins SET removed_at=NULL WHERE removed_at IS NOT NULL AND sealed_name IN (SELECT value FROM json_each(?1))' });
+  'UPDATE logins SET removed_at=NULL,draft_until=NULL WHERE (removed_at IS NOT NULL OR draft_until IS NOT NULL) AND sealed_name IN (SELECT value FROM json_each(?1))' });
 const goneSecrets = write<[cut: number, now: number]>({ name: 'agents.sweepSecrets', sql: `DELETE FROM deployment_secrets WHERE name IN (SELECT sealed_name FROM logins WHERE sealed_name IS NOT NULL AND ${GONE})` });
 const goneLogins = write<[cut: number, now: number], { id: string }>({ name: 'agents.sweepLogins', sql: `DELETE FROM logins WHERE ${GONE} RETURNING id` });
 const goneEntries = write<[cut: number]>({ name: 'agents.sweepEntries', sql: `DELETE FROM work_entries WHERE removed_at<=?1 OR (runner_id<>'' AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id=runner_id AND r.state<>'removed'))` });

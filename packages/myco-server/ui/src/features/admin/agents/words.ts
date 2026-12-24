@@ -2,6 +2,8 @@
 import { AGENT_TEST_CAPABILITY, type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type LoginPays, type ListNotice, type RunnerOnList } from '@goondocks/myco-shared/agents-list';
 import { AGENT_WORK_TASKS, agentWorkKind } from '@goondocks/myco-shared/agent-work';
 import { HARNESS_CREDENTIALS, credentialKind } from '@goondocks/myco-shared/harness-providers';
+import type { LoginFailure } from '@goondocks/myco-shared/run-diagnostic';
+import { loginHoldFailure } from '@goondocks/myco-shared/run-holds';
 import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { dayWords } from '@goondocks/myco-shared/time-words';
 import type { Tone } from '../../../design';
@@ -217,16 +219,29 @@ export function pasteRefusal(choice: LoginChoice, agent: string, value: string):
 /** How long a test may wait for its runner to take it. */
 export const TEST_WAIT_MS = 3 * 60_000;
 
+/** Why a login under test was not taken: said for a login not in use yet, where the list's words speak of one that is. A machine's own sign-in keeps the words that say how to sign in there. */
+const REFUSED_WORDS: Readonly<Record<LoginFailure, string>> = {
+  invalid_key: 'The login was refused.',
+  signed_out: 'The sign-in wasn’t approved.',
+  out_of_credit: 'The login has no credit left. Add credit with the provider, then test it again.',
+  usage_limit: 'The login has reached its usage limit. Test it again once the limit resets.',
+};
+function testRefusalWords(problem: AgentTest['problem']): string | null {
+  const failure = loginHoldFailure(problem?.reason ?? null);
+  return failure === null || problem!.reason.includes(':machine-sign-in:') ? null : REFUSED_WORDS[failure];
+}
+
 /** What ended a test without a login that works, in one line, or null while it runs or once it worked. */
-export function testProblem(test: AgentTest, waitedOut: boolean): { title: string; text: string; login: boolean } | null {
+export function testProblem(test: AgentTest, waitedOut: boolean): { title: string; text: string; login: boolean; /** False where Myco could not run it, so no step is at fault. */ ran?: boolean } | null {
   const agent = test.problem?.agent == null ? null : harnessLabel(test.problem.agent);
   if (waitedOut) return { title: 'The test didn’t start', text: `${test.runnerName} didn’t take the test. It may be asleep, or busy with a long job. Nothing was changed.`, login: false };
   if (test.state !== 'failed') return null;
-  const login = test.done.includes('agent') && !test.done.includes('login');
+  const notRun = test.problem?.reason.endsWith(':not_run') === true;
+  const login = !notRun && test.done.includes('agent') && !test.done.includes('login');
   return {
-    title: login ? 'That login didn’t work' : `${agent ?? 'The agent'} didn’t work`,
-    text: `${test.problem?.words ?? 'The runner gave no reason.'} Nothing was changed.`,
-    login,
+    title: notRun ? 'The test didn’t run' : login ? 'That login didn’t work' : `${agent ?? 'The agent'} didn’t work`,
+    text: `${testRefusalWords(test.problem) ?? test.problem?.words ?? 'The runner gave no reason.'} Nothing was changed.`,
+    login, ran: !notRun,
   };
 }
 

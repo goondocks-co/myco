@@ -20,7 +20,7 @@ export const draftLogin = (login: DraftLogin, now: number, by: string, until: nu
 
 const slotLogin = write<[id: string, provider: string, name: string, slot: string, now: number, by: string]>({ name: 'agents.slotLogin', sql:
   `INSERT INTO logins(id,provider,name,sealed_name,created_at,created_by) VALUES(?1,?2,?3,?4,?5,?6)
-    ON CONFLICT(sealed_name) DO UPDATE SET removed_at=NULL` });
+    ON CONFLICT(sealed_name) DO UPDATE SET removed_at=NULL,draft_until=NULL` });
 /** The login a key kept for quick jobs, search or decisions is; what it is used for is not decided here. */
 export const keepSlotLogin = (slot: string, provider: string, name: string, now: number, by: string): Bound => slotLogin.bind(`lg_${slot}`, provider, name, slot, now, by);
 /** Agent work runs on the key, so only a save of the list changes it. */

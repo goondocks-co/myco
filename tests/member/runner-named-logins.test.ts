@@ -58,7 +58,7 @@ describe('the login a job names', () => {
 
 /** What each agent could sign in with besides the login a job names: variables, and the person's files under their home. */
 const PERSONS = {
-  codex: { key: 'OPENAI_API_KEY', homes: ['CODEX_HOME'], variables: ['CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_ORGANIZATION', 'OPENAI_PROJECT'],
+  codex: { key: 'OPENAI_API_KEY', homes: ['CODEX_HOME'], variables: ['CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_ORGANIZATION', 'OPENAI_PROJECT', 'OPENAI_BASE_URL', 'OPENAI_IDENTITY_TOKEN_FILE'],
     files: { '.codex/config.toml': 'model_provider = "mine"\n[model_providers.mine]\nname = "mine"\nbase_url = "https://the-person.invalid"\nhttp_headers = { Authorization = "the-person" }\n' } },
   'claude-code': { key: 'ANTHROPIC_API_KEY', homes: [], files: {}, variables: ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_PROFILE',
     'ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_IDENTITY_TOKEN_FILE', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_AWS',

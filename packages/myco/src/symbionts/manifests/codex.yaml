@@ -451,10 +451,10 @@ runner:
     login: { kind: file, path: ~/.codex/auth.json, requires: [OPENAI_API_KEY, tokens, personal_access_token], oneAtATime: true }
     isolation: { kind: home, env: CODEX_HOME }
     runHomeFiles: [auth.json, config.toml]
-    # The variables Codex signs in with (`login/src/auth/manager.rs`), and the two it names the paying organization and
-    # project by on every request to OpenAI (`model-provider-info/src/lib.rs`).
+    # The variables Codex signs in with (`login/src/auth/manager.rs`), and OpenAI's own: where requests go, who pays for
+    # them and its workload identities (`model-provider-info/src/lib.rs`). The run's own is given after.
     namedLogin:
-      omitInherited: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_API_KEY, OPENAI_ORGANIZATION, OPENAI_PROJECT]
+      omitInherited: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, CODEX_CONNECTORS_TOKEN, 'OPENAI_*']
     # Its driver holds a run to a sandbox rather than to the run's grant.
     sourceGit: none
     modelSetting: config

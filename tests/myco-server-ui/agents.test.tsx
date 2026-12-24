@@ -8,8 +8,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { endWords, noticeWords, standingOf } from '../../packages/myco-server/ui/src/features/admin/agents/words';
+import { endWords, noticeWords, standingOf, testProblem } from '../../packages/myco-server/ui/src/features/admin/agents/words';
 import type { RunnerOnList, SaveAgents, StartTest } from '../../packages/myco-shared/src/agents-list';
+import { passedAgent } from '../../packages/myco-shared/src/agent-work';
+import { loginFailed, testFailed } from '../../packages/myco-shared/src/run-holds';
 import { agentsServer, CURRENT_CAPABILITIES, type AgentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 
@@ -187,6 +189,16 @@ describe('the list of who does Myco’s work', () => {
     expect(await screen.findByText(/Not ready; an administrator can see why/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/signed (in|out)|could not sign in|subscription|covered by|billed/i);
     expect(asked.filter((path) => path.startsWith('/api/agents'))).toEqual([]);
+  });
+});
+
+describe('why a test ended, in words', () => {
+  const ended = (reason: string) => testProblem({ id: 't', runnerId: 'r', runnerName: 'mini', loginId: 'l', done: ['agent'], state: 'failed', approve: null, problem: passedAgent(reason, { runner: 'mini' }) }, false)!;
+
+  it('speaks of a login not in use yet, and never blames one Myco could not try', () => {
+    expect(ended(loginFailed('claude-code', 'api-key', 'out_of_credit')).text).toBe('The login has no credit left. Add credit with the provider, then test it again. Nothing was changed.');
+    expect(ended(loginFailed('claude-code', 'machine-sign-in', 'signed_out')).text).toContain('Run claude, then /login on mini.');
+    expect(ended(testFailed('claude-code', 'not_run'))).toMatchObject({ title: 'The test didn’t run', login: false, ran: false });
   });
 });
 

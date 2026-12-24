@@ -269,9 +269,8 @@ export const HARNESS_FACTS: readonly HarnessFacts[] = [
       "omitInherited": [
         "CODEX_API_KEY",
         "CODEX_ACCESS_TOKEN",
-        "OPENAI_API_KEY",
-        "OPENAI_ORGANIZATION",
-        "OPENAI_PROJECT"
+        "CODEX_CONNECTORS_TOKEN",
+        "OPENAI_*"
       ]
     },
     "launch": {

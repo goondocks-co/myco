@@ -3,7 +3,8 @@ import {
   RUNNER_SIGN_IN_CAPABILITY, AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY,
   type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type RunnerOnList, type SaveAgents, type SaveRefusal, type StartTest,
 } from '../../packages/myco-shared/src/agents-list.ts';
-import { AGENT_WORK_TASKS } from '../../packages/myco-shared/src/agent-work.ts';
+import { AGENT_WORK_TASKS, passedAgent } from '../../packages/myco-shared/src/agent-work.ts';
+import { loginFailed } from '../../packages/myco-shared/src/run-holds.ts';
 
 export type Situation = 'working' | 'ended' | 'stopped' | 'first-visit';
 const NONE = { low: null, default: null, high: null };
@@ -92,7 +93,7 @@ export function agentsServer(situation: Situation, options: { now: number; runne
       const test = tests.get(path.replace('/api/agents/tests/', ''));
       if (test !== undefined) {
         const { ends, agent } = test;
-        if (ends === 'refused') Object.assign(test, { state: 'failed', done: ['agent'], problem: { agent, reason: 'invalid_key', words: 'The login was refused.' } });
+        if (ends === 'refused') Object.assign(test, { state: 'failed', done: ['agent'], problem: passedAgent(loginFailed(agent, 'token', 'invalid_key'), { runner: test.runnerName }) });
         else if (ends === 'works') Object.assign(test, { state: 'worked', done: ['agent', 'login', 'job'], approve: null });
         return { status: 200, json: test };
       }
