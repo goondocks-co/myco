@@ -13,6 +13,8 @@ import { resolve, resumeProgram, stage, verifiedProgram } from './server-release
 import { operatorFor, stateFor, type Database, type HostedOptions, type Launch, type Operator, type OperatorOptions, type Mode, type Snapshot } from './operator-target.js';
 
 export class OperatorMaintenance extends Error {}
+/** This machine's login to the server is missing or over: only signing in again replaces it. */
+export class OperatorSignedOut extends Error {}
 
 export async function operatorAction<T>(options: OperatorOptions, run: (operator: Operator) => Promise<T>) {
   const home = options.mycoHome;
@@ -74,13 +76,23 @@ type Settlement =
   | { stop: false; binding: Binding | null; db?: Database; releases?: GitHubRelease[] }
   | { stop: true; job?: Launch; versionId?: string };
 
-async function admit(home: string, db: Database, job: Journal, configuredChannel: Snapshot['configuredChannel']) {
+async function admit(options: OperatorOptions, db: Database, job: Journal, configuredChannel: Snapshot['configuredChannel']) {
+  const home = options.mycoHome;
   const { attemptFile } = operatorState(job.target);
   const live = await admittedService(db, job, () => attemptFile.clear(home));
   if (live.servingVersion !== job.servingVersion || live.servingRelease !== job.servingRelease) throw new Error('The serving release changed before admission.');
   if (serverChannel(job.servingRelease, configuredChannel) !== job.channel) {
     if (await db.write(refuseServerUpdateSql(job, 'wrong_channel', Date.now()))) attemptFile.clear(home);
     throw new Error('The server channel changed before admission.');
+  }
+  try { await options.settings(job.origin); }
+  catch (error) {
+    // Any other failure can be a server that this update repairs, so only an ended login refuses it.
+    if (!(error instanceof OperatorSignedOut)) options.report?.(`Could not check this machine's login (${String(error)}). It is checked again after the update.`);
+    else {
+      if (await db.write(refuseServerUpdateSql(job, 'login_required', Date.now()))) attemptFile.clear(home);
+      throw new Error(`This machine's login to the server has ended, so the update did not start. Run myco login ${job.origin}, then myco server update --target ${job.target}.`, { cause: error });
+    }
   }
   if (!await db.write(acceptServerUpdateSql({ ...job, configuredChannel }, Date.now()))) {
     throw new Error('Server update admission refused. Check the pending request and serving version.');
@@ -234,7 +246,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     if (mode === 'rollback') throw new Error('A server update is pending. Finish it before rollback.');
     return { stop: true, job: await verifiedProgram(options, job) ? job : await stage(options, job) };
   }
-  if (admitting && job) await admit(home, db, job, row.configuredChannel);
+  if (admitting && job) await admit(options, db, job, row.configuredChannel);
   const finish = async (outcome: UpdateResult): Promise<Settlement> => {
     if (!await db.write(reportServerUpdateSql(held, outcome, Date.now()))) throw new Error('Update result unconfirmed. Run myco server status.');
     operatorRecovery.clear(home);

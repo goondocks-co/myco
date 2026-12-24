@@ -11,7 +11,7 @@ import type { RunOptions } from '../server/runner.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { createCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { operateServer, deploySource } from '../upgrade/server-operator.js';
-import { OperatorMaintenance, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
+import { OperatorMaintenance, OperatorSignedOut, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
 import { carriedNative } from '../server/local-run.js';
 import type { LocalPrepareDeps } from '../server/local-lifecycle.js';
 import { operatorState, type Target, UnreadableJournal } from '../runtime/operator-state.js';
@@ -20,6 +20,8 @@ import { askOnTerminal, type Ask } from '../setup/prompt.js';
 import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
 import { SETTINGS_READ_PATH } from './member-config.js';
 import { resolveMycoHome } from '../paths/home.js';
+import { loginEnded } from '../member/refresh.js';
+import { readDeploymentMembership } from '../member/registry.js';
 
 export { ConsentRefused } from '../upgrade/server-operator.js';
 
@@ -39,10 +41,13 @@ function optionsFor<T extends Partial<LifecycleOptions> & { local?: LocalPrepare
   const terminal: RunOptions['output'] = process.stdout.isTTY ? (stream, chunk) => { process[stream].write(chunk); } : undefined;
   return { ...options, mycoHome: home, terminal, async settings(origin: string, body = {}) {
     const client = await openDeploymentRequests('registry', { mycoHome: home, fetch: fetchImpl ?? options.fetchImpl }, origin);
-    if (!client.ok) throw new Error(client.error.message);
+    if (!client.ok) throw new OperatorSignedOut(client.error.message);
     const result = await client.value.post(SETTINGS_READ_PATH, body);
     if (!result.ok && result.error.code === 'unavailable') throw new OperatorMaintenance(result.error.message);
-    if (!result.ok) throw new Error(`${result.error.message} (${result.error.code})`);
+    if (!result.ok) {
+      const held = result.error.code === 'unauthorized' ? readDeploymentMembership(origin, home) : null;
+      throw new (held && loginEnded(held) ? OperatorSignedOut : Error)(`${result.error.message} (${result.error.code})`);
+    }
     if (result.value.persisted !== true) throw new Error('The server did not confirm the authenticated settings request.');
     return result.value;
   }, async setAutomatic(origin: string, body: { proof: string; revision: number; automatic?: false }) {

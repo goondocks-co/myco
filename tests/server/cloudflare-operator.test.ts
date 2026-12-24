@@ -590,7 +590,9 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
       await operateServer(one, 'daily');
     };
     fs.writeFileSync(automatic.file('signed-out'), '');
-    await expect(nextDay()).rejects.toThrow();
+    await expect(nextDay()).rejects.toThrow('myco login ' + origin);
+    expect(automatic.serving()).toBe('2.0.0');
+    expect(automatic.one("SELECT state||' '||result||' '||reason value FROM server_update_requests")).toBe('settled refused login_required');
     let asked = 0;
     await loginMember([origin], { mycoHome: one.mycoHome, stderr: () => {},
       fetch: Object.assign(async () => { asked++; throw new Error('offline'); }, { preconnect() {} }) });

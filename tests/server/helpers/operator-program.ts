@@ -8,7 +8,7 @@ import { migrationFileAfter } from '@goondocks/myco-server/hosted';
 import { requestTablesSql } from '@goondocks/myco-shared/server-update';
 import { operateServer } from '@myco/upgrade/server-operator.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
-import { runServerProgram } from '@myco/upgrade/server-program.js';
+import { OperatorSignedOut, runServerProgram } from '@myco/upgrade/server-program.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { systemRunner, type CommandRunner } from '@myco/server/runner.js';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
@@ -149,7 +149,8 @@ export function provider(root: string, home: string, db: Database) {
     }, { preconnect() {} }),
     settings: async () => {
       if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
-      if (fs.existsSync(file('signed-out')) || (fs.existsSync(file('bad-settings')) && active() === candidate)) throw new Error('unauthorized');
+      if (fs.existsSync(file('signed-out'))) throw new OperatorSignedOut('unauthorized');
+      if (fs.existsSync(file('bad-settings')) && active() === candidate) throw new Error('unauthorized');
       return { serverUpdatePending: true };
     },
   };

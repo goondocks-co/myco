@@ -120,6 +120,11 @@ export function refreshDue(entry: RefreshWindow, now: number, build: string = bu
 export const renewalRefused = (held: Pick<RegistryEntry, 'refreshTerminal' | 'refreshTerminalReason' | 'nonRotating'>): boolean =>
   held.refreshTerminal === true && held.refreshTerminalReason === 'unauthorized' && held.nonRotating !== true;
 
+/** Whether the Deployment itself said this login is over, or its fixed life has passed. A plain 401 says neither: an older or faulty Deployment gives it too. */
+export const loginEnded = (held: Pick<RegistryEntry, 'refreshTerminal' | 'refreshTerminalReason' | 'nonRotating' | 'expiresAt'>, now: number = Date.now()): boolean =>
+  held.refreshTerminal === true ? held.refreshTerminalReason === 'refused' || held.refreshTerminalReason === 'replayed'
+    : held.nonRotating === true && held.expiresAt !== undefined && held.expiresAt <= now;
+
 /** The project root a credential may rotate: the registry entry's root, and nothing for an env-sourced credential. */
 export function refreshableRoot(credential: Pick<CredentialRecord, 'source' | 'root'>): string | null {
   return credential.source === 'registry' ? credential.root ?? null : null;
