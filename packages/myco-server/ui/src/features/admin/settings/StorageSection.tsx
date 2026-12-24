@@ -82,7 +82,7 @@ function Limit({ size, limit, limitedBy }: StorageAnswer) {
 
 function ReachesLimit({ reachesLimit, asOf }: StorageAnswer) {
   const label = 'Reaches its limit';
-  if (reachesLimit.state === 'reached') return <Stat label={label} value="Now" context="It is at its limit. New sessions may not be saved until it has room." />;
+  if (reachesLimit.state === 'reached') return <Stat label={label} value="Now" context="It is at its limit. New sessions are not saved until it has room; each machine keeps its own and sends them then." />;
   if (reachesLimit.state === 'estimated') return <Stat label={label} value={`Around ${dayWords(reachesLimit.at, asOf)}`} context="An estimate, from its size now and the growth recorded" />;
   return <Stat label={label} value={UNKNOWN} context={unknownWords(reachesLimit.reason)} />;
 }

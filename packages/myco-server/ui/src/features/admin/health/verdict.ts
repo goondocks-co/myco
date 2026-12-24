@@ -123,6 +123,7 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
       const words = attentionWords(item, now, projectName);
       if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
       if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
+      if (item.kind === 'storage_filling' && item.reachesAt === null) return fact('no', 'Full', `${words.title}. ${words.detail}`);
       if (item.kind === 'records_set_aside') return {
         ...fact('attention', NEEDS_A_LOOK, `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()),
         links: setAsideLinks(item),

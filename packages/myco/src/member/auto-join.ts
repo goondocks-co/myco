@@ -38,6 +38,7 @@ import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
+import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
 import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
@@ -181,6 +182,8 @@ export interface AutoJoinState {
   attemptAt: number;
   /** When the next attempt is due, after a miss: backed off while the same miss repeats under the same settings. */
   nextAttemptAt?: number;
+  /** Why the Deployment could not answer the last attempt, where it took nothing for now. */
+  hold?: ServerHold;
   /** How many attempts in a row came to the same miss under the same settings. */
   repeats?: number;
   /** Where the settings the attempt read placed the repository, and what they told it to connect to: a hook whose cached settings disagree tries again at once. */
@@ -601,9 +604,13 @@ export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'w
     && !askedAbout(state, machineAutoJoinLeaves(state.serverUrl, mycoHome), mycoHome) ? 'quiet' : null;
 }
 
+/** When a repository that did not join is tried again: at once under a clock set back past the last attempt. */
+export const attemptDueAt = (state: Pick<AutoJoinState, 'attemptAt' | 'nextAttemptAt'>, now: number): number =>
+  now < state.attemptAt ? now : state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS;
+
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */
 export function autoJoinDue(state: AutoJoinState | null, now: number): boolean {
-  return state === null || (state.outcome !== 'joined' && now >= (state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS));
+  return state === null || (state.outcome !== 'joined' && now >= attemptDueAt(state, now));
 }
 
 /** The longest an attempt that keeps missing waits for the next. */

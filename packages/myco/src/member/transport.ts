@@ -17,6 +17,7 @@ import { deploymentScopedHeaders, LINEAGE_REPLAYED_CODE, MEMBER_CODES, MEMBER_PR
 import type { RequestBudget } from './budget.js';
 import type { MemberEnvelope } from './envelope.js';
 import { MEMBER_SENT_AT_HEADER, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
+import { serverHoldOf, type ServerHold } from './server-hold.js';
 import type { MemberTokenSource } from './token-pairing.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 
@@ -64,7 +65,7 @@ export type Outcome =
   | { class: 'reslice'; code: MemberCode; heldSize: number; lastOffset?: number; held?: HeldSegment[] }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
   | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; reason: string }
-  | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean }
+  | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean; hold?: ServerHold }
   | { class: 'deferred'; detail: string }
   /** A capped share ran out before the answer did: the server is slow, not gone. Nothing latches on it. */
   | { class: 'slow'; phase: TimeoutPhase; elapsedMs: number; detail: string }
@@ -355,11 +356,12 @@ export const timeoutWords = (raw: Extract<RawAnswer, { kind: 'timeout' }>): stri
  */
 function classifyCommon(raw: RawAnswer): Outcome | null {
   if (raw.kind === 'deferred') return { class: 'deferred', detail: raw.detail };
-  if (raw.kind === 'transport') return { class: 'retry', detail: raw.detail };
+  const hold = serverHoldOf(raw);
+  if (raw.kind === 'transport') return { class: 'retry', detail: raw.detail, hold };
   if (raw.kind === 'timeout') {
     return raw.capped
       ? { class: 'slow', phase: raw.phase, elapsedMs: raw.elapsedMs, detail: timeoutWords(raw) }
-      : { class: 'retry', detail: timeoutWords(raw) };
+      : { class: 'retry', detail: timeoutWords(raw), hold };
   }
   const { status } = raw;
   if (status === 200) return null;
@@ -378,8 +380,8 @@ function classifyCommon(raw: RawAnswer): Outcome | null {
       minCompatMemberProtocol: typeof raw.json?.min_compat_member_protocol === 'number' ? raw.json.min_compat_member_protocol : undefined,
     };
   }
-  if (status === 429) return { class: 'retry', status, detail: 'rate limited', retryAfterMs: raw.retryAfterMs, anonymousLimited: !raw.protocolHeader };
-  return { class: 'retry', status, detail: `http ${status}`, retryAfterMs: raw.retryAfterMs };
+  if (status === 429) return { class: 'retry', status, detail: 'rate limited', retryAfterMs: raw.retryAfterMs, anonymousLimited: !raw.protocolHeader, hold };
+  return { class: 'retry', status, detail: `http ${status}`, retryAfterMs: raw.retryAfterMs, hold };
 }
 
 const isHeldSegment = (value: unknown): value is HeldSegment => {

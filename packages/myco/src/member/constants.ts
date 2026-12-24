@@ -210,6 +210,8 @@ export const TERMINAL_RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const TRANSCRIPT_SEND_INTERVAL_MS = 5 * 60 * 1000;
 /** Offline latch backoff: first probe delay, doubling up to the ceiling. */
 export const OFFLINE_BACKOFF_INITIAL_MS = 30_000;
+/** How soon a helper looks again at work another process held when it came to it: that process may end before it is done. */
+export const CONTENDED_RETRY_MS = 30_000;
 export const OFFLINE_BACKOFF_MAX_MS = 10 * 60 * 1000;
 
 /** Modes for everything the member writes under `<MYCO_HOME>/member/`. */

@@ -1,5 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
+import { isProjectId, normalizeRemote, storeLimit } from '@goondocks/myco-shared/member-protocol';
 import { machineUpdateReport } from './core/machine-settings.js';
 import { MACHINE_UPDATE_HEADER, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { githubInstallationReader } from './core/github-app.js';
@@ -24,7 +24,7 @@ import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
 import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
-import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
+import type { ErrorClass, ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
 import { stampRequest, automaticRequest } from './core/activity.js';
 import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type Route, type Shape } from './routes.js';
 import { activateSuccessor, authenticateServerMemberToken, releasedRunCredential, detectLineageReplay, LINEAGE_REPLAY_REVOKER, MEMBER_LINEAGE_IDLE_MS, LINEAGE_REPLAYED_CODE, MEMBER_TOKEN_PATTERN, revokedForReplay, revokeMemberLineage, type ExpiryAdmission, type MemberAuth } from './auth/tokens.js';
@@ -147,19 +147,19 @@ interface GrantAuth {
   projectId: string;
 }
 /** A server-side failure in the route's refusal shape. Only an authenticated member sees it; before authentication every failure answers the same bare error, so the shape discloses nothing about the route table. */
-const unavailableFor = (route: MemberRoute): Response => refusalResponse(shapeOf(route), UNAVAILABLE, UNAVAILABLE, 'retryable');
+const unavailableFor = (route: MemberRoute, cause?: ErrorClass): Response => refusalResponse(shapeOf(route), UNAVAILABLE, UNAVAILABLE, 'retryable', cause);
 /**
  * A refusal in the route's shape. An `answered` route speaks JSON-RPC, so its
  * refusals are error envelopes carrying the classifier as `data.code`: 400 for a
  * terminal one, 503 with retry-after for a retryable one — the statuses an MCP
- * client surfaces to its caller as a request it can or cannot repeat.
+ * client surfaces to its caller as a request it can or cannot repeat. A store at its limit is named in `reasonCode`.
  */
-function refusalResponse(shape: Shape, code: string, reason: string, outcome: 'terminal' | 'retryable'): Response {
+function refusalResponse(shape: Shape, code: string, reason: string, outcome: 'terminal' | 'retryable', cause?: ErrorClass): Response {
   const retryable = outcome === 'retryable';
   if (shape === 'answered') {
     return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: reason, data: { code } } }, retryable ? { status: 503, headers: RETRY_AFTER } : { status: 400 });
   }
-  return Response.json({ [shape]: false, code, reason }, retryable ? { status: 503, headers: RETRY_AFTER } : undefined);
+  return Response.json({ [shape]: false, code, reason, ...(storeLimit.has(cause) ? { reasonCode: cause } : {}) }, retryable ? { status: 503, headers: RETRY_AFTER } : undefined);
 }
 const limited = () => Response.json({ error: 'rate limited' }, { status: 429, headers: RETRY_AFTER });
 /**
@@ -286,7 +286,7 @@ function failed(env: ServerEnv, auth: MemberAuth, route: MemberRoute, err: unkno
   const shape = shapeOf(route);
   const errorClass = classify(err, errorClassifierOf(env));
   emit({ kind: shape === 'stored' ? 'blob_error' : shape === 'refreshed' ? 'refresh_error' : shape === 'answered' ? 'mcp_error' : 'ingest_error', memberId: auth.memberId, tokenId: auth.tokenId, error_class: errorClass });
-  return unavailableFor(route);
+  return unavailableFor(route, errorClass);
 }
 
 function machineContractHeaders(request: Request): { machineSettingsFeature?: true; machineSettingsRevision?: string; machineSettingsOrder?: number; machineSettingsInvalidated?: true; machineUpdateReport?: MachineUpdateReport } {
@@ -610,8 +610,9 @@ export function createServer(deps: ServerDeps) {
       const answered = await admitted(request, env, auth, matched, url, now, contextTimings);
       return answered;
     } catch (err) {
-      emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)), memberId: auth.memberId, tokenId: auth.tokenId });
-      return matched && matched.route.auth === 'member' ? unavailableFor(matched.route) : unavailable();
+      const errorClass = classify(err, errorClassifierOf(env));
+      emit({ kind: 'request_error', error_class: errorClass, memberId: auth.memberId, tokenId: auth.tokenId });
+      return matched && matched.route.auth === 'member' ? unavailableFor(matched.route, errorClass) : unavailable();
     }
   }
 

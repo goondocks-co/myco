@@ -165,7 +165,7 @@ describe('Deployment and Project member routing', () => {
     expect(spools[0].readLatch()).not.toBeNull();
     expect(spools[1].readLatch()).toBeNull();
     rig.setOffline(false);
-    for (const entry of rig.entries) await runHelper({ projectId: PROJECT, serverUrl: entry.serverUrl, mycoHome, lingerMs: 0, pass: helperPass(entry, mycoHome, { fetch: rig.fetch }) });
+    for (const entry of rig.entries) await runHelper({ projectId: PROJECT, serverUrl: entry.serverUrl, mycoHome, lingerMs: 0, waits: false, pass: helperPass(entry, mycoHome, { fetch: rig.fetch }) });
     await helperPass(rig.entries[0], mycoHome, { fetch: rig.fetch })(Date.now() + 5000, { force: true });
     expect([rig.a.rows('events'), rig.b.rows('events')]).toEqual([2, 2]);
     expect(spools.map((spool) => spool.depth(SESSION))).toEqual([0, 0]);

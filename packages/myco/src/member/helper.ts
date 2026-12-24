@@ -378,6 +378,8 @@ export interface HelperPassResult {
    * a pass has run: one that has passed is a pass owed at once.
    */
   nextLook?: () => number | undefined;
+  /** Whether the work the next look is for was done meanwhile, by another process: no successor is started for it. */
+  settled?: () => boolean;
 }
 
 export interface HelperRunOptions {
@@ -494,6 +496,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
   /** The look owed since the last pass: no linger, sleep or deadline puts it off, only a pass answers it. */
   let owed: number | undefined;
   let nextLook: HelperPassResult['nextLook'];
+  let settled: HelperPassResult['settled'];
   const look = (): number | undefined => (owed = opts.noSuccessor || opts.waits === false ? undefined : earliest(owed, nextLook?.()));
   /** Wait for `at`, a kick, the deadline or the loss of the project's folder. A clock set back ends the wait: every instant it was measured by is void. */
   const waitFor = async (at: number): Promise<void> => {
@@ -517,6 +520,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
           const result = await opts.pass(deadline, { force });
           more = result?.more === true;
           nextLook = result?.nextLook;
+          settled = result?.settled;
           owed = undefined;
           look();
           // A forced pass cut short by time leaves its probe for the pass, or the successor, that carries on.
@@ -548,6 +552,7 @@ export async function runHelper(opts: HelperRunOptions): Promise<HelperRunResult
       held = null;
       opts.onReleased?.();
       if (now() >= deadline) {
+        if (settled?.() === true) owed = undefined;
         // Kicks during the last pass found the lock held and started nothing: the successor is theirs.
         if ((!dirty() && !more && owed === undefined) || opts.noSuccessor) {
           // A pass cut short with no successor to carry it on leaves its mark for the next kick.

@@ -23,17 +23,19 @@ import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/def
 import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { readMissingMembership, recordMissingMembership } from '@myco/member/no-membership.js';
-import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool } from '@myco/member/pending.js';
+import { kickWaitingProjects } from '@myco/member/sweep.js';
+import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
 import { readRegistryEntry, registryEntryPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { ServerClient } from './helpers/env-client.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
+import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
 import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { helperPass } from '@myco/cli/member-helper.js';
-import { helperLogPath, kickHelper, runHelper, type HelperPass } from '@myco/member/helper.js';
+import { helperLogPath, kickHelper, runHelper, type HelperPass, type HelperPassResult } from '@myco/member/helper.js';
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { defaultDeploymentPath } from '@myco/member/default-deployment.js';
 import { GIT_AT_TURN_END_FEATURE, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
@@ -98,7 +100,7 @@ const transcript = (root: string, sessionId: string): string => {
   return file;
 };
 
-const join = (args: string[]) => runAutoJoin(args, { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+const join = (args: string[]) => runAutoJoin(args, { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
 const uncaptured = () => rig.env.sqlite.query(`SELECT root_key, label, reason, misses FROM uncaptured_roots ORDER BY label`).all() as Array<{ root_key: string; label: string; reason: string; misses: number }>;
 
 beforeEach(async () => {
@@ -340,7 +342,7 @@ describe('the member helper\'s join bucket', () => {
       }
       if (interruption === 'repair-busy') {
         const busy = spyOn(memberRepair, 'reconcileProjectMcp').mockImplementationOnce(() => { throw new memberRepair.MemberRepairBusyError(); });
-        try { await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false }); }
+        try { await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false }); }
         finally { busy.mockRestore(); }
         expect(readRegistryEntry(root, mycoHome)?.serverUrl).toBe(SERVER_URL);
         expect(config().projects[root]).toBeUndefined();
@@ -348,7 +350,7 @@ describe('the member helper\'s join bucket', () => {
         expect(rig.env.sqlite.query("SELECT count(*) AS n FROM events WHERE session_id = 'sess-tools' AND kind = 'session.start'").get()).toEqual({ n: 1 });
         expect((await prompt('sess-tools')).stdout).not.toContain('Reconnect Myco tools');
       }
-      await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+      await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
       expect(readRegistryEntry(root, mycoHome)?.serverUrl).toBe(SERVER_URL);
       expect(config().projects[root].mcpServers.myco.args).toEqual(['mcp', '--credential', 'registry', '--root', root]);
       expect(config().projects[root].hasTrustDialogAccepted).toBeUndefined();
@@ -378,7 +380,7 @@ describe('the member helper\'s join bucket', () => {
     const met = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
     recordMissingMembership(met, { mycoHome });
     fs.rmSync(path.join(mycoHome, 'member', 'auto-join', 'sweep.json'));
-    await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
     expect({ joined: readRegistryEntry(met, mycoHome) !== null, swept: sweepDone(mycoHome) }).toEqual({ joined: true, swept: true });
   });
 
@@ -387,12 +389,12 @@ describe('the member helper\'s join bucket', () => {
     await runHook('user-prompt-submit', { session_id: 'sess-k', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { fetch: rig.fetch, helperSpawn: spawn });
     const held = takeRepositoryLock(rootKeyFor(root, mycoHome), mycoHome)!;
     try {
-      await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+      await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
       expect(requested()).toEqual([root]);
     } finally {
       held.release();
     }
-    await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
     expect({ requested: requested(), joined: readRegistryEntry(root, mycoHome) !== null }).toEqual({ requested: [], joined: true });
   });
 });
@@ -417,7 +419,7 @@ describe('many hooks in a repository still joining (G4d, with pending capture)',
       })));
       return { started: true, pid: process.pid };
     };
-    const joinStart = startFor(JOIN_BUCKET, joinPass(mycoHome, { fetch: rig.fetch }));
+    const joinStart = startFor(JOIN_BUCKET, joinPass(mycoHome, { fetch: rig.fetch, spawn }));
     const sent: string[] = [];
     let joins = 0;
     await Promise.all(Array.from({ length: 4 }, async (_, s) => {
@@ -503,7 +505,7 @@ describe('myco member auto-join', () => {
     else fs.rmSync(root, { recursive: true });
     const { fetch, requests } = recordingFetch(rig.fetch);
     await runHook('session-start', { session_id: 'sess-active', hook_event_name: 'SessionStart', transcript_path: transcript(active, 'sess-active'), cwd: active }, { helpers: 'run', fetch });
-    await joinPass(mycoHome, { fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
     expect(await listed()).toMatchObject({ items: [] });
     expect(requests.filter(r => r.path.startsWith('/members/uncaptured'))).toHaveLength(1);
     expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ root, records: 1 }]);
@@ -539,12 +541,12 @@ describe('myco member auto-join', () => {
       const request = new Request(input, init);
       return new URL(request.url).pathname === UNCAPTURED_STATE_PATH ? Response.json({ message: 'Try again' }, { status: 503 }) : rig.fetch(request);
     };
-    await joinPass(mycoHome, { fetch: offlineWithdrawal })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: offlineWithdrawal, spawn })(Date.now() + 60_000, { force: false });
     expect(rig.env.sqlite.query('SELECT project_id, origin_path, branch FROM sessions WHERE session_id = ?').get('sess-clone'))
       .toEqual({ project_id: (joined as { projectId: string }).projectId, origin_path: clone, branch: 'clone-branch' });
     expect([dismissed, apart, captured].map(root => readRegistryEntry(root, mycoHome)?.projectId ?? null)).toEqual([null, null, (joined as { projectId: string }).projectId]);
     expect(uncaptured().map(row => row.label)).toEqual(['copy']);
-    await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
     expect(uncaptured()).toEqual([]);
   });
 
@@ -559,7 +561,7 @@ describe('myco member auto-join', () => {
       const req = new Request(input, init);
       return (await req.clone().text()).includes('"quiet"') ? Response.json({ persisted: false, code: 'invalid_field', reason: 'state must be connected, left, full or expired' }) : rig.fetch(req);
     };
-    await joinPass(mycoHome, { fetch: older })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: older, spawn })(Date.now() + 60_000, { force: false });
     expect(uncaptured()).toHaveLength(1);
     expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)).toMatchObject({ asked: false, detail: expect.stringContaining('state must be') });
     expect((await join(['--root', root]))[0]).toEqual({ root, result: 'outside_folders' });
@@ -578,7 +580,7 @@ describe('myco member auto-join', () => {
     writeRegistryEntry({ ...readRegistryEntry(connected, mycoHome)!, root: joined }, { mycoHome });
     const { fetch, requests } = recordingFetch(rig.fetch);
     expect((await runAutoJoin(['--root', dismissed], { mycoHome, fetch, stdout: () => {}, stderr: () => {} }))[0]).toEqual({ root: dismissed, result: 'outside_folders' });
-    await joinPass(mycoHome, { fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
     expect(requests.filter((r) => r.path === '/members/uncaptured/state').map((r) => JSON.parse(r.body!).rootKey)).toEqual([rootKeyFor(dismissed, mycoHome)]);
   });
 
@@ -587,7 +589,7 @@ describe('myco member auto-join', () => {
     for (const root of [inner, repository(path.join(base, 'away'), 'source', null)]) await join(['--root', root]);
     writeRegistryEntry({ ...readDeploymentMembership(SERVER_URL, mycoHome)!, version: REGISTRY_VERSION, projectId: 'proj_1', root: source }, { mycoHome });
     fs.rmSync(path.join(inner, '.git'), { recursive: true });
-    await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
     expect(readRegistryEntry(inner, mycoHome)).toBeNull();
   });
 
@@ -597,7 +599,7 @@ describe('myco member auto-join', () => {
       outcome: 'outside_folders', reason: 'outside_folders', attemptAt: Date.now(), reportedAt: Date.now() }, mycoHome);
     const git = installLostGit(), read = spyOn(fs, 'readFileSync');
     try {
-      await joinPass(mycoHome, { fetch: rig.fetch })(Date.now() + 60_000, { force: false });
+      await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
       expect(read.mock.calls.filter(([file]) => String(file).startsWith(autoJoinDir(mycoHome))).length).toBeWithin(roots.length, roots.length * 12);
     } finally { read.mockRestore(); git.restore(); }
     expect(git.started()).toBeWithin(1, roots.length + 1);
@@ -807,7 +809,7 @@ describe('held capture reaches the project however the repository is connected',
     await runMemberCli(['join', '--project', 'proj_1', '--root', root, '--no-agents', '--no-worker'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
     expect(uncaptured()).toEqual([]);
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
-    await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
     expect(kindsOf('sess-m')).toEqual(['session.start', 'transcript.segment']);
   });
 
@@ -815,7 +817,7 @@ describe('held capture reaches the project however the repository is connected',
     const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
     await runHook('session-start', { session_id: 'sess-d', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-d'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, root, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
-    await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, spawn, stdout: () => {}, stderr: () => {} });
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
     expect(kindsOf('sess-d')).toEqual(['session.start', 'transcript.segment']);
   });
@@ -1115,12 +1117,14 @@ describe('the pending spool', () => {
     expect(records[0]?.eventId).toBe(old.envelope.eventId);
   });
 
-  it('discards held capture once it is older than the TTL, and refuses more past the record cap', () => {
+  it('discards held capture once the Deployment has answered for the TTL that its repository does not join, and refuses more past the record cap', () => {
     const root = repository(path.join(base, 'Repos'), 'widget', null);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
     const ctx = { agent: 'claude-code', sessionId: 'sess-p', stage: pendingSpool(repo, { mycoHome, now: at })!.stagerFor('sess-p'), now: () => at };
     expect(appendPending(repo, 'sess-p', [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('pending');
+    const answered = () => recordJoinEvidence([repo.rootKey], SERVER_URL, 'answered', { mycoHome, now: at });
+    answered();
     expect(expirePending(repo.rootKey, { serverUrl: SERVER_URL, mycoHome, now: at + PENDING_TTL_MS - 1 })).toBe(false);
     expect(listPending({ mycoHome, now: at + PENDING_TTL_MS - 1 })).toHaveLength(1);
     expect(listPending({ mycoHome, now: at + PENDING_TTL_MS })).toEqual([]);
@@ -1128,8 +1132,187 @@ describe('the pending spool', () => {
 
     const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: at, originPath: root }));
     expect(appendPending(repo, 'sess-p', many, undefined, { mycoHome, now: at })).toBe('pending');
+    answered();
     expect(pendingSpool(repo, { mycoHome, now: at })).toBeNull();
     expect(appendPending(repo, 'sess-q', [sessionStartEvent({ ...ctx, sessionId: 'sess-q' }, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('full');
+  });
+
+  it('keeps a repository\'s capture past the TTL and the cap while the Deployment cannot answer its join, and joins by itself once it can', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
+    await runHook('session-start', { session_id: 'sess-h', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-h'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    let now = Date.now();
+    let full = true;
+    const store = async (input: string | URL | Request, init?: RequestInit) => full
+      ? Response.json({ resolved: false, code: 'unavailable', reason: 'unavailable', reasonCode: 'store_size' }, { status: 503, headers: { 'retry-after': '60', 'x-myco-protocol': '1' } })
+      : rig.fetch(input, init);
+    const pass = () => joinPass(mycoHome, { fetch: store, now: () => now, spawn })(now + 60_000, { force: false });
+    let next = (await pass() as HelperPassResult).nextLook?.();
+    expect(next).toBeGreaterThan(now);
+    // A pass that comes before the retry is due leaves it due.
+    expect((await pass() as HelperPassResult).nextLook?.()).toBe(next);
+    now += 2 * PENDING_TTL_MS;
+    const ctx = { agent: 'claude-code', sessionId: 'sess-h', stage: pendingSpool(repo, { mycoHome, now })!.stagerFor('sess-h'), now: () => now };
+    const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: now, originPath: root }));
+    expect([many, many.slice(0, 1)].map(events => appendPending(repo, 'sess-h', events, undefined, { mycoHome, now }))).toEqual(['pending', 'pending']);
+    await runHook('session-start', { session_id: 'sess-h', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-h'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    expect(listPending({ mycoHome, now })).toMatchObject([{ records: PENDING_MAX_RECORDS + 3, discardAfter: null }]);
+    // Another Deployment holds a session of the same folder, and nothing of it waits on this one.
+    appendPending({ ...repo, serverUrl: 'https://other.invalid' }, 'sess-other', many.slice(0, 1), undefined, { mycoHome, now });
+    next = (await pass() as HelperPassResult).nextLook?.();
+    expect(captureHealthChecks(mycoHome, [], now, new Set())[0]).toMatchObject({ name: 'Capture waiting', status: 'warn',
+      summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`) });
+    const status: string[] = [];
+    await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => status.push(l), stderr: () => {} });
+    expect(status.find((line) => line.startsWith(`not joined: ${root}`))).toContain('has no room left in its database; tried again by itself');
+    full = false;
+    now = next!;
+    await pass();
+    expect({ joined: readRegistryEntry(root, mycoHome) !== null, held: listPending({ mycoHome, now }).filter((held) => held.serverUrl === SERVER_URL), requested: requested() }).toEqual({ joined: true, held: [], requested: [] });
+  });
+
+  it('counts against held capture only the time the Deployment answered while it was held', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', null);
+    const start = Date.now();
+    const HOUR = 3_600_000;
+    const attempt = (hour: number, fetch: typeof rig.fetch) => runAutoJoin(['--root', root], { mycoHome, now: () => start + hour * HOUR, fetch, spawn, stdout: () => {}, stderr: () => {} });
+    const offline = async () => { throw new Error('offline'); };
+    await attempt(0, offline);
+    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
+    const ctx = { agent: 'claude-code', sessionId: 'sess-t', stage: pendingSpool(repo, { mycoHome, now: start + 7 * HOUR })!.stagerFor('sess-t'), now: () => start };
+    appendPending(repo, 'sess-t', [sessionStartEvent(ctx, { startedAt: start, originPath: root })], undefined, { mycoHome, now: start + 7 * HOUR });
+    await attempt(8, rig.fetch);
+    await attempt(11, offline);
+    await attempt(14, rig.fetch);
+    const end = start + 11 * HOUR + PENDING_TTL_MS;
+    expect(listPending({ mycoHome, now: end - 1 })).toMatchObject([{ discardAfter: end }]);
+    expect(listPending({ mycoHome, now: end })).toEqual([]);
+  });
+
+  describe('while the Deployment cannot answer', () => {
+    let now: number;
+    let answers: typeof rig.fetch;
+    const down = async () => Response.json({ code: 'unavailable' }, { status: 503, headers: { 'x-myco-protocol': '1' } });
+    const pass = async () => await joinPass(mycoHome, { fetch: (input, init) => answers(input, init), now: () => now, spawn })(now + 60_000, { force: false }) as HelperPassResult;
+    const session = (root: string, id: string) => runHook('session-start', { session_id: id, hook_event_name: 'SessionStart', transcript_path: transcript(root, id), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const captured = () => rig.env.sqlite.query('SELECT session_id, machine_id FROM sessions ORDER BY session_id').all();
+    /** A repository a hook met, whose join was answered 503. */
+    async function heldRepository(name = 'widget'): Promise<string> {
+      const root = repository(path.join(base, 'Repos'), name, `https://github.com/acme/${name}.git`);
+      await session(root, `sess-${name}`);
+      now = Date.now();
+      await pass();
+      return root;
+    }
+    const stateFile = (root: string) => path.join(autoJoinDir(mycoHome), 'states', path.basename(path.dirname(pendingDir(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL))), `${rootKeyFor(root, mycoHome)}.json`);
+    beforeEach(() => { answers = down; });
+
+    it.each(['missing', 'damaged', 'as an older version wrote it'])('keeps held capture whose join state is %s, and joins by itself once it answers', async (kind) => {
+      const root = await heldRepository();
+      const { hold: _hold, ...older } = readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!;
+      if (kind === 'missing') fs.rmSync(stateFile(root));
+      else if (kind === 'damaged') fs.writeFileSync(stateFile(root), '{oops');
+      else writeAutoJoinState(older, mycoHome);
+      fs.rmSync(path.join(autoJoinDir(mycoHome), 'requests'), { recursive: true, force: true });
+      now += 2 * PENDING_TTL_MS;
+      expect(listPending({ mycoHome, now })).toMatchObject([{ records: 1, discardAfter: null }]);
+      expect((await pass()).nextLook?.()).toBeGreaterThan(now);
+      answers = rig.fetch;
+      now = (await pass()).nextLook!()!;
+      await pass();
+      expect(captured()).toEqual([{ session_id: 'sess-widget', machine_id: TEST_MACHINE_ID }]);
+    });
+
+    it('keeps the capture of a folder that was renamed until nothing could ask about it for ninety days, waiting for no look at it', async () => {
+      const root = await heldRepository();
+      fs.renameSync(root, `${root}-renamed`);
+      fs.rmSync(path.join(autoJoinDir(mycoHome), 'states'), { recursive: true });
+      now += 2 * PENDING_TTL_MS;
+      const joins = () => kickWaitingProjects(mycoHome, { projectId: 'proj_other', serverUrl: SERVER_URL }, { now: () => now, spawn }).length;
+      expect(joins()).toBe(1);
+      expect((await pass()).nextLook?.()).toBeUndefined();
+      const end = now + PENDING_UNASKED_TTL_MS;
+      now = end - 1;
+      expect(joins()).toBe(0);
+      expect(listPending({ mycoHome, now })).toMatchObject([{ records: 1, discardAfter: end }]);
+      now = end;
+      await pass();
+      expect(listPending({ mycoHome, now })).toEqual([]);
+    });
+
+    it.each(['could not be answered', 'was turned down'])('looks again at a join another process had in hand when it came due, whose last try %s', async (last) => {
+      const root = await heldRepository();
+      const { hold: _hold, ...state } = readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!;
+      if (last === 'was turned down') writeAutoJoinState({ ...state, outcome: 'missed' }, mycoHome);
+      now += 3_600_000;
+      answers = rig.fetch;
+      const other = takeRepositoryLock(rootKeyFor(root, mycoHome), mycoHome)!;
+      const { nextLook } = await pass();
+      expect(nextLook!()).toBeGreaterThan(now);
+      other.release();
+      now = nextLook!()!;
+      expect((await pass()).nextLook?.()).toBeUndefined();
+      expect(captured()).toEqual([{ session_id: 'sess-widget', machine_id: TEST_MACHINE_ID }]);
+    });
+
+    it('hands a first delivery it could not take to the project\'s own helper, which sends it', async () => {
+      const root = await heldRepository();
+      now += 3_600_000;
+      answers = (input, init) => new URL(new Request(input, init).url).pathname === '/events' ? down() : rig.fetch(input, init);
+      const started: string[][] = [];
+      const start: DetachedSpawn = (_command, args) => { started.push([...args]); return { started: true, pid: process.pid }; };
+      await joinPass(mycoHome, { fetch: (input, init) => answers(input, init), now: () => now, spawn: start })(now + 60_000, { force: false });
+      const { projectId } = readRegistryEntry(root, mycoHome)!;
+      expect({ captured: captured(), started: started.map((args) => args.slice(args.indexOf('--project'), args.indexOf('--project') + 2)) }).toEqual({ captured: [], started: [['--project', projectId]] });
+      answers = rig.fetch;
+      await runHelperVerb(started[0]!.slice(started[0]!.indexOf('helper') + 1), { fetch: rig.fetch, now: () => now, sleep: async (ms) => { now += ms; }, spawn: start, keepStderr: true });
+      expect(captured()).toEqual([{ session_id: 'sess-widget', machine_id: TEST_MACHINE_ID }]);
+    });
+
+    it('tries at once a join whose retry came due while the pass was busy with another', async () => {
+      const root = await heldRepository();
+      const due = readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!.nextAttemptAt!;
+      await session(repository(path.join(base, 'Repos'), 'gadget', 'https://github.com/acme/gadget.git'), 'sess-gadget');
+      now = due - 1;
+      answers = (input, init) => { now = due + 500; return rig.fetch(input, init); };
+      expect((await pass()).nextLook?.()).toBeLessThanOrEqual(now);
+      await pass();
+      expect(readRegistryEntry(root, mycoHome)).not.toBeNull();
+    });
+
+    it('keeps trying a join whose login it could not renew, and leaves one it refused until the person signs in again', async () => {
+      const root = await heldRepository();
+      let refresh: () => Promise<Response> = down;
+      answers = async (input, init) => {
+        const { pathname } = new URL(new Request(input, init).url);
+        return pathname === '/tokens/refresh' ? refresh() : pathname === RESOLVE_PROJECT_PATH ? Response.json({ code: 'unauthorized' }, { status: 401 }) : rig.fetch(input, init);
+      };
+      now += 3_600_000;
+      expect((await pass()).nextLook?.()).toBeGreaterThan(now);
+      refresh = async () => Response.json({ code: 'unauthorized' }, { status: 401 });
+      now += 3_600_000;
+      expect((await pass()).nextLook?.()).toBeUndefined();
+      expect({ joined: readRegistryEntry(root, mycoHome), held: listPending({ mycoHome, now }).length }).toEqual({ joined: null, held: 1 });
+      // The person signs in again.
+      writeDeploymentMembership({ ...readDeploymentMembership(SERVER_URL, mycoHome)!, ...await rig.renewedToken(), refreshTerminal: false, expiresAt: now + 86_400_000 }, { mycoHome });
+      answers = rig.fetch;
+      now = Math.max(now + 1, (await pass()).nextLook?.() ?? 0);
+      await pass();
+      expect(readRegistryEntry(root, mycoHome)).not.toBeNull();
+    });
+
+    it('leaves a join tried by hand to the helper, which a pass before the retry is due and a clock set back do not end', async () => {
+      const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+      now = Date.now();
+      spawned = [];
+      await runAutoJoin(['--root', root], { mycoHome, now: () => now, fetch: down, spawn, stdout: () => {}, stderr: () => {} });
+      expect(spawned.map(({ args }) => args.slice(-joinKick().length))).toEqual([joinKick()]);
+      expect((await pass()).nextLook?.()).toBeGreaterThan(now);
+      answers = rig.fetch;
+      now -= 86_400_000;
+      await pass();
+      expect(readRegistryEntry(root, mycoHome)).not.toBeNull();
+    });
   });
 
   it('lands a hook\'s capture after what was held, when the connection is written but not yet settled', () => {
@@ -1169,7 +1352,8 @@ describe('the pending spool', () => {
     const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx(full), { startedAt: at, originPath: full }));
     appendPending({ root: full, rootKey: rootKeyFor(full, mycoHome), serverUrl: SERVER_URL }, 'sess-f', many, undefined, { mycoHome, now: at });
     appendPending({ root: old, rootKey: rootKeyFor(old, mycoHome), serverUrl: SERVER_URL }, 'sess-f', [sessionStartEvent(ctx(old, at - PENDING_TTL_MS - 1), { startedAt: at, originPath: old })], undefined, { mycoHome, now: at - PENDING_TTL_MS - 1 });
-    for (const root of [full, old]) await join(['--root', root]);
+    await join(['--root', full]);
+    recordJoinEvidence([rootKeyFor(old, mycoHome)], SERVER_URL, 'answered', { mycoHome, now: at - PENDING_TTL_MS - 1 });
     const prompt = await runHook('user-prompt-submit', { session_id: 'sess-n1', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: full, transcript_path: transcript(full, 'sess-n1') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(prompt.stdout).toContain('is no longer held');
     expect(prompt.stderr).toContain("this hook's capture was not retained");
@@ -1217,7 +1401,7 @@ describe('the default Deployment', () => {
 });
 
 describe('the join pass keeps to what was asked of it (#1595 review)', () => {
-  const pass = (deadline = Date.now() + 60_000, fetch = rig.fetch) => joinPass(mycoHome, { fetch })(deadline, { force: false });
+  const pass = (deadline = Date.now() + 60_000, fetch = rig.fetch) => joinPass(mycoHome, { fetch, spawn })(deadline, { force: false });
   const connected = (root: string): boolean => readRegistryEntry(root, mycoHome) !== null;
   const ask = (root: string, sessionId: string) =>
     runHook('user-prompt-submit', { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { fetch: rig.fetch, helperSpawn: spawn });
@@ -1312,7 +1496,7 @@ describe('the join pass keeps to what was asked of it (#1595 review)', () => {
     };
     const deadline = Date.now() + 60_000;
     // The clock reaches the deadline once the first attempt has asked the Deployment.
-    const first = await joinPass(mycoHome, { fetch, now: () => (late ? deadline : Date.now()) })(deadline, { force: false });
+    const first = await joinPass(mycoHome, { fetch, spawn, now: () => (late ? deadline : Date.now()) })(deadline, { force: false });
     expect({ resolves, more: first?.more, swept: sweepDone(mycoHome) }).toEqual({ resolves: 1, more: true, swept: false });
     await pass(Date.now() + 60_000, fetch);
     expect({ resolves, swept: sweepDone(mycoHome) }).toEqual({ resolves: 2, swept: true });
@@ -1375,7 +1559,7 @@ describe('the join pass keeps to what was asked of it (#1595 review)', () => {
         if (url.includes('/import/plan')) clock = deadline;
         return rig.fetch(input, init);
       };
-      const first = await joinPass(mycoHome, { fetch: expiringPlan, now: () => clock++ })(deadline, { force: false });
+      const first = await joinPass(mycoHome, { fetch: expiringPlan, now: () => clock++, spawn })(deadline, { force: false });
       // Both joined; the first one's history stopped at the deadline, and the second's is still to come.
       expect({ history: connected(history), next: connected(next), more: first?.more, imports: listPendingImports(mycoHome).map((p) => p.root) })
         .toEqual({ history: true, next: true, more: true, imports: [history, next] });

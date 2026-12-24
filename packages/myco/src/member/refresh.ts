@@ -41,18 +41,23 @@ import type { CredentialRecord } from './credential.js';
 import {
   acquireRegistryLock, membershipForUse, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, TOKEN_SCOPED_FIELDS, type DeploymentMembership, type RegistryEntry,
 } from './registry.js';
-import { refreshCredential, type ClientRecord, type FetchLike } from './transport.js';
+import { refreshCredential, type ClientRecord, type FetchLike, type RefreshOutcome } from './transport.js';
 import { assertDeploymentTokenPair } from './token-pairing.js';
 
 export type RefreshStatus =
   | 'refreshed' | 'not-due' | 'busy' | 'no-entry'
   | 'too-early' | 'lineage-expired' | 'terminal' | 'unauthorized' | 'route-missing' | 'retry' | 'protocol' | 'non-rotating';
 
+/** A renewal the Deployment could not answer: asked again, it may. */
+export type RenewalUnanswered = Extract<RefreshOutcome, { class: 'retry' }>;
+
 export interface RefreshReport {
   status: RefreshStatus;
   entry: RegistryEntry | null;
   /** The successor's token id, when one was written. */
   tokenId?: string;
+  /** Why the Deployment answered nothing about the credential, where it could not. */
+  unanswered?: RenewalUnanswered;
 }
 
 export interface RefreshOptions {
@@ -125,6 +130,10 @@ export const loginEnded = (held: Pick<RegistryEntry, 'refreshTerminal' | 'refres
   held.refreshTerminal === true ? held.refreshTerminalReason === 'refused' || held.refreshTerminalReason === 'replayed'
     : held.nonRotating === true && held.expiresAt !== undefined && held.expiresAt <= now;
 
+/** Whether the login is over and nothing this machine does by itself brings it back: it no longer rotates, and its life has passed. */
+export const loginOver = (held: Pick<RegistryEntry, 'refreshTerminal' | 'nonRotating' | 'expiresAt'>, now: number): boolean =>
+  (held.refreshTerminal === true || held.nonRotating === true) && (held.expiresAt ?? 0) <= now;
+
 /** The project root a credential may rotate: the registry entry's root, and nothing for an env-sourced credential. */
 export function refreshableRoot(credential: Pick<CredentialRecord, 'source' | 'root'>): string | null {
   return credential.source === 'registry' ? credential.root ?? null : null;
@@ -136,6 +145,7 @@ export interface MembershipRefreshReport {
   membership: DeploymentMembership | null;
   /** The successor's token id, when one was written. */
   tokenId?: string;
+  unanswered?: RenewalUnanswered;
 }
 
 /**
@@ -232,7 +242,7 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
       case 'protocol':
         return { status: 'protocol', membership: held };
       case 'retry':
-        return { status: 'retry', membership: held };
+        return { status: 'retry', membership: held, unanswered: outcome };
     }
   } finally {
     lock.lock.release();
@@ -257,7 +267,7 @@ async function confirmNonRotating(serverUrl: string, before: DeploymentMembershi
     if (held.token !== before.token || held.nonRotating !== true || typeof held.refusedAt === 'number') return { status: 'non-rotating', membership: held };
     assertDeploymentTokenPair(held, mycoHome);
     const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget, undefined, mycoHome);
-    if (outcome.class !== 'unauthorized') return { status: 'non-rotating', membership: held };
+    if (outcome.class !== 'unauthorized') return { status: 'non-rotating', membership: held, ...(outcome.class === 'retry' ? { unanswered: outcome } : {}) };
     stderr(`this machine's credential for ${held.serverUrl} does not rotate and the server no longer accepts it — ${rejoinHint(held.serverUrl)}`);
     writeDeploymentMembership({ ...held, refusedAt: now(), updatedAt: now() }, { mycoHome, locked: true });
     return { status: 'unauthorized', membership: readDeploymentMembership(serverUrl, mycoHome) };
@@ -290,7 +300,7 @@ export async function refreshMemberCredential(root: string, opts: RefreshOptions
   const entry = readRegistryEntry(root, mycoHome);
   if (!entry) return { status: 'no-entry', entry: null };
   const report = await refreshMembership(entry.serverUrl, { ...opts, mycoHome, projectId: entry.projectId });
-  return { status: report.status, tokenId: report.tokenId, entry: report.membership === null ? null : readRegistryEntry(root, mycoHome) };
+  return { status: report.status, tokenId: report.tokenId, unanswered: report.unanswered, entry: report.membership === null ? null : readRegistryEntry(root, mycoHome) };
 }
 
 /**

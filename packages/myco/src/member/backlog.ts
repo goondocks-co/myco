@@ -32,11 +32,13 @@ import { clearNonRotatingRefusal, refreshDue, refreshMembership, rotatedCredenti
 import { type RegistryEntry } from './registry.js';
 import { recoverArchivedQuarantine } from './retention.js';
 import { pointerBehind, pointersOf, readSessionState, retryWaiting, updateSessionState, type SessionState } from './session-state.js';
-import { HOLD_ENDS, MemberSpool, type DrainEnd, type DrainOptions, type DrainResult } from './spool.js';
+import { HOLD_ENDS, MemberSpool, nextProbe, type DrainEnd, type DrainOptions, type DrainResult, type OfflineLatch } from './spool.js';
 import { writePrivateFileAtomic } from './store.js';
 import { shipSessionTranscripts, type ShipResult } from './transcript.js';
 import { dueAt, nextTranscriptLook, transcriptsDue } from './transcript-due.js';
 import { flushHeldCapture } from './held.js';
+import { earliest, kickHelper } from './helper.js';
+import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
 import type { LegacySpoolMigrationReport } from './spool-migration-pin.js';
@@ -202,13 +204,34 @@ function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcri
   try { return fs.statSync(pointer.path).size < to.atSize; } catch { return true; }
 }
 
-/** When a pass must next look at any session's transcripts with no hook to ask for it; undefined when none needs it. */
-export function nextBacklogLook(spool: MemberSpool, now: number): number | undefined {
-  const looks = spool.stateSessionIds().flatMap((sessionId) => {
+/**
+ * When a Deployment that took nothing may be asked again for what is undelivered here; undefined where nothing waits
+ * for that: all is delivered, or the last answer was about the record or the protocol, which asking again changes
+ * nothing of. An instant that has passed stands until a pass asks: `asked` is the latch of a pass that was free to, and
+ * found nothing to send yet.
+ */
+export function heldLook(spool: MemberSpool, now: number, asked?: OfflineLatch | null): number | undefined {
+  const latch = spool.readLatch();
+  // A latch with no `at` was written by a release that did not say what it met: the next probe does.
+  if (latch === null || (latch.hold === undefined && latch.at !== undefined) || !spool.holdsWork()) return undefined;
+  const at = nextProbe(latch, now);
+  return at <= now && asked?.nextProbeAt === latch.nextProbeAt ? undefined : at;
+}
+
+/** Hand what a hold kept a delivery outside the project's own helper from sending to that helper, which waits it out; and, `untried`, what no delivery was made for. */
+export function handOver(entry: Pick<RegistryEntry, 'projectId' | 'serverUrl'>, opts: { mycoHome: string; now: () => number; spawn?: DetachedSpawn; untried?: boolean }): void {
+  const { untried, ...kick } = opts;
+  const spool = new MemberSpool(entry, { mycoHome: opts.mycoHome });
+  if (heldLook(spool, opts.now()) === undefined && !(untried && spool.readLatch() === null && spool.holdsWork())) return;
+  kickHelper({ projectId: entry.projectId, serverUrl: entry.serverUrl, ...kick });
+}
+
+/** When a pass must next look at transcripts no hook speaks for; undefined when none is due one. */
+export function transcriptLook(spool: MemberSpool, now: number): number | undefined {
+  return earliest(...spool.stateSessionIds().map((sessionId) => {
     const read = spool.peekSessionState(sessionId);
-    return read.ok ? nextTranscriptLook(read.state, now) ?? [] : [];
-  });
-  return looks.length === 0 ? undefined : looks.reduce((first, at) => Math.min(first, at));
+    return read.ok ? nextTranscriptLook(read.state, now) : undefined;
+  }));
 }
 
 /** Deliver the backlog inside `budget`, session by session, until it is delivered, the budget is spent, or an answer says the next session would fare no better. A session's own failure never ends the walk. */
@@ -334,7 +357,9 @@ export async function drainEntryBacklogWith(
   });
   // A refused token is asked once whether it still rotates, so a refusal that is final is recorded and said.
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {
-    await refreshMembership(current.serverUrl, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget, force: true, projectId: current.projectId });
+    const { unanswered } = await refreshMembership(current.serverUrl, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget, force: true, projectId: current.projectId });
+    // A renewal the Deployment could not answer leaves the capture waiting on it, as a send it could not answer does.
+    if (unanswered !== undefined) report.endedBy = spool.endPass(unanswered, now());
   }
   // An acknowledged send is the Deployment accepting this token after all: a refusal recorded against it no longer holds.
   if (registryCredential && report.sessions.some((s) => (s.events?.acked ?? 0) > 0)) clearNonRotatingRefusal(current.serverUrl, current.token, opts.mycoHome, now);

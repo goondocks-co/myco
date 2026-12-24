@@ -247,6 +247,19 @@ describe('home doctor', () => {
     expect(status.text).toContain('capture in progress');
   });
 
+  it('says what a full Deployment keeps waiting here, why, and that none of it is lost, in doctor and setup', async () => {
+    const { root, spool } = connectedCapture();
+    spool.append('held', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'held', now: () => now - 3_600_000 }, { promptId: mintId(), text: 'waiting event' }));
+    spool.markOffline(now, 60_000, 'store_size');
+    const problem = (await output()).lines.find(line => line.startsWith('  WARN Capture waiting:'))!;
+    for (const text of [problem, (await setupOutput()).text]) {
+      expect(text).toContain(`1 session waits on this machine in ${root}`);
+      expect(text).toContain('has no room left in its database. Nothing is lost');
+      expect(text).toContain(`sent by itself, with the next try at ${new Date(now + 60_000).toISOString()}`);
+    }
+    expect(problem).not.toContain('myco member drain');
+  });
+
   it('names the repository when a quiet transcript has not delivered', async () => {
     const { root, spool } = connectedCapture();
     transcript(spool, 'quiet', now - 3 * 60 * 60_000);

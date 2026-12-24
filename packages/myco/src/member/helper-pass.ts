@@ -4,11 +4,13 @@ import { resumeRetirement } from './project-gone.js';
  * retention. What a detached helper runs, and what a hook that must deliver
  * before it exits runs in its own process (`--ship inline`, or a helper it could not start apart from itself).
  */
-import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, nextBacklogLook, type DrainEntryBacklogOptions } from './backlog.js';
+import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, heldLook, transcriptLook, type DrainEntryBacklogOptions } from './backlog.js';
 import { deadlineBudget } from './budget.js';
+import { CONTENDED_RETRY_MS } from './constants.js';
 import { earliest, type HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
-import { environmentTokenId, type RegistryEntry } from './registry.js';
+import { loginOver } from './refresh.js';
+import { environmentTokenId, readDeploymentMembership, type RegistryEntry } from './registry.js';
 import { applySpoolRetention } from './retention.js';
 import { routingEntry, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
@@ -44,6 +46,7 @@ function buildHelperPass(
     if (!sameRoutingIdentity(entry, route)) throw new Error('Helper membership does not match its destination');
     const spool = new MemberSpool(route, { mycoHome });
     const budget = deadlineBudget(deadline);
+    const asked = spool.shouldDial(now(), force) ? spool.readLatch() : null;
     // Every answer the Deployment gives this pass keeps the features the hooks emit by current.
     const fetchImpl = watchingFeatures(deps.fetch ?? globalThis.fetch, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now });
     // Prompts a harness writes only to its transcript, appended before the drain that delivers them.
@@ -68,9 +71,23 @@ function buildHelperPass(
     const shipped = backlog.sessions.reduce((n, s) => n + (s.events?.acked ?? 0) + (typeof s.transcripts === 'object' ? s.transcripts.shipped : 0), 0);
     const context = prefetched === null || prefetched.asked === 0 ? '' : `; context ${prefetched.answered} of ${prefetched.asked} served`;
     process.stderr.write(`[myco] helper: pass over ${backlog.sessions.length} session(s), ${shipped} record(s) and segment(s) delivered${force ? ' (past the offline latch)' : ''}${context}, ended by ${backlog.endedBy}\n`);
+    // Another process was delivering these sessions, and may have ended before it was done.
+    const contendedUntil = backlog.sessions.some((s) => s.events?.skipped === 'lease' || s.transcripts === 'lease') ? now() + CONTENDED_RETRY_MS : undefined;
+    // A login that is over delivers nothing until the person signs in, which delivers what waits itself.
+    const heldAt = () => {
+      const login = deps.entry ?? readDeploymentMembership(route.serverUrl, mycoHome);
+      if (login === null || loginOver(login, now())) return undefined;
+      return heldLook(spool, now(), asked) ?? (spool.holdsWork() ? contendedUntil : undefined);
+    };
+    let held = false;
     return {
       more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget',
-      nextLook: () => earliest(backlog.heldUntil, nextBacklogLook(spool, now())),
+      nextLook: () => {
+        const at = heldAt();
+        held ||= at !== undefined;
+        return at ?? earliest(backlog.heldUntil, transcriptLook(spool, now()));
+      },
+      settled: () => held && !spool.holdsWork() && transcriptLook(spool, now()) === undefined,
     };
   };
 }
