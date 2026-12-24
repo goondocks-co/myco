@@ -71,20 +71,21 @@ function buildHelperPass(
     const shipped = backlog.sessions.reduce((n, s) => n + (s.events?.acked ?? 0) + (typeof s.transcripts === 'object' ? s.transcripts.shipped : 0), 0);
     const context = prefetched === null || prefetched.asked === 0 ? '' : `; context ${prefetched.answered} of ${prefetched.asked} served`;
     process.stderr.write(`[myco] helper: pass over ${backlog.sessions.length} session(s), ${shipped} record(s) and segment(s) delivered${force ? ' (past the offline latch)' : ''}${context}, ended by ${backlog.endedBy}\n`);
+    // Another process was delivering these sessions, and may have ended before it was done.
+    const contendedUntil = backlog.sessions.some((s) => s.events?.skipped === 'lease' || s.transcripts === 'lease') ? now() + CONTENDED_RETRY_MS : undefined;
     // A login that is over delivers nothing until the person signs in, which delivers what waits itself.
     const heldAt = () => {
       const login = deps.entry ?? readDeploymentMembership(route.serverUrl, mycoHome);
-      return login === null || loginOver(login, now()) ? undefined : heldLook(spool, now(), asked);
+      if (login === null || loginOver(login, now())) return undefined;
+      return heldLook(spool, now(), asked) ?? (spool.holdsWork() ? contendedUntil : undefined);
     };
-    // Another process was delivering these sessions, and may have ended before it was done.
-    const contendedUntil = backlog.sessions.some((s) => s.events?.skipped === 'lease' || s.transcripts === 'lease') ? now() + CONTENDED_RETRY_MS : undefined;
     let held = false;
     return {
       more: pluginCapture.more || backlog.endedBy === 'budget' || prefetched?.stoppedBy === 'budget',
       nextLook: () => {
         const at = heldAt();
         held ||= at !== undefined;
-        return at ?? earliest(spool.holdsWork() ? contendedUntil : undefined, backlog.heldUntil, transcriptLook(spool, now()));
+        return at ?? earliest(backlog.heldUntil, transcriptLook(spool, now()));
       },
       settled: () => held && !spool.holdsWork() && transcriptLook(spool, now()) === undefined,
     };

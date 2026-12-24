@@ -531,10 +531,10 @@ describe('the next look at undelivered capture', () => {
     expect((await pass()).nextLook?.()).toBeUndefined();
     clock.advance(3_600_000);
     server.answer = open;
-    const nextLook = await spool.withSessionLease('sess-look', async () => (await pass()).nextLook);
-    expect(nextLook!()).toBeGreaterThan(clock.now());
+    const busy = (await spool.withSessionLease('sess-look', pass))!;
+    expect(busy.nextLook!()).toBeGreaterThan(clock.now());
     expect((await pass()).nextLook?.()).toBeUndefined();
-    expect(spool.depth('sess-look')).toBe(0);
+    expect({ depth: spool.depth('sess-look'), settled: busy.settled!() }).toEqual({ depth: 0, settled: true });
   });
 
   it('is made when the login could not be renewed, and not once the server refused to renew it', async () => {

@@ -639,17 +639,22 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
     if (await maintainUncapturedReports(run, err, deadline)) return { more: true };
     if (membership !== null && !sweepDone(mycoHome) && !(await sweep(membership, run, err, deadline)).done) return { more: true };
     const nextLook = () => earliest(...waitingJoins(mycoHome, now()).filter((join) => !untried.has(joinKey(join))).map((join) => {
-      const at = joinLook(join, mycoHome, now()), free = busy.get(joinKey(join));
-      return at === undefined || free === undefined ? at : Math.max(at, free);
+      const free = busy.get(joinKey(join));
+      return free === undefined ? joinLook(join, mycoHome, now()) : loginUsable(join, mycoHome, now()) ? free : undefined;
     }));
     return { nextLook, settled: () => nextLook() === undefined };
   });
 }
 
+/** Whether the machine is signed in where a join waits, with a login that is not over. */
+function loginUsable(join: WaitingJoin, mycoHome: string, now: number): boolean {
+  const login = readDeploymentMembership(join.serverUrl, mycoHome);
+  return login !== null && !loginOver(login, now);
+}
+
 /** When a waiting join is tried again with no hook to ask for it; undefined unless trying again can bring the answer it lacks. */
 function joinLook(join: WaitingJoin, mycoHome: string, now: number): number | undefined {
-  const login = readDeploymentMembership(join.serverUrl, mycoHome);
-  if (login === null || loginOver(login, now) || join.held?.unasked === true || readRegistryEntryResult(join.root, mycoHome).status !== 'missing') return undefined;
+  if (!loginUsable(join, mycoHome, now) || join.held?.unasked === true || readRegistryEntryResult(join.root, mycoHome).status !== 'missing') return undefined;
   const state = readAutoJoinState(join.rootKey, mycoHome, join.serverUrl);
   if (state === null) return now;
   return state.hold !== undefined || state.outcome === 'unreachable' ? attemptDueAt(state, now) : undefined;

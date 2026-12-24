@@ -1240,8 +1240,10 @@ describe('the pending spool', () => {
       expect(listPending({ mycoHome, now })).toEqual([]);
     });
 
-    it('looks again at a join another process had in hand when it came due', async () => {
+    it.each(['could not be answered', 'was turned down'])('looks again at a join another process had in hand when it came due, whose last try %s', async (last) => {
       const root = await heldRepository();
+      const { hold: _hold, ...state } = readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!;
+      if (last === 'was turned down') writeAutoJoinState({ ...state, outcome: 'missed' }, mycoHome);
       now += 3_600_000;
       answers = rig.fetch;
       const other = takeRepositoryLock(rootKeyFor(root, mycoHome), mycoHome)!;
