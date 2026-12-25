@@ -45,6 +45,9 @@ export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server
 /** Provider configuration whose words read as a clause. Only this constant's literal is excused; the rest of its file is gated. */
 export const CONFIGURATION_LITERAL = { file: 'wrangler-template.ts', name: 'WRANGLER_TEMPLATE' } as const;
 
+/** Generated files that hold a document's text, whose sentences can read as a clause. Reaching the store from one still counts. */
+const PROSE = new Set(['mcp/connected-skill.generated.ts']);
+
 /** Comments and whitespace a statement may open with. */
 const LEADING = String.raw`(?:\s+|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)*`;
 /** The opening of a statement: its keyword in the shape SQL gives it, so a word or sentence that begins with one is prose. */
@@ -205,6 +208,7 @@ function sourceProgram(project: BoundaryProject): SourceProgram {
 /** What the gate counts for one file: inside db/, SQL text is expected and only direct store access counts. */
 export function gatedSites(key: string, sites: readonly BoundarySite[]): BoundarySite[] {
   if (INFRASTRUCTURE.has(key) || DB_STORE_ALLOWED.has(key) || FROZEN_SCHEMA.test(key)) return [];
+  if (PROSE.has(key)) return sites.filter(site => site.kind !== 'sql');
   return key.startsWith('db/') ? sites.filter(site => STORE_KINDS.has(site.kind)) : [...sites];
 }
 

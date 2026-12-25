@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import worker from '@myco-server-worker/index.js';
 import { RUN_TOOLS, SERVED_TOOLS, SPORE_WRITE_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
 import { COMMANDS, helpForCommand } from '@myco/cli/command-registry.js';
@@ -203,8 +204,11 @@ it('admits the shipped tool examples with their placeholders bound to live recor
   const f = sqliteEnv();
   try {
     const credential = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    const key = await issueExternalGrant(f.db, { projectId: 'proj_1' }, 'review bot', 'mem_machine_1', Date.now());
     const call = async (name: string, args: Record<string, unknown>) => {
-      const response = await worker.fetch(memberPost(credential.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, '/mcp'), f.env);
+      // The tool only an access key is offered is called with one.
+      const token = name === SPORE_WRITE_TOOL ? key.key : credential.token;
+      const response = await worker.fetch(memberPost(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, '/mcp'), f.env);
       const body = await response.json() as any;
       expect(body.error, JSON.stringify({ name, args, body })).toBeUndefined();
       const result = body.result?.structuredContent?.result;

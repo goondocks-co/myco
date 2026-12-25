@@ -7,19 +7,20 @@
  * naming one it cannot reach is refused as on every other tool, and the tenancy
  * answer does not vary with the shape of the data behind it.
  *
- * The catalogue carries listing text and no bodies. This module is bundled into
- * the Worker script, whose size ceiling is a free-tier tripwire, and bodies
- * would grow it with every skill added.
+ * The catalogue carries listing text and no bodies: this module is bundled into
+ * the Worker script, and bodies would grow it with every skill added. The one
+ * exception is the skill on using Myco itself.
  *
  * Where a body can be read differs by principal, so `get` answers differently
- * for each rather than naming one path that is wrong for the other. A machine
- * running the binary holds every body under its Myco home, written there from
- * the binary's own bundle whether or not any plugin is installed. An access key
- * is held by an agent with neither, so for it the body is not served at all and
- * saying so is the honest answer.
+ * for each. A machine running the binary holds every body under its Myco home,
+ * written there from the binary's own bundle whether or not any plugin is
+ * installed. An access key is held by an agent with no copy, so it is sent the
+ * Myco skill whole, the same text the skills extension serves
+ * (`../skills-extension.ts`), and told plainly that the others are not served.
  */
 import { SHIPPED_SKILLS } from '@goondocks/myco-shared/skills';
 import { failure } from '../context.js';
+import { CONNECTED_FILES, CONNECTED_SKILL } from '../skills-extension.js';
 import type { ToolInput } from '../validate.js';
 import type { ToolReader } from '../../auth/operation-handler.js';
 
@@ -28,8 +29,14 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.leng
 /** The refusal a `status` filter meets: the Deployment serves files, and a file has no status. */
 export const NO_STATUS_MESSAGE = 'This deployment serves the skills that ship with Myco, which have no status; drop the status filter.';
 
-/** What an access key is told when it asks for a body it has no copy of. */
-export const NO_BODY_FOR_GRANT = 'Skill bodies are not served to an access key: they ship on disk with the Myco binary or plugin, which this caller has neither of.';
+/** What an access key is told when it asks for a body the Deployment does not carry. */
+export const NO_BODY_FOR_GRANT = `Only the "${CONNECTED_SKILL.name}" skill is served to an access key; this one ships on disk with the Myco binary and plugin.`;
+
+/** A file of the Myco skill, by the id an access key reads it with: the skill's name, or a reference's path under it. */
+const connectedFile = (id: string): string | undefined =>
+  CONNECTED_FILES.find(({ path }) => id === (path === 'SKILL.md' ? CONNECTED_SKILL.name : `${CONNECTED_SKILL.name}/${path}`))?.text;
+
+const REFERENCE_IDS = CONNECTED_FILES.filter(({ path }) => path !== 'SKILL.md').map(({ path }) => `${CONNECTED_SKILL.name}/${path}`);
 
 /** Where a machine running the binary holds a skill's body, written there by the binary's own bundle. */
 export const skillBodyLocation = (name: string): string => `<myco-home>/skills/${name}/SKILL.md`;
@@ -43,8 +50,9 @@ export async function handleSkills(input: ToolInput, { grant }: Pick<ToolReader,
     const id = str(input.id);
     if (id === undefined) return failure('id is required for op: get');
     const skill = SHIPPED_SKILLS.find((s) => s.name === id);
-    if (skill === undefined) return failure('Skill not found');
-    if (grant) return { ...skill, body: NO_BODY_FOR_GRANT };
+    const body = grant ? connectedFile(id) : undefined;
+    if (skill === undefined) return body === undefined ? failure('Skill not found') : { name: id, body };
+    if (grant) return body === undefined ? { ...skill, body: NO_BODY_FOR_GRANT } : { ...skill, body, references: REFERENCE_IDS };
     return { ...skill, body_at: skillBodyLocation(skill.name) };
   }
   const limit = typeof input.limit === 'number' ? input.limit : undefined;

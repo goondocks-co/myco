@@ -15,7 +15,7 @@ const EXCEPTED = PROJECT_PIVOT;
 const RETIRED = 'grove';
 const RETIRED_INTELLIGENCE_WORDING: Partial<Record<ServedTool, { description: string; guidance?: string }>> = {
   myco_skills: {
-    description: `List and inspect skills. op: "list" (default) lists them; op: "get" returns one with where its body ships. A Deployment serves the skills that ship with Myco.`,
+    description: `List and inspect skills. op: "list" (default) lists them; op: "get" returns one with where its body ships. An access key gets the body of the "myco" skill, the guide to using these tools well. A Deployment serves the skills that ship with Myco.`,
   },
 };
 

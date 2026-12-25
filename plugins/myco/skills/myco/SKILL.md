@@ -44,7 +44,7 @@ Use it before you decide, not after. A search that takes one call can save an af
 
 ## Writing
 
-Save a spore when you learn something a future session would want and could not derive from the code. An agent connected with an access key saves and supersedes with `myco_spores_write`, which takes the same arguments; where that tool is not offered, the connection only reads.
+Save a spore when you learn something a future session would want and could not derive from the code. Connected with an access key? See [With an access key](#with-an-access-key) for the call to make.
 
 ```
 myco_spores { "op": "save", "type": "gotcha", "project": "<project id>",
@@ -80,6 +80,19 @@ myco_spores { "op": "obsolete", "id": "<spore id>", "project": "<project id>",
               "session_id": "<session id>", "reason": "<what you checked>" }
 ```
 
+## With an access key
+
+A reviewer or bot connected with an access key reaches one project, so `project` is optional. It reads with the tools above, and saves and supersedes with `myco_spores_write`. It holds no Myco session: leave out `session_id`, which is refused, and cite the pull request or commit instead. Where `myco_spores_write` is not offered, the connection only reads.
+
+```
+myco_spores_write { "op": "save", "type": "gotcha", "content": "<finding and evidence>",
+                    "agent_line": "When delivery stalls, check the outbox lease before retrying.",
+                    "provenance_kind": "pr",
+                    "provenance_ref": "https://github.com/<owner>/<repo>/pull/<number>" }
+```
+
+For a commit, use `"provenance_kind": "commit"` with its sha. Saving plans, retiring a spore without a replacement and recording outcomes are not available to an access key.
+
 ## Recording what you created
 
 When you create a pull request, issue, tag, release or deploy in this session, record it once with its own id and URL. The session page then lists it beside the commits Myco observed.
@@ -106,7 +119,7 @@ Sub-agents that run inside your own session need nothing; they are already part 
 
 ## Skills
 
-`myco_skills` lists the skills that ship with Myco and what each one is for. It is the way to see what is available without leaving the session. It does not return a body: `get` names where the body sits on this machine, and your host's own skill mechanism is what loads it.
+`myco_skills` lists the skills that ship with Myco and what each one is for. It is the way to see what is available without leaving the session. On a machine with Myco installed, `get` names where the body sits and your host's own skill mechanism loads it. With an access key, `get` returns the text of this skill, and its references by the ids it lists (such as `myco/references/tools.md`); the other skills are not sent.
 
 ## When a tool refuses
 
