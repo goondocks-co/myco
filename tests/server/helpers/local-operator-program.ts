@@ -39,7 +39,7 @@ const runner = (command: string, args: readonly string[]) => {
     fs.writeFileSync(phase, 'stopped');
     process.kill(process.pid, 'SIGKILL');
   }
-  if (args[0] === '/End' && state === 'blocked') {
+  if (args[0] === '/End' && state === 'blocked' && !blocker) {
     blocker = new Database(peekLocalPaths(home).databasePath);
     blocker.exec('BEGIN IMMEDIATE');
   }

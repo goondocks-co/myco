@@ -52,6 +52,8 @@ export function recordingPlatform(): RecordingPlatform {
       loaded.add(task);
     }
     else if (line.startsWith('schtasks /End')) running.delete(args[args.indexOf('/TN') + 1]!);
+    else if (line.startsWith('schtasks /Change')) enabled[args.includes('/DISABLE') ? 'delete' : 'add'](args[args.indexOf('/TN') + 1]!);
+    else if (line.startsWith('schtasks /Run') && !enabled.has(args[args.indexOf('/TN') + 1]!)) return { status: 1, stderr: 'disabled' };
     else if (line.startsWith('schtasks /Run')) start(args[args.indexOf('/TN') + 1]!);
     else if (line.startsWith('schtasks /Delete')) {
       const task = args[args.indexOf('/TN') + 1]!;

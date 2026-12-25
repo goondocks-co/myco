@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { defaultSpec, installService, pauseForServerUpdate, startService, stopService, uninstallService, renderUnit, SERVER_UNIT, servicePathEnv, servicePaths, type ServiceRunner } from '@myco/server/service.js';
+import { defaultSpec, completeServerTaskUpdate, installService, pauseForServerUpdate, startService, stopService, uninstallService, renderUnit, SERVER_UNIT, servicePathEnv, servicePaths, type ServiceRunner } from '@myco/server/service.js';
 
 describe('native service specification seam', () => {
   for (const platform of ['darwin', 'linux', 'win32'] as const) {
@@ -112,10 +112,6 @@ it('registers a Windows task for the person alone, so neither install nor update
     installService(spec, service);
     expect(staged).toContain('<UserId>S-1-5-21-1-2-3-1001</UserId></LogonTrigger>');
     expect(staged).toContain('(A;;FA;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>');
-    pauseForServerUpdate(spec, { ...service, published: () => {} });
-    expect(staged).not.toContain('<Repetition>');
-    startService(spec, service);
-    expect(staged).toContain('<Repetition>');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -131,9 +127,43 @@ it('keeps a live task when registration or state cannot be read', () => {
       })).toThrow(/myco-server.*5.*schtasks \/Query/);
       expect(manager.running.has(owner.unit.unitName)).toBe(true);
     }
-    expect(() => stopService(owner, { platform: 'win32', runner: (command, args) =>
-      args[0] === '/Delete' ? { status: 1, stderr: 'Access is denied.' } : manager.runner(command, args) })).toThrow('Access is denied.');
-    expect(manager.running.has(owner.unit.unitName)).toBe(true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('ends, replaces and pauses a Windows service while its minute trigger fires between any two steps', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-minute-'));
+  const manager = recordingPlatform();
+  const spec = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
+  const name = spec.unit.unitName;
+  let program = '', denyDelete = false;
+  const registered = () => Buffer.from(manager.runner('schtasks', ['/Query', '/TN', name, '/XML']).stdoutBytes ?? []).toString('utf16le');
+  const minute = () => { if (manager.enabled.has(name) && !manager.running.has(name) && registered().includes('<Repetition>')) manager.runner('schtasks', ['/Run', '/TN', name]); };
+  const service = { platform: 'win32' as const, runner: ((command, args) => {
+    minute();
+    if (denyDelete && args[0] === '/Delete') return { status: 1, stderr: 'Access is denied.' };
+    const idle = !manager.running.has(name);
+    const result = manager.runner(command, args);
+    minute();
+    if (idle && manager.running.has(name)) program = registered();
+    return result;
+  }) as ServiceRunner };
+  try {
+    installService(spec, service);
+    manager.running.delete(name);
+    pauseForServerUpdate(spec, { ...service, published: () => {} });
+    expect(manager.running.has(name)).toBe(false);
+    manager.runner('schtasks', ['/Run', '/TN', name]);
+    completeServerTaskUpdate(spec, service);
+    expect(registered()).toContain('<Repetition>');
+    const next = defaultSpec(path.join(root, 'next', 'myco.exe'), root, 'win32');
+    expect(installService(next, service)).toMatchObject({ loaded: true, running: true });
+    expect(program).toContain(next.binaryPath);
+    denyDelete = true;
+    expect(() => uninstallService(next, service)).toThrow('Access is denied.');
+    expect(manager.running.has(name)).toBe(true);
+    denyDelete = false;
+    stopService(next, service);
+    expect(manager.running.has(name)).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
