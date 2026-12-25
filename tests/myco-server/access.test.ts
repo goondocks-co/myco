@@ -126,12 +126,12 @@ describe('revoking a member', () => {
     expect(await revokeMember(e.db, 'mem_machine_3', 'mem_machine_1', NOW)).toEqual({ ok: true });
   });
 
-  it('answers 404 for an absent member and 409 for one already revoked', async () => {
+  it('answers 404 for an absent member and 409 for one already revoked, whose id lacks the prefix', async () => {
     const e = await linkedOwner();
+    e.sqlite.run("INSERT INTO members(id,label,created_at,role) VALUES('cleanup-sandbox','cleanup-sandbox',0,'member')");
     expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_nobody/revoke'), e.ownerEnv)).status).toBe(404);
-    e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), e.ownerEnv)).status).toBe(200);
-    const again = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), e.ownerEnv);
+    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/cleanup-sandbox/revoke'), e.ownerEnv)).status).toBe(200);
+    const again = await worker.fetch(await asOwnerPost(e.db, '/api/members/cleanup-sandbox/revoke'), e.ownerEnv);
     expect({ status: again.status, body: await again.json() }).toEqual({ status: 409, body: { error: 'already_revoked' } });
   });
 });
