@@ -32,7 +32,7 @@ async function setup(ttlDays?: number) {
   const grant = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'review bot', 'mem_machine_1', now, ttlDays);
 
   const callAs = async (key: string, name: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
-    if (name === 'myco_spores' && args.op === 'save') args = { agent_line: 'When reviewing this fixture, retain its evidence.', ...args };
+    if (name === 'myco_spores_write' && args.op === 'save') args = { agent_line: 'When reviewing this fixture, retain its evidence.', ...args };
     const res = await worker.fetch(grantRequest(key, rpc('tools/call', { name, arguments: args }), headers), e.env);
     const body = await res.json() as any;
     return { status: res.status, result: body.result?.structuredContent?.result, error: body.error };
@@ -44,7 +44,7 @@ async function setup(ttlDays?: number) {
   /** A spore the grant recorded, straight from the row. */
   const sporeRow = (id: string) => e.sqlite.query(`SELECT agent_id, author, session_id, provenance_kind, provenance_ref FROM spores WHERE id = ?`).get(id) as any;
   const save = async (args: Record<string, unknown> = {}) =>
-    callAs(grant.key, 'myco_spores', { op: 'save', type: 'discovery', content: 'the reviewer found a dangling index', ...args });
+    callAs(grant.key, 'myco_spores_write', { op: 'save', type: 'discovery', content: 'the reviewer found a dangling index', ...args });
 
   return { ...e, now, member, grant, callAs, memberCall, sporeRow, save };
 }
@@ -77,7 +77,7 @@ describe('an External Agent grant writes as itself', () => {
     const { grant, save, callAs, sqlite } = await setup();
     const older = (await save()).result;
     const newer = (await save({ content: 'the index is dangling on the successor too' })).result;
-    const resolved = await callAs(grant.key, 'myco_spores', { op: 'supersede', old_spore_id: older.id, new_spore_id: newer.id, reason: 'the newer read is the accurate one' });
+    const resolved = await callAs(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: older.id, new_spore_id: newer.id, reason: 'the newer read is the accurate one' });
     expect(resolved.result).toEqual({ old_spore: older.id, new_spore: newer.id, status: 'superseded' });
     expect(sqlite.query(`SELECT agent_id, author, action FROM resolution_events WHERE spore_id = ?`).get(older.id))
       .toEqual({ agent_id: grant.id, author: grant.id, action: 'supersede' });
@@ -106,9 +106,18 @@ describe('an External Agent grant writes as itself', () => {
   });
 
   it('names no session: a grant that sends one is told the session is not found, not that the tool is unknown', async () => {
-    const { grant, callAs } = await setup();
-    const named = await callAs(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', session_id: 'sess_1' });
+    const { grant, callAs, sqlite } = await setup();
+    const named = await callAs(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'x', session_id: 'sess_1' });
     expect({ error: named.error, ok: named.result.ok, reason: named.result.error }).toEqual({ error: undefined, ok: false, reason: 'session_id not found' });
+    // The tool that reads says which one saves, and saves nothing itself.
+    const misplaced = await callAs(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', agent_line: 'When saving, say so.' });
+    const unnamed = await callAs(grant.key, 'myco_spores_write', { type: 'gotcha', content: 'x' });
+    expect(unnamed.result).toEqual({ ok: false, code: 'invalid_input', error: expect.stringContaining('name an op, "save" or "supersede", and call myco_spores_write again') });
+    for (const args of [{ content: 7 }, { agent_line: 'When saving, run `x`.' }]) {
+      const repair = JSON.stringify((await callAs(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'x', ...args })).result);
+      expect([repair.includes('myco_spores_write'), /myco_spores(?!_write)/.test(repair)]).toEqual([true, false]);
+    }
+    expect([misplaced.result, sqlite.query('SELECT COUNT(*) AS n FROM spores').get()]).toEqual([{ ok: false, code: 'invalid_input', error: expect.stringContaining('belongs to myco_spores_write') }, { n: 0 }]);
   });
 
   it('cannot write a plan, and cannot read or write any Project but its own', async () => {
@@ -120,12 +129,12 @@ describe('an External Agent grant writes as itself', () => {
     const stored = () => ['projects', 'spores', 'plans'].map((table) => sqlite.query(`SELECT * FROM ${table} ORDER BY rowid`).all());
     const before = stored();
     for (const projectId of ['proj_2', 'proj_nowhere']) {
-      const foreign = await callAs(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', project: projectId });
+      const foreign = await callAs(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'x', project: projectId });
       expect(foreign.result).toEqual({ ok: false, code: 'invalid_input', error: 'Project not found' });
     }
     expect(stored()).toEqual(before);
 
-    const misnamed = await callAs(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'in its own project' }, { [PROJECT_HEADER]: 'proj_2' });
+    const misnamed = await callAs(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'in its own project' }, { [PROJECT_HEADER]: 'proj_2' });
     expect((await callAs(grant.key, 'myco_spores', { op: 'get', id: misnamed.result.id })).result.content).toBe('in its own project');
   });
 
@@ -145,7 +154,7 @@ describe('an External Agent grant writes as itself', () => {
     const { env, db, grant, callAs, sporeRow } = await setup();
     const successor = await rotateExternalGrant(db, { projectId: 'proj_1' }, grant.id, 'mem_machine_1', Date.now());
     expect((await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env)).status).toBe(401);
-    const written = await callAs(successor!.key, 'myco_spores', { op: 'save', type: 'decision', content: 'written after the rotation' });
+    const written = await callAs(successor!.key, 'myco_spores_write', { op: 'save', type: 'decision', content: 'written after the rotation' });
     expect(sporeRow(written.result.id)).toMatchObject({ agent_id: successor!.id, author: successor!.id });
   });
 });

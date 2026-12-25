@@ -5,7 +5,7 @@ import FROZEN_EXTERNAL from '../fixtures/retirement/external-tools.json';
 import { isRunTool, isWriteOp, PROJECT_PIVOT, RUN_TOOLS, SERVED_TOOLS, WRITE_OPS, type AnyTool, type ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
 import { MAX_PAGE } from '@myco-server-worker/read/scope.js';
-import { EXTERNAL_PROJECT_DESCRIPTION, EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_TOOLS, externalDefinitions, isExternalCall } from '@myco-server-worker/mcp/external.js';
+import { EXTERNAL_PROJECT_DESCRIPTION, EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_TOOLS, externalDefinitions, externalTool, isExternalCall, isExternalOffer } from '@myco-server-worker/mcp/external.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { ALWAYS_ALLOWED, RUN_TOOL_MAP, RUN_TOOL_REGISTRY, runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
@@ -64,7 +64,7 @@ describe('tool parity', () => {
     ];
     expect(narrowed.length).toBeGreaterThan(0);
     for (const d of narrowed) {
-      const declared = full.get(String(d.name));
+      const declared = full.get(externalTool(String(d.name)));
       expect({ tool: String(d.name), declared: declared !== undefined }).toEqual({ tool: String(d.name), declared: true });
       expect({ tool: String(d.name), properties: Object.keys(d.inputSchema.properties).sort() }).toEqual({ tool: String(d.name), properties: declared! });
     }
@@ -188,20 +188,21 @@ describe('tool parity', () => {
     for (const d of externalDefinitions()) {
       const op = d.inputSchema.properties.op as { enum?: readonly unknown[] } | undefined;
       const offered = op?.enum === undefined ? null : [...op.enum].sort();
+      const tool = externalTool(d.name), ops = [...EXTERNAL_TOOL_ALLOWLIST[tool]!].filter((name) => isExternalOffer(d.name, name)).sort();
       expect({ tool: d.name, offered, readOnly: d.annotations?.readOnlyHint })
-        .toEqual({ tool: d.name, offered: op?.enum === undefined ? null : [...EXTERNAL_TOOL_ALLOWLIST[d.name]].sort(), readOnly: ![...EXTERNAL_TOOL_ALLOWLIST[d.name]!].some((name) => isWriteOp(d.name as AnyTool, name)) });
-      if (d.name === 'myco_spores') expect([d, served.get(d.name)!].map((each) => each.annotations?.destructiveHint)).toEqual([false, true]);
+        .toEqual({ tool: d.name, offered: op?.enum === undefined ? null : ops, readOnly: !ops.some((name) => isWriteOp(tool as AnyTool, name)) });
+      if (d.name === 'myco_spores') expect([d, served.get(tool)!].map((each) => each.annotations?.destructiveHint)).toEqual([false, true]);
       // Read through the shared key: spelling it here would pass vacuously the
       // moment the key moved, which is the direction this narrowing fails in.
       const pivot = d.inputSchema.properties[EXCEPTED] as { description?: string } | undefined;
       expect({ tool: d.name, declared: pivot !== undefined, pivot: pivot?.description ?? null })
         .toEqual({ tool: d.name, declared: true, pivot: EXTERNAL_PROJECT_DESCRIPTION });
       // Every definition, served or member-side, carries the schema this reads.
-      const rest = (def: { annotations?: object; inputSchema: { properties: Record<string, unknown> } }): object => {
+      const rest = (def: { annotations?: object; inputSchema: { required?: readonly string[]; properties: Record<string, unknown> } }): object => {
         const { op: _op, [EXCEPTED]: _pivot, ...properties } = def.inputSchema.properties;
-        return { ...def, annotations: { ...def.annotations, readOnlyHint: null, destructiveHint: null }, inputSchema: { ...def.inputSchema, properties } };
+        return { ...def, ...(tool === 'myco_spores' ? { name: tool, description: null, inputRepair: null } : {}), annotations: { ...def.annotations, readOnlyHint: null, destructiveHint: null }, inputSchema: { ...def.inputSchema, required: tool === 'myco_spores' ? null : def.inputSchema.required, properties } };
       };
-      expect({ tool: String(d.name), rest: rest(d) }).toEqual({ tool: String(d.name), rest: rest(served.get(d.name)!) });
+      expect({ tool: String(d.name), rest: rest(d) }).toEqual({ tool: String(d.name), rest: rest(served.get(tool)!) });
     }
   });
 

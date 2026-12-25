@@ -15,6 +15,7 @@ import {
   sessions_sessionHeldByMachine as sessionHeldByMachine,
 } from '../read/catalog/sessions.js';
 import { EXTRACTION_TASK } from './task-catalogue.js';
+import { SPORE_WRITE_TOOL } from './tool-catalogue.js';
 import { AGENT_LINE_GUIDANCE } from './injection.js';
 import { nearSpores, SAVE_NEAR_MATCHES } from './spore-near-matches.js';
 import { USER_AGENT_ID } from '../constants.js';
@@ -85,12 +86,12 @@ const PROVENANCE_KINDS: ReadonlySet<string> = new Set(['pr', 'commit']);
 function agentLineOf(input: SporeWriteInput, principal: SporePrincipal): { ok: true; agentLine: string } | SporeWriteFailure {
   const admitted = admitAgentLine(input.agent_line);
   if ('error' in admitted) return failure(admitted.error + '. ' + AGENT_LINE_GUIDANCE);
-  const again = { tool: 'myco_spores', op: String(input.op) };
+  const again = { tool: principal.kind === 'grant' ? SPORE_WRITE_TOOL : 'myco_spores', op: String(input.op) };
   const notation = agentLineNotation(admitted.line);
-  if (notation !== null) return failure(`agent_line contains code notation ${JSON.stringify(notation)}; nothing was saved. Say the situation and guidance in plain words, keep the path, flag or symbol in the body, and call myco_spores op "${again.op}" again.`, again);
+  if (notation !== null) return failure(`agent_line contains code notation ${JSON.stringify(notation)}; nothing was saved. Say the situation and guidance in plain words, keep the path, flag or symbol in the body, and call ${again.tool} op "${again.op}" again.`, again);
   const taskState = principal.kind === 'run' ? agentLineTaskState(admitted.line) : null;
   return taskState === null ? { ok: true, agentLine: admitted.line }
-    : failure(`agent_line states the state of a task, ${JSON.stringify(taskState)}; nothing was saved. A branch to check or a pull request's merge status is wrong once the task ends. Write what stays true afterwards: the situation and its lesson, with any branch or pull request only in content as where it was observed, and call myco_spores op "${again.op}" again; when no lesson remains, save nothing.`, again);
+    : failure(`agent_line states the state of a task, ${JSON.stringify(taskState)}; nothing was saved. A branch to check or a pull request's merge status is wrong once the task ends. Write what stays true afterwards: the situation and its lesson, with any branch or pull request only in content as where it was observed, and call ${again.tool} op "${again.op}" again; when no lesson remains, save nothing.`, again);
 }
 const COMMIT_REF = new RegExp(`^[0-9a-f]{${COMMIT_REF_MIN_CHARS},${COMMIT_REF_MAX_CHARS}}$`);
 

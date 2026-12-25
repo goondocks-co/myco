@@ -15,7 +15,7 @@ import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } fr
 import { revisionHeaders } from '../settings-revision.ts';
 import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
-import { confined, reportRepository, standing, type PersonaName } from './personas.ts';
+import { confined, reportRepository, standing, toolNamed, type PersonaName } from './personas.ts';
 import type { Ask, Asked } from './values.ts';
 import { agentTest, cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, testsLogins, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
 
@@ -53,7 +53,7 @@ const ANY = { projects: 'one' } as Case;
 const project = (asked: Asked): string => `/api/projects/${asked.project}`;
 const revised = (asked: Asked, path: string, body: unknown): Promise<Ask> => revisionHeaders(asked.target, path, body).then(headers => ({ headers, body }));
 /** A note saved in the Project, for a request that retires, replaces or erases one. */
-const note = async (asked: Asked): Promise<string> => String((await mcp(asked.persona.name === 'run' ? in_(asked) : by(asked), 'myco_spores', { op: 'save', type: 'gotcha', content: `A note ${crypto.randomUUID()} to act on`, agent_line: 'When a note is acted on, read it again.' })).id);
+const note = async (asked: Asked): Promise<string> => String((await mcp(asked.persona.name === 'run' ? in_(asked) : by(asked), toolNamed(asked.persona, 'myco_spores', 'save'), { op: 'save', type: 'gotcha', content: `A note ${crypto.randomUUID()} to act on`, agent_line: 'When a note is acted on, read it again.' })).id);
 const noted = async (asked: Asked): Promise<Needed> => ({ sporeId: await note(asked) });
 /** A session with one prompt, for a request that ends, titles or deletes one. */
 async function prompted(asked: Asked, target = in_(asked)): Promise<Needed & { sessionId: string }> {

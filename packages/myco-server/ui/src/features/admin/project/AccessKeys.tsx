@@ -5,6 +5,7 @@ import {
 import { cn } from '../../../lib/cn';
 import { PROJECT_SETTINGS_ANCHORS } from '../../../routes/nav';
 import { AdminSection, RowCard } from '../AdminFrame';
+import { KEY_DAYS_START, keyDaysValid, KeyLifetime } from '../KeyLifetime';
 import { useMemberNames } from '../members';
 import type { GrantRow } from '../wire';
 import { keyLive, keyName, keyRefusal, keyWords, useGrantActions, useGrants } from './access-keys';
@@ -24,7 +25,8 @@ export function KeyOnce({ keyValue }: { keyValue: string }) {
         </div>
       </div>
       <CommandBlock caption="The agent reaches this server at:" command={`${window.location.origin}/mcp`} />
-      <p className="t-small text-muted">Give the agent this address, and the key to send as its bearer token. The key is not shown again; you can replace or revoke it here at any time.</p>
+      <CommandBlock caption="If it asks for the Authorization header, give it all of this:" command={`Bearer ${keyValue}`} />
+      <p className="t-small text-muted">Give the agent this address and the key. For GitHub Copilot, save the whole Authorization value as the secret. The key is not shown again; you can replace or revoke it here at any time.</p>
     </div>
   );
 }
@@ -61,6 +63,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
   const nameOf = useMemberNames();
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState('');
+  const [days, setDays] = useState(KEY_DAYS_START);
   const [addError, setAddError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ title: string; key: string } | null>(null);
   const [rotating, setRotating] = useState<GrantRow | null>(null);
@@ -70,7 +73,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
   const now = Date.now();
 
   // Closing forgets the key: the page's own state and the mutations that answered it.
-  const closeAdd = () => { setAdding(false); setRevealed(null); setLabel(''); setAddError(null); actions.mint.reset(); actions.rotate.reset(); };
+  const closeAdd = () => { setAdding(false); setRevealed(null); setLabel(''); setDays(KEY_DAYS_START); setAddError(null); actions.mint.reset(); actions.rotate.reset(); };
   const list = grants.data?.grants ?? [];
   const live = list.filter(keyLive);
   const ended = list.filter((g) => !keyLive(g));
@@ -95,7 +98,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
                       key={grant.id}
                       grant={grant}
                       words={keyWords(grant, nameOf, now)}
-                      onRotate={() => { setRotateError(null); setRotating(grant); }}
+                      onRotate={() => { setRotateError(null); setDays(KEY_DAYS_START); setRotating(grant); }}
                       onRevoke={() => { setRevokeError(null); setRevoking(grant); }}
                     />
                   ))}
@@ -128,7 +131,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
                 e.preventDefault();
                 setAddError(null);
                 const name = label.trim();
-                actions.mint.mutate(name === '' ? null : name, {
+                actions.mint.mutate({ label: name === '' ? null : name, days: Number(days) }, {
                   onSuccess: (r) => setRevealed({ title: 'Access key ready', key: r.key }),
                   onError: (err) => setAddError(keyRefusal(err)),
                 });
@@ -144,6 +147,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
                 placeholder="review bot"
                 onChange={(e) => setLabel(e.target.value)}
               />
+              <KeyLifetime id="access-key-days" days={days} onChange={setDays} />
               {addError !== null && <p role="alert" className="t-small text-bad">{addError}</p>}
               <DialogFooter>
                 <Button variant="ghost" onClick={closeAdd}>Cancel</Button>
@@ -161,15 +165,18 @@ export function AccessKeys({ projectId }: { projectId: string }) {
         description="Myco makes a new key, and the current one stops working at once: the agent can’t read this project until you give it the new key. You see the new key only once. Its name and the notes it left stay."
         confirmLabel="Make a new key"
         pending={actions.rotate.isPending}
+        confirmDisabled={!keyDaysValid(days)}
         error={rotateError}
         onConfirm={() => {
           if (rotating === null) return;
-          actions.rotate.mutate(rotating.id, {
+          actions.rotate.mutate({ grantId: rotating.id, days: Number(days) }, {
             onSuccess: (r) => { setRotating(null); setRevealed({ title: 'New access key', key: r.key }); setAdding(true); },
             onError: (err) => setRotateError(keyRefusal(err)),
           });
         }}
-      />
+      >
+        <KeyLifetime id="access-key-new-days" days={days} onChange={setDays} />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={revoking !== null}

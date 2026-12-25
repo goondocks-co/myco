@@ -97,10 +97,10 @@ describe('a tool write whose authority ended after its authorization', () => {
       const server = createServer({ now: () => clock, sourceOf: () => '127.0.0.1', fetchImpl: fetch });
       const grant = await issueExternalGrant(r.fixture.db, { projectId: 'proj_1' }, 'key', 'mem_machine_1', NOW);
       const { project: _project, ...input } = SAVE;
-      for (const [credential, args] of [[grant.key, input], [(await memberToken(r)).token, SAVE]] as const) {
+      for (const [credential, name, args] of [[grant.key, 'myco_spores_write', input], [(await memberToken(r)).token, 'myco_spores', SAVE]] as const) {
         Object.assign(r.state, { saw: false, fired: false, change: () => { clock = NOW + 365 * 86_400_000; } });
         clock = NOW;
-        const response = await server.handleRequest(memberPost(credential, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores', arguments: args } }, '/mcp', { [PROJECT_HEADER]: '' }), r.fixture.serverEnv);
+        const response = await server.handleRequest(memberPost(credential, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, '/mcp', { [PROJECT_HEADER]: '' }), r.fixture.serverEnv);
         expect(await response.json()).toMatchObject({ result: { structuredContent: { result: { ok: false, code: 'tool_call_failed', error: expect.stringContaining('Nothing was saved') } } } });
       }
       expect(spores(r)).toBe(0);
@@ -118,7 +118,7 @@ describe('a tool write whose authority ended after its authorization', () => {
         const grant = await issueExternalGrant(r.fixture.db, { projectId: 'proj_1' }, 'key', 'mem_machine_1', NOW);
         r.state.change = change(grant.id);
         const { project: _project, ...input } = SAVE;
-        const call = callTool(grantCaller(r, grant.id), 'myco_spores', input);
+        const call = callTool(grantCaller(r, grant.id), 'myco_spores_write', input);
         await expect(call).rejects.toMatchObject({ code: 'tool_call_failed', message: expect.stringContaining('access key') });
         expect(r.state.fired).toBe(true);
         expect(spores(r)).toBe(0);

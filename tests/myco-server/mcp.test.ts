@@ -555,7 +555,7 @@ async function grantSetup(opts: Parameters<typeof sqliteEnv>[0] = {}) {
 }
 
 describe('POST /mcp over an External Agent grant', () => {
-  it('lists the six tools as the member side declares them, narrowed to the ops it answers, and answers every allowlisted read in the member-side shape', async () => {
+  it('lists its tools as the member side declares them, narrowed to the ops it answers, and answers every allowlisted read in the member-side shape', async () => {
     const { env, db, grant, callAs, memberCall } = await grantSetup();
     const listed = await (await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env)).json() as any;
     expect({ names: listed.result.tools.map((t: any) => t.name).sort(), tools: listed.result.tools }).toEqual({ names: [...EXTERNAL_TOOLS].sort(), tools: externalDefinitions().map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: d.annotations })) });
@@ -713,8 +713,8 @@ describe('POST /mcp over an External Agent grant', () => {
     try {
       await callAs(grant.key, 'myco_<script>', {});
       await callAs(grant.key, 'myco_spores', { op: 'consolidate' });
-      await callAs(grant.key, 'myco_spores', { op: 'save', content: 'x', type: 'gotcha' });
-      await callAs(grant.key, 'myco_spores', { op: 'save', content: 'x', type: 'gotcha', session_id: 'sess_any' });
+      await callAs(grant.key, 'myco_spores_write', { op: 'save', content: 'x', type: 'gotcha', agent_line: 'When saving, say so.' });
+      await callAs(grant.key, 'myco_spores_write', { op: 'save', content: 'x', type: 'gotcha', agent_line: 'When saving, say so.', session_id: 'sess_any' });
     } finally {
       console.log = original;
     }

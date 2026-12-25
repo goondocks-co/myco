@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 import worker from '@myco-server-worker/index.js';
-import { RUN_TOOLS, SERVED_TOOLS } from '@myco-server-worker/core/tool-catalogue.js';
+import { RUN_TOOLS, SERVED_TOOLS, SPORE_WRITE_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
 import { COMMANDS, helpForCommand } from '@myco/cli/command-registry.js';
 import { MEMBER_COMMANDS } from '@myco/cli/member.js';
 import { scanForContamination } from '@myco/skills/contamination.js';
@@ -169,7 +169,7 @@ it('links all seven project skills cleanly for Claude Code and Cline and holds p
 
 it('holds every packaged and project skill to registered CLI commands, subcommands, flags and existing tools', async () => {
   const cli = await buildCliSurface();
-  const served = new Set<string>(SERVED_TOOLS), projectTools = new Set<string>([...SERVED_TOOLS, ...RUN_TOOLS]);
+  const served = new Set<string>([...SERVED_TOOLS, SPORE_WRITE_TOOL]), projectTools = new Set<string>([...served, ...RUN_TOOLS]);
   expect([
     ...markdownFilesIn(SKILLS_ROOT).flatMap((rel) => cliAndToolViolations(`packages/myco/skills/${rel}`, fs.readFileSync(path.join(SKILLS_ROOT, rel), 'utf8'), cli, served)),
     ...markdownFilesIn(PROJECT_SKILLS_ROOT).flatMap((rel) => cliAndToolViolations(`.agents/skills/${rel}`, fs.readFileSync(path.join(PROJECT_SKILLS_ROOT, rel), 'utf8'), cli, projectTools)),

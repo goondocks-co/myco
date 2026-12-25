@@ -30,11 +30,12 @@ export function parseJsonObject(body: string): Record<string, unknown> | null {
   return decoded.form === 'object' ? decoded.fields : null;
 }
 
-/** A request body read once: an object with its fields, other JSON, or text that is not JSON. */
-export type DecodedBody = { form: 'object'; fields: Record<string, unknown> } | { form: 'json' | 'text' };
+/** A request body read once: an object with its fields, other JSON, text that is not JSON, or none. */
+export type DecodedBody = { form: 'object'; fields: Record<string, unknown> } | { form: 'json' | 'text' | 'none' };
 export type BodyForm = DecodedBody['form'];
 
 export function decodeBody(body: string): DecodedBody {
+  if (body.trim() === '') return { form: 'none' };
   let parsed: unknown;
   try { parsed = JSON.parse(body); } catch { return { form: 'text' }; }
   return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { form: 'object', fields: parsed as Record<string, unknown> } : { form: 'json' };

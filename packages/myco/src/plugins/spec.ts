@@ -97,6 +97,6 @@ export const AGENT_PLUGINS_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plu
  */
 export const ACCESS_KEY_COSTS: readonly string[] = [
   'It reaches one project. Working across several means one key, and one plugin configuration, per project.',
-  'It expires. Ninety days by default, and up to a year if your administrator sets a longer window. When it lapses the tools stop answering and a new key has to be pasted in.',
+  'It expires. A key lasts a year unless whoever made it chose less. When it lapses the tools stop answering and a new key has to be pasted in.',
   'Only a deployment administrator can mint one. It comes from the deployment dashboard; the plugin cannot request its own.',
 ];

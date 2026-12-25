@@ -1,4 +1,5 @@
 import { publishFixture, uuid } from './helpers/fixtures.js';
+import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { expect, it } from 'bun:test';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
@@ -10,7 +11,6 @@ import {
   TELEMETRY_SPAN_LIMIT,
   TELEMETRY_FUTURE_MS,
   TELEMETRY_MATCH_WAIT_MS,
-  TELEMETRY_RETENTION_MS,
   TELEMETRY_REQUEUE_PAGE,
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
@@ -185,7 +185,7 @@ it('stores an export whole or not at all when its key ends at any point of the r
   const f = await fixture(), { sqlite } = f.e;
   const stored = () => [sqlite.query('SELECT COUNT(*) AS spans FROM telemetry_spans').get(), sqlite.query('SELECT accepted,rejected FROM telemetry_counts').all(), sqlite.query('SELECT last_used_at FROM telemetry_keys').get()];
   const nothing = stored(), whole = [{ spans: 1 }, [{ accepted: 1, rejected: 1 }], { last_used_at: NOW }];
-  const ends = [() => sqlite.run(`UPDATE telemetry_keys SET revoked_at=${NOW}`), () => sqlite.run('UPDATE telemetry_keys SET rotated_to=id'), () => f.advance(NOW + TELEMETRY_MATCH_WAIT_MS * 20)];
+  const ends = [() => sqlite.run(`UPDATE telemetry_keys SET revoked_at=${NOW}`), () => sqlite.run('UPDATE telemetry_keys SET rotated_to=id'), () => f.advance(NOW + KEY_DAYS.default * 86_400_000)];
   const undo = () => {
     f.advance(NOW);
     for (const reset of ['DELETE FROM telemetry_spans', 'DELETE FROM telemetry_counts', 'UPDATE telemetry_keys SET last_used_at=NULL,revoked_at=NULL,rotated_to=NULL']) sqlite.run(reset);
@@ -207,7 +207,7 @@ it('stores an export whole or not at all when its key ends at any point of the r
   }
   f.env.db = f.e.db;
   // A rotation still arriving when its key ends finds no live key to rotate.
-  const late = new ReadableStream<Uint8Array>({ pull: (c) => { f.advance(NOW + TELEMETRY_RETENTION_MS * 4); c.enqueue(new TextEncoder().encode('{}')); c.close(); } }, { highWaterMark: 0 });
+  const late = new ReadableStream<Uint8Array>({ pull: (c) => { f.advance(NOW + KEY_DAYS.default * 86_400_000); c.enqueue(new TextEncoder().encode('{}')); c.close(); } }, { highWaterMark: 0 });
   expect((await f.owner(`/api/telemetry/keys/${f.id}/rotate`, late)).status).toBe(404);
   // The store's clock ends a key as well: it expired there an hour ago, and this server's clock is two hours behind.
   f.advance(Date.now() - 7_200_000);

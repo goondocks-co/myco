@@ -2,9 +2,9 @@
  * The external surface: what an External Agent grant may call.
  *
  * An explicit per-(tool, op) allowlist, never a tool-name filter and never a
- * `readOnlyHint` denylist. Six tool names of project-scoped reads, plus the two
- * spore writes a grant records its findings through — `save` and `supersede`,
- * each attributed to the grant itself (`auth/grants.ts`). `consolidate` and
+ * `readOnlyHint` denylist. Six tool names of project-scoped reads, plus one that
+ * holds the two spore writes a grant records its findings through — `save` and
+ * `supersede`, each attributed to the grant itself (`auth/grants.ts`). `consolidate` and
  * `obsolete` are absent: both move rows a grant did not write. No plan write
  * exists here at all.
  *
@@ -16,7 +16,9 @@
  * A view over the registry: nothing here resolves an op or dispatches a call.
  * Fails closed: a (tool, op) not listed does not exist on this surface.
  */
-import { isWriteOp, NO_OP, PROJECT_PIVOT, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
+import { isServedTool, isWriteOp, NO_OP, PROJECT_PIVOT, SPORE_WRITE_TOOL, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
+import { opOf } from './registry.js';
+import type { ToolInput } from './validate.js';
 import { TOOL_DEFINITIONS, offeringOps, type ToolDefinition } from './definitions.js';
 
 /** The op key of a tool without an op concept; the registry resolves such a tool to the same key. */
@@ -32,7 +34,28 @@ export const EXTERNAL_TOOL_ALLOWLIST: Readonly<Record<string, ReadonlySet<string
 };
 
 /** The tool names the surface advertises. */
-export const EXTERNAL_TOOLS: readonly string[] = Object.keys(EXTERNAL_TOOL_ALLOWLIST);
+export const EXTERNAL_TOOLS: readonly string[] = [...Object.keys(EXTERNAL_TOOL_ALLOWLIST), SPORE_WRITE_TOOL];
+
+/** The registry's tool behind a name the surface advertises. */
+export const externalTool = (name: string): string => name === SPORE_WRITE_TOOL ? 'myco_spores' : name;
+/** Whether a spore op goes to the tool that writes. */
+const sporeWrite = (op: string): boolean => isWriteOp('myco_spores', op);
+
+/** The op an external call resolves to: the tool that writes has no default. */
+export const externalOp = (name: string, input: ToolInput): string => name === SPORE_WRITE_TOOL && typeof input.op !== 'string' ? NO_OP : opOf(externalTool(name) as ServedTool, input);
+
+/** True when a grant may call the advertised `name` for `op`. */
+export function isExternalOffer(name: string, op: string): boolean {
+  const tool = externalTool(name);
+  return isServedTool(tool) && isExternalCall(tool, op) && (tool !== 'myco_spores' || sporeWrite(op) === (name === SPORE_WRITE_TOOL));
+}
+
+/** The call to make instead, where the surface answers a spore op under its other name. */
+export function externalElsewhere(name: string, op: string): string | null {
+  if (name === SPORE_WRITE_TOOL && op === NO_OP) return `Nothing was done: name an op, "save" or "supersede", and call ${SPORE_WRITE_TOOL} again.`;
+  if (externalTool(name) !== 'myco_spores' || !isExternalCall('myco_spores', op)) return null;
+  return `Nothing was done: over an access key, op "${op}" belongs to ${sporeWrite(op) ? SPORE_WRITE_TOOL : 'myco_spores'}. Make the same call there.`;
+}
 
 /** True when `(tool, op)` — the op as the registry resolved it — is on the surface. */
 export function isExternalCall(tool: ServedTool, op: string): boolean {
@@ -74,7 +97,20 @@ export function narrowDefinitions(
   });
 }
 
+const SPORE_READ_DESCRIPTION = 'Read durable knowledge spores: decisions, gotchas, fixes and discoveries, with the reasons behind them. op: "get" returns one in full by id, such as an id myco_search found. op: "list" (default) returns one page, newest first, by status or type, with has_more and the cursor of the next page. To find spores by what they say, call myco_search with type "spore". This tool never writes.';
+const SPORE_WRITE_DESCRIPTION = 'Record what you found as a durable spore, signed with this access key\'s name. op: "save" needs type, content and agent_line, and answers near_matches, the closest active spores. op: "supersede" marks old_spore_id as replaced by new_spore_id: use it when a near match already holds the same lesson. You hold no session, so cite the pull request or commit with provenance_kind and provenance_ref.';
+
 /** The definitions the external surface lists. */
 export function externalDefinitions(): ToolDefinition[] {
-  return narrowDefinitions(TOOL_DEFINITIONS, EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_PROJECT_DESCRIPTION);
+  const offered = (sporeOps: ReadonlySet<string>) =>
+    narrowDefinitions(TOOL_DEFINITIONS, { ...EXTERNAL_TOOL_ALLOWLIST, myco_spores: sporeOps }, EXTERNAL_PROJECT_DESCRIPTION);
+  const ops = [...EXTERNAL_TOOL_ALLOWLIST.myco_spores!];
+  const writes = offered(new Set(ops.filter(sporeWrite))).filter((d) => d.name === 'myco_spores');
+  return [
+    ...offered(new Set(ops.filter((op) => !sporeWrite(op)))).map((d) => d.name === 'myco_spores' ? { ...d, description: SPORE_READ_DESCRIPTION } : d),
+    ...writes.map((d) => ({
+      ...d, name: SPORE_WRITE_TOOL, description: SPORE_WRITE_DESCRIPTION, inputRepair: d.inputRepair?.replace('myco_spores', SPORE_WRITE_TOOL),
+      inputSchema: { ...d.inputSchema, required: ['op'], properties: { ...d.inputSchema.properties, op: { ...d.inputSchema.properties.op!, description: 'Operation; required' } } },
+    })),
+  ];
 }

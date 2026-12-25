@@ -278,7 +278,7 @@ export const handleSetPlanStatus = projectCommand('planStatus', ({ params, form,
   const sessionId = sessionIdParam(params.sessionId);
   if (sessionId === null) return notFound();
   const edit = typeof status === 'string' && WRITABLE_PLAN_STATUSES.has(status) ? { status }
-    : { refusal: form === 'text' ? 'status is required' : PLAN_STATUS_MESSAGE };
+    : { refusal: form === 'json' ? PLAN_STATUS_MESSAGE : 'status is required' };
   return { sessionId, planKey: params.planKey, edit };
 }, result => result === null ? notFound() : 'refusal' in result ? badRequest(result.refusal) : ok(result));
 

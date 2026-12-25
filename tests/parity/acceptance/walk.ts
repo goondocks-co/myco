@@ -3,7 +3,7 @@ import { NO_OP } from '@myco-server-worker/core/tool-catalogue.js';
 import { THE_SAME_EVERYWHERE, unserved, UPLOADERS_ALONE, type Case } from './cases.ts';
 import { type Answer, carried, differences, headersOf, mayMove, onlyBusy, recounted, succeeded, summary, unnamed, type Window } from './compare.ts';
 import type { Coverage } from './coverage.ts';
-import { confined, declaredRefusal, presents, type Persona } from './personas.ts';
+import { confined, declaredRefusal, presents, toolNamed, type Persona } from './personas.ts';
 import { ROUTE_ASKS, TOOL_ASKS, valuesOf, type Ask, type Asked } from './values.ts';
 import { DAY, type Deployment, type Held } from './worlds.ts';
 import type { ParityTarget } from '../harness.ts';
@@ -45,7 +45,7 @@ export async function send(entry: Case, asked: Asked, ask: Ask, cursor?: string)
   const names = entry.route?.auth === 'session' ? persona.session! : persona.bearer!(project, entry);
   const headers = { ...names, 'cf-connecting-ip': address(), origin: target.url, 'content-type': 'application/json', ...ask.headers, ...(begun.cookie === undefined ? {} : { cookie: begun.cookie }) };
   const body = entry.tool === undefined ? ask.bytes ?? (ask.body === undefined ? undefined : JSON.stringify(cursor === undefined ? ask.body : { ...ask.body as object, cursor }))
-    : JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: entry.tool.name, arguments: { project, ...(entry.tool.op === NO_OP ? {} : { op: entry.tool.op }), ...ask.args, ...(cursor === undefined ? {} : { cursor }) } } });
+    : JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: toolNamed(persona, entry.tool.name, entry.tool.op), arguments: { project, ...(entry.tool.op === NO_OP ? {} : { op: entry.tool.op }), ...ask.args, ...(cursor === undefined ? {} : { cursor }) } } });
   const method = entry.route?.method ?? 'POST';
   const response = await paced(() => fetch(`${target.url}${path}${query.size === 0 ? '' : `?${query}`}`, { method, headers, redirect: 'manual', ...(method === 'GET' ? {} : { body: body ?? '{}' }) }));
   const bytes = new Uint8Array(await response.arrayBuffer()), text = new TextDecoder().decode(bytes);

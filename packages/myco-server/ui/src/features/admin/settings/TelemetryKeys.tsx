@@ -1,4 +1,3 @@
-import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,6 +6,7 @@ import { Button, CommandBlock, ConfirmDialog, Dialog, DialogContent, DialogFoote
 import { deleteJson, fetchJson, postJson } from '../../../lib/api';
 import { formatCount, formatNumber } from '../../../lib/format';
 import { live } from '../../../lib/live';
+import { KEY_DAYS_START, KeyLifetime } from '../KeyLifetime';
 import { ConnectionRow } from './ConnectionRow';
 
 type TelemetryKey = TelemetryKeyList['keys'][number];
@@ -129,7 +129,7 @@ export function TelemetryRows({ endpoint, keys, retentionDays }: TelemetryKeyLis
 /** Names a new telemetry key, then shows its address and header once. The key is held only while this form is open. */
 export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDone: () => void }) {
   const client = useQueryClient();
-  const [days, setDays] = useState(String(KEY_DAYS.default));
+  const [days, setDays] = useState(KEY_DAYS_START);
   const issue = useMutation({
     gcTime: 0,
     mutationFn: (label: string) => prior
@@ -157,8 +157,7 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
         : <>
           <label className="t-small text-muted" htmlFor="telemetry-key-name">Name it after the launcher</label>
           <Input id="telemetry-key-name" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} />
-          <label className="t-small text-muted" htmlFor="telemetry-key-days">Lifetime in days ({KEY_DAYS.min}–{KEY_DAYS.max})</label>
-          <Input id="telemetry-key-days" type="number" min={KEY_DAYS.min} max={KEY_DAYS.max} required value={days} onChange={event => setDays(event.target.value)} />
+          <KeyLifetime id="telemetry-key-days" days={days} onChange={setDays} />
         </>}
       {issue.error && <ErrorState error={issue.error} />}
       <DialogFooter>

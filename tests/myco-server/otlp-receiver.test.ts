@@ -117,7 +117,7 @@ describe('OpenTelemetry receiver', () => {
     ).toBe(200);
     expect(await f.keys()).toEqual([
       expect.objectContaining({
-        label: 'test sender', ttlDays: 90, expiresAt: NOW + 90 * KEY_DAY_MS, rotatedTo: null,
+        label: 'test sender', ttlDays: 365, expiresAt: NOW + 365 * KEY_DAY_MS, rotatedTo: null,
         lastUsedAt: NOW,
         accepted: 3,
         rejected: 0,

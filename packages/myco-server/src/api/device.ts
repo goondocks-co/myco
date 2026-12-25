@@ -2,7 +2,7 @@ import { administration, enrollmentOperation } from '../auth/operation-handler.j
 import { deviceAnswer, deviceError, deviceUserCode, metadata, type RunnerRegistration } from '../auth/device.js';
 import { ENROLLMENT_IDENTITY_PATTERN } from '../auth/enrollment.js';
 import { RUNNER_NAME_PATTERN, RUNNER_TOKEN_PATTERN } from '../auth/runners.js';
-import { badRequest, type DecodedBody } from './scope.js';
+import { badRequest, type BodyForm, type DecodedBody } from './scope.js';
 
 /** `POST /auth/device/start`: a machine asks a person to answer for it. */
 export const handleDeviceStart = enrollmentOperation('startDevice', (body) => {
@@ -37,7 +37,7 @@ export const handleRunnerDeviceStart = enrollmentOperation('startRunner', (body)
 export const handleRunnerDevicePoll = enrollmentOperation('pollRunner', polled, deviceAnswer);
 
 /** Every device decision names its request by the code the person typed. */
-export const namedDevice = (body: { form: 'object'; fields: Readonly<Record<string, unknown>> } | { form: 'json' | 'text' }): { userCode: string } | Response => {
+export const namedDevice = (body: { form: 'object'; fields: Readonly<Record<string, unknown>> } | { form: Exclude<BodyForm, 'object'> }): { userCode: string } | Response => {
   const userCode = deviceUserCode(body.form === 'object' ? body.fields : null);
   return userCode instanceof Response ? userCode : { userCode };
 };

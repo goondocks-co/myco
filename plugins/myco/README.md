@@ -22,7 +22,7 @@ Your client asks for two values the first time it loads the plugin:
 ## What the access key costs
 
 - It reaches one project. Working across several means one key, and one plugin configuration, per project.
-- It expires. Ninety days by default, and up to a year if your administrator sets a longer window. When it lapses the tools stop answering and a new key has to be pasted in.
+- It expires. A key lasts a year unless whoever made it chose less. When it lapses the tools stop answering and a new key has to be pasted in.
 - Only a deployment administrator can mint one. It comes from the deployment dashboard; the plugin cannot request its own.
 
 Installing the binary replaces the key with a credential of your own, which is the other reason to finish setup.

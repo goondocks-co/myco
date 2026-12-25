@@ -1,3 +1,5 @@
+import { SPORE_WRITE_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
+import { isExternalOffer } from '@myco-server-worker/mcp/external.js';
 import { expect } from 'bun:test';
 import type { Action, SubjectKind } from '@myco-server-worker/auth/policy.js';
 import { RUN_TOOL_MAP } from '@myco-server-worker/mcp/run-allowlist.js';
@@ -9,6 +11,10 @@ import type { Standing } from '../owner-review/stop-race.ts';
 import { actionsOf, type Case } from './cases.ts';
 import { sandboxOf } from './sandboxes.ts';
 import { posted, rootKey, signIn, type Deployment, type Task, type Work } from './worlds.ts';
+
+/** The name a persona calls a tool by: over an access key, a note is saved and superseded by a tool of its own. */
+export const toolNamed = (persona: Pick<Persona, 'name'>, tool: string, op: string): string =>
+  persona.name === 'access key' && tool === 'myco_spores' && isExternalOffer(SPORE_WRITE_TOOL, op) ? SPORE_WRITE_TOOL : tool;
 
 export type PersonaName = 'owner' | 'administrator' | 'member' | 'removed member' | 'bound credential' | 'access key' | 'run' | 'runner' | 'telemetry sender' | 'anyone';
 
