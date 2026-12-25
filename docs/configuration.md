@@ -4,7 +4,7 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 ## Settings
 
-**Settings** has seven sections for the whole server. The first six hold the few things an administrator decides; everything else is under **Advanced**, with defaults that work untouched.
+**Settings** has eight sections for the whole server. The first seven hold the few things an administrator decides; everything else is under **Advanced**, with defaults that work untouched.
 
 ### Agents
 
@@ -37,6 +37,21 @@ An entry reads **Not tried yet** until it has been tested or has done a job. A l
 
 **Search** sets the embedding provider and model that finding things by meaning reads with. Cloudflare servers default to Workers AI, a local server matches words until one is configured, and changing the model rebuilds search in the background while it stays available.
 
+### Decisions
+
+Myco makes some small judgments with a decision model: a small, fast model that answers a yes-or-no question about a text. Two are made this way, each with its own switch. Until you choose, both are on only where a **TypeSafe key** is stored.
+
+- **Put the best search result first**: when you or an agent searches, Myco checks the first 20 results and moves up the ones that answer the question.
+- **Spot a note that is already there**: when an agent saves a note, Myco says which of the closest notes already says the same thing. It never changes or removes a note.
+
+Under each switch is what it did in the last 24 hours, and how it did when it was tested.
+
+**What Myco decided** lists each decision for 14 days. **Show why** gives the results or notes it compared and how likely the model found each. Call a decision **Right** or **Wrong**; for a search you called wrong, choose which result should have been first. Choosing the same answer again takes it back. The decisions you answer are kept as tests until then. They stay on your server, and an answer never changes a note or a search by itself.
+
+**What your answers show** says how often you called each model's decisions right, once you have answered 20.
+
+**Decision models** lists the models in the order Myco asks them. If the first can't answer, the next takes over, and Health says so. **Move first** changes the order. **Try it on your answers** asks a model the decisions you answered and compares it with the model that made them, so you can see the difference before you switch. Each question it asks costs what that model costs. A Cloudflare server can use Clef on its own Workers AI; Jev needs a TypeSafe key. A local server with no key has no decision model, and searches and saves work without one. The list also says what text leaves the server and to whom, the measured thresholds and the cost.
+
 ### Connections
 
 **Every login and key** lists each login an agent uses, with what uses it, who pays, when it last worked and **Replace**, which is the same tested step as on **Agents**; then each key for quick jobs, search and decision models. **What else is connected** lists **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up) and each telemetry key. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A login for an agent is added on **Agents**. A telemetry key's row shows its expiry date, how to rotate a live key and how a launcher uses it. Rotation and expiry stop intake and preserve reports for 30 days from receipt. The row shows when the key ended until its data ages out. Confirming **Remove** deletes the reports and the key. See [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
@@ -51,7 +66,7 @@ On a Cloudflare server the limit comes from your plan, which Cloudflare does not
 
 ### Advanced
 
-Eight folded groups, each with one line on what it holds and whether anything in it was changed, by whom and when. A link to a group, or to a setting inside one, opens it.
+Seven folded groups, each with one line on what it holds and whether anything in it was changed, by whom and when. A link to a group, or to a setting inside one, opens it.
 
 - **Pace**: **Size of each job** (small, medium or large, which decides the model it runs on) and **Overrides for each task**, which can choose a different agent, size, model, effort or schedule for one task (a model named there needs an agent beside it); how long projects count as active, when a quiet session is ready for a title, how often release tracking checks what shipped; **Tasks at once**, **Runs of one task at once** (2 across all projects by default) and **Runs of one task per hour**, where further runs queue; and the code map's **Update every** and **Paths left out**. Automatic code map updates need **Work without being asked** on, a connected repository and a ready runner.
 - **What sessions are given**: **Session-start instructions** (one shared template, up to 4 KB; Myco's standard text until you write your own), injection at session or subagent start, spores and plans with prompts, and the planning reminder. **Items per prompt** shares its count between spores and plans; a 300-token budget can serve fewer.
@@ -59,7 +74,6 @@ Eight folded groups, each with one line on what it holds and whether anything in
 - **How long things are kept**: **Keep captured event text in the database for** (30 days by default; the text of older events moves into verified archive storage; raw transcripts are always kept in file storage) and how long task records are kept. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.
 - **Backups**: **Exports**, with **Create export**, download, pin and **Import…**, then automatic recovery and how it is doing, then the interval and retained recovery copies. A local server writes verified recovery copies while it keeps serving; on a Cloudflare server a scheduled backup pauses the dashboard while it runs, so automatic backups start off there. For operator commands, see [Run your own Myco](self-hosting.md).
 - **Upkeep**: search upkeep over the last day and the sources search by meaning passes over, housekeeping with **Run housekeeping now**, and the store checks with **Run now** and what each last found, then **Store check schedule** (automatic optimization and integrity checks). A check that found a problem also appears in Health's **What needs you**.
-- **Decision models** are small models that answer a yes-or-no question about a text with a probability. Nothing in this release asks them yet. With a **TypeSafe key** stored, Jev answers; without one, or while Jev is held, a Cloudflare server uses Clef on its own Workers AI. A local server with no key has none, and nothing waits for it. The entry says which one answers and why, what text leaves the server and to whom, the measured thresholds and the cost. A provider that refuses its key or stops answering is held and shown in Health; Myco asks it again by itself.
 - **Owner actions**: transferring ownership of the server, and, for the owner, claiming raw data with no recorded uploader.
 
 Access keys for external agents are in each project's settings; see [External agents](external-agents.md).

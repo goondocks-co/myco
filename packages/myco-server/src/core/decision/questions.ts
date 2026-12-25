@@ -1,4 +1,4 @@
-import type { DecisionProvider, DecisionRefusal, DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import { decisionProvider, decisionUse, type DecisionProvider, type DecisionRefusal, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
 import type { ServerMask } from '../adapters.js';
 
 /** How much of a text is sent: its start, and its end where `tail` is above zero. */
@@ -9,9 +9,12 @@ interface DecisionQuestion {
   criteria: { true: string; false: string };
   /** The most items one question takes. */
   maxItems: number;
+  /** How long the question may take, across all its requests. */
+  timeoutMs: number;
   /** The text every item is judged against. */
   subject: { name: string; clip: Clip };
-  item: { one: string; many: string; fields: Readonly<Record<string, Clip>> };
+  /** An item is one text, or several named ones. */
+  item: { one: string; many: string } & ({ clip: Clip } | { fields: Readonly<Record<string, Clip>> });
 }
 
 /** Each named question: its wording, its criteria and the text it takes, as its thresholds were measured with. */
@@ -23,8 +26,31 @@ export const DECISION_QUESTIONS = {
       false: 'The note is about the same project or a neighbouring topic but does not bear on what this prompt asks for, or the prompt does not say what the work is.',
     },
     maxItems: 10,
+    timeoutMs: 10_000,
     subject: { name: 'prompt', clip: { head: 4000, tail: 2000 } },
     item: { one: 'note', many: 'notes', fields: { line: { head: 1000, tail: 0 }, body: { head: 3000, tail: 0 } } },
+  },
+  search_order: {
+    instructions: (path) => `Does \`${path}\` contain the answer to \`question\`?`,
+    criteria: {
+      true: 'The passage states the fact, decision, rule, or cause that the question asks for.',
+      false: 'The passage is on a related topic but does not state what the question asks for.',
+    },
+    maxItems: 20,
+    timeoutMs: 1_500,
+    subject: { name: 'question', clip: { head: 512, tail: 0 } },
+    item: { one: 'passage', many: 'passages', clip: { head: 2500, tail: 0 } },
+  },
+  same_lesson: {
+    instructions: (path) => `Do \`note\` and \`${path}\` state the same lesson, so that one note could replace both without losing anything a reader needs?`,
+    criteria: {
+      true: 'Both give the same rule, decision, cause or fix about the same thing, even if worded differently or one has more detail.',
+      false: 'They are about the same area but each gives a rule, decision, cause or fix the other does not.',
+    },
+    maxItems: 7,
+    timeoutMs: 3_000,
+    subject: { name: 'note', clip: { head: 2500, tail: 0 } },
+    item: { one: 'other', many: 'others', clip: { head: 2500, tail: 0 } },
   },
 } as const satisfies Record<DecisionUse, DecisionQuestion>;
 
@@ -32,7 +58,7 @@ export const DECISION_QUESTIONS = {
 const DECISION_SOURCE_CHARS = 262_144;
 
 type Questions = typeof DECISION_QUESTIONS;
-export type DecisionItem<U extends DecisionUse> = Readonly<Record<keyof Questions[U]['item']['fields'], string>>;
+export type DecisionItem<U extends DecisionUse> = { [Use in U]: Questions[Use]['item'] extends { fields: infer Fields } ? Readonly<Record<keyof Fields, string>> : string }[U];
 /** One question: the text it is judged against, and the items it is asked about. */
 export interface DecisionAsk<U extends DecisionUse = DecisionUse> {
   use: U;
@@ -40,40 +66,64 @@ export interface DecisionAsk<U extends DecisionUse = DecisionUse> {
   items: readonly DecisionItem<U>[];
 }
 
+/** How a provider is asked one use, as it was measured: the items in one request, the requests open at once, and how many of the first items it judges. */
+interface RequestShape { itemsPerRequest: number; requestsAtOnce: number; judges: number }
+
 export interface DecisionModel {
   model: string;
   /** The names a reply may give the model, and whether it always gives one. */
   reply: { names: readonly string[]; always: boolean };
-  /** How many items one request carries, and how many requests are open at once. */
-  itemsPerRequest: number;
-  requestsAtOnce: number;
+  shape: Readonly<Record<DecisionUse, RequestShape>>;
   usdPerMillionInputTokens: number;
 }
 
-/** The model each provider is asked, with the request shape it was measured with and its list price. */
+/** The model each provider is asked, with the request shapes it was measured with and its list price. */
 export const DECISION_MODELS: Readonly<Record<DecisionProvider, DecisionModel>> = {
   // https://docs.typesafe.ai/models.md
-  jev: { model: 'jev-1.14.0', reply: { names: ['jev-1.14.0'], always: true }, itemsPerRequest: 10, requestsAtOnce: 1, usdPerMillionInputTokens: 0.042 },
+  jev: {
+    model: 'jev-1.16.0', reply: { names: ['jev-1.16.0'], always: true }, usdPerMillionInputTokens: 0.042,
+    shape: {
+      prompt_notes: { itemsPerRequest: 10, requestsAtOnce: 1, judges: 10 },
+      search_order: { itemsPerRequest: 20, requestsAtOnce: 1, judges: 20 },
+      same_lesson: { itemsPerRequest: 5, requestsAtOnce: 2, judges: 7 },
+    },
+  },
   // https://developers.cloudflare.com/workers-ai/models/clef/
-  clef: { model: 'clef', reply: { names: ['clef', '@cf/cloudflare/clef'], always: false }, itemsPerRequest: 1, requestsAtOnce: 10, usdPerMillionInputTokens: 0.24 },
+  clef: {
+    model: 'clef', reply: { names: ['clef', '@cf/cloudflare/clef'], always: false }, usdPerMillionInputTokens: 0.24,
+    // Clef gained nothing on a search asked about in one request, and as much from its first ten results as from twenty.
+    shape: {
+      prompt_notes: { itemsPerRequest: 1, requestsAtOnce: 10, judges: 10 },
+      search_order: { itemsPerRequest: 1, requestsAtOnce: 10, judges: 10 },
+      same_lesson: { itemsPerRequest: 1, requestsAtOnce: 10, judges: 7 },
+    },
+  },
 };
 
-/** The probability at which a question counts as yes, each holding only for the model and request shape it was measured with. */
-export const DECISION_THRESHOLDS: ReadonlyArray<{
-  use: DecisionUse; provider: DecisionProvider; model: string; itemsPerRequest: number; requestsAtOnce: number; threshold: number; inUse: boolean;
-}> = [
-  { use: 'prompt_notes', provider: 'jev', model: 'jev-1.14.0', itemsPerRequest: 10, requestsAtOnce: 1, threshold: 0.7, inUse: false },
-  { use: 'prompt_notes', provider: 'clef', model: 'clef', itemsPerRequest: 1, requestsAtOnce: 10, threshold: 0.8, inUse: false },
-];
+/** The probability at which a question counts as yes, each measured with the model and request shape above. A use that only orders its items has none. */
+const YES_AT: Readonly<Partial<Record<DecisionUse, Readonly<Partial<Record<DecisionProvider, number>>>>>> = {
+  prompt_notes: { clef: 0.8 },
+  same_lesson: { jev: 0.5, clef: 0.3 },
+};
+/** The uses something in this release acts on. */
+const IN_USE: ReadonlySet<DecisionUse> = new Set<DecisionUse>(['search_order', 'same_lesson']);
 
-const fieldsOf = (item: DecisionItem<DecisionUse>): Readonly<Record<string, string>> => item;
+export const decisionThreshold = (use: DecisionUse, provider: DecisionProvider): number | undefined => YES_AT[use]?.[provider];
+
+export const DECISION_THRESHOLDS = decisionUse.values.flatMap((use) => decisionProvider.values.flatMap((provider) => {
+  const threshold = decisionThreshold(use, provider), { model, shape } = DECISION_MODELS[provider];
+  return threshold === undefined ? [] : [{ use, provider, model, itemsPerRequest: shape[use].itemsPerRequest, requestsAtOnce: shape[use].requestsAtOnce, threshold, inUse: IN_USE.has(use) }];
+}));
+
+/** One item's texts by name; an item that is one text has it under no name. */
+const textsOf = (item: DecisionItem<DecisionUse>): Readonly<Record<string, string>> => typeof item === 'string' ? { '': item } : item;
 
 /** Why a question is not asked at all, or null where it may be. */
 export function decisionRefusalOf(ask: DecisionAsk): DecisionRefusal | null {
   const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
   if (ask.items.length === 0) return 'no_items';
   if (ask.items.length > question.maxItems) return 'too_many_items';
-  const items = ask.items.map((item) => Object.keys(question.item.fields).map((field) => fieldsOf(item)[field]!));
+  const items = ask.items.map((item) => Object.values(textsOf(item)));
   const chars = [ask.subject, ...items.flat()].reduce((sum, text) => sum + text.length, 0);
   if (chars > DECISION_SOURCE_CHARS) return 'too_long';
   return ask.subject.trim() === '' || items.some((texts) => texts.every((text) => text.trim() === '')) ? 'empty_text' : null;
@@ -93,16 +143,17 @@ const questionId = (index: number): string => `q${index}`;
 /** A request a provider may be sent. `of` is the only way to make one, and takes the server's own mask. */
 export class PreparedDecision {
   readonly #body: DecisionRequest;
-  private constructor(body: DecisionRequest, /** How many items it asks about. */ readonly items: number) { this.#body = body; }
+  private constructor(body: DecisionRequest, /** How many items it asks about. */ readonly items: number, /** The text they are judged against, as sent. */ readonly subject: string) { this.#body = body; }
   get body(): DecisionRequest { return this.#body; }
 
   /** The requests one question takes, in item order: only its declared texts, each masked once and then shortened. */
   static of(ask: DecisionAsk, model: DecisionModel, mask: ServerMask): PreparedDecision[] {
     const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
-    const { one, many, fields } = question.item;
+    const { item } = question, { one, many } = item;
+    const { itemsPerRequest: size, judges } = model.shape[ask.use];
     const subject = clip(mask(ask.subject), question.subject.clip);
-    const texts = ask.items.map((item) => Object.fromEntries(Object.entries(fields).map(([field, limit]) => [field, clip(mask(fieldsOf(item)[field]!), limit)])));
-    const size = model.itemsPerRequest;
+    const texts = ask.items.slice(0, judges).map(textsOf).map((given) => 'clip' in item ? clip(mask(given['']!), item.clip)
+      : Object.fromEntries(Object.entries(item.fields).map(([field, limit]) => [field, clip(mask(given[field]!), limit)])));
     return Array.from({ length: Math.ceil(texts.length / size) }, (_request, page) => {
       const items = texts.slice(page * size, (page + 1) * size);
       return new PreparedDecision({
@@ -110,7 +161,7 @@ export class PreparedDecision {
         questions: Object.fromEntries(items.map((_item, index) => [questionId(index), {
           type: 'noul' as const, instructions: question.instructions(size > 1 ? `${many}[${index}]` : one), criteria: question.criteria,
         }])),
-      }, items.length);
+      }, items.length, subject);
     });
   }
 }

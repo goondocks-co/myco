@@ -183,6 +183,7 @@ function sampleFor(leaf: string): unknown {
   const spec = DEPLOYMENT_LEAF_SPECS[leaf] as Record<string, unknown>;
   if (leaf === 'single_turn.provider') return 'anthropic';
   if (leaf === 'storage.plan') return 'paid';
+  if (spec.type === 'decision-provider') return 'clef';
   if (spec.type === 'release-channel') return 'beta';
   if (leaf === 'single_turn.model') return 'title-model';
   if (leaf === 'single_turn.base_url') return 'http://localhost:1234/v1';

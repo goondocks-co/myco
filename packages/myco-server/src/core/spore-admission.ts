@@ -236,7 +236,7 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
     const curating = ctx.principal.kind === 'run' && ctx.principal.task === EXTRACTION_TASK;
     return {
       id: spore.id, observation_type: spore.observationType, status: spore.status, created_at: spore.createdAt, revision: spore.revision,
-      near_matches: await nearSpores(ctx.env, scope, spore.id, lined.agentLine, curating ? undefined : SAVE_NEAR_MATCHES),
+      near_matches: await nearSpores(ctx.env, scope, { id: spore.id, line: lined.agentLine, content }, ctx.now, curating ? undefined : SAVE_NEAR_MATCHES),
     };
   }
 

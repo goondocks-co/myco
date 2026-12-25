@@ -4,7 +4,7 @@ import { searchPresentation } from './search-presentation.js';
 import { displayPrompt } from '@goondocks/myco-shared/prompt-text';
 import { SEARCH_PREVIEW_CHARS, SEARCH_WINDOW, type ReleaseAnnotation, type SearchAcrossResult, type SearchType } from '@goondocks/myco-shared/search-types';
 import type { RelationalStore } from './adapters.js';
-import { hydrateDocuments, type HydratedDocument, type HydrationFilters } from '../db/search/hydration.js';
+import { hydrateDocuments, type HydratedDocument, type HydrationFilters, type TextRead } from '../db/search/hydration.js';
 import { getReleaseStatesAcross, type ReleaseNamespace } from './provenance.js';
 import type { SearchRequest } from './search-query.js';
 import { entryKey, type RankedEntry } from './search-ranking.js';
@@ -41,19 +41,43 @@ function filtersOf({ projects, request, quietBefore }: PageInput): HydrationFilt
   };
 }
 
-/** Recheck scope, ownership, lifecycle and filters both before fusion and when a held ranking is paged. */
-export async function admittedEntries(input: PageInput, batch: readonly RankedEntry[]) {
+/** Recheck scope, ownership, lifecycle and filters both before fusion and when a held ranking is paged. No text is read unless asked for. */
+export async function admittedEntries(input: PageInput, batch: readonly RankedEntry[], text: TextRead = { chars: 0, word: null }) {
   const { request } = input;
   const ids = [...new Set(batch.map(entry => entry.id))];
   const docs = new Map<number, HydratedDocument[]>();
   for (let i = 0; i < ids.length; i += SEARCH_PAGE_BATCH) {
-    const page = await hydrateDocuments(input.db, ids.slice(i, i + SEARCH_PAGE_BATCH), filtersOf(input), { chars: 0, word: null });
+    const page = await hydrateDocuments(input.db, ids.slice(i, i + SEARCH_PAGE_BATCH), filtersOf(input), text);
     for (const [id, rows] of page) docs.set(id, rows);
   }
   const rowsOf = (entry: RankedEntry) => (docs.get(entry.id) ?? []).filter((doc) => entry.plans === undefined || entry.plans.includes(doc.plan ?? ''));
   const releases = releaseFiltered(request) ? await releaseOf(input.db, batch.flatMap(rowsOf)) : new Map<string, ReleaseAnnotation>();
   return (entry: RankedEntry) => rowsOf(entry).map(doc => ({ doc, release: releases.get(releaseKey(doc)) }))
     .filter(({ release }) => releaseAdmitted(release, request));
+}
+
+/** How much of a record's text a passage is cut from: more than is sent, so a secret across the cut is recognised first. */
+const PASSAGE_SOURCE_CHARS = 8_000;
+
+export interface Passage { text: string; record: Pick<HydratedDocument, 'kind' | 'id'> & { doc: number } }
+
+const passageText = (doc: HydratedDocument): string => [doc.kind === 'spore' ? doc.line : doc.title, doc.section_heading, doc.text].filter(Boolean).join('\n').trim();
+
+/** What the named records of one Project say now, whatever became of them, in order; null for one its document no longer stands for. Plans that share a body share its document. */
+export async function passagesNow(db: PageInput['db'], projectId: string, records: readonly Passage['record'][]): Promise<(string | null)[]> {
+  const docs = await hydrateDocuments(db, records.map(({ doc }) => doc), { projects: [projectId], status: 'all', quietBefore: 0 }, { chars: PASSAGE_SOURCE_CHARS, word: null });
+  return records.map(({ kind, id, doc }) => { const row = docs.get(doc)?.find((found) => found.kind === kind && found.id === id); return row === undefined ? null : passageText(row) || null; });
+}
+
+/** What each entry says, from its start, and the record it is; null for one the reader may not list now or that holds no text. */
+export async function passagesOf(input: PageInput, entries: readonly RankedEntry[]): Promise<(Passage | null)[]> {
+  const admitted = await admittedEntries(input, entries, { chars: PASSAGE_SOURCE_CHARS, word: null });
+  return entries.map((entry) => {
+    const doc = admitted(entry)[0]?.doc;
+    if (doc === undefined) return null;
+    const text = passageText(doc);
+    return text === '' ? null : { text, record: { kind: doc.kind, id: doc.id, doc: doc.doc_id } };
+  });
 }
 
 /**

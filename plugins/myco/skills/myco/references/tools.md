@@ -4,7 +4,7 @@ Eight tools. Every one takes `project` — a project id or the repository's git 
 
 ## myco_search
 
-One argument that matters: `query`. Returns ranked hits across spores, sessions and plans, each with an id and a one-line preview.
+One argument that matters: `query`. Returns ranked hits across spores, plans, sessions and conversation cards (one turn of a session), each with an id and a one-line preview.
 
 Search one subject per search, as a plain question or a short phrase; several subjects are several searches.
 
@@ -19,6 +19,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `projects_activity` | which projects are still active |
 | `prompt_preview` | what memory one prompt would attach, and why |
 | `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |
+| `decisions` | for an admin, the newest decisions Myco made with a decision model, and whether a person called each right or wrong |
 | `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |
 | `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen and the last request |
 | `agents` | administrators only: who does Myco's own work, in order, with each login by name and never its value, how each stands on each runner and why, what waits, and what moved to a later agent or stopped. The list is changed on the dashboard, under Settings → Agents |

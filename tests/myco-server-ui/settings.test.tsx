@@ -1,5 +1,5 @@
 /**
- * Settings: what the server holds for every member, in seven sections, each
+ * Settings: what the server holds for every member, in eight sections, each
  * change written to its own leaf, the provider keys never shown after they are
  * stored, titling imported sessions as a switch, the short lists of people,
  * machines and repositories leading to their pages, and everything else folded
@@ -158,6 +158,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/secrets': () => Response.json(secrets(true)),
   '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/decision-models': () => Response.json({ answering: null, askedAgain: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
+  '/api/decisions': () => Response.json({ decisions: [], before: null, today: [], agreement: [] }),
   '/api/titling-backfill': () => Response.json(TITLING),
   '/api/agents': () => Response.json(agentsServer('working', { now: NOW }).list()),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', retentionDays: 30, keys: [] }),
@@ -228,9 +229,9 @@ const connection = (label: string): HTMLElement => {
 const statusOf = (leaf: string) => document.querySelector(`[data-setting-status="${leaf}"]`)?.textContent;
 const SECTION_LABEL = Object.fromEntries(SETTINGS_SECTIONS.map((s) => [s.id, s.label])) as Record<string, string>;
 /** The groups Models shows through its own steps rather than as a card of fields: quick jobs and the agent. */
-const OWN_GROUPS = groupsOf('models').filter((g) => g.id !== 'embedding');
+const OWN_GROUPS = [...groupsOf('models').filter((g) => g.id !== 'embedding'), ...groupsOf('decisions').filter((g) => g.id === 'decision-order')];
 
-describe('Settings, in seven sections', () => {
+describe('Settings, in eight sections', () => {
   it('names tasks in user words and offers a repair for a stored invalid tier', async () => {
     const { sent } = server(base({
       '/api/settings': () => Response.json({
@@ -356,8 +357,8 @@ describe('Settings, in seven sections', () => {
     mount('/settings');
     const nav = await sectionsNav();
     const links = within(nav).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['Agents', 'People and machines', 'Repositories', 'Titles and search', 'Connections', 'Storage', 'Advanced']);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/storage', '/settings/advanced']);
+    expect(links.map((a) => a.textContent)).toEqual(['Agents', 'People and machines', 'Repositories', 'Titles and search', 'Decisions', 'Connections', 'Storage', 'Advanced']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/decisions', '/settings/connections', '/settings/storage', '/settings/advanced']);
     expect(links[0]!.getAttribute('aria-current')).toBe('page');
     // The strip never wraps: it scrolls in its own box.
     expect(nav.className).toContain('overflow-x-auto');
@@ -878,7 +879,7 @@ describe('older links to a Settings tab', () => {
       ['/settings/models#workers', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
       ['/settings/advanced#model-sizes', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
       ['/settings/advanced#codex-profile', '/settings#agents', () => found('[data-agent-entry="claude-code"]')],
-      ['/settings/models#decision-models', '/settings/advanced#decision-models', byId('decision-models')],
+      ['/settings/models#decision-models', '/settings/decisions#decision-models', byId('decision-models')],
       ['/settings/people#runs', '/work/history#run-sign-ins', byId('run-sign-ins')],
       ['/settings/models#models-advanced', '/settings/advanced#advanced-settings', () => screen.findByRole('group', { name: 'Advanced' })],
       ['/settings#cortex', '/settings/advanced#cortex', () => screen.findByRole('switch', { name: 'Spores on every prompt' })],
@@ -931,7 +932,7 @@ describe('Titles and search', () => {
         thresholds: [{ use: 'another_use', provider: 'nova', model: 'nova-2', itemsPerRequest: 1, requestsAtOnce: 1, threshold: 0.6, inUse: true }] }),
       '/api/secrets': () => readable ? Response.json(secrets(true)) : Response.json({ error: 'internal' }, { status: 500 }),
     }));
-    mount('/settings/advanced#decision-models');
+    mount('/settings/decisions#decision-models');
     const section = await waitFor(() => { const found = document.querySelector<HTMLElement>('#decision-models'); expect(found?.textContent).toContain('Nova by Example'); return found!; });
     expect(section.textContent).toContain('nova-2 · warming: asleep.');
     expect(section.textContent).toContain('another_use: 0.6 with nova-2');
@@ -1042,13 +1043,64 @@ describe('Titles and search', () => {
   });
 });
 
+describe('Decisions', () => {
+  const at = NOW - 60_000;
+  const found = (id: string, title: string | null, was: number, likely: number) => ({ kind: 'spore', id, title, was, likely });
+  const search = { id: '00000000-0000-4000-8000-000000000001', projectId: 'proj_1', at, use: 'search_order', provider: 'jev', model: 'jev-1.16.0', acted: true, about: { spore: null, text: 'outbox lease' }, verdict: null as string | null, pick: null as number | null,
+    items: [found('a', 'Raise the limit', 2, 0.91), found('b', 'Check the lease', 0, 0.4), found('c', null, 1, 0.1)] };
+  const note = { ...search, id: '00000000-0000-4000-8000-000000000002', use: 'same_lesson', acted: false, about: { spore: 's', text: 'Retry once' }, items: [found('d', 'Retry twice', 0, 0.2)] };
+
+  it('lists what was decided, takes Right or Wrong with what should be first, and shows agreement once there are enough answers', async () => {
+    let row = search, answered = 19;
+    const { sent } = server(base({
+      '/api/decisions': () => Response.json({ decisions: [row, note], before: null, today: [{ use: 'search_order', made: 3, acted: 1 }], agreement: [{ provider: 'jev', model: 'jev-1.16.0', right: 15, answered }] }),
+      [`/api/decisions/${search.id}/answer`]: (init) => { row = { ...row, ...JSON.parse(String(init!.body)) }; answered = 20; return Response.json({ answered: true }); },
+    }));
+    mount('/settings/decisions');
+    const asked = within(await screen.findByRole('group', { name: 'Is the first result right? outbox lease' }));
+    expect(document.body.textContent).toContain('In the last 24 hours: 3 searches checked, the first result changed in 1.');
+    expect(document.body.textContent).toContain('Search. Moved a result from place 3 to first.');
+    expect(document.body.textContent).toContain('Saved note. Kept as a new note.');
+    expect(document.body.textContent).toContain('19 answered so far.');
+    fireEvent.click(asked.getByRole('button', { name: 'Show why' }));
+    expect(document.body.textContent).toContain('1. Raise the limit (was 3)91%');
+    expect(document.body.textContent).toContain('3. A record that is no longer here (was 2)10%');
+    fireEvent.click(asked.getByRole('button', { name: 'Wrong' }));
+    await screen.findByRole('combobox', { name: /Which one should be first/ });
+    expect(document.body.textContent).toContain('Jev by TypeSafe, jev-1.16.0: 15 of 20 right');
+    await pick('Which one should be first\\?', 'Check the lease');
+    await waitFor(() => expect(sent.map(({ body }) => body)).toEqual([{ verdict: 'wrong', pick: null }, { verdict: 'wrong', pick: 1 }]));
+    fireEvent.click(asked.getByRole('button', { name: 'Wrong' }));
+    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ verdict: null, pick: null }));
+  });
+});
+
+describe('Decision models', () => {
+  it('moves a model first against the revision read, and tries one on the answered decisions page by page', async () => {
+    const model = (id: string, label: string, standing: string) => ({ id, label, model: `${id}-1`, standing, hold: null, sends: 'What is sent.' });
+    const { sent } = server(base({
+      '/api/decision-models': () => Response.json({ answering: 'jev', askedAgain: null, why: 'Jev answers.', providers: [model('jev', 'Jev by TypeSafe', 'answering'), model('clef', 'Clef on Workers AI', 'next')], thresholds: [], spend: { since: NOW, rows: [] } }),
+      '/api/settings/decisions.first_model': () => Response.json({ applied: true }),
+      '/api/decisions/compare': (init) => Response.json(JSON.parse(String(init!.body)).before === null
+        ? { model: 'clef-1', asked: 5, right: 4, wasRight: 3, unanswered: null, before: '1:x' } : { model: 'clef-1', asked: 2, right: 1, wasRight: 2, unanswered: null, before: null }),
+    }));
+    mount('/settings/decisions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move first: Clef on Workers AI' }));
+    await waitFor(() => expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/decisions.first_model', body: { value: 'clef' }, headers: { 'if-match': '0' } }));
+    expect(screen.queryByRole('button', { name: 'Move first: Jev by TypeSafe' })).toBeNull();
+    fireEvent.click(within(found('[data-decision-compare="clef"]')).getByRole('button', { name: 'Try it on your answers' }));
+    await waitFor(() => expect(found('[data-decision-compare="clef"]').textContent).toContain('Asked 7 you answered. Clef on Workers AI got 5 right; the model that made them got 5.'));
+    expect(sent.slice(1).map(({ body }) => body)).toEqual([{ provider: 'clef', before: null }, { provider: 'clef', before: '1:x' }]);
+  });
+});
+
 describe('Advanced', () => {
   it('folds every group with one line on what it holds and whether it was changed', async () => {
     server(base({ '/api/settings': () => Response.json(leaves({ 'backup.retention.keep_weekly': { value: 4, updatedBy: ADA, updatedAt: NOW } })) }));
     mount('/settings/advanced');
     await waitFor(() => {
       const states = Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-fold]')].map((fold) => [fold.dataset.fold, fold.querySelector('[data-fold-state]')?.textContent]));
-      expect(states).toEqual({ pace: 'All default', 'decision-models': 'Used only where this release says so', 'sessions-given': 'All default', 'new-and-past': 'imported sessions get titles',
+      expect(states).toEqual({ pace: 'All default', 'sessions-given': 'All default', 'new-and-past': 'imported sessions get titles',
         kept: 'All default', backups: 'Automatic backups off · Changed by Ada just now', upkeep: 'All default', 'owner-actions': 'Rarely needed' });
     });
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('A scheduled backup pauses the dashboard while it runs');

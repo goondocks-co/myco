@@ -42,7 +42,7 @@ import { handleMemberStatus, handleStatus } from './api/status.js';
 import { handleCreateMemberProject, handleMemberProjectByRemote, handleMemberProjectList, handleReportUncaptured, handleUncapturedState, handleResolveMemberProject } from './api/member-projects.js';
 import { handleProvisionedHarnessReport } from './api/harness-health.js';
 import { handleDiagnostics } from './api/diagnostics.js';
-import { decisionStateOperation } from './api/decision-models.js';
+import { answerDecisionOperation, compareDecisionsOperation, decisionsOperation, decisionStateOperation } from './api/decision-models.js';
 import { projectSearchOperation, acrossSearchOperation } from './api/search.js';
 import { handleWake } from './api/wake.js';
 import { handleStorageCleanup,handleSetStorageCleanup } from './api/storage-cleanup.js';
@@ -367,6 +367,9 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSetTaskTier.declaration, method: 'PATCH', path: '/api/settings/agent.tasks', auth: 'session', authority: 'admin', handler: handleSetTaskTier },
   { authorization: handleSetEmbedding.declaration, method: 'PUT', path: '/api/embedding', auth: 'session', authority: 'admin', handler: handleSetEmbedding },
   { authorization: decisionStateOperation.declaration, method: 'GET', path: '/api/decision-models', auth: 'session', authority: 'admin', handler: decisionStateOperation },
+  { authorization: decisionsOperation.declaration, method: 'GET', path: '/api/decisions', auth: 'session', authority: 'admin', handler: decisionsOperation },
+  { authorization: compareDecisionsOperation.declaration, method: 'POST', path: '/api/decisions/compare', auth: 'session', authority: 'admin', handler: compareDecisionsOperation },
+  { authorization: answerDecisionOperation.declaration, method: 'PUT', path: '/api/decisions/{decisionId}/answer', pattern: /^\/api\/decisions\/(?<decisionId>[A-Za-z0-9_-]{1,64})\/answer$/, auth: 'session', authority: 'admin', handler: answerDecisionOperation },
   { authorization: handleChooseQuickJobs.declaration, method: 'PUT', path: '/api/quick-jobs/answerer', auth: 'session', authority: 'admin', handler: handleChooseQuickJobs },
   { authorization: handleEmbeddingSwitch.declaration, method: 'GET', path: '/api/embedding/switch', auth: 'session', authority: 'admin', handler: handleEmbeddingSwitch },
   { authorization: handlePassedOverSources.declaration, method: 'GET', path: '/api/embedding/passed-over', auth: 'session', authority: 'admin', handler: handlePassedOverSources },

@@ -3,6 +3,7 @@ import {
   isCurrentSearchStatus, SEARCH_STOPWORDS, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS, type SearchAcrossAnswer, type SearchAcrossResult, type SearchAnswer, type SearchCoverage, type SearchRefusal,
 } from '@goondocks/myco-shared/search-types';
 import { fuseWindow } from './search-fusion.js';
+import { bestFirst } from './search-order.js';
 import type { ServerEnv } from './adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import { type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
@@ -17,13 +18,8 @@ import {
 import { entryKey, knowledgeFirst, matchingPlanDocuments, rankWindow, type KindWindow, type RankedEntry, type RankedWindow } from './search-ranking.js';
 import { pageOfHits, SEARCH_PAGE_BATCH, type PageInput } from './search-hits.js';
 import { selectSearchWords } from './search-words.js';
+import { resolveSemanticSearch } from './semantic-search.js';
 import { sessionQuietBefore } from './session-quiet.js';
-
-export async function resolveSemanticSearch(env: ServerEnv): Promise<SemanticSearch | null> {
-  if (env.vectors === undefined) return null;
-  const provider = await env.embeddingProvider?.();
-  return provider == null ? null : { provider, vectors: env.vectors };
-}
 
 /** Who continues a search: a stored ranking answers only the reader that stored it. */
 type SearchReader = string;
@@ -123,6 +119,7 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
         else {
           walk.fused = search.fused = true;
           const fused = { ...window, ...result };
+          await bestFirst(env, input(fused.scores), fused, search.meaning.query, now);
           knowledgeFirst(fused);
           return continueWindow(walk, { search_id: `fused-${crypto.randomUUID()}`, round: 0, asof: now, ...fused }, 0);
         }
@@ -131,7 +128,10 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
         search.fallback = 'provider_unavailable';
       }
     }
+    const moved = request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, request.query, now);
     if (request.sections) knowledgeFirst(window);
+    // Only a stored ranking keeps a decision model's order for the pages after this one.
+    if (moved) return continueWindow(walk, { search_id: crypto.randomUUID(), round: 0, asof: now, entries: window.entries, kinds: window.kinds, scores: window.scores }, 0);
     const page = await pageOfHits(input(window.scores), window.entries, 0);
     const more = page.next < window.entries.length || anyPartial(window.kinds);
     const listed = window.entries.slice(0, page.next).map(entryKey).filter(([id, plan]) => page.listed.has(`${id}:${plan}`));

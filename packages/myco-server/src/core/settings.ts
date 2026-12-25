@@ -1,6 +1,6 @@
 import { retiredRunnerHarness, retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
-import { storagePlan, type settingsRefusal } from '@goondocks/myco-shared/vocabulary';
+import { decisionProvider, storagePlan, type settingsRefusal } from '@goondocks/myco-shared/vocabulary';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
 import { observedSettingsAssertion } from '../db/meta/settings-observation.js';
@@ -76,6 +76,8 @@ export type LeafSpec =
   /** A hosted plan, as the administrator states it (`storagePlan`); refused on a server of another type than `target`. */
   | { readonly type: 'storage-plan'; readonly target: DeploymentTarget }
   | { readonly type: 'release-channel' }
+  /** Which decision model is asked first (`decisionProvider`). */
+  | { readonly type: 'decision-provider' }
   | { readonly type: 'boolean' }
   | { readonly type: 'number'; readonly min: number; readonly default: number }
   | { readonly type: 'integer'; readonly min: number; readonly max: number; readonly nullable?: true; readonly default?: number | null }
@@ -123,6 +125,9 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   // #1547: whether a member's machine may create a project for a repository it meets that no project holds. Absent
   // means on; an admin turns it off to keep project creation with admins.
   'capture.auto_create_projects': BOOLEAN_SPEC,
+  'decisions.first_model': { type: 'decision-provider' },
+  'decisions.same_lesson': BOOLEAN_SPEC,
+  'decisions.search_order': BOOLEAN_SPEC,
   'backup.recovery.keep_stagings': { type: 'integer', min: 1, max: 30 },
   'backup.retention.keep_daily': { type: 'integer', min: 1, max: 365 },
   'backup.retention.keep_weekly': { type: 'integer', min: 0, max: 52 },
@@ -412,6 +417,7 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
     return quickJobsProvider(value) !== null ? null : `expected a provider Myco bundles for quick jobs: ${QUICK_JOBS_PROVIDERS.map((provider) => provider.id).join(', ')}`;
   }
   if (spec.type === 'storage-plan') return storagePlan.has(value) ? null : `expected a plan: ${storagePlan.values.join(' or ')}`;
+  if (spec.type === 'decision-provider') return decisionProvider.has(value) ? null : `expected a decision model provider: ${decisionProvider.values.join(' or ')}`;
   if (spec.type === 'release-channel') return RELEASE_CHANNELS.some(name => name === value) ? null : `expected ${RELEASE_CHANNELS.join(', ')}`;
   if (spec.type === 'boolean') return typeof value === 'boolean' ? null : 'expected on or off';
   if (spec.type === 'number') return typeof value === 'number' && Number.isFinite(value) && value>=spec.min ? null : `expected a finite number of at least ${spec.min}`;

@@ -1,7 +1,7 @@
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
 import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
-import { storagePlan } from '@goondocks/myco-shared/vocabulary';
+import { decisionProvider, storagePlan } from '@goondocks/myco-shared/vocabulary';
 import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
 /**
@@ -13,6 +13,9 @@ import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
  * added on one side without the other fails by name.
  */
 import type { SettingsSectionId } from '../../../routes/nav';
+
+/** The decision model asked first, chosen with **Move first** in the list of them. */
+export const FIRST_DECISION_MODEL = 'decisions.first_model';
 
 /** How a setting is edited. */
 export type LeafKind = 'toggle' | 'number' | 'text' | 'textarea' | 'select' | 'json' | 'patterns'
@@ -54,7 +57,6 @@ export const ADVANCED_FOLDS = [
   { id: 'kept', label: 'How long things are kept', summary: 'How long captured event text stays in the database, and how long the record of each task is kept.' },
   { id: 'backups', label: 'Backups', summary: 'Make, download and import exports, how often this server backs itself up, and what it keeps.' },
   { id: 'upkeep', label: 'Upkeep', summary: 'How search is keeping up, housekeeping and the routine checks on the database; housekeeping and each check can be run now.' },
-  { id: 'decision-models', label: 'Decision models', summary: 'Small models that answer a yes-or-no question about a text. Which one answers, what it is sent and what it costs.' },
   { id: 'owner-actions', label: 'Owner actions', summary: 'Transfer ownership of this server. Take ownership of raw data that has no known uploader.' },
 ] as const;
 export type AdvancedFoldId = (typeof ADVANCED_FOLDS)[number]['id'];
@@ -189,6 +191,23 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     leaves: [
       { leaf: 'capture.auto_create_projects', label: 'Create a project for it', kind: 'toggle', note: 'Off means the repository waits in Needs you until an admin connects it. A repository whose remote a project already holds joins that project either way.' },
     ],
+  },
+  {
+    id: 'decisions',
+    section: 'decisions',
+    label: 'What Myco decides',
+    note: 'Small judgments Myco makes with a decision model. Until you choose, each is on only where a TypeSafe key is stored.',
+    leaves: [
+      { leaf: 'decisions.search_order', label: 'Put the best search result first', kind: 'toggle', resettable: true, note: 'When you or an agent searches, Myco checks the first 20 results and moves up the ones that answer the question. Off keeps the usual order.' },
+      { leaf: 'decisions.same_lesson', label: 'Spot a note that is already there', kind: 'toggle', resettable: true, note: 'When an agent saves a note, Myco tells it which of the closest notes already says the same thing. Off shows the closest notes alone.' },
+    ],
+  },
+  {
+    id: 'decision-order',
+    section: 'decisions',
+    label: 'Which decision model is asked first',
+    note: 'The other is asked when it can’t answer.',
+    leaves: [{ leaf: FIRST_DECISION_MODEL, label: 'Asked first', kind: 'select', options: decisionProvider.values, resettable: true }],
   },
   {
     id: 'import',

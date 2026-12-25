@@ -27,6 +27,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'people', label: 'People and machines', to: `${SETTINGS_PATH}/people` },
   { id: 'repositories', label: 'Repositories', to: `${SETTINGS_PATH}/repositories` },
   { id: 'models', label: 'Titles and search', to: `${SETTINGS_PATH}/models` },
+  { id: 'decisions', label: 'Decisions', to: `${SETTINGS_PATH}/decisions` },
   { id: 'connections', label: 'Connections', to: `${SETTINGS_PATH}/connections` },
   { id: 'storage', label: 'Storage', to: `${SETTINGS_PATH}/storage` },
   { id: 'advanced', label: 'Advanced', to: `${SETTINGS_PATH}/advanced` },

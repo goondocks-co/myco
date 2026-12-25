@@ -494,6 +494,7 @@ function sampleFor(leaf: string): unknown {
     if (spec.type === 'completion') return spec.endpoint ? 'https://provider.example/v1' : 'title-model';
     if (spec.type === 'quick-jobs-provider') return QUICK_JOBS_PROVIDERS[0]!.id;
     if (spec.type === 'storage-plan') return 'free';
+    if (spec.type === 'decision-provider') return 'clef';
     if (spec.type === 'release-channel') return 'beta';
     if (spec.type === 'integer') return spec.min;
     if (spec.type === 'number') return spec.min;

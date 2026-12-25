@@ -7,9 +7,12 @@
  * them, since the semantic search cannot have ranked it: a lesson saved a moment ago is still seen.
  */
 import type { ServerEnv } from './adapters.js';
+import { askDecision, recordDecision } from './decision/decisions.js';
+import { decisionThreshold } from './decision/questions.js';
 import { embedding_semanticSearch as semanticSearch } from '../read/catalog/embedding.js';
 import type { ProjectKey } from '../read/scope.js';
-import { resolveSemanticSearch, sporesSharingWords } from './search.js';
+import { sporesSharingWords } from './search.js';
+import { resolveSemanticSearch } from './semantic-search.js';
 import { SPORE_PREVIEW_CHARS } from './spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
 
@@ -27,7 +30,11 @@ const UNRANKED_LIMIT = 2;
 const MATCH_WORD_MIN_CHARS = 4;
 
 /** One neighbour: enough to supersede it or consolidate it, and to judge whether to. */
-interface NearMatch { id: string; revision: number; observation_type: string; agent_line: string }
+interface NearMatch {
+  id: string; revision: number; observation_type: string; agent_line: string;
+  /** Whether a decision model judged it to hold the same lesson; absent where none answered. */
+  same_lesson?: boolean;
+}
 
 async function semanticNeighbours(env: ServerEnv, scope: ProjectKey, line: string, limit: number): Promise<string[]> {
   try {
@@ -43,19 +50,38 @@ function matchWords(line: string): string[] {
     .sort((a, b) => b.length - a.length).slice(0, MATCH_WORDS);
 }
 
+/** How much of a spore is read to compare it: more than is sent, so a secret across the cut is recognised first. */
+const LESSON_SOURCE_CHARS = 8_000;
+export const lesson = ({ line, content }: { line: string | null; content: string }): string => `${line ?? ''}\n${content}`.slice(0, LESSON_SOURCE_CHARS);
+
+/** Whether each neighbour holds the saved spore's lesson, in order; empty where no decision model answers. The save has landed, so a failure here only leaves its answer unjudged. */
+async function sameLesson(env: ServerEnv, scope: ProjectKey, saved: { id: string; line: string; content: string }, near: readonly { id: string; agentLine: string | null; content: string }[], now: number): Promise<boolean[]> {
+  if (near.length === 0) return [];
+  try {
+    const answer = await askDecision(env, { use: 'same_lesson', subject: lesson(saved), items: near.map((row) => lesson({ line: row.agentLine, content: row.content })) }, now);
+    const yes = answer.kind === 'answered' ? decisionThreshold('same_lesson', answer.provider) : undefined;
+    if (answer.kind !== 'answered' || yes === undefined) return [];
+    const items = answer.probabilities.map((likely, was) => ({ kind: 'spore' as const, id: near[was]!.id, was, likely }));
+    await recordDecision(env, scope, { id: crypto.randomUUID(), use: 'same_lesson', provider: answer.provider, model: answer.model, question: null, subject: saved.id, items, acted: answer.probabilities.some((likely) => likely >= yes) }, now);
+    return answer.probabilities.map((probability) => probability >= yes);
+  } catch { return []; }
+}
+
 /** The closest active spores to a saved one, closest first. A failure reads as no neighbours: the spore has landed, and its id must still reach the run. */
-export async function nearSpores(env: ServerEnv, scope: ProjectKey, savedId: string, line: string, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
+export async function nearSpores(env: ServerEnv, scope: ProjectKey, saved: { id: string; line: string; content: string }, now: number, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
+  const { id: savedId, line } = saved;
   try {
     const close = (await semanticNeighbours(env, scope, line, limit)).filter((id) => id !== savedId);
     const words = (await sporesSharingWords(env, scope, matchWords(line), { limit: limit + 1, window: NEAR_MATCH_WINDOW })).filter((id) => id !== savedId);
     const rows = new Map((await listSporesByIds(env.db, scope, [...new Set([...close, ...words])])).map((row) => [row.id, row]));
     const unranked = words.filter((id) => rows.get(id)?.embedded === 0).slice(0, UNRANKED_LIMIT);
     const ids = [...new Set([...[...new Set([...close, ...words])].slice(0, limit), ...unranked])];
-    return ids.flatMap((id) => {
-      const row = rows.get(id);
-      if (row === undefined || row.status !== 'active') return [];
-      return [{ id, revision: row.revision, observation_type: row.observationType,
-        agent_line: row.agentLine ?? row.content.replace(/\s+/g, ' ').trim().slice(0, SPORE_PREVIEW_CHARS) }];
+    const near = ids.flatMap((id) => { const row = rows.get(id); return row === undefined || row.status !== 'active' ? [] : [row]; });
+    const same = await sameLesson(env, scope, saved, near, now);
+    return near.map((row, index) => {
+      const judged = same[index];
+      return { id: row.id, revision: row.revision, observation_type: row.observationType,
+        agent_line: row.agentLine ?? row.content.replace(/\s+/g, ' ').trim().slice(0, SPORE_PREVIEW_CHARS), ...(judged === undefined ? {} : { same_lesson: judged }) };
     });
   } catch { return []; }
 }

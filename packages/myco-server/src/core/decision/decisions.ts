@@ -9,28 +9,30 @@
 import type { DecisionState } from '@goondocks/myco-shared/decision-contract';
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
-import { decisionProvider, type DecisionHold, type DecisionProvider, type DecisionRefusal, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import { type DecisionHold, type DecisionProvider, type DecisionRefusal, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import { addDecisionRecord, type DecisionRecord } from '../../db/decision/records.js';
 import { addDecisionSpend, decisionSpendSince, type DecisionSpend } from '../../db/decision/hours.js';
 import { claimDecisionRetry, clearDecisionHold, decisionHolds, recordDecisionFailure, type DecisionHoldRow } from '../../db/decision/holds.js';
 import { commit } from '../../db/index.js';
 import { HOUR_MS, RUN_HOUR_RETENTION_MS } from '../../db/runs/run-hours.js';
+import type { ProjectKey } from '../../read/scope.js';
+import { classify, emit } from '../../telemetry.js';
 import type { ServerEnv } from '../adapters.js';
 import { retryAfterMs } from '../embedding/provider.js';
 import { providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
 import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
 import { DECISION_KEY, decisionHoldFor, DecisionUnavailable, type DecisionFailure } from './provider.js';
-import { DECISION_MODELS, DECISION_THRESHOLDS, decisionInputTokens, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
+import { decisionIsOn, decisionOrder } from './switches.js';
+import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
 export type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
 
-/** How long one question may take, across all its requests. */
-const DECISION_TIMEOUT_MS = 10_000;
 /** How long one question holds the turn to ask a held provider again. */
 const RETRY_CLAIM_MS = 60_000;
 
 export type DecisionAnswer =
-  | { kind: 'answered'; provider: DecisionProvider; model: string; /** One per item, in the order asked. */ probabilities: number[] }
+  | { kind: 'answered'; provider: DecisionProvider; model: string; /** The text every item was judged against, as it was sent: masked and shortened. */ subject: string; /** One per item in the order asked; a provider can judge only the first of them. */ probabilities: number[] }
   | { kind: 'refused'; reason: DecisionRefusal }
   | { kind: 'unanswered'; reason: DecisionUnanswered; provider: DecisionProvider | null };
 
@@ -45,7 +47,7 @@ interface Candidate {
 
 /** Every provider in the order it is tried, with the one reading of the sealed keys they stand on. */
 async function candidates(env: DecisionEnv): Promise<{ sealed: SealedSnapshot; providers: Candidate[] }> {
-  const [sealed, rows] = await Promise.all([deploymentSecretStore(env.db, env.wrappingKey).snapshot(DECISION_KEY.slot), decisionHolds(env.db)]);
+  const [sealed, rows, order] = await Promise.all([deploymentSecretStore(env.db, env.wrappingKey).snapshot(DECISION_KEY.slot), decisionHolds(env.db), decisionOrder(env)]);
   const held = (id: DecisionProvider, reason: DecisionHold): Candidate =>
     ({ id, standing: 'held', hold: { reason, since: null, retryAt: null }, credential: null, generation: '', failures: 0 });
   const usable = (id: DecisionProvider, credential: string | null, generation: string): Candidate => {
@@ -64,7 +66,7 @@ async function candidates(env: DecisionEnv): Promise<{ sealed: SealedSnapshot; p
   const included = (id: DecisionProvider): Candidate => env.includedDecisionModel === undefined
     ? { id, standing: 'not_offered', hold: null, credential: null, generation: '', failures: 0 }
     : sealed.kind === 'unreadable' ? held(id, 'unreadable') : usable(id, null, '');
-  const providers = decisionProvider.values.map((id) => id === DECISION_KEY.provider ? keyed(id) : included(id));
+  const providers = order.map((id) => id === DECISION_KEY.provider ? keyed(id) : included(id));
   const first = providers.find((provider) => provider.standing === 'next');
   if (first !== undefined) first.standing = 'answering';
   return { sealed, providers };
@@ -107,18 +109,19 @@ const failureOf = (error: unknown, signal: AbortSignal): DecisionFailure =>
 const pages = <T>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_page, index) => items.slice(index * size, (index + 1) * size));
 
-/** Asks one named question about each item. Every text is masked here, whoever calls. */
-export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: DecisionAsk<U>, now: number): Promise<DecisionAnswer> {
+/** Asks one named question about each item. Every text is masked here, whoever calls. `only` asks that provider and no other, whether or not the decision is switched on. */
+export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: DecisionAsk<U>, now: number, only?: DecisionProvider): Promise<DecisionAnswer> {
   const refusal = decisionRefusalOf(ask);
   if (refusal !== null) return { kind: 'refused', reason: refusal };
+  if (only === undefined && !await decisionIsOn(env, ask.use)) return { kind: 'unanswered', reason: 'switched_off', provider: null };
   const { sealed, providers } = await candidates(env);
   if (sealed.kind === 'unreadable') return { kind: 'unanswered', reason: 'store_unreadable', provider: null };
-  const chosen = await choose(env, providers, now);
+  const chosen = await choose(env, only === undefined ? providers : providers.filter(({ id }) => id === only).map((provider) => provider.standing === 'next' ? { ...provider, standing: 'answering' } : provider), now);
   if (chosen === null) return { kind: 'unanswered', reason: 'no_provider', provider: null };
 
   const { provider, claimedUntil } = chosen;
   const spec = DECISION_MODELS[provider.id];
-  const signal = AbortSignal.timeout(DECISION_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(DECISION_QUESTIONS[ask.use].timeoutMs);
   const spent: DecisionSpend = { requests: 0, items: 0, inputTokens: 0, costUsd: 0, unmeasured: 0 };
   const one = async (request: PreparedDecision): Promise<number[] | DecisionFailure> => {
     if (signal.aborted) return { kind: 'timeout' };
@@ -141,7 +144,8 @@ export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: 
 
   const probabilities: number[] = [];
   const failures: DecisionFailure[] = [];
-  for (const wave of pages(PreparedDecision.of(ask, spec, sealed.mask), spec.requestsAtOnce)) {
+  const requests = PreparedDecision.of(ask, spec, sealed.mask);
+  for (const wave of pages(requests, spec.shape[ask.use].requestsAtOnce)) {
     for (const result of await Promise.all(wave.map(one))) {
       if (Array.isArray(result)) probabilities.push(...result); else failures.push(result);
     }
@@ -155,7 +159,7 @@ export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: 
     ...(hold !== null ? [recordDecisionFailure.bind(provider.id, hold.reason, provider.generation, provider.failures + 1, now, hold.retryAt, DECISION_KEY.slot)] : []),
     ...(failures.length === 0 && claimedUntil !== null ? [clearDecisionHold.bind(provider.id, provider.generation, claimedUntil)] : []));
   if (failures.length > 0) return { kind: 'unanswered', reason: hold === null ? 'input_refused' : 'provider_failed', provider: provider.id };
-  return { kind: 'answered', provider: provider.id, model: spec.model, probabilities };
+  return { kind: 'answered', provider: provider.id, model: spec.model, subject: requests[0]!.subject, probabilities };
 }
 
 /** Why a provider is passed over, in words that follow "answers:". */
@@ -168,7 +172,7 @@ function why(providers: readonly Candidate[]): string {
   const at = providers.findIndex((provider) => provider.standing === 'answering');
   const reasons = (at === -1 ? providers : providers.slice(0, at)).map(passedOver);
   const who = at === -1 ? 'No decision model answers' : `${DECISION_PROVIDER_WORDS[providers[at]!.id].label} answers`;
-  return `${who}: ${reasons.length === 0 ? 'a TypeSafe key is stored' : reasons.join(', and ')}.`;
+  return `${who}: ${reasons.length === 0 ? providers[at]!.id === DECISION_KEY.provider ? 'a TypeSafe key is stored' : 'it is first in the list' : reasons.join(', and ')}.`;
 }
 
 /** Which provider answers and why, what each one is sent, the measured thresholds, and what was spent in the kept hours. */
@@ -180,7 +184,7 @@ export async function readDecisionState(env: DecisionEnv, now: number): Promise<
     askedAgain: inTurn(providers, now).find((provider) => provider.standing === 'held')?.id ?? null,
     why: why(providers),
     providers: providers.map(({ id, standing, hold }) => ({ id, ...DECISION_PROVIDER_WORDS[id], model: DECISION_MODELS[id].model, standing, hold })),
-    thresholds: [...DECISION_THRESHOLDS],
+    thresholds: DECISION_THRESHOLDS,
     spend: { since, rows: [...spent] },
   };
 }
@@ -190,4 +194,10 @@ export async function heldDecisionProviders(env: DecisionEnv): Promise<Array<Non
   const { providers } = await candidates(env);
   const answering = providers.find((provider) => provider.standing === 'answering')?.id ?? null;
   return providers.flatMap(({ id, hold }) => hold === null || hold.reason === 'unreadable' ? [] : [{ provider: id, ...hold, answering }]);
+}
+
+/** Keeps what was decided, for Settings to show. What it was decided for stands without it, so a failure to keep it is reported and goes no further. */
+export async function recordDecision(env: Pick<DecisionEnv, 'db'>, scope: ProjectKey, record: DecisionRecord, now: number): Promise<void> {
+  await commit(env.db, addDecisionRecord(scope, record, now))
+    .catch((error) => emit({ kind: 'decision_record_failed', projectId: scope.projectId, use: record.use, error_class: classify(error) }));
 }

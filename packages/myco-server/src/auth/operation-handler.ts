@@ -34,7 +34,8 @@ import { issueIdentityLinkAuthority } from './identity-link.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
 import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
-import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/search.js';
+import { searchAcross, searchDeployment } from '../core/search.js';
+import { resolveSemanticSearch } from '../core/semantic-search.js';
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
@@ -374,7 +375,8 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 }
 
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
-const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState, agents: agentsAdministration.agents };
+const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState,
+  decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents };
 type AdministratorRead = keyof typeof administratorReads;
 
 /** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */

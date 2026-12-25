@@ -7,7 +7,7 @@ import type { TaskInput } from './task-inputs.js';
 import { CURATION_TASK } from './task-catalogue.js';
 import { nextCurationProject, curationAnyEnabledSql } from '../db/settings/admission.js';
 import { curationWaiting } from '../db/spores/curation-waiting.js';
-import { resolveSemanticSearch } from './search.js';
+import { resolveSemanticSearch } from './semantic-search.js';
 import {
   embedding_semanticHits as semanticHits,
   type embedding_SemanticHit as SemanticHit,
