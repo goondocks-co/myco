@@ -3,7 +3,7 @@ import { confirm } from '../setup/prompt.js';
 import { advanceServerUpdateSql, reconcileServingSql, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult, type UpdateAttempt } from '@goondocks/myco-shared/server-update';
 import { getPluginVersion } from '../version.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt.js';
-import { OperatorRefusal } from '../server/cloudflare-operator.js';
+import { OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
 import { withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
@@ -296,7 +296,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     } catch (reportError) {
       console.error('Could not report the server update result:', reportError);
     }
-    if (held.target === 'cloudflare' && mode !== 'rollback') {
+    if (held.target === 'cloudflare' && mode !== 'rollback' && !(error instanceof ReleaseNotAnswering)) {
       throw new Error(`${String(error)} When a fixed release is published, run myco server update --target cloudflare.`, { cause: error });
     }
     throw error;
