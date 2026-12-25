@@ -1,7 +1,9 @@
 # Myco
 
-> Shared project knowledge for people, bots and coding agents.
+> Myco is open-source, self-hosted project memory for teams working with coding agents, bots and cloud reviewers.
 
-Myco captures sessions from connected coding agents. Agents can search for earlier decisions and save findings over MCP. Automatic context depends on the agent and project settings. A registered runner with a working agent login can curate project knowledge. Scheduled learning starts off.
+Myco captures sessions from connected coding agents. It keeps decisions and their sources together so the next agent can check why a change was made. Agents can search for earlier decisions and save findings over the Model Context Protocol (MCP). Automatic context depends on the agent and project settings. A registered runner with a working agent login can curate project knowledge. Scheduled learning starts off.
 
-The guides below are Markdown. For a browser, remove the .md extension.
+One Myco server runs on your machine or on Cloudflare. A remote reviewer needs a reachable server and a project access key.
+
+The [Myco 2.0 guides](https://myco.sh/#docs) below are Markdown. For a browser, remove the .md extension.

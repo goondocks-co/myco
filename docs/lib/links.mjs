@@ -34,3 +34,11 @@ export function rewriteLink(href, fromSlug) {
 export function rewriteHtmlLinks(html, fromSlug) {
   return html.replace(/href="([^"]+)"/g, (_m, href) => `href="${rewriteLink(href, fromSlug)}"`);
 }
+
+// Published Markdown keeps relative links between guides. Repository files live outside the site.
+export function rewriteMarkdownLinks(markdown, fromSlug) {
+  return markdown.replace(/(\]\(|^\[[^\]]+\]:[ \t]+)(\.\.\/[^)\s]+)/gm, (match, prefix, href) => {
+    const target = rewriteLink(href, fromSlug);
+    return target.startsWith(REPO_BLOB + '/') ? prefix + target : match;
+  });
+}

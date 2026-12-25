@@ -27,10 +27,19 @@ void test('homepage links and guide cards resolve to published pages or its own 
 });
 
 void test('the LLM index covers every published guide', () => {
+  assert.match(homepage, /rel="alternate" type="text\/plain" href="https:\/\/myco\.sh\/llms\.txt"/);
   const indexed = [...llms.matchAll(/https:\/\/myco\.sh\/([^)\s]+)\.md(?:#[^)]*)?/g)].map(
     (match) => match[1],
   );
   assert.deepEqual(indexed.sort(), allSlugs().sort());
+});
+
+void test('the homepage identifies the site and allows large search previews', () => {
+  const [, data] = homepage.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  const website = JSON.parse(data)['@graph'].find((item) => item['@type'] === 'WebSite');
+  assert.equal(website.name, 'Myco');
+  assert.equal(website.url, 'https://myco.sh/');
+  assert.match(homepage, /max-image-preview:large/);
 });
 
 void test('the installer migration anchor survives rendering', async () => {

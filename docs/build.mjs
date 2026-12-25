@@ -4,8 +4,8 @@ import path from 'node:path';
 import { allSlugs } from './lib/nav.mjs';
 import { extractTitle, extractDescription } from './lib/extract.mjs';
 import { renderMarkdown } from './lib/render.mjs';
-import { rewriteHtmlLinks } from './lib/links.mjs';
-import { renderHome, renderIndex, renderPage } from './lib/template.mjs';
+import { rewriteHtmlLinks, rewriteMarkdownLinks } from './lib/links.mjs';
+import { renderHome, renderIndex, renderPage, site } from './lib/template.mjs';
 import { render404 } from './lib/notfound.mjs';
 
 const DOCS = import.meta.dirname;
@@ -48,10 +48,9 @@ async function main() {
       throw new Error(`Missing source for manifest slug "${slug}": expected docs/${slug}.md`);
     }
 
-    // Preserve the raw .md at its URL (LLM surface).
     const rawDest = path.join(OUT, `${slug}.md`);
     await fs.mkdir(path.dirname(rawDest), { recursive: true });
-    await fs.copyFile(srcMd, rawDest);
+    await fs.writeFile(rawDest, rewriteMarkdownLinks(markdown, slug));
 
     const title = extractTitle(markdown) ?? slug;
     const description = extractDescription(markdown);
@@ -71,6 +70,7 @@ async function main() {
   }
 
   await fs.writeFile(path.join(OUT, '404.html'), render404());
+  await publishMovedGuides(slugs);
   await fs.writeFile(path.join(OUT, 'sitemap.xml'), sitemap(slugs));
 
   await verifyOutputs(slugs);
@@ -122,20 +122,28 @@ function internalDocLinks(html) {
   return out;
 }
 
+async function publishMovedGuides(slugs) {
+  const moved = {
+    'team-host': 'self-hosting',
+    'team-sync': 'self-hosting',
+    'agent-harness': 'how-myco-learns',
+    symbionts: 'agents',
+    'cloud-mcp': 'external-agents',
+  };
+  for (const [old, current] of Object.entries(moved)) {
+    if (slugs.includes(old) || !slugs.includes(current)) throw new Error(`Invalid guide move: ${old} → ${current}`);
+    const url = site + current;
+    await fs.writeFile(path.join(OUT, old + '.html'), `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Guide moved — Myco</title>
+<link rel="canonical" href="${url}"><meta http-equiv="refresh" content="0; url=${url}"></head>
+<body><a href="${url}">Read the current Myco guide</a></body></html>\n`);
+    await fs.writeFile(path.join(OUT, old + '.md'), `This guide moved to [${current}](${url}.md).\n`);
+  }
+}
+
 function sitemap(slugs) {
-  const today = process.env.DOCS_BUILD_DATE || new Date().toISOString().slice(0, 10);
-  const urls = [
-    { loc: 'https://myco.sh/', priority: '1.0' },
-    ...slugs.map((s) => ({ loc: `https://myco.sh/${s}`, priority: '0.7' })),
-    { loc: 'https://myco.sh/llms.txt', priority: '0.6' },
-  ];
-  const body = urls
-    .map(
-      (u) =>
-        `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${today}</lastmod>\n    <priority>${u.priority}</priority>\n  </url>`,
-    )
-    .join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+  const urls = ['', ...slugs].map((slug) => `  <url><loc>${site}${slug}</loc></url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
 }
 
 main().catch((err) => {
