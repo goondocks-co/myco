@@ -30,6 +30,16 @@ export function operatorTarget(record: DeploymentRecord) {
 
 export class OperatorRefusal extends Error {}
 
+/** Cloudflare can serve the version before for a while after a deploy. */
+const RELEASE_WINDOW_MS = 90_000;
+
+/** The release was deployed, and its address had not answered with it yet: nothing to fix, only to look at again. */
+export class ReleaseNotAnswering extends Error {
+  constructor(release: string) {
+    super(`${release} is deployed, but the server address has not answered with it yet. Cloudflare can take a few minutes. Then run myco server update --target cloudflare again to finish.`);
+  }
+}
+
 function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
   return { run(command, args, run) {
     if (run?.stdio) throw new Error('Server updates require a noninteractive command.');
@@ -71,7 +81,7 @@ export async function operatorDatabase(record: DeploymentRecord, options: Lifecy
   }
   const rows = (command: OperatorSql) => queryCloudflareDatabase({ ...database, sql: renderOperatorSql(command), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const traffic = () => soleCloudflareVersion({ ...database, workerName: target.worker });
-  const access = operatorAccess(rows, target.origin, options.fetchImpl, { retry: options.readRetry });
+  const access = operatorAccess(rows, target.origin, options.fetchImpl, { retry: options.readRetry, hosted: true });
   return {
     database, target, traffic,
     ...access,
@@ -94,7 +104,7 @@ export async function operatorRelease(origin: string, fetchImpl = fetch, timeout
   return response.ok ? z.object({ ok: z.literal(true), release: z.string().min(1) }).safeParse(await response.json()).data?.release : undefined;
 }
 
-export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>, origin: string, fetchImpl = fetch, propagation?: { retry?: LifecycleOptions['readRetry'] }) {
+export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>, origin: string, fetchImpl = fetch, propagation?: { retry?: LifecycleOptions['readRetry']; hosted?: boolean }) {
   const ask = (command: OperatorSql) => propagation ? readCloudflareAnswer(propagation.retry, () => rows(command)) : rows(command);
   const release = (timeoutMs?: number) => operatorRelease(origin, fetchImpl, timeoutMs);
   return {
@@ -110,10 +120,16 @@ export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>,
       const read = async (timeoutMs?: number) => await release(timeoutMs) === expected;
       const healthy = !propagation ? await read() : await readCloudflarePropagation({
         retry: propagation.retry, read,
+        ...(propagation.hosted ? { windowMs: RELEASE_WINDOW_MS } : {}),
         confirmed: value => value,
         retryError: () => true,
+      }).catch((error: unknown) => {
+        if (propagation.hosted) return false;
+        throw error;
       });
-      if (!healthy) throw new Error('The server address did not confirm the requested release.');
+      if (healthy) return;
+      if (propagation?.hosted) throw new ReleaseNotAnswering(expected);
+      throw new Error('The server address did not confirm the requested release.');
     },
   };
 }

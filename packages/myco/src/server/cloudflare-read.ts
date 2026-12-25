@@ -9,6 +9,8 @@ const READ_WAIT_MS = 2_000;
 
 interface PropagationRead<T> {
   retry?: WorkerRetry;
+  /** How long to keep asking for something that is slower to appear than a read's usual window. */
+  windowMs?: number;
   read: (timeoutMs: number) => Promise<T>;
   confirmed: (value: T) => boolean;
   retryError: (error: unknown) => boolean;
@@ -18,11 +20,13 @@ interface PropagationRead<T> {
 export async function readCloudflarePropagation<T>(options: PropagationRead<T>): Promise<T> {
   const now = options.retry?.now ?? Date.now;
   const sleep = options.retry?.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const windowMs = options.windowMs ?? READ_WINDOW_MS;
+  const attempts = options.windowMs === undefined ? READ_ATTEMPTS : Math.ceil(windowMs / READ_WAIT_MS) + 1;
   let deadline: number | undefined;
   let negativeReads = 0;
   let observed: { value: T } | undefined;
   let failed: { error: unknown } | undefined;
-  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (deadline !== undefined && now() >= deadline) break;
     try {
       const value = await options.read(OPERATOR_AUTH_TIMEOUT_MS);
@@ -33,14 +37,14 @@ export async function readCloudflarePropagation<T>(options: PropagationRead<T>):
       if (!options.retryError(error)) throw error;
       failed = { error };
     }
-    deadline ??= now() + READ_WINDOW_MS;
-    if (attempt + 1 < READ_ATTEMPTS) {
+    deadline ??= now() + windowMs;
+    if (attempt + 1 < attempts) {
       const wait = Math.min(READ_WAIT_MS, Math.max(0, deadline - now()));
       if (wait > 0) await sleep(wait);
     }
   }
   if (failed !== undefined) throw failed.error;
-  if (observed !== undefined && negativeReads === READ_ATTEMPTS) return observed.value;
+  if (observed !== undefined && negativeReads === attempts) return observed.value;
   throw new Error('Cloudflare read could not be confirmed within its observation window');
 }
 

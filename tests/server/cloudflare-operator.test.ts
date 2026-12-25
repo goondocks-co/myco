@@ -20,7 +20,7 @@ import { fetchMycoReleases } from '@myco/upgrade/release-resolver.js';
 import { kickOperator } from '@myco/upgrade/operator-kick.js';
 import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
 import { cloudflareClaimedMigrationLocation } from '@myco/server/cloudflare-stage.js';
-import { operatorTarget } from '@myco/server/cloudflare-operator.js';
+import { operatorAccess, operatorTarget } from '@myco/server/cloudflare-operator.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
 import { operatorFor } from '@myco/upgrade/operator-target.js';
 import { rollbackServer, settleAttempt } from '@myco/upgrade/server-program.js';
@@ -674,4 +674,16 @@ it('backs off before discovery and clears the delay on a successful detached kic
     setSystemTime(Date.now() - 2 * 60_000);
     expect(operatorRecovery.waiting(home)).toBe(false);
   } finally { setSystemTime(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('waits for a deployed release to answer at its address, and says it is deployed when it still has not', async () => {
+  let clock = 0;
+  const confirm = (answersAt: number) => {
+    clock = 0;
+    const fetchImpl = Object.assign(async () => Response.json({ ok: true, release: clock >= answersAt ? release : '2.0.0' }), { preconnect() {} });
+    return operatorAccess(async () => [], origin, fetchImpl, { retry: { now: () => clock, sleep: async (ms) => { clock += ms; } }, hosted: true }).confirm(release);
+  };
+  await confirm(60_000);
+  await expect(confirm(Infinity)).rejects.toThrow(`${release} is deployed`);
+  expect(clock).toBeLessThanOrEqual(120_000);
 });
