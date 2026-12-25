@@ -1,5 +1,6 @@
 import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
-import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
+import type { DecisionComparison, SavedDecisions } from '@goondocks/myco-shared/decision-contract';
+import { settingsWriteRefusal, type DecisionProvider, type DecisionUse, type DecisionVerdict } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson, refusedWords } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList, QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
@@ -52,6 +53,46 @@ export function useSecrets() {
 /** Which decision model answers and why: `GET /api/decision-models`, for an admin. */
 export function useDecisionModels() {
   return useQuery({ queryKey: ['decision-models'], queryFn: async ({ signal }) => receiveDecisionState(await fetchJson<Parameters<typeof receiveDecisionState>[0]>('/api/decision-models', signal)), ...live('still') });
+}
+
+/** The decisions Myco made, newest first, a page at a time: `GET /api/decisions`, for an admin. */
+export function useDecisions(use: DecisionUse | null) {
+  return useInfiniteQuery({
+    queryKey: ['decisions', use],
+    queryFn: ({ pageParam, signal }) => {
+      const query = new URLSearchParams({ ...(use === null ? {} : { use }), ...(pageParam === null ? {} : { before: pageParam }) });
+      return fetchJson<SavedDecisions>(`/api/decisions${query.size === 0 ? '' : `?${query}`}`, signal);
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.before,
+    ...live('still'),
+  });
+}
+
+/** Calls one decision right or wrong, or takes that back: `PUT /api/decisions/{id}/answer`. */
+export function useAnswerDecision() {
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...answer }: { id: string; verdict: DecisionVerdict | null; pick: number | null }) => putJson<{ answered: true }>(`/api/decisions/${encodeURIComponent(id)}/answer`, answer),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ['decisions'] }),
+  });
+}
+
+/** Asks one model every answered decision again, a few at a time, and adds up how it did. */
+export function useCompareDecisions() {
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (provider: DecisionProvider) => {
+      const total = { model: '', asked: 0, right: 0, wasRight: 0, unanswered: null as DecisionComparison['unanswered'] };
+      let before: string | null = null;
+      do {
+        const page: DecisionComparison = await postJson<DecisionComparison>('/api/decisions/compare', { provider, before });
+        Object.assign(total, { model: page.model, asked: total.asked + page.asked, right: total.right + page.right, wasRight: total.wasRight + page.wasRight, unanswered: page.unanswered });
+        before = page.before;
+      } while (before !== null);
+      return total;
+    },
+  });
 }
 
 export function useCapabilities(projectId: string, options: { enabled?: boolean } = {}) {
@@ -107,7 +148,7 @@ export function detailedRefusalText(err: unknown): string {
 
 /** One mutation per settings act. A mutation that carries a secret keeps no copy once it has answered. */
 /** The other reads one setting's value changes. */
-const readsMovedBy = (leaf: string): string[] => leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress']
+const readsMovedBy = (leaf: string): string[] => leaf.startsWith('decisions.') ? ['decision-models'] : leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress']
   : leaf.startsWith('server.update.') ? [SERVER_UPDATE_KEY[0]] : [];
 
 export function useSettingsActions() {

@@ -53,6 +53,7 @@ import { autoCreateProjects } from '../db/storage/projects.js';
 import { keepsEmbeddingWhileIdle } from './embedding/jobs.js';
 import { embeddingResolution, type EmbeddingPlatform } from './embedding/configured-provider.js';
 import { SWITCH_REFUSAL, resolveEmbedding, selectionChangeRefusal, tooLargeRefusal, type HeldPartition } from './embedding/policy.js';
+import { DECISION_SWITCHES, decisionOrder, decisionSwitches, FIRST_DECISION_MODEL, type SwitchedDecision } from './decision/switches.js';
 import { embeddingSwitchStatus } from './embedding/switch.js';
 import { VECTOR_DIMENSIONS } from './embedding/vectors.js';
 
@@ -264,6 +265,17 @@ const capture: SettingPolicy = {
   },
 };
 
+const decisions: SettingPolicy = {
+  id: 'decisions',
+  owners: ['core/decision/switches.ts'],
+  leaves: [...Object.values(DECISION_SWITCHES), FIRST_DECISION_MODEL],
+  async resolve(env) {
+    const [on, [first]] = await Promise.all([decisionSwitches(env), decisionOrder(env)]);
+    return { [FIRST_DECISION_MODEL]: { effective: first }, ...Object.fromEntries((Object.keys(DECISION_SWITCHES) as SwitchedDecision[]).map((use) => [DECISION_SWITCHES[use],
+      { effective: on[use], meanwhile: 'It is made only where a TypeSafe key is stored' }])) };
+  },
+};
+
 const singleTurn: SettingPolicy = {
   id: 'single-turn',
   owners: ['core/completion/configured-provider.ts'],
@@ -376,7 +388,7 @@ export const SETTING_POLICIES: readonly SettingPolicy[] = [
     const policy = await serverUpdatePolicy(env.db);
     return { [SERVER_AUTOMATIC]: { effective: policy.automatic }, [SERVER_CHANNEL]: { effective: policy.channel } };
   } },
-  scheduling, titling, limits, context, codeMap, releases, records, backups, maintenance, storage, capture, singleTurn, embedding, taskOverrides,
+  scheduling, titling, limits, context, codeMap, releases, records, backups, maintenance, storage, capture, decisions, singleTurn, embedding, taskOverrides,
 ];
 
 /** The live leaves: every Deployment leaf not retired. */

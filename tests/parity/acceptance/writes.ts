@@ -228,6 +228,15 @@ const GIVEN: Record<string, Writing> = {
     await bindOperator(asked);
     return { id: (await browser(asked.target, '/api/server/update', asked.target.ownerHeaders(), update)).body.id };
   }, ask: (_, { id }) => ({ body: { id } }) },
+  'POST /api/decisions/compare': { ask: () => ({ body: { provider: 'jev' } }) },
+  'PUT /api/decisions/{decisionId}/answer': {
+    needs: async ({ target, project, now }) => {
+      const decisionId = crypto.randomUUID();
+      await target.sql(`INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,items,acted) VALUES('${project}','${decisionId}',${now},'search_order','jev','jev','walk','[]',0)`);
+      return { decisionId };
+    },
+    ask: (_, { decisionId }) => ({ path: { decisionId }, body: { verdict: 'right' } }),
+  },
   'POST /api/agents/tests': {
     needs: async asked => { const held = await runner(asked); await testsLogins(asked.target, held.token!); return held; },
     ask: (_, { runnerId }) => ({ body: agentTest(runnerId!) }),

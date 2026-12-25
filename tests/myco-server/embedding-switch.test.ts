@@ -37,7 +37,7 @@ import { settingsRevisions, settingsWriter, switchUnderWay } from '@myco-server-
 import { handleStartEmbeddingSwitch } from '@myco-server-worker/api/settings.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { resolveSemanticSearch } from '@myco-server-worker/core/search.js';
+import { resolveSemanticSearch } from '@myco-server-worker/core/semantic-search.js';
 import { searchDeployment } from './helpers/search-fixture.js';
 import { EmbeddingUnavailable, VECTOR_DELETE_CONFIRM_MS, workersAiFailure } from '@myco-server-worker/core/embedding/provider.js';
 import type { EmbeddingSwitchStatus } from '@goondocks/myco-shared/settings-contract';

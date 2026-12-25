@@ -113,12 +113,13 @@ Open **Myco’s work › Runners** to see the machines explicitly registered to 
 
 ### Settings
 
-**Settings** holds everything that applies to the whole server, in seven sections:
+**Settings** holds everything that applies to the whole server, in eight sections:
 
 - Agents
 - People and machines
 - Repositories
 - Titles and search
+- Decisions
 - Connections
 - Storage
 - Advanced

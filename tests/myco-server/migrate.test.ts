@@ -707,7 +707,7 @@ describe('versioned schema steps', () => {
       checked.push(t);
     }
     expect(checked.sort()).toEqual([
-      'project_memberships', 'project_membership_history',
+      'project_memberships', 'project_membership_history', 'decision_records',
       'telemetry_requeue', 'telemetry_session_changes', 'telemetry_resolutions', 'context_delivery_anchors', 'tool_prompt_links', 'spore_origin_facts', 'spore_origin_counts',
       'publication_dependencies','session_lifecycle_facts','session_temperature','session_packs','session_pack_parts','session_pack_rechecks','session_pack_failures','session_title_work','session_statistics','session_attachment_counts','context_placement_days','session_user_prompt_firsts','document_locator_repair',
       'document_owners','document_continuations','document_plan_keys','document_metadata_ready','document_metadata_progress',

@@ -21,19 +21,35 @@ export const decisionHoldWords = (reason: DecisionHold | UnknownWord): string =>
   typeof reason === 'string' ? DECISION_HOLD_WORDS[reason] : reason.text;
 
 /** What each question decides, as a person reads it. */
-export const DECISION_USE_WORDS: Readonly<Record<DecisionUse, string>> = { prompt_notes: 'Notes for a prompt' };
+export const DECISION_USE_WORDS: Readonly<Record<DecisionUse, string>> = {
+  prompt_notes: 'Notes for a prompt',
+  search_order: 'Best search result first',
+  same_lesson: 'A saved note that is already there',
+};
 
-const SENT = 'For notes for a prompt: the prompt’s start and end, and each note’s one line and the start of its body. Stored keys and recognised secrets are masked first.';
+/** How each decision did when it was tested with the model and request it uses, 25 December 2026. */
+export const DECISION_TESTS: Readonly<Record<'search_order' | 'same_lesson', Readonly<Record<DecisionProvider, string>>>> = {
+  search_order: {
+    jev: 'Tested on 113 real questions: the right note came first 62 times, against 49 in the usual order.',
+    clef: 'Tested on 113 real questions: the right note came first 56 times, against 49 in the usual order.',
+  },
+  same_lesson: {
+    jev: 'Tested on pairs of notes already judged: it caught 26 of 70 repeats, and wrongly flagged 7 of 972 others. It misses more than it wrongly flags, on purpose.',
+    clef: 'Tested on pairs of notes already judged: it caught 31 of 70 repeats, and wrongly flagged 8 of 972 others. It misses more than it wrongly flags, on purpose.',
+  },
+};
+
+const sent = (results: number): string => `For a search: its words, and the start of each of the first ${results} results. For a saved note: the start of that note and of the closest ones already there. Stored keys and recognised secrets are masked first.`;
 
 /** What leaves the server, and to whom, when each provider answers. */
 export const DECISION_PROVIDER_WORDS: Readonly<Record<DecisionProvider, { label: string; sends: string }>> = {
   jev: {
     label: 'Jev by TypeSafe',
-    sends: `What a question sends goes to TypeSafe at api.typesafe.ai, outside this server. ${SENT}`,
+    sends: `What a question sends goes to TypeSafe at api.typesafe.ai, outside this server. ${sent(20)}`,
   },
   clef: {
     label: 'Clef on Workers AI',
-    sends: `What a question sends goes to Workers AI in the Cloudflare account this server runs in. ${SENT}`,
+    sends: `What a question sends goes to Workers AI in the Cloudflare account this server runs in. ${sent(10)}`,
   },
 };
 

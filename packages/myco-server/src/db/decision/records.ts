@@ -1,0 +1,95 @@
+/**
+ * What Myco decided with a decision model, one row a decision, and what a person said of it. A row names the records it
+ * compared by their own ids and holds none of their text, so an erased or deleted record leaves only its id. A search's
+ * question is held, masked. A decision nobody answered goes after `DECISION_RECORD_RETENTION_MS`; an answered one stays
+ * as a test for the next model until a person removes the answer.
+ */
+import type { SavedDecision } from '@goondocks/myco-shared/decision-contract';
+import type { DecisionProvider, DecisionUse, DecisionVerdict } from '@goondocks/myco-shared/vocabulary';
+import type { RelationalStore } from '../../core/adapters.js';
+import type { ProjectKey } from '../../read/scope.js';
+import { read, rows, write } from '../index.js';
+import { sporeOpeningSql } from '../search/spore-opening.js';
+
+export const DECISION_RECORD_RETENTION_MS = 14 * 24 * 3_600_000;
+
+/** One compared record: what it is, its place before the decision (from 0), and the model's probability. */
+export interface DecisionItemRecord { kind: 'session' | 'plan' | 'spore' | 'card' | 'chunk'; id: string; /** A search result's search document. */ doc?: number; was: number; likely: number }
+/** `items` stand in the order decided. `question` is a search's; `subject` is the saved spore's id. `acted` where it changed what came first, or found a spore already there. */
+export interface DecisionRecord { id: string; use: DecisionUse; provider: DecisionProvider; model: string; question: string | null; subject: string | null; items: readonly DecisionItemRecord[]; acted: boolean }
+
+const add = write<[project: string, id: string, at: number, use: DecisionUse, provider: DecisionProvider, model: string, question: string | null, subject: string | null, items: string, acted: number]>({
+  name: 'decision.addRecord',
+  sql: `INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,subject,items,acted) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`,
+});
+export const addDecisionRecord = ({ projectId }: ProjectKey, { id, use, provider, model, question, subject, items, acted }: DecisionRecord, now: number) =>
+  add.bind(projectId, id, now, use, provider, model, question, subject, JSON.stringify(items), acted ? 1 : 0);
+
+interface DecisionRow {
+  project_id: string; id: string; decided_at: number; use: DecisionUse; provider: DecisionProvider; model: string; question: string | null; subject: string | null;
+  items: string; acted: number; verdict: DecisionVerdict | null; pick: number | null;
+}
+const COLUMNS = 'project_id,id,decided_at,decision_use AS use,provider,model,question,subject,items,acted,verdict,pick';
+const newest = read<[use: string | null, before: number, beforeId: string, limit: number], DecisionRow>({
+  name: 'decision.records',
+  sql: `SELECT ${COLUMNS} FROM decision_records WHERE (?1 IS NULL OR decision_use=?1) AND (decided_at,id)<(?2,?3) ORDER BY decided_at DESC,id DESC LIMIT ?4`,
+});
+const newestRecords = (db: RelationalStore, { use, before, limit }: { use: DecisionUse | null; before: { at: number; id: string } | null; limit: number }) =>
+  rows(db, newest.bind(use, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? '', limit));
+
+/** Records what a person says of one decision, or takes it back; `pick` is the place in `items` that should have come first, -1 for none of them. */
+export const answerDecision = write<[id: string, verdict: DecisionVerdict | null, pick: number | null, member: string | null, now: number | null], { id: string }>({
+  name: 'decision.answerRecord',
+  sql: `UPDATE decision_records SET verdict=?2,pick=?3,answered_by=?4,answered_at=?5 WHERE id=?1 AND (?3 IS NULL OR ?3<json_array_length(items)) RETURNING id`,
+});
+
+const tests = read<[before: number, beforeId: string, limit: number], DecisionRow>({
+  name: 'decision.tests',
+  sql: `SELECT ${COLUMNS} FROM decision_records WHERE verdict IS NOT NULL AND (decision_use='same_lesson' OR verdict='right' OR pick>=0) AND (decided_at,id)<(?1,?2) ORDER BY decided_at DESC,id DESC LIMIT ?3`,
+});
+/** The decisions whose right answer a person gave, newest first. */
+export const decisionTests = async (db: RelationalStore, before: { at: number; id: string } | null, limit: number) =>
+  (await rows(db, tests.bind(before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? '', limit))).map((row) => ({ ...row, items: JSON.parse(row.items) as DecisionItemRecord[] }));
+
+const expired = write<[before: number, limit: number], { gone: number }>({
+  name: 'decision.pruneRecords',
+  sql: `DELETE FROM decision_records WHERE id IN (SELECT id FROM decision_records WHERE verdict IS NULL AND decided_at<?1 ORDER BY decided_at LIMIT ?2) RETURNING 1 AS gone`,
+});
+/** Up to `limit` unanswered decisions older than their retention at `now`, oldest first. */
+export const pruneDecisionRecords = (now: number, limit: number) => expired.bind(now - DECISION_RECORD_RETENTION_MS, limit);
+
+const titles = read<[wanted: string], { kind: string; project_id: string; id: string; title: string | null }>({
+  name: 'decision.titles',
+  sql: `WITH wanted(kind,project_id,id) AS (SELECT DISTINCT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?1))
+    SELECT w.kind,w.project_id,w.id,COALESCE(s.agent_line,${sporeOpeningSql('s.content')}) AS title FROM wanted w CROSS JOIN spores s ON s.project_id=w.project_id AND s.id=w.id WHERE w.kind='spore'
+    UNION ALL SELECT w.kind,w.project_id,w.id,p.title FROM wanted w CROSS JOIN plans p ON p.project_id=w.project_id AND p.plan_key=w.id WHERE w.kind IN ('plan','chunk')
+    UNION ALL SELECT w.kind,w.project_id,w.id,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session'`,
+});
+/** How much of a title a list shows. */
+const TITLE_CHARS = 200;
+
+/** One page of decisions, newest first, each compared record titled as it reads now; one that is gone, or that has no title, has none. */
+export async function listDecisions(db: RelationalStore, ask: Parameters<typeof newestRecords>[1]): Promise<SavedDecision[]> {
+  const page = (await newestRecords(db, ask)).map((row) => ({ ...row, items: JSON.parse(row.items) as DecisionItemRecord[] }));
+  const wanted = page.flatMap((row) => [...(row.subject === null ? [] : [['spore', row.project_id, row.subject]]), ...row.items.map((item) => [item.kind, row.project_id, item.id])]);
+  const found = new Map((await rows(db, titles.bind(JSON.stringify(wanted)))).map((row) => [JSON.stringify([row.kind, row.project_id, row.id]), row.title]));
+  const titleOf = (kind: string, project: string, id: string): string | null => found.get(JSON.stringify([kind, project, id]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) ?? null;
+  return page.map((row) => ({
+    id: row.id, projectId: row.project_id, at: row.decided_at, use: row.use, provider: row.provider, model: row.model, acted: row.acted === 1, verdict: row.verdict, pick: row.pick,
+    about: row.subject === null ? { spore: null, text: row.question } : { spore: row.subject, text: titleOf('spore', row.project_id, row.subject) },
+    items: row.items.map(({ kind, id, was, likely }) => ({ kind, id, was, likely, title: titleOf(kind, row.project_id, id) })),
+  }));
+}
+
+const counts = read<[since: number], { use: DecisionUse; made: number; acted: number }>({
+  name: 'decision.recentCounts',
+  sql: 'SELECT decision_use AS use,COUNT(*) AS made,SUM(acted) AS acted FROM decision_records WHERE decided_at>=?1 GROUP BY decision_use ORDER BY decision_use',
+});
+export const decisionCounts = (db: RelationalStore, since: number) => rows(db, counts.bind(since));
+
+const agreement = read<[], { provider: DecisionProvider; model: string; right: number; answered: number }>({
+  name: 'decision.agreement',
+  sql: `SELECT provider,model,SUM(verdict='right') AS right,COUNT(*) AS answered FROM decision_records WHERE verdict IS NOT NULL GROUP BY provider,model ORDER BY provider,model`,
+});
+/** How often each model's own decisions were called right, over every answered one. */
+export const decisionAgreement = (db: RelationalStore) => rows(db, agreement.bind());

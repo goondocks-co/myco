@@ -136,8 +136,11 @@ export type StorageUnknown = typeof storageUnknown.values[number];
 export const decisionProvider = vocabulary('jev', 'clef');
 export type DecisionProvider = typeof decisionProvider.values[number];
 /** Each named question a decision model is asked. */
-export const decisionUse = vocabulary('prompt_notes');
+export const decisionUse = vocabulary('prompt_notes', 'search_order', 'same_lesson');
 export type DecisionUse = typeof decisionUse.values[number];
+/** What a person says of one decision. */
+export const decisionVerdict = vocabulary('right', 'wrong');
+export type DecisionVerdict = typeof decisionVerdict.values[number];
 /** Why a provider that was set up is not asked now. */
 export const decisionHold = vocabulary('removed', 'refused', 'not_api_key', 'unreadable', 'rate_limited', 'quota', 'unreachable', 'failed');
 export type DecisionHold = typeof decisionHold.values[number];
@@ -157,7 +160,7 @@ export type DecisionStanding = typeof decisionStanding.values[number];
 export const decisionRefusal = vocabulary('no_items', 'too_many_items', 'empty_text', 'too_long');
 export type DecisionRefusal = typeof decisionRefusal.values[number];
 /** Why a question got no answer. */
-export const decisionUnanswered = vocabulary('no_provider', 'store_unreadable', 'provider_failed', 'input_refused');
+export const decisionUnanswered = vocabulary('switched_off', 'no_provider', 'store_unreadable', 'provider_failed', 'input_refused');
 export type DecisionUnanswered = typeof decisionUnanswered.values[number];
 
 /** Why an erase of a spore was refused; nothing was erased. */

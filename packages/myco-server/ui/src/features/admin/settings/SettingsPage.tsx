@@ -10,6 +10,7 @@ import { ADVANCED_ANCHOR, ADVANCED_ANCHORS, AdvancedSection, GroupCard } from '.
 import { ADVANCED_FOLDS, groupsOf, LEAF_GROUPS, type LeafGroup } from './catalogue';
 import { Connections } from './Connections';
 import { CREDENTIALS_ANCHOR } from './Credentials';
+import { Decisions } from './Decisions';
 import { GITHUB_ANCHOR } from './GitHubApp';
 import { PEOPLE_ANCHORS, PeopleAndMachines, SIGN_IN_ANCHOR } from './PeopleAndMachines';
 import { QuickJobs } from './QuickJobs';
@@ -28,7 +29,7 @@ const ANCHOR_SECTION: ReadonlyMap<string, SettingsSectionId> = new Map<string, S
   [ADVANCED_ANCHOR, 'advanced'],
   [CREDENTIALS_ANCHOR, 'connections'],
   [TELEMETRY_ANCHOR, 'connections'],
-  [DECISION_MODELS_ANCHOR, 'advanced'],
+  [DECISION_MODELS_ANCHOR, 'decisions'],
   [AGENTS_ANCHOR, 'agents'],
   ['runners', 'agents'],
   [GITHUB_ANCHOR, 'repositories'],
@@ -111,10 +112,10 @@ export function useSettingsRedirect(): string | null {
 }
 
 /** The sections that read the server's settings; the others read their own lists. */
-const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['agents', 'models', 'advanced']);
+const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['agents', 'models', 'decisions', 'advanced']);
 
 /**
- * Settings: what this server holds for every member, in seven sections, each at
+ * Settings: what this server holds for every member, in eight sections, each at
  * its own address. Every change saves as it is made and says who made it. A member who is not an admin reads People and
  * machines alone.
  */
@@ -141,6 +142,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
         : settings.isPending ? <LoadingState label="Loading settings" />
         : settings.isError ? <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
         : section === 'models' ? <ModelsSection answer={settings.data} />
+        : section === 'decisions' ? <Decisions rows={rowsOf(settings.data)} />
         : section === 'advanced' ? <AdvancedSection answer={settings.data} rows={rowsOf(settings.data)} />
         : <AgentsPage rows={rowsOf(settings.data)} />}
     </AdminPage>

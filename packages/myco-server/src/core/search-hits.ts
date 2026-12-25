@@ -56,6 +56,30 @@ export async function admittedEntries(input: PageInput, batch: readonly RankedEn
     .filter(({ release }) => releaseAdmitted(release, request));
 }
 
+/** How much of a record's text a passage is cut from: more than is sent, so a secret across the cut is recognised first. */
+const PASSAGE_SOURCE_CHARS = 8_000;
+
+export interface Passage { text: string; record: Pick<HydratedDocument, 'kind' | 'id'> & { doc: number } }
+
+const passageText = (doc: HydratedDocument): string => [doc.kind === 'spore' ? doc.line : doc.title, doc.section_heading, doc.text].filter(Boolean).join('\n').trim();
+
+/** What the named search documents of one Project say now, whatever became of them; an entry that is no longer the record named is left out. */
+export async function passagesNow(db: PageInput['db'], projectId: string, records: readonly Passage['record'][]): Promise<Map<number, string>> {
+  const docs = await hydrateDocuments(db, records.map(({ doc }) => doc), { projects: [projectId], status: 'all', quietBefore: 0 }, { chars: PASSAGE_SOURCE_CHARS, word: null });
+  return new Map(records.flatMap(({ kind, id, doc }) => { const row = docs.get(doc)?.find((found) => found.kind === kind && found.id === id); return row === undefined ? [] : [[doc, passageText(row)] as const]; }));
+}
+
+/** What each entry says, from its start, and the record it is; null for one the reader may not list now or that holds no text. */
+export async function passagesOf(input: PageInput, entries: readonly RankedEntry[]): Promise<(Passage | null)[]> {
+  const docs = await hydrateDocuments(input.db, [...new Set(entries.map(({ id }) => id))], filtersOf(input), { chars: PASSAGE_SOURCE_CHARS, word: null });
+  return entries.map((entry) => {
+    const doc = docs.get(entry.id)?.find((row) => entry.plans === undefined || entry.plans.includes(row.plan ?? ''));
+    if (doc === undefined) return null;
+    const text = passageText(doc);
+    return text === '' ? null : { text, record: { kind: doc.kind, id: doc.id, doc: doc.doc_id } };
+  });
+}
+
 /**
  * Hits from `entries` starting at `from`, the position after the last document examined, and the documents listed. An
  * entry's hits stay on one page: an entry that would overflow a page that already holds hits waits for the next.

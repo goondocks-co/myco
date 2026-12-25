@@ -15,7 +15,6 @@ import { usePersonName } from '../people/PeoplePage';
 import { BACKUP_COPIES_ANCHOR, BackupsSection } from './Backups';
 import { ADVANCED_FOLDS, groupsIn, type AdvancedFoldId, type LeafGroup } from './catalogue';
 import { LeafControl } from './LeafControl';
-import { DecisionModels } from './DecisionModels';
 import { isRetired } from './retired';
 import { TASK_SIZES_NOTE, TaskTiers } from './TaskTiers';
 import { TITLING_ANCHOR, TitlingSwitch } from './TitlingSwitch';
@@ -50,7 +49,7 @@ export function GroupCard({ group, rows }: { group: LeafGroup; rows: ReadonlyMap
 
 const ALL_DEFAULT = 'All default';
 /** The groups that hold what the server keeps and runs, beside the settings that control it. */
-const OPERATIONS: ReadonlySet<AdvancedFoldId> = new Set(['backups', 'upkeep', 'decision-models']);
+const OPERATIONS: ReadonlySet<AdvancedFoldId> = new Set(['backups', 'upkeep']);
 
 /** Whether groups are as the server ships them, or what was changed, by whom and when. */
 export function changedWords(groups: readonly LeafGroup[], rows: ReadonlyMap<string, LeafRow>, nameOf: (id: string | null) => string | null, now: number): string {
@@ -136,7 +135,7 @@ export function AdvancedSection({ answer, rows, unread }: { answer: SettingsAnsw
   const status = useStatus();
   const target = status.data?.target ?? answer?.embedding?.target ?? null;
 
-  // Backups, Upkeep and Decision models read what the server keeps and runs on their own, so they stay when the settings cannot be read.
+  // Backups and Upkeep read what the server keeps and runs on their own, so they stay when the settings cannot be read.
   const folds = ADVANCED_FOLDS.filter((fold) => answer !== null || OPERATIONS.has(fold.id)).map((fold) => {
     const groups = answer === null ? [] : groupsIn(fold.id);
     const inside = [...groups.map((group) => group.id), ...ADVANCED_ANCHORS.filter(([, home]) => home === fold.id).map(([anchor]) => anchor)];
@@ -148,7 +147,7 @@ export function AdvancedSection({ answer, rows, unread }: { answer: SettingsAnsw
       : fold.id === 'new-and-past' && titling.data !== undefined ? `imported sessions ${titling.data.backfillEnabled ? 'get' : 'don’t get'} titles`
       : null;
     // A group's own line of state stands in for "All default": it names something the change summary does not cover.
-    const state = fold.id === 'owner-actions' ? 'Rarely needed' : fold.id === 'decision-models' ? 'Used only where this release says so' : [extra, extra !== null && changes === ALL_DEFAULT ? null : changes].filter(Boolean).join(' · ');
+    const state = fold.id === 'owner-actions' ? 'Rarely needed' : [extra, extra !== null && changes === ALL_DEFAULT ? null : changes].filter(Boolean).join(' · ');
     const subgroups = groups.map((group) => <Subgroup key={group.id} group={group} rows={rows} />);
     return (
       <Fold key={fold.id} id={fold.id} label={fold.label} summary={summary} state={state} inside={inside}>
@@ -162,7 +161,7 @@ export function AdvancedSection({ answer, rows, unread }: { answer: SettingsAnsw
         </> : fold.id === 'upkeep' ? <>
           <Upkeep />
           {subgroups}
-        </> : fold.id === 'decision-models' ? <DecisionModels /> : subgroups}
+        </> : subgroups}
         {fold.id === 'new-and-past' && <TitlingSwitch nested />}
         {fold.id === 'owner-actions' && <>
           {me.data?.owner !== undefined && <Ownership nested isOwner={me.data.owner} nameOfCandidate={(candidate) => nameOfPerson({ id: candidate.memberId, label: candidate.label })} />}

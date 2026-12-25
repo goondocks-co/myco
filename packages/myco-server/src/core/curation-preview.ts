@@ -3,7 +3,7 @@ import type { TaskInput } from './task-inputs.js';
 import { getRun } from '../db/runs/lifecycle.js';
 import { readCurationWork, type CurationSeedMember } from '../db/spores/curation-work.js';
 import { readCurationPassStart, readCurationProjectState, readCurationSeeds } from '../db/spores/curation-discovery.js';
-import { resolveSemanticSearch } from './search.js';
+import { resolveSemanticSearch } from './semantic-search.js';
 import { curationAssignment, curationClusterKey, curationMaterial, CURATION_SEEDS_PER_TICK, selectCurationGroup } from './spore-curation.js';
 
 export const CURATION_PREVIEW_PAGES = 4;

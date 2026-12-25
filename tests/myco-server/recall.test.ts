@@ -40,7 +40,7 @@ import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import { memberHeaders, noOutboundFetch, sqliteEnv, envelope, memberPost, publishFixtureDocuments } from './helpers/fixtures.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { indexFixture } from './helpers/vector-index.js';
-import { resolveSemanticSearch } from '@myco-server-worker/core/search.js';
+import { resolveSemanticSearch } from '@myco-server-worker/core/semantic-search.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { turns_sessionTurnContexts as sessionTurnContexts } from '@myco-server-worker/read/catalog/turns.js';

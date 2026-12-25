@@ -17,7 +17,7 @@ import { EmbeddingSwitchFailure, providerFailureAction as switchFailureAction } 
 import type { ServerEnv } from '../adapters.js';
 import { EMBEDDING_CATALOGUE, embeddingDimensions, embeddingPrice, type EmbeddingSwitchEstimate, type EmbeddingSwitchStatus, type PassedOverList, type HealthPassedOverList } from '@goondocks/myco-shared/settings-contract';
 import { heldPartitions, judgeEmbeddingChoice, observedSettingsGuard, revisionConflict, storedEmbedding, writeSwitchedEmbedding, type EmbeddingChoice, type SettingsRefusal } from '../settings.js';
-import { resolveSemanticSearch } from '../search.js';
+import { resolveSemanticSearch } from '../semantic-search.js';
 import { deploymentLatestTaskRun } from '../../db/runs/claim.js';
 import { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
 import { EMBEDDING_TEXT_CHARS, EmbeddingUnavailable, embeddingDiagnostic, inputRefusal, type EmbeddingProvider } from './provider.js';

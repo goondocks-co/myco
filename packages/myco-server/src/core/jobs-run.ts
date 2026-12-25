@@ -40,7 +40,6 @@ import { failStaleRun, listLiveRunsAcrossProjects } from '../db/runs/lifecycle.j
 import { listQueuedAcrossProjects } from '../db/runs/queue.js';
 import { pruneRevokedCredentials } from '../db/credential-retention.js';
 import { pruneTerminalRuns } from '../db/runs/retention.js';
-import { RUN_HOUR_RETENTION_MS } from '../db/runs/run-hours.js';
 import { pruneRunHours } from '../db/runs/hour-retention.js';
 import { storedSettings } from './settings.js';
 import { releaseRun } from './release.js';
@@ -306,7 +305,7 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   },
   'agent-run-retention': agentRunRetention,
   [TELEMETRY_JOB]: (env, now) => runTelemetryWork(env.db, now),
-  'run-hour-retention': (env, now) => pruneRunHours(env.db, now - RUN_HOUR_RETENTION_MS, JOB_BATCH),
+  'run-hour-retention': (env, now) => pruneRunHours(env.db, now, JOB_BATCH),
   'run-body-move': (env, now) => moveRunBodies(env, now),
   'run-stale-sweep': runStaleSweep,
   // #1158 join UX

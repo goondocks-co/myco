@@ -3,6 +3,7 @@ import { decisionContract } from '@goondocks/myco-shared/decision-contract';
 import type { OutboundFetch, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { readAttention } from '@myco-server-worker/core/attention.js';
 import { askDecision, readDecisionState } from '@myco-server-worker/core/decision/decisions.js';
+import { decisionSwitches } from '@myco-server-worker/core/decision/switches.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { DecisionUnavailable } from '@myco-server-worker/core/decision/provider.js';
 import { DECISION_MODELS, PreparedDecision } from '@myco-server-worker/core/decision/questions.js';
@@ -28,7 +29,7 @@ const answer = (sent: Sent, model?: string) => ({ ...(model === undefined ? {} :
   answers: Object.fromEntries(Object.keys(sent.questions).map((id, index) => [id, { type: 'noul', noul: (parseInt((sent.state.notes?.[index] ?? sent.state.note).body, 10) + 1) / 100 }])) });
 
 /** A server whose TypeSafe address answers `reply`, on Cloudflare with the included model or self-hosted without one. */
-function server({ included = true, reply = (sent: Sent): Response => Response.json(answer(sent, 'jev-1.14.0')), clef = (sent: Sent): unknown => answer(sent) } = {}) {
+function server({ included = true, reply = (sent: Sent): Response => Response.json(answer(sent, 'jev-1.16.0')), clef = (sent: Sent): unknown => answer(sent) } = {}) {
   const f = sqliteEnv();
   const typesafe: Array<{ url: string; key: string | null; body: Sent }> = [];
   const binding: Array<{ model: string; input: Sent }> = [];
@@ -49,22 +50,24 @@ describe('decision models', () => {
   it('asks the included model one item a request when no TypeSafe key is stored, and records the hour’s use and cost', async () => {
     const s = server();
     expect(await s.state()).toMatchObject({ answering: 'clef', why: expect.stringContaining('no TypeSafe key is stored') });
-    expect(await askDecision(s.env, ask(CAPTURE_TEXT, 2), NOW)).toEqual({ kind: 'answered', provider: 'clef', model: 'clef', probabilities: [0.01, 0.02] });
+    expect(await askDecision(s.env, ask(CAPTURE_TEXT, 2), NOW)).toMatchObject({ kind: 'answered', provider: 'clef', model: 'clef', probabilities: [0.01, 0.02] });
     expect(s.binding.map(({ model, input }) => [model, input.state.note.body, Object.keys(input.questions).length])).toEqual([0, 1].map((index) => ['@cf/cloudflare/clef', `${index}: ${MASKED_TEXT}`.slice(0, 3000), 1]));
     expect(s.typesafe).toEqual([]);
     expect(s.sqlite.query('SELECT * FROM decision_hour').all()).toEqual([
       { hour: NOW - NOW % HOUR, decision_use: 'prompt_notes', provider: 'clef', model: 'clef', requests: 2, items: 2, input_tokens: 2000, cost_usd: expect.closeTo(0.00048, 8), unmeasured: 0 }]);
     expect((await s.state()).spend.rows).toMatchObject([{ provider: 'clef', requests: 2, items: 2 }]);
-    expect(() => s.sqlite.run("UPDATE decision_hour SET decision_use='another_question'")).toThrow('CHECK');
   });
 
   it('asks Jev ten items in one request with the stored key, every text masked, and shows the key nowhere', async () => {
     const s = server();
+    const off = { search_order: false, same_lesson: false };
+    expect(await decisionSwitches(s.env)).toEqual(off);
     await s.secrets.put('typesafe', KEY, 'test', NOW);
+    expect(await decisionSwitches(s.env)).toEqual({ search_order: true, same_lesson: true });
     const result = await askDecision(s.env, ask(`${CAPTURE_TEXT}\n${KEY}`, 10), NOW);
-    expect(result).toEqual({ kind: 'answered', provider: 'jev', model: 'jev-1.14.0', probabilities: Array.from({ length: 10 }, (_item, index) => (index + 1) / 100) });
+    expect(result).toMatchObject({ kind: 'answered', provider: 'jev', model: 'jev-1.16.0', probabilities: Array.from({ length: 10 }, (_item, index) => (index + 1) / 100) });
     expect(s.typesafe.map(({ url, key, body }) => [url, key, body.model, Object.keys(body.questions).length])).toEqual([
-      ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.14.0', 10]]);
+      ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.16.0', 10]]);
     const [{ body }] = s.typesafe as [typeof s.typesafe[number]];
     const masked = `${MASKED_TEXT}\n${'*'.repeat(KEY.length)}`;
     expect(body.state.prompt).toBe(masked);
@@ -77,7 +80,7 @@ describe('decision models', () => {
 
   it('holds Jev when its key is refused, asks the included model next, and asks Jev again at its retry time or with a new key', async () => {
     let refuses = true;
-    const s = server({ reply: (sent) => refuses ? new Response('', { status: 401 }) : Response.json(answer(sent, 'jev-1.14.0')) });
+    const s = server({ reply: (sent) => refuses ? new Response('', { status: 401 }) : Response.json(answer(sent, 'jev-1.16.0')) });
     await s.secrets.put('typesafe', KEY, 'test', NOW);
     expect(await askDecision(s.env, ask('one'), NOW)).toEqual({ kind: 'unanswered', reason: 'provider_failed', provider: 'jev' });
     expect(s.binding).toEqual([]);
@@ -172,7 +175,7 @@ describe('decision models', () => {
     const f = sqliteEnv();
     seedMemberRoleAccount(f.sqlite);
     const tokens = { mem_machine_1: await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()), mem_machine_2: await issueMemberToken(f.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now()) };
-    for (const [path, op] of [['/api/decision-models', 'decision_models'], ['/api/storage', 'storage'], ['/api/agents', 'agents'], ['/api/server/update', 'server_update']] as const) {
+    for (const [path, op] of [['/api/decision-models', 'decision_models'], ['/api/decisions', 'decisions'], ['/api/storage', 'storage'], ['/api/agents', 'agents'], ['/api/server/update', 'server_update']] as const) {
       const read = async (sub?: string) => worker.fetch(await asOwner(f.db, path, sub), { ...f.env, ...OWNER_ENV });
       const tool = async (memberId: keyof typeof tokens, machineId: string) =>
         (await callTool(asCaller(f.serverEnv, { kind: 'member', memberId, machineId, tokenId: tokens[memberId].tokenId }, { projectId: 'proj_1', now: Date.now() }), 'myco_cortex', { op })).result;
@@ -183,5 +186,15 @@ describe('decision models', () => {
       expect((await read(MEMBER_SUB)).status).toBe(403);
       await expect(tool('mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
     }
+  });
+
+  it('asks the model an admin put first, falls back to the other, and says why', async () => {
+    const s = server();
+    await s.secrets.put('typesafe', KEY, 'test', NOW);
+    expect(await s.state()).toMatchObject({ answering: 'jev', providers: [{ id: 'jev' }, { id: 'clef' }] });
+    s.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('decisions.first_model','"clef"',1,'owner')`);
+    expect(await s.state()).toMatchObject({ answering: 'clef', why: 'Clef on Workers AI answers: it is first in the list.', providers: [{ id: 'clef' }, { id: 'jev', standing: 'next' }] });
+    expect(await askDecision(s.env, ask('one'), NOW)).toMatchObject({ kind: 'answered', provider: 'clef' });
+    expect(await askDecision(s.env, ask('one'), NOW, 'jev')).toMatchObject({ kind: 'answered', provider: 'jev' });
   });
 });

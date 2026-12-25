@@ -24,7 +24,7 @@ export const EXTRACTION_RULES = [
   '',
   'A project\'s memory stays useful when knowledge about one situation lives in one place. Curating what is there is as much this run\'s job as adding to it.',
   '',
-  'Search before every write: `myco_search` with `type` "spore" finds what already covers the situation. Each `myco_spores` save then answers its own `revision` and `near_matches`: the closest active spores, each with its `id`, `revision`, `observation_type` and `agent_line`. That is what supersede and consolidate ask for, so decide on them in this same run:',
+  'Search before every write: `myco_search` with `type` "spore" finds what already covers the situation. Each `myco_spores` save then answers its own `revision` and `near_matches`: the closest active spores, each with its `id`, `revision`, `observation_type` and `agent_line`, and `same_lesson` where a decision model compared the two. Start with one marked true, and judge it yourself: some are marked wrongly and more are missed. That is what supersede and consolidate ask for, so decide on them in this same run:',
   '',
   '- Same situation and guidance, nothing new to add: write nothing.',
   '- Same situation and guidance, new detail: save the new spore, then `myco_spores` op "supersede" with `old_spore_id`, `new_spore_id`, `expect_revision` and a `reason` naming what the new one adds.',

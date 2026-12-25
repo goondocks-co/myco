@@ -132,9 +132,9 @@ const STORED_KEYS_ANCHOR = 'credentials';
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;
 /** Who answers quick jobs, under Settings › Titles and search. */
 export const QUICK_JOBS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#single-turn`;
-/** Which decision model answers, under Settings › Advanced. */
+/** Which decision model answers, under Settings › Decisions. */
 export const DECISION_MODELS_ANCHOR = 'decision-models';
-export const DECISION_MODELS_ADDRESS = `${ADVANCED_PATH}#${DECISION_MODELS_ANCHOR}`;
+export const DECISION_MODELS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'decisions')!.to}#${DECISION_MODELS_ANCHOR}`;
 /** Who does Myco's work and with which login, the list Settings opens on. */
 export const AGENTS_ADDRESS = SETTINGS_PATH;
 /** Every project, listed with its session count. */
