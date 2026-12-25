@@ -6,7 +6,7 @@ People direct coding agents, bots open pull requests overnight, and cloud agents
 
 A bot proposes removing a webhook check. A [cloud reviewer](https://myco.sh/external-agents) can search Myco over MCP and find the incident that explains it. A retry once charged a customer twice. You can verify the decision in the dashboard by opening the original session.
 
-Enable background learning and Myco’s agents curate notes on a registered runner. Keyword and vector search help people and agents find them. We’re integrating System 1 models to rank results for the question at hand.
+Enable background learning and Myco’s agents curate notes on a registered runner. Keyword and vector search help people and agents find them. With [decision ranking](https://myco.sh/how-myco-learns#system1) enabled, a fast System 1 model moves the results that answer your question to the top.
 
 ## Install
 

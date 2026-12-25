@@ -31,7 +31,7 @@ export const NAV = [
       {
         slug: 'how-myco-learns',
         title: 'How memory works',
-        summary: 'See how agents curate knowledge and preview System 1 ranking.',
+        summary: 'See how Myco curates notes and ranks search results.',
       },
       {
         slug: 'agents',
