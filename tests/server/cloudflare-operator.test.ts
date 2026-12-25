@@ -678,12 +678,13 @@ it('backs off before discovery and clears the delay on a successful detached kic
 
 it('waits for a deployed release to answer at its address, and says it is deployed when it still has not', async () => {
   let clock = 0;
-  const confirm = (answersAt: number) => {
+  const confirm = (answersAt: number, broken = false) => {
     clock = 0;
-    const fetchImpl = Object.assign(async () => Response.json({ ok: true, release: clock >= answersAt ? release : '2.0.0' }), { preconnect() {} });
+    const fetchImpl = Object.assign(async () => broken ? Promise.reject(new TypeError('no such host')) : Response.json({ ok: true, release: clock >= answersAt ? release : '2.0.0' }), { preconnect() {} });
     return operatorAccess(async () => [], origin, fetchImpl, { retry: { now: () => clock, sleep: async (ms) => { clock += ms; } }, hosted: true }).confirm(release);
   };
   await confirm(60_000);
   await expect(confirm(Infinity)).rejects.toThrow(`${release} is deployed`);
   expect(clock).toBeLessThanOrEqual(120_000);
+  await expect(confirm(0, true)).rejects.toThrow('no such host');
 });

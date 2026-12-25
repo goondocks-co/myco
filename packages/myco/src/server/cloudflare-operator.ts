@@ -35,8 +35,8 @@ const RELEASE_WINDOW_MS = 90_000;
 
 /** The release was deployed, and its address had not answered with it yet: nothing to fix, only to look at again. */
 export class ReleaseNotAnswering extends Error {
-  constructor(release: string) {
-    super(`${release} is deployed, but the server address has not answered with it yet. Cloudflare can take a few minutes. Then run myco server update --target cloudflare again to finish.`);
+  constructor(release: string, failure?: unknown) {
+    super(`${release} is deployed, but the server address has not answered with it yet${failure === undefined ? '' : ` (the last try failed: ${String(failure)})`}. Cloudflare can take a few minutes. Then run myco server update --target cloudflare again to finish.`, { cause: failure });
   }
 }
 
@@ -117,7 +117,12 @@ export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>,
         .parse(await rows(command))[0];
     },
     async confirm(expected: string) {
-      const read = async (timeoutMs?: number) => await release(timeoutMs) === expected;
+      let failure: unknown;
+      const read = async (timeoutMs?: number) => {
+        failure = undefined;
+        try { return await release(timeoutMs) === expected; }
+        catch (error) { failure = error; throw error; }
+      };
       const healthy = !propagation ? await read() : await readCloudflarePropagation({
         retry: propagation.retry, read,
         ...(propagation.hosted ? { windowMs: RELEASE_WINDOW_MS } : {}),
@@ -128,7 +133,7 @@ export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>,
         throw error;
       });
       if (healthy) return;
-      if (propagation?.hosted) throw new ReleaseNotAnswering(expected);
+      if (propagation?.hosted) throw new ReleaseNotAnswering(expected, failure);
       throw new Error('The server address did not confirm the requested release.');
     },
   };
