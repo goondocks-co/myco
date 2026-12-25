@@ -1,3 +1,5 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { utf8, sha256Hex } from '@myco-server-worker/hash.js';
 import { CAPTURE_TEXT, MASKED_TEXT, SERVER_VALUE } from '../helpers/secret-corpus.js';
@@ -565,12 +567,31 @@ describe('POST /mcp over an External Agent grant', () => {
     const got = (await callAs(grant.key, 'myco_spores', { op: 'get', id: spores.result.spores[0].id })).result;
     expect({ total: spores.result.total, content: spores.result.spores[0].content, got: got.content, listedAuthor: spores.result.spores.map((s: any) => 'author' in s), grantAuthor: 'author' in got, memberAuthor: 'author' in (await memberCall('myco_spores', { op: 'get', id: spores.result.spores[0].id })).result, plans: (await callAs(grant.key, 'myco_plans', { op: 'list' })).result, sessions: (await callAs(grant.key, 'myco_sessions', {})).result, skills: (await callAs(grant.key, 'myco_skills', { op: 'list' })).result.map((s: any) => s.name) })
       .toEqual({ total: 1, content: 'seen by the bot', got: 'seen by the bot', listedAuthor: [false], grantAuthor: false, memberAuthor: true, plans: NO_PLANS, sessions: { sessions: [], cursor: null }, skills: SHIPPED_SKILLS.map((s) => s.name) });
-    // An access key holds no copy of any body, so it is told that rather than
-    // handed a path to a file it does not have.
-    const grantGot = (await callAs(grant.key, 'myco_skills', { op: 'get', id: SHIPPED_SKILLS[0].name })).result;
+    // An access key holds no copy of any body, so for a skill it is not sent it
+    // is told that rather than handed a path to a file it does not have.
+    const grantGot = (await callAs(grant.key, 'myco_skills', { op: 'get', id: SHIPPED_SKILLS.find((s) => s.name !== 'myco')!.name })).result;
     expect({ body: grantGot.body, at: grantGot.body_at, instructions: (await callAs(grant.key, 'myco_cortex', { op: 'instructions' })).result.content })
       .toEqual({ body: NO_BODY_FOR_GRANT, at: undefined, instructions: 'the standing guidance' });
     expect((await callAs(grant.key, 'myco_search', { query: 'seen' })).result.hits).toMatchObject([{ type: 'spore', id: spores.result.spores[0].id }]);
+  });
+
+  it('sends an access key the Myco skill, over the skills extension and over the tool alike, and an enrolled machine neither', async () => {
+    const { env, t1, grant, callAs } = await grantSetup();
+    const connect = async (headers: Record<string, string>) => {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(new StreamableHTTPClientTransport(new URL('https://s/mcp'), { requestInit: { headers: { 'cf-connecting-ip': '1.2.3.4', ...headers } }, fetch: async (url, init) => worker.fetch(new Request(url, init), env) }));
+      return new SkillsClient(client);
+    };
+    const skills = await connect({ authorization: `Bearer ${grant.key}` });
+    const [skill] = (await skills.list()).skills;
+    expect({ supported: skills.supported, name: skill!.frontmatter.name }).toEqual({ supported: true, name: 'myco' });
+    const uris = (skill!.resources as Array<{ uri: string }>).map(({ uri }) => uri);
+    // The client refuses a file whose digest or size is not the one the skill lists.
+    const files = await Promise.all(uris.map(async (uri) => (await skills.read(skill!, uri)).text));
+    const main = (await callAs(grant.key, 'myco_skills', { op: 'get', id: 'myco' })).result;
+    const references = await Promise.all(main.references.map(async (id: string) => (await callAs(grant.key, 'myco_skills', { op: 'get', id })).result.body));
+    expect([main.body, ...references]).toEqual(files);
+    expect((await connect(memberHeaders(t1.token) as Record<string, string>)).supported).toBe(false);
   });
 
   it('finds nothing of another Project for an access key, whose cursor carrying that Project\'s document number answers as one carrying nobody\'s', async () => {

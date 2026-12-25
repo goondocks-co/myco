@@ -62,7 +62,7 @@ An external agent with a per-project access key reaches `list` and `get` here, a
 
 `list` (default) and `get`. Every shipped skill with the text a client lists it by, and for one skill, where its body sits on this machine.
 
-No body comes back over the tool. A machine running the Myco binary holds every body under its Myco home, and `get` names that path; an external access key holds none, and is told so rather than handed a path to a file it does not have. The answer does not vary by project, though it takes `project` like every other tool.
+A machine running the Myco binary holds every body under its Myco home, and `get` names that path. An access key has no copy on disk, so `get` returns the text of the `myco` skill to it, and the ids of its references, each read with another `get`; for the other skills it says that they are not sent. A client that supports the MCP skills extension finds the same skill there by itself. The answer does not vary by project, though the tool takes `project` like every other.
 
 ## myco_agent
 

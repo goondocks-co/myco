@@ -42,6 +42,7 @@ import { principalFields, refusalOf, type ProtocolContext } from './context.js';
 import { TOOL_DEFINITIONS, definitionOf, offeringOps, type ToolDefinition } from './definitions.js';
 import { externalDefinitions, externalElsewhere, externalOp, externalTool, isExternalOffer } from './external.js';
 import { entryFor, opOf, type RegistryEntry } from './registry.js';
+import { offerSkill } from './skills-extension.js';
 import { isRunCall, runAllowlist, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
 import { REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { RUN_ANSWER_BYTES } from '../core/read-window.js';
@@ -109,6 +110,8 @@ export const GRANT_INSTRUCTIONS = [
   '',
   'Reach for it when you need why rather than what: a prior decision, a gotcha, how a subsystem came to be this way. Search with `myco_search`, then fetch a hit in full by its id.',
   '',
+  'New to Myco? Call `myco_skills` {"op":"get","id":"myco"} once: it returns the guide to using these tools well.',
+  '',
   `Record what you found with \`${SPORE_WRITE_TOOL}\` op "save". You hold no Myco session, so cite the pull request or commit that produced the finding instead.`,
 ].join('\n');
 
@@ -168,6 +171,8 @@ interface Surface {
   tool?(name: string): string;
   /** What to call instead, where this surface answers the op under another name. */
   elsewhere?(name: string, op: string): string | null;
+  /** Whether the Myco skill is sent: only to a caller that holds no copy on disk. */
+  sendsSkill?: true;
   /** What the caller receives for a tool's result. */
   answer(result: unknown): unknown;
 }
@@ -180,6 +185,7 @@ function surfaceFor(ctx: Pick<ProtocolContext, 'principal'>): Surface {
     const definitions = externalDefinitions();
     return {
       instructions: GRANT_INSTRUCTIONS,
+      sendsSkill: true,
       definitions,
       definitionOf: (name) => definitions.find((definition) => definition.name === name),
       opOf: externalOp,
@@ -355,10 +361,12 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
  * retryable, with the JSON-RPC error that leaves the transport standing in.
  */
 export function createProtocolServer(ctx: ProtocolContext, version: string, onFailure: (err: unknown) => void, onToolCall?: () => void): Server {
+  const { instructions, sendsSkill } = surfaceFor(ctx);
   const server = new Server(
     { name: SERVER_NAME, version },
-    { capabilities: { tools: { listChanged: true } }, instructions: surfaceFor(ctx).instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
+    { capabilities: { tools: { listChanged: true } }, instructions, supportedProtocolVersions: [...SERVED_PROTOCOL_VERSIONS] },
   );
+  if (sendsSkill) offerSkill(server);
 
   server.setRequestHandler('tools/list', async () => {
     try {

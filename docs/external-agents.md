@@ -74,6 +74,37 @@ the server URL, the secret reference and the space after `Bearer`.
 Some reviewers call only read-only tools. They can use every tool available
 to an access key except `myco_spores_write`, which records findings.
 
+## Help the agent use Myco
+
+Myco tells a connected agent when to search and sends it the Myco skill, a
+short guide to using the tools well. A client that supports skills over MCP
+finds the skill by itself. Any other client can read it with
+`myco_skills {"op":"get","id":"myco"}`, and the search tool points there.
+
+An agent still decides for itself whether to call a tool. If yours rarely
+searches Myco, add this to the instructions it already reads:
+
+```markdown
+This project's memory is in Myco: past decisions, gotchas and earlier fixes.
+Before you review or change code, call `myco_search` with a plain question
+about that part of the project. Open a useful result in full by its id, and
+name it when you rely on it.
+```
+
+### Notes for each agent
+
+The setup above is the same everywhere. These are the differences, taken from
+each vendor's documentation on 25 December 2026.
+
+| Agent | Where to connect it | Where its instructions go | Good to know |
+|---|---|---|---|
+| [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/extend-coding-agent-with-mcp) code review and cloud agent | Repository **Settings › Copilot › MCP servers** | `.github/copilot-instructions.md` | The secret's name must start with `COPILOT_MCP_`. Copilot uses tools only, so it does not find the skill by itself. Code review calls only read-only tools. |
+| [CodeRabbit](https://docs.coderabbit.ai/integrations/mcp-servers) | **Connections** in the CodeRabbit app, with the key as an API token | The connection’s **Usage guidance** | On public repositories it uses MCP only when `knowledge_base.mcp.usage` is `enabled`. |
+| [Claude GitHub Action](https://code.claude.com/docs/en/github-actions) | An MCP configuration file, passed with `--mcp-config` in `claude_args` | `CLAUDE.md` | Allow the tools with `--allowedTools`. Anthropic’s managed Code Review does not document MCP servers. |
+| [Grok Build cloud agents](https://docs.grok.com/build/agents-window/cloud-agent/capabilities) (formerly Cursor) | The MCP menu in the web app, or the team dashboard | Not documented for cloud agents | Put the key in the connection’s `headers`. |
+| [Bugbot](https://docs.grok.com/build/agents-window/bugbot) | **Automations**, from the servers your team has added | `.cursor/BUGBOT.md` | MCP needs a Team or Enterprise plan. |
+| [Codex](https://learn.chatgpt.com/docs/third-party/github) code review | Not documented | `AGENTS.md`, under `## Code Review Rules` | The documentation does not say that cloud tasks or reviews can use a remote MCP server. |
+
 ## Use the plugin
 
 Install Myco from your agent's plugin marketplace. The plugin connects to the

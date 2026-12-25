@@ -106,7 +106,7 @@ Sub-agents that run inside your own session need nothing; they are already part 
 
 ## Skills
 
-`myco_skills` lists the skills that ship with Myco and what each one is for. It is the way to see what is available without leaving the session. It does not return a body: `get` names where the body sits on this machine, and your host's own skill mechanism is what loads it.
+`myco_skills` lists the skills that ship with Myco and what each one is for. It is the way to see what is available without leaving the session. On a machine with Myco installed, `get` names where the body sits and your host's own skill mechanism loads it. With an access key, `get` returns the text of this skill, and its references by the ids it lists (such as `myco/references/tools.md`); the other skills are not sent.
 
 ## When a tool refuses
 
