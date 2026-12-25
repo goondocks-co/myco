@@ -539,7 +539,7 @@ describe('access keys', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     expect((await screen.findByTestId('key-once')).textContent).toBe(`mycoext_${'x'.repeat(43)}`);
     expect(screen.getByRole('dialog').textContent).toContain('/mcp');
-    expect(screen.getByRole('dialog').textContent).toContain(`Bearer mycoext_${'x'.repeat(43)}`);
+    expect(screen.getByRole('dialog').textContent).toContain('Authorization: Bearer <key>');
     expect(sent).toEqual([{ method: 'POST', path: `${api}/grants`, body: { label: 'docs bot', expires_in_days: 365 } }]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

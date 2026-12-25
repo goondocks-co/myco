@@ -25,8 +25,8 @@ export function KeyOnce({ keyValue }: { keyValue: string }) {
         </div>
       </div>
       <CommandBlock caption="The agent reaches this server at:" command={`${window.location.origin}/mcp`} />
-      <CommandBlock caption="If it asks for the Authorization header, give it all of this:" command={`Bearer ${keyValue}`} />
-      <p className="t-small text-muted">Give the agent this address and the key. For GitHub Copilot, save the whole Authorization value as the secret. The key is not shown again; you can replace or revoke it here at any time.</p>
+      <CommandBlock caption="It sends the key in this header:" command="Authorization: Bearer <key>" />
+      <p className="t-small text-muted">Save the key as a secret where the agent runs. In its configuration, type Bearer, a space, then the secret. The key is not shown again; you can replace or revoke it here at any time.</p>
     </div>
   );
 }
