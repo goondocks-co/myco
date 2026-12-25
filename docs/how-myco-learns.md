@@ -26,11 +26,11 @@ Keyword search finds exact terms. With an embedding provider, Myco also searches
 
 Two notes mention webhooks. One lists payment regions. The other explains how retrying a successful payment can cause a second charge. Which one helps a reviewer decide whether to remove the event ID check?
 
-Keyword and vector search find both. With decision ranking enabled, Myco asks a System 1 decision model, a small and fast one, which of the top 20 results answer the question, and moves those up. In our test of 113 questions with known answers, the right note came first 62 times with Jev by TypeSafe, against 49 without a decision model. With Clef on Workers AI, which checks the top 10, it came first 56 times.
+Keyword and vector search find both. With decision ranking enabled, Myco asks a System 1 decision model, a small and fast one, which of the top results answer the question, 20 with Jev and 10 with Clef, and moves those up. In our test of 113 questions with known answers, the right note came first 62 times with Jev by TypeSafe, against 49 without a decision model. With Clef on Workers AI it came first 56 times.
 
 The same models tell an agent that saves a note when one already there says the same thing. Myco never changes or removes a note because of it.
 
-**With a TypeSafe key stored,** both are on, and the search or note and what it is compared with go to TypeSafe, with recognized secrets masked first. **Without one,** both are off. On Cloudflare you can turn them on and Clef answers. A self-hosted server needs a TypeSafe key.
+**With a TypeSafe key stored,** both start on and Jev is asked first. **Without one,** both start off; on Cloudflare you can turn them on and Clef answers, and a self-hosted server needs the key. You can turn either off, or choose which model is asked first. The model that answers is sent the search or note and what it is compared with, with recognized secrets masked first: Jev runs at TypeSafe, Clef in your own Cloudflare account.
 
 Searches across every project match words only and are not ranked this way. Automatic context at the start of a session or during a turn has separate controls. [Settings › Decisions](configuration.md#decisions) has the switches, and shows what Myco decided and why.
 
