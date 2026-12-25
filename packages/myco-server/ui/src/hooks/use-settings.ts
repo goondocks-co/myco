@@ -80,8 +80,11 @@ export function useAnswerDecision() {
 
 /** Asks one model every answered decision again, a few at a time, and adds up how it did. */
 export function useCompareDecisions() {
+  const queries = useQueryClient();
   return useMutation({
     gcTime: 0,
+    // Asking costs money and can find a model not answering: both are shown beside the button.
+    onSettled: () => queries.invalidateQueries({ queryKey: ['decision-models'] }),
     mutationFn: async (provider: DecisionProvider) => {
       const total = { model: '', asked: 0, right: 0, wasRight: 0, unanswered: null as DecisionComparison['unanswered'] };
       let before: string | null = null;

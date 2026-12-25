@@ -21,15 +21,15 @@ const isSearch = (decision: SavedDecision): boolean => decision.use === 'search_
 
 /** What one decision did, in a line. */
 export function outcomeWords(decision: SavedDecision): string {
-  if (!isSearch(decision)) return decision.acted ? 'Saved note. Called a repeat of one already there.' : 'Saved note. Kept as a new note.';
+  if (!isSearch(decision)) return decision.acted ? 'Saved note. Called a repeat of one already there.' : 'Saved note. Nothing there already said it.';
   return decision.acted ? `Search. Moved a result from place ${decision.items[0]!.was + 1} to first.` : 'Search. Left the first result where it was.';
 }
 
 /** What was made and what came of it over the last day, for one decision. */
 export function todayWords(use: DecisionUse, today: SavedDecisions['today']): string {
   const { made = 0, acted = 0 } = today.find((row) => row.use === use) ?? {};
-  if (use === 'search_order') return made === 0 ? 'No searches in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'search', 'searches')} checked, the first result changed in ${acted}.`;
-  return made === 0 ? 'No notes saved in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'saved note')} checked, ${acted} called a repeat.`;
+  if (use === 'search_order') return made === 0 ? 'No search was checked in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'search', 'searches')} checked, the first result changed in ${acted}.`;
+  return made === 0 ? 'No saved note was checked in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'saved note')} checked, ${acted} called a repeat.`;
 }
 
 function Decision({ decision }: { decision: SavedDecision }) {

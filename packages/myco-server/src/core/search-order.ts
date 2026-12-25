@@ -37,11 +37,9 @@ export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick
     window.entries[judged[index]!.place] = entry;
     window.scores.set(entry.id, scores[index]!);
   });
-  const { projects: [projectId, another] } = input;
   const moved = ordered.some(({ was }, index) => was !== index);
-  if (projectId === undefined || another !== undefined) return moved;
   const record = { id: crypto.randomUUID(), use: 'search_order', provider: answer.provider, model: answer.model, question: answer.subject, subject: null,
     items: ordered.map(({ passage, was, likely }) => ({ ...passage.record, was, likely })), acted: ordered[0]!.was !== 0 } as const;
-  await recordDecision(env, { projectId }, record, now);
+  await recordDecision(env, { projectId: input.projects[0]! }, record, now);
   return moved;
 }

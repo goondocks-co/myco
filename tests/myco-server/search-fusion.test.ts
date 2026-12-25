@@ -10,7 +10,7 @@ import { callTool } from '@myco-server-worker/mcp/server.js';
 import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
 import { asCaller } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { searchDeployment, searchFixture } from './helpers/search-fixture.js';
+import { searchAcross, searchDeployment, searchFixture } from './helpers/search-fixture.js';
 
 const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'search-a' };
@@ -93,15 +93,14 @@ it('puts first the result a decision model judges to answer the question, by mea
     await say('right', null);
     expect(await again('clef')).toMatchObject({ asked: 1, right: 1, wasRight: 1 });
     expect(await again('jev')).toMatchObject({ asked: 0, unanswered: 'no_provider' });
-    // Past its days an unanswered decision goes; the answered one stays as a test, and an erased note leaves no title in it.
-    f.sqlite.run(`DELETE FROM spores WHERE id='answer'`);
-    await pruneRunHours(f.db, NOW + 15 * 86_400_000, 10);
-    const [left, ...others] = (await listed()).decisions;
-    expect([left!.id, left!.items[0]!.title, others.length]).toEqual([decision!.id, null, 0]);
-    f.spore('answer', 'Raise the outbox limit when the lease is lost', { agent_line: 'Raise the limit' });
     fails = true;
     expect((await order(meaning))[0]).not.toBe('answer');
     expect(await order(words)).toEqual(asked);
+    // Past its days an unanswered decision goes; the answered one stays as a test, and an erased note leaves no title in it.
+    f.sqlite.run(`UPDATE spores SET content='',agent_line=NULL WHERE id='answer'`);
+    await pruneRunHours(f.db, NOW + 15 * 86_400_000, 10);
+    const [left, ...others] = (await listed()).decisions;
+    expect([left!.id, left!.items[0]!.title, others.length]).toEqual([decision!.id, null, 0]);
   } finally { f.sqlite.close(); }
 });
 
@@ -124,6 +123,7 @@ it('keeps a decision model\'s order on the pages after the first, asks only abou
       return { answers: { q0: { type: 'noul', noul: (likely.indexOf(passage.split('\n', 1)[0]!) + 1) / 10 } } };
     } };
     const page = (query: string, args = {}) => searchDeployment(env, SCOPE, { query, ...args }, 'member:mem_machine_1', NOW);
+    expect([(await searchAcross(env, { kind: 'named', projectIds: [SCOPE.projectId] }, { query: 'outbox lease' }, 'member:mem_machine_1', NOW)).hits.length, asked]).toEqual([3, []]);
     const walked: string[] = [];
     for (let cursor: string | undefined, pages = 0; pages < 3; pages += 1) {
       const answer = await page('outbox lease', { limit: 1, cursor });

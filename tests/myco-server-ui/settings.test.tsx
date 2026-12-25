@@ -1060,7 +1060,7 @@ describe('Decisions', () => {
     const asked = within(await screen.findByRole('group', { name: 'Is the first result right? outbox lease' }));
     expect(document.body.textContent).toContain('In the last 24 hours: 3 searches checked, the first result changed in 1.');
     expect(document.body.textContent).toContain('Search. Moved a result from place 3 to first.');
-    expect(document.body.textContent).toContain('Saved note. Kept as a new note.');
+    expect(document.body.textContent).toContain('Saved note. Nothing there already said it.');
     expect(document.body.textContent).toContain('19 answered so far.');
     fireEvent.click(asked.getByRole('button', { name: 'Show why' }));
     expect(document.body.textContent).toContain('1. Raise the limit (was 3)91%');

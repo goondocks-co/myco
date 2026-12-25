@@ -10,8 +10,8 @@ export const CONNECTED_SKILL = {
   "files": [
     {
       "path": "SKILL.md",
-      "size": 9833,
-      "digest": "sha256:d518a603c60b3cca01d75f1532bfd5ecd651a98e4341b2fb8e9dfab029d1a89a",
+      "size": 9947,
+      "digest": "sha256:30639385d96ca1985f0e73b11b13e630fedb0af97890b93038ef5c57053664be",
       "lines": [
         "---",
         "name: myco",
@@ -97,7 +97,7 @@ export const CONNECTED_SKILL = {
         "",
         "## With an access key",
         "",
-        "A reviewer or bot connected with an access key reaches one project, so `project` is optional. It reads with the tools above, and saves and supersedes with `myco_spores_write`. It holds no Myco session: leave out `session_id`, which is refused, and cite the pull request or commit instead. Where `myco_spores_write` is not offered, the connection only reads.",
+        "A reviewer or bot connected with an access key reaches one project, so `project` is optional. It reads with the tools above, and saves with `myco_spores_write`, which also supersedes a spore this key saved earlier. A spore someone else saved stays as it is, even when yours says it better. It holds no Myco session: leave out `session_id`, which is refused, and cite the pull request or commit instead. Where `myco_spores_write` is not offered, the connection only reads.",
         "",
         "```",
         "myco_spores_write { \"op\": \"save\", \"type\": \"gotcha\", \"content\": \"<finding and evidence>\",",
@@ -155,12 +155,14 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 6743,
-      "digest": "sha256:44830245bc1d4ae126f1d0a28a1ef5fbb082348cb3d897ba7388455c76aa2f6f",
+      "size": 7169,
+      "digest": "sha256:a01d65fcde27ed59ee49b96d7fd8aa98a7a2062cbef5af973fe6b4bc604fafe5",
       "lines": [
         "# The Myco tool surface",
         "",
         "Eight tools. Every one takes `project` — a project id or the repository's git remote. Reads fall back to the credential's own project; writes without it are refused.",
+        "",
+        "**Connected with an access key?** You have fewer: `myco_search`, `myco_cortex` with `instructions`, `list` and `get` of `myco_plans`, `myco_sessions`, `myco_skills` and `myco_spores`, and `myco_spores_write` to save and supersede. `project` is optional for you, sessions come as summaries, and the rest of this page is not offered.",
         "",
         "## myco_search",
         "",
@@ -202,7 +204,7 @@ export const CONNECTED_SKILL = {
         "",
         "Writes need `project`. Pass the current `session_id` when there is one; member spore writes are accepted without it. Explicit PR/commit provenance is optional for members. `save` and `consolidate` also need an actionable `agent_line` of at most 158 characters: the situation in plain words, then the guidance. A line carrying a file path, flag or code symbol is refused; keep those in `content`. `type` names the kind of observation — `gotcha`, `decision` and the rest of the vocabulary the schema lists.",
         "",
-        "An external agent with a per-project access key reaches `list` and `get` here, and `save` and `supersede` through `myco_spores_write`, and nothing else. Its writes are attributed to the key rather than to a person.",
+        "An external agent with a per-project access key reaches `list` and `get` here, and `save` and `supersede` through `myco_spores_write`, and nothing else. It supersedes only spores it saved itself; for any other the answer is `spore_id not found`. Its writes are attributed to the key rather than to a person.",
         "",
         "## myco_plans",
         "",

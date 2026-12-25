@@ -21,7 +21,7 @@ and retire them as a group.
 |---|---|
 | Search the project and read sessions, plans, skills and spores | Reach any other project, whatever it asks for |
 | Record a new spore | Write or delete a plan |
-| Mark one of its spores replaced by another | Retire or merge anyone else's knowledge |
+| Mark one of its own spores replaced by another | Replace, retire or merge anyone else's knowledge |
 | | See who wrote anything it reads |
 
 The key reads and writes one project. Naming a different one is answered as
@@ -79,7 +79,7 @@ to an access key except `myco_spores_write`, which records findings.
 Myco tells a connected agent when to search and sends it the Myco skill, a
 short guide to using the tools well. A client that supports skills over MCP
 finds the skill by itself. Any other client can read it with
-`myco_skills {"op":"get","id":"myco"}`, and the search tool points there.
+`myco_skills {"op":"get","id":"myco"}`; Myco says so when the agent connects.
 
 An agent still decides for itself whether to call a tool. If yours rarely
 searches Myco, add this to the instructions it already reads:
