@@ -344,7 +344,7 @@ describe('runner update execution availability', () => {
     expect(guardian.unit).toHaveProperty('restart', 'never');
     expect(renderUnit(guardian, servicePaths(guardian, 'darwin'), 'darwin')).toMatch(/<key>KeepAlive<\/key>\s*<false\/>/);
     expect(renderUnit(guardian, servicePaths(guardian, 'linux'), 'linux')).toContain('Restart=no');
-    expect(renderUnit(guardian, servicePaths(guardian, 'win32'), 'win32')).not.toContain('<RestartOnFailure>');
+    expect(renderUnit(guardian, servicePaths(guardian, 'win32'), 'win32')).not.toContain('<Repetition>');
   });
 
   it('only accepts health refusal from the installed transaction program', async () => {

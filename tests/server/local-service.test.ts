@@ -64,7 +64,7 @@ describe('the per-user service unit', () => {
 
     it(`comes back when it exits on ${platform}`, () => {
       const unit = rendered(platform);
-      const restarts = platform === 'darwin' ? 'KeepAlive' : platform === 'linux' ? 'Restart=on-failure' : 'RestartOnFailure';
+      const restarts = platform === 'darwin' ? 'KeepAlive' : platform === 'linux' ? 'Restart=on-failure' : '<Repetition>';
       expect(unit).toContain(restarts);
     });
   }

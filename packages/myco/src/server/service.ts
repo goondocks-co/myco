@@ -363,6 +363,16 @@ WantedBy=default.target
 }
 
 const ANY_LOGON = '<LogonTrigger><Enabled>true</Enabled></LogonTrigger>';
+/**
+ * Starts the task every minute, which Windows ignores while it runs. Its own restart on failure is no use here: that
+ * retries only a task it could not start, never a program that ended with an error or was killed.
+ */
+const KEEP_RUNNING = `
+    <TimeTrigger>
+      <Repetition><Interval>PT1M</Interval></Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>`;
 
 export function renderWindowsTask(spec: ServiceSpec): string {
   const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
@@ -372,17 +382,13 @@ export function renderWindowsTask(spec: ServiceSpec): string {
     <Description>${xmlEscape(spec.unit.description)}</Description>
   </RegistrationInfo>
   <Triggers>
-    ${ANY_LOGON}
+    ${ANY_LOGON}${spec.unit.restart === 'never' ? '' : KEEP_RUNNING}
   </Triggers>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    ${spec.unit.restart === 'never' ? '' : `<RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>3</Count>
-    </RestartOnFailure>`}
   </Settings>
   <Actions>
     <Exec>
@@ -943,6 +949,11 @@ export const startService = serviceMutation((spec: ServiceSpec, options: Service
   const verify = statusOfService(spec, options);
   return { unitFile: paths.unitFile, loaded: verify.loaded, running: verify.running, changed: true, ...(verify.unread && { unread: true }), ...(verify.detail === undefined ? {} : { detail: verify.detail }) };
 });
+
+/** Windows starts a task that ended again within the minute, so a service with nothing left to do switches its own off. Installing it switches it on. */
+export function restService(spec: ServiceSpec, options: ServiceOptions = {}): void {
+  if ((options.platform ?? process.platform) === 'win32') (options.runner ?? platformRunner)('schtasks', ['/Change', '/TN', spec.unit.unitName, '/DISABLE']);
+}
 
 export class ServiceStopFailed extends Error {}
 
