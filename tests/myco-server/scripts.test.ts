@@ -103,10 +103,11 @@ describe('operator scripts', () => {
     expect({ failed: failures(sqlite, out), stored: stored() }).toEqual({ failed: [], stored: [{ purpose: 'sandbox', project_id: 'proj_s', member_id: 'mem_s' }] });
   });
 
-  it('mint refuses to run without a machine id', () => {
+  it('mint refuses to run without a machine id, or for an id no member may have', () => {
     const { code, err } = run('mint-local.ts', ['proj_s']);
     expect(code).toBe(2);
     expect(err).toContain('<machine_id>');
+    expect(run('mint-local.ts', ['cleanup-sandbox', 'machine_s', '--non-rotating'])).toMatchObject({ code: 2, out: '' });
   });
 
   it('revoke prints the revocation update for the given id', () => {
