@@ -10,8 +10,8 @@ These are the integrations Myco can configure. The table describes the context e
 |---|---|---|---|
 | Claude Code | `claude-code` | Yes | Prompt recall |
 | Codex | `codex` | Yes | Prompt recall |
-| Cursor | `cursor` | Yes | Can receive context after tool use |
-| Grok Build | `grok-build` | First tool result | No starting context without a tool call |
+| Cursor | `cursor` | At session start or after tool use | No prompt recall |
+| Grok Build | `grok-build` | First tool result | No prompt recall |
 | OpenCode | `opencode` | Yes | Recall through the plugin |
 | Pi | `pi` | Yes | Recall through the extension |
 | Cline | `cline` | Yes | Recall through the plugin |

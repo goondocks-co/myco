@@ -195,9 +195,15 @@ Check the backup’s coverage and destination in [Back up and restore](recovery.
 
 ## Update and recover an update
 
-<a id="recover-a-self-hosted-update"></a>
-<a id="release-a-hosted-maintenance-claim-by-hand"></a>
-See [update recovery](recovery.md#update-and-recover-an-update), [local rollback](recovery.md#recover-a-self-hosted-update) or [hosted maintenance claims](recovery.md#release-a-hosted-maintenance-claim-by-hand).
+Start with the [server update steps](recovery.md#update-and-recover-an-update) for your Deployment.
+
+### Recover a self-hosted update
+
+If the local service won’t start after an update, follow the [local recovery steps](recovery.md#recover-a-self-hosted-update) as the service owner.
+
+### Release a hosted maintenance claim by hand
+
+If you lost the machine that started the update or Myco directs you here, [verify the live deployment and release the claim](recovery.md#release-a-hosted-maintenance-claim-by-hand).
 
 ## Custom-domain requests blocked before Myco
 

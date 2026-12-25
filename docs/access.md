@@ -14,6 +14,10 @@ A connected coding agent can search project knowledge and record findings. Autom
 
 An [external agent](external-agents.md) with a project key can read that project’s knowledge and processed sessions. Clients with write tools can also record findings. Grant repository access separately.
 
+## Model providers
+
+Myco can send project text to the models that generate titles, summarize sessions, create search embeddings or run background tasks. Review the [model settings](configuration.md#titles-and-search) and [runner connections](configuration.md#connections) before you share sensitive work.
+
 ## Sensitive information
 
 Myco masks patterns it recognizes. Plain passwords or text in images can still reach the project. [Respond to a leaked secret](secret-in-myco.md) if you find one.
