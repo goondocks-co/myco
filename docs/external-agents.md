@@ -1,9 +1,12 @@
 # External agents
 
-Some agents that work on your project are not members of it. A hosted code
-reviewer runs on someone else's infrastructure, has no Myco session, and never
-signs in as a person. It still benefits from your project's knowledge, and what
-it learns is worth keeping.
+A maintenance bot opens a pull request overnight. A cloud reviewer can search
+Myco for the incident that explains a line of code and flag the risk of removing
+it. Each needs a client that supports remote HTTP MCP and access to your Myco
+server. Repository permissions are separate.
+
+Review [what the project contains](access.md) before granting access. Connecting
+over MCP alone does not capture the agent’s sessions.
 
 An **access key** gives one such agent read access to one project, plus the
 ability to record what it found. Its writes are attributed to the key itself —

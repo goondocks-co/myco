@@ -155,7 +155,7 @@ if [ "$1 $2" = "release view" ]; then echo ${state === 'draft' ? 'true' : 'false
 describe('Myco 2.0 update guidance', () => {
   it('describes daily helper checks and manual commands without a member service', () => {
     const docs = fs.readFileSync(path.resolve('docs/upgrade.md'), 'utf8');
-    const memberGuide = docs.split('## Myco 1.4 updates')[0];
+    const memberGuide = fs.readFileSync(path.resolve('docs/updates.md'), 'utf8');
     expect(memberGuide).toContain('about once a day in the default home');
     expect(memberGuide).toContain('myco member status');
     expect(memberGuide).toContain('myco update --automatic off');

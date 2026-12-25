@@ -1,108 +1,139 @@
-// docs/lib/template.mjs
+import { renderExample } from './demo.mjs';
 import { NAV } from './nav.mjs';
 
 const escText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s) => escText(s).replace(/"/g, '&quot;');
+const repo = 'https://github.com/goondocks-co/myco';
 
-function sidebar(currentSlug) {
-  return NAV.map(
-    (group) => `
-      <div class="ds-group">
-        <div class="ds-group-label">${escText(group.group)}</div>
-        ${group.items
-          .map(
-            (item) =>
-              `<a class="ds-link${item.slug === currentSlug ? ' active' : ''}" href="/${item.slug}">${escText(item.title)}</a>`,
-          )
-          .join('\n        ')}
-      </div>`,
-  ).join('\n');
-}
-
-export function renderPage({ slug, title, description, bodyHtml }) {
-  const canonical = `https://myco.sh/${slug}`;
-  const rawMd = `/${slug}.md`;
+export function layout({ slug = '', title, description, content, missing = false }) {
+  const canonical = 'https://myco.sh/' + slug;
+  const pageTitle = escText(title) + ' — Myco';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escText(title)} — Myco</title>
+<title>${pageTitle}</title>
 <meta name="description" content="${escAttr(description)}">
-<link rel="canonical" href="${canonical}">
-<link rel="alternate" type="text/markdown" href="${rawMd}" title="Markdown source">
-<meta property="og:type" content="article">
+${
+  missing
+    ? '<meta name="robots" content="noindex">'
+    : `<link rel="canonical" href="${canonical}">
+<meta property="og:url" content="${canonical}">`
+}
+${slug ? `<link rel="alternate" type="text/markdown" href="/${slug}.md" title="Markdown source">` : ''}
+<meta property="og:type" content="${slug ? 'article' : 'website'}">
 <meta property="og:site_name" content="Myco">
 <meta property="og:title" content="${escAttr(title)} — Myco">
 <meta property="og:description" content="${escAttr(description)}">
-<meta property="og:url" content="${canonical}">
 <meta property="og:image" content="https://myco.sh/assets/myco-hero-wide.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${escAttr(title)} — Myco">
-<meta name="twitter:description" content="${escAttr(description)}">
-<meta name="twitter:image" content="https://myco.sh/assets/myco-hero-wide.jpg">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon-sage.svg">
 <link rel="stylesheet" href="/colors_and_type.css">
 <link rel="stylesheet" href="/site.css">
-<link rel="stylesheet" href="/docs.css">
+${slug ? '<link rel="stylesheet" href="/docs.css">' : ''}
+<script defer src="/site.js"></script>
 </head>
-<body class="docs-body">
-<nav class="nav">
-  <div class="nav-inner">
-    <a class="brand" href="/">
-      <img class="brand-mark" src="/assets/logo-mark.svg" alt="Myco">
-      <span class="brand-wm">myco</span>
-      <span class="brand-tag" id="nav-version">2.0 docs</span>
-    </a>
-    <div class="nav-links">
-      <a href="/#how">How it works</a>
-      <a href="/#agents">Agents</a>
-      <a href="/#docs">Docs</a>
-    </div>
-    <div class="nav-right">
-      <a class="github-pill" href="https://github.com/goondocks-co/myco" target="_blank" rel="noopener">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        github<span class="stars" id="gh-stars">★ —</span>
-      </a>
-      <a class="btn btn-primary" href="/#install">Get started<span class="chev">→</span></a>
-    </div>
-  </div>
-</nav>
+<body>
+<header><div class="wrap">
+  <a href="/" class="logo" aria-label="Myco home"><svg viewBox="0 0 36 36" width="34" height="34" fill="currentColor"><path d="M4 30V6L18 20 32 6V30" fill="none" stroke="currentColor" stroke-width="3.5"></path><circle cx="4" cy="6" r="4" fill="var(--rust)"></circle><circle cx="32" cy="6" r="4" fill="var(--rust)"></circle><circle cx="18" cy="20" r="4"></circle><circle cx="4" cy="30" r="4"></circle><circle cx="32" cy="30" r="4"></circle></svg>myco</a>
+  <nav aria-label="Main">
+    <a href="/#how">How it works</a>
+    <a href="/#your-myco">Dashboard</a>
+    <a href="/#docs">Docs</a>
+    <a href="${repo}">GitHub ↗</a>
+  </nav>
+  <a href="/start" class="btn">Get started <span>↗</span></a>
+</div></header>
+${content}
+<footer class="wrap">
+<span>Myco &nbsp; / &nbsp; <a href="${repo}/blob/main/LICENSE">Apache 2.0</a></span>
+<a href="/llms.txt">llms.txt</a>
+<a href="${repo}/blob/main/FUNDING.md">Support Myco ↗</a>
+<a href="${repo}/blob/main/CONTRIBUTING.md">Contribute ↗</a>
+</footer>
+</body>
+</html>`;
+}
 
-<div class="docs-shell">
-  <aside class="docs-sidebar">
-    <a class="ds-home" href="/#docs">← All docs</a>
-    ${sidebar(slug)}
+function directory(currentSlug) {
+  const groups = currentSlug ? NAV : NAV.slice(1);
+  return groups.map(
+    ({ group, items }) => `<section>
+    <h3>${escText(group)}</h3>
+    ${items
+      .map(
+        ({
+          slug,
+          title,
+          summary,
+        }) => `<a href="/${slug}"${slug === currentSlug ? ' aria-current="page"' : ''}>
+      ${escText(title)}<span${currentSlug ? ' hidden' : ''}>${escText(summary)}</span></a>`,
+      )
+      .join('\n')}
+  </section>`,
+  ).join('\n');
+}
+
+export function renderHome(source) {
+  const paths = NAV[0].items
+    .filter((item) => item.slug !== 'start')
+    .map(
+      ({ slug, title, summary }, i) => `<a href="/${slug}">
+    <small>0${i + 1} &nbsp; →</small><h3>${escText(title)}</h3>${escText(summary)}</a>`,
+    )
+    .join('\n');
+  const body = source
+    .replace('<!-- example -->', renderExample())
+    .replace('<!-- paths -->', `<div class="paths">${paths}</div>`)
+    .replace('<!-- directory -->', `<div class="groups">${directory()}</div>`);
+  return layout({
+    title: 'Build in parallel. Keep the why',
+    description:
+      'Myco turns decisions from coding sessions into shared project knowledge that people, bots and cloud agents can search and verify.',
+    content: `<main>${body}</main>`,
+  });
+}
+
+export function renderIndex(intro) {
+  return (
+    intro.trim() +
+    '\n\n' +
+    NAV.map(
+      ({ group, items }) =>
+        `## ${group}\n\n` +
+        items
+          .map(({ title, slug, summary }) => `- [${title}](https://myco.sh/${slug}.md) — ${summary}`)
+          .join('\n'),
+    ).join('\n\n') +
+    '\n'
+  );
+}
+
+export function renderPage({ slug, title, description, bodyHtml }) {
+  const guides = NAV.flatMap((group) => group.items);
+  const next = guides[guides.findIndex((item) => item.slug === slug) + 1] ?? guides[0];
+  return layout({
+    slug,
+    title,
+    description,
+    content: `
+<div class="wrap library">
+  <aside class="rail" aria-label="Guide directory">
+    <details><summary>Browse guides</summary>
+    <input hidden type="search" id="search" placeholder="Find a guide…" aria-label="Filter guides">
+    <div id="subjects">${directory(slug)}</div>
+    <p hidden role="status">No matching guides.</p></details>
   </aside>
-  <main class="docs-main">
-    <nav class="docs-crumb" aria-label="Breadcrumb"><a href="/#docs">Docs</a> / <span>${escText(title)}</span></nav>
+  <main class="prose">
+    <div class="crumb"><a href="/#docs">2.0 docs</a> / <span>${escText(title)}</span></div>
     <article class="docs-prose">
 ${bodyHtml}
     </article>
-    <footer class="docs-page-foot">
-      <a class="docs-raw" href="${rawMd}">View raw Markdown ↗</a>
-      <a class="docs-edit" href="https://github.com/goondocks-co/myco/blob/main/docs/${slug}.md">Edit on GitHub ↗</a>
-    </footer>
+    <div class="next"><a href="/${next.slug}">${escText(next.title)} →</a></div>
+    <div class="sources"><a href="/${slug}.md">View raw Markdown ↗</a>
+    <a href="${repo}/blob/main/docs/${slug}.md">View on GitHub ↗</a></div>
   </main>
-</div>
-<script>
-  // Display the public GitHub star count when available.
-  (function () {
-    function setText(id, txt) { var el = document.getElementById(id); if (el) el.textContent = txt; }
-    function fmtStars(n) {
-      if (n == null) return '★ —';
-      if (n >= 1000) return '★ ' + (n / 1000).toFixed(1).replace(/\\.0$/, '') + 'k';
-      return '★ ' + n;
-    }
-    fetch('https://api.github.com/repos/goondocks-co/myco')
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (data) {
-        if (data && typeof data.stargazers_count === 'number') setText('gh-stars', fmtStars(data.stargazers_count));
-      })
-      .catch(function () {});
-  })();
-</script>
-</body>
-</html>
-`;
+</div>`,
+  });
 }

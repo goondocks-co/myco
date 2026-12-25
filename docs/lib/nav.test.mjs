@@ -23,7 +23,7 @@ void test('allSlugs is flat, unique, and covers known guides', () => {
 
 
 void test('uses the published user-doc groups and excludes retired pages', () => {
-  assert.deepEqual(NAV.map((group) => group.group), ['Getting started', 'Using Myco', 'Reference']);
+  assert.deepEqual(NAV.map((group) => group.group), ['Start', 'Use Myco', 'Operate', 'Help', 'Reference']);
   for (const retired of ['team-host', 'groves', 'lifecycle', 'canopy', 'skills', 'agent-harness', 'symbionts', 'migrating-from-oak', 'agent-teams']) {
     assert.ok(!allSlugs().includes(retired), `excludes ${retired}`);
   }

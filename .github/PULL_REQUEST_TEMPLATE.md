@@ -18,7 +18,7 @@ What changed and why.
 ## Validation
 
 ```bash
-make check    # lint + 266 tests
+make check
 ```
 
 ## Checklist
@@ -26,4 +26,4 @@ make check    # lint + 266 tests
 - [ ] `make check` passes locally
 - [ ] Tests added or updated where behavior changed
 - [ ] Docs updated for user-visible changes
-- [ ] No magic literals introduced (named constants in `src/constants.ts`)
+- [ ] Meaningful limits and defaults use named constants

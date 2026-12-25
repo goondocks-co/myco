@@ -1,11 +1,11 @@
 // docs/build.mjs
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { NAV, allSlugs } from './lib/nav.mjs';
+import { allSlugs } from './lib/nav.mjs';
 import { extractTitle, extractDescription } from './lib/extract.mjs';
 import { renderMarkdown } from './lib/render.mjs';
 import { rewriteHtmlLinks } from './lib/links.mjs';
-import { renderPage } from './lib/template.mjs';
+import { renderHome, renderIndex, renderPage } from './lib/template.mjs';
 import { render404 } from './lib/notfound.mjs';
 
 const DOCS = import.meta.dirname;
@@ -15,8 +15,8 @@ const OUT = path.join(DOCS, '_site');
 const COPY = [
   'assets', 'fonts',
   'colors_and_type.css', 'site.css', 'docs.css',
-  'index.html', 'install.sh', 'install.ps1',
-  'CNAME', 'robots.txt', 'llms.txt',
+  'site.js', 'install.sh', 'install.ps1',
+  'CNAME', 'robots.txt',
 ];
 
 async function copyInto(name) {
@@ -30,6 +30,11 @@ async function main() {
   await fs.mkdir(OUT, { recursive: true });
 
   for (const name of COPY) await copyInto(name);
+
+  for (const [file, render] of [['index.html', renderHome], ['llms.txt', renderIndex]]) {
+    const source = await fs.readFile(path.join(DOCS, file), 'utf8');
+    await fs.writeFile(path.join(OUT, file), render(source));
+  }
 
   const slugs = allSlugs();
   const built = new Set(slugs.map((s) => `/${s}`));
@@ -74,7 +79,7 @@ async function main() {
 }
 
 // Post-build guard: the rendered HTML link-check (in the loop) covers
-// guide-to-guide links; this covers the LLM surface and the copied homepage.
+// guide-to-guide links; this covers the LLM surface and the homepage.
 async function verifyOutputs(slugs) {
   // 1. Raw .md (the LLM surface) survives for every guide.
   for (const slug of slugs) {
@@ -93,7 +98,7 @@ async function verifyOutputs(slugs) {
       throw new Error(`llms.txt references a missing file: ${m[1]}`);
     }
   }
-  // 3. The copied homepage has no leftover raw-markdown doc links (Task 11).
+  // 3. The homepage points to rendered guides.
   // Only check non-external hrefs (skip https?:// links like FUNDING.md on GitHub).
   const index = await fs.readFile(path.join(OUT, 'index.html'), 'utf8');
   const leftover = [...index.matchAll(/href="(?!https?:\/\/)([^"]+\.md)"/g)].map((m) => m[1]);

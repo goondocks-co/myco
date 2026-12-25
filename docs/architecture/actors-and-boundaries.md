@@ -1,6 +1,6 @@
 # Actors and Boundaries
 
-> **TL;DR.** Myco has three actors — the Myco agent (internal harness), Symbionts (coding agents like Claude Code), and Users (humans). Each touches a specific surface. Mixing them is the source of architectural drift. The short form lives in [`AGENTS.md`](../../AGENTS.md#actors-and-boundaries); this is the long-form reference.
+People manage Myco. Coding agents use project knowledge. Myco’s own agents curate that knowledge on registered runners. Each has a different set of tools and permissions. See [the project rules](../../AGENTS.md#actors-and-boundaries) for the short version.
 
 ## The three actors
 
@@ -11,11 +11,16 @@ Myco's own intelligence runs on registered runners. The Deployment builds each t
 - `extract-curate` — learns from captured sessions
 - `vault-seed` — learns from a connected repository
 - `title-summary` — titles and summarizes sessions
+- `turn-cards` — summarizes turns for search
+- `curate-spores` — reviews related knowledge
+- `curate-plans` — reviews captured plans
 - `canopy-map` — maps the project's code
 
 Its editorial work produces project intelligence. Its tools come from the run-scoped MCP surface in `packages/myco-server/src/mcp/run-surface.ts`. Each task declares its allowed tools in `packages/myco-server/src/core/task-catalogue.ts`; the MCP entry point enforces that set. Those credentials do not use the member tool surface.
 
 ### Symbiont
+
+A [bot or cloud reviewer](../external-agents.md) can connect through remote MCP with an access key. Its tools are limited to a single project. A key can read processed work and record findings attributed to the key. The client may support only read operations.
 
 Coding agents like Claude Code, Cursor, opencode, Codex. Symbionts integrate with Myco via three channels:
 
@@ -79,4 +84,4 @@ Before adding a run tool, identify the task that needs it, add it to that task's
 
 - [`AGENTS.md`](../../AGENTS.md) — the canonical project rules, including the short form of this doc
 - [`docs/agent-tools.md`](../agent-tools.md) — the public MCP tool reference
-- `tests/mcp/surface-discipline.test.ts` — structural test that MCP handlers don't import admin primitives
+- `tests/myco-server/mcp-authorization.test.ts` — access checks for MCP callers

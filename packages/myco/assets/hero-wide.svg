@@ -1,126 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" fill="none">
-  <defs>
-    <radialGradient id="centerGlow" cx="50%" cy="50%" r="40%">
-      <stop offset="0%" style="stop-color:#111111;stop-opacity:0.8"/>
-      <stop offset="100%" style="stop-color:#0c0c0c;stop-opacity:0"/>
-    </radialGradient>
-    <radialGradient id="networkFade" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" style="stop-color:#abcfb8;stop-opacity:0.4"/>
-      <stop offset="60%" style="stop-color:#abcfb8;stop-opacity:0.15"/>
-      <stop offset="100%" style="stop-color:#abcfb8;stop-opacity:0"/>
-    </radialGradient>
-  </defs>
-
-  <!-- Background -->
-  <rect width="1280" height="400" fill="#0c0c0c"/>
-  <rect width="1280" height="400" fill="url(#centerGlow)"/>
-
-  <!-- Outer network — spreading mycelium tendrils -->
-  <g stroke="#abcfb8" fill="none" stroke-linecap="round" opacity="0.12">
-    <path d="M80,250 Q150,220 240,200" stroke-width="1"/>
-    <path d="M60,180 Q130,170 220,175" stroke-width="0.8"/>
-    <path d="M100,320 Q170,290 260,260" stroke-width="0.8"/>
-    <path d="M40,130 Q110,140 200,155" stroke-width="0.6"/>
-    <path d="M1200,250 Q1130,220 1040,200" stroke-width="1"/>
-    <path d="M1220,180 Q1150,170 1060,175" stroke-width="0.8"/>
-    <path d="M1180,320 Q1110,290 1020,260" stroke-width="0.8"/>
-    <path d="M1240,130 Q1170,140 1080,155" stroke-width="0.6"/>
-    <path d="M500,30 Q520,70 540,110" stroke-width="0.8"/>
-    <path d="M640,20 Q640,60 640,100" stroke-width="0.6"/>
-    <path d="M780,30 Q760,70 740,110" stroke-width="0.8"/>
-    <path d="M500,370 Q520,330 540,290" stroke-width="0.8"/>
-    <path d="M780,370 Q760,330 740,290" stroke-width="0.8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-label="Myco. Build in parallel. Keep the why.">
+<rect width="1280" height="400" fill="#f9f8f2"/>
+<defs>
+  <g id="fronds" fill="none" stroke-linecap="round">
+    <path stroke-width="0.4" stroke-dasharray="1 4" d="M46 0 Q105 3 178 0" transform="rotate(0.00)"/>
+    <path stroke-width="0.8" stroke-dasharray="90 1 4 2" d="M46 0 Q105 -3 201 0" transform="rotate(1.45)"/>
+    <path stroke-width="1.3" stroke-dasharray="90 1 4 2" d="M46 0 Q105 3 224 0" transform="rotate(2.90)"/>
+    <path stroke-width="1.8" stroke-dasharray="1 4" d="M46 0 Q105 -3 180 0" transform="rotate(4.35)"/>
+    <path stroke-width="0.4" stroke-dasharray="42 1 19 2" d="M46 0 Q105 3 203 0" transform="rotate(5.80)"/>
+    <path stroke-width="0.8" stroke-dasharray="90 1 4 2" d="M46 0 Q105 -3 226 0" transform="rotate(7.25)"/>
+    <path stroke-width="1.3" stroke-dasharray="1 4" d="M46 0 Q105 3 182 0" transform="rotate(8.70)"/>
+    <path stroke-width="1.8" stroke-dasharray="90 1 4 2" d="M46 0 Q105 -3 205 0" transform="rotate(10.15)"/>
+    <path stroke-width="0.4" stroke-dasharray="42 1 19 2" d="M46 0 Q105 3 228 0" transform="rotate(11.60)"/>
+    <path stroke-width="0.8" stroke-dasharray="1 4" d="M46 0 Q105 -3 184 0" transform="rotate(13.05)"/>
+    <path stroke-width="1.3" stroke-dasharray="90 1 4 2" d="M46 0 Q105 3 207 0" transform="rotate(14.50)"/>
+    <path stroke-width="1.8" stroke-dasharray="90 1 4 2" d="M46 0 Q105 -3 230 0" transform="rotate(15.95)"/>
+    <path stroke-width="0.4" stroke-dasharray="1 4" d="M46 0 Q105 3 186 0" transform="rotate(17.40)"/>
+    <path stroke-width="0.8" stroke-dasharray="90 1 4 2" d="M46 0 Q105 -3 209 0" transform="rotate(18.85)"/>
   </g>
+</defs>
+<g transform="translate(116 64)">
+  <g transform="scale(1.1)"><g fill="#122f28">
+  <path d="M4 30V6L18 20 32 6V30" fill="none" stroke="#122f28" stroke-width="3.5"/>
+  <circle cx="4" cy="6" r="4" fill="#b7401d"/><circle cx="32" cy="6" r="4" fill="#b7401d"/>
+  <circle cx="18" cy="20" r="4"/><circle cx="4" cy="30" r="4"/><circle cx="32" cy="30" r="4"/>
+</g></g>
+  <text x="51" y="36" font-family="Inter, Arial, sans-serif" font-size="42" font-weight="bold" letter-spacing="-1.6" fill="#122f28">myco</text>
+  <text x="-3" y="161" font-family="Inter, Arial, sans-serif" font-size="84" font-weight="500" letter-spacing="-4" fill="#122f28">Build in parallel.</text>
+  <text x="-2" y="244" font-family="Georgia, serif" font-size="93" font-style="italic" letter-spacing="-5" fill="#b7401d">Keep the why.</text>
 
-  <!-- Outer network nodes -->
-  <g fill="#abcfb8" opacity="0.1">
-    <circle cx="80" cy="250" r="3"/>
-    <circle cx="60" cy="180" r="2.5"/>
-    <circle cx="100" cy="320" r="2"/>
-    <circle cx="40" cy="130" r="2"/>
-    <circle cx="1200" cy="250" r="3"/>
-    <circle cx="1220" cy="180" r="2.5"/>
-    <circle cx="1180" cy="320" r="2"/>
-    <circle cx="1240" cy="130" r="2"/>
-    <circle cx="500" cy="30" r="2"/>
-    <circle cx="640" cy="20" r="2.5"/>
-    <circle cx="780" cy="30" r="2"/>
-    <circle cx="500" cy="370" r="2"/>
-    <circle cx="780" cy="370" r="2"/>
-  </g>
-
-  <!-- Mid-range network — connecting branches -->
-  <g stroke="#abcfb8" fill="none" stroke-linecap="round" opacity="0.2">
-    <path d="M240,200 Q300,190 370,175" stroke-width="1.2"/>
-    <path d="M220,175 Q280,170 350,160" stroke-width="1"/>
-    <path d="M260,260 Q330,235 400,215" stroke-width="1"/>
-    <path d="M200,155 Q270,155 340,150" stroke-width="0.8"/>
-    <path d="M1040,200 Q980,190 910,175" stroke-width="1.2"/>
-    <path d="M1060,175 Q1000,170 930,160" stroke-width="1"/>
-    <path d="M1020,260 Q950,235 880,215" stroke-width="1"/>
-    <path d="M1080,155 Q1010,155 940,150" stroke-width="0.8"/>
-    <path d="M540,110 Q570,130 600,145" stroke-width="1"/>
-    <path d="M640,100 Q640,125 640,140" stroke-width="1"/>
-    <path d="M740,110 Q710,130 680,145" stroke-width="1"/>
-    <path d="M540,290 Q570,270 600,250" stroke-width="1"/>
-    <path d="M740,290 Q710,270 680,250" stroke-width="1"/>
-  </g>
-
-  <!-- Mid-range nodes -->
-  <g fill="#abcfb8" opacity="0.2">
-    <circle cx="240" cy="200" r="3.5"/>
-    <circle cx="220" cy="175" r="3"/>
-    <circle cx="260" cy="260" r="3"/>
-    <circle cx="200" cy="155" r="2.5"/>
-    <circle cx="1040" cy="200" r="3.5"/>
-    <circle cx="1060" cy="175" r="3"/>
-    <circle cx="1020" cy="260" r="3"/>
-    <circle cx="1080" cy="155" r="2.5"/>
-    <circle cx="540" cy="110" r="3"/>
-    <circle cx="740" cy="110" r="3"/>
-  </g>
-
-  <!-- Inner network — dense connections near the M -->
-  <g stroke="#edbf7f" fill="none" stroke-linecap="round" opacity="0.3">
-    <path d="M370,175 Q420,172 470,168" stroke-width="1.5"/>
-    <path d="M400,215 Q450,205 500,195" stroke-width="1.2"/>
-    <path d="M350,160 Q410,155 460,150" stroke-width="1"/>
-    <path d="M910,175 Q860,172 810,168" stroke-width="1.5"/>
-    <path d="M880,215 Q830,205 780,195" stroke-width="1.2"/>
-    <path d="M930,160 Q870,155 820,150" stroke-width="1"/>
-    <path d="M470,168 Q500,180 520,195" stroke-width="1"/>
-    <path d="M810,168 Q780,180 760,195" stroke-width="1"/>
-  </g>
-
-  <!-- Inner nodes -->
-  <g fill="#edbf7f" opacity="0.35">
-    <circle cx="370" cy="175" r="4"/>
-    <circle cx="400" cy="215" r="3.5"/>
-    <circle cx="350" cy="160" r="3"/>
-    <circle cx="910" cy="175" r="4"/>
-    <circle cx="880" cy="215" r="3.5"/>
-    <circle cx="930" cy="160" r="3"/>
-    <circle cx="470" cy="168" r="3.5"/>
-    <circle cx="810" cy="168" r="3.5"/>
-  </g>
-
-  <!-- The M mark — center focal point -->
-  <g transform="translate(565, 110)" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M0,150 L0,0 L75,67 L150,0 L150,150" stroke="#abcfb8" fill="none" stroke-width="6" opacity="0.9"/>
-    <circle cx="0" cy="150" r="8" fill="#abcfb8" opacity="0.95"/>
-    <circle cx="0" cy="0" r="8" fill="#edbf7f" opacity="0.9"/>
-    <circle cx="75" cy="67" r="9" fill="#abcfb8"/>
-    <circle cx="150" cy="0" r="8" fill="#edbf7f" opacity="0.9"/>
-    <circle cx="150" cy="150" r="8" fill="#abcfb8" opacity="0.95"/>
-    <line x1="0" y1="75" x2="75" y2="67" stroke="#edbf7f" stroke-width="1.5" opacity="0.25"/>
-    <line x1="75" y1="67" x2="150" y2="75" stroke="#edbf7f" stroke-width="1.5" opacity="0.25"/>
-    <circle cx="0" cy="75" r="4.5" fill="#ffb4a1" opacity="0.4"/>
-    <circle cx="150" cy="75" r="4.5" fill="#ffb4a1" opacity="0.4"/>
-  </g>
-
-  <!-- Wordmark only — no tagline -->
-  <text x="640" y="315" text-anchor="middle" font-family="'Newsreader', 'Georgia', 'Times New Roman', serif" font-size="52" font-weight="500" fill="#e5e2e1" letter-spacing="-1">myco</text>
-
-  <!-- Subtle vignette -->
-  <rect width="1280" height="400" fill="url(#networkFade)" opacity="0.05"/>
+</g>
+<g transform="translate(960 200) scale(0.74)">
+  <circle r="251" fill="none" stroke="#afbbad" stroke-dasharray="2 4"/>
+    <use href="#fronds" transform="rotate(0) scale(1)" stroke="#b7401d"/>
+    <use href="#fronds" transform="rotate(20) scale(0.92)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(40) scale(0.98)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(60) scale(0.96)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(80) scale(0.88)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(100) scale(1)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(120) scale(0.92)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(140) scale(0.98)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(160) scale(0.96)" stroke="#b7401d"/>
+    <use href="#fronds" transform="rotate(180) scale(0.88)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(200) scale(1)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(220) scale(0.92)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(240) scale(0.98)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(260) scale(0.96)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(280) scale(0.88)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(300) scale(1)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(320) scale(0.92)" stroke="#122f28"/>
+    <use href="#fronds" transform="rotate(340) scale(0.98)" stroke="#122f28"/>
+  <circle r="39" fill="none" stroke="#122f28"/>
+  <circle r="35" fill="#122f28"/>
+  <g transform="translate(-18 -18)"><g fill="#f9f8f2">
+  <path d="M4 30V6L18 20 32 6V30" fill="none" stroke="#f9f8f2" stroke-width="3.5"/>
+  <circle cx="4" cy="6" r="4" fill="#ff9766"/><circle cx="32" cy="6" r="4" fill="#ff9766"/>
+  <circle cx="18" cy="20" r="4"/><circle cx="4" cy="30" r="4"/><circle cx="32" cy="30" r="4"/>
+</g></g>
+</g>
 </svg>

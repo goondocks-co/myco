@@ -102,20 +102,22 @@ it('the setup skill uses address sign-in and docs let GitHub choose a unique app
   for (const route of ['/events', '/blobs/', '/import/']) expect(docs).toContain(route);
 });
 
-it('front doors lead with invitations and admin-linked dashboard access before address sign-in', () => {
-  for (const file of ['README.md', 'packages/myco/README.md', 'docs/index.html', 'docs/quickstart.md']) {
-    const text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    const addressCommand = text.indexOf('myco setup --join <address>');
-    const invite = text.indexOf('Invite a teammate');
-    const accountLink = text.indexOf('Connect GitHub');
-    expect(addressCommand, file).toBeGreaterThan(0);
-    expect(invite, file).toBeGreaterThan(0);
-    expect(accountLink, file).toBeGreaterThan(invite);
-    expect(accountLink, file).toBeLessThan(addressCommand);
-    expect(text, file).toContain('already sign in to the dashboard');
-    expect(text, file).toContain('https://myco.sh/install.sh');
-    expect(text, file).toContain('https://myco.sh/install.ps1');
+it('front doors lead to the invitation-first quickstart', () => {
+  for (const file of ['README.md', 'packages/myco/README.md', 'docs/index.html']) {
+    expect(fs.readFileSync(path.join(repo, file), 'utf8'), file).toMatch(/\/(quickstart|start)\b/);
   }
+  const file = 'docs/quickstart.md';
+  const text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const addressCommand = text.indexOf('myco setup --join <address>');
+  const invite = text.indexOf('Invite a teammate');
+  const accountLink = text.indexOf('Connect GitHub');
+  expect(addressCommand, file).toBeGreaterThan(0);
+  expect(invite, file).toBeGreaterThan(0);
+  expect(accountLink, file).toBeGreaterThan(invite);
+  expect(accountLink, file).toBeLessThan(addressCommand);
+  expect(text, file).toContain('already sign in to the dashboard');
+  expect(text, file).toContain('https://myco.sh/install.sh');
+  expect(text, file).toContain('https://myco.sh/install.ps1');
 });
 
 it('installer command boundaries keep following prose outside the setup arguments', () => {

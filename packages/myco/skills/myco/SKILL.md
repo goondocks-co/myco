@@ -94,7 +94,7 @@ myco_outcomes { "op": "report", "project": "<project id>", "session_id": "<your 
 
 ## What happens without you
 
-Where the `myco` binary is installed and its hooks are wired, sessions are captured and context is served at session start and on each prompt. You do not call anything for that.
+Where the `myco` binary is installed and its capture hooks are active, sessions are captured automatically. Starting context and prompt recall depend on the agent and project settings. Search when you need the reasoning behind a change.
 
 Where only the plugin is installed there is no capture, and the tools above are the whole surface. That is a working configuration, not a broken one — but if you expect this project's sessions to be recorded and they are not, the **`myco-setup`** skill installs the rest.
 

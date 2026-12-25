@@ -1,6 +1,7 @@
 export interface NavItem {
   slug: string;
   title: string;
+  summary: string;
 }
 export interface NavGroup {
   group: string;
