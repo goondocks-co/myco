@@ -1,6 +1,7 @@
 /** Process execution port for Deployment lifecycle commands. */
 import { existsSync } from 'node:fs';
-import { spawn, type ChildProcess } from '@goondocks/myco-shared/child-process';
+import { spawn } from '@goondocks/myco-shared/child-process';
+import { endWindowsTree, type ProcessTreeEnd } from '../utils/windows-process-tree.js';
 
 export interface CommandResult {
   code: number;
@@ -48,34 +49,9 @@ export class WorkingDirectoryMissing extends Error {
   }
 }
 
-/**
- * What became of the processes a command left behind.
- *
- * `ended` and `absent` mean nothing of that tree is running. `failed` and `unknown` mean it may be, and neither
- * may be read as success or as the other.
- */
-export type ProcessTreeEnd = 'ended' | 'absent' | 'failed' | 'unknown';
-
-/** How long the platform's own tree-killer may take before its result is unknown. */
-export const TREE_END_TIMEOUT_MS = 10_000;
-
 /** What a signal to a process group says about it: `ESRCH` is the group gone, every other error a failure to end it. */
 export function processTreeEndOfSignal(error: unknown): ProcessTreeEnd {
   return (error as { code?: string } | null)?.code === 'ESRCH' ? 'absent' : 'failed';
-}
-
-/**
- * What a `taskkill /T /F` run says about the tree it was pointed at.
- *
- * Exit 0 ended it. Exit 1 is an access denial, which leaves it running. Exit 128 is "process not found" for the
- * pid given and says nothing about descendants that pid started, so it answers `unknown`. A run that could not
- * start, or that outran its own window, answers `unknown` too.
- */
-export function processTreeEndOfTaskkill(outcome: { code?: number | null; error?: unknown; timedOut?: boolean }): ProcessTreeEnd {
-  if (outcome.timedOut === true || outcome.error !== undefined) return 'unknown';
-  if (outcome.code === 0) return 'ended';
-  if (outcome.code === 128) return 'unknown';
-  return 'failed';
 }
 
 /** Whether a process is still there: present unless the platform answers "no such process". */
@@ -101,28 +77,7 @@ function processPresent(pid: number): boolean {
 async function endProcessTree(child: { pid?: number; kill(signal?: NodeJS.Signals): boolean }): Promise<ProcessTreeEnd> {
   const pid = child.pid;
   if (pid === undefined) return 'absent';
-  if (process.platform === 'win32') {
-    return await new Promise<ProcessTreeEnd>((resolve) => {
-      let settled = false;
-      const answer = (outcome: { code?: number | null; error?: unknown; timedOut?: boolean }): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(processTreeEndOfTaskkill(outcome));
-      };
-      const timer = setTimeout(() => {
-        try { killer.kill('SIGKILL'); } catch { /* it is the thing that would not answer */ }
-        answer({ timedOut: true });
-      }, TREE_END_TIMEOUT_MS);
-      let killer: ChildProcess;
-      try {
-        killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
-      } catch (error) { answer({ error }); return; }
-      // A spawn failure arrives as an event, not as a throw, and an unhandled one would take the process down.
-      killer.on('error', (error) => { answer({ error }); });
-      killer.on('close', (code) => { answer({ code }); });
-    });
-  }
+  if (process.platform === 'win32') return endWindowsTree(pid);
   // The group, by the leader's own pid, which `detached` made it. The group signal is the whole cleanup: a
   // refused one stays a failed tree cleanup, and ending the leader alone never upgrades it. A descendant that
   // left the group survives this, and so does a request already in flight.

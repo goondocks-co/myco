@@ -13,6 +13,7 @@ import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance'
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import { findProgram, findProgramAsync } from '../utils/find-program.js';
+import { startable } from '../utils/startable.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
@@ -83,7 +84,8 @@ function holdsCredentials(content: string, requires: readonly string[]): boolean
 
 function commandSucceeds(binary: string, args: readonly string[], env: NodeJS.ProcessEnv): boolean {
   try {
-    execFileSync(binary, [...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PROBE_TIMEOUT_MS, env });
+    const program = startable(binary, args, env);
+    execFileSync(program.command, program.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PROBE_TIMEOUT_MS, env });
     return true;
   } catch {
     return false;
@@ -153,7 +155,8 @@ export async function withInstallationVerdicts(detected: readonly DetectedHarnes
 function probeCommand(binary: string, args: readonly string[], signal?: AbortSignal, env = probeEnv()): Promise<string | null> {
   if (signal?.aborted === true) return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile(binary, [...args], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env, signal }, (error, stdout) => {
+    const program = startable(binary, args, env);
+    execFile(program.command, program.args, { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env, signal }, (error, stdout) => {
       resolve(error === null ? stdout : null);
     });
   });

@@ -36,6 +36,7 @@ import { namesAnotherLogin, omittedBy } from './named-login.js';
 import { freshRunHome, runHomeName } from './run-home.js';
 import { confinedGitEnv } from './source-git.js';
 import { resolveHomeDir, resolveMycoHome } from '../../paths/home.js';
+import { programNamedBy } from '@myco/utils/startable.js';
 import { codexDeviceSignIn, LOGIN_IN_A_FILE, offersDeviceSignIn } from './codex-sign-in.js';
 import { jsonLines, numberOf, recordOf, startHarness, stringOf } from './stream.js';
 
@@ -222,7 +223,7 @@ export type CodexInstallationVerdict = { ok: true } | { ok: false; directory: st
 
 /** The physical runtime directories, including npm's package beside a bin shim. */
 function installationPaths(installed: string): { executable: string; directories: string[] } {
-  const executable = realpathSync(installed);
+  const executable = realpathSync(process.platform === 'win32' ? programNamedBy(installed) : installed);
   const directory = dirname(executable);
   const packageRoot = dirname(directory);
   const manifest = join(packageRoot, 'package.json');
