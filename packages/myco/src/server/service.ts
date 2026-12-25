@@ -374,6 +374,8 @@ const KEEP_RUNNING = `
       <Enabled>true</Enabled>
     </TimeTrigger>`;
 
+const startsByTheMinute = (xml: string | undefined): boolean => xml?.includes('<Repetition>') === true;
+
 export function renderWindowsTask(spec: ServiceSpec): string {
   const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
   return `<?xml version="1.0" encoding="UTF-16"?>
@@ -471,6 +473,8 @@ function windowsCommands(unit: ServiceUnit) {
     create: (file: string) => ['schtasks', '/Create', ...target, '/XML', file, '/F'],
     query: ['schtasks', '/Query', ...target, '/XML'],
     run: ['schtasks', '/Run', ...target],
+    disable: ['schtasks', '/Change', ...target, '/DISABLE'],
+    enable: ['schtasks', '/Change', ...target, '/ENABLE'],
   };
 }
 
@@ -686,14 +690,41 @@ const previousTaskFile = (spec: ServiceSpec) => servicePaths(spec, 'win32').unit
 export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, options: ServiceOptions, snapshot): void => {
   if ((options.platform ?? process.platform) !== 'win32') return;
   if (!snapshot.registered) throw taskRefusal(spec, 'the restarted task is no longer registered');
+  // An update that was cut short leaves the task it published for its own duration, which starts at login only.
+  if (!startsByTheMinute(snapshot.registered)) {
+    const task = ownedTask(spec, snapshot.registered);
+    registerWindowsTask(spec, { ...options, keepRunning: true }, directTask({ ...spec, binaryPath: task.binaryPath }, task), snapshot);
+  }
   rmSync(previousTaskFile(spec), { force: true });
 });
 
 function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
   const result = runner(command!, args);
   if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status + (result.stderr ? ' ' + result.stderr : '')) +
-    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be uninstalled and installed once more from one.' : ''));
+    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be installed once more from one.' : ''));
   return result;
+}
+
+/** Ends the task's program. The minute trigger is held back first, or it could start another before the next step. */
+function endTask(spec: ServiceSpec, runner: ServiceRunner, registered: string): void {
+  const commands = windowsCommands(spec.unit);
+  if (startsByTheMinute(registered)) checkedTask(runner, commands.disable);
+  checkedTask(runner, commands.end);
+}
+
+/** Windows lets the person end a task an administrator registered, and not remove it: that one runs again. */
+function removeTask(spec: ServiceSpec, runner: ServiceRunner, previous: WindowsSnapshot): void {
+  if (!previous.registered) return;
+  const commands = windowsCommands(spec.unit);
+  try {
+    endTask(spec, runner, previous.registered);
+    checkedTask(runner, commands.remove);
+  }
+  catch (cause) {
+    if (startsByTheMinute(previous.registered)) checkedTask(runner, commands.enable);
+    if (previous.running) checkedTask(runner, commands.run);
+    throw cause;
+  }
 }
 
 /**
@@ -704,8 +735,9 @@ function personalTask(runner: ServiceRunner, xml: string): string {
   const whoami = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
   const sid = /S-1-[\d-]+/.exec(serviceOutput(runner(whoami, ['/user', '/fo', 'csv', '/nh'])))?.[0];
   if (sid === undefined) return xml;
-  return xml.replace(ANY_LOGON, `<LogonTrigger><Enabled>true</Enabled><UserId>${sid}</UserId></LogonTrigger>`)
-    .replace(/(<RegistrationInfo>)(?!\s*<SecurityDescriptor>)/, `$1<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;${sid})</SecurityDescriptor>`);
+  const personal = xml.replace(ANY_LOGON, `<LogonTrigger><Enabled>true</Enabled><UserId>${sid}</UserId></LogonTrigger>`);
+  return personal.includes('<SecurityDescriptor>') ? personal
+    : personal.replace('<RegistrationInfo>', `<RegistrationInfo><SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;${sid})</SecurityDescriptor>`);
 }
 
 const taskPublication = (unitFile: string) => unitFile + '.publishing';
@@ -725,13 +757,17 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
   const { unitFile, logDir } = servicePaths(spec, 'win32');
   const expected = ownedTask(spec, xml);
   const running = previous.running;
+  let refresh = false;
   if (options.keepRunning && running && previous.file && previous.registered &&
     [previous.file, previous.registered].every(source => {
       const saved = ownedTask(spec, source);
       return saved.binaryPath === expected.binaryPath && saved.legacy === expected.legacy;
     })) {
-    return { unitFile, loaded: true, running: true, changed: false };
+    if (!startsByTheMinute(xml) || startsByTheMinute(previous.registered)) return { unitFile, loaded: true, running: true, changed: false };
+    // An older registration is replaced under its running program, which Windows leaves alone.
+    refresh = true;
   }
+  const publishOnly = options.publishOnly || refresh;
   mkdirSync(path.dirname(unitFile), { recursive: true });
   mkdirSync(logDir, { recursive: true });
   const stage = unitFile + '.register.xml';
@@ -748,14 +784,14 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
       const pending = { previous: previous.file, next: serviceOutput({ stdoutBytes: publication }) };
       atomicWriteFileSync(journal, JSON.stringify(pending), { mode: 0o600, durable: true });
     }
-    if (running && !options.publishOnly) { checkedTask(runner, commands.end); ended = true; }
+    if (previous.registered && !publishOnly) { ended = true; endTask(spec, runner, previous.registered); }
     create(xml);
     replaced = true;
     const registered = serviceAction(spec, serviceOutput(checkedTask(runner, commands.query)));
     if (JSON.stringify(expected) !== JSON.stringify(registered)) throw new Error('Task Scheduler registered a different action');
     atomicWriteFileSync(unitFile, publication, { mode: 0o600, durable: true });
     published = true;
-    if (options.publishOnly) {
+    if (publishOnly) {
       rmSync(journal, { force: true });
       return { unitFile, loaded: true, running: !!running, changed: true };
     }
@@ -768,7 +804,7 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
   } catch (cause) {
     let detail = String(cause);
     try {
-      if (started) checkedTask(runner, commands.end);
+      if (started || (replaced && !publishOnly)) endTask(spec, runner, xml);
       if (published) {
         if (previous.bytes) atomicWriteFileSync(unitFile, previous.bytes, { mode: 0o600, durable: true });
         else rmSync(unitFile, { force: true });
@@ -777,10 +813,11 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
         if (previous.registered) create(previous.registered);
         else checkedTask(runner, commands.remove);
       }
-      if (ended) checkedTask(runner, commands.run);
+      if (ended && !replaced && startsByTheMinute(previous.registered)) checkedTask(runner, commands.enable);
+      if (ended && running) checkedTask(runner, commands.run);
       if (changingProgram) rmSync(journal, { force: true });
     } catch (recovery) { detail += '; restoring the previous task failed: ' + String(recovery); }
-    return { unitFile, loaded: false, running: false, changed: false, detail };
+    return { unitFile, loaded: refresh, running: refresh, changed: false, detail };
   } finally { rmSync(stage, { force: true }); }
 }
 
@@ -866,7 +903,7 @@ export const pauseForServerUpdate = serviceMutation((spec: ServiceSpec, options:
   options.published();
   const runner = options.runner ?? platformRunner;
   if (platform === 'win32') {
-    if (previous.running) checkedTask(runner, windowsCommands(spec.unit).end);
+    if (previous.registered) checkedTask(runner, windowsCommands(spec.unit).end);
   } else if (platform === 'linux') {
     runner('systemctl', ['--user', 'stop', spec.unit.unitName + '.service']);
   } else {
@@ -908,16 +945,7 @@ export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceO
       }
       options.saveTask({ xml, fileBase64: previous.bytes?.toString('base64') });
     }
-    if (previous.registered) {
-      const commands = windowsCommands(spec.unit);
-      if (previous.running) checkedTask(runner, commands.end);
-      try { checkedTask(runner, commands.remove); }
-      catch (cause) {
-        // Windows lets the person end a task an administrator registered, and not remove it.
-        if (previous.running) checkedTask(runner, commands.run);
-        throw cause;
-      }
-    }
+    removeTask(spec, runner, previous);
   } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
 
@@ -968,14 +996,17 @@ export class ServiceStopFailed extends Error {}
  * unit whether or not its file is still there; removing a unit that is not
  * there is not an error.
  */
-export const uninstallService = serviceMutation((spec: ServiceSpec, options: ServiceOptions): { unitFile: string; removed: boolean } => {
+export const uninstallService = serviceMutation((spec: ServiceSpec, options: ServiceOptions, previous): { unitFile: string; removed: boolean } => {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? platformRunner;
   const paths = servicePaths(spec, platform);
   const retirePrevious = platform === 'win32' && spec.unit.label === SERVER_UNIT.label && existsSync(previousTaskFile(spec));
   if (retirePrevious) ownedTask(spec, serviceOutput({ stdoutBytes: readFileSync(previousTaskFile(spec)) }));
   const before = statusOfService(spec, { ...options, inspectMissing: true });
-  for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
+  if (platform === 'win32') {
+    try { removeTask(spec, runner, previous); }
+    catch (cause) { throw new ServiceStopFailed(`service ${spec.unit.unitName} could not be removed; its unit was retained (${cause instanceof Error ? cause.message : String(cause)})`); }
+  } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
   const state = statusOfService(spec, { ...options, inspectMissing: true });
   if (state.loaded || state.running || (state.detail !== undefined && state.detail !== UNIT_NOT_HELD)) {
     throw new ServiceStopFailed(`service ${spec.unit.unitName} could not be stopped; its unit was retained (${state.detail ?? 'still held by the service manager'})`);

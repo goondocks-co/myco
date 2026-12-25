@@ -245,6 +245,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
           ok = fail(`the runner service is written but is not running (${state.detail ?? installed.detail ?? 'check its logs'}); run \`myco runner doctor --server ${url}\``); continue;
         }
         out(`${url}: runner service ${installed.changed ? 'installed and started' : 'already running'}. Logs: ${state.outLog}`);
+        if (!installed.changed && installed.detail) out(`${url}: ${installed.detail}`);
         continue;
       }
       const update = runnerUpdater(url, scoped, line => out(`  ${line}`));

@@ -163,7 +163,9 @@ describe('installing and removing the worker service', () => {
   it('asks the platform to let go of a unit whose file is already gone', () => {
     for (const platform of PLATFORMS) {
       const rec = recordingPlatform();
-      expect(uninstallWorkerService(target({ platform }), { runner: rec.runner })).toMatchObject({ removed: false });
+      const windows = platform === 'win32';
+      if (windows) fs.rmSync(installWorkerService(target({ platform }), [], { runner: rec.runner }).unitFile);
+      expect(uninstallWorkerService(target({ platform }), { runner: rec.runner })).toMatchObject({ removed: windows });
       const label = workerServiceUnit(URL_, mycoHome);
       const expected = platform === 'darwin'
         ? `launchctl remove ${label.label}`
