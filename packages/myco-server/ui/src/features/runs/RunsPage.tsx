@@ -287,7 +287,7 @@ function Failures({ groups, dimension, before, openWith }: { groups: FailureGrou
           <li key={group.key ?? ''} data-runs-group={group.key ?? ''}>
             <ListRow to={openWith(group.key)} leading={<HealthDot tone={group.runs === 0 ? 'faint' : 'bad'} label={group.runs === 0 ? 'Quiet now' : 'Failing'} />}
               title={groupWords(dimension, group)}
-              meta={`${count(group.runs, 'failed run')} · ${trendWords(group, before)}${dimension === 'cause' && group.key !== null ? ` · recorded as ${group.key}` : ''}`}
+              meta={`${group.runs === 0 ? '' : `${count(group.runs, 'failed run')} · `}${trendWords(group, before)}${dimension === 'cause' && group.key !== null ? ` · recorded as ${group.key}` : ''}`}
               trailing={<Sparkline data={group.slices} label={`${count(group.runs, 'failed run')}, oldest first`} />} wrap />
           </li>
         ))}
