@@ -1,21 +1,23 @@
 # Agents
 
-Myco works beside the coding agents you already use. It records their sessions and gives them back what the project knows. It does not replace their memory, tools or way of working.
+Check which agents can capture work, how they receive context and when to use [MCP tools](agent-tools.md) directly.
 
 ## Agents that capture
 
-| Agent | Name to use |
-|---|---|
-| Claude Code | `claude-code` |
-| Codex | `codex` |
-| Cursor | `cursor` |
-| Grok Build | `grok-build` |
-| OpenCode | `opencode` |
-| Pi | `pi` |
-| Cline | `cline` |
-| GitHub Copilot CLI | `copilot` |
-| Google Antigravity | `antigravity` |
-| Windsurf | `windsurf` |
+These are the integrations Myco can configure. The table describes the context each integration can deliver when enabled. Check the [live verification limits](#capture-limits) before relying on automatic delivery.
+
+| Agent | Name to use | Starting context | During a turn |
+|---|---|---|---|
+| Claude Code | `claude-code` | Yes | Prompt recall |
+| Codex | `codex` | Yes | Prompt recall |
+| Cursor | `cursor` | At session start or after tool use | No prompt recall |
+| Grok Build | `grok-build` | First tool result | No prompt recall |
+| OpenCode | `opencode` | Yes | Recall through the plugin |
+| Pi | `pi` | Yes | Recall through the extension |
+| Cline | `cline` | Yes | Recall through the plugin |
+| GitHub Copilot CLI | `copilot` | Hook runs, receipt unverified | Recall needs a tool call |
+| Google Antigravity | `antigravity` | Once per conversation | No automatic prompt recall |
+| Windsurf | `windsurf` | None | Use MCP on demand |
 
 Other agents can use project knowledge through an access key; see [External agents](external-agents.md). Capture support and running Myco's own tasks are different: runners can use Claude Code, Codex or OpenCode.
 
@@ -121,6 +123,8 @@ Your coding agent's own transcript on your machine is not Myco's file, and Myco 
 
 When something gets through, follow [If a secret got into Myco](secret-in-myco.md).
 
+<a id="capture-limits"></a>
+
 ## Copilot CLI, Antigravity and Windsurf limits
 
 These agents use the same login, provision and logout commands above. Copilot means the terminal CLI; provisioning it leaves VS Code's configuration alone. Antigravity is detected by the `agy` command on PATH. Windsurf’s English documentation now redirects to Devin Desktop, which uses a different hooks file; Myco follows the installed Windsurf IDE’s contract. Doctor shows connected hooks and their limits on one line. Connected configuration does not prove a session has reached Myco.
@@ -174,6 +178,8 @@ Myco reads this member once, when the new session starts, and records the parent
 
 Your id is on the `Session::` line Myco adds at session start. A Claude Code session can also pass its own `CLAUDE_CODE_SESSION_ID`, which is its Myco session id. Sub-agents that run inside one session need nothing: they are already part of it.
 
+<a id="telemetry-from-a-launcher-opentelemetry"></a>
+
 ### Telemetry from a launcher (OpenTelemetry)
 
 A tool that launches agents, such as an orchestrator, can also report what it launched over [OpenTelemetry](https://opentelemetry.io/docs/specs/otlp/). Myco then lists each launch on the launched session's **Family** tab, under "Reports from launchers". Baggage, above, is what records a session's parent; a report is the launcher's own account of the launch and links nothing: it decides no parent, count or label. Telemetry never changes who spoke in a turn, and nothing is matched by time.
@@ -199,7 +205,9 @@ To delete a key’s reports early, confirm **Remove** in Connections. Myco stops
 
 ## What agents receive
 
-Project instructions arrive at session start. Relevant spores and plans return with each prompt, and the [agent tools](agent-tools.md) let agents search further or record findings. The project's **Context for sessions** switch is on by default.
+See the [compatibility table](#agents-that-capture) for automatic delivery. A connected agent can also use [agent tools](agent-tools.md) on demand.
+
+Where supported, Myco can supply project instructions at session start and relevant spores and plans during a turn. The project's **Context for sessions** switch is on by default.
 
 Cursor, Grok Build and OpenCode use a small local connection to reach Myco's tools. They read and write the same project knowledge as the other agents.
 
@@ -208,6 +216,8 @@ Cursor, Grok Build and OpenCode use a small local connection to reach Myco's too
 For connected projects on a machine with two Deployments, Claude Code uses private project entries in its user configuration, keyed by the canonical repository root shared by subfolders and worktrees. Codex and Grok Build resolve tools from the session folder. Claude Code accepts trust for the project or an ancestor folder; Myco leaves that trust decision to you. After a repository auto-joins, its waiting session receives a notice to reconnect Myco tools with `/mcp`. Doctor names each project's tools destination and any missing trust. Cursor and OpenCode still have the routing limit above.
 
 ## Who sees what
+
+[Check what you’ll share](access.md) before joining a project or connecting a bot.
 
 You see the projects you are in: their sessions, spores, plans, code map and Myco's work there, in the dashboard and through your agents' tools. A project you are not in looks the same as one that does not exist. You are in a project when you create it or when an administrator adds you under **Project settings › People**. Administrators see every project. A sandbox or CI job sees the one project its code was made for. Raw capture is private to its uploader, whatever project it is in. Your machine's name appears beside your own work; other members see the member's name. Administrators can see machine names on **Settings › People and machines**.
 

@@ -12,11 +12,6 @@ async function buildMd() {
   // (markdown-it's linkify treats .md, .sh, .ts, .io, etc. as valid TLDs).
   md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
   md.use(anchor, { tabIndex: false });
-  // Single dark theme (the site is dark-only) → Shiki emits a self-contained
-  // <pre class="shiki <theme>"> with inline colors, no extra theme-switch CSS.
-  // 'vesper' is a warm, low-contrast dark theme that sits closer to the
-  // sage/ochre/terracotta palette than the blue-tinted github-dark. Final
-  // color choice is confirmed in the Task 12 screenshot pass.
   md.use(await Shiki({ theme: 'vesper' }));
   return md;
 }

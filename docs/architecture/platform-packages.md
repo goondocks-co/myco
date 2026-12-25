@@ -1,8 +1,7 @@
 # Platform release assets
 
 Myco releases ship as six native GitHub release assets plus SHA256SUMS.
-Install with [install.sh](../install.sh) or [install.ps1](../install.ps1);
-neither Node nor a package manager is required on the destination machine.
+Use [the installer for your platform](../quickstart.md#install). Joining requires no Node.js or package manager. Cloudflare operators need a supported Node.js installation.
 
 | Target | Asset | Hosts a Deployment on the machine |
 | --- | --- | --- |

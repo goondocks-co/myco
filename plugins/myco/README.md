@@ -4,13 +4,13 @@ Your project's memory: the sessions that happened, the durable observations draw
 
 ## What this plugin carries
 
-Skills, and one MCP entry pointing at your Myco deployment. That is the whole of it.
+The plugin connects to one project's knowledge through your Myco server. It includes skills and an MCP connection with **no binary and no hooks**. Plugin-only sessions are not captured.
 
-It carries **no binary and no hooks**. A hook command is the absolute path of the `myco` binary on your own machine, resolved when that binary is installed, so a downloadable bundle has neither the binary nor the path it will live at. Sessions are therefore not captured by the plugin alone.
+Ask your agent to find a past decision and explain why the team made it. For example, “Search Myco for payment retries. What did the event ID check prevent?”
 
 For Grok Build, run `myco member provision grok-build` after connecting the binary. It registers tools in `config.toml` and capture in `hooks/myco.json` under `GROK_HOME` (by default, `~/.grok`).
 
-Installing the binary as well adds session capture, plan capture, import and the worker. The **myco-setup** skill in this bundle walks through it.
+To capture sessions and import history, [join your machine](https://myco.sh/quickstart) with the binary. The **myco-setup** skill walks you through it. Background learning requires a [registered runner](https://myco.sh/runners) with a working agent login.
 
 ## Configuring it
 
@@ -25,7 +25,7 @@ Your client asks for two values the first time it loads the plugin:
 - It expires. A key lasts a year unless whoever made it chose less. When it lapses the tools stop answering and a new key has to be pasted in.
 - Only a deployment administrator can mint one. It comes from the deployment dashboard; the plugin cannot request its own.
 
-Installing the binary replaces the key with a credential of your own, which is the other reason to finish setup.
+For a bot or hosted code reviewer, see [project key setup](https://myco.sh/external-agents). Signing in with the binary gives your machine its own member credential.
 
 ## License
 

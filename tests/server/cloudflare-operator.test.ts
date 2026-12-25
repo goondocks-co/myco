@@ -634,7 +634,7 @@ wayOut('a lost machine', async ({ begin, claim }) => {
   await operateServer(gone, 'setup');
   fs.writeFileSync(lost.file('migrating'), '');
   await expect(operateServer(gone, 'manual')).rejects.toThrow('interrupted');
-  const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/self-hosting.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/recovery.md'), 'utf8');
   for (const step of ['DELETE FROM schema_meta', 'UPDATE server_update_requests']) {
     await expect(operateServer(two, 'manual')).rejects.toThrow('Release a hosted maintenance claim by hand');
     const [, sql] = guide.match(new RegExp(`--command "(${step}[^"]+)"`))!;

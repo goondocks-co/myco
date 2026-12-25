@@ -39,13 +39,13 @@ it('every listed top-level command has specific help before any vault or members
 });
 
 it('documents Windows recovery when an interrupted update leaves no live executable', () => {
-  const guide = fs.readFileSync(path.resolve('docs/upgrade.md'), 'utf8');
+  const guide = fs.readFileSync(path.resolve('docs/updates.md'), 'utf8');
   expect(guide).toContain('if `myco.exe` is missing');
   expect(guide).toContain('move "<bin-dir>\\myco.prev.exe" "<bin-dir>\\myco.exe"');
 });
 
 it('explains that a runner keeps updating and enabling member updates takes effect at the next coding session', () => {
-  const guide = fs.readFileSync(path.resolve('docs/upgrade.md'), 'utf8');
+  const guide = fs.readFileSync(path.resolve('docs/updates.md'), 'utf8');
   expect(guide).toContain('An installed runner on the same machine keeps updating between runs even when automatic member updates are off.');
   expect(guide).toContain('Turning updates on checks for an update at the next coding session with enough time.');
   expect(guide).not.toContain('next helper pass due');

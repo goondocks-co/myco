@@ -1,22 +1,28 @@
 # Join a Myco
 
-Connect your machine to a Myco, start a coding session, and see the work on Today. You need a supported coding agent and an invitation from an administrator. If you already sign in to the dashboard, you can use its address instead. To run your own instead, follow [Run your own Myco](self-hosting.md). Moving existing data? See [Moving from Myco 1.4](upgrade.md#upgrading-from-myco-14).
+Connect your machine to a team project and find your first session on **Today**. You’ll need a supported coding agent and an invitation. If you already sign in to the dashboard, you can use its address.
+
+Need a server? [Run your own Myco](self-hosting.md). Using 1.4? [Read the migration guide](upgrade.md#upgrading-from-myco-14) before installing.
+
+<a id="install"></a>
 
 ## 1. Install
 
-On macOS or Linux:
+**macOS or Linux**
 
 ```bash
 curl -fsSL https://myco.sh/install.sh | sh
 ```
 
-Myco is a native binary; joining and capture need no Node runtime. Creating a Cloudflare Myco needs a supported Node.js on the operator's machine: `myco setup --create cloudflare` checks the requirement carried by this binary and offers to install or repair its pinned Wrangler privately, with consent and no root access. It prefers a compatible installed operator tool and falls back to the pinned copy if that tool fails. See [Cloudflare setup](self-hosting.md#on-cloudflare). On Windows (x64 or ARM64):
+**Windows x64 or ARM64**
 
 ```powershell
 irm https://myco.sh/install.ps1 | iex
 ```
 
-The 2.0 Windows path is not yet verified. On Windows ARM64, Myco joins a Myco and runs its work; it cannot host one on that machine, so run your own on Cloudflare or another machine. The installers download an available 2.x GitHub release. Existing 1.4 installations require [explicit replacement and cutover](upgrade.md#upgrading-from-myco-14).
+Joining and capture need no Node.js. Both installers select an available 2.x release, which may be a prerelease. Check the [platform limits](architecture/platform-packages.md) before installing. Windows support is in beta and the full setup path remains unverified.
+
+> Setup changes the global configuration of installed [capture agents](agents.md). Joining can import earlier sessions. Check [who can read the project](access.md) first.
 
 ## 2. Sign this machine in
 
@@ -50,7 +56,7 @@ The terminal prints a URL and a code. Open that URL in a browser already signed 
 
 ## 3. Let repositories join
 
-Myco sets up the installed capture agents in their **global** configuration: Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi and Cline. Start a new agent session after setup. See [Agents](agents.md) for locations and controls.
+Start a new agent session after setup. Check [agent compatibility](agents.md) for capture locations, context support and known limits.
 
 Git repositories under `~/Repos` join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. If that project is one you are not in, Myco says so: ask an administrator to add you. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) to use other parent folders.
 
@@ -61,14 +67,6 @@ myco member join
 ```
 
 Choose an existing project or create one when asked. To choose directly, use `myco member join --project <id-or-name>` or `myco member join --new [name]`. Only Git repositories capture. `myco member status` shows connected repositories and those that are still joining or could not join.
-
-Use `myco member leave --root <dir>` to end a repository's connection even if its folder is missing. Sessions already delivered stay in the Project.
-
-If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when a server starts to show people only the Projects they are in, and when an administrator is made a member. Each session capturing there gets this notice once. If none receives it, the next session does.
-
-> You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. `myco doctor` shows what is held.
-
-`myco doctor` and `myco member status` show how much capture is held. After an administrator adds you, the folder connects again within a few minutes of work on the machine, and Myco sends what it held. Sessions from the time you were disconnected are not captured; `myco member join` in the folder can import them. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
 
 ## 4. See the session on Today
 
@@ -95,6 +93,16 @@ If a session does not appear, check that the repository joined, that your agent 
 ## Plugin only
 
 Install Myco from your agent's plugin marketplace, then provide your Myco's address and a project access key when asked. The plugin can read project knowledge and record findings. It carries tools and skills, but no binary or capture hooks. See [External agents](external-agents.md#use-the-plugin). Install the binary and join when you want this machine's sessions captured too.
+
+## Disconnect a repository
+
+Use `myco member leave --root <dir>` to end a repository's connection even if its folder is missing. Sessions already delivered stay in the Project.
+
+If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when a server starts to show people only the Projects they are in, and when an administrator is made a member. Each session capturing there gets this notice once. If none receives it, the next session does.
+
+> You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. `myco doctor` shows what is held.
+
+`myco doctor` and `myco member status` show how much capture is held. After an administrator adds you, the folder connects again within a few minutes of work on the machine, and Myco sends what it held. Sessions from the time you were disconnected are not captured; `myco member join` in the folder can import them. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
 
 ## Leaving a Myco
 

@@ -30,6 +30,8 @@ function linkedDocs(surface: string): string[] {
   for (const m of text.matchAll(/github\.com\/(?:goondocks-co\/myco|\$\{REPO\}|\$Repo)\/blob\/main\/([A-Za-z0-9_./-]+\.md)/g)) found.add(m[1]!);
   // In the installer, the repository is a variable.
   for (const m of text.matchAll(/\$\{REPO\}\/blob\/main\/([A-Za-z0-9_./-]+\.md)/g)) found.add(m[1]!);
+  // Clean guide links on the public site.
+  for (const m of text.matchAll(/\]\(https:\/\/myco\.sh\/([a-z0-9/-]+)(?:#[^)]*)?\)/g)) found.add(`docs/${m[1]}.md`);
   // A relative Markdown link, from the surface's own folder.
   if (surface.endsWith('.md')) {
     for (const m of text.matchAll(/\]\((?!https?:)(\.\/)?([A-Za-z0-9_./-]+\.md)(#[^)]*)?\)/g)) found.add(path.normalize(path.join(path.dirname(surface), m[2]!)));

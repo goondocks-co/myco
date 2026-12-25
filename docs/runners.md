@@ -18,7 +18,7 @@ On Windows, Codex needs Windows 11 24H2 or later with current updates: only ther
 
 ## 2. Register and start it
 
-Install the Myco binary using the [installation steps](quickstart.md#1.-install), then run:
+Install the Myco binary using the [installation steps](quickstart.md#install), then run:
 
 ```bash
 myco runner register <address> --name <runner-name>
@@ -77,7 +77,7 @@ myco runner update --server <address>
 
 The updater verifies the release before replacement and checks authenticated contact after restart. A failed handoff restores the previous binary. A failed release can be blocked temporarily; the page shows the reason and expiry. **Clear block and update** or `myco runner update --server <address>` requests a retry. A foreground runner using another executable refuses service updates.
 
-Members update on demand with `myco update`. If the same machine also captures sessions and its runner handoff leaves agent refresh pending, run interactive `myco update` or `myco member provision --refresh` afterward. See [Updating Myco](upgrade.md).
+Members update on demand with `myco update`. If the same machine also captures sessions and its runner handoff leaves agent refresh pending, run interactive `myco update` or `myco member provision --refresh` afterward. See [Updating Myco](updates.md).
 
 ## Retire a legacy worker
 

@@ -4,13 +4,15 @@ Myco gives your coding agents tools for reading project knowledge and recording 
 
 ## Context without a tool call
 
-Project instructions arrive at session start. Relevant spores and plans return with each prompt. The project's **Context for sessions** switch is on by default. Tools let an agent search deeper, revisit a session or save a discovery during its work.
+On [supported agents](agents.md#what-agents-receive), Myco can provide project instructions at session start and relevant spores and plans during a turn. The project's **Context for sessions** switch is on by default. Tools let an agent search deeper, revisit a session or save a discovery during its work.
+
+Try asking your agent, “Search Myco for payment retries. Open the source session and explain why we check the event ID.”
 
 ## The eight tools
 
 | Tool | Operations | What it is for |
 |---|---|---|
-| `myco_search` | Search | Find sessions, spores, plans, skills, prompts and responses. Results carry stable IDs and retrieval hints. |
+| `myco_search` | Search | Find sessions, spores, plans and conversation cards. Use `myco_skills` for skills. Results carry stable IDs and retrieval hints. |
 | `myco_cortex` | `instructions`, `canopy_map`, `projects_activity`, `prompt_preview`, `storage`, `server_update`, `decision_models`, `agents` | Read standing guidance and the project ID, read the repository's code map, see project activity, preview what memory a prompt would attach and why, or, for an administrator, see how full the server's database is, which release it runs and whether a newer one was seen, which decision model answers and why, or which agents and logins do Myco's work and what stops each. |
 | `myco_plans` | `list`, `get`, `save` | Read and maintain plans. |
 | `myco_sessions` | `list`, `get` | Revisit captured sessions. |

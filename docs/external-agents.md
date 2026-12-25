@@ -1,9 +1,14 @@
 # External agents
 
-Some agents that work on your project are not members of it. A hosted code
-reviewer runs on someone else's infrastructure, has no Myco session, and never
-signs in as a person. It still benefits from your project's knowledge, and what
-it learns is worth keeping.
+A maintenance bot opens a pull request overnight. A cloud reviewer can search
+Myco for the incident that explains a line of code and flag the risk of removing
+it. Each needs a client that supports remote HTTP MCP and access to your Myco
+server. A cloud agent needs a reachable address, such as a [Cloudflare
+Deployment](self-hosting.md#on-cloudflare). A local server on `127.0.0.1`
+accepts connections only from its own machine. Repository permissions are separate.
+
+Review [what the project contains](access.md) before granting access. Connecting
+over MCP alone does not capture the agent’s sessions.
 
 An **access key** gives one such agent read access to one project, plus the
 ability to record what it found. Its writes are attributed to the key itself —
@@ -29,23 +34,22 @@ In the dashboard, open the project and choose **Project settings › Access keys
 Add access key**. Give it a label you will recognise later, such as the name of the
 service that will hold it.
 
-**The key is shown once.** Copy it straight into the other service's secret
-store. Myco keeps only a fingerprint and cannot show it to you again — if you
-lose it, rotate the key rather than hunting for it.
+**The key is shown once.** Save just the key in your agent’s secret store.
+Leave out `Bearer` and `Authorization:`. If you lose the key, rotate it.
+Myco keeps only a fingerprint and cannot show it again.
 
 Every key expires. A year is the default; you can choose anything from one day to
 a year, both when you add a key and when you replace one. Replacing a key ends
 the old one the same instant.
 
-## Connect GitHub Copilot code review
+<a id="connect-github-copilot-code-review"></a>
 
-Copilot reads its MCP configuration from your repository settings, not from a
-file in the repository. Add Myco as a remote HTTP server and pass the key as a
-header. Copilot supplies secrets whose names begin with `COPILOT_MCP_`, and a
-header is one secret or fixed text, not a mix. So the secret holds the whole
-header value: the word `Bearer`, a space, then the key. Myco shows that value,
-ready to copy, when it makes the key. Store it as an Agents secret named, for
-example, `COPILOT_MCP_MYCO_AUTH`.
+## Connect a remote MCP client
+
+Use the `/mcp` URL from the key dialog. In the client configuration, type
+`Bearer` followed by one space and the reference to your secret. The example
+uses `$MYCO_KEY`. Follow your client’s rules for secret names, required
+prefixes and how to reference a secret.
 
 ```json
 {
@@ -53,23 +57,22 @@ example, `COPILOT_MCP_MYCO_AUTH`.
     "myco": {
       "type": "http",
       "url": "https://your-deployment.example.com/mcp",
-      "headers": { "Authorization": "$COPILOT_MCP_MYCO_AUTH" },
+      "headers": { "Authorization": "Bearer $MYCO_KEY" },
       "tools": ["*"]
     }
   }
 }
 ```
 
-To see that it works, request a review from Copilot, then look at the key in
-**Project settings › Access keys**. A key that still says "never used" has not
-got in; most often the secret is missing the word `Bearer`.
+The resulting HTTP header should read `Authorization: Bearer <key>`.
+A bare key in the header is refused.
 
-Copilot code review calls only tools that never write. It gets all of them except
-`myco_spores_write`, which saves a spore; the Copilot cloud agent gets that too.
+Ask the agent to search the project. In **Project settings › Access keys**,
+check when the key was **last used**. If it still says **never used**, check
+the server URL, the secret reference and the space after `Bearer`.
 
-Copilot reads `AGENTS.md` from the head branch of the pull request it is
-reviewing, so the instructions telling it to use Myco belong in that file, on the
-branch. The line in this repository's own `AGENTS.md` is the working example.
+Some reviewers call only read-only tools. They can use every tool available
+to an access key except `myco_spores_write`, which records findings.
 
 ## Use the plugin
 

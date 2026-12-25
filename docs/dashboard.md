@@ -32,6 +32,8 @@ A session's page has the conversation turn by turn, with the tool calls inside e
 
 ### Knowledge
 
+To verify a decision, search for a term such as “webhook” and open its note. Under **Where it came from**, choose **Open the session** when a source session is available. Check what failed, who proposed the fix and whether the assumptions still hold.
+
 **Knowledge** is what the project knows, in three parts:
 
 - **Spores.** The decisions, gotchas, discoveries, trade-offs and fixes Myco has learned, newest first. Narrow them by kind or by project. Each spore has its own page, with where it came from and what it replaced.
@@ -105,11 +107,9 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 **Review who is in which project** lists the people in no project and each person's projects. **Add to a project** puts a person in an active project. On a server that people worked on before projects had members, Myco placed each person in the projects their recorded work names, and the review also lists the records it couldn't match to anyone. That review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. On any other server, **Needs you** says when someone is in no project.
 
-> **Coming in beta.1:** inviting a teammate from the command line, for an owner whose GitHub sign-in is not set up yet ([#1551](https://github.com/goondocks-co/myco/issues/1551)). Until then, invitations are made here.
-
 ### Runners
 
-**Runners** shows the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. An administrator also sees what waits in the queue across the server; a member sees each runner, and its last runs in the projects they can see. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page. **Myco’s run sign-ins**, at the foot of the page of runs beside it, lists the sign-ins Myco's own runs used.
+Open **Myco’s work › Runners** to see the machines explicitly registered to run Myco's work, their latest contact and the agents they offer. An administrator also sees what waits in the queue across the server; a member sees each runner, and its last runs in the projects they can see. Registering a runner is separate from signing a member machine in. **Add runner** gives registration instructions. An administrator approves the device link and can later stop access from this page. **Myco’s run sign-ins**, at the foot of the page of runs beside it, lists the sign-ins Myco's own runs used.
 
 ### Settings
 

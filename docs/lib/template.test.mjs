@@ -22,13 +22,8 @@ void test('sets canonical and raw-markdown alternate', () => {
 
 void test('renders the sidebar with all guides and marks the current page active', () => {
   assert.match(page, /href="\/agents"/);
-  assert.match(page, /class="ds-link active"[^>]*href="\/quickstart"/);
-});
-
-void test('includes the full site nav (version pill + github pill)', () => {
-  assert.match(page, /id="nav-version"/);
-  assert.match(page, /class="github-pill"/);
-  assert.match(page, /id="gh-stars"/);
+  assert.match(page, /href="\/upgrade"/);
+  assert.match(page, /href="\/quickstart" aria-current="page"/);
 });
 
 void test('includes a View raw Markdown link and the body', () => {
@@ -51,8 +46,9 @@ void test('escapes HTML special chars in title and sidebar text', () => {
 
 
 void test('links only to current homepage sections and labels the docs version', () => {
-  for (const anchor of ['how', 'agents', 'docs']) assert.ok(page.includes(`href="/#${anchor}"`));
+  for (const anchor of ['how', 'your-myco', 'docs']) assert.ok(page.includes(`href="/#${anchor}"`));
   for (const retired of ['lifecycle', 'cortex', 'team', 'sponsor']) assert.ok(!page.includes(`href="/#${retired}"`));
-  assert.match(page, /id="nav-version">2\.0 docs/);
+  assert.match(page, />2\.0 docs</);
+  assert.match(page, /href="https:\/\/github\.com\/goondocks-co\/myco"/);
   assert.ok(!page.includes('registry.npmjs.org'));
 });

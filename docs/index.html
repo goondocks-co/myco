@@ -1,128 +1,152 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Myco — Your agents learn from the work you have already done</title>
-<meta name="description" content="Myco captures coding sessions, learns durable project knowledge, and brings it back to your agents at session start and with each prompt.">
-<meta name="robots" content="index,follow,max-image-preview:large">
-<link rel="canonical" href="https://myco.sh/">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Myco">
-<meta property="og:title" content="Myco — Your agents learn from the work you have already done">
-<meta property="og:description" content="Capture the work. Learn from it. Bring it back to your agents.">
-<meta property="og:image" content="https://myco.sh/assets/myco-hero-wide.jpg">
-<meta property="og:url" content="https://myco.sh/">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Myco — Your project's memory">
-<meta name="twitter:description" content="Capture the work. Learn from it. Bring it back to your agents.">
-<meta name="twitter:image" content="https://myco.sh/assets/myco-hero-wide.jpg">
-<link rel="alternate" type="text/plain" href="https://myco.sh/llms.txt" title="LLM-readable Myco docs index">
-<link rel="icon" type="image/svg+xml" href="assets/favicon-sage.svg">
-<link rel="stylesheet" href="colors_and_type.css">
-<link rel="stylesheet" href="site.css">
-</head>
-<body>
-<nav class="nav" aria-label="Main navigation">
-  <div class="nav-inner">
-    <a class="brand" href="/" aria-label="Myco home"><img class="brand-mark" src="assets/logo-mark.svg" alt=""><span class="brand-wm">myco</span></a>
-    <div class="nav-links"><a href="#how">How it works</a><a href="#agents">Agents</a><a href="#docs">Docs</a></div>
-    <div class="nav-right"><a class="github-pill" href="https://github.com/goondocks-co/myco">GitHub</a><a class="btn btn-primary" href="/quickstart">Join a Myco <span class="chev">→</span></a></div>
+<section class="hero wrap">
+  <div>
+    <div class="eyebrow">Open source · Myco 2.0</div>
+    <h1>Build in parallel.<br /><em>Keep the why.</em></h1>
+    <p>
+      You direct ten coding agents. A bot opens a pull request overnight. A cloud agent reviews it. Myco turns
+      scattered decisions into tribal knowledge that people and agents can draw on as they work.
+    </p>
+    <div class="actions">
+      <a href="/start" class="btn">Get started <span>↗</span></a
+      ><a href="/agents" class="btn outline">Check agent support <span>↗</span></a>
+    </div>
+    <div class="under">
+      Self-hosted &nbsp; / &nbsp; Apache 2.0 &nbsp; / &nbsp;
+      <a href="https://github.com/goondocks-co/myco">GitHub ↗</a>
+    </div>
+    <div class="tourlinks">
+      <a class="teaser" href="#your-myco">▶ &nbsp; Watch Myco in 15 seconds</a
+      ><a class="teaser" href="#recall">System 1 preview ↓</a>
+    </div>
   </div>
-</nav>
-<main>
-<section class="hero">
-  <div class="hero-haze"></div>
-  <div class="hero-inner">
-    <span class="hero-badge"><span class="dot"></span>Myco 2.0 · Apache 2.0 licensed</span>
-    <h1 class="hero-title">Your agents learn from<br>the work you have <em>already done.</em></h1>
-    <p class="hero-sub">Myco captures coding sessions. Its own agent turns that work into durable project knowledge, alongside your plans. That knowledge returns to your agents at session start and with each prompt, so the next session can build on the last.</p>
-    <div class="hero-actions"><a class="btn btn-primary btn-lg" href="/quickstart">Join a Myco <span class="chev">→</span></a><a class="btn btn-outline btn-lg" href="/self-hosting">Run your own</a></div>
-    <div class="hero-meta"><span>Claude Code · Codex · Cursor · OpenCode · Pi · Cline</span></div>
-  </div>
-  <div class="hero-image-wrap"><div class="hero-image"><img src="assets/myco-hero-wide.jpg" alt="Threads of mycelium connecting roots beneath a forest floor"></div></div>
+  <figure>
+    <img
+      src="/assets/spore-print.webp"
+      width="1200"
+      height="1200"
+      alt="A spore print surrounding the Myco mark"
+    />
+  </figure>
 </section>
-<section class="band" id="how">
+<section class="band" id="recall">
   <div class="wrap">
-    <div class="sec-head"><span class="eyebrow">How it works</span><h2 class="sec-title">The work becomes <em>knowledge.</em></h2><p class="sec-lede">Switch agents. Start another session. Bring in a teammate. What the project has learned stays with it.</p></div>
-    <div class="docs-grid">
-      <article class="doc-card"><span class="kind">01 · Capture</span><h3>Keep the work</h3><p>Sessions and plans from your coding agents arrive in one Myco, across repositories and machines.</p></article>
-      <article class="doc-card"><span class="kind">02 · Learn</span><h3>Keep what matters</h3><p>Myco's agent draws out decisions, discoveries and lessons as spores, updates earlier knowledge, and gives sessions useful titles. It can also learn from your repository and build a code map.</p></article>
-      <article class="doc-card"><span class="kind">03 · Bring it back</span><h3>Start with what you know</h3><p>Your agents receive project instructions at session start and relevant spores and plans with each prompt. They can search further and record what they learn.</p></article>
+    <div class="eyebrow">System 1 decision models · In development</div>
+    <h2>Which decision matters right now?</h2>
+    <p class="pitch">
+      Your team fixed a double charge last month. Today an agent asks if it can simplify the payment code.
+      Myco finds related notes with keyword and vector search. We’re integrating fast System 1 models to judge
+      <em>which note answers this question.</em>
+    </p>
+    <!-- example -->
+  </div>
+</section>
+<section class="tour wrap" id="your-myco">
+  <div class="eyebrow">Inside Myco · Dashboard</div>
+  <h2>Trust, but verify.</h2>
+  <p>
+    Did the team actually make that call? Search for “webhook” in Knowledge, open the decision and check it
+    against the original Claude Code session.
+  </p>
+  <div class="film">
+    <div class="player">
+      <video
+        playsinline
+        muted
+        controls
+        controlslist="nodownload"
+        loop
+        preload="none"
+        poster="/assets/myco-dashboard.png"
+        src="/assets/myco-dashboard.mp4"
+        aria-label="Search for a webhook decision and open its original session"
+      ></video
+      ><img hidden width="1600" height="1000" alt="" />
+    </div>
+    <div class="chapters" hidden>
+      <button data-scene="0" aria-pressed="true"><small>01</small> Search Knowledge</button
+      ><button data-scene="1" aria-pressed="false"><small>02</small> Read the decision</button
+      ><button data-scene="2" aria-pressed="false"><small>03</small> Open the session</button>
+    </div>
+    <div class="caption">14.8 s · Sample project · Recorded dashboard · Keyword search</div>
+  </div>
+</section>
+<section class="wrap review-example" id="agents">
+  <div>
+    <div class="eyebrow">Remote MCP server</div>
+    <h2>Bring the backstory<br />to code review.</h2>
+    <p>
+      At 2 a.m., a maintenance bot opens a pull request that removes the check. The cloud reviewer can use
+      Myco’s MCP server to find the original decision and flag the risk before anyone wakes up.
+    </p>
+    <a href="/external-agents">Connect a cloud agent or reviewer ↗</a>
+  </div>
+  <div class="pull">
+    <div class="pull-label"><span>Example pull request</span><span>payments.ts</span></div>
+    <pre><code><span>  const event = parse(request)</span><span class="removed">− if (seen(event.id)) return</span><span>  await charge(event)</span></code></pre>
+    <div class="comment">
+      <small>Cloud reviewer</small>
+      <p>
+        Can we keep this check? A payment can succeed even if our reply times out. When the provider retries,
+        we could charge the customer twice.
+      </p>
+      <a href="#your-myco">See the original decision ↗</a>
     </div>
   </div>
 </section>
-<section class="band" id="install">
-  <div class="wrap-narrow member-journey">
-    <div class="sec-head"><span class="eyebrow">Get started</span><h2 class="sec-title">Join your <em>Myco.</em></h2><p class="sec-lede">Install once, sign this machine in, then start a new coding session. Myco writes your installed agents' global configuration.</p></div>
-    <h3>macOS and Linux</h3>
-    <div class="terminal"><div class="terminal-chrome"><span>Install the native binary</span><button class="terminal-copy" data-copy="curl -fsSL https://myco.sh/install.sh | sh">Copy</button></div><div class="terminal-body"><pre><code>curl -fsSL https://myco.sh/install.sh | sh</code></pre></div></div>
-    <h3>Windows x64</h3>
-    <div class="terminal"><div class="terminal-chrome"><span>PowerShell</span><button class="terminal-copy" data-copy="irm https://myco.sh/install.ps1 | iex">Copy</button></div><div class="terminal-body"><pre><code>irm https://myco.sh/install.ps1 | iex</code></pre></div></div>
-    <p>No Node runtime is needed. The 2.0 Windows path is not yet verified. The installers download an available 2.x GitHub release. Existing 1.4 installations require explicit replacement and cutover.</p>
-    <h3>Accept your invitation</h3>
-    <p>New to the team? Run the one-time login command your administrator sends from <strong>People &amp; machines › Invite a teammate</strong>. After you join, ask them to use <strong>Connect GitHub</strong> and send you the link to connect your account for dashboard access.</p>
-    <h3>If you already sign in to the dashboard</h3>
-    <div class="terminal"><div class="terminal-chrome"><span>Use your Myco’s address</span></div><div class="terminal-body"><pre><code>myco setup --join &lt;address&gt;</code></pre></div></div>
-    <p>Open the printed URL in a browser signed in to your Myco, check the code and choose <strong>Approve this machine</strong>. Repositories under <code>~/Repos</code> join as you work. Start a new agent session and see it on <strong>Today</strong>.</p>
-    <p><a href="/quickstart">Join a Myco, step by step →</a> · <a href="/upgrade#upgrading-from-myco-14">Moving from 1.4?</a></p>
+<section class="wrap how" id="how">
+  <div>
+    <div class="eyebrow">How it works</div>
+    <h2>How the team<br />keeps up.</h2>
+    <p class="veteran">
+      A ten-year veteran remembers the incident behind a single line of code. When five people each direct ten
+      agents, no one sees every decision. How does a new teammate or a bot learn that history?
+    </p>
+    <a href="/how-myco-learns">Explore the details ↗</a>
+  </div>
+  <div>
+    <section>
+      <small>01</small>
+      <div>
+        <h3>Capture the reasoning</h3>
+        <p>
+          Myco captures sessions and plans from supported coding agents. A lead can consult an advisor in one
+          session, and another can find the reasoning in the same project. Bots with MCP access can contribute
+          findings, too.
+        </p>
+      </div>
+    </section>
+    <section>
+      <small>02</small>
+      <div>
+        <h3>Curate the knowledge in the background</h3>
+        <p>
+          Register a runner and enable scheduled learning. Myco’s agents use language models to pull out
+          decisions, combine repeated lessons and revise guidance as the evidence changes.
+        </p>
+      </div>
+    </section>
+    <section>
+      <small>03</small>
+      <div>
+        <h3>Recall it when it counts</h3>
+        <p>
+          Myco can add context to supported agents’ prompts. Local agents, bots and cloud reviewers can search
+          the same project over MCP. With embeddings enabled, “charged twice” can lead back to a decision
+          about retries.
+        </p>
+      </div>
+    </section>
   </div>
 </section>
-<section class="band" id="your-myco">
-  <div class="wrap-narrow member-journey">
-    <div class="sec-head"><span class="eyebrow">Your Myco</span><h2 class="sec-title">One place for the <em>project's memory.</em></h2></div>
-    <p>Run <code>myco setup</code> to create your own Myco on Cloudflare or this machine, or to continue an existing setup. On <strong>Today</strong>, follow <strong>Get started</strong> for the next action. Learning runs on a runner the owner chooses.</p>
-    <p><a href="/self-hosting">Run your own Myco →</a></p>
-  </div>
-</section>
-<section class="band" id="agents">
-  <div class="wrap">
-    <div class="sec-head"><span class="eyebrow">Agents</span><h2 class="sec-title">Work with the agents <em>you already use.</em></h2><p class="sec-lede">Myco captures six coding agents. Their sessions contribute to the same project knowledge.</p></div>
-    <div class="agents-grid">
-      <div class="agent-card"><div class="top"><div class="agent-name">Claude Code</div></div><span class="agent-status full">Session capture</span></div>
-      <div class="agent-card"><div class="top"><div class="agent-name">Codex</div></div><span class="agent-status full">Session capture</span></div>
-      <div class="agent-card"><div class="top"><div class="agent-name">Cursor</div></div><span class="agent-status full">Session capture</span></div>
-      <div class="agent-card"><div class="top"><div class="agent-name">OpenCode</div></div><span class="agent-status full">Session capture</span></div>
-      <div class="agent-card"><div class="top"><div class="agent-name">Pi</div></div><span class="agent-status full">Session capture</span></div>
-      <div class="agent-card"><div class="top"><div class="agent-name">Cline</div></div><span class="agent-status full">Session capture</span></div>
-    </div>
-    <p><a href="/agents">Agent setup and known limits →</a> · <a href="/agent-tools">Tools and skills →</a></p>
-    <p>Hosted reviewers and plugin-only agents use a project access key for tools and skills. The plugin alone does not capture sessions. <a href="/external-agents">Connect an external agent →</a></p>
-  </div>
-</section>
-<section class="band" id="docs">
-  <div class="wrap"><div class="sec-head"><span class="eyebrow">Docs</span><h2 class="sec-title">Dig in.</h2><p class="sec-lede">Join a Myco, run your own, or learn how your agents use the project's knowledge.</p></div>
-    <div class="docs-grid">
-      <a class="doc-card" href="/quickstart"><span class="kind">Getting started</span><h3>Join a Myco</h3><p>Install, accept an invitation, and see your first session on Today.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/self-hosting"><span class="kind">Getting started</span><h3>Run your own Myco</h3><p>Create a server on Cloudflare or your own machine, and register a runner.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/runners"><span class="kind">Getting started</span><h3>Runners</h3><p>Choose where Myco's work runs, sign in and manage its capacity.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/upgrade"><span class="kind">Getting started</span><h3>Updating Myco</h3><p>Update machines, runners and your Deployment, or move from 1.4.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/dashboard"><span class="kind">Using Myco</span><h3>The dashboard</h3><p>Sessions, knowledge, Myco's work and your machines.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/how-myco-learns"><span class="kind">Using Myco</span><h3>How Myco learns</h3><p>What Myco produces, when it works and what agents get back.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/agents"><span class="kind">Using Myco</span><h3>Agents</h3><p>Six capture agents, global setup, delivery and visibility.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/agent-tools"><span class="kind">Using Myco</span><h3>Agent tools</h3><p>Seven MCP tools and the skills that ship with Myco.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/external-agents"><span class="kind">Using Myco</span><h3>External agents</h3><p>Project access keys for hosted reviewers and plugin-only agents.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/configuration"><span class="kind">Using Myco</span><h3>Configuration</h3><p>Server settings, project switches and capture folders.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/secret-in-myco"><span class="kind">Using Myco</span><h3>If a secret got into Myco</h3><p>Replace it, delete the session, erase each spore, and what stays.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/troubleshooting"><span class="kind">Using Myco</span><h3>Troubleshooting</h3><p>Check capture, sign-in and runners, or remove Myco safely.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/architecture/actors-and-boundaries"><span class="kind">Reference</span><h3>Actors &amp; boundaries</h3><p>The roles of users, coding agents and Myco’s own agent.</p><span class="go">Read guide</span></a>
-      <a class="doc-card" href="/architecture/platform-packages"><span class="kind">Reference</span><h3>Platform packages</h3><p>Where the parts of Myco live.</p><span class="go">Read guide</span></a>
-    </div>
-  </div>
-</section>
-</main>
-<footer class="footer"><div class="wrap"><p>Myco · Apache 2.0 · <a href="https://github.com/goondocks-co/myco">GitHub</a> · <a href="https://github.com/sponsors/sirkirby">Sponsor</a></p></div></footer>
-<script>
-for (const button of document.querySelectorAll('[data-copy]')) {
-  button.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(button.dataset.copy);
-      button.textContent = 'Copied';
-    } catch {
-      button.textContent = 'Select the command to copy';
-    }
-  });
-}
-</script>
-</body>
-</html>
+<div id="docs">
+  <section class="wrap end" id="install">
+    <div class="eyebrow">Get started</div>
+    <h2>Start with one project.</h2>
+    <!-- paths -->
+  </section>
+  <section class="wrap directory">
+    <div class="eyebrow">Field guide</div>
+    <h2>Documentation</h2>
+    <!-- directory -->
+  </section>
+</div>

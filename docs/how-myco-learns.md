@@ -1,6 +1,8 @@
 # How Myco learns
 
-Capture is the input. Myco reads your team's sessions and turns what is worth keeping into knowledge for the next agent: titled sessions, spores and a map of the repository. You can see the results under **Myco’s work** and **Knowledge**.
+One agent fixes a double charge. Weeks later, a reviewer asks why the webhook checks each event ID. Myco helps the reviewer find the decision and the session that explains it.
+
+Your coding agent can save a decision as a note called a **spore**. With [scheduled learning](#when-it-runs) enabled, Myco’s agents use language models on a registered runner to review completed work and keep that knowledge current. You can [verify the result in Knowledge](dashboard.md#knowledge).
 
 ## What Myco produces
 
@@ -12,7 +14,19 @@ Capture is the input. Myco reads your team's sessions and turns what is worth ke
 
 **Code map.** One map per project describes where things live and which files matter. Read it under **Knowledge › Code map**, or let an agent ask for it through Myco's tools.
 
-Plans come from your coding agents, rather than a Myco task. Capture sends their plan files to the server, where **Knowledge › Plans** keeps them with their source sessions.
+**Plans and turns.** Capture sends plan files to **Knowledge › Plans** with their source sessions. Myco can review plans later and summarize individual turns into searchable cards.
+
+## Finding the right decision
+
+Keyword search finds exact terms. With an embedding provider, Myco also searches a vector index for related ideas and combines the rankings. This helps a search for “charged twice” find a note about payment retries. Cloudflare uses Vectorize and defaults to Workers AI for embeddings. A local server starts with keyword search and uses SQLite with sqlite-vec when you enable embeddings.
+
+<a id="system1"></a>
+
+### System 1 ranking in development
+
+Two notes mention webhooks. One lists payment regions. The other explains how retrying a successful payment can cause a second charge. Which one helps a reviewer decide whether to remove the event ID check?
+
+Myco is integrating fast System 1 decision models such as Jev and Clef to judge how well leading search results answer a question. This work concerns search ranking. Automatic context at the start of a session or during a turn has separate controls.
 
 ## Where the work runs
 
@@ -52,8 +66,8 @@ Any member can start these tasks without enabling the schedule. The project swit
 
 ## What agents get back
 
-**At session start**, an agent gets the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. Myco ships a standard text that tells the agent what Myco is and when to search and save; an administrator can replace it under **Settings › Advanced › What sessions are given**. It is shared across the server's projects.
+[Agent support varies](agents.md#what-agents-receive). **At session start**, a supported agent can receive the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. Myco ships a standard text that tells the agent what Myco is and when to search and save; an administrator can replace it under **Settings › Advanced › What sessions are given**. It is shared across the server's projects.
 
-**With each prompt**, relevant spores and plans can be served within a small shared budget. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
+**During a turn**, relevant spores and plans can be served within a small shared budget. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
 
 **Through MCP**, an agent can search project knowledge, read sessions, plans and spores, save findings and plans, and ask for the code map. See [Agent tools](agent-tools.md).

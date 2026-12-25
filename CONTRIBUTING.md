@@ -4,6 +4,14 @@ Myco captures coding sessions and serves project knowledge back to agents. In 2.
 
 For installing and using Myco, start at [Join a Myco](docs/quickstart.md). This page is for working on the repository.
 
+## Publishable guides and assets
+
+Edit public guides in `docs/`. Register a page in `docs/lib/nav.mjs` with its slug, title and short description. The sidebar, homepage directory, sitemap and `llms.txt` use this list. The homepage body is `docs/index.html` and the introduction for the machine index is `docs/llms.txt`. Edit those inputs and the templates in `docs/lib/`. The build recreates `docs/_site/`.
+
+From `docs/`, run `npm ci`, `npm test` and `npm run build`. Serve the output with clean URLs (`/agents` serves `agents.html`) and byte ranges for the dashboard recording. Check the desktop and phone layouts. Preserve published slugs and heading links when moving material. Keep raw Markdown available at the matching `.md` URL.
+
+Use a sample project with fictional data for dashboard media. The recording shows a keyword search, a decision and its source session. If the recording changes, update its poster, chapter stills and timings in `docs/site.js` together. The search ranking example in `docs/lib/demo.mjs` is illustrative.
+
 ## Set up a checkout
 
 Install Node.js >=20 with npm, Bun (the version pinned in [.bun-version](.bun-version) is recommended), curl, unzip and a C compiler: `xcode-select --install` on macOS, or `apt install build-essential` on Debian/Ubuntu. Windows cross-builds also need MinGW (`brew install mingw-w64` or `apt install gcc-mingw-w64-x86-64`). Make checks these tools before building; a different Bun version prints a notice and continues. CI's setup is in [.github/actions/ci-setup/action.yml](.github/actions/ci-setup/action.yml).

@@ -56,9 +56,9 @@ the value it replaced; that wait ends as soon as an update holds the server. A r
 answer shown once, such as a new key. `thenRead` (`ui/src/lib/query-client.ts`) is that rule for one change.
 
 **Per-tick read budget.** A visible page makes one heartbeat read per tick. That read is a set of bounded seeks with
-tested ceilings (`tests/myco-server/work-now-read-ceilings.test.ts`). Measured on a store with 25,000 finished runs,
+a read budget. The following figures are historical measurements on a store with 25,000 finished runs,
 5,000 queued runs, 5,000 sessions, an active budget governor with 2,000 attempts in its spend window, and a failed run
-with 2,000 successful calls: about 70–110 rows for one project, and about 590–680 for every project. The ceilings are
+with 2,000 successful calls: about 70–110 rows for one project, and about 590–680 for every project. The respective ceilings in that measurement were
 about 320 and 1,430. The heartbeat never reads the spend window: the budget wait comes from the holds the governor
 records on queue heads (`readBudgetHolds`), and a failed run's refusal is one seek on the failed-call index.
 
@@ -75,7 +75,7 @@ Deployment.
 
 ## Activity: one read model, many scopes, one component
 
-"What is Myco doing now" is answered by one server module, `src/read/work-now.ts` (`readWorkNow`). It takes a scope:
+"What is Myco doing now" is answered by one server module, `packages/myco-server/src/read/work-now.ts` (`readWorkNow`). It takes a scope:
 one project, or every visible project. Across every project it reads per-project work for at most 25: those with
 something running, queued or failed among the Deployment's latest 100 finished runs first, then the rest. When it
 reads fewer than it covers, `projects` says so and the panel offers each project's own page. It answers:

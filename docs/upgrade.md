@@ -1,107 +1,27 @@
-# Updating Myco
+# Move from Myco 1.4
 
-Coding machines, runners and the Deployment have separate update steps. Updating a coding machine does not update the server it connects to.
+Keep your project history when moving from a 1.4 installation to a Myco 2.0 server.
 
-## Update this machine
+<a id="updating-myco"></a>
 
-```bash
-myco update --check
-myco update
-myco doctor
-```
+<a id="update-this-machine"></a>
+<a id="update-runners"></a>
+<a id="update-a-deployment"></a>
+<a id="the-update-that-places-people-in-projects"></a>
 
-Myco keeps itself current about once a day in the default home, when a coding session starts a helper with enough time to check. Skipped checks and failed attempts wait until the next day too. Run `myco member status` or `myco doctor` to see when it last checked and what happened.
-
-Automatic member updates are on by default. To turn them off or back on:
-
-```bash
-myco update --automatic off
-myco update --automatic on
-```
-
-These commands save the choice for this installation without running an update. Turning updates on checks for an update at the next coding session with enough time. When off, `myco member status` and `myco doctor` show that choice; the helper records a skipped check about once a day without contacting the release service. Manual updates still work. A missing or unreadable setting means on; doctor reports an unreadable setting.
-
-A member installation runs no member update timer or local service. Automatic replacement also skips a non-default `MYCO_HOME`, a runtime pin selecting another binary, or a development build. `--skip-binary` applies only to the manual command.
-
-`--check` reports availability without replacing the binary or changing agent setup. `myco update` verifies the download, replaces the installed binary and refreshes global agent configuration, even when the binary is already current. Read its result for any remaining step, then start a new coding-agent session. Doctor checks the connection and setup and reports cached update information.
-
-Binary updates support macOS, Linux and Windows. Myco checks the downloaded version before and after replacement and keeps the previous binary beside the installed one. If the replacement fails its check, the result says **update rolled back** and names the restored version. A version that failed verification is skipped on later automatic or channel updates; `myco update <version>` retries it explicitly and clears the failure after success. If an earlier version cannot be removed, the result names the retained file and why it was kept.
-
-On Windows, if `myco.exe` is missing after an interrupted update, run `move "<bin-dir>\myco.prev.exe" "<bin-dir>\myco.exe"` or rerun the installer.
-
-A development build or a runtime pin selecting another binary reports **binary update skipped**, with its reason. `myco update --skip-binary` explicitly keeps the binary and still refreshes agent setup. Automatic updates also skip non-default Myco homes; a person can update an installation using `MYCO_HOME` or `MYCO_BIN_DIR` as usual. If another update is running, Myco says so.
-
-Agent setup runs after the binary step, including a skipped update or rollback. When another Myco home manages this machine's agent configuration, its global hooks, MCP entries and skill links are preserved. To explicitly transfer responsibility to this home, run `myco update --claim`. `--check` never takes responsibility or refreshes agents.
-
-The installer records a release channel. **Stable** selects stable releases; **beta** includes beta and stable; **alpha** includes alpha, beta and stable. Channel updates choose the newest eligible version and keep your current build when the available one is older. An explicit `myco update <version>` can step back to an older eligible version. To stay there, run `myco update --automatic off`; otherwise automatic updates will move this machine forward again. A fresh installer chooses an available 2.x stable release, then beta, then alpha when no later release phase exists.
-
-To use another channel for one update:
-
-```bash
-myco update --channel beta
-```
-
-This does not change the recorded channel. An explicit channel on a repeat install changes both the install record and the machine's channel preference, so the updater follows that choice and an older waiting dashboard request cannot override it.
-
-Re-running the installer without `--channel` installs from the channel recorded at install; the updater then follows the chosen channel and never downgrades.
-
-## Update runners
-
-Installed runners check for releases and update themselves **between runs**, within their recorded channel. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. A busy runner finishes its run first. The page shows its version, channel and last update result.
-
-An installed runner on the same machine keeps updating between runs even when automatic member updates are off.
-
-On the runner machine, `myco update` also queues the service's update between runs. For checks and recovery details, see [Runner updates](runners.md#updates-between-runs). On a machine that both captures and runs tasks, an update handoff can leave agent refresh pending; finish with an interactive `myco update` or `myco member provision --refresh` after the handoff.
-
-## Update a Deployment
-
-An update from schema 101 or earlier to schema 104 or later refuses `thin_learning_stepping_stone_required`: Update to 2.0.0-alpha.13 first (schema 103), let in-flight learning runs finish or lapse, then update again. New empty Deployments can be created directly. Recovery can migrate a verified private staging copy directly; it refuses in-flight extraction before applying the pause migration and checks drain admission before publication.
-
-If an update from schema 102 or 103 refuses `thin_learning_not_drained`, let in-flight learning runs finish or lapse under the current version, then retry. These preflight refusals leave the database at its original schema version. `thin_learning_pause_required` means the learning pause marker is missing or invalid; restore the valid Deployment state before retrying.
-
-On the machine that manages it, update the binary, then run the command for its target:
-
-```bash
-myco update
-myco server update --target local
-myco server status --target local
-```
-
-For Cloudflare:
-
-```bash
-myco update
-myco server update --target cloudflare
-myco server status --target cloudflare
-```
-
-Take a verified full backup before a local storage-format change. Cloudflare saves a D1 Time Travel bookmark before advancing an existing database's schema; a Worker rollback alone leaves that database unchanged. Follow [Update and recover an update](self-hosting.md#update-and-recover-an-update) for bookmarks, rollback and full recovery. After updating, check dashboard sign-in, new capture and runner contact.
-
-After an update that adds a tool, start a new Codex session. A connected Codex session keeps the tool list it read when it started, and a call for a tool that list does not name is refused by Codex before Myco sees it. Connections made before this release still need one reconnect.
+Already on 2.0? See the [machine](updates.md#update-this-machine), [runner](updates.md#update-runners), [server](updates.md#update-a-deployment) and [project membership](updates.md#the-update-that-places-people-in-projects) update steps.
 
 <a id="upgrading-from-myco-14"></a>
 
-### The update that places people in projects
-
-From this update on, a member sees only the projects they are in. Admins still see every project. The first time a server with people on it takes the update, Myco puts each person in the projects their recorded work shows, which takes about a minute. Machines keep what they capture until it is done.
-
-Afterwards:
-
-1. Open the dashboard. **Today** says how many people were placed. Choose **Review** to see who is in no project, and add them before they sign in again.
-2. Run `myco login <address>` once on every computer that uses the server. What it captured since the update is then sent.
-3. Issue invitations and sandbox links again. Those made before the update no longer work.
-
-Runners, access keys and the dashboard's own sign-in carry on as they were.
-
-Telemetry keys keep working, but a key's reports now land only in projects that the person who made the key is in. This holds for admins too, who otherwise see every project. If a launcher's reports stop showing in a project, add the person who made its key to that project.
-
 ## Moving from Myco 1.4
+
+> Back up your 1.4 home first. Replacing the binary interrupts capture until you finish sign-in and cutover.
 
 Myco 1.4 retains its local service and background updater. Moving to 2.0 hands capture to member hooks; Myco's own work needs a registered runner.
 
 An existing npm-installed 1.4 uses the same managed binary destination. Run the installer with explicit replacement, then complete setup and cutover; the 1.4 updater stays on its own release line. Existing npm-installed 2.x alphas can use `myco update`, which downloads verified GitHub assets directly.
 
-Keep a backup of the 1.4 home. Installing 2.0 replaces the binary immediately; old hooks stop capturing until sign-in and cutover finish. The installer preserves a recognized 1.4 installation unless you explicitly pass `--replace-1.4`. It keeps and refuses an unrecognized binary rather than guessing.
+The installer preserves a recognized 1.4 installation unless you explicitly pass `--replace-1.4`. It keeps and refuses an unrecognized binary rather than guessing.
 
 Preview the replacement, then install and start guided setup:
 
