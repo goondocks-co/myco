@@ -213,7 +213,8 @@ async function listInTurn(harness: Harness, listing: ModelListing, driver: Drive
   } catch (error) {
     return { ok: false, harness: id, reason: error instanceof Error ? error.message : String(error) };
   } finally {
-    discardOwnedRunDirectory(cwd);
+    // Windows can hold the folder a moment after its process ended. A refused removal is queued for the runner's next pass, so the listing stands.
+    try { discardOwnedRunDirectory(cwd); } catch { /* queued by the discard itself */ }
   }
 }
 

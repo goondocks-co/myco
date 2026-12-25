@@ -14,6 +14,8 @@ A runner runs as a background service. A sign-in kept on its machine can stop wo
 
 Codex installed by its own installer, which puts its release folder inside Codex's login folder, runs as it is. Any other install that overlaps the login folder is refused, and the runner says so instead of offering Codex.
 
+On Windows, Codex needs Windows 11 24H2 or later with current updates: only there can it keep a job to the files Myco gives it. On an older Windows the runner says so and offers its other agents.
+
 ## 2. Register and start it
 
 Install the Myco binary using the [installation steps](quickstart.md#1.-install), then run:

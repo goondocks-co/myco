@@ -13,6 +13,7 @@ import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance'
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import { findProgram, findProgramAsync } from '../utils/find-program.js';
+import { startable } from '../utils/startable.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
@@ -83,7 +84,8 @@ function holdsCredentials(content: string, requires: readonly string[]): boolean
 
 function commandSucceeds(binary: string, args: readonly string[], env: NodeJS.ProcessEnv): boolean {
   try {
-    execFileSync(binary, [...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PROBE_TIMEOUT_MS, env });
+    const program = startable(binary, args, env);
+    execFileSync(program.command, program.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: PROBE_TIMEOUT_MS, env });
     return true;
   } catch {
     return false;
@@ -122,13 +124,16 @@ export interface RunnerHarnessPreflight {
 export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexInstallationContext, deps: {
   detect?: (env: NodeJS.ProcessEnv) => readonly DetectedHarness[];
   locate?: typeof locate;
+  sandboxHolds?: (installed: string, env: NodeJS.ProcessEnv) => Promise<boolean>;
 } = {}): Promise<RunnerHarnessPreflight> {
-  const { codexDriver, codexInstallationVerdict } = await import('@myco/runner/drivers/codex.js');
+  const { codexDriver, codexInstallationVerdict, codexSandboxHolds } = await import('@myco/runner/drivers/codex.js');
   const codex = harnessById(codexDriver.id)!;
   const harnesses = deps.detect === undefined ? detectHarnesses(undefined, env) : deps.detect(env);
   const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed)
     ? (deps.locate ?? locate)(codex.binary, env) : null;
-  return { harnesses, codex: codexInstallationVerdict(installed, ctx) };
+  const verdict = codexInstallationVerdict(installed, ctx);
+  const held = installed === null || !verdict.ok || await (deps.sandboxHolds ?? codexSandboxHolds)(installed, env);
+  return { harnesses, codex: held ? verdict : { ok: false, directory: installed, rule: 'windows-sandbox' } };
 }
 
 /**
@@ -136,7 +141,7 @@ export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexI
  * by the same verdict a run's launch applies, so no offer names an agent the runner would not start.
  */
 export async function withInstallationVerdicts(detected: readonly DetectedHarness[], env: NodeJS.ProcessEnv, ctx: CodexInstallationContext,
-  deps: { locate?: typeof locate } = {}): Promise<DetectedHarness[]> {
+  deps: Pick<NonNullable<Parameters<typeof runnerHarnessPreflight>[2]>, 'locate' | 'sandboxHolds'> = {}): Promise<DetectedHarness[]> {
   let refusal: string | null;
   try {
     const { codex } = await runnerHarnessPreflight(env, ctx, { detect: () => detected, ...deps });
@@ -153,7 +158,8 @@ export async function withInstallationVerdicts(detected: readonly DetectedHarnes
 function probeCommand(binary: string, args: readonly string[], signal?: AbortSignal, env = probeEnv()): Promise<string | null> {
   if (signal?.aborted === true) return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile(binary, [...args], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env, signal }, (error, stdout) => {
+    const program = startable(binary, args, env);
+    execFile(program.command, program.args, { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env, signal }, (error, stdout) => {
       resolve(error === null ? stdout : null);
     });
   });

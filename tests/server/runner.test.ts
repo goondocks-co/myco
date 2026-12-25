@@ -10,9 +10,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
 import { testExecHelper } from '../../scripts/test-service-exec.ts';
+import { processTreeEndOfTaskkill } from '@myco/utils/windows-process-tree.js';
 import {
   CommandCancelled, CommandFailed, commandFailureDetail, CommandTimedOut, isCommandFailure, processTreeEndOfSignal,
-  processTreeEndOfTaskkill, systemRunner, WorkingDirectoryMissing,
+  systemRunner, WorkingDirectoryMissing,
 } from '@myco/server/runner.js';
 
 const failed = (stdout: string, stderr: string, code = 1): CommandFailed =>

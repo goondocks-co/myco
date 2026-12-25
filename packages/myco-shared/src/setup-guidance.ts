@@ -35,8 +35,8 @@ export const cutoverCreatedProjects = (created: readonly string[], lost: boolean
   ...(created.length > 0 ? [`Created before it stopped, and still empty: ${created.join(', ')}.`] : lost ? [] : ['No project was created.']),
   'Myco 1.4, its data and your agent settings are unchanged.',
 ].join(' ');
-export type CodexInstallationRule = 'root' | 'contains-home' | 'contains-run' | 'contains-temp' | 'overlaps-codex-login' | 'overlaps-myco-home' | 'overlaps-codex-home';
-const CODEX_INSTALLATION_REASONS: Readonly<Record<CodexInstallationRule, string>> = {
+export type CodexInstallationRule = 'root' | 'contains-home' | 'contains-run' | 'contains-temp' | 'overlaps-codex-login' | 'overlaps-myco-home' | 'overlaps-codex-home' | 'windows-sandbox';
+const CODEX_INSTALLATION_REASONS: Readonly<Record<Exclude<CodexInstallationRule, 'windows-sandbox'>, string>> = {
   root: 'is the filesystem root',
   'contains-home': 'contains your home folder',
   'contains-run': 'contains the run folder',
@@ -45,8 +45,9 @@ const CODEX_INSTALLATION_REASONS: Readonly<Record<CodexInstallationRule, string>
   'overlaps-myco-home': "overlaps Myco's folder",
   'overlaps-codex-home': "overlaps the run's Codex home",
 };
-export const codexInstallationRefusal = (directory: string, rule: CodexInstallationRule): string =>
-  `Myco won't run Codex from ${directory}: that folder ${CODEX_INSTALLATION_REASONS[rule]}, so a run could reach what it must not. Install Codex somewhere narrower (for example npm install -g @openai/codex), then check myco runner status.`;
+export const codexInstallationRefusal = (directory: string, rule: CodexInstallationRule): string => rule === 'windows-sandbox'
+  ? "Codex can't keep a job inside Myco's limits on this Windows. It needs Windows 11 24H2 or later with current updates, and a current Codex. Update both, or use another agent on this machine."
+  : `Myco won't run Codex from ${directory}: that folder ${CODEX_INSTALLATION_REASONS[rule]}, so a run could reach what it must not. Install Codex somewhere narrower (for example npm install -g @openai/codex), then check myco runner status.`;
 export const DOCTOR_SIGN_IN = 'this machine has joined no Myco. Run `myco setup`.';
 export const DOCTOR_REFUSED_HOOK_REPAIR = 'Run `myco member provision` to rewrite the hooks Myco installed; start a new agent session to check capture.';
 export const OWNER_SETUP_COMMAND = 'myco setup';

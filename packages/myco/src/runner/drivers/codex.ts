@@ -19,7 +19,7 @@ import { accountingEvents } from '../accounting.js';
  */
 import type { WorkerUsage } from '@goondocks/myco-shared/worker-usage';
 import { codexLaunchIdentity, codexSessionIdentity } from './codex-session.js';
-import { execFileSync } from '@goondocks/myco-shared/child-process';
+import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import nodeFs from 'node:fs';
 const { existsSync, linkSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } = nodeFs;
 import { homedir, tmpdir } from 'node:os';
@@ -36,6 +36,7 @@ import { namesAnotherLogin, omittedBy } from './named-login.js';
 import { freshRunHome, runHomeName } from './run-home.js';
 import { confinedGitEnv } from './source-git.js';
 import { resolveHomeDir, resolveMycoHome } from '../../paths/home.js';
+import { programNamedBy, startable } from '@myco/utils/startable.js';
 import { codexDeviceSignIn, LOGIN_IN_A_FILE, offersDeviceSignIn } from './codex-sign-in.js';
 import { jsonLines, numberOf, recordOf, startHarness, stringOf } from './stream.js';
 
@@ -222,13 +223,41 @@ export type CodexInstallationVerdict = { ok: true } | { ok: false; directory: st
 
 /** The physical runtime directories, including npm's package beside a bin shim. */
 function installationPaths(installed: string): { executable: string; directories: string[] } {
-  const executable = realpathSync(installed);
+  const executable = realpathSync(process.platform === 'win32' ? programNamedBy(installed) : installed);
   const directory = dirname(executable);
   const packageRoot = dirname(directory);
   const manifest = join(packageRoot, 'package.json');
   const packageInstall = existsSync(manifest) && recordOf(JSON.parse(readFileSync(manifest, 'utf8')))?.name === '@openai/codex';
   const directories = [directory, ...(packageInstall ? [realpathSync(packageRoot)] : [])];
   return { executable, directories };
+}
+
+/** The one sandbox of Codex's three on Windows that holds a command to the reads it was given. The others refuse such a profile. */
+const WINDOWS_SANDBOX = 'mxc';
+const SANDBOX_PROBE_TIMEOUT_MS = 10_000;
+const SANDBOX_RETRY_MS = 5 * 60_000;
+const sandboxed = new Map<string, { holds: boolean; at: number }>();
+
+/**
+ * Whether Codex can hold a run's commands to its files here: always but on Windows, where it depends on the Windows
+ * build and on Codex. It is asked by running nothing in that sandbox, with no model, once per program file; a refusal is
+ * asked again later, since an update of either can lift it.
+ */
+export async function codexSandboxHolds(installed: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  const key = `${installed}|${statSync(installed).mtimeMs}`;
+  const known = sandboxed.get(key);
+  if (known !== undefined && (known.holds || Date.now() - known.at < SANDBOX_RETRY_MS)) return known.holds;
+  const program = startable(installed, ['-c', `windows.sandbox=${WINDOWS_SANDBOX}`, '-c', `default_permissions=${RUN_PERMISSIONS}`,
+    '-c', `permissions.${RUN_PERMISSIONS}.filesystem.:minimal=read`, 'sandbox', '--', 'cmd', '/c', 'exit', '0'], env);
+  // Asked with no settings of the person's, as a run drops those that would change the answer.
+  const home = nodeFs.mkdtempSync(join(tmpdir(), 'myco-codex-'));
+  const holds = await new Promise<boolean>((resolve) => {
+    execFile(program.command, program.args, { env: { ...env, CODEX_HOME: home }, timeout: SANDBOX_PROBE_TIMEOUT_MS }, (error) => { resolve(error === null); });
+  });
+  try { nodeFs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); } catch { /* an empty temporary folder */ }
+  sandboxed.set(key, { holds, at: Date.now() });
+  return holds;
 }
 
 /** Whether granting an installation's runtime files exposes a protected directory. */
@@ -483,7 +512,10 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
   // own sandbox settings are dropped rather than left beside it.
   delete machine.sandbox_mode;
   delete machine.sandbox_workspace_write;
+  // A folder the person trusts lends its own settings file to whatever runs below it, and that file could open the run's sandbox.
+  delete machine.projects;
   machine.default_permissions = RUN_PERMISSIONS;
+  if (process.platform === 'win32') machine.windows = { ...recordOf(machine.windows), sandbox: WINDOWS_SANDBOX };
   const source = spec.sourceReadOnly === true;
   const verdict = source ? developerDirVerdict(spec.scratchDir, probe) : { dir: null, refused: null };
   if (verdict.dir === null && verdict.refused !== null) log(`a source run's git cannot run here, so the run reads no git history: ${verdict.refused}`);

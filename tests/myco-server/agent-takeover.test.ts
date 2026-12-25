@@ -82,6 +82,9 @@ it('offers a Codex the runner would refuse to launch as unavailable, with why, a
   const entry = machineEntry('codex');
   const evaluation = await evaluateExecution('extract-curate', [offer!], new Map(), listOf([entry]), async () => { throw new Error('a refused agent must not open a login'); });
   expect(evaluation).toEqual({ selected: null, passed: [{ entry, agent: 'codex', reason: 'installation_refused:codex' }] });
+  const sound = standaloneCodex();
+  const [unheld] = offerOf(await withInstallationVerdicts([{ id: 'codex', installed: true, authenticated: true }], sound.env, sound.context, { sandboxHolds: async () => false })).offered;
+  expect(unheld).toMatchObject({ authenticated: false, unavailableReason: 'installation_refused', signInFailure: { hint: expect.stringContaining('needs Windows 11 24H2') } });
 });
 
 it('gives a coded reason, not a failing run, when the runner’s own model list lacks Codex’s default, and a model the owner set wins', async () => {

@@ -2,7 +2,9 @@ import { afterAll, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnOwnedGroup } from '@myco/runner/process-group.js';
 import { findProgram, findProgramAsync } from '@myco/utils/find-program.js';
+import { startable } from '@myco/utils/startable.js';
 
 const room = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-find-program-')), first = path.join(room, 'first'), second = path.join(room, 'second');
 afterAll(() => fs.rmSync(room, { recursive: true, force: true }));
@@ -32,4 +34,29 @@ it.skipIf(process.platform !== 'win32')('finds a Windows program by the extensio
   expect(await both('cli', env)).toBe(bare);
   const command = put(path.join(first, 'cli.cmd'));
   expect([(await both('cli', env))?.toLowerCase(), await both('cli.cmd', env), await both('absent', env)]).toEqual([command.toLowerCase(), command, null]);
+});
+
+const npmFile = (name: string, script: string): string => {
+  const file = path.join(room, name);
+  fs.writeFileSync(file, `@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & "%_prog%"  "%dp0%\\${script}" %*\r\n`);
+  return file;
+};
+
+it('starts the script or the program a command file names, and refuses one it cannot read', () => {
+  const script = put(path.join(room, 'pkg/bin/agent')), program = put(path.join(room, 'pkg/bin/agent.exe'));
+  const start = (file: string) => startable(file, ['a b', '%PATH%'], { PATH: '' }, true);
+  expect(start(npmFile('script.cmd', 'pkg\\bin\\agent'))).toEqual({ command: 'node.exe', args: [script, 'a b', '%PATH%'] });
+  expect(start(npmFile('program.CMD', 'pkg\\bin\\agent.exe'))).toEqual({ command: program, args: ['a b', '%PATH%'] });
+  expect(start(program).command).toBe(program);
+  expect(() => start(npmFile('gone.cmd', 'pkg\\bin\\absent.js'))).toThrow("Myco can't tell which program");
+});
+
+it.skipIf(process.platform !== 'win32')('stops the program an npm command file started, not only its script', async () => {
+  const pid = path.join(room, 'pid');
+  fs.writeFileSync(path.join(room, 'outer.js'), `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']); require('node:fs').writeFileSync(${JSON.stringify(pid)}, String(child.pid)); setInterval(() => {}, 1000);`);
+  const owned = spawnOwnedGroup(npmFile('outer.cmd', 'outer.js'), [], { stdio: 'ignore', env: process.env }, new AbortController().signal);
+  while (!fs.existsSync(pid) || fs.readFileSync(pid, 'utf8') === '') await Bun.sleep(50);
+  const inner = Number(fs.readFileSync(pid, 'utf8'));
+  await owned.dispose();
+  expect(() => process.kill(inner, 0)).toThrow();
 });
