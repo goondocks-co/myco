@@ -34,7 +34,7 @@ Setup updates global settings for Claude Code, Codex, Cursor and [other supporte
 | --- | --- |
 | [Joining a team](https://myco.sh/quickstart) | Run your administrator’s one-time login command, then `myco member join`. Ask your administrator for a GitHub connection link to access the dashboard. |
 | You already use the dashboard | Run `myco setup --join <address>`, replacing `<address>` with your dashboard URL. |
-| [Your own server](https://myco.sh/self-hosting) | Run `myco setup` and select **Start a new Myco**. Host locally for personal use or on Cloudflare for a team. |
+| [Your own server](https://myco.sh/self-hosting) | Run `myco setup` and select **Start a new Myco**. Host locally on macOS, Linux or Windows x64. For shared access or Windows ARM64, choose Cloudflare. |
 
 Start a new agent session in the repository and ask a question. Open **Today** in the dashboard and select your project to see the session. If the session is missing, run `myco doctor`.
 
