@@ -106,18 +106,14 @@ it('front doors lead to the invitation-first quickstart', () => {
   for (const file of ['README.md', 'packages/myco/README.md', 'docs/index.html']) {
     expect(fs.readFileSync(path.join(repo, file), 'utf8'), file).toMatch(/\/(quickstart|start)\b/);
   }
-  const file = 'docs/quickstart.md';
-  const text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  const addressCommand = text.indexOf('myco setup --join <address>');
-  const invite = text.indexOf('Invite a teammate');
-  const accountLink = text.indexOf('Connect GitHub');
-  expect(addressCommand, file).toBeGreaterThan(0);
-  expect(invite, file).toBeGreaterThan(0);
-  expect(accountLink, file).toBeGreaterThan(invite);
-  expect(accountLink, file).toBeLessThan(addressCommand);
-  expect(text, file).toContain('already sign in to the dashboard');
-  expect(text, file).toContain('https://myco.sh/install.sh');
-  expect(text, file).toContain('https://myco.sh/install.ps1');
+  const guide = fs.readFileSync(path.join(repo, 'docs/quickstart.md'), 'utf8');
+  const [invite, connect, join] = ['Invite a teammate', 'Connect GitHub', 'myco setup --join <address>'].map(step => guide.indexOf(step));
+  expect(invite).toBeGreaterThan(0);
+  expect(invite).toBeLessThan(connect);
+  expect(connect).toBeLessThan(join);
+  expect(guide).toContain('already sign in to the dashboard');
+  expect(guide).toContain('https://myco.sh/install.sh');
+  expect(guide).toContain('https://myco.sh/install.ps1');
 });
 
 it('installer command boundaries keep following prose outside the setup arguments', () => {
