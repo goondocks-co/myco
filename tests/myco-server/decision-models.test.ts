@@ -15,7 +15,7 @@ import { servedAnswer } from '../helpers/served-answer.js';
 import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { asOwner, MEMBER_SUB, OWNER_ENV, seedMemberRoleAccount } from './helpers/owner.js';
+import { asOwner, asOwnerPut, MEMBER_SUB, OWNER_ENV, seedMemberRoleAccount } from './helpers/owner.js';
 
 const KEY = 'typesafe-test-key-0123456789abcdefghijkl';
 const NOW = 1_800_000_000_000;
@@ -186,6 +186,13 @@ describe('decision models', () => {
       expect((await read(MEMBER_SUB)).status).toBe(403);
       await expect(tool('mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
     }
+  });
+
+  it('takes a wrong answer that names a later result or none, and refuses one that names the first', async () => {
+    const f = sqliteEnv(), id = crypto.randomUUID();
+    f.sqlite.run(`INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,items,acted) VALUES('proj_1',?,1,'search_order','jev','jev','q','[{},{}]',1)`, [id]);
+    const say = async (body: Record<string, unknown>) => (await worker.fetch(await asOwnerPut(f.db, `/api/decisions/${id}/answer`, body), { ...f.env, ...OWNER_ENV })).status;
+    expect([await say({ verdict: 'wrong', pick: 0 }), await say({ verdict: 'right', pick: 1 }), await say({ verdict: 'wrong', pick: 1 }), await say({ verdict: 'wrong', pick: -1 }), await say({ verdict: null })]).toEqual([400, 400, 200, 200, 200]);
   });
 
   it('asks the model an admin put first, falls back to the other, and says why', async () => {

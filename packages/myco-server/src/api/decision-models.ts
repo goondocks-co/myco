@@ -28,7 +28,7 @@ export const decisionsOperation = administerSettings('decisions', ({ searchParam
 export const answerDecisionOperation = administerSettings('answerDecision', ({ params: { decisionId }, fields: { verdict: said, pick = null } }) => {
   const verdict = said === null ? null : oneOf(decisionVerdict.values, said);
   if (verdict === undefined) return badRequest('verdict must be right, wrong or null');
-  if (pick !== null && (verdict !== 'wrong' || !Number.isSafeInteger(pick) || Number(pick) < -1)) return badRequest('pick goes with wrong: the place of the result that should be first, or -1 for none of them');
+  if (pick !== null && (verdict !== 'wrong' || !Number.isSafeInteger(pick) || Number(pick) < -1 || pick === 0)) return badRequest('pick goes with wrong: the place of the result that should have come before the first, from 1, or -1 for none of them');
   return { id: decisionId, verdict, pick: pick as number | null };
 }, (answered) => answered ? ok({ answered: true }) : notFound());
 

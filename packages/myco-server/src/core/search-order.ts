@@ -1,6 +1,4 @@
-import { addDecisionRecord } from '../db/decision/records.js';
-import { commit } from '../db/index.js';
-import { askDecision, type DecisionEnv } from './decision/decisions.js';
+import { askDecision, recordDecision, type DecisionEnv } from './decision/decisions.js';
 import { decisionIsOn } from './decision/switches.js';
 import { passagesOf, type PageInput } from './search-hits.js';
 import type { RankedWindow } from './search-ranking.js';
@@ -20,18 +18,18 @@ export function placedByModel(likely: readonly number[]): number[] {
   return byModel.sort((a, b) => worth.get(b)! - worth.get(a)! || a - b);
 }
 
-/** Puts first the results most likely to answer the question. With no answer from a decision model the order stays as it was. */
-export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick<RankedWindow, 'entries' | 'scores'>, question: string, now: number): Promise<void> {
+/** Puts first the results most likely to answer the question, and says whether that moved any. With no answer from a decision model the order stays as it was. */
+export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick<RankedWindow, 'entries' | 'scores'>, question: string, now: number): Promise<boolean> {
   const first = window.entries.slice(0, DECISION_QUESTIONS.search_order.maxItems);
   // Read before the passages are, so a search with this decision off costs no more than it did.
-  if (first.length < 2 || !await decisionIsOn(env, 'search_order')) return;
+  if (first.length < 2 || !await decisionIsOn(env, 'search_order')) return false;
   const passages = await passagesOf(input, first);
   const asked = first.flatMap((entry, place) => passages[place] ? [{ entry, place, passage: passages[place] }] : []);
-  if (asked.length < 2) return;
+  if (asked.length < 2) return false;
   // A search only reads, and asking records what it cost: while writes are held the results still come, in the search's own order.
   const answer = await askDecision(env, { use: 'search_order', subject: question, items: asked.map(({ passage }) => passage.text) }, now)
     .catch(() => ({ kind: 'unanswered' as const }));
-  if (answer.kind !== 'answered') return;
+  if (answer.kind !== 'answered') return false;
   const judged = asked.slice(0, answer.probabilities.length).map((row, was) => ({ ...row, was, likely: answer.probabilities[was]! }));
   const ordered = placedByModel(answer.probabilities).map((was) => judged[was]!);
   const scores = judged.map(({ entry }) => window.scores.get(entry.id) ?? 0).sort((a, b) => b - a);
@@ -40,8 +38,10 @@ export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick
     window.scores.set(entry.id, scores[index]!);
   });
   const { projects: [projectId, another] } = input;
-  if (projectId === undefined || another !== undefined) return;
+  const moved = ordered.some(({ was }, index) => was !== index);
+  if (projectId === undefined || another !== undefined) return moved;
   const record = { id: crypto.randomUUID(), use: 'search_order', provider: answer.provider, model: answer.model, question: answer.subject, subject: null,
     items: ordered.map(({ passage, was, likely }) => ({ ...passage.record, was, likely })), acted: ordered[0]!.was !== 0 } as const;
-  await commit(env.db, addDecisionRecord({ projectId }, record, now)).catch(() => {});
+  await recordDecision(env, { projectId }, record, now);
+  return moved;
 }

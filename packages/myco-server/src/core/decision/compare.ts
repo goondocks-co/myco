@@ -22,7 +22,7 @@ async function questionOf(env: DecisionEnv, { project_id: projectId, use, questi
   const asked = [...items].sort((a, b) => a.was - b.was);
   if (use === 'search_order' && question !== null) {
     const texts = await passagesNow(env.db, projectId, asked.flatMap(({ kind, id, doc }) => doc === undefined ? [] : [{ kind, id, doc }]));
-    const said = asked.flatMap(({ doc }) => (doc === undefined ? undefined : texts.get(doc)) || []);
+    const said = texts.flatMap((text) => text ?? []);
     return said.length === asked.length ? { use, subject: question, items: said, asked } : null;
   }
   if (use !== 'same_lesson' || subject === null) return null;

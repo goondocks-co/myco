@@ -47,7 +47,7 @@ const tests = read<[before: number, beforeId: string, limit: number], DecisionRo
   name: 'decision.tests',
   sql: `SELECT ${COLUMNS} FROM decision_records WHERE verdict IS NOT NULL AND (decision_use='same_lesson' OR verdict='right' OR pick>=0) AND (decided_at,id)<(?1,?2) ORDER BY decided_at DESC,id DESC LIMIT ?3`,
 });
-/** The decisions whose right answer a person gave, newest first. */
+/** The decisions whose right answer a person gave, newest first. A search where none of the results was right is no test: whichever a model puts first is wrong. */
 export const decisionTests = async (db: RelationalStore, before: { at: number; id: string } | null, limit: number) =>
   (await rows(db, tests.bind(before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? '', limit))).map((row) => ({ ...row, items: JSON.parse(row.items) as DecisionItemRecord[] }));
 
@@ -58,12 +58,15 @@ const expired = write<[before: number, limit: number], { gone: number }>({
 /** Up to `limit` unanswered decisions older than their retention at `now`, oldest first. */
 export const pruneDecisionRecords = (now: number, limit: number) => expired.bind(now - DECISION_RECORD_RETENTION_MS, limit);
 
-const titles = read<[wanted: string], { kind: string; project_id: string; id: string; title: string | null }>({
+const titles = read<[wanted: string], { kind: string; project_id: string; id: string; doc: number | null; title: string | null }>({
   name: 'decision.titles',
-  sql: `WITH wanted(kind,project_id,id) AS (SELECT DISTINCT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?1))
-    SELECT w.kind,w.project_id,w.id,COALESCE(s.agent_line,${sporeOpeningSql('s.content')}) AS title FROM wanted w CROSS JOIN spores s ON s.project_id=w.project_id AND s.id=w.id WHERE w.kind='spore'
-    UNION ALL SELECT w.kind,w.project_id,w.id,p.title FROM wanted w CROSS JOIN plans p ON p.project_id=w.project_id AND p.plan_key=w.id WHERE w.kind IN ('plan','chunk')
-    UNION ALL SELECT w.kind,w.project_id,w.id,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session'`,
+  sql: `WITH wanted(kind,project_id,id,doc) AS (SELECT DISTINCT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]') FROM json_each(?1))
+    SELECT w.kind,w.project_id,w.id,w.doc,COALESCE(s.agent_line,${sporeOpeningSql('s.content')}) AS title FROM wanted w CROSS JOIN spores s ON s.project_id=w.project_id AND s.id=w.id WHERE w.kind='spore'
+    UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,p.title||COALESCE(' / '||NULLIF(d.section_heading,''),'') FROM wanted w CROSS JOIN plans p ON p.project_id=w.project_id AND p.plan_key=w.id
+      LEFT JOIN search_documents d ON d.doc_id=w.doc AND d.project_id=w.project_id AND d.section_plan=w.id WHERE w.kind IN ('plan','chunk')
+    UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,c.headline FROM wanted w CROSS JOIN search_documents d ON d.doc_id=w.doc AND d.project_id=w.project_id AND d.kind='card'
+      CROSS JOIN turn_cards c ON c.project_id=d.project_id AND c.session_id=d.session_id AND c.turn_key=w.id WHERE w.kind='card'
+    UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session'`,
 });
 /** How much of a title a list shows. */
 const TITLE_CHARS = 200;
@@ -71,13 +74,13 @@ const TITLE_CHARS = 200;
 /** One page of decisions, newest first, each compared record titled as it reads now; one that is gone, or that has no title, has none. */
 export async function listDecisions(db: RelationalStore, ask: Parameters<typeof newestRecords>[1]): Promise<SavedDecision[]> {
   const page = (await newestRecords(db, ask)).map((row) => ({ ...row, items: JSON.parse(row.items) as DecisionItemRecord[] }));
-  const wanted = page.flatMap((row) => [...(row.subject === null ? [] : [['spore', row.project_id, row.subject]]), ...row.items.map((item) => [item.kind, row.project_id, item.id])]);
-  const found = new Map((await rows(db, titles.bind(JSON.stringify(wanted)))).map((row) => [JSON.stringify([row.kind, row.project_id, row.id]), row.title]));
-  const titleOf = (kind: string, project: string, id: string): string | null => found.get(JSON.stringify([kind, project, id]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) ?? null;
+  const wanted = page.flatMap((row) => [...(row.subject === null ? [] : [['spore', row.project_id, row.subject, null]]), ...row.items.map((item) => [item.kind, row.project_id, item.id, item.doc ?? null])]);
+  const found = new Map((await rows(db, titles.bind(JSON.stringify(wanted)))).map((row) => [JSON.stringify([row.kind, row.project_id, row.id, row.doc]), row.title]));
+  const titleOf = (kind: string, project: string, id: string, doc: number | null = null): string | null => found.get(JSON.stringify([kind, project, id, doc]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) ?? null;
   return page.map((row) => ({
     id: row.id, projectId: row.project_id, at: row.decided_at, use: row.use, provider: row.provider, model: row.model, acted: row.acted === 1, verdict: row.verdict, pick: row.pick,
     about: row.subject === null ? { spore: null, text: row.question } : { spore: row.subject, text: titleOf('spore', row.project_id, row.subject) },
-    items: row.items.map(({ kind, id, was, likely }) => ({ kind, id, was, likely, title: titleOf(kind, row.project_id, id) })),
+    items: row.items.map(({ kind, id, doc, was, likely }) => ({ kind, id, was, likely, title: titleOf(kind, row.project_id, id, doc) })),
   }));
 }
 

@@ -7,15 +7,13 @@
  * them, since the semantic search cannot have ranked it: a lesson saved a moment ago is still seen.
  */
 import type { ServerEnv } from './adapters.js';
-import { askDecision } from './decision/decisions.js';
+import { askDecision, recordDecision } from './decision/decisions.js';
 import { decisionThreshold } from './decision/questions.js';
 import { embedding_semanticSearch as semanticSearch } from '../read/catalog/embedding.js';
 import type { ProjectKey } from '../read/scope.js';
 import { sporesSharingWords } from './search.js';
 import { resolveSemanticSearch } from './semantic-search.js';
 import { SPORE_PREVIEW_CHARS } from './spores.js';
-import { addDecisionRecord } from '../db/decision/records.js';
-import { commit } from '../db/index.js';
 import { listSporesByIds } from '../db/spores/records.js';
 
 /** The neighbours a learning run's save answers with, to curate among. */
@@ -64,7 +62,7 @@ async function sameLesson(env: ServerEnv, scope: ProjectKey, saved: { id: string
     const yes = answer.kind === 'answered' ? decisionThreshold('same_lesson', answer.provider) : undefined;
     if (answer.kind !== 'answered' || yes === undefined) return [];
     const items = answer.probabilities.map((likely, was) => ({ kind: 'spore' as const, id: near[was]!.id, was, likely }));
-    await commit(env.db, addDecisionRecord(scope, { id: crypto.randomUUID(), use: 'same_lesson', provider: answer.provider, model: answer.model, question: null, subject: saved.id, items, acted: answer.probabilities.some((likely) => likely >= yes) }, now)).catch(() => {});
+    await recordDecision(env, scope, { id: crypto.randomUUID(), use: 'same_lesson', provider: answer.provider, model: answer.model, question: null, subject: saved.id, items, acted: answer.probabilities.some((likely) => likely >= yes) }, now);
     return answer.probabilities.map((probability) => probability >= yes);
   } catch { return []; }
 }

@@ -4,6 +4,7 @@ import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { settingsOperations } from '@myco-server-worker/core/settings-operations.js';
 import { pruneRunHours } from '@myco-server-worker/db/runs/hour-retention.js';
 import type { PreparedDecision } from '@myco-server-worker/core/decision/questions.js';
+import { indexPlanSections } from '@myco-server-worker/core/search-index.js';
 import { vectorId, vectorMatches } from '@myco-server-worker/core/embedding/vectors.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
@@ -101,5 +102,60 @@ it('puts first the result a decision model judges to answer the question, by mea
     fails = true;
     expect((await order(meaning))[0]).not.toBe('answer');
     expect(await order(words)).toEqual(asked);
+  } finally { f.sqlite.close(); }
+});
+
+it('keeps a decision model\'s order on the pages after the first, asks only about results the filters admit, and tells plans that share a body apart', async () => {
+  const f = searchFixture();
+  try {
+    f.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('decisions.search_order','true',1,'owner')`);
+    f.spore('topic', 'The outbox lease and the outbox lease again', { agent_line: 'The outbox lease' });
+    f.spore('near', 'An outbox lease expires', { agent_line: 'It expires' });
+    f.spore('answer', 'Raise the outbox limit when the lease is lost', { agent_line: 'Raise the limit' });
+    await f.blob('shared', 'Rotate the cobalt key every spring.');
+    f.spilledPlan('p-one', 'shared', { over: { title: 'First plan' } });
+    f.spilledPlan('p-two', 'shared', { over: { title: 'Second plan' } });
+    await f.index();
+    const asked: string[] = [];
+    const likely = ['The outbox lease', 'It expires', 'First plan', 'Second plan', 'Raise the limit'];
+    const env = { ...f.serverEnv, memberId: 'mem_machine_1', includedDecisionModel: async ({ body }: PreparedDecision) => {
+      const passage = String(body.state.passage);
+      asked.push(passage);
+      return { answers: { q0: { type: 'noul', noul: (likely.indexOf(passage.split('\n', 1)[0]!) + 1) / 10 } } };
+    } };
+    const page = (query: string, args = {}) => searchDeployment(env, SCOPE, { query, ...args }, 'member:mem_machine_1', NOW);
+    const walked: string[] = [];
+    for (let cursor: string | undefined, pages = 0; pages < 3; pages += 1) {
+      const answer = await page('outbox lease', { limit: 1, cursor });
+      walked.push(...answer.hits.map((hit) => hit.id));
+      cursor = answer.nextCursor ?? undefined;
+    }
+    expect(walked).toEqual((await page('outbox lease')).hits.map((hit) => hit.id));
+    expect([walked[0], new Set(walked).size]).toEqual(['answer', 3]);
+
+    for (const id of ['topic', 'near']) f.insert('knowledge_release_state', { project_id: SCOPE.projectId, id: `rs-${id}`, identity_key: id, namespace: 'spores', record_id: id, state: 'released', confidence: 'high', checked_at: 1, created_at: 1 });
+    asked.length = 0;
+    expect((await page('outbox lease', { release_state: 'released' })).hits.map((hit) => hit.id).sort()).toEqual(['near', 'topic']);
+    expect(asked.map((passage) => passage.split('\n', 1)[0]).sort()).toEqual(['It expires', 'The outbox lease']);
+
+    asked.length = 0;
+    expect((await page('cobalt key', { type: 'plan' })).hits.map((hit) => hit.title)).toEqual(['Second plan', 'First plan']);
+    const first = [...asked].sort();
+    const context = { env, memberId: 'mem_machine_1', now: NOW };
+    const about = async (text: string) => (await settingsOperations.decisions(context, { use: null, before: null })).decisions.find((row) => row.about.text === text);
+    const decision = await about('cobalt key');
+    expect(decision!.items.map(({ title }) => title)).toEqual(['Second plan', 'First plan']);
+    await settingsOperations.answerDecision(context, { id: decision!.id, verdict: 'right', pick: null });
+    asked.length = 0;
+    expect(await settingsOperations.compareDecisions(context, { provider: 'clef', before: null })).toMatchObject({ asked: 1, right: 1 });
+    expect([...asked].sort()).toEqual(first);
+
+    f.plan('parts', '# Teal\n\n## Rotation\nThe teal badge is rotated.\n\n## Storage\nThe teal badge is stored.', { title: 'Badges' });
+    await indexPlanSections(f.db, f.bucket, { project: SCOPE.projectId, plan: 'parts' });
+    await page('teal badge');
+    expect((await about('teal badge'))!.items.map(({ title }) => title)).toEqual(expect.arrayContaining(['Badges / Rotation', 'Badges / Storage']));
+
+    f.sqlite.run('DROP TABLE decision_records');
+    expect((await page('outbox lease')).hits[0]!.id).toBe('answer');
   } finally { f.sqlite.close(); }
 });

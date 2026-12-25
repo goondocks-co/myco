@@ -128,8 +128,10 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
         search.fallback = 'provider_unavailable';
       }
     }
-    if (request.mode !== 'fts' && !request.explicitMatchAll) await bestFirst(env, input(window.scores), window, request.query, now);
+    const moved = request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, request.query, now);
     if (request.sections) knowledgeFirst(window);
+    // Only a stored ranking keeps a decision model's order for the pages after this one.
+    if (moved) return continueWindow(walk, { search_id: crypto.randomUUID(), round: 0, asof: now, entries: window.entries, kinds: window.kinds, scores: window.scores }, 0);
     const page = await pageOfHits(input(window.scores), window.entries, 0);
     const more = page.next < window.entries.length || anyPartial(window.kinds);
     const listed = window.entries.slice(0, page.next).map(entryKey).filter(([id, plan]) => page.listed.has(`${id}:${plan}`));

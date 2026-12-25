@@ -10,10 +10,13 @@ import type { DecisionState } from '@goondocks/myco-shared/decision-contract';
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import { type DecisionHold, type DecisionProvider, type DecisionRefusal, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import { addDecisionRecord, type DecisionRecord } from '../../db/decision/records.js';
 import { addDecisionSpend, decisionSpendSince, type DecisionSpend } from '../../db/decision/hours.js';
 import { claimDecisionRetry, clearDecisionHold, decisionHolds, recordDecisionFailure, type DecisionHoldRow } from '../../db/decision/holds.js';
 import { commit } from '../../db/index.js';
 import { HOUR_MS, RUN_HOUR_RETENTION_MS } from '../../db/runs/run-hours.js';
+import type { ProjectKey } from '../../read/scope.js';
+import { classify, emit } from '../../telemetry.js';
 import type { ServerEnv } from '../adapters.js';
 import { retryAfterMs } from '../embedding/provider.js';
 import { providerKeyVerdict } from '../provider-credentials.js';
@@ -191,4 +194,10 @@ export async function heldDecisionProviders(env: DecisionEnv): Promise<Array<Non
   const { providers } = await candidates(env);
   const answering = providers.find((provider) => provider.standing === 'answering')?.id ?? null;
   return providers.flatMap(({ id, hold }) => hold === null || hold.reason === 'unreadable' ? [] : [{ provider: id, ...hold, answering }]);
+}
+
+/** Keeps what was decided, for Settings to show. What it was decided for stands without it, so a failure to keep it is reported and goes no further. */
+export async function recordDecision(env: Pick<DecisionEnv, 'db'>, scope: ProjectKey, record: DecisionRecord, now: number): Promise<void> {
+  await commit(env.db, addDecisionRecord(scope, record, now))
+    .catch((error) => emit({ kind: 'decision_record_failed', projectId: scope.projectId, use: record.use, error_class: classify(error) }));
 }
