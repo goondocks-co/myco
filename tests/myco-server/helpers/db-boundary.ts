@@ -208,7 +208,8 @@ function sourceProgram(project: BoundaryProject): SourceProgram {
 /** What the gate counts for one file: inside db/, SQL text is expected and only direct store access counts. */
 export function gatedSites(key: string, sites: readonly BoundarySite[]): BoundarySite[] {
   if (INFRASTRUCTURE.has(key) || DB_STORE_ALLOWED.has(key) || FROZEN_SCHEMA.test(key)) return [];
-  return key.startsWith('db/') || PROSE.has(key) ? sites.filter(site => STORE_KINDS.has(site.kind)) : [...sites];
+  if (PROSE.has(key)) return sites.filter(site => site.kind !== 'sql');
+  return key.startsWith('db/') ? sites.filter(site => STORE_KINDS.has(site.kind)) : [...sites];
 }
 
 /** The configuration constant's own literal, where `file` is the one that declares it and it holds no expression. */
