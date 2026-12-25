@@ -126,6 +126,8 @@ async function contract() {
     assert.ok(outcome.loaded, outcome.detail);
     const xml = serviceOutput(platformRunner('schtasks', ['/Query', '/TN', task, '/XML']));
     assert.equal(readWindowsAction(xml)?.home, home);
+    assert.match(xml, /<LogonTrigger>\s*<UserId>/, 'a task for any logon needs an administrator');
+    assert.match(xml, /<SecurityDescriptor>[^<]*S-1-5-21-/, 'the person must be able to replace the task');
   };
   try {
     await terminal(exe, home);

@@ -1480,8 +1480,10 @@ export async function assertWranglerReady(readiness: WranglerReadiness = {}): Pr
   return tool.runner;
 }
 
+export type ApproveTool = (question: string, step: 'install' | 'sign-in') => Promise<boolean>;
+
 /** The Wrangler a command uses, installed and signed in first where it is not. `approve` answers whether to; what it declines is refused as it was. */
-export async function prepareWrangler(readiness: WranglerReadiness & { runner: CommandRunner }, approve: (question: string, step: 'install' | 'sign-in') => Promise<boolean>, again: string): Promise<CommandRunner> {
+export async function prepareWrangler(readiness: WranglerReadiness & { runner: CommandRunner }, approve: ApproveTool, again: string): Promise<CommandRunner> {
   const present = (): Promise<CommandRunner> => assertWranglerPresent(readiness.runner, readiness.cwd, readiness.mycoHome);
   const runner = await present().catch(async (error: unknown) => {
     if (!(error instanceof WranglerAbsent) || !await approve('Install Myco’s pinned Wrangler in its own tools folder (no root or global npm install)?', 'install')) throw error;

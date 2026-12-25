@@ -98,6 +98,21 @@ it('identifies the rejected Windows service input and how to correct it', () => 
   expect(() => servicePathEnv('/bin/myco', '/home', 'win32', ['/bad;tools'])).toThrow(/bad;tools.*retry/i);
 });
 
+it('registers a Windows task for the person alone, so neither install nor update needs an administrator', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-person-'));
+  const manager = recordingPlatform();
+  let staged = '';
+  try {
+    installService(defaultSpec(path.join(root, 'myco.exe'), root, 'win32'), { platform: 'win32', runner: (command, args) => {
+      if (command.endsWith('whoami.exe')) return { status: 0, stdout: '"pc\\sam","S-1-5-21-1-2-3-1001"' };
+      if (args[0] === '/Create') staged = fs.readFileSync(args[args.indexOf('/XML') + 1]!, 'utf16le');
+      return manager.runner(command, args);
+    } });
+    expect(staged).toContain('<UserId>S-1-5-21-1-2-3-1001</UserId></LogonTrigger>');
+    expect(staged).toContain('(A;;FA;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 it('keeps a live task when registration or state cannot be read', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-state-'));
   const owner = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');

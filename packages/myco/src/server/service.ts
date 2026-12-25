@@ -362,6 +362,8 @@ WantedBy=default.target
 `;
 }
 
+const ANY_LOGON = '<LogonTrigger><Enabled>true</Enabled></LogonTrigger>';
+
 export function renderWindowsTask(spec: ServiceSpec): string {
   const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
   return `<?xml version="1.0" encoding="UTF-16"?>
@@ -370,7 +372,7 @@ export function renderWindowsTask(spec: ServiceSpec): string {
     <Description>${xmlEscape(spec.unit.description)}</Description>
   </RegistrationInfo>
   <Triggers>
-    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    ${ANY_LOGON}
   </Triggers>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -683,8 +685,21 @@ export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, opti
 
 function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
   const result = runner(command!, args);
-  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
+  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status + (result.stderr ? ' ' + result.stderr : '')) +
+    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be installed once more from one.' : ''));
   return result;
+}
+
+/**
+ * The task for the person installing it. A logon trigger that names nobody means anyone's logon, which only an
+ * administrator may register. The access list lets the same person replace the task later without those rights.
+ */
+function personalTask(runner: ServiceRunner, xml: string): string {
+  const whoami = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
+  const sid = /S-1-[\d-]+/.exec(serviceOutput(runner(whoami, ['/user', '/fo', 'csv', '/nh'])))?.[0];
+  if (sid === undefined) return xml;
+  return xml.replace(ANY_LOGON, `<LogonTrigger><Enabled>true</Enabled><UserId>${sid}</UserId></LogonTrigger>`)
+    .replace(/(<RegistrationInfo>)(?!\s*<SecurityDescriptor>)/, `$1<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;${sid})</SecurityDescriptor>`);
 }
 
 const taskPublication = (unitFile: string) => unitFile + '.publishing';
@@ -718,7 +733,7 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
   const changingProgram = previous.file !== undefined && ownedTask(spec, previous.file).binaryPath !== expected.binaryPath;
   const commands = windowsCommands(spec.unit);
   const create = (source: string) => {
-    atomicWriteFileSync(stage, taskBytes(source), { mode: 0o600 });
+    atomicWriteFileSync(stage, taskBytes(personalTask(runner, source)), { mode: 0o600 });
     checkedTask(runner, commands.create(stage));
   };
   let replaced = false, ended = false, started = false, published = false;
