@@ -93,7 +93,7 @@ describe('the worker unit', () => {
       }
       if (platform === 'darwin') expect(unit).toContain(`<key>ThrottleInterval</key><integer>${WORKER_RESTART_DELAY_SECONDS}</integer>`);
       if (platform === 'linux') expect(unit).toContain(`RestartSec=${WORKER_RESTART_DELAY_SECONDS}`);
-      if (platform === 'win32') expect(unit).toContain('RestartOnFailure');
+      if (platform === 'win32') expect(unit).toContain('<Repetition>');
     });
   }
 

@@ -362,6 +362,18 @@ WantedBy=default.target
 `;
 }
 
+const ANY_LOGON = '<LogonTrigger><Enabled>true</Enabled></LogonTrigger>';
+/**
+ * Starts the task every minute, which Windows ignores while it runs. Its own restart on failure is no use here: that
+ * retries only a task it could not start, never a program that ended with an error or was killed.
+ */
+const KEEP_RUNNING = `
+    <TimeTrigger>
+      <Repetition><Interval>PT1M</Interval></Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>`;
+
 export function renderWindowsTask(spec: ServiceSpec): string {
   const action = writeWindowsAction(spec.binaryPath, spec.env.MYCO_HOME ?? path.join(spec.home, '.myco'), spec.pathEnv, spec.unit.args);
   return `<?xml version="1.0" encoding="UTF-16"?>
@@ -370,17 +382,13 @@ export function renderWindowsTask(spec: ServiceSpec): string {
     <Description>${xmlEscape(spec.unit.description)}</Description>
   </RegistrationInfo>
   <Triggers>
-    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    ${ANY_LOGON}${spec.unit.restart === 'never' ? '' : KEEP_RUNNING}
   </Triggers>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    ${spec.unit.restart === 'never' ? '' : `<RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>3</Count>
-    </RestartOnFailure>`}
   </Settings>
   <Actions>
     <Exec>
@@ -683,8 +691,21 @@ export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, opti
 
 function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
   const result = runner(command!, args);
-  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status));
+  if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status + (result.stderr ? ' ' + result.stderr : '')) +
+    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be uninstalled and installed once more from one.' : ''));
   return result;
+}
+
+/**
+ * The task for the person installing it. A logon trigger that names nobody means anyone's logon, which only an
+ * administrator may register. The access list lets the same person replace the task later without those rights.
+ */
+function personalTask(runner: ServiceRunner, xml: string): string {
+  const whoami = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
+  const sid = /S-1-[\d-]+/.exec(serviceOutput(runner(whoami, ['/user', '/fo', 'csv', '/nh'])))?.[0];
+  if (sid === undefined) return xml;
+  return xml.replace(ANY_LOGON, `<LogonTrigger><Enabled>true</Enabled><UserId>${sid}</UserId></LogonTrigger>`)
+    .replace(/(<RegistrationInfo>)(?!\s*<SecurityDescriptor>)/, `$1<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;${sid})</SecurityDescriptor>`);
 }
 
 const taskPublication = (unitFile: string) => unitFile + '.publishing';
@@ -718,7 +739,7 @@ function registerWindowsTask(spec: ServiceSpec, options: InstallOptions & { publ
   const changingProgram = previous.file !== undefined && ownedTask(spec, previous.file).binaryPath !== expected.binaryPath;
   const commands = windowsCommands(spec.unit);
   const create = (source: string) => {
-    atomicWriteFileSync(stage, taskBytes(source), { mode: 0o600 });
+    atomicWriteFileSync(stage, taskBytes(personalTask(runner, source)), { mode: 0o600 });
     checkedTask(runner, commands.create(stage));
   };
   let replaced = false, ended = false, started = false, published = false;
@@ -810,7 +831,8 @@ function publishService(spec: ServiceSpec, options: InstallOptions & { publishOn
   assertInstalledBinary(spec.binaryPath, platform);
   const paths = servicePaths(spec, platform);
   const unit = renderUnit(spec, paths, platform);
-  if (platform === 'win32') return registerWindowsTask(spec, options, unit, previous);
+  // A program published before its volume is updated starts at login, and not by the minute under that update.
+  if (platform === 'win32') return registerWindowsTask(spec, options, options.publishOnly ? unit.replace(KEEP_RUNNING, '') : unit, previous);
   if (options.keepRunning === true && existsSync(paths.unitFile) && withoutPath(readFileSync(paths.unitFile, 'utf8')) === withoutPath(unit)) {
     const held = statusOfService(spec, options);
     if (held.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
@@ -889,7 +911,12 @@ export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceO
     if (previous.registered) {
       const commands = windowsCommands(spec.unit);
       if (previous.running) checkedTask(runner, commands.end);
-      checkedTask(runner, commands.remove);
+      try { checkedTask(runner, commands.remove); }
+      catch (cause) {
+        // Windows lets the person end a task an administrator registered, and not remove it.
+        if (previous.running) checkedTask(runner, commands.run);
+        throw cause;
+      }
     }
   } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
@@ -917,7 +944,7 @@ export const startService = serviceMutation((spec: ServiceSpec, options: Service
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
   if (platform === 'win32') {
     const task = ownedTask(spec, previous.file!);
-    const xml = task.legacy && task.role === 'server' && task.binaryPath === spec.binaryPath
+    const xml = (task.role === 'server' || !task.legacy) && task.binaryPath === spec.binaryPath
       ? directTask(spec, task)
       : previous.file!;
     return registerWindowsTask(spec, { ...options, keepRunning: true }, xml, previous);
@@ -928,6 +955,11 @@ export const startService = serviceMutation((spec: ServiceSpec, options: Service
   const verify = statusOfService(spec, options);
   return { unitFile: paths.unitFile, loaded: verify.loaded, running: verify.running, changed: true, ...(verify.unread && { unread: true }), ...(verify.detail === undefined ? {} : { detail: verify.detail }) };
 });
+
+/** Windows starts a task that ended again within the minute, so a service with nothing left to do switches its own off. Installing it switches it on. */
+export function restService(spec: ServiceSpec, options: ServiceOptions = {}): void {
+  if ((options.platform ?? process.platform) === 'win32') (options.runner ?? platformRunner)('schtasks', ['/Change', '/TN', spec.unit.unitName, '/DISABLE']);
+}
 
 export class ServiceStopFailed extends Error {}
 

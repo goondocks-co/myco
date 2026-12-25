@@ -26,7 +26,9 @@ import { harnessesNamed, parseFlags } from './flags.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl } from './runner-deps.js';
 import { registerRunner } from './runner-register.js';
 import { runRunnerService, runnerExecutionRefusal } from './runner-service.js';
-import { executionDeploymentUrls } from './worker-service.js';
+import { restService } from '../server/service.js';
+import { workerServiceSpec } from '../runner/service.js';
+import { executionDeploymentUrls, executorServiceTarget } from './worker-service.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { runnerUpdater, updateRunner, type RunnerUpdateCliDeps } from './runner-update.js';
 import { runRunnerUpdateHelper } from '../runner/update-helper.js';
@@ -120,6 +122,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
 
   if (record.removed === true) {
     (deps.stdout ?? console.log)(runnerRemovalWords(serverUrl));
+    restService(workerServiceSpec(executorServiceTarget(serverUrl, { ...deps, mycoHome }, 'runner'), []), { platform: deps.platform, runner: deps.runner });
     return true;
   }
 

@@ -21,7 +21,7 @@ import type { WorkerUsage } from '@goondocks/myco-shared/worker-usage';
 import { codexLaunchIdentity, codexSessionIdentity } from './codex-session.js';
 import { execFileSync } from '@goondocks/myco-shared/child-process';
 import nodeFs from 'node:fs';
-const { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } = nodeFs;
+const { existsSync, linkSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } = nodeFs;
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { parse, stringify, type TomlTableWithoutBigInt } from 'smol-toml';
@@ -76,7 +76,16 @@ function carryLogin(home: string, spec: LaunchSpec, harness: Harness): void {
   // A job that names a stored login runs on that or on none.
   if (spec.login?.source === 'stored') return;
   const login = spec.login?.source === 'runner' ? spec.login.file : credentialFile(harness);
-  if (login !== null && existsSync(login)) symlinkSync(login, join(home, 'auth.json'));
+  if (login !== null && existsSync(login)) linkLogin(login, join(home, 'auth.json'));
+}
+
+/** Windows gives symbolic links to administrators only. A hard link is the same file too, and needs no such right. */
+function linkLogin(login: string, at: string): void {
+  try { symlinkSync(login, at); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    linkSync(realpathSync(login), at);
+  }
 }
 
 /**

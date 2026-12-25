@@ -709,6 +709,8 @@ describe('explicit runner service opt-in', () => {
     expect(contacts).toBe(3);
     expect(workerRequests).toBe(0);
     expect(output.join('\n').match(/removed as a runner/g)).toHaveLength(2);
+    await run(['run'], { ...scoped, platform: 'win32' });
+    expect(platform.commands.at(-1)).toMatch(/^schtasks \/Change \/TN \S+ \/DISABLE$/);
     expect(await run(['register', SERVER], scoped)).toBe(false);
     expect(errors.pop()).toContain(`myco runner uninstall --server ${SERVER}`);
     const signIns = path.join(path.dirname(runnerRecordPath(SERVER, mycoHome)), 'logins');

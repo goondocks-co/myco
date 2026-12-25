@@ -4,7 +4,7 @@ import { afterEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertWranglerReady, operationWranglerRunner, installWrangler, listAccounts, putWorkerSecrets, resolveWrangler, wranglerToolLine, writeDeploymentRecord } from '@myco/server/cloudflare.js';
+import { assertWranglerReady, operationWranglerRunner, installWrangler, prepareWrangler, listAccounts, putWorkerSecrets, resolveWrangler, wranglerToolLine, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { BUNDLED_WORKER_NODE, BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import type { CommandResult, CommandRunner, RunOptions } from '@myco/server/runner.js';
 import { run } from '@myco/cli/setup.js';
@@ -109,6 +109,14 @@ it('installs only with setup consent and uses the pinned private tool for accoun
   expect(await resolveWrangler(h.readiness)).toMatchObject({ source: tool.source, note: expect.stringContaining('4.56.0 is older than 4.57.0') });
   h.state.external = answer(BUNDLED_WORKER_WRANGLER);
   expect((await resolveWrangler(h.readiness)).source).toContain('operator installation');
+});
+
+it('puts a missing Wrangler in place for a restore, and signs in only where it was approved', async () => {
+  const h = host();
+  h.state.loggedIn = false;
+  await expect(prepareWrangler(h.readiness, async (_question, step) => step === 'install', 'again')).rejects.toThrow('signed in to no Cloudflare account');
+  expect(h.calls.filter(call => call.command.startsWith('npm'))).toHaveLength(1);
+  expect(h.calls.some(call => call.args.includes('login'))).toBe(false);
 });
 
 it('keeps failed installs unpublished and reports other version failures in Wrangler’s words', async () => {

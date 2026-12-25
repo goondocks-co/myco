@@ -16,11 +16,12 @@ import { prepareRecoveryCredentials } from './recovery-credentials.js';
 import { restoreCloudflareDatabase } from './cloudflare-recovery-database.js';
 import { stageCloudflareDeploy, stageCloudflareRecoveryBootstrap } from './cloudflare-stage.js';
 import {
-  assertWranglerReady, deploymentRecordPath, ensureCommandDir, readDeploymentRecord, writeDeploymentRecord,
+  prepareWrangler, deploymentRecordPath, ensureCommandDir, readDeploymentRecord, writeDeploymentRecord,
   ensureDatabase, ensureBucket, ensureVectorIndexResource, ensureVectorIndexFilters, ensureSecretsStore,
   cloudflareObjectStore, assertCloudflareWorkerAbsent, putStoreSecret, putWorkerSecretValue, putWorkerSecrets, deployWorker,
-  cloudflareSchemaUpdateSchema, operatorLogin, type CloudflareFetch, type DeploymentRecord, type OperatorObjectOptions,
+  cloudflareSchemaUpdateSchema, operatorLogin, type ApproveTool, type CloudflareFetch, type DeploymentRecord, type OperatorObjectOptions,
 } from './cloudflare.js';
+import { cloudflareRunner } from './cloudflare-runner.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
 import { cloudflareVersionMessage, recordCloudflareVersion } from './cloudflare-version-evidence.js';
@@ -58,7 +59,7 @@ async function databaseFingerprint(file: string): Promise<string> {
 
 type RestoreOptions = LifecycleOptions & {
   source: string; secretsFile?: string; newCredentials?: boolean; newSignIn?: boolean; tenantMode?: RecoveryTenantMode; sourceRetired?: boolean; native?: NativeSqlite; fetch?: CloudflareFetch;
-  storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; acceptSlowObjectCopy?: boolean; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
+  storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; acceptSlowObjectCopy?: boolean; approveTool?: ApproveTool; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
 };
 
 /** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
@@ -180,8 +181,9 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     });
   }
   if (await databaseFingerprint(databasePath) !== held().preparedFingerprint) throw new Error('prepared recovery database changed; no remote data was written');
-  const runner = await assertWranglerReady({ ...(options.runner === undefined ? {} : { runner: options.runner }), cwd: root, mycoHome: options.mycoHome,
-    ...(options.report === undefined ? {} : { report: options.report }) });
+  // A restore often starts on a machine that never ran a server: what it lacks is put in place here, never by creating a server.
+  const runner = await prepareWrangler({ runner: options.runner ?? cloudflareRunner(), cwd: root, mycoHome: options.mycoHome,
+    ...(options.report === undefined ? {} : { report: options.report }) }, options.approveTool ?? (async () => false), 'Run the restore again.');
   options = { ...options, runner };
   const bare = { ...options, configDir: root };
   if (held().databaseId === undefined) await provision(`D1 ${name}`, () => ensureDatabase({ ...bare, databaseName: name }), (result) => ({ databaseId: result.databaseId }));

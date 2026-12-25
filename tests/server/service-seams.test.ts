@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { defaultSpec, installService, startService, stopService, uninstallService, renderUnit, SERVER_UNIT, servicePathEnv, servicePaths } from '@myco/server/service.js';
+import { defaultSpec, installService, pauseForServerUpdate, startService, stopService, uninstallService, renderUnit, SERVER_UNIT, servicePathEnv, servicePaths, type ServiceRunner } from '@myco/server/service.js';
 
 describe('native service specification seam', () => {
   for (const platform of ['darwin', 'linux', 'win32'] as const) {
@@ -98,6 +98,27 @@ it('identifies the rejected Windows service input and how to correct it', () => 
   expect(() => servicePathEnv('/bin/myco', '/home', 'win32', ['/bad;tools'])).toThrow(/bad;tools.*retry/i);
 });
 
+it('registers a Windows task for the person alone, so neither install nor update needs an administrator', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-person-'));
+  const manager = recordingPlatform();
+  let staged = '';
+  const spec = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
+  try {
+    const service = { platform: 'win32' as const, runner: ((command, args) => {
+      if (command.endsWith('whoami.exe')) return { status: 0, stdout: '"pc\\sam","S-1-5-21-1-2-3-1001"' };
+      if (args[0] === '/Create') staged = fs.readFileSync(args[args.indexOf('/XML') + 1]!, 'utf16le');
+      return manager.runner(command, args);
+    }) as ServiceRunner };
+    installService(spec, service);
+    expect(staged).toContain('<UserId>S-1-5-21-1-2-3-1001</UserId></LogonTrigger>');
+    expect(staged).toContain('(A;;FA;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>');
+    pauseForServerUpdate(spec, { ...service, published: () => {} });
+    expect(staged).not.toContain('<Repetition>');
+    startService(spec, service);
+    expect(staged).toContain('<Repetition>');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 it('keeps a live task when registration or state cannot be read', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-state-'));
   const owner = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
@@ -110,6 +131,9 @@ it('keeps a live task when registration or state cannot be read', () => {
       })).toThrow(/myco-server.*5.*schtasks \/Query/);
       expect(manager.running.has(owner.unit.unitName)).toBe(true);
     }
+    expect(() => stopService(owner, { platform: 'win32', runner: (command, args) =>
+      args[0] === '/Delete' ? { status: 1, stderr: 'Access is denied.' } : manager.runner(command, args) })).toThrow('Access is denied.');
+    expect(manager.running.has(owner.unit.unitName)).toBe(true);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

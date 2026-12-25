@@ -592,7 +592,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       if (secretsFile === undefined && !flags.has('new-credentials')) fail(`${selected === 'local' ? 'native' : 'hosted'} recovery needs --secrets-from <file> with independently held recovery credentials, or --new-credentials to enter stored credentials again.`);
       if (selected === 'cloudflare') {
         if (!flags.has('yes')) fail('hosted recovery provisions a new Deployment; re-run with --yes to confirm.');
-        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, acceptSlowObjectCopy: flags.has('slow-object-copy'), fetch: deps.fetchImpl,
+        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), approveTool: async (_question, step) => step === 'install' || process.stdin.isTTY, source: from!, secretsFile, storageKeyFile, acceptSlowObjectCopy: flags.has('slow-object-copy'), fetch: deps.fetchImpl,
           newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
         console.log(`${flags.has('fork') ? 'Fork' : 'Replacement'} deployed at ${restored.record.url}, schema ${restored.schemaVersion}, Worker ${restored.record.versionId}.`);
         console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. To use it from a machine, ${rejoinHint(restored.record.url)}.` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
