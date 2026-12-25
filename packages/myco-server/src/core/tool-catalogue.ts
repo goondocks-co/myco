@@ -130,3 +130,8 @@ export function isWriteOp(tool: AnyTool, op: string): boolean {
   return (WRITE_OPS[tool] ?? []).includes(op);
 }
 
+/**
+ * The tool a grant saves and supersedes spores with. A client may call only tools that say they never write, as GitHub
+ * Copilot code review does, so `myco_spores` only reads here and says so, and its writes have a name of their own.
+ */
+export const SPORE_WRITE_TOOL = 'myco_spores_write';

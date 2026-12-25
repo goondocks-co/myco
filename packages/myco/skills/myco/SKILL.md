@@ -44,7 +44,7 @@ Use it before you decide, not after. A search that takes one call can save an af
 
 ## Writing
 
-Save a spore when you learn something a future session would want and could not derive from the code.
+Save a spore when you learn something a future session would want and could not derive from the code. An agent connected with an access key saves and supersedes with `myco_spores_write`, which takes the same arguments; where that tool is not offered, the connection only reads.
 
 ```
 myco_spores { "op": "save", "type": "gotcha", "project": "<project id>",

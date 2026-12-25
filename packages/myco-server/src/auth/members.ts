@@ -8,7 +8,7 @@ export const emptyBodyRefusal = (body: string): Refusal | null => refusedFields(
 
 /** Why a body is not the empty object, or null when it is. */
 export function refusedFields(body: DecodedBody): Refusal | null {
-  if (body.form !== 'object') return body.form === 'text' ? refusal('body must be JSON', 'parse') : refusal('body must be an object');
+  if (body.form !== 'object') return body.form === 'json' ? refusal('body must be an object') : refusal('body must be JSON', 'parse');
   const [field] = Object.keys(body.fields);
   return field === undefined ? null : refusal(`unknown field ${field}`, 'unknown_field');
 }

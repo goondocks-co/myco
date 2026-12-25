@@ -100,13 +100,21 @@ describe('external grants', () => {
     expect(agentOf(e, first.id)).not.toBeNull();
   });
 
-  it('carries the predecessor\'s window into the successor and starts it again, rather than widening it', async () => {
+  it('carries the predecessor\'s window into the successor and starts it again, unless the rotation names another', async () => {
     const e = sqliteEnv();
     const first = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', NOW, 7);
     const at = NOW + 3 * DAY_MS;
     const second = await rotateExternalGrant(e.db, { projectId: 'proj_1' }, first.id, 'mem_machine_1', at);
     expect(second!.expiresAt).toBe(at + 7 * DAY_MS);
     expect(e.sqlite.query(`SELECT expires_at FROM external_grants WHERE id = ?`).get(second!.id)).toEqual({ expires_at: at + 7 * DAY_MS });
+    const live = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', Date.now(), 7);
+    const rotate = async (days: number) => worker.fetch(await asOwnerPost(e.db, `/api/projects/proj_1/grants/${live.id}/rotate`, { expires_in_days: days }), { ...e.env, ...OWNER_ENV });
+    expect((await rotate(KEY_DAYS.max + 1)).status).toBe(400);
+    const cut = await asOwnerPost(e.db, `/api/projects/proj_1/grants/${live.id}/rotate`, {});
+    expect((await worker.fetch(new Request(cut, { body: '{"expires_in_days":7' }), { ...e.env, ...OWNER_ENV })).status).toBe(400);
+    const year = await (await rotate(365)).json() as { expiresAt: number; rotatedFrom: string };
+    expect(year.rotatedFrom).toBe(live.id);
+    expect(year.expiresAt).toBeGreaterThan(Date.now() + 364 * DAY_MS);
   });
 
   it('refuses to rotate a grant past its expiry, leaving no successor and no agent row', async () => {

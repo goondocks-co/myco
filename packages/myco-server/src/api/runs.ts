@@ -47,7 +47,7 @@ export const handleClaimRun = runControl('claim', (fields, _run, now) => {
  * Idempotent: the installer and a later settings change both run the same write.
  */
 export const handleRegisterAgent = administerServer('registerAgent', ({ params: { agentId }, form, fields }) => {
-  if (form !== 'object') return badRequest(form === 'text' ? 'body is not json' : 'body is not an object');
+  if (form !== 'object') return badRequest(form === 'json' ? 'body is not an object' : 'body is not json');
   const name = typeof fields.name === 'string' && fields.name.length > 0 && fields.name.length <= 192 ? fields.name : null;
   if (name === null) return badRequest('name is required');
   const optional = (key: string): string | null | undefined => {

@@ -155,7 +155,7 @@ describe('the external read-only surface over a real Deployment', () => {
       expect(tools.tools.map((t) => t.name).sort()).toEqual([...EXTERNAL_TOOLS].sort());
       const plans = await bot.callTool({ name: 'myco_plans', arguments: { op: 'list' } });
       expect((plans.structuredContent as { result: unknown }).result).toEqual({ plans: [], has_more: false, cursor: null, body_call: PLAN_BODY_CALL });
-      const saved = await bot.callTool({ name: 'myco_spores', arguments: { op: 'save', type: 'gotcha', agent_line: 'When using this fixture, retain its evidence.', content: 'the reviewer found it', provenance_kind: 'pr', provenance_ref: 'https://github.com/goondocks/myco/pull/1149' } });
+      const saved = await bot.callTool({ name: 'myco_spores_write', arguments: { op: 'save', type: 'gotcha', agent_line: 'When using this fixture, retain its evidence.', content: 'the reviewer found it', provenance_kind: 'pr', provenance_ref: 'https://github.com/goondocks/myco/pull/1149' } });
       const sporeId = (saved.structuredContent as { result: { id: string } }).result.id;
       expect(sqlite.query(`SELECT agent_id, author, session_id, provenance_kind FROM spores WHERE id = ?`).get(sporeId))
         .toEqual({ agent_id: grant.id, author: grant.id, session_id: null, provenance_kind: 'pr' });

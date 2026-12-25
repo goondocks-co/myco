@@ -130,4 +130,4 @@ Member machines update on demand with `myco update`. Installed runners update be
 
 ## Plugin access keys
 
-A plugin-only access key is project-bound and expires (90 days by default, at most a year). An administrator creates it in the dashboard; an expired key needs replacement. Installing the binary and signing in uses the user's own credential instead.
+A plugin-only access key is project-bound and expires (after a year, unless whoever made it chose less). An administrator creates it in the dashboard; an expired key needs replacement. Installing the binary and signing in uses the user's own credential instead.

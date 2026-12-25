@@ -51,7 +51,7 @@ export const grants: ParityScenario = {
     // An executed write, attributed to the grant, citing a pull request in place of a session.
     const stamp = Date.now();
     const saved = await asGrant(key, 'tools/call', {
-      name: 'myco_spores',
+      name: 'myco_spores_write',
       arguments: { op: 'save', agent_line: 'When using this fixture, retain its evidence.', type: 'discovery', content: `the reviewer found a dangling index ${stamp}`, provenance_kind: 'pr', provenance_ref: 'https://github.com/goondocks/myco/pull/1149' },
     });
     const spore = saved.body.result.structuredContent.result as { id: string; status: string };

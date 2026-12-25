@@ -94,24 +94,24 @@ test('grant lifecycle admits only its own sources and replacement, with one abse
   try {
     const grant = await issueExternalGrant(f.db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', f.now);
     await f.post('/spores/save', spore('member'));
-    const own = await f.rpc(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'review finding', agent_line: 'Retain evidence.', provenance_kind: 'pr', provenance_ref: 'https://github.com/a/b/pull/1' });
+    const own = await f.rpc(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'review finding', agent_line: 'Retain evidence.', provenance_kind: 'pr', provenance_ref: 'https://github.com/a/b/pull/1' });
     expect(own.id).toBeString();
     for (const source of ['member', 'absent']) {
-      const result = await f.rpc(grant.key, 'myco_spores', { op: 'supersede', old_spore_id: source, new_spore_id: own.id });
+      const result = await f.rpc(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: source, new_spore_id: own.id });
       expect(result).toEqual({ ok: false, error: 'spore_id not found' });
     }
-    expect(await f.rpc(grant.key, 'myco_spores', { op: 'supersede', old_spore_id: own.id, new_spore_id: 'member' })).toEqual({ ok: false, error: 'spore_id not found' });
+    expect(await f.rpc(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: own.id, new_spore_id: 'member' })).toEqual({ ok: false, error: 'spore_id not found' });
     const grantWrite = (input: Record<string, unknown>) => writeSpore(input, { env: f.serverEnv, projectId: 'proj_1', now: f.now, principal: { kind: 'grant', grantId: grant.id } });
     expect(await grantWrite({ op: 'obsolete', id: 'member', reason: 'review' })).toEqual({ ok: false, error: 'spore_id not found' });
     expect(await grantWrite({ op: 'consolidate', source_spore_ids: [own.id, 'member'], consolidated_content: 'combined', observation_type: 'wisdom', agent_line: 'Retain evidence.' })).toEqual({ ok: false, error: 'spore_id not found' });
     expect(f.sqlite.query("SELECT status FROM spores WHERE id='member'").get()).toEqual({ status: 'active' });
-    const next = await f.rpc(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'replacement finding', agent_line: 'Retain evidence.' });
+    const next = await f.rpc(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'replacement finding', agent_line: 'Retain evidence.' });
     replacement = next.id;
     const raced = changingAtStatement(f.db, 'sporeLifecycle.moveSource', () => {
       f.sqlite.run("UPDATE spores SET author='mem_machine_2' WHERE id=?", [replacement]);
     });
     f.env.MYCO_DB = raced.store;
-    expect(await f.rpc(grant.key, 'myco_spores', { op: 'supersede', old_spore_id: own.id, new_spore_id: next.id })).toEqual({ ok: false, error: 'spore_id not found' });
+    expect(await f.rpc(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: own.id, new_spore_id: next.id })).toEqual({ ok: false, error: 'spore_id not found' });
     expect(raced.landed()).toBe(true);
     expect(f.sqlite.query('SELECT status FROM spores WHERE id=?').get(own.id)).toEqual({ status: 'active' });
     expect(await grantWrite({ op: 'obsolete', id: own.id, reason: 'review' })).toMatchObject({ status: 'obsolete' });
@@ -162,7 +162,7 @@ test('external reads and filters withhold grant identity and human session label
   const f = await rig();
   try {
     const grant = await issueExternalGrant(f.db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', f.now);
-    const saved = await f.rpc(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'external finding', agent_line: 'Retain evidence.' });
+    const saved = await f.rpc(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'external finding', agent_line: 'Retain evidence.' });
     for (const args of [{ op: 'list' }, { op: 'get', id: saved.id }]) {
       const result = await f.rpc(grant.key, 'myco_spores', args);
       expect(JSON.stringify(result)).not.toContain(grant.id);

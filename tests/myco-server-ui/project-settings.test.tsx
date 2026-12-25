@@ -539,7 +539,8 @@ describe('access keys', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     expect((await screen.findByTestId('key-once')).textContent).toBe(`mycoext_${'x'.repeat(43)}`);
     expect(screen.getByRole('dialog').textContent).toContain('/mcp');
-    expect(sent).toEqual([{ method: 'POST', path: `${api}/grants`, body: { label: 'docs bot' } }]);
+    expect(screen.getByRole('dialog').textContent).toContain(`Bearer mycoext_${'x'.repeat(43)}`);
+    expect(sent).toEqual([{ method: 'POST', path: `${api}/grants`, body: { label: 'docs bot', expires_in_days: 365 } }]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.textContent).not.toContain('mycoext_');
@@ -565,10 +566,14 @@ describe('access keys', () => {
     const confirm = await screen.findByRole('dialog');
     expect(confirm.textContent).toContain('the current one stops working at once');
     expect(sent).toEqual([]);
+    const days = within(confirm).getByLabelText('Lifetime in days (1–365)');
+    fireEvent.change(days, { target: { value: '400' } });
+    expect((within(confirm).getByRole('button', { name: 'Make a new key' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(days, { target: { value: '180' } });
     fireEvent.click(within(confirm).getByRole('button', { name: 'Make a new key' }));
     expect((await screen.findByTestId('key-once')).textContent).toBe(`mycoext_${'y'.repeat(43)}`);
     expect(screen.getByRole('dialog').textContent).toContain('New access key');
-    expect(sent).toEqual([{ method: 'POST', path: `${api}/grants/eg_live1/rotate`, body: undefined }]);
+    expect(sent).toEqual([{ method: 'POST', path: `${api}/grants/eg_live1/rotate`, body: { expires_in_days: 180 } }]);
   });
 
   it('revokes from the key\'s menu behind a confirm that keeps a refusal in view', async () => {

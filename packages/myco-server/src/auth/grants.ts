@@ -127,18 +127,17 @@ export async function grantsExpiringBy(db: RelationalStore, nowMs: number, byMs:
  * past its expiry — rotates nothing and leaves neither a successor nor an
  * agent row behind.
  *
- * The successor keeps the predecessor's window and starts it again: a rotation
- * moves the clock forward, and cannot widen a one-week grant into a one-year
- * one.
+ * The successor keeps the predecessor's window and starts it again, unless the
+ * member rotating it names another: they could mint that window anyway.
  */
 export async function rotateExternalGrant(
-  db: RelationalStore, scope: ProjectKey, grantId: string, actor: string, nowMs: number,
+  db: RelationalStore, scope: ProjectKey, grantId: string, actor: string, nowMs: number, ttlDays?: number,
 ): Promise<IssuedGrant | null> {
   const live = await liveGrantWindow(db, scope.projectId, grantId, nowMs);
   if (live === null) return null;
   const key = freshKey();
   const id = freshId();
-  const expiresAt = nowMs + (live.expires_at - live.created_at);
+  const expiresAt = ttlDays === undefined ? nowMs + (live.expires_at - live.created_at) : keyExpiry(nowMs, ttlDays);
   const rotated = await rotateGrantRows(db, { successor: id, keyHash: await sha256Hex(key), actor, now: nowMs, expiresAt, predecessor: grantId, project: scope.projectId }, GRANT_AGENT_NAMES);
   if (!rotated) return null;
   emit({ kind: 'grant_rotated', grantId, successorId: id, projectId: scope.projectId, actor });

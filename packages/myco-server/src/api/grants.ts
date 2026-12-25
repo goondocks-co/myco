@@ -28,9 +28,14 @@ export const handleMintGrant = projectCommand('issueGrant', ({ form, fields }) =
   return ttlDays === null ? badRequest(KEY_DAYS_ERROR) : { label, ttlDays };
 }, ({ key, id, expiresAt }) => Response.json({ key, id, expiresAt }, { status: 201 }));
 
-/** Issues a successor and ends the predecessor in one step; the new key is answered once, and keeps the predecessor's window. */
-export const handleRotateGrant = projectCommand('rotateGrant', ({ params }) => params.grantId, (issued, { input: rotatedFrom }) =>
-  issued === null ? notFound() : Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt, rotatedFrom }, { status: 201 }));
+/** Issues a successor and ends the predecessor in one step; the new key is answered once, and keeps the predecessor's window unless `expires_in_days` names another. */
+export const handleRotateGrant = projectCommand('rotateGrant', ({ form, params: { grantId }, fields: { expires_in_days: days } }) => {
+  // An unreadable body may name a lifetime, and a replacement ends the current key at once.
+  if (form !== 'object' && form !== 'none') return badRequest('The key was not replaced: its new lifetime could not be read. Name a number of days, or nothing to keep the same number.');
+  const ttlDays = days === undefined ? undefined : keyLifetimeDays(days);
+  return ttlDays === null ? badRequest(KEY_DAYS_ERROR) : { grantId, ttlDays };
+}, (issued, { input }) =>
+  issued === null ? notFound() : Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt, rotatedFrom: input.grantId }, { status: 201 }));
 
 export const handleRevokeGrant = projectCommand('revokeGrant', ({ params }) => params.grantId,
   ({ revoked }, { memberId }) => ok({ revoked, revokedBy: memberId }));

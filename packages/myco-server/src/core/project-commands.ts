@@ -92,7 +92,8 @@ export const projectCommands = {
   issueGrant: ({ env, scope, memberId, now }: ProjectActor, { label, ttlDays }: { label: string | null; ttlDays: number }) =>
     issueExternalGrant(env.db, projectKey(scope), label, memberId, now, ttlDays),
 
-  rotateGrant: ({ env, scope, memberId, now }: ProjectActor, grantId: string) => rotateExternalGrant(env.db, projectKey(scope), grantId, memberId, now),
+  rotateGrant: ({ env, scope, memberId, now }: ProjectActor, { grantId, ttlDays }: { grantId: string; ttlDays?: number }) =>
+    rotateExternalGrant(env.db, projectKey(scope), grantId, memberId, now, ttlDays),
 
   revokeGrant: ({ env, scope, memberId, now }: ProjectActor, grantId: string) => revokeExternalGrant(env.db, projectKey(scope), grantId, memberId, now),
 

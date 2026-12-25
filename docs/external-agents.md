@@ -33,16 +33,19 @@ service that will hold it.
 store. Myco keeps only a fingerprint and cannot show it to you again — if you
 lose it, rotate the key rather than hunting for it.
 
-Every key expires. Ninety days is the default; you can ask for anything from one
-day to a year. Rotating a key issues a replacement, ends the old one the same
-instant, and gives the replacement the same length of life over again.
+Every key expires. A year is the default; you can choose anything from one day to
+a year, both when you add a key and when you replace one. Replacing a key ends
+the old one the same instant.
 
 ## Connect GitHub Copilot code review
 
 Copilot reads its MCP configuration from your repository settings, not from a
 file in the repository. Add Myco as a remote HTTP server and pass the key as a
-header. Copilot supplies secrets whose names begin with `COPILOT_MCP_`, so store
-the key under a name like `COPILOT_MCP_MYCO_KEY`.
+header. Copilot supplies secrets whose names begin with `COPILOT_MCP_`, and a
+header is one secret or fixed text, not a mix. So the secret holds the whole
+header value: the word `Bearer`, a space, then the key. Myco shows that value,
+ready to copy, when it makes the key. Store it as an Agents secret named, for
+example, `COPILOT_MCP_MYCO_AUTH`.
 
 ```json
 {
@@ -50,12 +53,19 @@ the key under a name like `COPILOT_MCP_MYCO_KEY`.
     "myco": {
       "type": "http",
       "url": "https://your-deployment.example.com/mcp",
-      "headers": { "Authorization": "Bearer $COPILOT_MCP_MYCO_KEY" },
+      "headers": { "Authorization": "$COPILOT_MCP_MYCO_AUTH" },
       "tools": ["*"]
     }
   }
 }
 ```
+
+To see that it works, request a review from Copilot, then look at the key in
+**Project settings › Access keys**. A key that still says "never used" has not
+got in; most often the secret is missing the word `Bearer`.
+
+Copilot code review calls only tools that never write. It gets all of them except
+`myco_spores_write`, which saves a spore; the Copilot cloud agent gets that too.
 
 Copilot reads `AGENTS.md` from the head branch of the pull request it is
 reviewing, so the instructions telling it to use Myco belong in that file, on the

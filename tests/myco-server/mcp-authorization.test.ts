@@ -80,8 +80,9 @@ describe('MCP authorization declarations', () => {
     const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', now);
     const scoped = asCaller(serverEnv, { kind: 'grant', projectId: 'proj_1', grantId: grant.id }, { now });
     const definitions = await authorizedDefinitionsFor(scoped);
-    expect(definitions.find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save', 'supersede']);
-    expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get']);
+    // A client that calls only tools which say they never write still reads spores and plans.
+    expect(['myco_spores', 'myco_spores_write', 'myco_plans'].map((name) => definitions.find((definition) => definition.name === name)).map((d) => [d?.annotations?.readOnlyHint, d?.inputSchema.properties.op?.enum]))
+      .toEqual([[true, ['list', 'get']], [false, ['save', 'supersede']], [true, ['list', 'get']]]);
     // The decider is the admitted caller's alone: a context that names an administrator over it still decides for the grant.
     const erase = TOOL_REGISTRY.myco_spores.ops.erase.authorization, named = { project: 'proj_1' };
     await expect(authorizeTool(ctx, erase, named, 'myco_spores', 'erase')).resolves.toMatchObject({ kind: 'authorized' });

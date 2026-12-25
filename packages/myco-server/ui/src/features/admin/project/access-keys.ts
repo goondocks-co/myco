@@ -29,8 +29,8 @@ export function useGrantActions(projectId: string) {
   const refresh = () => client.invalidateQueries({ queryKey: [...grantsKey(projectId)] });
   const one = (grantId: string, act: 'rotate' | 'revoke') => `${grantsPath(projectId)}/${encodeURIComponent(grantId)}/${act}`;
   return {
-    mint: useMutation({ gcTime: 0, mutationFn: (label: string | null) => postJson<MintedKey>(grantsPath(projectId), label === null ? {} : { label }), onSuccess: () => { void refresh(); } }),
-    rotate: useMutation({ gcTime: 0, mutationFn: (grantId: string) => postJson<MintedKey>(one(grantId, 'rotate')), onSuccess: () => { void refresh(); } }),
+    mint: useMutation({ gcTime: 0, mutationFn: ({ label, days }: { label: string | null; days: number }) => postJson<MintedKey>(grantsPath(projectId), { ...(label === null ? {} : { label }), expires_in_days: days }), onSuccess: () => { void refresh(); } }),
+    rotate: useMutation({ gcTime: 0, mutationFn: ({ grantId, days }: { grantId: string; days: number }) => postJson<MintedKey>(one(grantId, 'rotate'), { expires_in_days: days }), onSuccess: () => { void refresh(); } }),
     revoke: useMutation({ mutationFn: (grantId: string) => postJson<{ revoked: boolean }>(one(grantId, 'revoke')), onSuccess: refresh }),
   };
 }

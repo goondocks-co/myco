@@ -8,7 +8,7 @@ const refuse = (code: Classifier, reason: string): Response => ok({ joined: fals
 
 /** `POST /members/join`: exchanges an enrollment key for a credential. */
 export const handleJoin = enrollmentOperation('join', (body) => {
-  if (body.form !== 'object') return refuse('parse', body.form === 'text' ? 'body must be JSON' : 'body must be an object');
+  if (body.form !== 'object') return refuse('parse', body.form === 'json' ? 'body must be an object' : 'body must be JSON');
   const { key, machineId, runtimeLabel, runtimeKind, forProject, ...rest } = body.fields;
   const [unknownField] = Object.keys(rest);
   if (unknownField !== undefined) return refuse('unknown_field', `unknown field ${unknownField}`);

@@ -25,7 +25,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 import { RUN_TOOLS, SERVED_TOOLS } from '@myco-server-worker/core/tool-catalogue.js';
-import { EXTERNAL_TOOL_ALLOWLIST } from '@myco-server-worker/mcp/external.js';
+import { EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_TOOLS, isExternalOffer } from '@myco-server-worker/mcp/external.js';
 import { NO_OP } from '@myco-server-worker/mcp/registry.js';
 import { readWindowFor } from '@myco-server-worker/core/read-window.js';
 import { SPORE_PREVIEW_CHARS } from '@myco-server-worker/core/spores.js';
@@ -242,10 +242,10 @@ describe('the handshake is the principal\'s', () => {
     // list, which is the failure this replaces.
     const named = (text: string): Array<{ tool: string; op: string | null }> =>
       [...text.matchAll(/`(myco_[a-z_]+)`(?:\s+op\s+"([a-z_]+)")?/g)].map((m) => ({ tool: m[1], op: m[2] ?? null }));
-    const vocabulary = new Set<string>([...SERVED_TOOLS, ...RUN_TOOLS]);
+    const vocabulary = new Set<string>([...SERVED_TOOLS, ...RUN_TOOLS, ...EXTERNAL_TOOLS]);
     const reaches: Record<string, (tool: string, op: string | null) => boolean> = {
       member: (tool) => (SERVED_TOOLS as readonly string[]).includes(tool),
-      grant: (tool, op) => (EXTERNAL_TOOL_ALLOWLIST[tool]?.has(op ?? NO_OP) ?? false) || (op === null && EXTERNAL_TOOL_ALLOWLIST[tool] !== undefined),
+      grant: (tool, op) => isExternalOffer(tool, op ?? NO_OP) || (op === null && EXTERNAL_TOOL_ALLOWLIST[tool] !== undefined),
       run: (tool, op) => {
         const targets = Object.values(RUN_TOOL_MAP).flat();
         return targets.some((t) => t.tool === tool && (op === null || t.op === op));

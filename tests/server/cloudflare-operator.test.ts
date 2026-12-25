@@ -405,7 +405,8 @@ echo '${JSON.stringify(identity)}'
   }
 }, 60_000);
 
-it.skipIf(process.platform === 'win32')('leaves a working command after a restore, a rollback, an ended sign-in, a secret change and a lost machine', async () => {
+/** One server with a command to leave working, whatever stopped it. */
+function waysOut() {
   const previous = getPluginVersion();
   setPluginVersion(release);
   process.env.CLOUDFLARE_API_TOKEN = 'fixture';
@@ -444,188 +445,206 @@ it.skipIf(process.platform === 'win32')('leaves a working command after a restor
         return { ...options, ...provider(at, options.mycoHome, live) };
       } };
   };
-  const claim = "SELECT value FROM schema_meta WHERE key='maintenance_claim'";
-  const version = "SELECT value FROM schema_meta WHERE key='version'";
-  try {
-    const unavailable = async () => { throw new Error('offline'); };
-    const equal = begin('equal');
-    const owner = equal.operator('one');
-    await operateServer(owner, 'setup');
-    equal.run("CREATE TEMP TRIGGER lost BEFORE UPDATE ON server_update_requests WHEN NEW.result='no_update' BEGIN SELECT RAISE(ABORT,'lost answer'); END");
-    const same = async () => [{ ...(await owner.releases())[0]!, tag_name: 'myco/v2.0.0' }];
-    await expect(operateServer({ ...owner, releases: same }, 'manual')).rejects.toThrow('lost answer');
-    equal.run('DROP TRIGGER lost');
-    await operateServer({ ...owner, releases: unavailable }, 'manual');
-    expect(equal.one('SELECT result value FROM server_update_requests')).toBe('no_update');
+  return {
+    begin, db: () => db!,
+    claim: "SELECT value FROM schema_meta WHERE key='maintenance_claim'",
+    version: "SELECT value FROM schema_meta WHERE key='version'",
+    unavailable: async () => { throw new Error('offline'); },
+    end() {
+      setPluginVersion(previous);
+      delete process.env.CLOUDFLARE_API_TOKEN;
+      db?.close(); fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
 
-    for (const first of [true, false]) {
-      const beforeSchema = first ? REQUEST_SCHEMA - 1 : SERVER_SCHEMA_VERSION - 1;
-      const server = begin(first ? 'first' : 'later', beforeSchema);
-      if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
-      const before = server.operator('one');
-      if (!first) await operateServer(before, 'setup');
-      await operateServer(before, 'manual');
-      expect([server.serving(), !!bindingFile.read(before.mycoHome)]).toEqual([release, true]);
-      const one = server.restore(before);
-      expect(server.one(claim)).toBeTruthy();
-      if (!first) await expect(operateServer(one, 'manual')).rejects.toThrow('Finish rollback');
-      await rollbackServer(one);
-      expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(beforeSchema)]);
-      await operateServer(one, 'manual');
-      expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
-    }
-
-    for (const phase of ['higher', 'broken', 'lost', 'bad-settings']) {
-      const stuck = begin('forward-' + phase, SERVER_SCHEMA_VERSION - (phase === 'higher' ? 2 : 1));
-      const initial = stuck.operator('one');
-      const later = { ...initial, releases: async () => [{ ...(await initial.releases())[0]!, tag_name: 'myco/v2.1.0' }] };
-      await operateServer(initial, 'setup');
-      fs.writeFileSync(stuck.file(phase), '');
-      await expect(operateServer(initial, 'manual')).rejects.toThrow(
-        phase === 'broken' ? 'candidate cannot serve' : phase === 'bad-settings' ? 'unauthorized' : 'interrupted');
-      const results = () => db!.query('SELECT state,release,result FROM server_update_requests ORDER BY rowid').values();
-      const record = readDeploymentRecord(initial.mycoHome)!;
-      const prior = record.updateReceipts!.at(-1)!;
-      if (phase === 'higher') {
-        prior.target = prior.reached = SERVER_SCHEMA_VERSION - 1;
-        prior.point!.schemaAfter = prior.target;
-        prior.stage = 'schema-ready';
-        writeDeploymentRecord(record, initial.mycoHome);
-      }
-      expect(stuck.one(version)).toBe(String(prior.target));
-      await expect(rollbackServer(initial)).rejects.toThrow('from schema');
-      if (phase === 'bad-settings') {
-        expect(stuck.one(claim)).toBeUndefined();
-        await operateServer(later, 'manual');
-        expect(results()).toEqual([['settled', release, 'abandoned'], ['settled', '2.1.0', 'updated']]);
-      } else {
-        const hold = stuck.one<string>(claim)!;
-        fs.writeFileSync(stuck.file('guard'), hold);
-        if (phase === 'higher') {
-          await operateServer(later, 'manual');
-          expect(stuck.one(version)).toBe(String(SERVER_SCHEMA_VERSION));
-        } else if (phase === 'broken') {
-          await expect(operateServer(later, 'daily')).rejects.toThrow('candidate cannot serve');
-          await expect(operateServer(stuck.operator('two'), 'manual')).rejects.toThrow('Machine one');
-          expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
-          await expect(operateServer({ ...later, binary: { ...later.binary, download: unavailable } }, 'manual')).rejects.toThrow('offline');
-          expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
-          const { dir } = cloudflareClaimedMigrationLocation({ ...prior, release: '2.1.0', replacedCandidate: prior.candidate }, initial.mycoHome);
-          fs.writeFileSync(dir, 'blocked');
-          await expect(operateServer(later, 'manual')).rejects.toThrow('ENOTDIR');
-          expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts?.at(-1)?.release).toBe(release);
-          fs.unlinkSync(dir);
-          await operateServer(later, 'manual');
-        } else {
-          const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/operator-program.ts'), stuck.file(''), 'advance'],
-            { env: { ...process.env, MYCO_HOME: initial.mycoHome }, timeout: 15_000 });
-          expect(child.signal).toBe('SIGKILL');
-          expect(stuck.one(claim)).toBe(hold);
-          expect(results()).toEqual([['accepted', '2.1.0', 'recovery_needed']]);
-          const proof = operatorState('cloudflare').stagedProgram('2.1.0').file(initial.mycoHome);
-          const saved = fs.readFileSync(proof);
-          fs.writeFileSync(proof, '{');
-          await expect(operateServer({ ...later, releases: unavailable }, 'manual')).rejects.toThrow('Cannot read the release list');
-          fs.writeFileSync(proof, saved);
-          await operateServer({ ...later, releases: unavailable }, 'manual');
-        }
-        expect(results()).toEqual([['settled', '2.1.0', 'updated']]);
-        expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts).toMatchObject([{
-          owner: prior.owner, point: prior.point, predecessor: old, replacedCandidate: candidate, release: '2.1.0', settled: true,
-        }]);
-      }
-      expect(stuck.one(claim)).toBeUndefined();
-      expect(stuck.one('SELECT serving_release value FROM server_operator')).toBe('2.1.0');
-      if (phase === 'broken') {
-        const restored = stuck.restore(initial);
-        expect(stuck.one(claim)).toBeTruthy();
-        await expect(operateServer(restored, 'manual')).rejects.toThrow('myco server rollback --target cloudflare');
-        await rollbackServer(restored);
-        expect([stuck.one(claim), stuck.one(version), results()]).toEqual([undefined, String(prior.start), [['settled', release, 'abandoned']]]);
-      }
-    }
-
-    // A first update by hand has no request on the server, so the newer program itself takes over what the older one left.
-    for (const left of ['broken', 'triggers', 'cleared']) {
-      const stuck = begin('first-' + left, REQUEST_SCHEMA - 1), said: string[] = [];
-      stuck.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
-      const hand = { ...stuck.operator('one'), report: (line: string) => said.push(line) };
-      fs.writeFileSync(stuck.file(left === 'triggers' ? left : 'broken'), '');
-      await expect(operateServer(hand, 'manual')).rejects.toThrow();
-      expect(said.join(' ')).toContain('run myco update on this machine');
-      const prior = readDeploymentRecord(hand.mycoHome)!.updateReceipts!.at(-1)!;
-      if (left === 'cleared') stuck.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-      setPluginVersion('1.9.0');
-      await expect(operateServer(hand, 'manual')).rejects.toThrow('or a newer release');
-      setPluginVersion('2.1.0');
-      fs.writeFileSync(stuck.file('upload'), '');
-      await expect(operateServer(hand, 'manual')).rejects.toThrow();
-      fs.rmSync(stuck.file('upload'), { force: true });
-      await operateServer(hand, 'manual');
-      setPluginVersion(release);
-      expect([stuck.one(claim), stuck.one(version), fs.readFileSync(stuck.file('probe'), 'utf8')]).toEqual([undefined, String(SERVER_SCHEMA_VERSION), '2.1.0']);
-      if (left === 'broken') expect(readDeploymentRecord(hand.mycoHome)?.updateReceipts).toMatchObject([{ owner: prior.owner, point: prior.point, predecessor: old, release: '2.1.0', stage: 'completed' }]);
-    }
-
-    const offline = begin('offline', SERVER_SCHEMA_VERSION - 1);
-    const operator = offline.operator('one');
-    await operateServer(operator, 'setup');
-    fs.writeFileSync(offline.file('lost'), '');
-    await expect(operateServer(operator, 'manual')).rejects.toThrow('interrupted');
-    expect(offline.one(claim)).toBeTruthy();
-    const messages: string[] = [];
-    await operateServer({ ...operator, report: line => messages.push(line),
-      releases: () => fetchMycoReleases(async () => new Response(null, { status: 429 })) }, 'manual');
-    expect(messages.join(' ')).toContain('429');
-    expect([offline.one(claim), offline.one('SELECT result value FROM server_update_requests')]).toEqual([undefined, 'updated']);
-
-    const automatic = begin('automatic');
-    const one = automatic.operator('one');
-    fs.writeFileSync(automatic.file('secret'), '');
-    fs.writeFileSync(automatic.file('same-schema'), '');
-    await operateServer(one, 'setup');
-    automatic.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'x')");
-    const nextDay = async () => {
-      bindingFile.write(one.mycoHome, { ...bindingFile.read(one.mycoHome)!, checked: Date.now() - 25 * 3_600_000 });
-      await operateServer(one, 'daily');
-    };
-    fs.writeFileSync(automatic.file('signed-out'), '');
-    await expect(nextDay()).rejects.toThrow('myco login ' + origin);
-    expect(automatic.serving()).toBe('2.0.0');
-    expect(automatic.one("SELECT state||' '||result||' '||reason value FROM server_update_requests")).toBe('settled refused login_required');
-    let asked = 0;
-    await loginMember([origin], { mycoHome: one.mycoHome, stderr: () => {},
-      fetch: Object.assign(async () => { asked++; throw new Error('offline'); }, { preconnect() {} }) });
-    expect(asked).toBeGreaterThan(0);
-    fs.unlinkSync(automatic.file('signed-out'));
-    await operateServer(one, 'manual');
-    expect(automatic.serving()).toBe(release);
-    await rollbackServer({ ...one, versionId: old });
-    await nextDay();
-    expect(automatic.serving()).toBe('2.0.0');
-
-    const lost = begin('lost', SERVER_SCHEMA_VERSION - 1);
-    const gone = lost.operator('one'), two = lost.operator('two');
-    await operateServer(gone, 'setup');
-    fs.writeFileSync(lost.file('migrating'), '');
-    await expect(operateServer(gone, 'manual')).rejects.toThrow('interrupted');
-    const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/self-hosting.md'), 'utf8');
-    for (const step of ['DELETE FROM schema_meta', 'UPDATE server_update_requests']) {
-      await expect(operateServer(two, 'manual')).rejects.toThrow('Release a hosted maintenance claim by hand');
-      const [, sql] = guide.match(new RegExp(`--command "(${step}[^"]+)"`))!;
-      lost.run(sql!.replace("'SCHEMA'", `'${SERVER_SCHEMA_VERSION - 1}'`));
-    }
-    await operateServer(two, 'manual');
-    expect(lost.serving()).toBe(release);
-    await operateServer(gone, 'recover');
-    expect([lost.serving(), lost.one(claim), lost.one('SELECT machine_id value FROM server_operator')]).toEqual([release, undefined, 'two']);
-  } finally {
-    setPluginVersion(previous);
-    delete process.env.CLOUDFLARE_API_TOKEN;
-    db?.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+const wayOut = (name: string, run: (ways: ReturnType<typeof waysOut>) => Promise<void>) => it.skipIf(process.platform === 'win32')(`leaves a working command after ${name}`, async () => {
+  const ways = waysOut();
+  try { await run(ways); } finally { ways.end(); }
 }, 60_000);
+
+wayOut('a lost answer', async ({ begin, unavailable }) => {
+  const equal = begin('equal');
+  const owner = equal.operator('one');
+  await operateServer(owner, 'setup');
+  equal.run("CREATE TEMP TRIGGER lost BEFORE UPDATE ON server_update_requests WHEN NEW.result='no_update' BEGIN SELECT RAISE(ABORT,'lost answer'); END");
+  const same = async () => [{ ...(await owner.releases())[0]!, tag_name: 'myco/v2.0.0' }];
+  await expect(operateServer({ ...owner, releases: same }, 'manual')).rejects.toThrow('lost answer');
+  equal.run('DROP TRIGGER lost');
+  await operateServer({ ...owner, releases: unavailable }, 'manual');
+  expect(equal.one('SELECT result value FROM server_update_requests')).toBe('no_update');
+});
+for (const first of [true, false]) {
+  wayOut(`a restore and a rollback of ${first ? 'the first' : 'a later'} update`, async ({ begin, claim, version }) => {
+    const beforeSchema = first ? REQUEST_SCHEMA - 1 : SERVER_SCHEMA_VERSION - 1;
+    const server = begin(first ? 'first' : 'later', beforeSchema);
+    if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
+    const before = server.operator('one');
+    if (!first) await operateServer(before, 'setup');
+    await operateServer(before, 'manual');
+    expect([server.serving(), !!bindingFile.read(before.mycoHome)]).toEqual([release, true]);
+    const one = server.restore(before);
+    expect(server.one(claim)).toBeTruthy();
+    if (!first) await expect(operateServer(one, 'manual')).rejects.toThrow('Finish rollback');
+    await rollbackServer(one);
+    expect([server.serving(), server.one(claim), server.one(version)]).toEqual(['2.0.0', undefined, String(beforeSchema)]);
+    await operateServer(one, 'manual');
+    expect([server.serving(), server.one(version)]).toEqual([release, String(SERVER_SCHEMA_VERSION)]);
+  });
+}
+for (const phase of ['higher', 'broken', 'lost', 'bad-settings']) {
+  wayOut(`an update that stopped: ${phase}`, async ({ begin, db, claim, version, unavailable }) => {
+    const stuck = begin('forward-' + phase, SERVER_SCHEMA_VERSION - (phase === 'higher' ? 2 : 1));
+    const initial = stuck.operator('one');
+    const later = { ...initial, releases: async () => [{ ...(await initial.releases())[0]!, tag_name: 'myco/v2.1.0' }] };
+    await operateServer(initial, 'setup');
+    fs.writeFileSync(stuck.file(phase), '');
+    await expect(operateServer(initial, 'manual')).rejects.toThrow(
+      phase === 'broken' ? 'candidate cannot serve' : phase === 'bad-settings' ? 'unauthorized' : 'interrupted');
+    const results = () => db().query('SELECT state,release,result FROM server_update_requests ORDER BY rowid').values();
+    const record = readDeploymentRecord(initial.mycoHome)!;
+    const prior = record.updateReceipts!.at(-1)!;
+    if (phase === 'higher') {
+      prior.target = prior.reached = SERVER_SCHEMA_VERSION - 1;
+      prior.point!.schemaAfter = prior.target;
+      prior.stage = 'schema-ready';
+      writeDeploymentRecord(record, initial.mycoHome);
+    }
+    expect(stuck.one(version)).toBe(String(prior.target));
+    await expect(rollbackServer(initial)).rejects.toThrow('from schema');
+    if (phase === 'bad-settings') {
+      expect(stuck.one(claim)).toBeUndefined();
+      await operateServer(later, 'manual');
+      expect(results()).toEqual([['settled', release, 'abandoned'], ['settled', '2.1.0', 'updated']]);
+    } else {
+      const hold = stuck.one<string>(claim)!;
+      fs.writeFileSync(stuck.file('guard'), hold);
+      if (phase === 'higher') {
+        await operateServer(later, 'manual');
+        expect(stuck.one(version)).toBe(String(SERVER_SCHEMA_VERSION));
+      } else if (phase === 'broken') {
+        await expect(operateServer(later, 'daily')).rejects.toThrow('candidate cannot serve');
+        await expect(operateServer(stuck.operator('two'), 'manual')).rejects.toThrow('Machine one');
+        expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
+        await expect(operateServer({ ...later, binary: { ...later.binary, download: unavailable } }, 'manual')).rejects.toThrow('offline');
+        expect(results()).toEqual([['accepted', release, 'recovery_needed']]);
+        const { dir } = cloudflareClaimedMigrationLocation({ ...prior, release: '2.1.0', replacedCandidate: prior.candidate }, initial.mycoHome);
+        fs.writeFileSync(dir, 'blocked');
+        await expect(operateServer(later, 'manual')).rejects.toThrow('ENOTDIR');
+        expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts?.at(-1)?.release).toBe(release);
+        fs.unlinkSync(dir);
+        await operateServer(later, 'manual');
+      } else {
+        const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/operator-program.ts'), stuck.file(''), 'advance'],
+          { env: { ...process.env, MYCO_HOME: initial.mycoHome }, timeout: 15_000 });
+        expect(child.signal).toBe('SIGKILL');
+        expect(stuck.one(claim)).toBe(hold);
+        expect(results()).toEqual([['accepted', '2.1.0', 'recovery_needed']]);
+        const proof = operatorState('cloudflare').stagedProgram('2.1.0').file(initial.mycoHome);
+        const saved = fs.readFileSync(proof);
+        fs.writeFileSync(proof, '{');
+        await expect(operateServer({ ...later, releases: unavailable }, 'manual')).rejects.toThrow('Cannot read the release list');
+        fs.writeFileSync(proof, saved);
+        await operateServer({ ...later, releases: unavailable }, 'manual');
+      }
+      expect(results()).toEqual([['settled', '2.1.0', 'updated']]);
+      expect(readDeploymentRecord(initial.mycoHome)?.updateReceipts).toMatchObject([{
+        owner: prior.owner, point: prior.point, predecessor: old, replacedCandidate: candidate, release: '2.1.0', settled: true,
+      }]);
+    }
+    expect(stuck.one(claim)).toBeUndefined();
+    expect(stuck.one('SELECT serving_release value FROM server_operator')).toBe('2.1.0');
+    if (phase === 'broken') {
+      const restored = stuck.restore(initial);
+      expect(stuck.one(claim)).toBeTruthy();
+      await expect(operateServer(restored, 'manual')).rejects.toThrow('myco server rollback --target cloudflare');
+      await rollbackServer(restored);
+      expect([stuck.one(claim), stuck.one(version), results()]).toEqual([undefined, String(prior.start), [['settled', release, 'abandoned']]]);
+    }
+  });
+}
+
+// A first update by hand has no request on the server, so the newer program itself takes over what the older one left.
+for (const left of ['broken', 'triggers', 'cleared']) {
+  wayOut(`a first update by hand that stopped: ${left}`, async ({ begin, claim, version }) => {
+    const stuck = begin('first-' + left, REQUEST_SCHEMA - 1), said: string[] = [];
+    stuck.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
+    const hand = { ...stuck.operator('one'), report: (line: string) => said.push(line) };
+    fs.writeFileSync(stuck.file(left === 'triggers' ? left : 'broken'), '');
+    await expect(operateServer(hand, 'manual')).rejects.toThrow();
+    expect(said.join(' ')).toContain('run myco update on this machine');
+    const prior = readDeploymentRecord(hand.mycoHome)!.updateReceipts!.at(-1)!;
+    if (left === 'cleared') stuck.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+    setPluginVersion('1.9.0');
+    await expect(operateServer(hand, 'manual')).rejects.toThrow('or a newer release');
+    setPluginVersion('2.1.0');
+    fs.writeFileSync(stuck.file('upload'), '');
+    await expect(operateServer(hand, 'manual')).rejects.toThrow();
+    fs.rmSync(stuck.file('upload'), { force: true });
+    await operateServer(hand, 'manual');
+    setPluginVersion(release);
+    expect([stuck.one(claim), stuck.one(version), fs.readFileSync(stuck.file('probe'), 'utf8')]).toEqual([undefined, String(SERVER_SCHEMA_VERSION), '2.1.0']);
+    if (left === 'broken') expect(readDeploymentRecord(hand.mycoHome)?.updateReceipts).toMatchObject([{ owner: prior.owner, point: prior.point, predecessor: old, release: '2.1.0', stage: 'completed' }]);
+  });
+}
+
+wayOut('an update that lost its answer while GitHub was limited', async ({ begin, claim }) => {
+  const offline = begin('offline', SERVER_SCHEMA_VERSION - 1);
+  const operator = offline.operator('one');
+  await operateServer(operator, 'setup');
+  fs.writeFileSync(offline.file('lost'), '');
+  await expect(operateServer(operator, 'manual')).rejects.toThrow('interrupted');
+  expect(offline.one(claim)).toBeTruthy();
+  const messages: string[] = [];
+  await operateServer({ ...operator, report: line => messages.push(line),
+    releases: () => fetchMycoReleases(async () => new Response(null, { status: 429 })) }, 'manual');
+  expect(messages.join(' ')).toContain('429');
+  expect([offline.one(claim), offline.one('SELECT result value FROM server_update_requests')]).toEqual([undefined, 'updated']);
+});
+wayOut('an ended sign-in and a secret change', async ({ begin }) => {
+  const automatic = begin('automatic');
+  const one = automatic.operator('one');
+  fs.writeFileSync(automatic.file('secret'), '');
+  fs.writeFileSync(automatic.file('same-schema'), '');
+  await operateServer(one, 'setup');
+  automatic.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'x')");
+  const nextDay = async () => {
+    bindingFile.write(one.mycoHome, { ...bindingFile.read(one.mycoHome)!, checked: Date.now() - 25 * 3_600_000 });
+    await operateServer(one, 'daily');
+  };
+  fs.writeFileSync(automatic.file('signed-out'), '');
+  await expect(nextDay()).rejects.toThrow('myco login ' + origin);
+  expect(automatic.serving()).toBe('2.0.0');
+  expect(automatic.one("SELECT state||' '||result||' '||reason value FROM server_update_requests")).toBe('settled refused login_required');
+  let asked = 0;
+  await loginMember([origin], { mycoHome: one.mycoHome, stderr: () => {},
+    fetch: Object.assign(async () => { asked++; throw new Error('offline'); }, { preconnect() {} }) });
+  expect(asked).toBeGreaterThan(0);
+  fs.unlinkSync(automatic.file('signed-out'));
+  await operateServer(one, 'manual');
+  expect(automatic.serving()).toBe(release);
+  await rollbackServer({ ...one, versionId: old });
+  await nextDay();
+  expect(automatic.serving()).toBe('2.0.0');
+});
+
+wayOut('a lost machine', async ({ begin, claim }) => {
+  const lost = begin('lost', SERVER_SCHEMA_VERSION - 1);
+  const gone = lost.operator('one'), two = lost.operator('two');
+  await operateServer(gone, 'setup');
+  fs.writeFileSync(lost.file('migrating'), '');
+  await expect(operateServer(gone, 'manual')).rejects.toThrow('interrupted');
+  const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/self-hosting.md'), 'utf8');
+  for (const step of ['DELETE FROM schema_meta', 'UPDATE server_update_requests']) {
+    await expect(operateServer(two, 'manual')).rejects.toThrow('Release a hosted maintenance claim by hand');
+    const [, sql] = guide.match(new RegExp(`--command "(${step}[^"]+)"`))!;
+    lost.run(sql!.replace("'SCHEMA'", `'${SERVER_SCHEMA_VERSION - 1}'`));
+  }
+  await operateServer(two, 'manual');
+  expect(lost.serving()).toBe(release);
+  await operateServer(gone, 'recover');
+  expect([lost.serving(), lost.one(claim), lost.one('SELECT machine_id value FROM server_operator')]).toEqual([release, undefined, 'two']);
+});
 
 it.skipIf(process.platform === 'win32')('an unattended update finds Node where the person who set it up had it', async () => {
   const root = allocateOwnedFixture('operator-path-');

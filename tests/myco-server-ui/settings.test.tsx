@@ -1137,7 +1137,7 @@ describe('Connections', () => {
     expect(row.querySelector('[data-telemetry-usage]')?.textContent).toContain('OTEL_EXPORTER_OTLP_ENDPOINT=https://myco.example');
     fireEvent.click(screen.getByRole('button', { name: 'Add a connection' }));
     fireEvent.click(await screen.findByRole('button', { name: /^A launcher that reports activity/ }));
-    expect((screen.getByLabelText(/Lifetime in days/) as HTMLInputElement).value).toBe('90');
+    expect((screen.getByLabelText(/Lifetime in days/) as HTMLInputElement).value).toBe('365');
     fireEvent.change(screen.getByLabelText('Name it after the launcher'), { target: { value: 'My sender' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
     expect((await screen.findByRole('dialog')).textContent).toContain('OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20example-key"');

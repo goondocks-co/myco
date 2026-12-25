@@ -35,12 +35,12 @@ import { ProtocolError, Server, SUPPORTED_PROTOCOL_VERSIONS, type Tool } from '@
 import { acceptedActions } from '../core/run-postconditions.js';
 import { RunWorkOff, RunWriteExpired } from '../core/run-write-store.js';
 import type { RunAccount } from '../core/run-account.js';
-import { isServedTool, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
+import { isServedTool, NO_OP, PROJECT_PIVOT, SPORE_WRITE_TOOL, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
 import { TASK_TOOLS } from '../core/task-catalogue.js';
 import { emit } from '../telemetry.js';
 import { principalFields, refusalOf, type ProtocolContext } from './context.js';
 import { TOOL_DEFINITIONS, definitionOf, offeringOps, type ToolDefinition } from './definitions.js';
-import { externalDefinitions, isExternalCall } from './external.js';
+import { externalDefinitions, externalElsewhere, externalOp, externalTool, isExternalOffer } from './external.js';
 import { entryFor, opOf, type RegistryEntry } from './registry.js';
 import { isRunCall, runAllowlist, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
 import { REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
@@ -109,7 +109,7 @@ export const GRANT_INSTRUCTIONS = [
   '',
   'Reach for it when you need why rather than what: a prior decision, a gotcha, how a subsystem came to be this way. Search with `myco_search`, then fetch a hit in full by its id.',
   '',
-  'Record what you found with `myco_spores` op "save". You hold no Myco session, so cite the pull request or commit that produced the finding instead.',
+  `Record what you found with \`${SPORE_WRITE_TOOL}\` op "save". You hold no Myco session, so cite the pull request or commit that produced the finding instead.`,
 ].join('\n');
 
 /** The ceiling on what rides every handshake. */
@@ -164,23 +164,29 @@ interface Surface {
   opOf(name: string, input: ToolInput): string;
   allows(name: string, op: string): boolean;
   entryFor(name: string, op: string): RegistryEntry | undefined;
+  /** The registry's tool behind an advertised name, where the two differ. */
+  tool?(name: string): string;
+  /** What to call instead, where this surface answers the op under another name. */
+  elsewhere?(name: string, op: string): string | null;
   /** What the caller receives for a tool's result. */
   answer(result: unknown): unknown;
 }
 
-const servedOnly = (name: string): ToolDefinition | undefined => definitionOf(name);
 
 /** The surface this principal calls through. */
 function surfaceFor(ctx: Pick<ProtocolContext, 'principal'>): Surface {
   const p = ctx.principal;
   if (p.kind === 'grant') {
+    const definitions = externalDefinitions();
     return {
       instructions: GRANT_INSTRUCTIONS,
-      definitions: externalDefinitions(),
-      definitionOf: servedOnly,
-      opOf,
-      allows: (name, op) => isServedTool(name) && isExternalCall(name, op),
-      entryFor,
+      definitions,
+      definitionOf: (name) => definitions.find((definition) => definition.name === name),
+      opOf: externalOp,
+      allows: isExternalOffer,
+      entryFor: (name, op) => entryFor(externalTool(name) as ServedTool, op),
+      tool: externalTool,
+      elsewhere: externalElsewhere,
       answer: (result) => result,
     };
   }
@@ -199,7 +205,7 @@ function surfaceFor(ctx: Pick<ProtocolContext, 'principal'>): Surface {
   return {
     instructions: SERVER_INSTRUCTIONS,
     definitions: TOOL_DEFINITIONS,
-    definitionOf: servedOnly,
+    definitionOf,
     opOf,
     allows: () => true,
     entryFor,
@@ -221,6 +227,8 @@ function runEntryFor(name: string, op: string): RegistryEntry | undefined {
   return isServedTool(name) ? entryFor(name, op) : undefined;
 }
 
+const toolOf = (surface: Surface, name: string): AnyTool => (surface.tool?.(name) ?? name) as AnyTool;
+
 function filterDefinitions(surface: Surface, allowed: (name: string, op: string) => boolean): ToolDefinition[] {
   return surface.definitions.flatMap((definition) => {
     const property = definition.inputSchema.properties.op;
@@ -240,7 +248,7 @@ export async function authorizedDefinitionsFor(ctx: ProtocolContext): Promise<re
   return filterDefinitions(surface, (name, op) => {
     if (!surface.allows(name, op)) return false;
     const declaration = surface.entryFor(name, op)?.authorization;
-    return !!declaration && projection(declaration, { name: name as AnyTool, op });
+    return !!declaration && projection(declaration, { name: toolOf(surface, name), op });
   });
 }
 
@@ -308,22 +316,26 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   if (definition === undefined) throw unknownTool(name);
   const input = normalizeInput(args);
   const op = surface.opOf(name, input);
-  if (!surface.allows(name, op)) throw unknownTool(name);
+  if (!surface.allows(name, op)) {
+    const elsewhere = surface.elsewhere?.(name, op);
+    throw typeof elsewhere === 'string' ? new ToolError('invalid_input', elsewhere) : unknownTool(name);
+  }
+  const tool = toolOf(surface, name);
   validateInput(definition, input);
   const entry = surface.entryFor(name, op);
   if (entry === undefined) throw new ToolError('invalid_input', `Unknown op '${op}' for tool ${name}`);
-  const decision = await authorizeTool(ctx, entry.authorization, input, name as AnyTool, op,
+  const decision = await authorizeTool(ctx, entry.authorization, input, tool, op,
     'notServed' in entry ? entry.notServed : undefined);
   if ('notServed' in entry) throw unknownTool(name);
   const { handler } = entry;
   const { subject: { kind } } = decision;
   if (!isOperationHandler(handler, entry.authorization)) throw unknownTool(name);
-  admitted?.({ tool: name as AnyTool, op, account: admittedAccount(decision, ctx.env, ctx.now, ctx.clock) });
+  admitted?.({ tool, op, account: admittedAccount(decision, ctx.env, ctx.now, ctx.clock) });
   try {
-    if (externalFilter(kind, input)) return { tool: name as AnyTool, op, result: { ok: false, error: 'identity filters are not available' } };
+    if (externalFilter(kind, input)) return { tool, op, result: { ok: false, error: 'identity filters are not available' } };
     const { [PROJECT_PIVOT]: _named, ...unnamed } = input;
     const result = await handler.invoke(decision, { env: ctx.env, input: unnamed, now: ctx.now }, ctx.clock);
-    return { tool: name as AnyTool, op, result: projectExternal(kind, result) };
+    return { tool, op, result: projectExternal(kind, result) };
   } catch (error) {
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);
     if (error instanceof RunWorkOff) throw new ToolError('tool_call_failed', RUN_WORK_STOPPED);
