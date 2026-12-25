@@ -1078,18 +1078,19 @@ describe('Decisions', () => {
 describe('Decision models', () => {
   it('moves a model first against the revision read, and tries one on the answered decisions page by page', async () => {
     const model = (id: string, label: string, standing: string) => ({ id, label, model: `${id}-1`, standing, hold: null, sends: 'What is sent.' });
+    let clef = 'next';
     const { sent } = server(base({
-      '/api/decision-models': () => Response.json({ answering: 'jev', askedAgain: null, why: 'Jev answers.', providers: [model('jev', 'Jev by TypeSafe', 'answering'), model('clef', 'Clef on Workers AI', 'next')], thresholds: [], spend: { since: NOW, rows: [] } }),
+      '/api/decision-models': () => Response.json({ answering: 'jev', askedAgain: null, why: 'Jev answers.', providers: [model('jev', 'Jev by TypeSafe', 'answering'), model('clef', 'Clef on Workers AI', clef)], thresholds: [], spend: { since: NOW, rows: [] } }),
       '/api/settings/decisions.first_model': () => Response.json({ applied: true }),
       '/api/decisions/compare': (init) => Response.json(JSON.parse(String(init!.body)).before === null
-        ? { model: 'clef-1', asked: 5, right: 4, wasRight: 3, unanswered: null, before: '1:x' } : { model: 'clef-1', asked: 2, right: 1, wasRight: 2, unanswered: null, before: null }),
+        ? { model: 'clef-1', asked: 5, right: 4, wasRight: 3, unanswered: null, before: '1:x' } : { model: clef = 'held', asked: 2, right: 1, wasRight: 2, unanswered: 'no_answer', before: null }),
     }));
     mount('/settings/decisions');
     fireEvent.click(await screen.findByRole('button', { name: 'Move first: Clef on Workers AI' }));
     await waitFor(() => expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/decisions.first_model', body: { value: 'clef' }, headers: { 'if-match': '0' } }));
     expect(screen.queryByRole('button', { name: 'Move first: Jev by TypeSafe' })).toBeNull();
     fireEvent.click(within(found('[data-decision-compare="clef"]')).getByRole('button', { name: 'Try it on your answers' }));
-    await waitFor(() => expect(found('[data-decision-compare="clef"]').textContent).toContain('Asked 7 you answered. Clef on Workers AI got 5 right; the model that made them got 5.'));
+    await waitFor(() => expect(found('[data-decision-compare="clef"]').textContent).toBe('Asked 7 you answered. Clef on Workers AI got 5 right; the model that made them got 5. It stopped answering before the end.'));
     expect(sent.slice(1).map(({ body }) => body)).toEqual([{ provider: 'clef', before: null }, { provider: 'clef', before: '1:x' }]);
   });
 });

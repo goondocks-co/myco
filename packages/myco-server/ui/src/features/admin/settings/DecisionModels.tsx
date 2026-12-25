@@ -34,11 +34,11 @@ function standingWords({ standing, hold }: Provider, due: boolean): string {
 }
 
 /** Asks a model the decisions a person has answered, and says how it did beside the model that made them. */
-function Compare({ provider, label }: { provider: DecisionProvider; label: string }) {
+function Compare({ provider, label, usable }: { provider: DecisionProvider; label: string; usable: boolean }) {
   const compare = useCompareDecisions(), result = compare.data;
   return (
     <div className="flex flex-col items-start gap-s2" data-decision-compare={provider}>
-      <Button size="sm" pending={compare.isPending} onClick={() => compare.mutate(provider)}>Try it on your answers</Button>
+      {(usable || compare.isPending) && <Button size="sm" pending={compare.isPending} onClick={() => compare.mutate(provider)}>Try it on your answers</Button>}
       {compare.isError && <p role="alert" className="t-small text-bad">The comparison did not finish. Try again.</p>}
       {result !== undefined && <p role="status" className="t-small text-ink-2">
         {result.asked === 0 ? result.unanswered === null ? 'There is nothing to ask it yet. Call some decisions Right or Wrong first.' : `${label} did not answer.`
@@ -73,7 +73,8 @@ export function DecisionModels({ first }: { first: LeafRow | undefined }) {
               return (
               <SettingRow key={wordText(provider.id)} setting={`decision-${wordText(provider.id)}`}
                 label={provider.label} note={provider.sends} status={`${provider.model} · ${standingWords(provider, state.data.askedAgain !== null && wordText(state.data.askedAgain) === wordText(provider.id))}`}
-                details={id !== undefined && usable ? <Compare provider={id} label={provider.label} /> : undefined}
+                // Kept while the model is held: failing the trial is what holds it, and the result says so.
+                details={id === undefined ? undefined : <Compare provider={id} label={provider.label} usable={usable} />}
                 control={id === undefined || place === 0 || first === undefined ? null
                   : <Button size="sm" aria-label={`Move first: ${provider.label}`} pending={actions.setLeaf.isPending} onClick={() => actions.setLeaf.mutate({ leaf: FIRST_DECISION_MODEL, value: id, revision: Number(first.revision) })}>Move first</Button>} />
               );
