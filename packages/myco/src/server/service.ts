@@ -692,7 +692,7 @@ export const completeServerTaskUpdate = serviceMutation((spec: ServiceSpec, opti
 function checkedTask(runner: ServiceRunner, [command, ...args]: string[]): CommandResult {
   const result = runner(command!, args);
   if (result.error || result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed: ' + (result.error?.message ?? 'exit ' + result.status + (result.stderr ? ' ' + result.stderr : '')) +
-    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be installed once more from one.' : ''));
+    (args[0] === '/Create' || args[0] === '/Delete' ? '. A service installed from an administrator terminal by an older Myco has to be uninstalled and installed once more from one.' : ''));
   return result;
 }
 
@@ -831,7 +831,8 @@ function publishService(spec: ServiceSpec, options: InstallOptions & { publishOn
   assertInstalledBinary(spec.binaryPath, platform);
   const paths = servicePaths(spec, platform);
   const unit = renderUnit(spec, paths, platform);
-  if (platform === 'win32') return registerWindowsTask(spec, options, unit, previous);
+  // A program published before its volume is updated starts at login, and not by the minute under that update.
+  if (platform === 'win32') return registerWindowsTask(spec, options, options.publishOnly ? unit.replace(KEEP_RUNNING, '') : unit, previous);
   if (options.keepRunning === true && existsSync(paths.unitFile) && withoutPath(readFileSync(paths.unitFile, 'utf8')) === withoutPath(unit)) {
     const held = statusOfService(spec, options);
     if (held.running) return { unitFile: paths.unitFile, loaded: true, running: true, changed: false };
@@ -910,7 +911,12 @@ export const stopService = serviceMutation((spec: ServiceSpec, options: ServiceO
     if (previous.registered) {
       const commands = windowsCommands(spec.unit);
       if (previous.running) checkedTask(runner, commands.end);
-      checkedTask(runner, commands.remove);
+      try { checkedTask(runner, commands.remove); }
+      catch (cause) {
+        // Windows lets the person end a task an administrator registered, and not remove it.
+        if (previous.running) checkedTask(runner, commands.run);
+        throw cause;
+      }
     }
   } else for (const [command, ...args] of lifecycleCommands(spec.unit, paths, platform).unload) runner(command!, args);
 });
@@ -938,7 +944,7 @@ export const startService = serviceMutation((spec: ServiceSpec, options: Service
   if (!existsSync(paths.unitFile)) return { unitFile: paths.unitFile, loaded: false, running: false, changed: false, detail: 'no service unit is installed' };
   if (platform === 'win32') {
     const task = ownedTask(spec, previous.file!);
-    const xml = task.legacy && task.role === 'server' && task.binaryPath === spec.binaryPath
+    const xml = (task.role === 'server' || !task.legacy) && task.binaryPath === spec.binaryPath
       ? directTask(spec, task)
       : previous.file!;
     return registerWindowsTask(spec, { ...options, keepRunning: true }, xml, previous);
