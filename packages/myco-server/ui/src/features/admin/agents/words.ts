@@ -141,7 +141,8 @@ export function noticeWords(notice: ListNotice, list: AgentsList, now: number): 
   const everywhere = list.runners.filter((runner) => runner.connected).every((runner) => notice.runnerIds.includes(runner.id));
   const on = everywhere || runners.length === 0 ? '' : ` on ${listed(runners.map((runner) => runner.name))}`;
   if (notice.kind === 'stopped') {
-    return { title: `Myco’s work has stopped${on}`, text: `Nothing on the list can run${on === '' ? '' : ' there'}, so finished sessions wait. Nothing is lost.` };
+    const worked = runners.some((runner) => runner.standings.some((standing) => standing.lastWorkedAt !== null));
+    return { title: worked ? `Myco’s work has stopped${on}` : `No agent can do Myco’s work yet${on}`, text: `Nothing on the list can run${on === '' ? '' : ' there'}, so finished sessions wait. Nothing is lost.` };
   }
   const all = [...list.entries, ...Object.values(list.ownLists).flat()];
   const from = all.find((entry) => entry.id === notice.entryId);

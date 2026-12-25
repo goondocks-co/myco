@@ -11,7 +11,7 @@ import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import nodeFs from 'node:fs';
 import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
-import { operationWranglerRunner, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
+import { ensureCommandDir, operationWranglerRunner, prepareWrangler, WranglerNotReady, missingDeploymentRecordMessage, cloudflareCredentialLines, deploymentRecordPath, peekDeploymentRecord, readDeploymentRecord, updateDeploymentRecord } from '../server/cloudflare.js';
 import { DeployConfigIncomplete, renderDeployConfig } from '../server/deploy-config.js';
 import { type LifecycleOptions, type CreatePlan, cloudflareDeploymentStatus, destroyCloudflareDeployment, planCloudflareDeployment } from '../server/cloudflare-lifecycle.js';
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
@@ -592,7 +592,10 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       if (secretsFile === undefined && !flags.has('new-credentials')) fail(`${selected === 'local' ? 'native' : 'hosted'} recovery needs --secrets-from <file> with independently held recovery credentials, or --new-credentials to enter stored credentials again.`);
       if (selected === 'cloudflare') {
         if (!flags.has('yes')) fail('hosted recovery provisions a new Deployment; re-run with --yes to confirm.');
-        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, acceptSlowObjectCopy: flags.has('slow-object-copy'), fetch: deps.fetchImpl,
+        const options = cloudflareOptions();
+        // A restore often starts on a machine that never ran a server: what it lacks is put in place here, never by creating a server.
+        await prepareWrangler({ runner: options.runner, cwd: ensureCommandDir(resolveMycoHome()), mycoHome: resolveMycoHome(), report }, async (_question, step) => step === 'install' || process.stdin.isTTY, 'Run the restore again.');
+        const restored = await restoreCloudflareDeployment({ ...options, source: from!, secretsFile, storageKeyFile, acceptSlowObjectCopy: flags.has('slow-object-copy'), fetch: deps.fetchImpl,
           newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
         console.log(`${flags.has('fork') ? 'Fork' : 'Replacement'} deployed at ${restored.record.url}, schema ${restored.schemaVersion}, Worker ${restored.record.versionId}.`);
         console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. To use it from a machine, ${rejoinHint(restored.record.url)}.` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');

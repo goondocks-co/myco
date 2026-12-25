@@ -86,6 +86,7 @@ function describe(fact: StatusObservation, url: string | undefined): string {
   }
   if (complete && fact.id === 'runner.offer' && fact.detail.startsWith('Service declined;')) return 'Service declined.';
   if (complete) return withoutHint(fact.detail);
+  if (fact.id === 'runner.offer' && fact.informational) return `${fact.detail}.`;
   if (fact.id === 'runner.enrollment') return `${fact.detail === 'pending' ? 'Registration approval is pending' : 'This machine is not registered as a runner'}. Run ${setup}.`;
   const explanation = fact.id === 'runner.service.choice' ? 'Whether the runner starts at login has not been chosen'
     : fact.id === 'runner.offer' ? fact.detail === 'historical' ? 'The saved agent offer predates the current runner service' : fact.detail === 'none' ? 'No agent offer has been recorded by this runner' : fact.detail

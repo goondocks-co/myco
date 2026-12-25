@@ -1480,6 +1480,26 @@ export async function assertWranglerReady(readiness: WranglerReadiness = {}): Pr
   return tool.runner;
 }
 
+/** The Wrangler a command uses, installed and signed in first where it is not. `approve` answers whether to; what it declines is refused as it was. */
+export async function prepareWrangler(readiness: WranglerReadiness & { runner: CommandRunner }, approve: (question: string, step: 'install' | 'sign-in') => Promise<boolean>, again: string): Promise<CommandRunner> {
+  const present = (): Promise<CommandRunner> => assertWranglerPresent(readiness.runner, readiness.cwd, readiness.mycoHome);
+  const runner = await present().catch(async (error: unknown) => {
+    if (!(error instanceof WranglerAbsent) || !await approve('Install Myco’s pinned Wrangler in its own tools folder (no root or global npm install)?', 'install')) throw error;
+    readiness.report?.('Installing Wrangler; this can take a minute…');
+    await installWrangler(readiness);
+    return present();
+  });
+  const ready = { ...readiness, runner };
+  try { await assertWranglerReady(ready); }
+  catch (error) {
+    if (!(error instanceof WranglerNotSignedIn) || !await approve('Sign in to Cloudflare (opens your browser, runs wrangler login)?', 'sign-in')) throw error;
+    const login = await runner.run('npx', ['--no-install', 'wrangler', 'login'], { cwd: readiness.cwd, stdio: 'inherit', signal: readiness.signal });
+    if (login.code !== 0) throw new Error(`Cloudflare sign-in did not finish; Wrangler said why above. ${again}`);
+    await assertWranglerReady(ready);
+  }
+  return runner;
+}
+
 /**
  * Install the Worker's sign-in secrets in one request.
  *

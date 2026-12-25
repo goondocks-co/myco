@@ -13,7 +13,7 @@ import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
 import { legacyRunnerTask, SERVER_UNIT, servicePaths } from '@myco/server/service.js';
 import { openBrowser } from '@goondocks/myco-shared';
-import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAbsent, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, WranglerNotSignedIn, type OperatorLogin } from '@myco/server/cloudflare.js';
+import { prepareWrangler, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
 import { createHostedServer } from '@myco/cli/server-operator.js';
 import { planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
@@ -30,7 +30,7 @@ import { readRunnerRecord } from '@myco/runner/runner-registry.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult } from '@myco/member/registry.js';
 import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan, saveSetupFile, setupCloudflareUrl, type SetupFile, type SetupPlan } from '@myco/setup/answers.js';
-import { observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
+import { noAgentHere, observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
 import { askOnTerminal, askRequired, confirm, type Ask } from '@myco/setup/prompt.js';
 import { planCutover, runCutover, cutoverSourcePlan, cutoverReconciliation, type CutoverDeps, type CutoverPlan } from '@myco/cli/cutover.js';
 import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
@@ -352,23 +352,7 @@ const CREATE_STEPS: readonly SetupStep[] = [
       const cwd = ensureCommandDir(ctx.home);
       const runner = ctx.deps.cloudflare?.runner ?? cloudflareRunner();
       const readiness = { runner, cwd, mycoHome: ctx.home, report: ctx.out, signal: ctx.deps.signal };
-      let selected;
-      try { selected = await assertWranglerPresent(runner, cwd, ctx.home); }
-      catch (error) {
-        if (!(error instanceof WranglerAbsent)) throw error;
-        await consentToOccurrence(ctx, 'Install Myco’s pinned Wrangler in its own tools folder (no root or global npm install)?');
-        await installWrangler(readiness);
-        selected = await assertWranglerPresent(runner, cwd, ctx.home);
-      }
-      readiness.runner = selected;
-      try { await assertWranglerReady(readiness); }
-      catch (error) {
-        if (!(error instanceof WranglerNotSignedIn)) throw error;
-        await consentToOccurrence(ctx, 'Sign in to Cloudflare (opens your browser, runs wrangler login)?');
-        const login = await selected.run('npx', ['--no-install', 'wrangler', 'login'], { cwd, stdio: 'inherit', signal: ctx.deps.signal });
-        if (login.code !== 0) throw new Error('Cloudflare sign-in did not finish; Wrangler said why above. Run `myco setup --create cloudflare` to try again.');
-        await assertWranglerReady(readiness);
-      }
+      const selected = await prepareWrangler(readiness, async question => { await consentToOccurrence(ctx, question); return true; }, 'Run `myco setup --create cloudflare` to try again.');
       ctx.deps.cloudflare = { ...ctx.deps.cloudflare, runner: selected };
       const answers = ctx.file.answers;
       answers.accountId ??= peekDeploymentRecord(ctx.home)?.accountId;
@@ -682,11 +666,12 @@ const STEPS: readonly SetupStep[] = [
       while (true) {
         ctx.deps.signal?.throwIfAborted();
         const offer = readRunnerRecord(url, ctx.home)?.lastOffer;
-        if (offer && offer.observedAt >= startedAt && offer.offered.length > 0) {
-          ctx.out(`Runner offering ${offer.offered.join(', ')} (checked ${new Date(offer.observedAt).toISOString()}).`);
+        if (offer && offer.observedAt >= startedAt) {
+          ctx.out(offer.offered.length === 0 ? `The runner is up. ${noAgentHere(url)}`
+            : `Runner offering ${offer.offered.join(', ')} (checked ${new Date(offer.observedAt).toISOString()}).`);
           return;
         }
-        if ((ctx.deps.now ?? Date.now)() >= deadline) throw new Error(`No current runner offer; check myco runner status --server ${url} and the dashboard’s Runners page. On Linux, loginctl enable-linger <user> keeps a user service available after logout.`);
+        if ((ctx.deps.now ?? Date.now)() >= deadline) throw new Error(`The runner has not checked in; check myco runner status --server ${url} and the dashboard’s Runners page. On Linux, loginctl enable-linger <user> keeps a user service available after logout.`);
         await (ctx.deps.sleep ?? delay)(OFFER_POLL_MS);
       }
     },

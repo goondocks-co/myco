@@ -395,7 +395,7 @@ describe('runner journey (d)', () => {
     expect(fake.platform.commands).toEqual([]);
   });
 
-  it('resumes enrollment after a failed install, and waits for a fresh acknowledged offer', async () => {
+  it.each([[['claude-code'], 'Runner offering claude-code'], [[], `give Myco a login of its own in Settings → Agents: ${URL}/settings`]])('resumes enrollment after a failed install, and waits for a fresh check-in offering %j', async (offered, said) => {
     await enrolledBeforeInstall(home, URL);
     const fake = runnerDeps();
     let fail = true;
@@ -407,14 +407,14 @@ describe('runner journey (d)', () => {
         const ok = await runRunnerService(verb, args, serviceDeps);
         holdRunnerLock(fake.deps.worker!.lockDir!);
         const record = readRunnerRecord(URL, home)!;
-        await recordRunnerContact(URL, { runnerId: record.runnerId!, deploymentId: record.deploymentId! }, Date.now() + 1000, home, { offered: ['claude-code'], withheld: [] });
+        await recordRunnerContact(URL, { runnerId: record.runnerId!, deploymentId: record.deploymentId! }, Date.now() + 1000, home, { offered, withheld: [] });
         return ok;
       } };
     expect(await run(['--runner', URL, '--runner-service', 'install', '--yes'], deps)).toBe(2);
     expect(readRunnerRecord(URL, home)?.runnerId).toBe('rn_setup_enrolled');
     expect(await run([], deps)).toBe(0);
     expect(installs).toBe(2);
-    expect(lines.join('\n')).toContain('Runner offering claude-code');
+    expect(lines.join('\n')).toContain(said);
   });
 
   it('rejects an old offer from before service installation', async () => {
@@ -422,7 +422,7 @@ describe('runner journey (d)', () => {
     await recordRunnerContact(URL, { runnerId: record.runnerId, deploymentId: record.deploymentId }, 1, home, { offered: ['claude-code'], withheld: [] });
     const fake = runnerDeps();
     expect(await run(['--runner', URL, '--runner-service', 'install', '--yes'], fake.deps)).toBe(2);
-    expect(errors.join('\n')).toContain('No current runner offer');
+    expect(errors.join('\n')).toContain('The runner has not checked in');
     expect(lines.join('\n')).not.toContain('Runner offering');
   });
 

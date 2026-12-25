@@ -266,12 +266,19 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
       const threshold = state.installed && state.serving !== null && state.serving.startedAt > 0
         ? Math.max(fs.statSync(state.unitFile).mtimeMs, state.serving.startedAt * 1000) : Infinity;
       const offer = record?.lastOffer;
-      add('runner.offer', offer && offer.observedAt >= threshold && offer.offered.length > 0 ? 'complete' : 'incomplete',
-        offer === undefined ? 'none' : offer.observedAt < threshold ? 'historical' : `offered ${offer.offered.join(', ') || 'none'}; observed ${new Date(offer.observedAt).toISOString()}`);
+      const fresh = offer !== undefined && offer.observedAt >= threshold;
+      // The runner is up either way: an agent signed in here, or a login of Myco's own, is the person's to give, now or later.
+      const nobody = fresh && offer.offered.length === 0;
+      add('runner.offer', fresh && !nobody ? 'complete' : 'incomplete', nobody ? noAgentHere(url)
+        : offer === undefined ? 'none' : !fresh ? 'historical' : `offered ${offer.offered.join(', ')}; observed ${new Date(offer.observedAt).toISOString()}`, undefined, nobody);
     });
   }
   return facts;
 }
+
+/** What a runner with no agent signed in still needs. */
+export const noAgentHere = (url: string): string =>
+  `No coding agent is signed in here for Myco's work. Sign in to one on this machine (for Claude Code: run claude, then /login), or give Myco a login of its own in Settings → Agents: ${url}/settings`;
 
 function observeSetupRunners(home: string) {
   const runners = listRunnerRecordsResult(home);

@@ -8,6 +8,7 @@ import { assertWranglerReady, operationWranglerRunner, installWrangler, listAcco
 import { BUNDLED_WORKER_NODE, BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import type { CommandResult, CommandRunner, RunOptions } from '@myco/server/runner.js';
 import { run } from '@myco/cli/setup.js';
+import { run as server } from '@myco/cli/server.js';
 import { installBackupCredential } from '@myco/server/backup-credential.js';
 import { saveSetupFile } from '@myco/setup/answers.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
@@ -109,6 +110,18 @@ it('installs only with setup consent and uses the pinned private tool for accoun
   expect(await resolveWrangler(h.readiness)).toMatchObject({ source: tool.source, note: expect.stringContaining('4.56.0 is older than 4.57.0') });
   h.state.external = answer(BUNDLED_WORKER_WRANGLER);
   expect((await resolveWrangler(h.readiness)).source).toContain('operator installation');
+});
+
+it('restores on a machine with no Wrangler: puts its own in place, and opens no sign-in without a terminal', async () => {
+  const h = host();
+  h.state.loggedIn = false;
+  const [previous, printed, exit] = [process.env.MYCO_HOME, spyOn(console, 'error').mockImplementation(() => {}), spyOn(process, 'exit').mockImplementation(() => { throw new Error('refused'); })];
+  process.env.MYCO_HOME = h.home;
+  try {
+    await server(['restore', '--target', 'cloudflare', '--from', path.join(h.home, 'backup'), '--new-credentials', '--new-signin', '--account-id', 'a'.repeat(32), '--yes'], { runner: h.runner }).catch(() => {});
+    expect(h.calls.filter(call => call.command.startsWith('npm'))).toHaveLength(1);
+    expect(h.calls.some(call => call.args.includes('login'))).toBe(false);
+  } finally { printed.mockRestore(); exit.mockRestore(); if (previous === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = previous; }
 });
 
 it('keeps failed installs unpublished and reports other version failures in Wrangler’s words', async () => {
