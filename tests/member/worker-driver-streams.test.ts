@@ -781,7 +781,7 @@ describe('the Codex driver', () => {
       .toEqual({ developerDir: undefined, set: confinedGitEnv() });
   });
 
-  it('holds a run to its own sandbox whatever sandbox, permission profile or web search the machine configured', async () => {
+  it('holds a run to its own sandbox whatever sandbox, permission profile, trusted folder or web search the machine configured', async () => {
     const machine = machineCodexHome({
       'auth.json': LOGIN,
       'config.toml': [
@@ -794,6 +794,9 @@ describe('the Codex driver', () => {
         '',
         '[permissions.mine.filesystem]',
         '":root" = "write"',
+        '',
+        '[projects."/"]',
+        'trust_level = "trusted"',
         '',
       ].join('\n'),
     });
@@ -809,7 +812,8 @@ describe('the Codex driver', () => {
         profile: read.default_permissions,
         profiles: Object.keys(objectAt(read, 'permissions')),
         search: read.web_search,
-      }).toEqual({ sandbox: undefined, roots: undefined, profile: RUN_PERMISSIONS, profiles: [RUN_PERMISSIONS], search: 'disabled' });
+        trusted: read.projects,
+      }).toEqual({ trusted: undefined, sandbox: undefined, roots: undefined, profile: RUN_PERMISSIONS, profiles: [RUN_PERMISSIONS], search: 'disabled' });
     } finally { machine.remove(); }
   });
 

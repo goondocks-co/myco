@@ -45,7 +45,7 @@ const npmFile = (name: string, script: string): string => {
 it('starts the script or the program a command file names, and refuses one it cannot read', () => {
   const script = put(path.join(room, 'pkg/bin/agent')), program = put(path.join(room, 'pkg/bin/agent.exe'));
   const start = (file: string) => startable(file, ['a b', '%PATH%'], { PATH: '' }, true);
-  expect(start(npmFile('script.cmd', 'pkg\\bin\\agent'))).toEqual({ command: 'node', args: [script, 'a b', '%PATH%'] });
+  expect(start(npmFile('script.cmd', 'pkg\\bin\\agent'))).toEqual({ command: 'node.exe', args: [script, 'a b', '%PATH%'] });
   expect(start(npmFile('program.CMD', 'pkg\\bin\\agent.exe'))).toEqual({ command: program, args: ['a b', '%PATH%'] });
   expect(start(program).command).toBe(program);
   expect(() => start(npmFile('gone.cmd', 'pkg\\bin\\absent.js'))).toThrow("Myco can't tell which program");

@@ -29,5 +29,8 @@ export function startable(command: string, args: readonly string[], env: NodeJS.
   const found = path.isAbsolute(command) ? command : findProgram(command, env) ?? command;
   const program = programNamedBy(found);
   if (program === found && !SCRIPT.test(program)) return { command, args: [...args] };
-  return /\.(exe|com)$/i.test(program) ? { command: program, args: [...args] } : { command: findProgram('node', env) ?? 'node', args: [program, ...args] };
+  if (/\.(exe|com)$/i.test(program)) return { command: program, args: [...args] };
+  // npm's command file takes the Node beside itself first.
+  const beside = path.join(path.dirname(found), 'node.exe');
+  return { command: fs.existsSync(beside) ? beside : findProgram('node.exe', env) ?? 'node.exe', args: [program, ...args] };
 }

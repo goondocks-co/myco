@@ -144,9 +144,14 @@ export async function stopGroup(child: ChildProcess, graceMs: number = STOP_GRAC
   const closed = CLOSED.get(child) ?? Promise.resolve();
   const gone = (): boolean => (GROUPS ? !groupAlive(pid) : child.exitCode !== null || child.signalCode !== null);
   // An agent npm installed is a script that starts the real program: the script ended alone leaves the program at work.
-  if (!GROUPS && !gone()) await endWindowsTree(pid);
+  if (!GROUPS) await endTree(pid, gone);
   await signalUntil(gone, (signal) => { signalGroup(pid, signal, (sent) => { child.kill(sent); }); }, graceMs);
   await Promise.race([closed, pause(graceMs)]);
+}
+
+/** End the whole tree on Windows, asked twice: once its first process is gone, nothing names the rest. */
+async function endTree(pid: number, gone: () => boolean): Promise<void> {
+  if (!gone() && await endWindowsTree(pid) !== 'ended' && !gone()) await endWindowsTree(pid);
 }
 
 /** SIGTERM, then SIGKILL to what is left once `graceMs` has passed. */
@@ -162,5 +167,7 @@ async function signalUntil(gone: () => boolean, send: (signal: NodeJS.Signals) =
  * End the group `pid` leads where another process started it. `ours` is asked just before each signal, which is sent
  * only where it says the number still names the caller's own group.
  */
-export const endGroup = (pid: number, ours: () => boolean): Promise<void> =>
-  signalUntil(() => !groupAlive(pid), (signal) => { if (ours()) signalGroup(pid, signal); }, STOP_GRACE_MS);
+export async function endGroup(pid: number, ours: () => boolean): Promise<void> {
+  if (!GROUPS) await endTree(pid, () => !groupAlive(pid) || !ours());
+  await signalUntil(() => !groupAlive(pid), (signal) => { if (ours()) signalGroup(pid, signal); }, STOP_GRACE_MS);
+}

@@ -250,9 +250,12 @@ export async function codexSandboxHolds(installed: string, env: NodeJS.ProcessEn
   if (known !== undefined && (known.holds || Date.now() - known.at < SANDBOX_RETRY_MS)) return known.holds;
   const program = startable(installed, ['-c', `windows.sandbox=${WINDOWS_SANDBOX}`, '-c', `default_permissions=${RUN_PERMISSIONS}`,
     '-c', `permissions.${RUN_PERMISSIONS}.filesystem.:minimal=read`, 'sandbox', '--', 'cmd', '/c', 'exit', '0'], env);
+  // Asked with no settings of the person's, as a run drops those that would change the answer.
+  const home = nodeFs.mkdtempSync(join(tmpdir(), 'myco-codex-'));
   const holds = await new Promise<boolean>((resolve) => {
-    execFile(program.command, program.args, { env, timeout: SANDBOX_PROBE_TIMEOUT_MS }, (error) => { resolve(error === null); });
+    execFile(program.command, program.args, { env: { ...env, CODEX_HOME: home }, timeout: SANDBOX_PROBE_TIMEOUT_MS }, (error) => { resolve(error === null); });
   });
+  try { nodeFs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); } catch { /* an empty temporary folder */ }
   sandboxed.set(key, { holds, at: Date.now() });
   return holds;
 }
@@ -509,6 +512,8 @@ function runConfig(spec: LaunchSpec, harness: Harness, installed: string | null,
   // own sandbox settings are dropped rather than left beside it.
   delete machine.sandbox_mode;
   delete machine.sandbox_workspace_write;
+  // A folder the person trusts lends its own settings file to whatever runs below it, and that file could open the run's sandbox.
+  delete machine.projects;
   machine.default_permissions = RUN_PERMISSIONS;
   if (process.platform === 'win32') machine.windows = { ...recordOf(machine.windows), sandbox: WINDOWS_SANDBOX };
   const source = spec.sourceReadOnly === true;
