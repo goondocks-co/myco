@@ -40,15 +40,34 @@ Every key expires. A year is the default; you can choose anything from one day t
 a year, both when you add a key and when you replace one. Replacing a key ends
 the old one the same instant.
 
+## Connect a remote MCP client
+
+Use the `/mcp` address shown in the key dialog. For a client that asks for an HTTP
+header, send the following line with your project key in place of `<key>`.
+
+```http
+Authorization: Bearer <key>
+```
+
+The header name is `Authorization`. Its value is `Bearer <key>`, including one
+space after `Bearer`. Myco shows the complete value when you create the key.
+A bare key in this header is refused.
+
 ## Connect GitHub Copilot code review
 
-Copilot reads its MCP configuration from your repository settings, not from a
-file in the repository. Add Myco as a remote HTTP server and pass the key as a
-header. Copilot supplies secrets whose names begin with `COPILOT_MCP_`, and a
-header is one secret or fixed text, not a mix. So the secret holds the whole
-header value: the word `Bearer`, a space, then the key. Myco shows that value,
-ready to copy, when it makes the key. Store it as an Agents secret named, for
-example, `COPILOT_MCP_MYCO_AUTH`.
+In your GitHub repository settings, create an **Agents secret** with these fields.
+
+| Field | What to enter |
+|---|---|
+| Name | `COPILOT_MCP_MYCO_AUTH` |
+| Value | `Bearer <key>` (paste the complete value from Myco) |
+
+Copilot sends the secret as the entire header value. Leave `Authorization:`
+out of the secret and include `Bearer` only once, in the secret itself.
+
+Add the following remote HTTP server in your repository’s MCP settings.
+Replace the example URL with your Myco address and keep the secret reference
+as shown.
 
 ```json
 {
