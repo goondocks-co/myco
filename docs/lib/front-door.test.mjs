@@ -19,7 +19,11 @@ void test('homepage links and guide cards resolve to published pages or its own 
       assert.ok(slugs.includes(page.slice(1)), `published target: ${href}`);
     else if (anchor) assert.ok(ids.has(anchor), `homepage section: ${href}`);
   }
-  for (const slug of slugs) assert.ok(links.includes(`/${slug}`), `guide card: ${slug}`);
+  for (const slug of slugs) assert.equal(links.includes(`/${slug}`), slug !== 'upgrade', `guide card: ${slug}`);
+  const paths = homepage.match(/<div class="paths">([\s\S]*?)<\/div>/)[1];
+  assert.deepEqual([...paths.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [
+    '/quickstart', '/self-hosting', '/external-agents',
+  ]);
 });
 
 void test('the LLM index covers every published guide', () => {

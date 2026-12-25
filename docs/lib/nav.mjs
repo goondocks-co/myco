@@ -5,7 +5,7 @@ export const NAV = [
       {
         slug: 'start',
         title: 'Choose a starting point',
-        summary: 'Join a team, run a server or move existing work.',
+        summary: 'Join a team, run a server or connect a bot.',
       },
       { slug: 'quickstart', title: 'Join a team', summary: 'Connect a machine and see your first session.' },
       {
@@ -13,7 +13,11 @@ export const NAV = [
         title: 'Run your own Myco',
         summary: 'Choose this machine or Cloudflare and finish setup.',
       },
-      { slug: 'upgrade', title: 'Move from 1.4', summary: 'Preserve history and check the cutover.' },
+      {
+        slug: 'external-agents',
+        title: 'Connect a bot or cloud agent',
+        summary: 'Give a bot or code reviewer access to one project through MCP.',
+      },
     ],
   },
   {
@@ -39,11 +43,6 @@ export const NAV = [
         title: 'Tools and skills',
         summary: 'Search, follow a source and record a finding.',
       },
-      {
-        slug: 'external-agents',
-        title: 'Bots and cloud agents',
-        summary: 'Connect bots and hosted reviewers to one project through remote MCP.',
-      },
     ],
   },
   {
@@ -56,6 +55,12 @@ export const NAV = [
         summary: 'Separate server, project and machine choices.',
       },
       { slug: 'updates', title: 'Update Myco', summary: 'Update a member, runner or server.' },
+      {
+        slug: 'upgrade',
+        title: 'Move from 1.4',
+        summary: 'Preserve history and check the cutover.',
+        docsOnly: true,
+      },
       {
         slug: 'recovery',
         title: 'Back up and restore',

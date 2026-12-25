@@ -62,6 +62,7 @@ function directory(currentSlug) {
     ({ group, items }) => `<section>
     <h3>${escText(group)}</h3>
     ${items
+      .filter((item) => currentSlug || !item.docsOnly)
       .map(
         ({
           slug,

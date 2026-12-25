@@ -22,6 +22,7 @@ void test('sets canonical and raw-markdown alternate', () => {
 
 void test('renders the sidebar with all guides and marks the current page active', () => {
   assert.match(page, /href="\/agents"/);
+  assert.match(page, /href="\/upgrade"/);
   assert.match(page, /href="\/quickstart" aria-current="page"/);
 });
 

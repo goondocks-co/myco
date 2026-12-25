@@ -2,6 +2,7 @@ export interface NavItem {
   slug: string;
   title: string;
   summary: string;
+  docsOnly?: boolean;
 }
 export interface NavGroup {
   group: string;

@@ -10,10 +10,6 @@ Myco brings the reasoning behind code changes into the next coding session or re
 
 [Run your own Myco](self-hosting.md). Choose a local server for work on one machine or Cloudflare for a shared address that other machines and cloud agents can reach.
 
-## I already use Myco 1.4
-
-[Read the migration steps](upgrade.md#upgrading-from-myco-14) before replacing the binary. Back up your history and allow time to finish sign-in and cutover. Already on 2.0? [Update Myco](updates.md).
-
 ## I’m connecting a bot or a cloud reviewer
 
 Use the [remote MCP server](external-agents.md) with a project access key. An MCP connection alone doesn’t capture sessions.
@@ -23,3 +19,7 @@ Use the [remote MCP server](external-agents.md) with a project access key. An MC
 - Check [agent compatibility](agents.md) and [platforms](architecture/platform-packages.md). Setup changes the global configuration of supported agents.
 - Review [who can see your work](access.md). Joining may import earlier sessions.
 - To have Myco curate decisions in the background, [register a runner](runners.md) and enable [scheduled learning](how-myco-learns.md#when-it-runs). You can capture sessions without a runner.
+
+## I already use Myco 1.4
+
+[Read the migration steps](upgrade.md#upgrading-from-myco-14) before replacing the binary. Back up your history and allow time to finish sign-in and cutover. Already on 2.0? [Update Myco](updates.md).
