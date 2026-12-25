@@ -1,7 +1,7 @@
 // docs/lib/links.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rewriteLink, rewriteHtmlLinks } from './links.mjs';
+import { rewriteLink, rewriteHtmlLinks, rewriteMarkdownLinks } from './links.mjs';
 
 void test('same-dir .md link becomes a clean root URL', () => {
   assert.equal(rewriteLink('groves.md', 'quickstart'), '/groves');
@@ -27,6 +27,12 @@ void test('outside-the-docs-tree .md becomes a GitHub blob URL', () => {
     rewriteLink('../../AGENTS.md#actors-and-boundaries', 'architecture/actors-and-boundaries'),
     'https://github.com/goondocks-co/myco/blob/main/AGENTS.md#actors-and-boundaries',
   );
+});
+
+void test('raw guides link to repository files on GitHub and keep guide links relative', () => {
+  const md = '[Rules](../../AGENTS.md#actors) and [Tools](../agent-tools.md)';
+  assert.equal(rewriteMarkdownLinks(md, 'architecture/actors-and-boundaries'),
+    '[Rules](https://github.com/goondocks-co/myco/blob/main/AGENTS.md#actors) and [Tools](../agent-tools.md)');
 });
 
 void test('external and anchor links pass through', () => {

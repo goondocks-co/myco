@@ -5,29 +5,53 @@ const escText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>
 const escAttr = (s) => escText(s).replace(/"/g, '&quot;');
 const repo = 'https://github.com/goondocks-co/myco';
 
+export const site = 'https://myco.sh/';
+const socialImage = site + 'assets/myco-hero-wide.jpg';
+
+function siteIdentity(description) {
+  const publisher = { '@id': site + '#organization' };
+  const graph = [
+    { ...publisher, '@type': 'Organization', name: 'Goondocks Consulting LLC', url: 'https://goondocks.co/', sameAs: ['https://github.com/goondocks-co'] },
+    { '@type': 'WebSite', '@id': site + '#website', name: 'Myco', url: site, description, publisher },
+    {
+      '@type': 'SoftwareSourceCode', '@id': site + '#software', name: 'Myco', url: site,
+      description, publisher, codeRepository: repo, license: 'https://www.apache.org/licenses/LICENSE-2.0',
+    },
+  ];
+  const json = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replaceAll('<', '\\u003c');
+  return `<script type="application/ld+json">${json}</script>`;
+}
+
 export function layout({ slug = '', title, description, content, missing = false }) {
-  const canonical = 'https://myco.sh/' + slug;
-  const pageTitle = escText(title) + ' — Myco';
+  const canonical = site + slug;
+  const pageTitle = escAttr(title) + ' — Myco';
+  const summary = escAttr(description);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${pageTitle}</title>
-<meta name="description" content="${escAttr(description)}">
+<meta name="description" content="${summary}">
 ${
   missing
     ? '<meta name="robots" content="noindex">'
-    : `<link rel="canonical" href="${canonical}">
+    : `<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="${canonical}">
 <meta property="og:url" content="${canonical}">`
 }
-${slug ? `<link rel="alternate" type="text/markdown" href="/${slug}.md" title="Markdown source">` : ''}
+${slug ? `<link rel="alternate" type="text/markdown" href="/${slug}.md" title="Markdown source">` :
+    missing ? '' : `<link rel="alternate" type="text/plain" href="${site}llms.txt" title="Myco documentation index">
+${siteIdentity(description)}`}
 <meta property="og:type" content="${slug ? 'article' : 'website'}">
 <meta property="og:site_name" content="Myco">
-<meta property="og:title" content="${escAttr(title)} — Myco">
-<meta property="og:description" content="${escAttr(description)}">
-<meta property="og:image" content="https://myco.sh/assets/myco-hero-wide.jpg">
+<meta property="og:title" content="${pageTitle}">
+<meta property="og:description" content="${summary}">
+<meta property="og:image" content="${socialImage}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${pageTitle}">
+<meta name="twitter:description" content="${summary}">
+<meta name="twitter:image" content="${socialImage}">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon-sage.svg">
 <link rel="stylesheet" href="/colors_and_type.css">
 <link rel="stylesheet" href="/site.css">
@@ -89,7 +113,7 @@ export function renderHome(source) {
     .replace('<!-- paths -->', `<div class="paths">${paths}</div>`)
     .replace('<!-- directory -->', `<div class="groups">${directory()}</div>`);
   return layout({
-    title: 'Build in parallel. Keep the why',
+    title: 'Shared project memory for coding agents and teams',
     description:
       'Myco turns decisions from coding sessions into shared project knowledge that people, bots and cloud agents can search and verify.',
     content: `<main>${body}</main>`,
@@ -104,7 +128,7 @@ export function renderIndex(intro) {
       ({ group, items }) =>
         `## ${group}\n\n` +
         items
-          .map(({ title, slug, summary }) => `- [${title}](https://myco.sh/${slug}.md) — ${summary}`)
+          .map(({ title, slug, summary }) => `- [${title}](${site}${slug}.md) — ${summary}`)
           .join('\n'),
     ).join('\n\n') +
     '\n'
