@@ -76,7 +76,7 @@ export async function listDecisions(db: RelationalStore, ask: Parameters<typeof 
   const page = (await newestRecords(db, ask)).map((row) => ({ ...row, items: JSON.parse(row.items) as DecisionItemRecord[] }));
   const wanted = page.flatMap((row) => [...(row.subject === null ? [] : [['spore', row.project_id, row.subject, null]]), ...row.items.map((item) => [item.kind, row.project_id, item.id, item.doc ?? null])]);
   const found = new Map((await rows(db, titles.bind(JSON.stringify(wanted)))).map((row) => [JSON.stringify([row.kind, row.project_id, row.id, row.doc]), row.title]));
-  const titleOf = (kind: string, project: string, id: string, doc: number | null = null): string | null => found.get(JSON.stringify([kind, project, id, doc]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) ?? null;
+  const titleOf = (kind: string, project: string, id: string, doc: number | null = null): string | null => found.get(JSON.stringify([kind, project, id, doc]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) || null;
   return page.map((row) => ({
     id: row.id, projectId: row.project_id, at: row.decided_at, use: row.use, provider: row.provider, model: row.model, acted: row.acted === 1, verdict: row.verdict, pick: row.pick,
     about: row.subject === null ? { spore: null, text: row.question } : { spore: row.subject, text: titleOf('spore', row.project_id, row.subject) },

@@ -128,7 +128,8 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
         search.fallback = 'provider_unavailable';
       }
     }
-    const moved = request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, request.query, now);
+    // A search across Projects is words alone, as its page says: no text leaves for a model, and there is no one Project to list a decision under.
+    const moved = surface === 'project' && request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, request.query, now);
     if (request.sections) knowledgeFirst(window);
     // Only a stored ranking keeps a decision model's order for the pages after this one.
     if (moved) return continueWindow(walk, { search_id: crypto.randomUUID(), round: 0, asof: now, entries: window.entries, kinds: window.kinds, scores: window.scores }, 0);

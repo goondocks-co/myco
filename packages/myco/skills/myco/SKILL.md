@@ -82,7 +82,7 @@ myco_spores { "op": "obsolete", "id": "<spore id>", "project": "<project id>",
 
 ## With an access key
 
-A reviewer or bot connected with an access key reaches one project, so `project` is optional. It reads with the tools above, and saves and supersedes with `myco_spores_write`. It holds no Myco session: leave out `session_id`, which is refused, and cite the pull request or commit instead. Where `myco_spores_write` is not offered, the connection only reads.
+A reviewer or bot connected with an access key reaches one project, so `project` is optional. It reads with the tools above, and saves with `myco_spores_write`, which also supersedes a spore this key saved earlier. A spore someone else saved stays as it is, even when yours says it better. It holds no Myco session: leave out `session_id`, which is refused, and cite the pull request or commit instead. Where `myco_spores_write` is not offered, the connection only reads.
 
 ```
 myco_spores_write { "op": "save", "type": "gotcha", "content": "<finding and evidence>",

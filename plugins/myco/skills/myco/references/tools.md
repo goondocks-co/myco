@@ -2,6 +2,8 @@
 
 Eight tools. Every one takes `project` — a project id or the repository's git remote. Reads fall back to the credential's own project; writes without it are refused.
 
+**Connected with an access key?** You have fewer: `myco_search`, `myco_cortex` with `instructions`, `list` and `get` of `myco_plans`, `myco_sessions`, `myco_skills` and `myco_spores`, and `myco_spores_write` to save and supersede. `project` is optional for you, sessions come as summaries, and the rest of this page is not offered.
+
 ## myco_search
 
 One argument that matters: `query`. Returns ranked hits across spores, plans, sessions and conversation cards (one turn of a session), each with an id and a one-line preview.
@@ -42,7 +44,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 
 Writes need `project`. Pass the current `session_id` when there is one; member spore writes are accepted without it. Explicit PR/commit provenance is optional for members. `save` and `consolidate` also need an actionable `agent_line` of at most 158 characters: the situation in plain words, then the guidance. A line carrying a file path, flag or code symbol is refused; keep those in `content`. `type` names the kind of observation — `gotcha`, `decision` and the rest of the vocabulary the schema lists.
 
-An external agent with a per-project access key reaches `list` and `get` here, and `save` and `supersede` through `myco_spores_write`, and nothing else. Its writes are attributed to the key rather than to a person.
+An external agent with a per-project access key reaches `list` and `get` here, and `save` and `supersede` through `myco_spores_write`, and nothing else. It supersedes only spores it saved itself; for any other the answer is `spore_id not found`. Its writes are attributed to the key rather than to a person.
 
 ## myco_plans
 

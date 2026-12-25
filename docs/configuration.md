@@ -41,7 +41,7 @@ An entry reads **Not tried yet** until it has been tested or has done a job. A l
 
 Myco makes some small judgments with a decision model: a small, fast model that answers a yes-or-no question about a text. Two are made this way, each with its own switch. Until you choose, both are on only where a **TypeSafe key** is stored.
 
-- **Put the best search result first**: when you or an agent searches, Myco checks the first 20 results and moves up the ones that answer the question.
+- **Put the best search result first**: when you or an agent searches, Myco checks the first 20 results (10 when Clef is asked) and moves up the ones that answer the question. A search across every project matches words only and is not checked.
 - **Spot a note that is already there**: when an agent saves a note, Myco says which of the closest notes already says the same thing. It never changes or removes a note.
 
 Under each switch is what it did in the last 24 hours, and how it did when it was tested.
