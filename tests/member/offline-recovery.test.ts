@@ -31,6 +31,7 @@ import { refreshDue, refreshMembership } from '@myco/member/refresh.js';
 import { readRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
 import { emptySessionState, readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
+import { shipSession } from '@myco/member/import.js';
 import { shipTranscriptSegments, transcriptPointerFor } from '@myco/member/transcript.js';
 import { ServerClient } from './helpers/env-client.js';
 import { SEND_FLOOR_BYTES } from '@myco/member/constants.js';
@@ -652,6 +653,10 @@ describe('the backlog walk', () => {
     expect(await shipTranscriptSegments(ctx, spool, client, budget)).toEqual({ shipped: 0, endedBy: 'oversize' });
     expect(spool.readLatch()).toBeNull();
     expect(spool.sendLimit()).toBe(SEND_FLOOR_BYTES);
+    // An import of it tries again rather than ending there.
+    carries = 1_000_000;
+    const candidate = { agent: 'claude-code', sessionId: 'sess-c', transcriptId: 'unused', filePath: file, root: mycoHome, sizeBytes: fs.statSync(file).size, modifiedAt: Date.now(), headHash: null };
+    expect(await shipSession(candidate, 0, client, spool, 'machine_1', Date.now, { budget })).toBe('retry');
   });
 
   it('never uploads a transcript refused for good again, not even from its own session\'s turn end', async () => {

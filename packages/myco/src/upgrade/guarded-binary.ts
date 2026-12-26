@@ -207,7 +207,7 @@ async function performBinaryUpdate(
     const target = options.targetVersion ?? null;
     const bounds = options.source || options.aheadOfServer ? [] : servedBounds(home, runnerState.servers, (deps.now ?? Date.now)());
     const heldBack = (version: string): BinaryUpdateOutcome => ({ kind: caller === 'manual' ? 'failed' : 'skipped',
-      reason: heldReleaseWords(version, holdingServer(version, bounds)!, `myco update${target === null ? '' : ` ${target}`} --ahead-of-server`) });
+      reason: heldReleaseWords(version, holdingServer(version, bounds)!, `myco update${target === null ? '' : ` ${target}`}${options.channel === undefined ? '' : ` --channel ${options.channel}`} --ahead-of-server`) });
     if (target !== null && holdingServer(target, bounds) !== undefined) return heldBack(target);
     let held: string | undefined;
     const fetchReleases = bounds.length === 0 || target !== null ? deps.fetchReleases : async () => {

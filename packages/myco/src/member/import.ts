@@ -568,13 +568,13 @@ export async function shipSession(
   for (const refusal of refusals) opts.onRefusal?.(refusal.serverCode ?? refusal.code, refusal.reason);
   if (drained.endedBy === 'retired') return 'retired';
   if (refusals.length > 0) return 'refused';
-  if (drained.endedBy !== 'drained') return drained.endedBy;
+  if (drained.endedBy !== 'drained') return importEnd(drained.endedBy);
 
   const result = await shipTranscriptSegments(ctx, spool, client, budget, { now, machineId, headHash: candidate.headHash ?? undefined });
   for (const refusal of importRefusals(spool.readRefused().entries, seen, sessionId, result.endedBy)) opts.onRefusal?.(refusal.serverCode ?? refusal.code, refusal.reason);
   const sent = readSessionState(spool.dir, sessionId).transcript;
   if (result.endedBy === 'done' && sent?.path === filePath && sent.nextOffset < size) return result.shipped === 0 ? 'replaced' : 'cut';
-  return result.endedBy;
+  return importEnd(result.endedBy);
 }
 
 /** The longest one wait between passes lasts, whatever the Deployment asks. */
@@ -659,6 +659,9 @@ export function observedFetch(fetchImpl: FetchLike, opts: { signal?: AbortSignal
     lastCause: () => cause,
   };
 }
+
+/** How an import reads the end of a send: what was too large for the connection is sent again, smaller where it can be cut. */
+export const importEnd = <T extends string>(end: T): Exclude<T, 'oversize'> | 'retry' => end === 'oversize' ? 'retry' : end as Exclude<T, 'oversize'>;
 
 /** Whether a pass stopped on an answer that a later pass can get past. */
 export const endedOnRetry = (report: ImportReport): boolean => report.projects.some((p) => p.endedBy === 'retry');

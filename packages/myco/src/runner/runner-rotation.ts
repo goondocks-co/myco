@@ -161,8 +161,10 @@ export function runnerRenewer(serverUrl: string, options: RotationOptions & { no
   return async (force, signal) => {
     if (!force && now() < quietUntil) return 'not-due';
     const report = await rotateRunnerCredential(serverUrl, { ...options, force, signal });
-    if (report.status === 'retry' || report.record?.pending?.kind === 'register') quietUntil = now() + RETRY_BACKOFF_MS;
+    const replacing = report.record?.pending?.kind === 'register';
+    if (report.status === 'retry' || replacing) quietUntil = now() + RETRY_BACKOFF_MS;
     if (report.detail !== undefined && report.status !== 'too-early') options.notify?.(`credential rotation ${report.status}: ${report.detail}`);
-    return report.status;
+    // A refused credential whose replacement is still open is not finished: the approval that replaces it may just have ended it.
+    return force && replacing && report.status === 'not-due' ? 'retry' : report.status;
   };
 }

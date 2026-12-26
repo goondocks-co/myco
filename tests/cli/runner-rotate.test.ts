@@ -66,6 +66,8 @@ describe('runner credential rotation', () => {
     expect(await renew(false)).toBe(status);
     expect(await renew(false)).toBe('not-due');
     expect(asked).toEqual([['/auth/runner/poll', { device_code: DEVICE }]]);
+    // A runner the server has just refused keeps waiting for the replacement; it does not end.
+    expect(await renew(true)).toBe('retry');
     expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: FIRST, pending: staged });
   });
 

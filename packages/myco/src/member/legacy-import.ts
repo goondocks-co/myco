@@ -56,7 +56,7 @@ import {
   type EnvelopeContext, type OutboundEvent,
 } from './envelope.js';
 import {
-  observedFetch, paced, pause, retryVerdict, retryWaitMs, shipSession, transcriptCandidate, IMPORT_MAX_PASSES, IMPORT_WAIT_CAP_MS, SERVER_FAULT_RETRIES,
+  importEnd, observedFetch, paced, pause, retryVerdict, retryWaitMs, shipSession, transcriptCandidate, IMPORT_MAX_PASSES, IMPORT_WAIT_CAP_MS, SERVER_FAULT_RETRIES,
   type Candidate,
 } from './import.js';
 import { LEGACY_RECONCILIATION_VERSION, LegacyLedger, type ContentSource } from './legacy-ledger.js';
@@ -1063,7 +1063,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       throw new ServerTooOld(`${report.serverUrl} refused ${version.kind} (${version.code}: ${version.reason}); update the Deployment before importing a 1.4 vault`);
     }
     if (drained.endedBy === 'drained' && refused.length === 0) return undefined;
-    return { endedBy: drained.endedBy === 'drained' ? undefined : drained.endedBy, refused };
+    return { endedBy: drained.endedBy === 'drained' ? undefined : importEnd(drained.endedBy), refused };
   }
 }
 

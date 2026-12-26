@@ -888,6 +888,7 @@ it('keeps a machine that is also a runner at the release its server runs until t
   for (const targetVersion of [null, to]) {
     expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('would take no work until that server is updated') });
   }
+  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco update --channel alpha --ahead-of-server') });
   expect(stages).toBe(0);
   expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
 });
