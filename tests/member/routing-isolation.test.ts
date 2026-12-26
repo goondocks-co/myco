@@ -286,7 +286,7 @@ describe('Deployment and Project member routing', () => {
       const rootKey = rootKeyFor(root, mycoHome);
       const leaves = { 'capture.auto_join_roots': [base], 'capture.connect_roots': { [rootKey]: PROJECT } };
       const server = index === 0 ? rig.a : rig.b;
-      server.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)`, ['machine_1', 'mem_machine_1', Date.now()]);
+      server.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, folders_asked) VALUES (?, ?, ?, 1)`, ['machine_1', 'mem_machine_1', Date.now()]);
       for (const [leaf, value] of Object.entries(leaves)) server.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, ?, ?, 1, ?)`, ['machine_1', leaf, JSON.stringify(value), 'mem_machine_1']);
       cacheMachineSettings(entry.serverUrl, { leaves }, mycoHome);
       recordDefaultDeployment(entry.serverUrl, { mycoHome, replace: index !== 0 });

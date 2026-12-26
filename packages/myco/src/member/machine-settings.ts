@@ -11,7 +11,7 @@ import { MACHINE_UPDATE_HEADER, MACHINE_UPDATE_LEAVES, machineUpdateRequests, ty
 import { readAutomaticUpdatePreference, readInstallMarker, readUpdateChannelPreference } from '@myco/install/marker-reader.js';
 import { applyMachineUpdateRequests, readAppliedUpdateRequests } from './automatic-update-state.js';
 import { withFileLockSync } from '@myco/utils/lifecycle-lock.js';
-import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision, resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
+import { AUTO_JOIN_ROOTS_LEAF, DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision, resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
 import { deploymentKeyFor, deploymentsDir, machineSettingsPath } from './registry.js';
 import { ensureMemberDir, ensurePrivateFile, readPrivateJson, writePrivateFileAtomic } from './store.js';
 import { CONNECT_TIMEOUT_CAP_MS } from './constants.js';
@@ -175,10 +175,6 @@ export function machinePromptFileRoots(serverUrl: string, mycoHome: string): str
   return machineFolders('capture.prompt_file_roots', serverUrl, mycoHome);
 }
 
-/** The folders this machine captures repositories under without being asked. */
-export const AUTO_JOIN_ROOTS_LEAF = 'capture.auto_join_roots';
-/** What the Deployment answers for the folders when it has answered nothing: the value it applies to an unset leaf. */
-export const DEFAULT_AUTO_JOIN_ROOTS: readonly string[] = MACHINE_SETTING_SPECS[AUTO_JOIN_ROOTS_LEAF].default;
 /** The repositories this machine is told to connect from "Needs you", by key: a project id, or `''` for the one its remote names or one created for it. */
 export const CONNECT_ROOTS_LEAF = 'capture.connect_roots';
 
@@ -187,6 +183,8 @@ const QUIET_ROOTS_LEAF = 'capture.quiet_roots';
 
 /** What auto-join reads of a machine's settings: where it joins on its own, what it is told to connect, and what its person is never asked about. */
 export interface AutoJoinLeaves {
+  /** Whether the Deployment has said which folders these are: until it has, no folder here means nothing. */
+  foldersKnown: boolean;
   autoJoinRoots: readonly string[];
   connectRoots: Readonly<Record<string, string>>;
   quietRoots: readonly string[];
@@ -200,7 +198,8 @@ export function machineAutoJoinLeaves(serverUrl: string, mycoHome: string): Auto
   const roots = leaves[AUTO_JOIN_ROOTS_LEAF];
   const connect = leaves[CONNECT_ROOTS_LEAF];
   return {
-    autoJoinRoots: resolveMachineSetting(AUTO_JOIN_ROOTS_LEAF, roots ?? DEFAULT_AUTO_JOIN_ROOTS).effective as string[],
+    foldersKnown: roots !== undefined,
+    autoJoinRoots: resolveMachineSetting(AUTO_JOIN_ROOTS_LEAF, roots ?? []).effective as string[],
     connectRoots: resolveMachineSetting(CONNECT_ROOTS_LEAF, connect ?? {}).effective as Record<string, string>,
     quietRoots: resolveMachineSetting(QUIET_ROOTS_LEAF, leaves[QUIET_ROOTS_LEAF] ?? []).effective as string[],
     quietFolders: resolveMachineSetting(QUIET_FOLDERS_LEAF, leaves[QUIET_FOLDERS_LEAF] ?? {}).effective as Record<string, string>,
@@ -292,13 +291,18 @@ export const SETTINGS_READ_PATH = '/members/settings';
  * Ask `serverUrl` for this machine's settings and cache them during sign-in, join, cutover and helper delivery.
  * A Deployment that does not answer leaves the cache as it was; the next settings read retries.
  */
-export async function seedMachineSettings(
-  record: { serverUrl: string; token: string }, opts: { mycoHome: string; fetch?: FetchLike; budget?: RequestBudget },
-): Promise<boolean> {
+export async function seedMachineSettings(record: { serverUrl: string; token: string }, opts: SettingsRead): Promise<boolean> {
+  return (await readMachineSettings(record, opts))?.cached === true;
+}
+
+interface SettingsRead { mycoHome: string; fetch?: FetchLike; budget?: RequestBudget }
+
+/** The same read, with the leaves the Deployment says nobody has answered, or null where it did not answer. */
+export async function readMachineSettings(record: { serverUrl: string; token: string }, opts: SettingsRead): Promise<{ cached: boolean; unanswered: readonly unknown[] } | null> {
   try { assertDeploymentTokenPair(record, opts.mycoHome); }
   catch (error) {
     process.stderr.write(`[myco] member: machine settings not fetched (${(error as Error).message})\n`);
-    return false;
+    return null;
   }
   try {
     const client = new ServerClient({ serverUrl: record.serverUrl, token: record.token }, opts.fetch ?? globalThis.fetch, { mycoHome: opts.mycoHome });
@@ -311,10 +315,11 @@ export async function seedMachineSettings(
       const reason = raw.kind === 'response' ? `HTTP ${raw.status}` : raw.kind === 'timeout' ? `timeout reading ${raw.phase}` : raw.detail;
       throw new Error(reason);
     }
-    return exchange.receive({ machine: raw.json.machine });
+    const unanswered = (raw.json.machine as { unanswered?: unknown } | undefined)?.unanswered;
+    return { cached: exchange.receive({ machine: raw.json.machine }), unanswered: Array.isArray(unanswered) ? unanswered : [] };
   } catch (error) {
     process.stderr.write(`[myco] member: machine settings not fetched (${terminalText(error instanceof Error ? error.message : String(error))}); the next settings read retries.\n`);
-    return false;
+    return null;
   }
 }
 

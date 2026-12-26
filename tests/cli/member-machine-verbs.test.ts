@@ -174,7 +174,7 @@ describe('a joined member with no 1.4 vault', () => {
   it('config reads this machine\'s plan folders from the Deployment, and names the dashboard for a change (#1393)', async () => {
     const rig = await memberRig();
     join(rig);
-    rig.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_machine_1', 1)`);
+    rig.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, folders_asked) VALUES ('machine_1', 'mem_machine_1', 1, 1)`);
     rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES ('machine_1', 'capture.plan_dirs', '["docs/plans"]', 1, 'mem_machine_1')`);
     const get = await verb('config', ['get', 'capture.plan_dirs'], rig.fetch);
     expect({ answered: get.answered, stdout: get.stdout.trim() }).toEqual({ answered: true, stdout: JSON.stringify(['docs/plans'], null, 2) });

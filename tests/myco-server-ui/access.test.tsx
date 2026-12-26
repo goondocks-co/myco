@@ -326,13 +326,13 @@ describe('machines', () => {
     await waitFor(() => expect(puts).toEqual([{ path: '/api/machines/ada_5a2d54af/settings/capture.prompt_file_roots', body: { value: ['~/notes/plans'] } }]));
   });
 
-  it('offers the folders a machine captures on its own, at the default until changed, and saves only what changed', async () => {
+  it('offers the folders a machine captures on its own, and saves only what changed', async () => {
     const puts: { path: string; body: unknown }[] = [];
     let roots: string[] = ['~/Repos'];
     accessServer({ member: [credential({ id: 'mt_1aaaaaaaaaaaa', lineageRoot: 'mt_1aaaaaaaaaaaa' })] }, {
       '/api/machines/ada_5a2d54af/settings': () => Response.json({ machineId: 'ada_5a2d54af', leaves: [
         { leaf: 'capture.plan_dirs', configured: false, value: [], updatedAt: null, updatedBy: null },
-        { leaf: 'capture.auto_join_roots', configured: roots.length !== 1 || roots[0] !== '~/Repos', value: roots, updatedAt: null, updatedBy: null },
+        { leaf: 'capture.auto_join_roots', configured: true, value: roots, updatedAt: null, updatedBy: null },
         { leaf: 'capture.connect_roots', configured: false, value: {}, updatedAt: null, updatedBy: null },
       ] }),
       '/api/machines/ada_5a2d54af/settings/capture.auto_join_roots': (init) => {
@@ -423,7 +423,7 @@ describe('machines', () => {
     expect(within(connections).getByRole('button', { name: 'Remove entries that no longer apply' })).toBeTruthy();
     fireEvent.click(within(plans).getByRole('button', { name: 'Clear the stored value' }));
     await waitFor(() => expect(puts).toEqual([{ value: null, reset: true }]));
-    expect(await within(plans).findByText('The next session uses Myco’s default.')).toBeTruthy();
+    expect(await within(plans).findByText('No folder is chosen here.')).toBeTruthy();
   });
 
   it('keeps a list\'s unsaved folders when its save is refused, says so on that list, and saves the other', async () => {
@@ -432,7 +432,7 @@ describe('machines', () => {
     accessServer({ member: [credential({ id: 'mt_1aaaaaaaaaaaa', lineageRoot: 'mt_1aaaaaaaaaaaa' })] }, {
       '/api/machines/ada_5a2d54af/settings': () => Response.json({ machineId: 'ada_5a2d54af', leaves: [
         { leaf: 'capture.plan_dirs', configured: plans.length > 0, value: plans, updatedAt: null, updatedBy: null },
-        { leaf: 'capture.auto_join_roots', configured: false, value: ['~/Repos'], updatedAt: null, updatedBy: null },
+        { leaf: 'capture.auto_join_roots', configured: true, value: ['~/Repos'], updatedAt: null, updatedBy: null },
       ] }),
       '/api/machines/ada_5a2d54af/settings/capture.auto_join_roots': () => {
         puts.push('capture.auto_join_roots');

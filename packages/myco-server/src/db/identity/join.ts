@@ -28,9 +28,10 @@ const joinMember = write<[memberId: string, now: number, keyHash: string]>({
   name: 'enrollment.joinMember',
   sql: 'INSERT OR IGNORE INTO members(id,label,created_at,revoked_at,role) SELECT ?1,?1,?2,NULL,role FROM enrollment_authorities WHERE key_hash=?3',
 });
+/** A sign-in asks for the machine's capture folders, so its claim holds none until somebody answers. */
 const joinMachineClaim = write<[machineId: string, memberId: string, now: number, label: string | null]>({
   name: 'enrollment.joinMachineClaim',
-  sql: 'INSERT OR IGNORE INTO machine_claims(machine_id,member_id,claimed_at,label) SELECT ?1,?2,?3,?4',
+  sql: 'INSERT OR IGNORE INTO machine_claims(machine_id,member_id,claimed_at,label,folders_asked) SELECT ?1,?2,?3,?4,1',
 });
 const joinSpend = write<[now: number, runtime: string, keyHash: string], { id: string }>({
   name: 'enrollment.joinSpend',

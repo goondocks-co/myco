@@ -37,7 +37,7 @@ async function rig() {
   seedMemberRoleAccount(fixture.sqlite);
   const now = Date.now();
   for (const [machine, member] of [['machine_1', PRINCIPAL.id], ['machine_2', MEMBER_PRINCIPAL.id]]) {
-    fixture.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES (?, ?, ?, ?)`, [machine, member, now, `${machine}-laptop`]);
+    fixture.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, label, folders_asked) VALUES (?, ?, ?, ?, 1)`, [machine, member, now, `${machine}-laptop`]);
   }
   const admin = (await issueMemberToken(fixture.db, { memberId: PRINCIPAL.id, machineId: 'machine_1' }, now)).token;
   const member = (await issueMemberToken(fixture.db, { memberId: MEMBER_PRINCIPAL.id, machineId: 'machine_2' }, now)).token;

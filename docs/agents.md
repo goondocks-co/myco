@@ -101,7 +101,7 @@ This removes that agent's Myco hooks, tools and skill links from every settings 
 
 Myco records your prompts, the agent's replies, its tool activity and plans as you work. Joining can also import earlier sessions, within the server's capture and retention settings.
 
-Repositories under your capture folders (`~/Repos` by default) join automatically when an agent works in them. Elsewhere, use `myco member join` inside the Git repository. Change **Folders it captures** and **Extra plan folders** on your machine's page under **Settings › People and machines**.
+Repositories under your capture folders, which the machine's first sign-in asks for, join automatically when an agent works in them. Elsewhere, use `myco member join` inside the Git repository. Change **Folders it captures** and **Extra plan folders** on your machine's page under **Settings › People and machines**.
 
 When the server cannot be reached, capture waits on the machine. `myco member status` shows queued delivery and refusals; `myco member drain` delivers queued capture now.
 

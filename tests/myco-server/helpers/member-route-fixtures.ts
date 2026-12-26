@@ -252,6 +252,11 @@ export async function memberRouteFixtures(sqlite: Database, issuedAt: number, pe
       malformed: (token) => new Request('https://s/members/settings', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ leaf: 'x' }) }),
       wellFormed: (token) => new Request('https://s/members/settings', { method: 'POST', headers: memberHeaders(token), body: '{}' }),
     },
+    'POST /members/capture-folders': {
+      shape: 'persisted',
+      malformed: (token) => new Request('https://s/members/capture-folders', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ folders: ['~'] }) }),
+      wellFormed: (token) => new Request('https://s/members/capture-folders', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ folders: ['~/code'] }) }),
+    },
     'POST /members/server-updates/automatic': {
       shape: 'persisted',
       malformed: (token) => new Request('https://s/members/server-updates/automatic', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ leaf: 'x' }) }),

@@ -23,7 +23,7 @@ const files = (directory: string): string[] => fs.readdirSync(directory, { withF
 
 const flagValues: Record<string, string> = {
   '--join': 'https://setup.invalid', '--runner': 'https://setup.invalid',
-  '--project': 'proj_fixture', '--root': '/fixture/repo', '--new': 'Fixture',
+  '--capture-folder': '~/code', '--project': 'proj_fixture', '--root': '/fixture/repo', '--new': 'Fixture',
   '--runner-name': 'fixture', '--runner-service': 'skip',
   '--create': 'cloudflare', '--account-id': 'a'.repeat(32), '--url': 'https://setup.invalid',
   '--org': 'fixture-org', '--app-name': 'Fixture', '--port': '8787', '--serve': 'terminal',

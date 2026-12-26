@@ -18,6 +18,7 @@
   "member POST /import/legacy-history",
   "member POST /import/plan",
   "member POST /mcp",
+  "member POST /members/capture-folders",
   "member POST /members/credential/revoke",
   "member POST /members/harnesses/report",
   "member POST /members/link-github",

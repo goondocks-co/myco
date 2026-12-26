@@ -62,7 +62,7 @@ const FIELDS: readonly FolderField[] = [
     note: 'A repository in one of these folders is captured as soon as an agent works in it, in the project that holds its remote or a new one. A repository anywhere else waits in Needs you until it’s connected.',
     none: 'None: every repository waits in Needs you until it’s connected.',
     addLabel: 'Folder to capture',
-    placeholder: '~/Repos',
+    placeholder: '~/code',
     refusal: captureFolderRefusal,
   },
   {
@@ -137,12 +137,12 @@ function FolderList({ field, stored, folders, refusedSave, onChange, onClear }: 
       </form>
       {refused !== null && <p role="alert" className="t-small text-bad">That folder can’t be used: {refused}.</p>}
       {refusedSave !== null && <p role="alert" className="t-small text-bad">Not saved: {refusedSave}</p>}
-      {(stored.nextSource ?? stored.source) === 'default' && <p className="t-small text-muted">The next session uses Myco’s default.</p>}
+      {(stored.nextSource ?? stored.source) === 'default' && <p className="t-small text-muted">No folder is chosen here.</p>}
       {stored.reason && <p className="t-small text-muted">{stored.reason}</p>}
       {stored.application === 'pending' && <p className="t-small text-muted">This machine currently uses these folders: {asFolders(stored.effective ?? stored.appliedValue).join(', ') || 'none'}.</p>}
       {stored.configured && <StoredValue value={stored.stored ?? stored.value} />}
       {(stored.nextSource ?? stored.source) === 'invalid' && <Button variant="ghost" onClick={onClear}>Clear the stored value</Button>}
-      {(stored.nextSource ?? stored.source) === 'invalid' && <p className="t-meta text-muted">Clearing restores Myco’s default folders.</p>}
+      {(stored.nextSource ?? stored.source) === 'invalid' && <p className="t-meta text-muted">Clearing leaves this list empty.</p>}
       {stored.configured && stored.updatedAt !== null && (
         <p className="t-meta text-faint">This value was changed{changedBy === null ? '' : ` by ${changedBy}`} {agoWords(stored.updatedAt, Date.now())}.</p>
       )}

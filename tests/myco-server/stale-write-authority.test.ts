@@ -201,7 +201,7 @@ describe('a member route whose authority ended after its authorization', () => {
   it('refuses to set a machine that another member claimed after the authorization', async () => {
     const r = rig();
     try {
-      r.fixture.sqlite.run("INSERT OR REPLACE INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine_1','mem_machine_1',1)");
+      r.fixture.sqlite.run("INSERT OR REPLACE INTO machine_claims(machine_id,member_id,claimed_at,folders_asked) VALUES('machine_1','mem_machine_1',1,1)");
       r.state.change = f => { f.sqlite.run("UPDATE machine_claims SET member_id=? WHERE machine_id='machine_1'", [MEMBER]); };
       const response = await worker.fetch(new Request('https://s/api/machines/machine_1/settings/capture.plan_dirs', { method: 'PUT', body: '{"value":["docs/plans"]}',
         headers: { cookie: await ownerCookie(r.fixture.db, NOW), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });

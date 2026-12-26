@@ -25,7 +25,7 @@ import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machin
 import { readMissingMembership, recordMissingMembership } from '@myco/member/no-membership.js';
 import { kickWaitingProjects } from '@myco/member/sweep.js';
 import { appendPending, expirePending, flushPending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
-import { readRegistryEntry, registryEntryPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { machineSettingsPath, readRegistryEntry, registryEntryPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { unboundedBudget } from '@myco/member/budget.js';
@@ -255,6 +255,15 @@ describe('a hook in a repository with no connection', () => {
     expect(first.stdout).toContain('held on this machine for 7 days');
     expect(second.stdout).not.toContain('not capturing');
     expect(spawned).toHaveLength(1);
+  });
+
+  it('waits to be tried again, and reports nothing, while the folders this machine captures have never been read', async () => {
+    fs.rmSync(machineSettingsPath(SERVER_URL, mycoHome), { force: true });
+    const root = repository(path.join(base, 'Repos'), 'unread', 'https://github.com/acme/unread.git');
+    const unread = (async (input: RequestInfo | URL, init?: RequestInit) => new URL(new Request(input, init).url).pathname === '/members/settings'
+      ? new Response('', { status: 503 }) : rig.fetch(input as never, init)) as typeof fetch;
+    expect((await runAutoJoin(['--root', root], { mycoHome, fetch: unread, spawn, stdout: () => {}, stderr: () => {} }))[0]).toMatchObject({ result: 'unreachable' });
+    expect(uncaptured()).toEqual([]);
   });
 
   it('captures the first session in a folder added on the dashboard before this machine has cached it', async () => {

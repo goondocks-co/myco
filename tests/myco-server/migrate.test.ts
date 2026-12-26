@@ -10,6 +10,7 @@ import { applySchemaSteps } from './helpers/migrate.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { Retirement, SchemaStep } from '@myco-server-worker/db/schema-step.js';
 import { NEXT_RETIRED_RUNNER_HARNESSES } from '@myco-server-worker/db/schema-vNEXT-retired-runner-harnesses.js';
+import { NEXT_CAPTURE_FOLDERS } from '@myco-server-worker/db/schema-vNEXT-capture-folders.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { seededCopy, sqliteD1 } from './helpers/d1.js';
@@ -996,4 +997,17 @@ it('preserves explicit runner choices and archives the fallback list before remo
   const pending = await runnerPollRow(db, 'device');
   expect(pending?.decision).toBeNull();
   expect(sqlite.query('SELECT name FROM deployment_secrets').all()).toEqual([{ name: 'codex' }]);
+});
+
+it('keeps the folder every known machine captured under, its own choice where it made one, and gives none to a machine whose sign-in asks', async () => {
+  using sqlite = schemaSqlite({ through: NEXT_CAPTURE_FOLDERS - 1 });
+  sqlite.run("INSERT INTO members (id,label,created_at,role) VALUES ('mem','m',1,'member')");
+  sqlite.run("INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES ('unread','mem',1),('chose','mem',1),('chose_none','mem',1)");
+  sqlite.run(`INSERT INTO machine_settings (machine_id,leaf,value,updated_at,updated_by) VALUES ('chose','capture.auto_join_roots','["~/work"]',1,'mem'),('chose_none','capture.auto_join_roots','[]',1,'mem')`);
+  await applySchemaSteps(sqliteD1(sqlite));
+  // The release before this one still signs machines in while the upgrade runs, and names no answer.
+  sqlite.run("INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES ('during','mem',2)");
+  sqlite.run("INSERT INTO machine_claims (machine_id,member_id,claimed_at,folders_asked) VALUES ('new','mem',3,1)");
+  expect(sqlite.query("SELECT machine_id,value FROM machine_settings WHERE leaf='capture.auto_join_roots' ORDER BY machine_id").values())
+    .toEqual([['chose', '["~/work"]'], ['chose_none', '[]'], ['during', '["~/Repos"]'], ['unread', '["~/Repos"]']]);
 });

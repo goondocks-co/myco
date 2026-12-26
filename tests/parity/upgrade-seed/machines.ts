@@ -53,6 +53,7 @@ export async function seedMachines(target: SeedTarget, stamp: number): Promise<M
   expect(uncaptured.status).toBe(200);
   const machineSetting = await owner(target, `/api/machines/${machineId}/settings/${MACHINE_LEAF}`, { method: 'PUT', body: JSON.stringify({ value: ['docs/plans', 'notes'] }) });
   expect(machineSetting.status).toBe(200);
+  expect((await owner(target, `/api/machines/${machineId}/settings/capture.auto_join_roots`, { method: 'PUT', body: JSON.stringify({ value: ['~/code'] }) })).status).toBe(200);
   return { setting: { leaf: SETTING_LEAF, revision: await revision() }, projectLeaf: CURATION_DAILY_LIMIT_LEAF, machine: { machineId, token, rootKey } };
 }
 

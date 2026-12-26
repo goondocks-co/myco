@@ -32,6 +32,7 @@ describe('route table', () => {
     '/members/uncaptured/state', // what became of a repository the machine reported (#1547), not capture
     '/members/harnesses/report', // provisioned harness health on the machine, not session capture
     '/members/settings',      // a read of Deployment Settings
+    '/members/capture-folders', // the machine's own answer on which folders it captures
     '/members/raw-claims', '/members/ownership', '/members/ownership/transfer', '/members/roles', '/members/projects/{projectId}/members/{memberId}',
     '/members/status',        // a read of Deployment health
     '/import/plan',           // advice on what to ship; stores nothing
@@ -68,7 +69,7 @@ describe('route table', () => {
   it('answers on the credential alone on the refresh, GitHub link, member-projects, repository, member-settings and member-status routes, and admits a credential past its expiry on the refresh, self-revocation and runner rotation routes alone', () => {
     const scoped = ROUTES.filter((r) => 'scope' in r && r.scope === 'credential').map((r) => `${r.method} ${r.path}`);
     const lapsed = ROUTES.filter((r) => 'admitsLapsed' in r && r.admitsLapsed === true).map((r) => `${r.method} ${r.path}`);
-    expect({ scoped, lapsed }).toEqual({ scoped: ['POST /tokens/refresh', 'POST /members/credential/revoke', 'POST /members/link-github', 'POST /members/projects', 'POST /members/projects/resolve', 'POST /members/uncaptured', 'POST /members/uncaptured/state', 'POST /members/harnesses/report', 'POST /members/projects/list', 'POST /members/projects/by-remote', 'POST /members/settings', 'POST /members/server-updates/automatic', 'POST /members/status', 'GET /members/raw-claims', 'POST /members/raw-claims', 'GET /members/ownership', 'POST /members/ownership', 'POST /members/ownership/transfer', 'GET /members/roles', 'POST /members/roles', 'PUT /members/projects/{projectId}/members/{memberId}'], lapsed: ['POST /runners/rotate', 'POST /tokens/refresh', 'POST /members/credential/revoke'] });
+    expect({ scoped, lapsed }).toEqual({ scoped: ['POST /tokens/refresh', 'POST /members/credential/revoke', 'POST /members/link-github', 'POST /members/projects', 'POST /members/projects/resolve', 'POST /members/uncaptured', 'POST /members/uncaptured/state', 'POST /members/harnesses/report', 'POST /members/projects/list', 'POST /members/projects/by-remote', 'POST /members/settings', 'POST /members/server-updates/automatic', 'POST /members/capture-folders', 'POST /members/status', 'GET /members/raw-claims', 'POST /members/raw-claims', 'GET /members/ownership', 'POST /members/ownership', 'POST /members/ownership/transfer', 'GET /members/roles', 'POST /members/roles', 'PUT /members/projects/{projectId}/members/{memberId}'], lapsed: ['POST /runners/rotate', 'POST /tokens/refresh', 'POST /members/credential/revoke'] });
   });
 
   it('routes exactly the child segments the handler serves', async () => {

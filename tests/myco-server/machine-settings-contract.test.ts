@@ -34,7 +34,7 @@ async function rig(target: DeploymentTarget, clock: () => number = Date.now) {
     : serverEnvFromBunConfig({ sqlite: fixture.sqlite, blobDir: path.join(scratch(), 'blobs'), ...OWNER_ENV });
   const server = createServer({ now: clock, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
   const request = (request: Request) => server.handleRequest(request, env);
-  fixture.sqlite.run(`INSERT INTO machine_claims(machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_machine_1', 1)`);
+  fixture.sqlite.run(`INSERT INTO machine_claims(machine_id, member_id, claimed_at, folders_asked) VALUES ('machine_1', 'mem_machine_1', 1, 1)`);
   const { token } = await issueMemberToken(env.db, { machineId: 'machine_1', memberId: 'mem_machine_1' }, Date.now());
   const home = scratch();
   const rows = async () => {
@@ -190,7 +190,7 @@ describe('machine settings effective contract', () => {
       const r = await rig(target);
       const legacy = await r.request(memberPost(r.token, {}, '/members/settings'));
       const legacyMachine = (await legacy.json() as { machine: unknown }).machine;
-      expect(legacyMachine).toEqual({ leaves: { 'capture.plan_dirs': [], 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} } });
+      expect(legacyMachine).toEqual({ leaves: { 'capture.plan_dirs': [], 'capture.prompt_file_roots': [], 'capture.auto_join_roots': [], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} } });
       cacheMachineSettings('https://old', legacyMachine, r.home);
       expect(machineSettingsHeaders('https://old', r.home)).toMatchObject({ [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE });
       expect(machineSettingsHeaders('https://old', r.home)[MACHINE_SETTINGS_REVISION_HEADER]).toBeUndefined();

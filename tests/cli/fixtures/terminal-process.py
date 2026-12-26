@@ -28,6 +28,9 @@ try:
             break
         if not data:
             break
+        # The one question a sign-in asks is answered with Enter.
+        if b'Folders:' in data:
+            os.write(master, b'\n')
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
     sys.exit(child.wait())

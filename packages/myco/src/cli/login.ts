@@ -1,6 +1,8 @@
 import { normalizeMemberServerAddress, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { deviceLogin } from './device-login.js';
-import { machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
+import { CAPTURE_FOLDER_FLAG, captureFoldersWords, flaggedFolders, NO_CAPTURE_FOLDERS_FLAG, settleCaptureFolders } from '../setup/capture-folders.js';
+import { askOnTerminal, type Ask } from '../setup/prompt.js';
+import { seedMachineSettings } from '../member/machine-settings.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '../member/default-deployment.js';
 import { MACHINE_IDENTITY_NOTE, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { getMachineId } from '../machine-id.js';
@@ -46,16 +48,22 @@ Options:
                  with \`myco member provision\`.
   --default      Make this deployment the one new repositories join, when
                  this machine is signed in to another already.
+  --capture-folder <dir>
+                 A folder whose repositories this machine captures by itself,
+                 such as ~/code; repeat for several. Saved as this machine's
+                 setting, which the dashboard shows and changes.
+  --no-capture-folders
+                 Capture no repository by itself, without being asked.
 
 Every agent installed on this machine (Claude Code, Codex, Cursor, Grok Build, OpenCode, ...)
 is set up to capture. An agent whose settings belong to another Myco
 installation is left as it is and named.
 
-After sign-in, a git repository under your capture folders (~/Repos
-unless you change them in the dashboard) joins the deployment the first time an
+The first sign-in asks which folders hold the repositories this machine captures
+by itself. A git repository under one joins the deployment the first time an
 agent works in it: the project that already holds its remote, or a new one named
-after the folder. A repository you connect elsewhere with \`myco member join\`
-stays where you put it.
+after the folder. With no folder, or with no terminal to ask in, each repository
+waits in Needs you until you connect it, or run \`myco member join\` inside it.
 
 In a sandbox or a CI job, set MYCO_JOIN_CODE to a sandbox link instead of running
 this command. An administrator creates one for a project. The first agent session
@@ -67,7 +75,10 @@ export interface LoginDeps {
   provisionTimeoutMs?: number;
   /** Deferral leaves the agent choice unrecorded for a later provisioning step. */
   provision?: 'now' | 'defer';
+  /** Set by guided setup, which settles the capture folders and says what they are itself. */
   setupCapture?: { connectsProject: boolean };
+  /** Asks which folders to capture; defaults to the terminal, which answers nothing where there is none. */
+  ask?: Ask;
   fetch?: typeof fetch;
   now?: () => number;
   cwd?: string;
@@ -95,6 +106,7 @@ interface LoginArgs {
   root?: string;
   noAgents?: boolean;
   makeDefault?: boolean;
+  folders?: string[];
   error?: string;
 }
 
@@ -114,6 +126,12 @@ function parseArgs(args: readonly string[]): LoginArgs {
       parsed.noAgents = true;
     } else if (arg === '--default') {
       parsed.makeDefault = true;
+    } else if (arg === CAPTURE_FOLDER_FLAG || arg === NO_CAPTURE_FOLDERS_FLAG) {
+      const next = arg === CAPTURE_FOLDER_FLAG ? args[++i] : null;
+      if (next === undefined || next?.startsWith('--')) { refuse(`${arg} needs a value`); continue; }
+      const flagged = flaggedFolders(parsed.folders, next);
+      if ('refusal' in flagged) refuse(flagged.refusal);
+      else parsed.folders = flagged.folders;
     } else if (arg.startsWith('-')) {
       refuse(`unknown option ${arg.split('=')[0]}`);
     } else if (parsed.url === undefined) {
@@ -176,14 +194,15 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const answer = exchange.answer;
   recordJoinAnswer(code, answer, { mycoHome, now: deps.now?.() ?? Date.now(), machineId });
   const isDefault = recordDefaultDeployment(code.serverUrl, { mycoHome, now: deps.now?.() ?? Date.now(), replace: parsed.makeDefault });
-  // The settings the Deployment holds for this machine, cached before the first session reads them.
-  await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
-
   const pinned = chosen === null ? null : pinnedHomeLine(chosen, folder);
   if (pinned !== null) out(pinned);
   out(`Signed in to ${code.serverUrl} as ${answer.memberLabel ?? answer.memberId} (${answer.owner === true ? 'owner' : answer.role}).`);
   out(`Signed in to the wrong Myco? \`myco logout ${code.serverUrl}\` removes this machine from it.`);
-  if (!deps.setupCapture?.connectsProject) out(`  No project yet. A git repository under the folders this machine captures (${machineAutoJoinLeaves(code.serverUrl, mycoHome).autoJoinRoots.join(', ') || 'none'}) joins the first time an agent works in it, or connect one with \`myco member join\`.`);
+  // The settings the Deployment holds for this machine are cached before the first session reads them.
+  if (deps.setupCapture) await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
+  else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: deps.ask ?? askOnTerminal, folders: parsed.folders, stdout: out });
+  if (!deps.setupCapture?.connectsProject) out('  No project yet. Connect a repository with `myco member join` inside it.');
+  if (!deps.setupCapture) out(`  ${captureFoldersWords(code.serverUrl, mycoHome)}`);
   const held = readDefaultDeployment(mycoHome);
   if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join.`);
   // Provisioning is separate from sign-in and preserves other installations' settings.

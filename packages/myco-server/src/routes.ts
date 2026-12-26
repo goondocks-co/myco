@@ -10,7 +10,7 @@ import { handleCurationAnswer, handleCurationCoverage } from './api/curation.js'
 import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository';
 import { handleSetup } from './api/setup.js';
 import { handleLegacyHistory } from './api/legacy-history.js';
-import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH, SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
+import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH, SERVER_UPDATE_CONSENT_PATH, CAPTURE_FOLDERS_PATH } from '@goondocks/myco-shared/member-protocol';
 import { handleDeviceApprove, handleDeviceDeny, handleDevicePoll, handleDevicePreview, handleDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceStart } from './api/device.js';
 import { handleAgentWorkCheck, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handlePauseRunner, handleResumeRunner, handleRemoveRunner, handleRunnerDeviceApprove, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
 import {
@@ -51,7 +51,7 @@ import { handleSetTitlingBackfill, handleTitlingBackfill } from './api/titling-b
 import { handleRereadJob, handleRereadTranscripts } from './api/transcript-reread.js';
 import {
   handleDeleteSecret, handleProjectCapabilities, handleSecrets, handleSetProjectCapability,
-  handleMemberSettings, handleEnableServerUpdates, handleRepairTaskDocument, handleResetSetting, handleChooseQuickJobs, handleSetEmbedding, handlePassedOverSources, handleEmbeddingSwitch, handleStartEmbeddingSwitch, handleEstimateEmbeddingSwitch, handleCancelEmbeddingSwitch, handleResumeEmbeddingSwitch, handleSetSecret, handleSetSetting, handleSetTaskTier, handleSettings,
+  handleMemberSettings, handleEnableServerUpdates, handleSetCaptureFolders, handleRepairTaskDocument, handleResetSetting, handleChooseQuickJobs, handleSetEmbedding, handlePassedOverSources, handleEmbeddingSwitch, handleStartEmbeddingSwitch, handleEstimateEmbeddingSwitch, handleCancelEmbeddingSwitch, handleResumeEmbeddingSwitch, handleSetSecret, handleSetSetting, handleSetTaskTier, handleSettings,
 } from './api/settings.js';
 import { handleForgetUnsettledExport, handleRecoveryExportStatus, handleStartRecoveryExport } from './api/recovery.js';
 import { handleBlobRead, handleBlobUpload } from './api/blobs.js';
@@ -224,6 +224,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleMemberProjectByRemote.declaration, method: 'POST', path: PROJECT_BY_REMOTE_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberProjectByRemote },
   { authorization: handleMemberSettings.declaration, method: 'POST', path: '/members/settings', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberSettings },
   { authorization: handleEnableServerUpdates.declaration, method: 'POST', path: SERVER_UPDATE_CONSENT_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleEnableServerUpdates },
+  { authorization: handleSetCaptureFolders.declaration, method: 'POST', path: CAPTURE_FOLDERS_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleSetCaptureFolders },
   // Deployment health as a member's `myco stats` reads it: Deployment-wide facts, the credential's own stored bytes and the transcript retention window, so no Project is read or created.
   { authorization: handleMemberStatus.declaration, method: 'POST', path: '/members/status', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberStatus },
   { authorization: handleMemberRawClaimPreview.declaration, method: 'GET', path: '/members/raw-claims', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberRawClaimPreview },

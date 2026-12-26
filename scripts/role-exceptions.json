@@ -95,6 +95,11 @@
     "reason": "Sign-in steps carry the login command capture type."
   },
   {
+    "file": "packages/myco/src/setup/capture-folders.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "The saved folders go out by the command helpers' request, which renews the credential."
+  },
+  {
     "file": "packages/myco/src/symbionts/installer.ts",
     "rule": "operations -> CLI adapters (value)",
     "reason": "Installation builds client arguments with the command parser flags."

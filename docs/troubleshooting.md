@@ -64,7 +64,7 @@ On a machine joined to two servers, an agent's Myco tools may reach only one of 
 
 ### A repository is not captured
 
-Only Git repositories capture. Repositories under **Folders it captures** (the machine's page, **Change folders**) join the default Myco when an agent works in them. The default parent folder is `~/Repos`.
+Only Git repositories capture. Repositories under **Folders it captures** (the machine's page, **Change folders**) join the default Myco when an agent works in them. A machine captures no folder by itself until someone names one, at its first sign-in or on that page. `myco doctor` and `myco member status` say which folders it captures.
 
 For a repository elsewhere, run `myco member join` inside it. If no project holds its remote and **Create a project for it** is off, an administrator must connect it. Doctor and member status show repositories still joining or left unconnected.
 

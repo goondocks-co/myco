@@ -76,6 +76,13 @@ export const handleEnableServerUpdates = credentialOperation('enableServerUpdate
     ...('refusal' in result && result.refusal !== undefined ? { refusal: { ...result.refusal, next: 'Change automatic server updates in the dashboard. Nothing was saved.' } } : {}) })
   : ok({ persisted: true, enabled: result.enabled }));
 
+/** The folders a machine's member answered at its own sign-in; an empty list is an answer. */
+export const handleSetCaptureFolders = credentialOperation('setCaptureFolders', body =>
+  body.form === 'object' && Object.keys(body.fields).length === 1 && Array.isArray(body.fields.folders) ? body.fields.folders
+    : Response.json({ persisted: false, code: 'invalid_request', reason: 'Expected the list of folders.' }),
+written => written.applied ? ok({ persisted: true })
+  : Response.json({ persisted: false, code: written.reason === 'invalid_value' ? 'invalid_request' : 'unauthorized', reason: written.detail ?? 'This machine’s settings are not this member’s to change.' }));
+
 /** The revision the editor read, supplied as an If-Match header; null where it does not read as one. */
 function expectedSettingRevision(text: string): number | null {
   if (!/^(0|[1-9][0-9]*)$/.test(text)) return null;

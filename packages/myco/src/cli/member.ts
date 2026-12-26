@@ -7,6 +7,7 @@ import { scanLegacyRegistrations } from '@myco/member/legacy-registration-files.
 import { findingOwnedBinary } from '@myco/symbionts/registration-takeover.js';
 import { repositoryName, repositoryRemote } from '@myco/utils/git.js';
 import { askOnTerminal } from '@myco/setup/prompt.js';
+import { captureFoldersWords } from '@myco/setup/capture-folders.js';
 import semver from 'semver';
 import { readBinaryVersion, installedVersionSupersedes, LIVE_MEMBER_VERSION_TIMEOUT_MS } from '@myco/runtime/binary-version.js';
 import { installedBinaryPath, isRunningExecutable } from '@myco/runtime/binary-resolution.js';
@@ -1486,6 +1487,7 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   }
   const held = readDefaultDeployment(mycoHome);
   out(`default:    ${held === null ? 'none — `myco login` records the Deployment new repositories join' : `${held.serverUrl} (new repositories join it)`}`);
+  if (held !== null) out(`folders:    ${captureFoldersWords(held.serverUrl, mycoHome)}`);
   const mine = (root: string): boolean => selection.all || (selection.root !== null && canonicalRootIdentity(root) === canonicalRootIdentity(selection.root));
   for (const held of pendingImportHolds(mycoHome).filter(held => mine(held.root))) out(held.message);
   for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root))) {
