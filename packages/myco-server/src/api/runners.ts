@@ -78,6 +78,7 @@ export const handleRequestRunnerUpdate = runnerAdministration('requestUpdate', n
 export const handleRenameRunner = runnerAdministration('rename', (body: DecodedBody) => {
   const { name } = body.form === 'object' ? body.fields : {};
   return typeof name !== 'string' || !RUNNER_NAME_PATTERN.test(name) ? Response.json({ error: 'invalid_name' }, { status: 400 }) : { name };
-}, found(runner => ({ runner })));
+}, (renamed) => renamed === null ? notFound() : 'refused' in renamed
+  ? Response.json({ error: renamed.refused, message: 'another runner has this name; choose another name, or remove that runner first' }, { status: 409 }) : ok({ runner: renamed }));
 
 export const handleAgentWorkCheck = runnerAdministration('workCheck', nothing, ok);

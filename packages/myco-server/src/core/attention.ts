@@ -7,7 +7,8 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * state or a bounded record of observed refusals:
  *
  * - the last backup is older than twice its interval, or there is none while automatic backups are configured;
- * - a learning or map outcome failed, and no later run of that task completed in that Project;
+ * - a learning or map outcome failed, no later run of that task completed in that Project, and the Project still has
+ *   that work turned on;
  * - runs a worker claimed ended without the agent's account of its steps (`report_without_audit`), with how many
  *   runs ended in all, so the rate is read where it is said;
  * - the search index is behind: text has waited for it longer than `SEARCH_BEHIND_MS`, or its updates have failed

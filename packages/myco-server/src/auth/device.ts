@@ -10,7 +10,7 @@ import { badRequest } from '../api/scope.js';
 import type { Bound } from '../db/index.js';
 import { enrollmentMintWrite, ENROLLMENT_IDENTITY_PATTERN } from './enrollment.js';
 import { commitNamed, refused } from '../db/index.js';
-import { DEVICE_DECISION_REFUSED, deviceDecisionWrites } from '../db/identity/device-decision.js';
+import { DEVICE_DECISION_REFUSED, DEVICE_MACHINE_CLAIMED, deviceDecisionWrites } from '../db/identity/device-decision.js';
 import {
   candidateDigestKnown, machineClaimant, memberPollRow, pacePollRow, requestByUserHash, runnerPollRow, runnersNamed, startDeviceRequest as storeDeviceRequest,
   type DeviceRequestRow,
@@ -190,15 +190,19 @@ export async function previewDevice({ env, memberId, role, now, visitor }: Admin
 
 /**
  * A decision and its immutable audit receipt commit together; a pending request admits exactly one decision. One lost
- * to another decision, or to the member's own standing changing first, records nothing and answers false.
+ * to another decision, or to the member's own standing changing first, records nothing and answers `lost`; an approval of
+ * a machine another member holds records nothing and answers `claimed`, and the request stays open for that member.
  */
-async function decideDevice({ env, memberId, now }: Administrator, row: DeviceRow, decision: 'approved' | 'denied', enrollment?: Bound<{ id: string }>): Promise<boolean> {
+async function decideDevice({ env, memberId, now }: Administrator, row: DeviceRow, decision: 'approved' | 'denied', enrollment?: Bound<{ id: string }>): Promise<'decided' | 'lost' | 'claimed'> {
   const writes = deviceDecisionWrites({ id: row.id, now, decision, actor: memberId, sourceHash: await sha256Hex(row.source_ip) });
   try {
-    return (await memberWriteOutcome<unknown>(() => enrollment === undefined ? commitNamed(env.db, writes)
-      : commitNamed(env.db, { admitted: writes.admitted, enrollment, minted: writes.minted!, decided: writes.decided, audit: writes.audit }))).admitted;
+    const { admitted, approval, decided, audit } = writes;
+    const outcome = await memberWriteOutcome<unknown>(() => approval === undefined || enrollment === undefined ? commitNamed(env.db, { admitted, decided, audit })
+      : commitNamed(env.db, { admitted, machineFree: approval.machineFree, enrollment, minted: approval.minted, decided, audit }));
+    return outcome.admitted ? 'decided' : 'lost';
   } catch (error) {
-    if (refused(error, DEVICE_DECISION_REFUSED)) return false;
+    if (refused(error, DEVICE_DECISION_REFUSED)) return 'lost';
+    if (refused(error, DEVICE_MACHINE_CLAIMED)) return 'claimed';
     throw error;
   }
 }
@@ -211,12 +215,13 @@ export async function approveDevice(actor: Administrator, { userCode }: DeviceAs
   const { sub, login } = visitor();
   await tryNameMemberFromLogin(env.db, memberId, sub, login, env.platform.classifyError);
   const mint = enrollmentMintWrite(now, row.expires_at - now, { kind: 'member', memberId }, row.device_hash, row.id, { purpose: enrollmentPurpose.key.device, role, memberId });
-  return await decideDevice(actor, row, 'approved', mint.write) ? { approved: true } : { refused: 'approval_refused', status: 409 } satisfies DeviceRefused;
+  const outcome = await decideDevice(actor, row, 'approved', mint.write);
+  return outcome === 'decided' ? { approved: true } : { refused: outcome === 'claimed' ? 'identity_claimed' : 'approval_refused', status: 409 } satisfies DeviceRefused;
 }
 
 /** A decision is single-use and attributed; an expired request receives no decision. */
 export async function denyDevice(actor: Administrator, { userCode }: DeviceAsk) {
   const row = await deviceRequest(actor.env.db, userCode);
   if (row === null) return UNKNOWN_CODE;
-  return await decideDevice(actor, row, 'denied') ? { denied: true } : { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
+  return await decideDevice(actor, row, 'denied') === 'decided' ? { denied: true } : { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
 }

@@ -40,7 +40,7 @@ export const handleSessionsAcross = projectSetRead(dashboardPolicies.processedAc
   return filters instanceof Response ? filters : { ...page, ...filters };
 }, ({ db, admitted, memberId, now }) => async options => {
   const listed = await listSessionSummariesAcross(db, admitted, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
-  return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId, now)) };
+  return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId)) };
 });
 
 /**

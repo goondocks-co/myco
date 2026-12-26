@@ -30,8 +30,11 @@ function takeKeyFromFragment(): string | null {
   return pending && MYCO_TOKENS.link.pattern.test(pending) ? pending : null;
 }
 
-/** The member a link names, by their name; one whose label is only their id reads as the member the link names. */
-const memberWords = (member: Member): string => memberLabel(member) ?? 'the member this link names';
+/** The member a link names, by their name after `lead`; one whose label is only their id reads as the member the link names. */
+function MemberWords({ member, lead = '' }: { member: Member; lead?: string }) {
+  const name = memberLabel(member);
+  return name === null ? <>the member this link names</> : <>{lead}<strong className="font-semibold">{name}</strong></>;
+}
 
 /** `/link`: connect the signed-in GitHub account to the member the key names. Lives outside the member gate: its visitor is not a member yet. */
 export function LinkPage() {
@@ -85,7 +88,7 @@ export function LinkPage() {
   } else if (outcome?.kind === 'linked') {
     body = (
       <>
-        <p className="t-body text-ink">Connected to <strong className="font-semibold">{memberWords(outcome.member)}</strong>.</p>
+        <p className="t-body text-ink">Connected to <MemberWords member={outcome.member} />.</p>
         {me.error || me.data?.member === null ? <div role="alert" className="flex flex-col items-center gap-s2">
           <p className="t-small text-bad">Your account is connected, but your sign-in could not be refreshed.</p>
           <Button pending={me.isFetching} onClick={() => void me.refetch()}>Retry</Button>
@@ -111,7 +114,7 @@ export function LinkPage() {
     body = (
       <>
         <p className="t-body text-ink">
-          Connect <strong className="font-semibold">@{me.data?.login || me.data?.sub}</strong> to the member <strong className="font-semibold">{memberWords(preview)}</strong>?
+          Connect <strong className="font-semibold">@{me.data?.login || me.data?.sub}</strong> to <MemberWords member={preview} lead="the member " />?
         </p>
         <p className="t-small text-muted">Only continue if this link is meant for you: one you asked the Myco CLI for yourself, or one an admin of this server sent you. The account is fixed once connected.</p>
         <Button variant="primary" className="self-center" pending={pending} onClick={() => void confirm()}>Connect this account</Button>

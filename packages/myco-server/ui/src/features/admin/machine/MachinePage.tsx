@@ -66,7 +66,7 @@ function MachineView({ claim: claimRead, runners: runnersRead }: { claim: ClaimR
 
   const named = live.length > 0 ? live : runners;
   const name = claim?.name ?? (named.length === 0 ? 'A machine' : named.map((runner) => runner.name).join(' and '));
-  const verdict = machineVerdict(claim, runners.map((runner) => asRead(runner, admin)), Date.now(), nameOf);
+  const verdict = machineVerdict(claim, runners.map((runner) => asRead(runner, admin)), Date.now(), nameOf, runnersRead.settled && (claimRead === null || claimRead.data !== undefined));
   const first = named[0];
   const owner = claim !== null
     ? ownerWords({ memberId: claim.memberId, viewerId, name: nameOf(claim.memberId) }, { at: claim.firstSeenAt, registered: false })

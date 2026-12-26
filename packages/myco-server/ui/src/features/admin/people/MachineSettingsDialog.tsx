@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, HELD_CAPTURE_TTL_DAYS, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
+import { captureFolderRefusal, DISMISSED_ROOTS_LEAF, HELD_CAPTURE_TTL_DAYS, MACHINE_SETTING_SPECS, planFolderRefusal, promptFileRootRefusal, QUIET_FOLDERS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { Button, Dialog, DialogContent, DialogFooter, IconButton, Input } from '../../../design';
 import { ApiError, fetchJson, postJson, putJson, refusedWords } from '../../../lib/api';
 import type { EffectiveSetting } from '@goondocks/myco-shared/settings-contract';
@@ -23,7 +23,10 @@ const settingsPath = (machineId: string) => `/api/machines/${encodeURIComponent(
 function refusalWords(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 404) return 'This is no longer here, or it isn’t yours to change.';
-    if (err.status === 400) return 'The server could not accept those folders.';
+    if (err.status === 400) {
+      const detail: unknown = Reflect.get(Object(err.body), 'detail');
+      return `The server could not accept those folders${typeof detail === 'string' ? `: ${detail}` : ''}.`;
+    }
     if (err.status === 409) return 'This changed since the page read it. Review the current value before saving again.';
     return refusedWords(err);
   }
@@ -34,7 +37,7 @@ const asFolders = (value: unknown): string[] => (Array.isArray(value) ? value.fi
 
 /** One list of folders a machine holds, as the dialog offers it: its heading and words, and the rule each folder must pass. */
 interface FolderField {
-  leaf: string;
+  leaf: 'capture.plan_dirs' | 'capture.prompt_file_roots' | 'capture.auto_join_roots' | 'capture.quiet_roots';
   title: string;
   note: string;
   none: string;
@@ -101,7 +104,10 @@ function FolderList({ field, stored, folders, refusedSave, onChange, onClear }: 
   const [refused, setRefused] = useState<string | null>(null);
   const add = () => {
     const dir = draft.trim();
-    const why = dir === '' ? null : field.refusal(dir);
+    const { maxChars, maxItems } = MACHINE_SETTING_SPECS[field.leaf];
+    const why = dir === '' ? null
+      : dir.length > maxChars ? `its path is ${dir.length} characters long, and a path here has at most ${maxChars}`
+      : folders.length >= maxItems && !folders.includes(dir) ? `this list holds at most ${maxItems} folders; remove one first` : field.refusal(dir);
     setRefused(why);
     if (why !== null) return;
     if (dir !== '' && !folders.includes(dir)) onChange([...folders, dir]);

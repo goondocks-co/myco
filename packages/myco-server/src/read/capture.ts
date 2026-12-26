@@ -7,8 +7,8 @@
  * Same-session receipt stamps refresh at most once per minute; newer session heads appear immediately.
  * A tombstoned session still counts: capture recency records receipt, independent of content visibility.
  *
- * A machine's name is its claim's label, or, for a machine claimed before names lived there, the label its newest live
- * credential carries. A read shows a viewer the name of the viewer's own machines alone: anyone else's machine is
+ * A machine's name is its claim's label, or, for a machine claimed before names lived there, the label its newest
+ * labelled sign-in carries (`machineNameSql`). A read shows a viewer the name of the viewer's own machines alone: anyone else's machine is
  * shown as the member it belongs to, never by its host name. Only the admin pages that manage machines read every name.
  */
 import type { RelationalStore } from '../core/adapters.js';
@@ -33,13 +33,10 @@ function shownMachineName(owner: MachineOwner | undefined, viewerId: string): st
   return owner !== undefined && owner.memberId === viewerId ? owner.name : null;
 }
 
-/**
- * The names of `viewerId`'s own machines: each claim's label, else the label its newest live credential carries. Each
- * claim seeks its newest live credential only when its label is absent.
- */
-export async function ownMachineNames(db: RelationalStore, viewerId: string, nowMs: number, machineIds?: readonly string[]): Promise<Map<string, string>> {
+/** The names of `viewerId`'s own machines, whether or not each still signs in. */
+export async function ownMachineNames(db: RelationalStore, viewerId: string, machineIds?: readonly string[]): Promise<Map<string, string>> {
   if (machineIds?.length === 0) return new Map();
-  const rows = await ownMachineLabels(db, viewerId, nowMs, machineIds);
+  const rows = await ownMachineLabels(db, viewerId, machineIds);
   return new Map(rows.flatMap(row => row.name === null ? [] : [[row.machine_id, row.name] as const]));
 }
 
@@ -94,8 +91,8 @@ export async function captureRecency(db: RelationalStore, nowMs: number, viewerI
   const { recent } = await captureRecencyWindow(db, nowMs, admitted, machines);
   const owners = new Map<string, MachineOwner>();
   const ids = [...new Set(recent.map((row) => row.machine_id))];
-  for (const row of await shownMachineOwners(db, nowMs, ids)) {
-    owners.set(row.machine_id, { name: row.label ?? row.carried_label, memberId: row.member_id, memberLabel: row.member_label });
+  for (const row of await shownMachineOwners(db, ids)) {
+    owners.set(row.machine_id, { name: row.name, memberId: row.member_id, memberLabel: row.member_label });
   }
   return captureRowsOf(recent, owners, viewerId);
 }

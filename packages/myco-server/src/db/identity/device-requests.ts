@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, rows, write } from '../index.js';
+import { holdsRunnerNameSql } from '../runners/registration.js';
 
 export interface DeviceRequestRow {
   id: string;
@@ -18,9 +19,9 @@ export interface DeviceRequestRow {
 }
 
 const targetsByName = read<[name: string], { id: string }>({ name: 'deviceRequests.runnersByName', sql:
-  `SELECT id FROM runners WHERE name = ?1 AND state <> 'removed' LIMIT 2` });
+  `SELECT id FROM runners WHERE ${holdsRunnerNameSql('?1')} LIMIT 2` });
 const targetsByNameAndId = read<[name: string, id: string], { id: string }>({ name: 'deviceRequests.runnerByNameAndId', sql:
-  `SELECT id FROM runners WHERE name = ?1 AND state <> 'removed' AND id = ?2 LIMIT 2` });
+  `SELECT id FROM runners WHERE ${holdsRunnerNameSql('?1')} AND id = ?2 LIMIT 2` });
 const known = read<[candidate: string], { one: number }>({ name: 'deviceRequests.candidateKnown', sql:
   `SELECT 1 AS one FROM device_requests WHERE candidate_hash = ?1
     UNION ALL SELECT 1 FROM runner_credentials WHERE token_hash = ?1 LIMIT 1` });

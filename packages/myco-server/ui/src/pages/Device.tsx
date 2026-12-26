@@ -1,22 +1,13 @@
-import { deviceRefusal } from '@goondocks/myco-shared/member-protocol';
-import { ACCOUNT_UNLINKED, DEVICE_CODE_REFUSAL, DEVICE_MEMBERSHIP_REFUSAL, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
+import { ACCOUNT_UNLINKED, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
 import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, buttonVariants, Card, FactRow, FactsPanel, Input } from '../design';
 import { useMe } from '../hooks/use-me';
-import { ApiError, postJson, SignedOutError } from '../lib/api';
+import { postJson, SignedOutError } from '../lib/api';
+import { deviceRefusalWords } from '../lib/device-refusal';
 import { pendingDeviceCode } from '../lib/pending-device';
 
 interface Preview { subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; machineName: string; os: string; ip: string; approverIp: string; ageSeconds: number; alreadyYours?: boolean; scope: string; expiresAt: number }
-
-function refusal(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 403 || error.status === 404 && error.code === 'not_found') return DEVICE_MEMBERSHIP_REFUSAL;
-    if (error.code === deviceRefusal.key.expired_token || error.code === deviceRefusal.key.request_finished || error.code === deviceRefusal.key.invalid_user_code || error.code === deviceRefusal.key.approval_refused) return DEVICE_CODE_REFUSAL;
-    if (error.status === 429) return 'Too many attempts. Wait a moment and try again.';
-  }
-  return 'This server could not complete the request. Try again.';
-}
 
 /** A human approves the machine they requested only after comparing its code and connection details. */
 export function Device() {
@@ -41,10 +32,12 @@ export function Device() {
       const details = await postJson<Preview>('/api/device/preview', { user_code: checkedCode });
       if (version === revision.current) setPreview({ ...details, code: checkedCode });
     }
-    catch (e) { pendingDeviceCode(null); if (version === revision.current) setError(refusal(e)); }
+    catch (e) { pendingDeviceCode(null); if (version === revision.current) setError(deviceRefusalWords(e)); }
     finally { if (version === revision.current) setPending(false); }
   }, []);
   const member = me.data?.member;
+  /** Only the owner or an administrator decides a runner's request, approving or denying it. */
+  const decidesRunners = member?.role === 'admin' || me.data?.owner === true;
   useEffect(() => {
     if (member && initialPreviewCode.current) void check(initialPreviewCode.current);
   }, [check, member]);
@@ -55,7 +48,7 @@ export function Device() {
       await postJson(`/api/device/${decision === 'approve' && preview.subject === 'runner' ? 'approve-runner' : decision}`, { user_code: preview.code });
       setFinished(decision === 'approve' ? 'approved' : 'denied');
       pendingDeviceCode(null);
-    } catch (e) { pendingDeviceCode(null); setError(refusal(e)); }
+    } catch (e) { pendingDeviceCode(null); setError(deviceRefusalWords(e)); }
     finally { setPending(false); }
   };
   return <main className="flex min-h-screen items-center justify-center bg-bg p-gutter">
@@ -92,12 +85,13 @@ export function Device() {
                   <p className="t-body text-muted">Runner name, machine name and operating system are reported by the requesting machine.</p>
                   {preview.replacingRunnerId && <p className="t-body text-ink">This replacement keeps the runner’s history and ID. Approval ends its current registration and authority, including any assigned work; that work can retry after its assignment expires.</p>}
                   {preview.ip !== preview.approverIp && <p role="alert" className="t-body text-muted">The request IP differs from yours. Check that this is the machine you are registering, especially over SSH.</p>}
-                  {me.data.member.role !== 'admin' && !me.data.owner && <p role="alert" className="t-body text-muted">Only the owner or an administrator can register a runner. Ask one to approve this code.</p>}
+                  {decidesRunners ? <>
                   <p className="t-body text-muted">Register only if you started this request and the code matches your terminal. A registered runner receives the prompts and repository input of the work it takes until it is removed.</p>
                   <div className="flex gap-s3">
                     <Button variant="primary" pending={pending} onClick={() => void decide('approve')}>{preview.replacingRunnerId ? 'Replace this runner' : 'Register this runner'}</Button>
                     <Button pending={pending} onClick={() => void decide('deny')}>Deny</Button>
                   </div>
+                  </> : <p role="alert" className="t-body text-muted">Only the owner or an administrator can register a runner. Ask one to approve this code.</p>}
                 </>}
                 {preview && preview.code === code && preview.subject !== 'runner' && <>
                   <FactsPanel>

@@ -46,7 +46,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
 /** One stubbed endpoint, handed the request and its URL so it can answer what the page asked for. */
-type Endpoint = (init?: RequestInit, url?: URL) => Response;
+type Endpoint = (init?: RequestInit, url?: URL) => Response | Promise<Response>;
 
 function server(routes: Record<string, Endpoint>): { posts: { path: string; body: unknown }[] } {
   const posts: { path: string; body: unknown }[] = [];
@@ -161,7 +161,8 @@ describe('members', () => {
   });
 
   it('offers Connect GitHub only for a member with no account yet, and shows the one-time link the admin sends them', async () => {
-    const { posts } = accessServer({}, { [`/api/members/${LIN}/link-github`]: () => Response.json({ key: MYCO_TOKENS.link.format('k'.repeat(43)), expiresAt: NOW_MS + 3_600_000 }, { status: 201 }) });
+    const made = Promise.withResolvers<Response>();
+    const { posts } = accessServer({}, { [`/api/members/${LIN}/link-github`]: () => made.promise });
     mount(PEOPLE);
     const list = await screen.findByRole('list', { name: 'Members' });
     expect(within(list).queryAllByRole('button', { name: 'Connect GitHub' })).toEqual([]);
@@ -169,6 +170,10 @@ describe('members', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Connect a GitHub account to Lin' });
     expect(dialog.textContent).toMatch(/send it only to them/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create link' }));
+    // The link is shown once, so nothing closes the dialog while it is being made.
+    await waitFor(() => expect(posts).toHaveLength(1));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    made.resolve(Response.json({ key: MYCO_TOKENS.link.format('k'.repeat(43)), expiresAt: NOW_MS + 3_600_000 }, { status: 201 }));
     const ready = await screen.findByRole('dialog', { name: 'Link ready' });
     expect(ready.querySelector('code')?.textContent).toBe(`${window.location.origin}/link#${MYCO_TOKENS.link.format('k'.repeat(43))}`);
     expect(ready.textContent).toMatch(/Send this link to Lin/);
@@ -188,13 +193,17 @@ describe('members', () => {
 
 describe('invitations', () => {
   it('invites a teammate and shows the exact `myco login` command once', async () => {
+    const made = Promise.withResolvers<Response>();
     const { posts } = accessServer({}, {
-      '/api/enrollment': (init) => init?.method === 'POST' ? Response.json({ key: MYCO_TOKENS.invitation.format('k'.repeat(43)), id: 'en_1', expiresAt: NOW_MS + 60_000, role: 'member', projectId: null }, { status: 201 }) : Response.json({ invitations: [] }),
+      '/api/enrollment': (init) => init?.method === 'POST' ? made.promise : Response.json({ invitations: [] }),
     });
     mount(PEOPLE);
     fireEvent.click(await screen.findByRole('button', { name: INVITE_CONTROLS.invite }));
     let dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.invite });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    made.resolve(Response.json({ key: MYCO_TOKENS.invitation.format('k'.repeat(43)), id: 'en_1', expiresAt: NOW_MS + 60_000, role: 'member', projectId: null }, { status: 201 }));
     dialog = await screen.findByRole('dialog', { name: 'Invitation ready' });
     // What the admin sends, then what the teammate runs with it.
     expect([...dialog.querySelectorAll('code')].map((code) => code.textContent)).toEqual([`${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`, `myco login ${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`]);
@@ -211,12 +220,13 @@ describe('invitations', () => {
 
   it('adds a machine for a member picked in the For field, in the words the member\'s rejoin notice quotes', async () => {
     const { posts } = accessServer({}, {
+      '/auth/me': () => Response.json(dashboardMe({ ...ME, owner: true })),
       '/api/enrollment': (init) => init?.method === 'POST' ? Response.json({ key: MYCO_TOKENS.invitation.format('m'.repeat(43)), id: 'en_2', expiresAt: NOW_MS + 86_400_000, role: 'member', projectId: null }, { status: 201 }) : Response.json({ invitations: [] }),
     });
     mount(PEOPLE);
     fireEvent.click(await screen.findByRole('button', { name: INVITE_CONTROLS.button }));
     let dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.button });
-    // The viewer is picked first; the field lists every live person.
+    // The owner is picked first; their field lists every live person.
     const field = within(dialog).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) });
     expect(field.textContent).toContain('Ada');
     fireEvent.click(field);
@@ -427,7 +437,7 @@ describe('machines', () => {
       ] }),
       '/api/machines/ada_5a2d54af/settings/capture.auto_join_roots': () => {
         puts.push('capture.auto_join_roots');
-        return puts.length > 1 ? Response.json({ error: 'not_found' }, { status: 404 }) : Response.json({ error: 'bad_request', reason: 'expected at most 16 paths' }, { status: 400 });
+        return puts.length > 1 ? Response.json({ error: 'not_found' }, { status: 404 }) : Response.json({ applied: false, reason: 'malformed', leaf: 'capture.auto_join_roots', detail: 'expected at most 16 paths' }, { status: 400 });
       },
       '/api/machines/ada_5a2d54af/settings/capture.plan_dirs': (init) => {
         puts.push('capture.plan_dirs');
@@ -440,13 +450,17 @@ describe('machines', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Settings for Ada’s MacBook' });
     const captured = await within(dialog).findByRole('region', { name: 'Folders it captures' });
     const planned = within(dialog).getByRole('region', { name: 'Extra plan folders' });
+    expect(screen.getByText(/^This machine hasn’t reported its folders yet\./)).toBeTruthy();
+    fireEvent.change(within(captured).getByLabelText('Folder to capture'), { target: { value: `~/${'a'.repeat(300)}` } });
+    fireEvent.click(within(captured).getByRole('button', { name: 'Add' }));
+    expect(within(captured).getByRole('alert').textContent).toBe('That folder can’t be used: its path is 302 characters long, and a path here has at most 256.');
     fireEvent.change(within(captured).getByLabelText('Folder to capture'), { target: { value: '~/work' } });
     fireEvent.click(within(captured).getByRole('button', { name: 'Add' }));
     fireEvent.change(within(planned).getByLabelText('Plan folder to add'), { target: { value: '~/notes/plans' } });
     fireEvent.click(within(planned).getByRole('button', { name: 'Add' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save folders' }));
     await waitFor(() => expect(puts).toEqual(['capture.auto_join_roots', 'capture.plan_dirs']));
-    expect((await within(captured).findByRole('alert')).textContent).toBe('Not saved: The server could not accept those folders.');
+    expect((await within(captured).findByRole('alert')).textContent).toBe('Not saved: The server could not accept those folders: expected at most 16 paths.');
     await waitFor(() => expect(within(planned).getByRole('list', { name: 'Extra plan folders' }).textContent).toBe('~/notes/plans'));
     expect(within(planned).queryByRole('alert')).toBeNull();
     // The refused list keeps what the viewer typed, ready to change and save again.
@@ -477,6 +491,7 @@ describe('machines', () => {
     mount(ADA_MACHINE);
     const dialog = await openRemove();
     expect(dialog.textContent).toContain(REJOIN_FOR_ADMIN);
+    expect(dialog.textContent).not.toContain('`');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(['/api/machines/ada_5a2d54af/stop']));
   });

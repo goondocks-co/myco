@@ -212,6 +212,7 @@ describe('runner registration through the device flow', () => {
       const none = { runners: { n: 0 }, credentials: { n: 0 }, decided: { n: 0 } };
       const asked = await r.start();
       expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, MEMBER_SUB)).status).toBe(403);
+      expect((await r.asSession('/api/device/deny', { user_code: asked.user_code }, MEMBER_SUB)).status).not.toBe(200);
       expect(empty()).toEqual(none);
 
       r.e.sqlite.run('UPDATE members SET revoked_at = ?, revoked_by = ? WHERE id = ?', [NOW, FOREIGN_LINEAGE_REVOKER, ADMIN]);
@@ -1185,13 +1186,17 @@ describe('shared runner fleet projection', () => {
       const body = { name: 'renamed-mini', replace: true, runnerId: runner.runnerId, machineId: 'renamed-machine', machineName: 'Mini', os: 'darwin', candidate: bearer() };
       expect((await r.post('/auth/runner/start', { ...body, name: 'other' })).status).toBe(409);
       expect((await r.post('/auth/runner/start', { ...body, runnerId: other.runnerId })).status).toBe(409);
-      await r.asSession(`/api/runners/${other.runnerId}/rename`, { name: 'renamed-mini' });
+      // A rename to another runner's name is refused with its reason; registering under it is how two come to share one.
+      const taken = await r.asSession(`/api/runners/${other.runnerId}/rename`, { name: 'renamed-mini' });
+      expect([taken.status, await r.json(taken)]).toEqual([409, { error: 'runner_name_taken', message: expect.stringContaining('another runner has this name') }]);
+      expect(r.row('SELECT name FROM runners WHERE id = ?', other.runnerId)).toEqual({ name: 'other' });
+      await r.register('renamed-mini');
       expect((await r.post('/auth/runner/start', { ...body, runnerId: undefined })).status).toBe(409);
       const pending = await r.json(r.post('/auth/runner/start', body));
       expect(await r.json(r.asSession('/api/device/approve-runner', { user_code: pending.user_code }))).toMatchObject({ runnerId: runner.runnerId });
       r.advance(5000);
       expect(await r.poll(pending.device_code)).toMatchObject({ runnerId: runner.runnerId, name: 'renamed-mini' });
-      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 2 });
+      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 3 });
     } finally { r.e.sqlite.close(); }
   });
 

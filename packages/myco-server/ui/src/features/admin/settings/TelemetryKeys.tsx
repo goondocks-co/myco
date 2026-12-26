@@ -2,7 +2,7 @@ import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-share
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
-import { Button, CommandBlock, ConfirmDialog, Dialog, DialogContent, DialogFooter, Disclosure, ErrorState, errorWords, Input, type Tone } from '../../../design';
+import { Button, CommandBlock, ConfirmDialog, Dialog, DialogCancel, DialogContent, DialogFooter, Disclosure, ErrorState, errorWords, Input, type Tone } from '../../../design';
 import { deleteJson, fetchJson, postJson } from '../../../lib/api';
 import { formatCount, formatNumber } from '../../../lib/format';
 import { live } from '../../../lib/live';
@@ -160,9 +160,9 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
           <KeyLifetime id="telemetry-key-days" days={days} onChange={setDays} />
         </>}
       {issue.error && <ErrorState error={issue.error} />}
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={issue.isPending || (!prior && label.trim() === '')}>{prior ? 'Rotate key' : 'Create key'}</Button>
+      <DialogFooter busy={issue.isPending}>
+        <DialogCancel />
+        <Button type="submit" variant="primary" pending={issue.isPending} disabled={!prior && label.trim() === ''}>{prior ? 'Rotate key' : 'Create key'}</Button>
       </DialogFooter>
     </form>
   );

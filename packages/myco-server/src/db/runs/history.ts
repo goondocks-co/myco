@@ -24,6 +24,7 @@ import { RUN_ADMISSION_READY_SQL } from './live.js';
 import { WORK_HISTORY_READY_SQL, WORK_WINDOW_SPANS } from './history-schema.js';
 import { failureHandedOn, failureThreshold, unresolvedFailure } from './outcomes.js';
 import { runNotRetiring } from './evidence-schema.js';
+import { rowTaskAcceptedSql } from './task-acceptance.js';
 
 /** A window read by supported UTC days, its end excluded. */
 export interface UtcWindow { since: number; until: number; firstDay: number; lastDay: number; spanDays: number }
@@ -190,8 +191,8 @@ const failedSince = (a: string, keys: { from: string; where: string }): string =
 ].map(([index, since]) =>
   `SELECT ${a}.project_id,${a}.id,${a}.task,${a}.dry_run,${a}.started_at,${a}.queued_at,${a}.completed_at,${a}.subject,${a}.error_code FROM ${keys.from} agent_runs ${a} INDEXED BY ${index}
     WHERE ${keys.where} AND ${a}.status='${runStatus.key.failed}' AND NOT (${failureHandedOn(a)}) AND ${since}`).join(' UNION ALL ');
-/** Every task ?1 names in each Project that accepts capture. */
-const VISIBLE_TASKS = { from: 'projects p CROSS JOIN (SELECT DISTINCT value FROM json_each(?1)) t CROSS JOIN', where: 'p.archived_at IS NULL AND r.project_id=p.project_id AND r.task=t.value' };
+/** Every task ?1 names in each Project that accepts its work now: turning a feature off leaves its earlier failures with nothing to act on. */
+const VISIBLE_TASKS = { from: 'projects p CROSS JOIN (SELECT DISTINCT value FROM json_each(?1)) t CROSS JOIN', where: `${rowTaskAcceptedSql('p.project_id', 't.value')} AND r.project_id=p.project_id AND r.task=t.value` };
 /**
  * A failed outcome is a failure since the lookback that produced nothing, after the task's last completed run there.
  * The latest such failure is also the latest failure that produced nothing at all, since any later one is in the window.

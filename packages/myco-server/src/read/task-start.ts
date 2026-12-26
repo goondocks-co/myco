@@ -64,7 +64,7 @@ async function startWorkers(db: RelationalStore, reports: ReadonlyArray<{ creden
   const ids = reports.map((report) => report.credentialId);
   const [owners, ownNames] = await Promise.all([
     previewOwners(db, ids),
-    ownMachineNames(db, viewerId, now),
+    ownMachineNames(db, viewerId),
   ]);
   const byId = new Map(owners.map((row) => [row.id, row]));
   const runnerNames = new Map(fleet.flatMap(row => row.runner === null ? [] : [[row.runner.id, row.runner.name] as const]));

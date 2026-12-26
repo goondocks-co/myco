@@ -306,8 +306,8 @@ describe('explicit initial ownership', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
     expect(within(menu).getByRole('menuitem', { name: 'Add a machine for them' })).toBeTruthy();
     fireEvent.keyDown(menu, { key: 'Escape' });
-    fireEvent.keyDown(await manage('Unlinked'), { key: 'Enter' });
-    expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Connect GitHub' })).toBeTruthy();
+    // Another admin's one offer: connecting their GitHub account, and no machine link, which the server refuses.
+    expect(await screen.findByRole('button', { name: 'Connect GitHub' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Transfer server ownership' })).toBeNull();
     expect(requests.filter((request) => request.method === 'POST')).toHaveLength(0);
   });

@@ -236,6 +236,6 @@ export async function uncapturedRepositories({ db, memberId, now, admitted }: Me
   const { waiting, ...page } = await listUncaptured(db, { memberId, admitted, now }, { cursor });
   const groups = waitingGroups(waiting);
   const remoteless = remotelessGroups(waiting);
-  const names = await ownMachineNames(db, memberId, now, [...new Set([...page.rows, ...groups, ...remoteless].map(row => row.machineId))]);
+  const names = await ownMachineNames(db, memberId, [...new Set([...page.rows, ...groups, ...remoteless].map(row => row.machineId))]);
   return { ...page, waiting, groups, remoteless, within: tellingFolder(waiting), sharedFolders: sharedNames(groups.map(group => group.folder.name)), names };
 }

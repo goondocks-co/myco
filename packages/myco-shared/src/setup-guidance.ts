@@ -75,6 +75,8 @@ export const START_SLOW_DOWN = 'Too many requests. Wait a minute, then run the c
 export const RUNNER_NEEDS_ADMIN = 'Only the owner or an admin can register a runner. Ask one to open the approval page and approve your code, then run myco runner register again.';
 export const DEVICE_MEMBERSHIP_REFUSAL = 'You cannot approve this request with your current membership. Ask the owner or an admin to approve a runner; sign in with your linked GitHub account to approve your own machine.';
 export const DEVICE_CODE_REFUSAL = 'This code has expired, was already used, or does not match. Run myco login again for a machine code, or myco runner register for a runner code.';
+/** A machine another member holds, as the approval page says it: that member's sign-in is the only one it takes. */
+export const DEVICE_MACHINE_CLAIMED_REFUSAL = 'This machine belongs to another member of this server, so you cannot approve it. Its member signs in here with their own GitHub account and approves this code.';
 export const LINK_REFUSALS: Readonly<Record<string, string>> = {
   owner_link_denied: OWNER_LINK_DENIED,
   link_denied: 'This link has expired or was already used. Ask whoever gave it to you for a fresh one, then open it.',

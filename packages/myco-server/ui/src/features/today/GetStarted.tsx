@@ -59,7 +59,7 @@ export function GetStarted({ emptyState = false }: { emptyState?: boolean }) {
   const answer = progress.data;
   // Get started is offered again only once a read says steps remain: a finished setup offers nothing.
   if (progress.hidden || answer?.complete) return emptyState
-    ? <EmptyState title="No projects yet." action={progress.hidden && answer?.complete === false
+    ? <EmptyState title={admin ? 'No projects yet.' : 'You are not in a project yet. An admin adds you to one.'} action={progress.hidden && answer?.complete === false
       ? <Button size="sm" variant="ghost" onClick={progress.show}>Show Get started</Button> : undefined} />
     : null;
   // Nothing renders until the first read has answered or failed: a finished Deployment never sees it flash.

@@ -9,6 +9,10 @@ export const liveRunnerAdminPredicate = liveRunnerAdmin;
 
 const REMOVAL_REVOKER = 'runner-removed';
 export const registrationRefused = refusalCode('myco_runner_registration_refused');
+const runnerNameTaken = refusalCode('myco_runner_name_taken');
+
+/** The runners that hold the name `name`: those not removed. A replacement by name finds its runner by this. */
+export const holdsRunnerNameSql = (name: string): string => `name = ${name} AND state <> 'removed'`;
 
 const PENDING_REQUEST = `EXISTS (SELECT 1 FROM device_requests d WHERE d.id = ?1 AND d.subject = 'runner'
   AND d.decision IS NULL AND d.expires_at > ?2 AND NOT EXISTS (SELECT 1 FROM device_decision_audit a WHERE a.request_id = d.id))`;
@@ -124,20 +128,24 @@ export async function commitRunnerControl(db: RelationalStore, control: ControlT
 
 const adminAtRevision = assertion<[actor: string, runner: string, revision: number]>({ name: 'runners.adminAtRevision', refusal: registrationRefused,
   when: `${liveRunnerAdmin('?1')} AND EXISTS (SELECT 1 FROM runners WHERE id = ?2 AND revision = ?3 AND state <> 'removed')` });
+const nameFree = assertion<[name: string, runner: string]>({ name: 'runners.nameFree', refusal: runnerNameTaken,
+  when: `NOT EXISTS (SELECT 1 FROM runners WHERE ${holdsRunnerNameSql('?1')} AND id <> ?2)` });
 const renameTo = write<[name: string, runner: string]>({ name: 'runners.rename', sql: 'UPDATE runners SET name = ?1, revision = revision + 1 WHERE id = ?2' });
 const auditRenamed = write<[id: string, runner: string, actor: string, revision: number, detail: string, now: number]>({ name: 'runners.auditRenamed', sql:
   `INSERT INTO runner_metadata_audit(id,runner_id,actor_member,action,revision,detail,at) VALUES (?1,?2,?3,'renamed',?4,?5,?6)` });
 
-/** A rename with its live actor guard and immutable receipt. Answers false when the actor or the revision no longer holds. */
-export async function commitRunnerRename(db: RelationalStore, rename: { actor: string; runner: string; revision: number; name: string; now: number; changed: boolean }): Promise<boolean> {
+/** A rename with its live actor guard and immutable receipt. It names what refused it: another runner that holds the name, or an actor or revision that no longer holds. */
+export async function commitRunnerRename(db: RelationalStore, rename: { actor: string; runner: string; revision: number; name: string; now: number; changed: boolean }): Promise<'renamed' | 'taken' | 'refused'> {
   try {
     await commit(db, adminAtRevision.bind(rename.actor, rename.runner, rename.revision), ...(rename.changed ? [
+      nameFree.bind(rename.name, rename.runner),
       renameTo.bind(rename.name, rename.runner),
       auditRenamed.bind(crypto.randomUUID(), rename.runner, rename.actor, rename.revision + 1, JSON.stringify({ name: rename.name }), rename.now),
     ] : []));
-    return true;
+    return 'renamed';
   } catch (error) {
-    if (refused(error, registrationRefused)) return false;
+    if (refused(error, runnerNameTaken)) return 'taken';
+    if (refused(error, registrationRefused)) return 'refused';
     throw error;
   }
 }

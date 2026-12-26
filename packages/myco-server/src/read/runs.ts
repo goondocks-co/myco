@@ -405,7 +405,7 @@ export async function listRuns(db: RelationalStore, scope: ProjectKey, nowMs: nu
   const queued = listed.rows.filter((r) => r.status === runStatus.key.queued).map((r) => r.id as string);
   const waits = await currentQueuedWaits(db, scope, queued);
   const outcome = runOutcomeCounts(scope, ids);
-  const [counts, ownNames] = await Promise.all([readSet(db, ...outcome.statements), ownMachineNames(db, viewerId, nowMs)]);
+  const [counts, ownNames] = await Promise.all([readSet(db, ...outcome.statements), ownMachineNames(db, viewerId)]);
   const outcomes = outcome.read(counts);
   return {
     cursor: listed.cursor,
@@ -563,7 +563,7 @@ export async function getRunSteps(db: RelationalStore, scope: ProjectKey, runId:
 
 /** One run inside the scope with its phases and the calls it made, its machine named as of `nowMs`, or null — including when the run exists under another project. */
 export async function getRunDetail(db: RelationalStore, scope: ProjectKey, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
-  const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId, nowMs)]);
+  const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId)]);
   if (row === null) return null;
   const waits = row.status === runStatus.key.queued ? await currentQueuedWaits(db, scope, [runId]) : null;
   const run = await getRun(db, scope, runId);

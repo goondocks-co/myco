@@ -3,7 +3,7 @@
  *
  * One row per machine and agent, ranked by receipt minute and canonical Project/session ties, over the last thirty
  * days, most recent first. A machine is named to the member it belongs to alone, by its claim's label or else the label
- * its newest live credential carries; anyone else is shown the member. A member who is not an admin reads their own
+ * its newest labelled credential carries, live or ended; anyone else is shown the member. A member who is not an admin reads their own
  * machines' capture; an admin reads every machine's.
  */
 import { describe, expect, it } from 'bun:test';
@@ -53,7 +53,7 @@ describe('capture recency', () => {
     expect(body.capture).toEqual([
       { machineId: 'laptop', machineName: 'studio', member: LAPTOP_MEMBER, agent: 'claude-code', lastEventAt: now - 10_000, projectId: 'proj_2' },
       { machineId: 'laptop', machineName: 'studio', member: LAPTOP_MEMBER, agent: 'codex', lastEventAt: now - 3_600_000, projectId: 'proj_1' },
-      { machineId: 'desktop', machineName: null, member: LAPTOP_MEMBER, agent: 'cursor', lastEventAt: now - 7_200_000, projectId: 'proj_2' },
+      { machineId: 'desktop', machineName: 'gone', member: LAPTOP_MEMBER, agent: 'cursor', lastEventAt: now - 7_200_000, projectId: 'proj_2' },
     ]);
     // The admin reads every machine's capture, another member's included, named only where the machine is the admin's.
     sqlite.run(`UPDATE machine_claims SET label = 'Admin box' WHERE machine_id = 'admin-box'`);

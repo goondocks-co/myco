@@ -48,5 +48,7 @@ describe('the verdict a machine page leads with', () => {
     expect(machineVerdict(claim({ standing: 'stopped', stoppedBy: 'mem_1' }), [], NOW, () => 'Ada').line).toBe('Stopped by Ada; it can’t send anything now.');
     expect(machineVerdict(null, [runner({ state: 'removed', display: 'Removed', removedAt: NOW - 2 * DAY })], NOW).label).toBe('Removed');
     expect(machineVerdict(claim({ standing: 'expired' }), [], NOW).label).toBe('Offline');
+    // With its runners unread, one may still be at work on it.
+    expect([null, claim({ standing: 'stopped' })].map((read) => machineVerdict(read, [], NOW, () => null, false).label)).toEqual(['Unknown', 'Unknown']);
   });
 });

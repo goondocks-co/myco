@@ -134,9 +134,10 @@ describe('the dashboard shell', () => {
 
   it('serves the link page to a signed-in non-member: the confirm names the member the key was minted for, and the key is never sent until confirmed', async () => {
     const posts: unknown[] = [];
+    let label = 'laptop';
     server({
       '/auth/me': me({ ...ME, member: null }),
-      '/auth/link': () => Response.json({ preview: { member: { id: 'mem_2', label: 'laptop' } } }),
+      '/auth/link': () => Response.json({ preview: { member: { id: 'mem_2', label } } }),
     });
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -148,6 +149,10 @@ describe('the dashboard shell', () => {
     expect(await screen.findByText(/Connect this account/)).toBeTruthy();
     expect(screen.getByText('laptop')).toBeTruthy();
     expect(posts).toEqual([{ key: MYCO_TOKENS.link.format('k'.repeat(43)) }]);
+    cleanup();
+    label = 'mem_2';
+    mount('/link');
+    expect((await screen.findByText(/to the member this link names\?$/)).textContent).toMatch(/^Connect @\S+ to the member this link names\?$/);
     window.sessionStorage.clear();
   });
 

@@ -5,6 +5,7 @@ import { GITHUB_LOGIN_KEY_PREFIX } from './member-naming.js';
 import { memberLive } from '../liveness.js';
 import { assertion, read, refusalCode, write, type Bound } from '../index.js';
 import { notDueForReclaim } from './authority-retention.js';
+import { machineFreeForSql } from './machine-claim.js';
 import { deploymentOwnerSql } from './ownership-policy.js';
 
 export const JOIN_REFUSED = refusalCode('enrollment_join_refused');
@@ -19,7 +20,7 @@ const joinAdmitted = assertion<[keyHash: string, now: number, memberId: string, 
       AND (member_id IS NULL OR ${memberLive('a.member_id')})
       AND (created_by_member IS NULL OR ${memberLive('a.created_by_member')})
       AND ${enrollmentAuthorityPredicate('a')})
-    AND NOT EXISTS (SELECT 1 FROM machine_claims WHERE machine_id=?4 AND member_id<>?3)
+    AND ${machineFreeForSql('?4', '?3')}
     AND NOT EXISTS (SELECT 1 FROM device_requests WHERE device_hash=?1 AND (machine_id<>?4 OR decision IS NOT 'approved'))`,
 });
 /** A new person's row, at the role their code grants. */

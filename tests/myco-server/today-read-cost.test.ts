@@ -86,7 +86,7 @@ it('Today reads and an actor\'s task entries cost D1 the same as the Deployment\
     cases: [
       { name: 'capture recency', run: async (db) => expect((await captureRecency(db, NOW, 'mem_1', { kind: 'unrestricted' }, { all: true })).length).toBeGreaterThan(0) },
       { name: 'machine rename', run: async (db, { scale }) => expect(await renameMachine(db, { memberId: 'mem_1' }, 'm_1', `renamed ${scale}`)).toBe(true) },
-      { name: 'own machine names', run: async (db) => expect((await ownMachineNames(db, 'mem_1', NOW)).size).toBe(2) },
+      { name: 'own machine names', run: async (db) => expect((await ownMachineNames(db, 'mem_1')).size).toBe(2) },
       { name: 'failing outcomes', run: async (db) => expect(await failingOutcomes(db, ['extract-curate', 'canopy-map'], NOW - DAY))
         .toEqual([expect.objectContaining({ projectId: 'proj_1', task: 'canopy-map' })]) },
       { name: 'capability holds', run: async (db) => expect(await capabilityHolds(db, ['repository-checkout'], NOW))

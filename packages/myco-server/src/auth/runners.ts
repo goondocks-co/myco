@@ -169,11 +169,13 @@ export async function controlRunner(db: RelationalStore, actorId: string, runner
   return { changed, runner: (await readRunner(db, runnerId))! };
 }
 
-/** A name change commits with its live actor guard and immutable receipt. */
-export async function renameRunner(db: RelationalStore, actorId: string, runnerId: string, name: string, now: number): Promise<RunnerRecord | null> {
+/** A name change commits with its live actor guard and immutable receipt. A name another runner holds is refused: `--replace --name` finds a runner by it. */
+export async function renameRunner(db: RelationalStore, actorId: string, runnerId: string, name: string, now: number): Promise<RunnerRecord | { refused: 'runner_name_taken' } | null> {
   if (!RUNNER_NAME_PATTERN.test(name)) throw new Error('invalid runner name');
   const before = await readRunner(db, runnerId);
   if (before === null || before.state === 'removed') return null;
-  if (!await commitRunnerRename(db, { actor: actorId, runner: runnerId, revision: before.revision, name, now, changed: before.name !== name })) throw new Error('runner rename refused');
+  const outcome = await commitRunnerRename(db, { actor: actorId, runner: runnerId, revision: before.revision, name, now, changed: before.name !== name });
+  if (outcome === 'taken') return { refused: 'runner_name_taken' };
+  if (outcome === 'refused') throw new Error('runner rename refused');
   return readRunner(db, runnerId);
 }

@@ -68,7 +68,7 @@ type Machine = { release: string | null; machineId: string; name: string | null;
 const machines = async (env: unknown, sub: string): Promise<Machine[]> => ((await (await request(env, sub, 'GET', '/api/machines')).json()) as { machines: Machine[] }).machines;
 
 describe('the machines a member reads', () => {
-  it('shows an admin every machine with its newest live credential label and recent captures', async () => {
+  it('shows an admin every machine with its newest credential label and recent captures', async () => {
     const { env, now, sqlite } = await seeded();
     sqlite.run(`UPDATE machine_claims SET settings_cached_values = ? WHERE machine_id = 'm_admin'`, [JSON.stringify({ $updates: { release: '2.0.0-alpha.44' } })]);
     const read = await machines(env, ADMIN);
@@ -82,10 +82,10 @@ describe('the machines a member reads', () => {
       lastCaptureAt: now - 10 * 60_000,
       capture: [{ agent: 'claude-code', lastEventAt: now - 10 * 60_000, projectId: 'proj_1' }, { agent: 'codex', lastEventAt: now - 40 * 60_000, projectId: 'proj_2' }],
     });
-    // The newest live credential carrying a label names the machine; an unnamed newer one does not hide it.
+    // The newest credential carrying a label names the machine; an unnamed newer one does not hide it.
     expect(member).toMatchObject({ name: 'laptop', live: true, capture: [{ agent: 'claude-code', projectId: 'proj_2' }] });
-    // A revoked credential names nothing and makes nothing live.
-    expect(gone).toMatchObject({ name: null, live: false, capture: [], lastCaptureAt: null });
+    // A stopped machine keeps its name; its revoked credential makes nothing live.
+    expect(gone).toMatchObject({ name: 'retired-box', live: false, capture: [], lastCaptureAt: null });
   });
 
   it('answers a member their own machines alone, one by one as in the list, and another member\'s as one with no sign-in', async () => {
@@ -204,7 +204,7 @@ describe('the machines a member reads', () => {
     const { env, sqlite, now } = await seeded();
     sqlite.run(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_2'`, [now]);
     const machine = (await machines(env, ADMIN)).find((row) => row.machineId === 'm_member');
-    expect(machine).toMatchObject({ live: false, member: { revoked: true }, standing: 'stopped', stoppedBy: null });
+    expect(machine).toMatchObject({ name: 'laptop', live: false, member: { revoked: true }, standing: 'stopped', stoppedBy: null });
   });
 });
 
