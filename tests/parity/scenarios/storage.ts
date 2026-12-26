@@ -21,7 +21,8 @@ export const storage: ParityScenario = {
     }
     const named = { ...target, projectId: await createProject(target, 'Storage') };
     await captureSession(named, 'storage-session', 'How full is the database?', { ended: true });
-    await target.clockWake();
+    // Each wake samples a few tables, and the estimate answers once it is whole.
+    for (let wake = 0; wake < 100 && (await page()).space.state !== 'known'; wake += 1) await target.clockWake();
 
     // The room on a disk moves with everything else on it, so a self-hosted limit is compared by its state alone.
     const compared = ({ asOf: _asked, limit, ...rest }: any) => ({ ...rest, limit: hosted ? limit : limit.state });

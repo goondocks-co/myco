@@ -7,7 +7,8 @@ import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { readAttention } from '@myco-server-worker/core/attention.js';
 import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
-import { readStorage, recordStorageDay } from '@myco-server-worker/core/storage-report.js';
+import { recordStorageDay } from '@myco-server-worker/core/storage-day.js';
+import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import type { StoreMeasurement } from '@myco-server-worker/core/store-maintenance.js';
 import { effectiveSettings } from '@myco-server-worker/core/settings-policies.js';
 import { setupSteps } from '@myco-server-worker/core/setup.js';
@@ -36,6 +37,12 @@ function server(size: number, limitedBy: 'plan' | 'disk' = 'plan', room?: number
   const plan = (value: string) => sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('storage.plan', ?, 0, 't')`, [JSON.stringify(value)]);
   const notices = async (at = NOW) => (await readAttention(env, at)).items.filter((item) => item.kind === 'storage_filling');
   return { sqlite, env, reports, day, plan, notices };
+}
+
+/** Every wake a day's estimate takes; `more` is what each asked for. */
+async function estimate(env: ServerEnv, now: number): Promise<number> {
+  for (let wakes = 1; wakes < 200; wakes += 1) if (!(await recordStorageDay(env, now)).more) return wakes;
+  throw new Error('the estimate never finished');
 }
 
 it('dates the limit from the size now at the recorded growth, and says it is reached only when the size is there', async () => {
@@ -103,8 +110,8 @@ it('records a day once with an estimate that counts rows and not the gaps betwee
     INSERT INTO event_refs (project_id, event_id, session_id, kind)
     SELECT CASE WHEN i > 6992 THEN 'proj_small' ELSE 'proj_big' END, printf('%064d', i), printf('%036d', i), 'prompt' FROM n`);
   s.sqlite.run('DELETE FROM event_refs WHERE rowid BETWEEN 2001 AND 6000');
-  expect(await recordStorageDay(s.env, NOW)).toBe(1);
-  expect(await recordStorageDay(s.env, NOW + 1)).toBe(0);
+  expect(await estimate(s.env, NOW)).toBeGreaterThan(2);
+  expect(await recordStorageDay(s.env, NOW + 1)).toEqual({ changed: 0, more: false });
   const { space, ...answer } = await readStorage(s.env, NOW);
   expect(answer).not.toHaveProperty('dailyRows');
   if (space.state !== 'known') throw new Error('nothing recorded');
@@ -118,20 +125,40 @@ it('records a day once with an estimate that counts rows and not the gaps betwee
 
   // The next day's database is smaller than the estimate: no share of it is given.
   s.reports.size = 1000;
-  expect(await recordStorageDay(s.env, NOW + DAY)).toBe(1);
+  await recordStorageDay(s.env, NOW + DAY);
+  // The earlier estimate answers until the new one is whole.
+  expect((await readStorage(s.env, NOW + DAY)).space).toEqual(space);
+  await estimate(s.env, NOW + DAY);
   expect((await readStorage(s.env, NOW + DAY)).space).toMatchObject({ reliable: false, sizeBytes: 1000, uncounted: null, withoutProject: { share: null } });
 });
 
-it('tells an estimate that did not finish from one never tried, and when it is tried again', async () => {
+it('keeps what a failed estimate had done, says it did not finish, and finishes the same day without the table that keeps failing', async () => {
   const s = server(50 * MB);
   expect((await readStorage(s.env, NOW)).space).toEqual(unknown('not_recorded_yet'));
-  const failing = { ...s.env, db: { ...s.env.db, batch: async (statements: Parameters<typeof s.env.db.batch>[0]) => {
-    if (s.sqlite.query('SELECT 1 FROM store_size_days').get() !== null) throw new Error('interrupted');
-    return s.env.db.batch(statements);
+  await recordStorageDay(s.env, NOW);
+  await recordStorageDay(s.env, NOW);
+  const { sampling } = s.sqlite.query('SELECT sampling FROM store_size_days').get() as { sampling: string };
+  const done = (JSON.parse(sampling) as { after: string }).after;
+  expect((await readStorage(s.env, NOW)).space).toEqual(unknown('not_recorded_yet'));
+  // Any read of one table fails, whichever tables are read beside it.
+  const read: string[] = [];
+  const failing = { ...s.env, db: { ...s.env.db, prepare: (sql: string) => {
+    read.push(sql);
+    if (sql.includes('FROM "spores"')) throw new Error('interrupted');
+    return s.env.db.prepare(sql);
   } } } as ServerEnv;
-  await expect(recordStorageDay(failing, NOW)).rejects.toThrow('interrupted');
-  const { space, growth } = await readStorage(s.env, NOW);
-  expect(space).toEqual({ ...unknown('sample_unfinished'), retryAt: Date.UTC(2026, 6, 1) });
+  let failures = 0;
+  for (let wakes = 0; ; wakes += 1) {
+    if (wakes > 300) throw new Error('the estimate never finished');
+    try { if (!(await recordStorageDay(failing, NOW + 1)).more) break; }
+    catch { failures += 1; expect((await readStorage(s.env, NOW + 1)).space).toEqual(unknown('sample_unfinished')); }
+  }
+  expect(failures).toBe(4);
+  expect(read.some((sql) => sql.includes(`FROM "${done}"`))).toBe(false);
+  const { space, growth } = await readStorage(s.env, NOW + 1);
+  if (space.state !== 'known') throw new Error('nothing recorded');
+  expect(space.kinds.find(({ kind }) => kind === 'knowledge')).toMatchObject({ partial: true });
+  expect(space.measuredAt).toBe(NOW);
   expect(growth.since).toBe(NOW);
 });
 
@@ -142,7 +169,7 @@ it('starts a recovered database on its own sizes, whichever way it was recovered
     for (let ago = 10; ago >= 0; ago--) s.day(ago, (380 - 4 * ago) * MB);
     await prepareRecoveredTenant(s.env.db, mode, NOW);
     expect(await readStorage(s.env, NOW)).toMatchObject({ plan: 'free', growth: { bytesPerDay: unknown('not_recorded_yet') }, reachesLimit: unknown('not_recorded_yet'), space: unknown('not_recorded_yet') });
-    expect(await recordStorageDay(s.env, NOW)).toBe(1);
+    expect(await recordStorageDay(s.env, NOW)).toEqual({ changed: 1, more: true });
   }
 });
 

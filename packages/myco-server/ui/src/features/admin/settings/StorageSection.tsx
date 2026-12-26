@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { StorageAnswer } from '@goondocks/myco-shared/storage-contract';
+import { STORAGE_ESTIMATE_RETRY_WORDS } from '@goondocks/myco-shared/storage-terms';
 import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
 import { Card, ErrorState, LoadingState, Progress, ReadState, Stat } from '../../../design';
 import { useSettings } from '../../../hooks/use-settings';
@@ -27,17 +28,14 @@ function Share({ label, bytes, share, note, least = false }: { label: ReactNode;
   );
 }
 
-/** What an estimate that did not finish says: why there is none, or none newer, and when the next is. */
-const retryWords = (retryAt: number | undefined): string => retryAt === undefined ? '' : ` It is tried again after ${dateTimeWords(retryAt)}.`;
-
 function Space({ space }: { space: StorageAnswer['space'] }) {
-  if (space.state === 'unknown') return <Card><p className="t-small text-muted" data-storage-space="unknown">{UNKNOWN}. {unknownWords(space.reason)}{retryWords(space.retryAt)}</p></Card>;
+  if (space.state === 'unknown') return <Card><p className="t-small text-muted" data-storage-space="unknown">{UNKNOWN}. {unknownWords(space.reason)}</p></Card>;
   const { kinds, projects, otherProjects, withoutProject, uncounted } = space;
   return (
     <>
       <p className="max-w-measure t-small text-muted" data-storage-space="known">
         Estimates, worked out {dateTimeWords(space.measuredAt)} from up to {formatNumber(space.sampleRows)} rows of each table, when the database held {formatStorageBytes(space.sizeBytes)}.
-        {space.retryAt !== undefined && ` A newer estimate did not finish.${retryWords(space.retryAt)}`}
+        {space.newerUnfinished && ` A newer estimate did not finish. ${STORAGE_ESTIMATE_RETRY_WORDS}`}
       </p>
       {!space.reliable && <p role="status" className="max-w-measure t-small text-warn" data-storage-unreliable="">
         This estimate is not reliable: it adds up to {formatStorageBytes(space.countedBytes)}, more than the database held. No shares are given.

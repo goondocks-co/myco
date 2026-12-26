@@ -131,6 +131,12 @@ export const storageUnknown = vocabulary(
 );
 export type StorageUnknown = typeof storageUnknown.values[number];
 
+/** What a person notices while one of the server's own jobs keeps failing. */
+export const jobArea = vocabulary(
+  'conversations', 'titles', 'learning', 'search', 'work', 'figures', 'cleanup', 'deletion', 'access', 'backups', 'checks', 'releases',
+);
+export type JobArea = typeof jobArea.values[number];
+
 /** The decision model providers, in the order they are tried. */
 export const decisionProvider = vocabulary('jev', 'clef');
 export type DecisionProvider = typeof decisionProvider.values[number];

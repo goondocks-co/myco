@@ -143,8 +143,8 @@ function rowsOf({ admin, answer, repositories, server, agents, now, projectName 
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
     const words = attentionWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task name it.
-    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}`;
+    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task, or what it affects, name it.
+    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}${'affects' in item ? item.affects : ''}`;
     const nth = seen.get(named) ?? 0;
     seen.set(named, nth + 1);
     const key = `${named}:${nth}`;

@@ -21,8 +21,6 @@ const summary = z.strictObject(fullness);
 
 /** Estimated bytes, and their part of the database's size when sampled, from 0 to 1; null while the estimate is not reliable. */
 const part = { bytes: z.number(), share: z.nullable(z.number()) };
-/** When the estimate is tried again, present when the newest one did not finish. */
-const retryAt = z.optional(z.number());
 /** Sampled from the tables, so every byte count here but `sizeBytes` is an estimate; the records themselves are never all read. */
 const space = z.strictObject({
   state: z.literal('known'),
@@ -46,7 +44,8 @@ const space = z.strictObject({
   withoutProject: z.strictObject(part),
   /** The rest of the database's size then: spare room in its pages, and records the sample leaves out. Null while not reliable. */
   uncounted: z.nullable(z.strictObject(part)),
-  retryAt,
+  /** Present while a newer estimate has failed or been left unfinished; the server tries it again within minutes while it is awake. */
+  newerUnfinished: z.optional(z.literal(true)),
 });
 const answer = z.strictObject({
   asOf: z.number(),
@@ -59,7 +58,7 @@ const answer = z.strictObject({
   growth: z.strictObject({ bytesPerDay: figure, since: z.nullable(z.number()) }),
   /** The plan's daily row limits; absent where no daily limit applies. */
   dailyRows: z.optional(z.strictObject({ read: dailyRows, written: dailyRows })),
-  space: z.union([space, z.extend(unknown, { retryAt })]),
+  space: z.union([space, unknown]),
 });
 
 /** What the Storage page and `myco_cortex` `storage` are answered: one shape from one read. */

@@ -62,7 +62,7 @@ import { attemptAdvancing, recoveryScheduleOf, stopDisabledRecovery } from './re
 import { PRUNE_FILE_BUDGET, stagingPrunePolicy } from './staging-retention.js';
 import { backfillTitles, titleReadySessions } from './titling.js';
 import { reconcileReleaseProvenance } from './release-provenance.js';
-import { recordStorageDay } from './storage-report.js';
+import { recordStorageDay } from './storage-day.js';
 import { MAINTENANCE_JOB, runMaintenance, type MaintenanceCheck } from './store-maintenance.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { PROMPT_ANSWER_RETENTION_DAYS, prunePromptAnswers } from './recall.js';

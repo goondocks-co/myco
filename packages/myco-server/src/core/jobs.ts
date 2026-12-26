@@ -22,6 +22,7 @@
  * what makes a second delivery a no-op instead of a second effect.
  */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
+import type { JobArea } from '@goondocks/myco-shared/vocabulary';
 import { declared } from './declared.js';
 import type { PowerState } from './power.js';
 import { POWER_STATE_DEPTH } from './power.js';
@@ -34,6 +35,8 @@ interface ServerJob {
   runsThrough: PowerState;
   /** The deepest state that admits a task dispatch, when upkeep also runs deeper. */
   dispatchThrough?: PowerState;
+  /** What a person notices while it keeps failing. */
+  affects: JobArea;
   /** What the job converges toward, stated so the idempotence is checkable rather than asserted. */
   converges: string;
   /**
@@ -88,77 +91,88 @@ export const WAKE_CONTINUATIONS: readonly WakeContinuation[] = [
 
 /** The jobs the tick runs today; each has an implementation in `jobs-run.ts`, which a gate holds. */
 export const SERVER_JOBS: readonly ServerJob[] = [
-  { name: TELEMETRY_JOB, runsThrough: 'sleep', onWorkWake: true, converges: 'bounded traces resolve explicit conversation ids inside each key creator\'s active Projects within seven days, requeuing retained traces on scope changes; spans and invocation facts expire after thirty days' },
-  { name: 'projection-catch-up', runsThrough: 'sleep', converges: "every maintained projection holds exactly its sources' contributions through bounded checkpointed pages; readiness is published at each phase's captured frontier" },
-  { name: 'spore-curation', runsThrough: 'idle', converges: 'bounded vector-only pages discover seed groups for opted-in Projects; final-member revision receipts keep unchanged groups settled' },
-  { name: 'spend-expiry', runsThrough: 'sleep', converges: 'every settled attempt whose claim left the rolling budget window stops counting, retired oldest first in bounded due pages, so admission never sums an overdue backlog' },
-  { name: 'estimate-refresh', runsThrough: 'sleep', converges: 'each priced stage and execution profile has its own recent cost and exposure sample' },
-  { name: 'learning-source-repair', runsThrough: 'sleep', onWorkWake: true, converges: 'every card and learning row with published source material has source activity independent of retry clocks, repaired in bounded pages' },
-  { name: 'learning-deadlines', runsThrough: 'sleep', onWorkWake: true, converges: 'every session whose card or learning deadline has passed is ready, and every session with work past its source freshness window is aged, in bounded pages' },
-  { name: 'raw-provenance-backfill', runsThrough: 'sleep', converges: 'every historical raw reference and processed field has immutable provenance, through bounded checkpointed pages' },
+  { name: TELEMETRY_JOB, affects: 'figures', runsThrough: 'sleep', onWorkWake: true, converges: 'bounded traces resolve explicit conversation ids inside each key creator\'s active Projects within seven days, requeuing retained traces on scope changes; spans and invocation facts expire after thirty days' },
+  { name: 'projection-catch-up', affects: 'figures', runsThrough: 'sleep', converges: "every maintained projection holds exactly its sources' contributions through bounded checkpointed pages; readiness is published at each phase's captured frontier" },
+  { name: 'spore-curation', affects: 'learning', runsThrough: 'idle', converges: 'bounded vector-only pages discover seed groups for opted-in Projects; final-member revision receipts keep unchanged groups settled' },
+  { name: 'spend-expiry', affects: 'work', runsThrough: 'sleep', converges: 'every settled attempt whose claim left the rolling budget window stops counting, retired oldest first in bounded due pages, so admission never sums an overdue backlog' },
+  { name: 'estimate-refresh', affects: 'figures', runsThrough: 'sleep', converges: 'each priced stage and execution profile has its own recent cost and exposure sample' },
+  { name: 'learning-source-repair', affects: 'learning', runsThrough: 'sleep', onWorkWake: true, converges: 'every card and learning row with published source material has source activity independent of retry clocks, repaired in bounded pages' },
+  { name: 'learning-deadlines', affects: 'learning', runsThrough: 'sleep', onWorkWake: true, converges: 'every session whose card or learning deadline has passed is ready, and every session with work past its source freshness window is aged, in bounded pages' },
+  { name: 'raw-provenance-backfill', affects: 'cleanup', runsThrough: 'sleep', converges: 'every historical raw reference and processed field has immutable provenance, through bounded checkpointed pages' },
   {
     name: 'agent-run-retention',
+    affects: 'cleanup',
     runsThrough: 'sleep',
     converges: 'no terminal, non-resumable agent run outlives the retention window, and its turns and reports go with it; a live or resumable run is never pruned; prompt answer diagnostics are kept for 30 days; expired context reservations are pruned',
   },
-  { name: 'run-hour-retention', runsThrough: 'sleep', converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window' },
+  { name: 'run-hour-retention', affects: 'cleanup', runsThrough: 'sleep', converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window' },
   {
     name: 'run-body-move',
+    affects: 'cleanup',
     runsThrough: 'sleep',
     converges: 'every settled large run instruction and report body lives in a verified immutable blob with its inline copy cleared by a fenced commit; a body with no verified copy stays on its row, is retried with backoff without holding the bodies behind it, and is shown to an administrator once it has failed for a day',
   },
   {
     name: 'run-stale-sweep',
+    affects: 'work',
     runsThrough: 'sleep',
     converges: 'no run whose runtime went away stays live past its bound: each is failed by name and released as a finished run is',
   },
   {
     name: 'grant-expiry',
+    affects: 'access',
     runsThrough: 'sleep',
     converges: 'no External Agent grant past its expiry is left live: each is ended at the instant it expired and named as expired, and every row, agent and attribution survives',
   },
-  { name: 'search-index', runsThrough: 'idle', onWorkWake: true, converges: 'every referenced text blob has a complete full-text index' },
-  { name: 'embedding-reconcile', runsThrough: 'sleep', dispatchThrough: 'idle', converges: 'every eligible project memory record has a current vector and settled spore hubness' },
+  { name: 'search-index', affects: 'search', runsThrough: 'idle', onWorkWake: true, converges: 'every referenced text blob has a complete full-text index' },
+  { name: 'embedding-reconcile', affects: 'search', runsThrough: 'sleep', dispatchThrough: 'idle', converges: 'every eligible project memory record has a current vector and settled spore hubness' },
   // #1158 join UX
   {
     name: 'invite-expiry',
+    affects: 'access',
     runsThrough: 'sleep',
     converges: 'expired undecided device requests are reclaimed; finished enrollment and identity link authorities, link receipts and decided requests obey retention; no sealed credential is kept under a name no slot admits; decision audits and live authorities remain',
   },
-  { name: 'publication-dependency-inspection', runsThrough: 'idle', onWorkWake: true, converges: 'every queued publication prompt dependency is inspected for a cycle through bounded checkpointed walks; a cycle reports and frees its child, and a long graph stays pending rather than silently complete' },
+  { name: 'publication-dependency-inspection', affects: 'conversations', runsThrough: 'idle', onWorkWake: true, converges: 'every queued publication prompt dependency is inspected for a cycle through bounded checkpointed walks; a cycle reports and frees its child, and a long graph stays pending rather than silently complete' },
   // #1147 — transcript-first ingest
   {
     name: 'transcript-parse',
+    affects: 'conversations',
     runsThrough: 'idle',
     onWorkWake: true,
     converges: 'every live session document holds its transcripts\' bytes and its queued member events, and its unfinished turns close once quiet; a transcript nothing can parse names its failure; every turn whose card waits for settlement has been read once and carded by rule or reuse, or made due for a model',
   },
   {
     name: 'session-titling',
+    affects: 'titles',
     runsThrough: 'idle',
     onWorkWake: true,
     converges: 'every live session-end request whose document is published and holds a user prompt has had its first titling attempt; a retry, and every other session, is the titling backfill\'s',
   },
   {
     name: 'titling-backfill',
+    affects: 'titles',
     runsThrough: 'idle',
     converges: 'every ended or quiet, untitled session with fully parsed material is claimed, fresh work before older backlog and newest first, until it carries a title or workers have taken the attempt bound on it, and a title behind its recorded last turn is refreshed after the session goes quiet or ends, inside the Deployment\'s daily titling ceiling and pace; a session its own capture owes a title always, a wholly imported one only while the backfill is on',
   },
-  { name: 'storage-content-cleanup', runsThrough: 'idle', converges: 'selected duplicate event bodies and large tool inputs are durably archived before a bounded atomic clear, and behind-cursor writes remain queued' },
+  { name: 'storage-content-cleanup', affects: 'cleanup', runsThrough: 'idle', converges: 'selected duplicate event bodies and large tool inputs are durably archived before a bounded atomic clear, and behind-cursor writes remain queued' },
   // #1151 — worker mode
   {
     name: 'worker-lease-sweep',
+    affects: 'work',
     runsThrough: 'sleep',
     converges: 'no run whose worker stopped renewing holds a lease past its expiry: each returns to the claim queue with its dispatch credential retired and the place in the queue it had already waited for; a run inside its lease is never taken from the worker holding it, and no observation of a worker unheard from for thirty days is kept, while a worker holding a live lease keeps its own',
   },
   {
     name: SCHEDULE_JOB,
+    affects: 'backups',
     runsThrough: 'sleep',
     wake: 'clock',
     converges: 'a Deployment whose owner set "Back up every" admits one recovery attempt once that interval has passed since the last attempt started, and admits none otherwise: none while an attempt still advances, none while the setting is unset, and none on a Deployment that runs no producer. With automatic backups off, scheduled hosted attempts stop and their holds settle; attempts started by a member keep advancing. At most one attempt is ever admitted for one due interval, because admission opens the producer hold and a second admission finds the first attempt instead',
   },
   {
     name: STAGING_RETENTION_JOB,
+    affects: 'backups',
     runsThrough: 'sleep',
     wake: 'clock',
     converges: 'a Deployment keeps the newest complete stagings its "Full recovery copies to keep" setting names and the newest failed one, and holds the staged payload of no other settled attempt: every file of each released staging is gone from the staging store, and each attempt keeps a tombstone carrying its hold token, its start and its refusal so a settled token still admits nothing and the cadence still reads its own history. Nothing advancing, nothing resting unconfirmed, nothing downloaded-only and nothing carrying a hold this Deployment holds open is ever released, and a store that refuses a delete leaves the staging and its cursors for the next pass',
@@ -166,11 +180,13 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   // Stored object release and recovery holds
   {
     name: 'recovery-hold-release',
+    affects: 'backups',
     runsThrough: 'sleep',
     converges: "no producer recovery hold stays open once the producer answers that the attempt carrying it advances no further, or that no attempt carries it and its token is retired; a hold whose attempt still advances, or whose producer cannot answer, stays open. An operator backup's hold is never settled here: its own operator releases it, and no age does",
   },
   {
     name: 'object-release-drain',
+    affects: 'cleanup',
     runsThrough: 'sleep',
     wake: 'clock',
     converges: 'every aged unadopted archive preparation releases its exact proofs and registered objects; a durable cursor revisits every unresolved PUT intent and journals any unregistered late object; a resumable walk over the object store finds what no row, upload or intent owns once its grace has passed, never touching an object older than the claim its database holds on the store, and its store deletes wait out a quarantine; each journal key retries on its own deadline so a failed delete never starves another key; every due journaled object outside an open recovery hold is deleted by a store delete the store acknowledged, and only then is its journal row removed; no expired upload or backup publication authority survives unjournaled; with no recovery hold open, every candidate a hold deferred is decided again against the rows; a registered object is never journaled',
@@ -178,56 +194,73 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   // Store maintenance
   {
     name: 'database-optimize',
+    affects: 'checks',
     runsThrough: 'sleep',
     wake: 'clock',
     converges: 'a Deployment whose owner turned automatic optimize on at an interval has had the store\'s query-planner statistics refreshed by its own target\'s optimize at least once per interval since the last run started, and the outcome of the latest run is recorded under its run id; a check this target does not support, one that is not configured, and one still running runs nothing',
   },
   {
     name: 'database-integrity-check',
+    affects: 'checks',
     runsThrough: 'sleep',
     wake: 'clock',
     converges: 'a Deployment whose owner turned automatic integrity checking on at an interval has had its store checked by its own target\'s integrity and foreign key checks at least once per interval since the last run started, and the findings or the named failure of the latest run are recorded under its run id; a check this target does not support, one that is not configured, and one still running runs nothing',
   },
   {
     name: 'session-deletion',
+    affects: 'deletion',
     runsThrough: 'sleep',
     onWorkWake: true,
     converges: 'every accepted session deletion removes every row of its deleted session in bounded pages, each page recording its release candidates in the commit that removes it, and stands paused while a recovery hold is open',
   },
   {
     name: 'transcript-reread',
+    affects: 'conversations',
     runsThrough: 'idle',
     onWorkWake: true,
     converges: 'every accepted reread sends each selected transcript back to its first retained byte, in pages, so the publisher reads it again under its pinned identities',
   },
   {
     name: RAW_RETENTION_JOB,
+    affects: 'cleanup',
     runsThrough: 'idle',
     converges: 'no captured event keeps its text inside its row past the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; an event inside the window or held for learning, every transcript piece and every derived row are never pruned',
   },
   {
     name: SESSION_PACK_JOB,
+    affects: 'cleanup',
     runsThrough: 'sleep',
     converges: 'every existing session pack is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
   },
   {
     name: RETIRED_RECORDS_JOB,
+    affects: 'cleanup',
     runsThrough: 'sleep',
     converges: 'every transcript piece an earlier server archived is again its one transcript_segments row, no proof of a retired session view remains, and the objects only those records held go through the release queue',
   },
   // Release provenance
   {
     name: 'release-provenance-reconcile',
+    affects: 'releases',
     runsThrough: 'sleep',
     converges: "every enabled Project is checked once its reconcile interval has passed or its owner asked, within its GitHub lookup budget: each session's release state reflects its latest captured commit against the refs of that check, a released state changes only for a newer captured commit and keeps the state it replaced, one check holds a Project at a time and publishes only under the settings it read, and a check that cannot reach GitHub or read its stored data changes no state and records why on the Project",
   },
   {
     name: EVENT_PAGE_REWRITE_JOB,
+    affects: 'cleanup',
     runsThrough: 'idle',
     converges: 'old event ranges below the raw retention window plus grace are rewritten in place in ascending rowid order, returning space to the database while preserving every row and rowid; an open recovery hold or a held raw retention policy pauses the walk',
   },
-  { name: STORAGE_DAY_JOB, runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row that could be sampled has what held the space; a second wake that day records nothing' },
+  { name: STORAGE_DAY_JOB, affects: 'figures', runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row whose sample is whole has what held the space; each wake samples a few more tables and keeps them, a step that failed is tried again the same day, and a day whose sample is whole is left alone' },
 ];
+
+/** What a wake does beside its jobs, whose failures are kept as a job's are. */
+export const SCHEDULE_STEP = 'scheduled-tasks';
+export const DRAIN_STEP = 'queue-drain';
+
+const JOB_AREAS: ReadonlyMap<string, JobArea> = new Map([...SERVER_JOBS.map((job) => [job.name, job.affects] as const), [SCHEDULE_STEP, 'work'], [DRAIN_STEP, 'work']]);
+/** What a job's failure affects; undefined for a name this server does not run. */
+export const jobAreaOf = (name: string): JobArea | undefined => JOB_AREAS.get(name);
 
 /** A job declared for a state, awaiting the child that gives it work. Nothing runs it; naming the owner keeps the table honest. */
 interface DeferredJob extends ServerJob {

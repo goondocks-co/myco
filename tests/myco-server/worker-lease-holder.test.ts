@@ -9,10 +9,11 @@ import { offeredHarness } from './helpers/offered-harness.js';
  * the durable run names the worker that ran it after it ends, so which machine
  * won a run is read off the run rather than recovered from worker logs.
  */
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { sweepChange } from './helpers/store-faults.js';
+import { failingStatement, sweepChange } from './helpers/store-faults.js';
+import { leaseOperations } from '@myco-server-worker/core/lease-operations.js';
 import { claimNextRun, endLeasedRun, expireLeases, renewLease } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { commit } from '@myco-server-worker/db/index.js';
@@ -98,6 +99,12 @@ describe('a renewal or an end is for the attempt it names', () => {
       SELECT 1,machine_id,'mem_mac',?,'g','f','v','2.0.0' FROM runners WHERE id=?`, [now, runnerWorker(mac, 'm1').runnerId]);
     r.e.sqlite.run("INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up',1,'2.0.1','stable',?,'mem_mac',0,'pending')", [now]);
     expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, serverUpdatePending: true });
+    // A hint that cannot be read leaves the renewal as it is, and is recorded.
+    const lines = spyOn(console, 'log').mockImplementation(() => {});
+    const asked = { db: failingStatement(r.e.serverEnv.db, 'serverUpdates.runnerContactMatch').store, worker: runnerWorker(mac, 'm1'), lease: { ...named, standing: 'held' as const }, now, clock: () => now };
+    expect(await leaseOperations.renew(asked)).toEqual({ held: true, expiresAt: expect.any(Number), leaseMs: expect.any(Number) });
+    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{ kind: 'update_hint_failed', runnerId: asked.worker.runnerId, error_class: 'unknown', error_reason: 'Error:unknown' }]);
+    lines.mockRestore();
 
     r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [now]);
     await commit(r.e.db, ...releaseRunsLapsedInUpdate(now));

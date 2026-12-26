@@ -3,7 +3,7 @@ import type { ServerEnv } from './adapters.js';
 import { remainingContentBudget } from './content-budget.js';
 import { EVENT_PAGE_COMMIT_STATEMENTS, EVENT_PAGE_ROWS, nextEventPage, rewriteEventPage } from '../db/storage/event-page-rewrite.js';
 import { observeTranscriptRetention } from '../ingest/retention.js';
-import { measuredValue } from './storage-report.js';
+import { measuredValue } from './storage-day.js';
 import { emit } from '../telemetry.js';
 
 const ARCHIVE_GRACE_DAYS = 7;

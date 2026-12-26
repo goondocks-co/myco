@@ -225,8 +225,8 @@ export async function titleReadySessions(env: ServerEnv, now: number): Promise<n
   return dispatched;
 }
 
-/** Outcomes that say a ready row no longer meets its conditions, so it sleeps instead of holding the head of the ready order. */
-const NO_LONGER_TAKEABLE: ReadonlySet<TitlingOutcome> = new Set(['already', 'capture_pending', 'no_material']);
+/** Outcomes that are the session's own: its row no longer meets its conditions, or its attempt failed. The row sleeps instead of holding the head of the ready order. */
+const NO_LONGER_TAKEABLE: ReadonlySet<TitlingOutcome> = new Set(['already', 'capture_pending', 'no_material', 'error']);
 
 /** Who the titling convergence is attributed to; the actor its runs carry, and the one its ceiling and interval count. */
 export const TITLING_BACKFILL_ACTOR = 'backfill';

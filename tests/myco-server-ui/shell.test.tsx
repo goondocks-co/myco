@@ -331,6 +331,15 @@ describe('the nav', () => {
     mount('/settings');
     await waitFor(async () => expect(await listLinks()).toEqual(ALPHA));
     cleanup();
+    // A choice made in another tab leaves this one's menu as it was when it opened on Settings.
+    window.sessionStorage.clear();
+    mount('/settings');
+    await waitFor(async () => expect(await listLinks()).toEqual(ALPHA));
+    window.localStorage.setItem('myco-chosen-project', 'beta');
+    cleanup();
+    mount('/settings');
+    await waitFor(async () => expect(await listLinks()).toEqual(ALPHA));
+    cleanup();
     mount('/p/alpha/settings');
     fireEvent.click(scopeOptions(await openScope()).find((option) => option.textContent!.includes('Beta'))!);
     await waitFor(async () => expect((await listLinks())[1]).toBe('/p/beta/sessions'));

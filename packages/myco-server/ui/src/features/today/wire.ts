@@ -1,5 +1,5 @@
 import type { StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
-import type { connectRefusal, DecisionHold, DecisionProvider } from '@goondocks/myco-shared/vocabulary';
+import type { connectRefusal, DecisionHold, DecisionProvider, JobArea } from '@goondocks/myco-shared/vocabulary';
 import { type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import type { RunPayer, RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
 import type { PassedAgent } from '@goondocks/myco-shared/agent-work';
@@ -132,6 +132,7 @@ export type AttentionItem =
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
+  | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; paused: string; action: string }
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }

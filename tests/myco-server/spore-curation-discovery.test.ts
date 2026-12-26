@@ -57,6 +57,17 @@ test('missing calibration remains unevaluated until statistics arrive, and a set
   } finally { f.sqlite.close(); }
 });
 
+test('spores saved before their Project was archived are considered once it is brought back', async () => {
+  const f = await fixture();
+  try {
+    await f.enable(); await f.add('a'); await f.add('b');
+    f.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [f.now]);
+    await f.discover(); expect(await f.poll()).toMatchObject({ claimed: false });
+    f.sqlite.run("UPDATE projects SET archived_at=NULL WHERE project_id='proj_1'");
+    await f.discover(); expect((await keep(f)).sort()).toEqual(['a', 'b']);
+  } finally { f.sqlite.close(); }
+});
+
 test('three interrupted attempts close a poison group and release seeds for a new overlap', async () => {
   const f = await fixture();
   try {

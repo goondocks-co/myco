@@ -18,6 +18,7 @@ import { storageSentence, unknownWords } from '../settings/storage-words';
 import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
+import type { JobArea } from '@goondocks/myco-shared/vocabulary';
 import type { WorkNowAnswer } from '../../now/wire';
 import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
 import { attentionWords, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
@@ -109,14 +110,21 @@ const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
   unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
   no_worker: 'runners', runs_held_for_capability: 'runners', agent_work_stopped: 'runners', agent_took_over: 'runners',
-  run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
+  job_failing: 'database', run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
 };
+
+/** The line a failing job lowers, by what it affects. */
+const JOB_LINE: Readonly<Record<JobArea, LineKey>> = {
+  conversations: 'sessions', titles: 'learning', learning: 'learning', releases: 'learning', work: 'runners',
+  search: 'database', figures: 'database', cleanup: 'database', deletion: 'database', access: 'database', backups: 'database', checks: 'database',
+};
+const lineOfItem = (item: AttentionItem): LineKey | undefined => item.kind === 'job_failing' ? JOB_LINE[item.affects] : KIND_LINE[item.kind];
 
 /** What the attention read says about one line: each item on it, retrying or not, and its checks that could not be read. */
 function attentionFacts(key: LineKey, { attention, server, now, projectName }: HealthFacts): Fact[] {
   if (attention.data === undefined) return readFacts(attention, 'what needs you');
   const backupFailed = server.some((item) => item.kind === 'backup_failed');
-  const items = attention.data.items.filter((item) => KIND_LINE[item.kind] === key && !(backupFailed && item.kind === 'backup_overdue'));
+  const items = attention.data.items.filter((item) => lineOfItem(item) === key && !(backupFailed && item.kind === 'backup_overdue'));
   const unread = attention.data.unavailable.filter((kind) => KIND_LINE[kind] === key);
   return [
     ...items.map((item: AttentionItem) => {
