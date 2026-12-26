@@ -40,8 +40,8 @@ const joinSpend = write<[now: number, runtime: string, keyHash: string], { id: s
 });
 const joinIdentity = read<[loginKeyPrefix: string, tokenId: string, placeholder: string, receiptKey: string], { role: unknown; memberLabel: string | null; owner: number }>({
   name: 'enrollment.joinIdentity',
-  sql: `SELECT m.role AS role,CASE WHEN ${namesNobodySql('m', '?3', '?4')}
-      THEN (SELECT value FROM schema_meta WHERE key=?1||m.github_id) ELSE m.label END AS memberLabel,${deploymentOwnerSql('m.id')} AS owner
+  sql: `SELECT m.role AS role,COALESCE((SELECT value FROM schema_meta WHERE key=?1||m.github_id),
+      CASE WHEN NOT ${namesNobodySql('m', '?3', '?4')} THEN m.label END) AS memberLabel,${deploymentOwnerSql('m.id')} AS owner
     FROM member_credentials c JOIN members m ON m.id=c.member_id WHERE c.id=?2`,
 });
 
