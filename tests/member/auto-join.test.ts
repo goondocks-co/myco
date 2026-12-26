@@ -31,6 +31,8 @@ import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { ServerClient } from './helpers/env-client.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
+import { observeSetupStatus } from '@myco/setup/observe.js';
+import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
 import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
@@ -253,6 +255,16 @@ describe('a hook in a repository with no connection', () => {
     const [first, second] = [await prompt(1), await prompt(2)];
     expect(first.stdout).toContain('outside the folders this machine captures');
     expect(first.stdout).toContain('held on this machine for 7 days');
+    const now = Date.now();
+    const doctor = captureHealthChecks(mycoHome, [], now, new Set())[0]!;
+    const setup = renderSetupStatus(await observeSetupStatus(mycoHome, {})).join('\n');
+    expect(doctor.status).toBe('warn');
+    const deadline = listPending({ mycoHome, now })[0]!.discardAfter!;
+    for (const words of [root, 'outside the folders', 'Needs you', new Date(deadline).toISOString()]) {
+      expect(doctor.summary).toContain(words);
+      expect(setup).toContain(words);
+    }
+    expect(setup).not.toContain('member drain');
     expect(second.stdout).not.toContain('not capturing');
     expect(spawned).toHaveLength(1);
   });
@@ -563,9 +575,13 @@ describe('myco member auto-join', () => {
     const root = repository(path.join(base, 'scratch'), 'gadget', 'https://github.com/acme/gadget.git');
     await join(['--root', root]);
     expect(uncaptured().map((r) => r.label)).toEqual(['gadget']);
+    await runHook('session-start', { session_id: 'sess-g', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-g'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const toldOf = () => captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!.summary?.includes(root);
+    expect(toldOf()).toBe(true);
     // The member adds the folder on the dashboard; this machine caches it at a session start anywhere, with no agent in the repository.
     rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.quiet_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify([path.join(base, 'scratch')]), `mem_${TEST_MACHINE_ID}`]);
     cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': {}, 'capture.quiet_roots': [path.join(base, 'scratch')] } }, mycoHome);
+    expect(toldOf()).toBe(false);
     const older: typeof rig.fetch = async (input, init) => {
       const req = new Request(input, init);
       return (await req.clone().text()).includes('"quiet"') ? Response.json({ persisted: false, code: 'invalid_field', reason: 'state must be connected, left, full or expired' }) : rig.fetch(req);
@@ -627,8 +643,11 @@ describe('myco member auto-join', () => {
     // Connected from "Needs you": the machine's next attempt joins a project created for it.
     rig.env.sqlite.run(`INSERT OR REPLACE INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`,
       [TEST_MACHINE_ID, JSON.stringify({ [rootKeyFor(root, mycoHome)]: '' }), `mem_${TEST_MACHINE_ID}`]);
-    const [joined] = await join(['--root', root]);
-    expect(joined).toMatchObject({ result: 'joined', moved: 1 });
+    const next = await runHook('session-start', { session_id: 'sess-next', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-next'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    expect(next.stdout).not.toContain('Connect it');
+    expect(requested()).toContain(root);
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect(readRegistryEntry(root, mycoHome)).not.toBeNull();
     expect(uncaptured()).toEqual([]);
     expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-n'`).all()).toEqual([{ kind: 'session.start' }, { kind: 'transcript.segment' }]);
   });
@@ -652,6 +671,8 @@ describe('myco member auto-join', () => {
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'repository_held' });
     const told = await runHook('user-prompt-submit', { session_id: 'sess-k', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(told.stdout).toContain(REPOSITORY_HELD);
+    expect(captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!.summary).toContain(REPOSITORY_HELD);
+    expect(renderSetupStatus(await observeSetupStatus(mycoHome, {})).join('\n')).toContain(REPOSITORY_HELD);
     expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!.nextAttemptAt).toBeGreaterThan(Date.now());
     expect([held[0]! > 0, listPending({ mycoHome, now: Date.now() })[0]!.records >= held[0]!, uncaptured()]).toEqual([true, true, []]);
     await enterProjects(rig.env.db, `mem_${TEST_MACHINE_ID}`, 'proj_1');
@@ -946,6 +967,16 @@ describe('a repository that keeps missing', () => {
     // A second attempt says the same: the row stays full.
     await join(['--root', root]);
     expect(row()).toEqual({ reason: 'no_remote', held: 'full', misses: 2 });
+    const told = () => captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!;
+    expect(told().summary).toContain('Nothing new is held there');
+    // What is held is told with no record beside it, and beside one that can't be read.
+    fs.rmSync(path.join(autoJoinDir(mycoHome), 'states'), { recursive: true });
+    const damaged = pendingDir('0'.repeat(32), mycoHome, SERVER_URL);
+    fs.mkdirSync(damaged, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(damaged, 'pending.json'), '{', { mode: 0o600 });
+    expect(told()).toMatchObject({ status: 'warn', summary: expect.stringContaining(`in ${root}: Myco has not asked`) });
+    const setup = renderSetupStatus(await observeSetupStatus(mycoHome, {})).join('\n');
+    expect([told().summary!, setup].map(words => [words.includes(damaged), words.includes(root)])).toEqual([[true, true], [true, true]]);
   });
 });
 

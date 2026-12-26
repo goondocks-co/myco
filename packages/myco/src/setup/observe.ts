@@ -1,4 +1,4 @@
-import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
+import { captureHealthChecks, joiningCapture } from '@myco/cli/doctor-capture.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -43,7 +43,7 @@ export interface Observation {
   legacyStrayHistoryError?: string;
   legacyConfirmationProjects?: import('@myco/member/legacy-migration.js').LegacyMigrationState['confirmationProjects'];
   legacyConfirmation?: import('@myco/member/legacy-migration.js').LegacyMigrationState['confirmation'];
-  capture?: { needsAttention?: boolean; attentionDetail?: string; waiting?: number | null; nextProbeAt?: number; recentRefusals?: number; unreadableLines?: number };
+  capture?: { joining?: boolean; needsAttention?: boolean; attentionDetail?: string; waiting?: number | null; nextProbeAt?: number; recentRefusals?: number; unreadableLines?: number };
   target?: 'cloudflare' | 'local';
 }
 export interface ObserveDeps {
@@ -228,7 +228,14 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
       const listing = listRegistryEntriesResult(home);
       if (!listing.readable || listing.unavailableEntries > 0) throw new Error('Repository routes could not all be read; capture backlog is unknown.');
       const entries = listing.entries.filter((entry) => deploymentUrl(entry.serverUrl) === url);
-      if (entries.length === 0) add('machine.backlog', 'complete', 'No repository capture backlog for this Deployment.', url, true);
+      const joining = joiningCapture(home, (deps.now ?? Date.now)(), url);
+      for (const { root, detail } of joining.rows) {
+        add('machine.backlog', 'incomplete', detail, root, true, { joining: true, needsAttention: true, attentionDetail: detail });
+      }
+      for (const { dir, reason } of joining.unreadable) {
+        add('machine.backlog', 'unavailable', `Capture held in ${dir} could not be read: ${reason}`, dir, true, { joining: true, needsAttention: true });
+      }
+      if (!entries.length && !joining.rows.length && !joining.unreadable.length) add('machine.backlog', 'complete', 'No repository capture backlog for this Deployment.', url, true);
       for (const entry of entries) {
         const now = (deps.now ?? Date.now)();
         const reachable = new Set(!deps.checkRemote || facts.some(fact => fact.id === 'deployment.health' && fact.state === 'complete') ? [url] : []);

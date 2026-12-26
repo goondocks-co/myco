@@ -73,6 +73,16 @@ async function turn(f: ReturnType<typeof fixture>, controller: RunnerUpdateContr
   return outcome;
 }
 
+it('checks a request between jobs even after another runner checked for updates', async () => {
+  const f = fixture('two-runners');
+  f.controller.queueManual({ aheadOfServer: true });
+  const other = f.as(from, 'https://other.invalid');
+  other.onContact({ release: from });
+  expect(await other.idle()).toBe('continue');
+  expect(other.statusPayload().lastCheckAt).toBe(f.time.now);
+  expect(await f.controller.idle()).toBe('restart');
+});
+
 describe('an update asked for on the page while a job runs', () => {
   const asked = { id: 'asked', requestedAt: 1, clearBlock: true }, waits = { id: 'asked', requestedAt: 1 };
   const failed = (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.attempts = { [to]: { id: 'one', failures: 1, nextRetryAt: f.time.now + 60_000 } }; });
@@ -110,7 +120,7 @@ describe('a runner and the release its server runs', () => {
     await turn(f, f.controller, { release: from, target: 'local', updateRequest: { id: 'asked', requestedAt: 1 } });
     expect(f.controller.statusPayload().lastResult).toMatchObject({ requestId: 'asked', result: 'refused', toVersion: to });
     const { reason } = f.controller.statusPayload().lastResult!;
-    for (const said of ['would take no work until that server is updated', 'myco server update --target local', '--ahead-of-server']) expect(reason).toContain(said);
+    for (const said of ['needs a newer data format', 'myco server update --target local', '--ahead-of-server']) expect(reason).toContain(said);
     expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
     expect(await turn(f, f.controller, { release: to })).toBe('restart');
     expect(readRunnerUpdateState(f.home).transaction?.toVersion).toBe(to);
@@ -412,6 +422,12 @@ describe('runner update execution availability', () => {
     expect(f.controller.contactPayload().lastResult).toMatchObject({ result: 'failed', reason: expect.stringContaining('stage IO error') });
     withRunnerUpdateState(f.home, state => { state.lastResults![serverUrl] = { fromVersion: from, toVersion: to, result: 'updated', at: f.time.now + 1 }; });
     expect(f.controller.contactPayload().lastResult?.result).toBe('updated');
+    // One asked for is answered with the failure: kept, it would be tried again at every turn.
+    f.controller.queueManual();
+    const { id } = readRunnerUpdateState(f.home).requests![serverUrl]!;
+    expect(await f.controller.idle()).toBe('continue');
+    expect(f.controller.contactPayload().lastResult).toMatchObject({ result: 'failed', requestId: id });
+    expect(readRunnerUpdateState(f.home).requests?.[serverUrl]).toBeUndefined();
   });
 
   for (const clear of ['expiry', 'manual', 'dashboard'] as const) it(`retries an expiring block through ${clear}`, async () => {
@@ -447,14 +463,11 @@ describe('runner update execution availability', () => {
       : { fetch: (async _url => { arrived(); return operation === 'idle-failure' ? new Response(null, { status: 503 }) : Response.json([]); }) as typeof fetch });
     arrived = () => { if (!queued) { queued = true; f.controller.queueManual(); } };
     if (operation === 'check') await f.controller.check(); else await f.controller.idle();
-    expect(readRunnerUpdateState(f.home).nextCheckAt).toBe(0);
-    expect(readRunnerUpdateState(f.home).requests?.[serverUrl]?.manual).toBe(true);
-    if (operation === 'stage-refusal') {
-      const requestId = readRunnerUpdateState(f.home).requests?.[serverUrl]?.id;
-      await f.controller.idle();
-      expect(stages).toBe(2);
-      expect(f.controller.contactPayload().lastResult?.requestId).toBe(requestId);
-    }
+    const request = readRunnerUpdateState(f.home).requests?.[serverUrl];
+    expect(request?.manual).toBe(true);
+    await f.controller.idle();
+    expect(f.controller.contactPayload().lastResult?.requestId).toBe(request!.id);
+    if (operation === 'stage-refusal') expect(stages).toBe(2);
   });
 
   it('uses a one-shot guardian copied from the trusted current binary', async () => {

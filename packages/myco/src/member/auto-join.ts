@@ -610,6 +610,11 @@ export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'w
 export const attemptDueAt = (state: Pick<AutoJoinState, 'attemptAt' | 'nextAttemptAt'>, now: number): number =>
   now < state.attemptAt ? now : state.nextAttemptAt ?? state.attemptAt + AUTO_JOIN_RETRY_MS;
 
+/** A reported repository can have a new connection on the dashboard during the retry delay. */
+export function canConnectOnDashboard(state: AutoJoinState | null): boolean {
+  return state?.reportedAt !== undefined && state.asked !== false && !state.heldElsewhere && state.outcome !== 'joined';
+}
+
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */
 export function autoJoinDue(state: AutoJoinState | null, now: number): boolean {
   return state === null || (state.outcome !== 'joined' && now >= attemptDueAt(state, now));
@@ -824,17 +829,21 @@ export function notCapturedNotice(
   state: Pick<AutoJoinState, 'outcome' | 'reason' | 'heldElsewhere' | 'serverUrl'>, { autoJoinRoots, asked }: { autoJoinRoots: readonly string[]; asked: boolean }, end: Pick<HeldEnd, 'held'> | null,
 ): string | null {
   if (!asked) return null;
-  const where = `"Needs you" on ${state.serverUrl}`;
   const held = end?.held === 'full'
     ? `What your agents do here is no longer held: this machine held the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.`
     : end?.held === 'expired'
       ? `What your agents did here more than ${HELD_CAPTURE_TTL_DAYS} days ago is no longer held; what they do from now on is held until it is connected.`
       : `What your agents do here is held on this machine for ${HELD_CAPTURE_TTL_DAYS} days and delivered once it is connected.`;
+  return connectionNotice(state, autoJoinRoots, held);
+}
+
+export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason' | 'heldElsewhere' | 'serverUrl'>, autoJoinRoots: readonly string[], held: string): string | null {
+  const where = `"Needs you" on ${state.serverUrl}`;
   if (state.outcome === 'outside_folders') {
     return `Myco is not capturing this repository yet: ${autoJoinRoots.length === 0 ? 'this machine captures no repository by itself' : `it is outside the folders this machine captures (${autoJoinRoots.join(', ')})`}. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
   if (state.outcome !== 'missed') return null;
-  if (state.heldElsewhere === true) return `Myco is not capturing this repository yet. ${REPOSITORY_HELD} ${held}`;
+  if (state.heldElsewhere === true) return `Myco is not capturing this repository yet on ${state.serverUrl}. ${REPOSITORY_HELD} ${held}`;
   switch (state.reason) {
     case 'no_remote': return `Myco is not capturing this repository yet: it has no git remote, so Myco cannot tell which project it belongs to. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
     case 'auto_create_off': return `Myco is not capturing this repository yet: ${state.serverUrl} creates projects only on its dashboard. An admin can connect it from "Needs you", ${CONNECT_HINT} with --project <name>. ${held}`;

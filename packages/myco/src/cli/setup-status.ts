@@ -123,6 +123,7 @@ export function renderSetupStatus(facts: readonly StatusObservation[]): string[]
   const ordered = [...groups].sort(([a], [b]) => a === b ? 0 : a === defaultUrl ? -1 : b === defaultUrl ? 1 : (a ?? '').localeCompare(b ?? ''));
   for (const [url, group] of ordered) {
     if (url) lines.push(`Deployment ${url}`);
+    const joining = group.some(fact => fact.capture?.joining);
     const serviceDeclined = group.some(fact => fact.id === 'runner.service.choice' && fact.state === 'complete' && fact.detail === 'skip');
     let setupPrinted = false;
     const printed = new Set<string>();
@@ -143,6 +144,7 @@ export function renderSetupStatus(facts: readonly StatusObservation[]): string[]
         if (fact.id === 'runner.service' && fact.detail === 'declined' || fact.id === 'runner.offer' && fact.detail.startsWith('Service declined;')) continue;
       }
       if (fact.id === 'runner.choice' && (fact.detail === 'unasked' && !group.some(candidate => candidate.id === 'runner.enrollment') || group.some(candidate => candidate.id === 'runner.enrollment' && candidate.state === 'complete'))) continue;
+      if (joining && fact.id === 'project' && fact.state === 'absent' && fact.scope === url) continue;
       if (captureIds.has(fact.id) || (fact.id === 'project' && fact.informational && fact.detail.startsWith('bound-elsewhere:'))) continue;
       const line = `  ${labels[fact.id] ?? fact.id}: ${describe(fact, url)}`;
       if (!printed.has(line)) lines.push(line);
@@ -161,6 +163,10 @@ export function renderSetupStatus(facts: readonly StatusObservation[]): string[]
     lines.push(`  Capture: ${plural(repositories.size, 'repository')}: ${problems.length === 0 ? progressing ? 'capture in progress' : 'nothing waiting' : `${repositories.size - affected.size} without a delivery problem; ${affected.size} ${affected.size === 1 ? 'needs' : 'need'} attention`}.`);
     for (const root of affected) {
       const rows = problems.filter(fact => fact.scope === root);
+      if (rows.every(row => row.capture?.joining)) {
+        for (const row of rows) lines.push(`    ${row.detail}`);
+        continue;
+      }
       const details = rows.map(fact => {
         if (fact.capture?.attentionDetail !== undefined) return sentence(fact.capture.attentionDetail);
         if (fact.state === 'unavailable') return sentence(describe(fact, url));
@@ -172,7 +178,7 @@ export function renderSetupStatus(facts: readonly StatusObservation[]): string[]
         ].filter(Boolean).join('; ') || sentence(withoutHint(fact.detail));
         return sentence(withoutHint(fact.detail));
       });
-      const commands = [...new Set(rows.filter(fact => fact.state !== 'unavailable').map(fact => fact.id === 'machine.refusals' ? 'myco logs' : 'myco member drain'))];
+      const commands = [...new Set(rows.filter(fact => fact.state !== 'unavailable' && !fact.capture?.joining).map(fact => fact.id === 'machine.refusals' ? 'myco logs' : 'myco member drain'))];
       const displayPath = shortPath(root);
       const cd = displayPath.startsWith('~/') ? '~/' + quote(displayPath.slice(2)) : quote(displayPath);
       lines.push(`    ${path.basename(root)}: ${details.join('; ')}.${commands.length ? ` Run: cd ${cd} && ${commands.join(' && ')}.` : ` Repository: ${displayPath}.`}`);

@@ -79,7 +79,7 @@ it('a busy compiled runner queues the update without staging, restarting or repl
   const ran = spawnSync(installed, ['update', '--channel', 'beta', '--target-version', '2.0.0-beta.1'], { cwd, env: { ...env, MYCO_FIXTURE_BUSY: '1' }, encoding: 'utf8', timeout: 30_000 });
   expect({ status: ran.status, stderr: ran.stderr }).toEqual({ status: 0, stderr: '' });
   expect(ran.stdout).toContain(`from ${from} to 2.0.0-beta.1 on channel beta (queued;`);
-  expect(ran.stdout).toContain('Runner is busy; the update is queued for between runs. Next: myco runner status');
+  expect(ran.stdout).toContain('Update queued. The runner checks between jobs. Next: myco runner status');
   expect(hash(installed)).toBe(before);
   const state = JSON.parse(fs.readFileSync(path.join(env.MYCO_HOME!, 'fixture-service-state.json'), 'utf8'));
   expect(state.commands).toEqual([]);

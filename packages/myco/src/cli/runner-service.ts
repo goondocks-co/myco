@@ -6,7 +6,7 @@ import { listDeploymentMemberships } from '@myco/member/registry.js';
 import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, removeRunnerRecord, runnerDir, withRunnerLock } from '../runner/runner-registry.js';
 import { removeRunnerLogins } from '../runner/runner-logins.js';
-import { queueRunnerTaskRefresh } from '../runner/update.js';
+import { queueRunnerTaskRefresh, readRunnerUpdateState } from '../runner/update.js';
 import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir } from '../runner/instance.js';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import type { Outcome } from '../member/transport.js';
@@ -263,6 +263,8 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
       }
       out(`  version: ${updateStatus.currentVersion}; channel: ${updateStatus.channel ?? 'unavailable'}`);
       out(`  last update check: ${updateStatus.lastCheckAt === null ? 'never' : new Date(updateStatus.lastCheckAt).toISOString()}`);
+      const queued = readRunnerUpdateState(mycoHome).requests?.[url];
+      if (queued) out(`  update requested at ${new Date(queued.requestedAt).toISOString()}: waiting for the runner to check between jobs`);
       const follows = update.follows();
       if (follows !== undefined) out(`  updates by itself up to: ${follows.release}, which ${follows.url} runs`);
       const lastUpdate = updateStatus.lastResult;

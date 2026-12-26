@@ -249,7 +249,7 @@ export async function prepareLocal(home: string, plan: LocalPreparePlan, deps: L
     }
     if (create) createLocalDeployment(record, deps.native, paths);
     if (signIn && plan.signIn !== 'skip') {
-      await (deps.registerSignIn ?? registerGitHubApp)({ ...plan.signIn, url: record.origin ?? url, target: { kind: 'local', paths } });
+      await (deps.registerSignIn ?? registerGitHubApp)({ ...plan.signIn, startPlanned: true, url: record.origin ?? url, target: { kind: 'local', paths } });
     }
     if (mint) ownerLink = await setupLocalOwner(paths, deps.native);
   } catch (error) { failed = error; workFailed = true; }

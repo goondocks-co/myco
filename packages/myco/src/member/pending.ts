@@ -204,7 +204,8 @@ export function listHeldEnds(mycoHome: string): HeldEnd[] {
     .filter((end): end is HeldEnd => end !== null).sort((a, b) => b.at - a.at);
 }
 
-function pendingLocations(mycoHome: string, ended = false, forRoot?: string): Array<{ rootKey: string; serverUrl?: string; dir: string }> {
+/** Every place capture is held in, or with `ended` where a hold ended. A damaged record stops the list unless `unreadable` takes it. */
+function pendingLocations(mycoHome: string, ended = false, forRoot?: string, unreadable?: (dir: string, error: unknown) => void): Array<{ rootKey: string; serverUrl?: string; dir: string }> {
   const root = pendingRoot(mycoHome);
   const names = readDirectory(root);
   if (names === null) return [];
@@ -263,8 +264,10 @@ function pendingLocations(mycoHome: string, ended = false, forRoot?: string): Ar
         }
         locations.push({ rootKey, dir: path.join(directory, rootKey), serverUrl });
       } else {
-        const meta = forRoot === undefined ? readMeta(file) : null;
-        locations.push({ rootKey, dir: file, ...(meta === null ? {} : { serverUrl: meta.serverUrl }) });
+        try {
+          const meta = forRoot === undefined ? readMeta(file) : null;
+          locations.push({ rootKey, dir: file, ...(meta === null ? {} : { serverUrl: meta.serverUrl }) });
+        } catch (error) { if (unreadable === undefined) throw error; unreadable(file, error); }
       }
     }
     if (!ended && !foundNested && nested.some((leaf) => !leaf.endsWith('.ended.json'))) locations.push({ rootKey: name, dir: directory });
@@ -683,8 +686,16 @@ function pendingMetaWithCapture(dir: string, mycoHome: string): PendingMeta | nu
   throw new Error(`Pending capture metadata missing while capture remains held: ${dir}`);
 }
 
+/** One repository's capture held for a Deployment, under every key naming it. */
+export interface HeldCapture extends Pick<PendingSummary, 'root' | 'sessions' | 'discardAfter'> {
+  serverUrl: string;
+  rootKeys: string[];
+  /** The hold is at its cap: what agents do there now is kept nowhere. */
+  full: boolean;
+}
+
 /** Held capture is observed without expiring it or creating locks. */
-export function heldCaptureSessionsForRoot(root: string, mycoHome: string, serverUrl?: string): number {
+export function heldCaptureSessionsForRoot(root: string, mycoHome: string): number {
   const sessions = new Set<string>();
   for (const { rootKey, dir } of pendingLocations(mycoHome, false, root)) {
     let meta: PendingMeta | null = null;
@@ -692,14 +703,50 @@ export function heldCaptureSessionsForRoot(root: string, mycoHome: string, serve
       assertMemberPathContained(dir, mycoHome);
       meta = pendingMetaWithCapture(dir, mycoHome);
       if (meta === null || !pendingNamesRoot(root, rootKey, meta, dir, mycoHome)) continue;
-      if (serverUrl !== undefined && meta.serverUrl !== normalizedServerUrl(serverUrl)) continue;
-      const spool = new MemberSpool(null, { mycoHome, dir, initialize: false, createReadLocks: false });
-      for (const session of [...spool.sessionIds(), ...spool.stateSessionIds()]) sessions.add(session);
+      for (const session of heldSessions(dir, mycoHome)) sessions.add(session);
     } catch (error) {
       reportPendingRootFailure(root, rootKey, meta, dir, mycoHome, error);
     }
   }
   return sessions.size;
+}
+
+function heldSessions(dir: string, mycoHome: string): string[] {
+  const spool = new MemberSpool(null, { mycoHome, dir, initialize: false, createReadLocks: false });
+  return [...new Set([...spool.sessionIds(), ...spool.stateSessionIds()])];
+}
+
+/**
+ * Everything this machine holds for a repository that has not joined, read from the held capture itself, so nothing
+ * held goes untold for want of a record beside it. Nothing expires and no lock is made; what can't be read is told apart
+ * from the rest. The first end is the oldest capture's.
+ */
+export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held: HeldCapture[]; unreadable: Array<{ dir: string; reason: string }> } {
+  const held = new Map<string, HeldCapture & { ids: Set<string> }>();
+  const unreadable: Array<{ dir: string; reason: string }> = [];
+  const only = serverUrl === undefined ? undefined : normalizedServerUrl(serverUrl);
+  const unread = (dir: string, error: unknown): void => {
+    if (only === undefined || path.basename(path.dirname(dir)) === deploymentKeyFor(only) || dir === pendingRoot(mycoHome)) unreadable.push({ dir, reason: error instanceof Error ? error.message : String(error) });
+  };
+  let places: ReturnType<typeof pendingLocations> = [];
+  try { places = pendingLocations(mycoHome, false, undefined, unread); } catch (error) { unread(pendingRoot(mycoHome), error); }
+  for (const { rootKey, serverUrl: owner, dir } of places) {
+    if (owner === undefined || (only !== undefined && owner !== only)) continue;
+    try {
+      assertMemberPathContained(dir, mycoHome);
+      const meta = pendingMetaWithCapture(dir, mycoHome);
+      if (meta === null) continue;
+      const sessions = heldSessions(dir, mycoHome);
+      if (sessions.length === 0) continue;
+      const key = `${owner}\0${canonicalRootIdentity(meta.root)}`, end = discardAfter(meta);
+      const same = held.get(key) ?? { root: meta.root, serverUrl: owner, rootKeys: [], full: false, sessions: 0, discardAfter: null, ids: new Set<string>() };
+      for (const session of sessions) same.ids.add(session);
+      held.set(key, { ...same, rootKeys: [...same.rootKeys, rootKey], sessions: same.ids.size,
+        full: same.full || readHeldEnd(rootKey, mycoHome, owner)?.held === 'full',
+        discardAfter: end === null ? same.discardAfter : Math.min(end, same.discardAfter ?? Infinity) });
+    } catch (error) { unread(dir, error); }
+  }
+  return { held: [...held.values()].map(({ ids: _, ...one }) => one), unreadable };
 }
 
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string,

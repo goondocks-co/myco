@@ -74,9 +74,9 @@ export function holdingServer(version: string, bounds: readonly ServedBound[]): 
     left.release === null || right.release === null ? Number(left.release !== null) - Number(right.release !== null) : compareReleaseVersions(left.release, right.release))[0];
 }
 
-/** What a person is told of a release its runner's server cannot serve yet, with the step that lets it through and the way to go ahead without it. */
+/** What a person is told of a release beyond the automatic update limit, with the step that lets it through and the way to go ahead without it. */
 export function heldReleaseWords(version: string, held: ServedBound, goAhead: string): string {
-  return `Myco ${version} is newer than ${held.url}${held.release === null ? '' : `, which runs ${held.release}`}. A runner on it would take no work until that server is updated. `
+  return `Myco ${version} is newer than ${held.url}${held.release === null ? '' : `, which runs ${held.release}`}. If the runner needs a newer data format, it cannot take work until that server is updated. `
     + `Run ${serverCommand('update', held.target ?? null)} on the machine that manages the server. To go ahead before that, run ${goAhead}.`
     // Without a sign-in to it, a self-hosted server's machine has no release to fetch for it but its own program.
     + (held.target === 'local' ? ' If that machine is not signed in to the server, go ahead there first: the server takes its release.' : '');

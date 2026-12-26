@@ -95,6 +95,7 @@ export interface RegisterOptions {
   /** Opens the manifest page in the operator's browser; false means the page must be opened by hand. */
   openUrl?: (url: string) => void | boolean | Promise<void | boolean>;
   log?: (line: string) => void;
+  startPlanned?: boolean;
   timeoutMs?: number;
   /** The local port to listen on; 0 lets the system choose. */
   port?: number;
@@ -684,7 +685,7 @@ async function finishRepositoryAccess(options: RegisterOptions, app: RegisteredA
       fetchImpl: options.fetchImpl ?? fetch, install: (privateKey) => install({ clientId: app.clientId, clientSecret: app.clientSecret, privateKey }) });
     if (identity !== null) {
       log('GitHub App key installed.');
-      installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
+      installStep(log, { slug: identity.slug, owner: identity.owner }, await installationTiming(options));
       return 'installed';
     }
     log('Sign-in credentials installed. Repository access still needs the App’s private key: GitHub’s registration answer carried none.');
@@ -705,7 +706,7 @@ async function extendApp(options: RegisterOptions, clientId: string, install: (k
   let observed: 'installed' | 'instructions' = 'instructions';
   if (identity !== null) {
     log('GitHub App key installed. Sign-in credentials were preserved.');
-    installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
+    installStep(log, { slug: identity.slug, owner: identity.owner }, await installationTiming(options));
   } else {
     log(`This server already signs in with App client ${clientId}; sign-in was not changed.`);
     observed = await observeRepositoryAccess(options, heldKey === undefined ? undefined : { clientId, key: heldKey });
@@ -717,10 +718,11 @@ async function extendApp(options: RegisterOptions, clientId: string, install: (k
   };
 }
 
-/** Whether the Deployment answers now, so GitHub's return after an installation reaches it; a hosted one always serves. */
-async function serverAnswers(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl'>): Promise<boolean> {
-  if (options.target.kind !== 'local') return true;
-  return (await signInState(options.url, options.fetchImpl ?? fetch)).kind !== 'unavailable';
+/** GitHub returns to a running server after installation. Local setup arranges its own start. */
+async function installationTiming(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl' | 'startPlanned'>): Promise<'ready' | 'planned' | 'stopped'> {
+  if (options.startPlanned) return 'planned';
+  if (options.target.kind !== 'local') return 'ready';
+  return (await signInState(options.url, options.fetchImpl ?? fetch)).kind === 'unavailable' ? 'stopped' : 'ready';
 }
 
 /** Up to this many of the App's installations are read to find its owner's. */
@@ -746,7 +748,7 @@ async function ownerInstalled(clientId: string, privateKey: string, owner: GitHu
  * owner's install link again. A hosted Deployment's key cannot be read back here, so its dashboard is named as the
  * place that asks GitHub. Nothing is written.
  */
-export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl' | 'log' | 'runner'>,
+export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl' | 'log' | 'runner' | 'startPlanned'>,
   held?: { clientId: string; key: string | null }): Promise<'installed' | 'instructions'> {
   const log = options.log ?? (() => undefined);
   const origin = new URL(options.url).origin;
@@ -792,7 +794,7 @@ export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'ta
     log(`The App is installed on ${ownerWords(identity.owner)}. Settings → Repositories shows what it reads: ${settings}`);
     return 'installed';
   }
-  installStep(log, identity, await serverAnswers(options));
+  installStep(log, identity, await installationTiming(options));
   return 'instructions';
 }
 

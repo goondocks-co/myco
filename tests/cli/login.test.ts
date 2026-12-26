@@ -76,7 +76,7 @@ describe('myco login', () => {
     expect(await run([`https://s/join#${issued.key}`], deps(rig))).toBe(true);
 
     expect(readDeploymentMembership('https://s', home)?.token).toBeTruthy();
-    expect(out.join('\n')).toContain('(admin)');
+    expect(out).toContain('Signed in to https://s (admin).');
     expect(out).toContain('Signed in to the wrong Myco? `myco logout https://s` removes this machine from it.');
   });
 
@@ -235,7 +235,9 @@ describe('myco login', () => {
     spool.append('sess-kept', promptEvent({ agent: 'claude-code', sessionId: 'sess-kept', stage: spool.stagerFor('sess-kept'), version: 't' }, { promptId: mintId(), text: 'kept' }));
 
     const waits = `Once an administrator adds you, what is kept is sent the next time an agent works in ${root}.`;
+    out.length = 0;
     expect(await signIn(held.memberId)).toContain(waits);
+    expect(out.join('\n')).not.toContain('No project yet');
     expect(await logout(['https://s', '--local-only'], { mycoHome: home, stdout: () => {}, stderr: () => {} })).toBe(true);
     const after = await signIn(held.memberId);
     expect(after).toContain(waits);

@@ -26,6 +26,12 @@ async function shortHash(text: string): Promise<string> {
   return [...digest.slice(0, 2)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function wholeWords(label: string, available: number): string {
+  if (label.length <= available) return label;
+  const boundary = label.slice(0, available + 1).match(/^(.+)[. _-]/u);
+  return boundary?.[1]?.replace(/[. _-]+$/u, '') || 'server';
+}
+
 /**
  * The name registration gives a new App, derived from the Deployment's address: it fits GitHub's limit, and a loopback
  * address is told apart by the operator's machine name and port. Null for a loopback address when that machine's name
@@ -42,11 +48,11 @@ export async function defaultAppName(url: string, machineHostname: string | null
   const hash = await shortHash(host);
   if (loopback) {
     const available = APP_NAME_MAX - `Myco (-${hash}:${port})`.length;
-    return `Myco (${machineHostname!.slice(0, available)}-${hash}:${port})`;
+    return `Myco (${wholeWords(machineHostname!, available)}-${hash}:${port})`;
   }
   const label = host.split('.')[0]!;
   const available = APP_NAME_MAX - 'Myco ()'.length - '-'.length - hash.length;
-  return `Myco (${label.slice(0, available)}-${hash})`;
+  return `Myco (${wholeWords(label, available)}-${hash})`;
 }
 
 /**
