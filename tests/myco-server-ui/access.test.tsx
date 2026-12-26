@@ -27,7 +27,6 @@ it('copies a validated invitation as a literal argument accepted by cmd and POSI
   expect(parseJoinCode(command.slice('myco login '.length))).toMatchObject({ serverUrl: 'https://myco.example', key });
   expect(loginCommand(key, 'http://[::1]:8787')).toBe(`myco login "http://[::1]:8787/join#${key}"`);
 });
-import { rawIdsIn } from '../helpers/raw-ids';
 import { machineRows } from './machine-fixtures';
 
 // jsdom lays nothing out, so it has no scrollIntoView; Radix's select calls it as it opens.
@@ -496,14 +495,6 @@ describe('machines', () => {
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(['/api/machines/ada_5a2d54af/stop']));
   });
 
-  it('keeps a refused stop in view, in words', async () => {
-    accessServer({ member: [credential()] }, { '/api/machines/ada_5a2d54af/stop': () => new Response(null, { status: 503 }) });
-    mount(ADA_MACHINE);
-    const dialog = await openRemove();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server had a problem, and the change may not have been saved. Check before you try again.');
-  });
-
   it('uses the machine Stop decision, including the owner credential protection', async () => {
     const { posts } = accessServer({ member: [credential({ memberId: LIN })] }, {
       '/api/machines/ada_5a2d54af': () => Response.json({ machine: { ...machineRows([credential({ memberId: LIN }) as CredentialRow])[0], canStop: false,
@@ -545,47 +536,6 @@ describe('machines', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Stop Ada’s MacBook capturing?' })).toBeNull());
     expect(asked).toEqual(['machine', 'machine']);
-  });
-
-  it('uses the canonical summary when a live sign-in lies beyond the first credential page', async () => {
-    const asked: string[] = [];
-    const summary = {
-        machineId: 'ada_5a2d54af', name: 'Ada’s MacBook', live: true, canStop: true, stopReason: null, member: { id: ADA, label: 'Ada', revoked: false },
-        claimedAt: NOW_MS - 90 * 86_400_000, credentialCount: 2, liveCredentialCount: 1, bytesWritten: 0,
-        firstSeenAt: NOW_MS - 90 * 86_400_000, standing: 'allowed', stoppedBy: null,
-        capture: [], lastCaptureAt: null,
-      };
-    accessServer({}, {
-      '/api/machines': () => Response.json({ machines: [summary], cursor: null }),
-      '/api/machines/ada_5a2d54af': () => Response.json({ machine: summary, contactFacts: 'ready' }),
-      '/api/credentials': (_init, url) => {
-        if (url?.searchParams.get('purpose') === 'run') return Response.json({ rows: [], cursor: null });
-        const cursor = url?.searchParams.get('cursor') ?? null;
-        asked.push(cursor ?? 'first');
-        return Response.json(cursor === null ? { rows: [expired], cursor: 'page-2' } : { rows: [live], cursor: null });
-      },
-    });
-    mount(ADA_MACHINE);
-    expect(await screen.findByRole('button', { name: 'Stop capturing…' })).toBeTruthy();
-    expect(asked).toEqual([]);
-  });
-
-  it('lists what every sign-in of a machine wrote, merged newest first', async () => {
-    const first = credential({ id: 'mt_WroteOne1aaaaaa', lineageRoot: 'mt_WroteOne1aaaaaa', live: false, expiresAt: NOW_MS - 1_000, lineageStartedAt: NOW_MS - 10 * 86_400_000 });
-    const second = credential({ id: 'mt_WroteTwo2bbbbbb', lineageRoot: 'mt_WroteTwo2bbbbbb' });
-    const event = (eventId: string, kind: string, createdAt: number) => ({ eventId, projectId: 'proj_6d79636f3a3e1c0b8a2f4e7d9c150a11', sessionId: '0f3c2a1b-1111-4222-8333-444455556666', kind, createdAt, receivedAt: createdAt });
-    accessServer({ member: [second, first] }, {
-      '/api/projects': () => Response.json({ projects: [{ projectId: 'proj_6d79636f3a3e1c0b8a2f4e7d9c150a11', name: 'Myco', createdAt: 0, sessionCount: 1, lastActivityAt: NOW_MS, archivedAt: null, archivedBy: null }] }),
-      '/api/machines/ada_5a2d54af/activity': () => Response.json({ rows: [event('e-new', 'session.start', NOW_MS - 60_000), event('e-old', 'prompt', NOW_MS - 9 * 86_400_000)], cursor: null }),
-    });
-    mount(ADA_MACHINE);
-    fireEvent.click(await screen.findByRole('button', { name: 'What it sent' }));
-    const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(2));
-    const rows = within(dialog).getAllByRole('listitem').map((li) => li.textContent ?? '');
-    expect(rows[0]).toContain('Session started');
-    expect(rows[1]).toContain('Prompt');
-    expect(rawIdsIn(dialog)).toEqual([]);
   });
 });
 

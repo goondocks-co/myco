@@ -158,6 +158,7 @@ describe('People and machines', () => {
       '/api/machines/ada_5a2d54af/activity': () => Response.json({ rows: [
         { eventId: 'ev_1', projectId: PROJECT, sessionId: SESSION, kind: 'prompt', createdAt: NOW_MS - 5 * 60_000, receivedAt: NOW_MS },
         { eventId: 'ev_2', projectId: 'proj_ffffffffffffffffffffffffffffffff', sessionId: SESSION, kind: 'mystery', createdAt: NOW_MS - 2 * 3_600_000, receivedAt: NOW_MS },
+        { eventId: 'ev_3', projectId: PROJECT, sessionId: SESSION, kind: 'session.start', createdAt: NOW_MS - 3 * 3_600_000, receivedAt: NOW_MS },
       ], cursor: null }),
       '/api/status': () => Response.json({ schema: { expected: 1, found: 1, matches: true }, target: 'bun', capabilities: [], projects: [], harnesses: [
         { id: 'claude-code', state: 'ready' }, { id: 'codex', state: 'trust_required', action: 'Approve its hooks.' }, { id: 'opencode', state: 'binary_missing', action: 'Install it again.' },
@@ -170,7 +171,7 @@ describe('People and machines', () => {
     const dialog = await screen.findByRole('dialog', { name: 'What Ada’s MacBook wrote' });
     const rows = await within(dialog).findByRole('list', { name: 'What it wrote' });
     expect(within(rows).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'PromptMyco · 5 min agoOpen session', 'Something elseA project · 2 h agoOpen session',
+      'PromptMyco · 5 min agoOpen session', 'Something elseA project · 2 h agoOpen session', 'Session startedMyco · 3 h agoOpen session',
     ]);
     expect(within(rows).getAllByRole('link', { name: 'Open session' })[0]!.getAttribute('href')).toBe(`/p/${PROJECT}/sessions/${SESSION}`);
     expect(dialog.textContent).toContain('2.0 MB in all');

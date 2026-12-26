@@ -27,7 +27,7 @@ for (const { viewport, mode } of SHOT_MATRIX) {
       await expect(dialog).toHaveCount(0);
       await expect(rename).toBeFocused();
       // The longest name a project may have, with nowhere to break, stays inside the page and its dialog.
-      await page.route('**/api/projects', async (route) => {
+      await page.route(/\/api\/projects\?/, async (route) => {
         const answer = await route.fetch();
         const body = await answer.json() as { projects: Array<{ projectId: string }> };
         await route.fulfill({ response: answer, json: { ...body, projects: body.projects.map((row) => row.projectId === project.projectId ? { ...row, name: 'n'.repeat(200) } : row) } });
