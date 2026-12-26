@@ -168,7 +168,8 @@ export function runOpening(run: { status: string; dryRun?: boolean }): string | 
 }
 
 /** What one run came to, in a few words, for a line in a list. */
-export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode' | 'targetSessionId'> & { result?: RunFields['result']; dryRun?: boolean }, outcome: Pick<RunOutcomeCounts, 'spores' | 'sessions' | 'readsRecorded'> & { maps?: number }): string {
+export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode' | 'targetSessionId' | 'stoppedNote'> & { result?: RunFields['result']; dryRun?: boolean }, outcome: Pick<RunOutcomeCounts, 'spores' | 'sessions' | 'readsRecorded'> & { maps?: number }): string {
+  if (run.stoppedNote !== undefined) return run.stoppedNote;
   const opening = runOpening(run);
   if (opening !== null) return opening;
   if (isCarriedMap(kind, run)) return 'The code map was already current';
@@ -316,11 +317,11 @@ export function spendWords(spend: { tokens: Range; costUsd: Range; durationMs: R
 }
 
 /** A queued run's wait, as its line and its panel both say it: how long the task's queue is, what holds it in the holder's own sentence, and for how long. */
-export function queuedWords(run: Pick<RunFields, 'waitReason' | 'waitingSince' | 'taskQueued'>, now: number): string {
+export function queuedWords(run: Pick<RunFields, 'waitReason' | 'waitingSince' | 'taskQueued' | 'stoppedNote'>, now: number): string {
   const queue = run.taskQueued === null ? null : run.taskQueued <= 1 ? 'Next in this task’s queue.' : `${run.taskQueued.toLocaleString()} of this task waiting.`;
   const held = holdSentence(run.waitReason) ?? 'A limit on runs is holding it.';
   const age = run.waitingSince === null ? null : `Waiting ${sinceWords(run.waitingSince, now)}.`;
-  return [queue, held, age].filter((part): part is string => part !== null).join(' ');
+  return [run.stoppedNote ?? null, queue, held, age].filter((part): part is string => part !== null).join(' ');
 }
 
 /** What the machines report about a queued run, when that adds to the run's own hold. */

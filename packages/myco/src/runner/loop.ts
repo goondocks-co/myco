@@ -164,8 +164,8 @@ export interface WorkerOptions {
   contactBody?: () => Record<string, unknown>;
   /** Runs under the instance lock between attempts while contact continues; claims wait for completion. */
   onIdle?: (signal: AbortSignal) => Promise<'restart' | 'hold' | void>;
-  /** Successful lease contact keeps the local service observation current. */
-  onLeaseRenewed?: (at: number) => Promise<void>;
+  /** Successful lease contact keeps the local service observation current, and carries what the Deployment says to a machine at work. */
+  onLeaseRenewed?: (at: number, body: Record<string, unknown>) => Promise<void>;
   /** The run is admitted under this executor's lease. */
   onClaim?: () => void;
   /** A driven attempt's terminal outcome was accepted by the Deployment. */
@@ -503,7 +503,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
         acceptedSequence = sequence;
         deadline = renewed;
         scheduleExpiry();
-        void options.onLeaseRenewed?.(clock()).catch((error: unknown) => options.log(`could not record lease contact: ${error instanceof Error ? error.message : String(error)}`));
+        void options.onLeaseRenewed?.(clock(), answer.body).catch((error: unknown) => options.log(`could not record lease contact: ${error instanceof Error ? error.message : String(error)}`));
         return;
       }
       losing(answer.kind === 'refused'

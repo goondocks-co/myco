@@ -1111,11 +1111,11 @@ describe('the flags this target refuses by name', () => {
     expect(refused.said).toContain('travel in this binary');
   });
 
-  it('refuses --no-drain and explains when an update waits for runner leases', async () => {
+  it('refuses --no-drain and explains what a schema update does with running jobs', async () => {
     const refused = await drive(['update', '--target', 'cloudflare', '--account-id', ACCOUNT, '--no-drain']);
     expect({ exited: refused.exited, names: /--no-drain is not a flag for this target/.test(refused.said) }).toEqual({ exited: true, names: true });
     expect(refused.said).toContain('waits for nothing');
-    expect(refused.said).toContain('A schema update waits for live runner leases.');
+    expect(refused.said).toContain('A schema update stops the running jobs, and they start again by themselves after it.');
   });
 
   it('GATE: a flag this target refuses by name is answered before a flag that is merely absent', async () => {

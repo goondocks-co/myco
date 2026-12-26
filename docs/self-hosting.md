@@ -195,7 +195,7 @@ Check the backup’s coverage and destination in [Back up and restore](recovery.
 
 ## Update and recover an update
 
-Start with the [server update steps](recovery.md#update-and-recover-an-update) for your Deployment.
+Start with the [server update steps](recovery.md#update-and-recover-an-update) for your Deployment. An update stops running jobs when it has to, and [they start again by themselves](updates.md#what-an-update-does-with-running-jobs).
 
 ### Recover a self-hosted update
 

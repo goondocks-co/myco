@@ -14,7 +14,7 @@ import { useMemberNames } from '../members';
 import type { LeafField } from '../settings/catalogue';
 import { LeafControl } from '../settings/LeafControl';
 import {
-  automaticNote, cancelWords, CHANNEL_NOTE, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, updateRefusal,
+  automaticNote, cancelWords, CHANNEL_NOTE, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal,
 } from './update-words';
 import type { ServerUpdateState } from './wire';
 
@@ -56,6 +56,7 @@ function Release({ state }: { state: ServerUpdateState }) {
   const newer = newerRelease(state);
   const { channel, manualUpdate } = state;
   const target = newer !== null && !updateOpen(state) && manualUpdate === undefined && state.operator !== null && typeof channel === 'string' ? { release: newer, channel } : null;
+  const jobs = target === null ? null : runningJobsWords(state);
   return (
     <ListRow
       data="release"
@@ -63,6 +64,7 @@ function Release({ state }: { state: ServerUpdateState }) {
       line={<>
         <p>{releaseWords(state)}</p>
         {manualUpdate !== undefined && <p>{manualUpdate}</p>}
+        {jobs !== null && <p data-running-jobs="">{jobs}</p>}
         {request.error !== null && <p role="alert" className="text-bad">{updateRefusal(request.error, state)}</p>}
       </>}
     >

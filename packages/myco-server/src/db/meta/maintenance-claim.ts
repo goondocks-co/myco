@@ -3,13 +3,15 @@
  * absence inside the Deployment; this is the other side, sent through the provider's command path, which binds no
  * parameters, so every value is rendered as a quoted literal.
  *
- * A claim is taken only at the schema and lineage the update was planned for, while no runner holds a live lease and no
- * export start is reserved, and is released only by its owner at the schema the operation reached.
+ * A claim is taken only at the schema and lineage the update was planned for and while no export start is reserved. It
+ * waits for the jobs runners hold, or stops them in the same request. Only its owner releases it, at the schema the
+ * operation reached.
  */
-import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { abortSql, refusalCode, refused } from '../kernel/refusal.js';
+import { heldRunSql } from '../run-statuses.js';
 import { exportStartSql, operatorExportHold } from '../recovery/export-start.js';
+import { JOB_STOP_SCHEMA, stopRunsSql } from '../runs/update-stop.js';
 import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY, type MaintenanceClaim } from './write-fence.js';
 
 const CLAIM_NO_LONGER_HELD = refusalCode('claim_no_longer_held');
@@ -38,10 +40,10 @@ export function maintenanceClaimOf(value: string): MaintenanceClaim | null {
   let claim: Partial<Record<keyof MaintenanceClaim, unknown>> | null;
   try { claim = JSON.parse(value) as typeof claim; } catch { return null; }
   if (claim === null || typeof claim !== 'object') return null;
-  const { owner, operation, claimed_at } = claim;
+  const { owner, operation, claimed_at, stopped } = claim;
   if (typeof owner !== 'string' || owner === '' || typeof operation !== 'string' || !OPERATION.test(operation)) return null;
   if (typeof claimed_at !== 'number' || !Number.isSafeInteger(claimed_at) || claimed_at < 0 || claimed_at > MAX_INSTANT_MS) return null;
-  return { owner, operation, claimed_at };
+  return { owner, operation, claimed_at, ...(typeof stopped === 'number' && Number.isSafeInteger(stopped) && stopped > 0 ? { stopped } : {}) };
 }
 
 /** Whether a stored claim is an update's: any other operation, or a claim this build cannot read, is not. */
@@ -50,20 +52,37 @@ export const heldForUpdate = (value: string | null): boolean => value !== null &
 /** Runs a runner still holds, by what the schema an update leaves, `fromSchema`, records about them. */
 function liveRunnerLeases(fromSchema: number): string {
   if (fromSchema < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
-  const owner = fromSchema < RUNNER_LEASE_SCHEMA
-    ? "NULLIF(leased_by, '') IS NOT NULL"
-    : "(NULLIF(leased_runner_id, '') IS NOT NULL OR NULLIF(leased_by, '') IS NOT NULL)";
-  return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
+  return `SELECT 1 FROM agent_runs r WHERE ${heldRunSql(SQL_NOW_MS, ...fromSchema < RUNNER_LEASE_SCHEMA ? ["NULLIF(r.leased_by,'') IS NOT NULL"] : [])}`;
 }
 
-/** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
-export const takeClaimSql = ({ owner, fromSchema, deploymentId }: { owner: string; fromSchema: number; deploymentId: string }): string =>
+interface ClaimRequest { owner: string; fromSchema: number; deploymentId: string }
+/** The claim's own write. With `stopping`, the jobs runners hold are counted in it instead of keeping it from being taken. */
+const insertClaim = ({ owner, fromSchema, deploymentId }: ClaimRequest, stopping: boolean): string =>
   `INSERT INTO schema_meta (key,value)
-SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', '${UPDATE_OPERATION}', 'claimed_at', ${SQL_NOW_MS})
+SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', '${UPDATE_OPERATION}', 'claimed_at', ${SQL_NOW_MS}${
+    stopping ? `, 'stopped', (SELECT COUNT(*) FROM (${liveRunnerLeases(fromSchema)}))` : ''})
 WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(fromSchema))}
 AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
-AND NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND NOT ${EXPORT_RESERVED}
+AND ${stopping ? '' : `NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND `}NOT ${EXPORT_RESERVED}
 RETURNING key,value`;
+
+/** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
+export const takeClaimSql = (request: ClaimRequest): string => insertClaim(request, false);
+
+const TAKEN_AT = `json_extract(${CLAIM}, '$.claimed_at')`;
+/** The stop of the jobs runners held when `owner` took the claim. It may be sent again under the claim, and does nothing without it. */
+export const stopJobsUnderClaimSql = (owner: string): readonly string[] => stopRunsSql({ now: TAKEN_AT, held: heldRunSql(TAKEN_AT), when: ownedBy(owner) });
+/** How many of those jobs runners still hold, as `held`. */
+export const JOBS_HELD_UNDER_CLAIM_SQL = `SELECT COUNT(*) AS held FROM agent_runs r WHERE ${heldRunSql(TAKEN_AT)}`;
+
+/**
+ * Takes the claim and stops the jobs runners hold, as one request: its first statement answers the claim's row, and the
+ * rest act only under a claim it took. Null at a schema that does not record what a stopped job is given back.
+ */
+export function takeClaimStoppingJobsSql(request: ClaimRequest): readonly string[] | null {
+  if (request.fromSchema < JOB_STOP_SCHEMA) return null;
+  return [insertClaim(request, true), ...stopJobsUnderClaimSql(request.owner)];
+}
 
 /** What keeps a claim from being taken: live leases, and the export reservation with who reserved it and when. */
 export const claimBlockersSql = (fromSchema: number): string =>

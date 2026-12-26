@@ -18,7 +18,8 @@ export const RECOVERY_EXPORT_START_KEY = 'recovery_export_start';
 export const WRITE_FENCED = refusalCode('write_fenced');
 
 /** The claim an operator holds over the Deployment's writes for one operation. */
-export interface MaintenanceClaim { owner: string; operation: string; claimed_at: number }
+/** `stopped` is how many running jobs the write that took the claim stopped, where it stopped them. */
+export interface MaintenanceClaim { owner: string; operation: string; claimed_at: number; stopped?: number }
 
 export type WriteFence = { fenced: false } | { fenced: true; reason: FenceReason; found: string | null };
 

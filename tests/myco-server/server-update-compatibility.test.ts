@@ -24,6 +24,6 @@ it('settles requests from incompatible writers with instructions for the person 
       const accept = acceptServerUpdateSql(held, 3);
       expect(accept && await execute(accept)).toBeNull();
       await execute(refuseServerUpdateSql(held, reason, 4));
-      expect((await readServerUpdates(db)).lastRequest).toMatchObject({ id: held.id, state: 'settled', result: 'refused', reason, nextStep });
+      expect((await readServerUpdates(db, 5)).lastRequest).toMatchObject({ id: held.id, state: 'settled', result: 'refused', reason, nextStep });
     }
   }));

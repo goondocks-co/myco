@@ -111,7 +111,8 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   if (row.channel !== channel) return refuse('wrong_channel');
   const eligibility = updateEligibility(row.release, live.servingRelease, channel);
   if (eligibility !== 'equal' && eligibility !== 'newer') return refuse(eligibility);
-  const attempt = { v: 1 as const, ...binding, ...held, release: row.release, channel, protocol: row.protocol, cpuLimit: options.cpuLimit };
+  const attempt = { v: 1 as const, ...binding, ...held, release: row.release, channel, protocol: row.protocol, cpuLimit: options.cpuLimit,
+    byHand: mode === 'manual' };
   if (eligibility === 'equal' && !options.cpuLimit) {
     const job = { ...attempt, program: null, digest: null };
     attemptFile.write(home, job);

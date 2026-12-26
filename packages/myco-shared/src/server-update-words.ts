@@ -32,9 +32,15 @@ export const targetedStep = (step: string, target: OperatorTarget | null): strin
 /** Every next step a server can send. */
 export const SERVER_UPDATE_STEP_WORDS: readonly string[] = [...new Set(Object.values(SERVER_UPDATE_STEPS)
   .flatMap((step) => [null, ...SERVER_TARGETS].map((target) => targetedStep(step, target))))];
+export const runningJobs = (count: number): string => `${count} running ${count === 1 ? 'job' : 'jobs'}`;
+/** What an update says of the jobs it stopped. */
+export const stoppedJobsWords = (count: number): string => count === 1
+  ? '1 running job was stopped for this update. It starts again by itself after the update.'
+  : `${runningJobs(count)} were stopped for this update. They start again by themselves after the update.`;
+
 /**
  * How long an accepted update may go without a result before it is said to be possibly stuck: about a minute of work,
- * up to three waiting for runners and up to ten of Worker retries.
+ * up to three for running jobs to finish and up to ten of Worker retries.
  */
 export const UPDATE_OVERDUE_MS = 15 * 60_000;
 

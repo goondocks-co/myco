@@ -24,11 +24,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { serve } from '../../entry/bun.js';
-import { operatorSnapshotSql, requestTablesSql } from '@goondocks/myco-shared/server-update';
+import { operatorSnapshotSql, requestTablesSql, stoppedJobsWords } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '../../constants.js';
 import { ownerLinkState, type OwnerLinkState } from '../../core/first-owner.js';
 import { storedDeploymentId, storedSchemaVersion } from '../../db/meta/deployment.js';
 import { SCHEMA_STEPS } from '../../db/schema.js';
+import { commit } from '../../db/index.js';
+import { releaseRunsLapsedInUpdate } from '../../db/runs/update-stop.js';
 import { budgetMigration,budgetCompletionMessage } from '../../db/meta/budget-activation.js';
 import { thinLearningUpgradeAdmission } from '../../db/thin-learning-admission.js';
 import { assertPrivateRecoveryCopy, recoveryCopyAdmission, type PrivateRecoveryCopy } from './private-recovery-copy.js';
@@ -190,10 +192,18 @@ export function migrateOnly(databasePath: string, native?: NativeSqlite, recover
   }
 }
 
-/** Brings the volume's schema current, then places its people where an update still has to. Answers the steps applied. */
+/** Gives back the jobs whose machines could not renew them while the service was stopped for its update. */
+async function releaseLapsedJobs(databasePath: string, native?: NativeSqlite): Promise<void> {
+  const results = await withNativeStore(databasePath, { mode: 'write', native }, db => commit(db, ...releaseRunsLapsedInUpdate(Date.now())));
+  const stopped = results.flatMap(({ results: rows }) => rows).length;
+  if (stopped > 0) console.warn(stoppedJobsWords(stopped));
+}
+
+/** Brings the volume's schema current, then places its people where an update still has to and gives back the jobs it interrupted. Answers the steps applied. */
 export async function migrateAndPlace(databasePath: string, native?: NativeSqlite): Promise<number> {
   const applied = migrateOnly(databasePath, native);
   await placePeople(databasePath, native);
+  if (applied > 0) await releaseLapsedJobs(databasePath, native);
   return applied;
 }
 

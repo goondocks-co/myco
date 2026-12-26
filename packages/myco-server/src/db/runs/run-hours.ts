@@ -1,5 +1,5 @@
 import { FINISHED_SQL, TERMINAL_SQL } from '../run-statuses.js';
-import { isInterruptedRunSql } from './interruptions.js';
+import { isInterruptedRunSql, isStoppedForUpdateSql } from './interruptions.js';
 /**
  * Finished runs, counted once: one `run_finished` fact per run that finished (completed or failed) in the kept window,
  * and the `run_hour` counters, one row per hour, Project, task, runner, agent, result and error code, summing those
@@ -44,9 +44,9 @@ export type FactFilter = typeof FACT_FILTERS[number];
 const BUCKET = ['hour', 'project_id', 'task', 'runner_id', 'harness', 'result', 'error_code'] as const;
 const FACT = ['project_id', 'run_id', 'at', 'hour', 'task', 'runner_id', 'harness', 'result', 'outcome', 'error_code', 'wait_ms'] as const;
 /** A run's fact, its columns in `FACT` order, over the run row `r`. */
-const factOf = (r: string, result = runResultSql(r)) => {
+const factOf = (r: string, result = runResultSql(r), outcome = outcomeOf(result)) => {
   return [`${r}.project_id`, `${r}.id`, `${r}.completed_at`, hourOf(`${r}.completed_at`), `COALESCE(${r}.task,'')`, runRunnerSql(r),
-    `COALESCE(${r}.harness,'')`, result, outcomeOf(result), `COALESCE(${r}.error_code,'')`, waited(r)];
+    `COALESCE(${r}.harness,'')`, result, outcome, `COALESCE(${r}.error_code,'')`, waited(r)];
 };
 const insertFacts = (select: string) => `INSERT INTO run_finished(${FACT.join(',')}) ${select} ON CONFLICT(project_id,run_id) DO NOTHING`;
 
@@ -62,14 +62,11 @@ export function runHourTriggers(): Trigger[] {
   ];
 }
 
-/** The terminal facts shared by live endings and restore catch-up. */
-const eligibleFact = (r: string) => `(${r}.${FINISHED_RUN_STATUSES} OR (${isInterruptedRunSql(r)})) AND ${r}.completed_at IS NOT NULL`;
-const terminalFact = (r: string) => {
-  const interrupted = isInterruptedRunSql(r);
+/** The terminal facts shared by live endings and restore catch-up; `interrupted` is the endings counted as interrupted. */
+const eligibleFact = (r: string, interrupted = isInterruptedRunSql(r)) => `(${r}.${FINISHED_RUN_STATUSES} OR (${interrupted})) AND ${r}.completed_at IS NOT NULL`;
+const terminalFact = (r: string, interrupted = isInterruptedRunSql(r)) => {
   const result = `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${runResultSql(r)} END`;
-  const values = factOf(r, result);
-  values[8] = `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${outcomeOf(runResultSql(r))} END`;
-  return values;
+  return factOf(r, result, `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${outcomeOf(runResultSql(r))} END`);
 };
 export function interruptedRunHourTriggers(): Trigger[] {
   return [
@@ -78,9 +75,14 @@ export function interruptedRunHourTriggers(): Trigger[] {
   ];
 }
 
+/** The facts of the runs `ended` selects as `r`, interrupted and never finished. An update that stops runs writes them beside the stop. */
+export const interruptedFactsSql = (ended: string): string => insertFacts(`SELECT ${factOf('r', "'interrupted'", "'interrupted'").join(',')} FROM (${ended}) r WHERE 1`);
+/** Every interrupted ending: those the finish trigger records, and those an update's stop records itself. */
+const everyInterrupted = (r: string) => `(${isInterruptedRunSql(r)}) OR (${isStoppedForUpdateSql(r)})`;
+
 const PAGE_KEYS = jsonKeys(['project_id', 'id']);
-const catchupFacts = write<[keys: string, keptFrom: number]>({ name: 'runHours.catchupFacts', sql: insertFacts(`SELECT ${terminalFact('r').join(',')}
-  FROM (${PAGE_KEYS}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.id WHERE ${eligibleFact('r')} AND r.completed_at>=?2`) });
+const catchupFacts = write<[keys: string, keptFrom: number]>({ name: 'runHours.catchupFacts', sql: insertFacts(`SELECT ${terminalFact('r', everyInterrupted('r')).join(',')}
+  FROM (${PAGE_KEYS}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.id WHERE ${eligibleFact('r', everyInterrupted('r'))} AND r.completed_at>=?2`) });
 /** Each catch-up page moves the runs mark in its own commit, so a page following the counts reads them again. */
 const catchupMark = write<[keys: string]>({ name: 'runHours.catchupMark', sql: `${MARK_RUNS} AND EXISTS(SELECT 1 FROM json_each(?1))` });
 const clearHours = write<[]>({ name: 'runHours.clearHours', sql: 'DELETE FROM run_hour' });
@@ -91,7 +93,7 @@ export const RUN_HOUR_CATCHUP = {
   reset: () => [clearHours.bind(), clearFacts.bind()],
   phases: {
     [RUN_HOUR_PHASE]: {
-      source: { table: 'agent_runs', columns: ['project_id', 'id'], where: eligibleFact('agent_runs'), unique: true },
+      source: { table: 'agent_runs', columns: ['project_id', 'id'], where: eligibleFact('agent_runs', everyInterrupted('agent_runs')), unique: true },
       reconcile: [{ bindAt: (keys: string, now: number) => catchupFacts.bind(keys, now - RUN_HOUR_RETENTION_MS) }, catchupMark],
     },
   },

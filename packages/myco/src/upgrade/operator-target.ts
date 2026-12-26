@@ -28,6 +28,8 @@ export type Evidence = {
 };
 export type Change = {
   held: Binding & Pick<Journal, 'attempt' | 'id' | 'servingVersion' | 'servingRelease' | 'release' | 'cpuLimit'>;
+  /** Nobody asked for this update: the server's own setting did. */
+  automatic: boolean;
   job: Journal | null; receipt?: Evidence; equal: boolean; rollback: boolean;
 };
 export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {

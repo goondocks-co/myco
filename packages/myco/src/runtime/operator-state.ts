@@ -26,6 +26,8 @@ const journal = binding.and(z.object({
   id: word, attempt: z.string().uuid(), protocol: z.number().int(), release: word.refine(v => !!releaseKey(v)),
   channel: z.enum(RELEASE_CHANNELS), servingVersion: word, servingRelease: word,
   program: word.nullable(), digest: word.nullable(), cpuLimit: z.boolean().optional(),
+  /** A person ran this update by hand on this machine, whoever or whatever requested it. */
+  byHand: z.boolean().optional(),
   restart: z.boolean().optional(), failed: z.boolean().optional(), beforeSchema: z.number().int().nonnegative().optional(),
 })).refine(job => job.program === null ? !job.cpuLimit && job.digest === null && job.release === job.servingRelease : job.digest !== null);
 export type Binding = z.infer<typeof binding>;

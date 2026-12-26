@@ -25,10 +25,10 @@ function conflict(cause: UpdateConflict['cause'], serving: string, requested: st
 }
 
 export const serverUpdates = {
-  async serverUpdate({ env }: ServerAdministrator): Promise<ServerUpdateState> {
+  async serverUpdate({ env, now }: ServerAdministrator): Promise<ServerUpdateState> {
     const snapshot = await settingsSnapshot(env.db);
     const policy = await serverUpdatePolicy(snapshot);
-    const state = await readServerUpdates(env.db);
+    const state = await readServerUpdates(env.db, now);
     if (state.newestRelease) {
       const eligibility = updateEligibility(state.newestRelease, SERVER_RELEASE, policy.channel);
       if (eligibility !== 'newer' && eligibility !== 'equal') state.newestRelease = null;
@@ -55,7 +55,7 @@ export const serverUpdates = {
     if (eligibility !== 'newer' && eligibility !== 'equal') return refuse(eligibility);
     const receipt = await requestServerUpdate(env.db, memberId, now, target, held);
     if (receipt) return receipt;
-    const state = (await readServerUpdates(env.db)).lastRequest?.state;
+    const state = (await readServerUpdates(env.db, now)).lastRequest?.state;
     return refuse(state === 'pending' || state === 'accepted' ? 'request_open' : 'observation_changed');
   },
   async cancelUpdate({ env, memberId, now }: ServerAdministrator, id: string) {

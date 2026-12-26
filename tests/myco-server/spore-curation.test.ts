@@ -4,11 +4,13 @@ import { asOwner, asOwnerPost, OWNER_ENV, ownerCookie, MEMBER_SUB, seedMemberRol
 import { issueMemberToken } from './helpers/member-token.js';
 import { searchDeployment } from './helpers/search-fixture.js';
 import { expect, test } from 'bun:test';
+import { commit } from '@myco-server-worker/db/index.js';
+import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
 import { endLeasedRun, dispatchTask, prepareDispatch, enqueueDispatch } from '@myco-server-worker/core/harness.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { answerSporeCuration, curationAssignment } from '@myco-server-worker/core/spore-curation.js';
 import { runCloseRefusal } from '@myco-server-worker/core/run-postconditions.js';
-import { CURATION_BODY_CHARS, CURATION_NEW_NOTES } from '@myco-server-worker/core/spore-curation-contract.js';
+import { CURATION_ANSWER_ATTEMPTS, CURATION_BODY_CHARS, CURATION_NEW_NOTES } from '@myco-server-worker/core/spore-curation-contract.js';
 import { AGENT_LINE_MAX_CHARS } from '@myco-server-worker/core/injection.js';
 import { getSpore } from '@myco-server-worker/db/spores/records.js';
 import { listSporePage } from '@myco-server-worker/core/spores.js';
@@ -382,5 +384,23 @@ test('the answer commit and queue insertion refuse member or applied work while 
     const prepared = await prepareDispatch(f.env, 'curate-spores', 'proj_1', { curationPreview: true });
     if (!prepared.ok) throw new Error('preview not prepared');
     await expect(enqueueDispatch(f.env, prepared.prepared, spec, 'worker', f.now, { actor })).rejects.toMatchObject({ refusal: 'capability_off' });
+  } finally { f.sqlite.close(); }
+});
+
+test('a curation run that returns to the queue for a server update has its whole allowance of answers again', async () => {
+  const f = await fixture();
+  try {
+    await f.enable(); await f.add('decision-a'); await f.add('gotcha-b'); await f.discover();
+    await dispatchTask(f.env, 'curate-spores', 'proj_1', { serverUrl: 'https://fixture.test', actor: 'mem_worker', options: { dryRun: true } }, f.now);
+    const refused = (token: string) => f.call(token, 'myco_run_curation', keepAnswer(['gotcha-b']));
+    const first = await f.poll(); if (!first.claimed) throw new Error('not claimed');
+    for (let answer = 0; answer < CURATION_ANSWER_ATTEMPTS; answer++) await refused(first.run.runToken);
+    expect(await refused(first.run.runToken)).toMatchObject({ error: expect.stringContaining('submissions have reached') });
+    f.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [f.now]);
+    await commit(f.db, ...releaseRunsLapsedInUpdate(f.now));
+    const again = await f.poll(); if (!again.claimed) throw new Error('not claimed again');
+    expect(again.run.id).toBe(first.run.id);
+    for (let answer = 1; answer < CURATION_ANSWER_ATTEMPTS; answer++) await refused(again.run.runToken);
+    expect(await f.call(again.run.runToken, 'myco_run_curation', keepAnswer(['decision-a', 'gotcha-b']))).toMatchObject({ completed: true });
   } finally { f.sqlite.close(); }
 });

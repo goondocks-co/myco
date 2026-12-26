@@ -15,6 +15,9 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { sweepChange } from './helpers/store-faults.js';
 import { claimNextRun, endLeasedRun, expireLeases, renewLease } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
+import { commit } from '@myco-server-worker/db/index.js';
+import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
+import { serverUpdates } from '@myco-server-worker/core/server-updates.js';
 import { getRunDetail, listRuns } from '@myco-server-worker/read/runs.js';
 import worker_ from '@myco-server-worker/entry/cloudflare.js';
 
@@ -83,6 +86,36 @@ describe('the lease on a run', () => {
 });
 
 describe('a renewal or an end is for the attempt it names', () => {
+  it('tells a machine at work of a waiting update, and gives the job it stops back to the queue, unblamed and never twice at once', async () => {
+    const r = await rig(), now = Date.now();
+    const mac = await r.worker('mem_mac', 'sirkirby_mac');
+    const first = await r.claim(mac, now);
+    if (!first.claimed) throw new Error('not claimed');
+    const named = { ...RUN, attemptId: first.run.attemptId };
+    const running = async () => (await serverUpdates.serverUpdate({ env: r.e.serverEnv, memberId: 'mem_mac', now })).runningJobs;
+    expect({ lease: await r.route(mac, '/worker/lease', named), jobs: await running() }).toEqual({ lease: { persisted: true, held: true, expiresAt: expect.any(Number), leaseMs: WORKER_LEASE_MS }, jobs: 1 });
+    r.e.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
+      SELECT 1,machine_id,'mem_mac',?,'g','f','v','2.0.0' FROM runners WHERE id=?`, [now, runnerWorker(mac, 'm1').runnerId]);
+    r.e.sqlite.run("INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up',1,'2.0.1','stable',?,'mem_mac',0,'pending')", [now]);
+    expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, serverUpdatePending: true });
+
+    r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [now]);
+    await commit(r.e.db, ...releaseRunsLapsedInUpdate(now));
+    const read = async () => (await listRuns(r.e.db, SCOPE, now, 'mem_viewer')).rows[0]!;
+    const note = 'Stopped for a server update. The work starts again by itself.';
+    expect({ run: await read(), jobs: await running() }).toMatchObject({ run: { status: 'queued', failed: false, worker: null, stoppedNote: note }, jobs: 0 });
+    expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: false });
+    expect(await r.route(mac, '/worker/end', { ...named, status: 'completed' })).toMatchObject({ ended: false });
+    const again = await r.claim(mac, now + 1);
+    if (!again.claimed) throw new Error('not claimed again');
+    expect(again.run).toMatchObject({ id: 'run_1' });
+    expect(await r.route(mac, '/worker/end', { ...named, status: 'completed' })).toMatchObject({ ended: false });
+    expect(Object.keys(await read())).not.toContain('stoppedNote');
+    // A lapse after it says nothing of the update, which is over.
+    await expireLeases(r.e.serverEnv, now + 1 + WORKER_LEASE_MS);
+    expect(Object.keys(await read())).not.toContain('stoppedNote');
+  });
+
   it('renews the attempt a worker names and no earlier one, and refuses a renewal without an attempt', async () => {
     const r = await rig();
     // The first attempt expires before the real clock used by the Deployment pipeline.

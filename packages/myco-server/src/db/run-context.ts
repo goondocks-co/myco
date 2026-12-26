@@ -44,3 +44,6 @@ export function assignmentOf<T extends { kind: string }>(runContext: string | nu
 
 /** The retry state reserved by a card or learning claim, bound to its dispatched attempt. */
 export const LEARNING_RETRY_KEY = 'learningRetry';
+
+/** When a server update stopped the run and queued it to start again: it tells of the stay in the queue that began then. */
+export const STOPPED_FOR_UPDATE_KEY = 'stoppedForUpdate';

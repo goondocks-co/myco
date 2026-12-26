@@ -66,6 +66,8 @@ function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
   return object({
     manualUpdate: z.optional(text), target: z.nullable(word(SERVER_TARGETS)), release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
     newestRelease: z.nullable(releaseName), lastRequest: z.nullable(request),
+    /** Jobs machines hold now, which an update that holds writes stops. A server of an earlier release does not say. */
+    runningJobs: z.optional(time),
     operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName) })),
   });
 }
@@ -231,7 +233,7 @@ export const operatorStatements = {
   tables: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'",
   snapshot: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
       o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
-      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor
+      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor,r.requested_by requestedBy
       FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
       LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
   rebind: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,

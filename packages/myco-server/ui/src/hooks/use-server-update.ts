@@ -40,7 +40,7 @@ export function useServerUpdate(options: { enabled?: boolean } = {}) {
     queryKey: SERVER_UPDATE_KEY,
     enabled: options.enabled ?? true,
     queryFn: async ({ signal }): Promise<ServerUpdateState> => receiveServerUpdate(await fetchJson<SentServerUpdate>(PATH, signal)),
-    ...live<ServerUpdateState>({ follows: ['updates'], until: (state) => (updateOpen(state) ? Date.now() + MOVING_MS : null) }),
+    ...live<ServerUpdateState>({ follows: ['updates', 'runs'], until: (state) => (updateOpen(state) ? Date.now() + MOVING_MS : null) }),
   });
 }
 

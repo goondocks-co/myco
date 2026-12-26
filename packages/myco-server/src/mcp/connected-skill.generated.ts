@@ -155,8 +155,8 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 7169,
-      "digest": "sha256:a01d65fcde27ed59ee49b96d7fd8aa98a7a2062cbef5af973fe6b4bc604fafe5",
+      "size": 7196,
+      "digest": "sha256:57fb2bd5df6e25737e1761c67c0900020f1ba278cf034289166b12078d3afb38",
       "lines": [
         "# The Myco tool surface",
         "",
@@ -183,7 +183,7 @@ export const CONNECTED_SKILL = {
         "| `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |",
         "| `decisions` | for an admin, the newest decisions Myco made with a decision model, and whether a person called each right or wrong |",
         "| `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |",
-        "| `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen and the last request |",
+        "| `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen, the last request and how many jobs are running |",
         "| `agents` | administrators only: who does Myco's own work, in order, with each login by name and never its value, how each stands on each runner and why, what waits, and what moved to a later agent or stopped. The list is changed on the dashboard, under Settings → Agents |",
         "",
         "`instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.",

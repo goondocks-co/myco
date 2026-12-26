@@ -3,6 +3,7 @@ import {
 } from '@goondocks/myco-shared/server-update';
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, readSet, write } from '../index.js';
+import { heldRunSql } from '../run-statuses.js';
 
 type Receipt = { id: string };
 export const request = write<ReturnType<typeof personRequest>['values'], Receipt>({
@@ -46,12 +47,13 @@ const last = read<[], NonNullable<ServerUpdateState['lastRequest']>>({
     state,accepted_at acceptedAt,cancelled_at cancelledAt,cancelled_by cancelledBy,
     result,reason,next_step nextStep,reported_at reportedAt FROM server_update_requests ORDER BY rowid DESC LIMIT 1`,
 });
-export async function readServerUpdates(db: RelationalStore) {
-  const [[held], [latest]] = await readSet(db, operator.bind(), last.bind());
-  const lastRequest = latest ?? null;
-  if (!held) return { newestRelease: null, operator: null, lastRequest };
-  const { newestRelease, ...binding } = held;
-  return { newestRelease, operator: binding, lastRequest };
+const jobsHeld = read<[now: number], { jobs: number }>({ name: 'serverUpdates.runningJobs', sql: `SELECT COUNT(*) AS jobs FROM agent_runs r WHERE ${heldRunSql('?1')}` });
+export async function readServerUpdates(db: RelationalStore, now: number) {
+  const [[bound], [latest], [running]] = await readSet(db, operator.bind(), last.bind(), jobsHeld.bind(now));
+  const answer = { lastRequest: latest ?? null, runningJobs: running!.jobs };
+  if (!bound) return { newestRelease: null, operator: null, ...answer };
+  const { newestRelease, ...binding } = bound;
+  return { newestRelease, operator: binding, ...answer };
 }
 
 /** The operator's last contact counts by this step, so a page showing it is read again now and then, not at every contact. */

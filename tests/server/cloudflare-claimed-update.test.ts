@@ -46,7 +46,9 @@ function rig() {
   const lines: string[] = [];
   const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
     oldWorker: false, noWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
-    afterProbes: [] as Response[], unanswered: 0 };
+    afterProbes: [] as Response[], unanswered: 0,
+    /** The statement of a request that stops jobs which fails, counted from the claim; those before it stay. */
+    stopFails: undefined as { at: number; always?: boolean } | undefined };
   let probes = 0;
   const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
     serving: undefined as (() => Promise<void>) | undefined, activate: undefined as (() => void) | undefined,
@@ -70,7 +72,14 @@ function rig() {
       try {
         if (sql.startsWith('DELETE FROM schema_meta') && sql.includes('maintenance_claim')) during.release?.();
         // D1 returns one result envelope per statement in a query request.
-        const statements = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
+        const statements = /^(?:SELECT CASE WHEN|INSERT INTO schema_meta|UPDATE learning_sessions)/.test(sql) ? sql.split(';\n') : [sql];
+        if (faults.stopFails !== undefined && statements.length > 1 && !sql.startsWith('SELECT')) {
+          const { at, always } = faults.stopFails;
+          if (!always) faults.stopFails = undefined;
+          const kept = statements.slice(0, sql.startsWith('INSERT') ? at : at - 1);
+          for (const statement of kept) db.query(statement).all();
+          return failed(`statement ${kept.length + 1} failed`);
+        }
         const rows = db.transaction(() => statements.map(statement => ({ success: true, results: db.query(statement).all() })))();
         if (sql.startsWith('INSERT INTO schema_meta (key,value)') && sql.includes('json_object')) {
           log.push(rows[0]!.results.length ? 'claim taken' : 'claim blocked');
@@ -169,12 +178,93 @@ function rig() {
     close() { db.close(); } };
 }
 
+/** A job from the queue that the runner of `token` holds and keeps renewing. */
+function holdJob(f: ReturnType<typeof rig>, token = newRunnerBearer()) {
+  const expiresAt = Date.now() + CALLBACK_AGE_MS;
+  f.db.run("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+  f.db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
+  f.db.run("INSERT INTO runners(id,name,created_at) VALUES('rn_fixture','fixture',0)");
+  f.db.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
+    VALUES('rc_fixture','rn_fixture',?,1,0,?,'rc_fixture')`, [createHash('sha256').update(token).digest('hex'), expiresAt]);
+  f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
+    VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
+  return () => f.db.query("SELECT status,leased_runner_id AS runner FROM agent_runs WHERE id='runner-work'").get();
+}
+/** Jobs the stages pulled, which hold what their claims reserved, beside one from the queue. */
+function holdPulledJobs(f: ReturnType<typeof rig>) {
+  const job = holdJob(f);
+  const reserved = (attemptId: string, rest: object) => JSON.stringify({ session_id: 'work', learningRetry: { attemptId, failures: 2, eligibleAt: 20, cardFailures: 1, cardRetryAt: 10, revision: 0, turns: [], ...rest } });
+  f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_harness','harness',0)");
+  f.db.run(`INSERT INTO learning_sessions(project_id,session_id,init_state,failures,eligible_at,card_failures,card_retry_at) VALUES('proj_1','work','ready',3,900,2,900)`);
+  f.db.run("INSERT INTO turn_cards(project_id,session_id,turn_key,created_at,due_at,state) VALUES('proj_1','work','turn',0,900,'pending')");
+  f.db.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at,failures,first_started_at,run_id) VALUES('proj_1','group','[]',?,2,5,'curate-spores')", [Date.now() * 2]);
+  const { changes, revision } = f.db.query("SELECT c.changes,l.revision FROM turn_cards c JOIN learning_sessions l USING(project_id,session_id)").get() as { changes: number; revision: number };
+  for (const task of ['turn-cards', 'extract-curate', 'curate-spores']) {
+    const attempt = `attempt-${task}`;
+    f.db.run("INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,purpose,lineage_root,lineage_started_at) VALUES(?1,'mem_harness','harness',?1,0,?2,'run',?1,0)", [attempt, Date.now() * 2]);
+    f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,dispatched_by,run_context,leased_runner_id,leased_runner_credential_id,lease_expires_at)
+      SELECT project_id,?1,agent_id,?1,status,1,?2,?3,leased_runner_id,leased_runner_credential_id,lease_expires_at FROM agent_runs WHERE id='runner-work'`,
+    [task, attempt, reserved(attempt, { revision, turns: [{ turnKey: 'turn', changes, dueAt: 7 }] })]);
+    f.db.run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at) VALUES('proj_1',?,?,'rc_fixture',1)", [task, attempt]);
+  }
+  const all = (sql: string) => f.db.query(sql).values();
+  return () => ({
+    job: job(), pulled: all("SELECT DISTINCT status FROM agent_runs WHERE started_at=1").flat(),
+    learning: all('SELECT failures,eligible_at,card_failures,card_retry_at FROM learning_sessions').flat(), card: all('SELECT due_at FROM turn_cards').flat(),
+    curation: all('SELECT failures,first_started_at FROM spore_curation_work').flat(),
+    working: all('SELECT COUNT(*) FROM member_credentials WHERE revoked_at IS NULL').flat(), history: all('SELECT COUNT(*) FROM run_finished').flat(),
+  });
+}
+const RETURNED = { status: 'queued', runner: null }, WORKING = { status: 'running', runner: 'rn_fixture' };
+
+for (const automatic of [false, true]) it(`${automatic ? 'gives running jobs three minutes when it starts by itself, then stops them' : 'stops running jobs at once for a person'}, and leaves them queued when it then fails`, async () => {
+  const f = rig();
+  try {
+    const job = holdJob(f);
+    f.during.wait = () => { if (f.clock < 180_000) expect({ job: job(), claim: f.claim() }).toEqual({ job: WORKING, claim: undefined }); };
+    // The stop's own answer is lost, and the migration after it is refused.
+    f.faults.claimReply = !automatic;
+    f.faults.migrationFailed = true;
+    await expect(updateCloudflareDeployment({ ...f.options, automatic })).rejects.toThrow('migration');
+    expect({ waited: f.clock, job: job() }).toEqual({ waited: automatic ? 180_000 : 0, job: RETURNED });
+    expect(f.lines).toContain('1 running job was stopped for this update. It starts again by itself after the update.');
+    expect(f.lines.some(line => line.startsWith('Waiting for 1 running job'))).toBe(automatic);
+  } finally { f.close(); }
+});
+
+it('gives every job back once when the stop fails part way, whichever statement fails, and goes on', async () => {
+  for (let at = 1; at <= 8; at++) {
+    const f = rig();
+    try {
+      const jobs = holdPulledJobs(f);
+      f.faults.stopFails = { at };
+      await updateCloudflareDeployment(f.options);
+      expect({ at, schema: f.schema(), claim: f.claim(), ...jobs() }).toEqual({ at, schema: TARGET, claim: undefined, job: RETURNED, pulled: ['skipped'],
+        learning: [2, 20, 1, 10], card: [7], curation: [1, 5], working: [0], history: [3] });
+      expect(f.lines).toContain('4 running jobs were stopped for this update. They start again by themselves after the update.');
+    } finally { f.close(); }
+  }
+});
+
+it('releases its hold and leaves the jobs running when it cannot stop them, and stops them when it is run again', async () => {
+  const f = rig();
+  try {
+    const jobs = holdPulledJobs(f);
+    f.faults.stopFails = { at: 4, always: true };
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('It could not stop 4 running jobs, so the server takes writes again and the work goes on.');
+    expect({ claim: f.claim(), schema: f.schema(), ...jobs() }).toMatchObject({ claim: undefined, schema: START, job: WORKING, pulled: ['running'], curation: [2, 5], working: [3], history: [0] });
+    expect(f.lines.join()).not.toContain('stopped for this update');
+    f.faults.stopFails = undefined;
+    await updateCloudflareDeployment(f.options);
+    expect({ schema: f.schema(), ...jobs() }).toMatchObject({ schema: TARGET, job: RETURNED, pulled: ['skipped'], learning: [2, 20, 1, 10], curation: [1, 5] });
+  } finally { f.close(); }
+});
+
 it('waits for a live lease, retains acknowledged capture at the bookmark, and fences requests until the new Worker serves', async () => {
   const f = rig();
   try {
     f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
     f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
-    f.db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
     const env = sqliteEnv({ sqlite: f.db }).serverEnv;
     const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
     const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
@@ -186,12 +276,7 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
     expect((await capture(1)).status).toBe(200);
     stamp(START);
     const runnerToken = newRunnerBearer();
-    const expiresAt = Date.now() + CALLBACK_AGE_MS;
-    f.db.run("INSERT INTO runners(id,name,created_at) VALUES('rn_fixture','fixture',0)");
-    f.db.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
-      VALUES('rc_fixture','rn_fixture',?,1,0,?,'rc_fixture')`, [createHash('sha256').update(runnerToken).digest('hex'), expiresAt]);
-    f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
-      VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
+    holdJob(f, runnerToken);
     f.during.wait = () => {
       expect(f.claim()).toBeUndefined();
       f.db.run("UPDATE agent_runs SET lease_expires_at=1 WHERE id='runner-work'");
@@ -205,7 +290,7 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
       }), env);
       expect(runner.status).toBe(503);
     };
-    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    await expect(updateCloudflareDeployment({ ...f.options, automatic: true })).resolves.toMatchObject({ versionId: CANDIDATE });
     const point = f.atPoint();
     try { expect(f.eventRows(point)).toContain(uuid(1)); } finally { point.close(); }
     expect(f.eventRows()).not.toContain(uuid(2));
@@ -241,14 +326,14 @@ it('keeps the uploaded candidate and holds no claim when an undeclared fence can
 it('reports the active backup export and resumes the same candidate once its closed hold lapses', async () => {
   const f = rig();
   try {
-    const hold = uuid(44);
+    const hold = uuid(44), job = holdJob(f);
     const reservedAt = Date.now() - CLOSED_OPERATOR_EXPORT_BOUND_MS - CALLBACK_AGE_MS;
     f.db.run(recoveryHoldSql.acquire(hold, reservedAt, 'operator'));
     f.db.query(exportStartSql.reserve).all(operatorExportStart(hold, uuid(45)), hold);
     f.db.run("UPDATE schema_meta SET value = json_set(value, '$.reserved_at', ?) WHERE key = ?", [reservedAt, RECOVERY_EXPORT_START_KEY]);
 
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow(`an operator backup since ${new Date(reservedAt).toISOString()}`);
-    expect(f.claim()).toBeUndefined();
+    expect({ claim: f.claim(), job: job() }).toEqual({ claim: undefined, job: WORKING });
     expect(f.log).not.toContain('bookmark requested');
 
     f.db.run(recoveryHoldSql.releaseOperator(hold, Date.now(), 'abandoned'));
