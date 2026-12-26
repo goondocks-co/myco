@@ -10,7 +10,7 @@ import { cn } from '../../lib/cn';
 import { sessionHeadingText } from '../../lib/session-text';
 import { NotFound } from '../../pages/NotFound';
 import { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, projectPath } from '../../routes/nav';
-import { PageScope } from '../../routes/scope';
+import { PageScope, useListHref } from '../../routes/scope';
 import { useMemberNames } from '../admin/members';
 import { TextOrBlob } from '../sessions/StoredText';
 import type { PlanFields } from './wire';
@@ -45,10 +45,11 @@ function Reading({ plan, projectId, projectName, now }: { plan: PlanFields; proj
   const me = useMe();
   const canSetStatus = me.data?.membership.state === 'active';
   const setBy = useMemberNames()(plan.updatedBy);
+  const listHref = useListHref();
   return (
     <article data-plan-page="" className="flex w-full flex-col gap-s5">
       <div className="flex flex-wrap items-center justify-between gap-s3">
-        <Breadcrumbs items={[{ label: 'Knowledge', to: projectPath(projectId, KNOWLEDGE_SUFFIX) }, { label: 'Plans', to: projectPath(projectId, PLANS_SUFFIX) }, { label: projectName, to: projectPath(projectId) }]} />
+        <Breadcrumbs items={[{ label: 'Knowledge', to: listHref(KNOWLEDGE_SUFFIX) }, { label: 'Plans', to: listHref(PLANS_SUFFIX) }, { label: projectName, to: projectPath(projectId) }]} />
         <PageScope />
       </div>
 

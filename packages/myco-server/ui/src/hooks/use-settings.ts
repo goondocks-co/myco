@@ -114,8 +114,6 @@ export function settingsRefusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const body = err.body as { error?: unknown; reason?: unknown; detail?: unknown } | null;
     if (body?.error === settingsWriteRefusal.key.conflict) return 'This changed since the page read it. Refresh before saving again.';
-    if (body?.error === 'github_access' && typeof body.reason === 'string') return body.reason;
-    if (body?.error === 'bad_request') return 'The server could not accept that.';
     const reason = body?.reason;
     if (!settingsWriteRefusal.has(reason)) return refusedWords(err);
     switch (reason) {

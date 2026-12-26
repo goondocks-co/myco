@@ -1,13 +1,12 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { dashboardMe } from '../helpers/dashboard-permissions';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
 import { rememberNavCollapsed } from '../../packages/myco-server/ui/src/lib/nav-collapse';
 import { recencyOf } from '../../packages/myco-server/ui/src/design';
 import { scopeAll } from '../../packages/myco-server/ui/src/routes/scope';
@@ -31,7 +30,8 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   window.matchMedia = originalMatchMedia;
   window.location.hash = '';
-  forgetProject();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   rememberNavCollapsed(false);
 });
 
@@ -167,6 +167,26 @@ describe('the dashboard shell', () => {
   });
 });
 
+describe('signing out', () => {
+  for (const [answer, status] of [['that worked', 204], ['answered that the session is over', 401]] as const) {
+    it(`says a sign-out that failed left the person signed in, and opens the signed-out page once a try ${answer}`, async () => {
+      let logout = 503;
+      server({ ...signedIn(), '/auth/logout': () => new Response(null, { status: logout }) });
+      const left = spyOn(window.location, 'assign').mockImplementation(() => undefined);
+      try {
+        mount('/sessions');
+        fireEvent.keyDown(await screen.findByRole('button', { name: /^Account and appearance/ }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+        expect((await screen.findByRole('alert')).textContent).toContain('you’re still signed in');
+        expect(left).not.toHaveBeenCalled();
+        logout = status;
+        fireEvent.click(screen.getByRole('button', { name: 'Try signing out again' }));
+        await waitFor(() => expect(left).toHaveBeenCalledWith('/'));
+      } finally { left.mockRestore(); }
+    });
+  }
+});
+
 describe('the nav', () => {
   it('shows an admin the pages, the admin foot, search and the account, and no list of projects', async () => {
     server(signedIn());
@@ -278,17 +298,40 @@ describe('the nav', () => {
     for (const name of ['Projects', 'Project settings', 'Health']) expect(within(nav).queryByRole('link', { name })).toBeNull();
   });
 
-  it('keeps the last project in the page links on a page that spans the server', async () => {
+  /** Where the menu's list pages lead. */
+  const listLinks = async () => {
+    const pages = await screen.findByRole('navigation', { name: 'Pages' });
+    return ['Today', 'Sessions', 'Knowledge', 'Myco’s work'].map((name) => within(pages).getByRole('link', { name }).getAttribute('href'));
+  };
+  const EVERY = ['/', '/sessions', '/knowledge', '/work'];
+  const ALPHA = ['/p/alpha', '/p/alpha/sessions', '/p/alpha/knowledge', '/p/alpha/work'];
+
+  it('leads to every project’s lists from a record opened by its own link, whatever project was opened last', async () => {
     server(signedIn());
     window.localStorage.setItem('myco-last-project', 'beta');
+    mount('/p/alpha/sessions/s1');
+    await screen.findByText('Not found');
+    expect(await listLinks()).toEqual(EVERY);
+  });
+
+  it('keeps the menu on the lists last chosen: a project’s list or the selector chooses it, and opening a record of another changes nothing', async () => {
+    server(signedIn());
+    mount('/p/alpha/sessions');
+    await waitFor(async () => expect(await listLinks()).toEqual(ALPHA));
+    cleanup();
+    mount('/p/beta/sessions/s1');
+    await screen.findByText('Not found');
+    expect(await listLinks()).toEqual(ALPHA);
+    cleanup();
     mount('/settings');
-    const pages = await screen.findByRole('navigation', { name: 'Pages' });
-    // A page with a form across every project leads there while the path names no project.
-    expect(within(pages).getByRole('link', { name: 'Myco’s work' }).getAttribute('href')).toBe('/work');
-    expect(within(pages).getByRole('link', { name: 'Sessions' }).getAttribute('href')).toBe('/sessions');
-    expect(within(pages).getByRole('link', { name: 'Knowledge' }).getAttribute('href')).toBe('/knowledge');
-    expect([...pages.querySelectorAll('a[aria-current="page"]')]).toEqual([]);
-    expect(within(pages).getByRole('link', { name: 'Today' }).getAttribute('href')).toBe('/');
+    await waitFor(async () => expect(await listLinks()).toEqual(ALPHA));
+    cleanup();
+    mount('/p/alpha/settings');
+    fireEvent.click(scopeOptions(await openScope()).find((option) => option.textContent!.includes('Beta'))!);
+    await waitFor(async () => expect((await listLinks())[1]).toBe('/p/beta/sessions'));
+    cleanup();
+    mount('/sessions');
+    await waitFor(async () => expect(await listLinks()).toEqual(EVERY));
   });
 });
 

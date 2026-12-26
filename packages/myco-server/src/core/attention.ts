@@ -93,7 +93,7 @@ const AUDITED_TASKS: readonly string[] = Object.entries(RUN_CLOSE_RULES).filter(
 const WATCHED_OUTCOME_TASKS: readonly string[] = [EXTRACTION_TASK, CARD_TASK, CURATION_TASK, MAP_TASK];
 
 export type AttentionItem =
-  | ({ kind: 'repository_preparation_failed'; tone: 'warn'; retrying: boolean } & RepositoryFailureStreak)
+  | ({ kind: 'repository_preparation_failed'; tone: 'warn'; retrying: boolean } & RepositoryNotice)
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
   | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)
@@ -128,7 +128,7 @@ export interface AttentionAnswer {
   storage: StorageSummary | null;
 }
 
-type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryFailureStreak[]>, storage: Promise<StorageAnswer>) => Promise<AttentionItem[]> };
+type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryNotice[]>, storage: Promise<StorageAnswer>) => Promise<AttentionItem[]> };
 
 /** The instant of the last backup, from the backup index and from the recovery producer's last complete attempt. */
 async function lastBackup(env: ServerEnv): Promise<number | null> {
@@ -329,7 +329,7 @@ export async function readAttention(env: ServerEnv, now: number): Promise<Attent
   const harnessFacts = () => pendingHarnessFacts ??= provisionedHarnessAttention(env.db, now);
   let pendingMetadata: Promise<StatusMetadata> | undefined;
   const metadata = () => pendingMetadata ??= statusMetadata(env.db);
-  let pendingRepositoryFacts: Promise<RepositoryFailureStreak[]> | undefined;
+  let pendingRepositoryFacts: Promise<RepositoryNotice[]> | undefined;
   const repositoryFacts = () => pendingRepositoryFacts ??= readRepositoryAttention(env);
   const storage = readStorage(env, now);
   const settled = await Promise.allSettled(RULES.map((rule) => rule.read(env, now, harnessFacts, metadata, repositoryFacts, storage)));
@@ -354,11 +354,16 @@ export async function readProjectAttention(env: ServerEnv, scope: ProjectKey, no
   };
 }
 
+/** A repository's failure streak with when its work is next due; null while the schedule is off, when nothing starts it. */
+type RepositoryNotice = Omit<RepositoryFailureStreak, 'retryAt'> & { retryAt: number | null };
+
 /** Repository notices follow the configured normal interval unless their reason requires back-off. */
-async function readRepositoryAttention(env: ServerEnv, projectId?: string): Promise<RepositoryFailureStreak[]> {
+async function readRepositoryAttention(env: ServerEnv, projectId?: string): Promise<RepositoryNotice[]> {
   const failures = await repositoryFailureStreaks(env.db, projectId);
   if (failures.length === 0) return [];
-  const tasks = scheduledTasks((await scheduleLeaves(env)).overrides);
+  const leaves = await scheduleLeaves(env);
+  if (!leaves.enabled) return failures.map(failure => ({ ...failure, retryAt: null }));
+  const tasks = scheduledTasks(leaves.overrides);
   return failures.map(failure => {
     const schedule = tasks.find(row => row.task === failure.task)?.schedule;
     return failure.backoff || schedule === undefined ? failure : { ...failure, retryAt: failure.latestAt + schedule.intervalSeconds * 1000 };

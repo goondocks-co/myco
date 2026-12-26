@@ -391,7 +391,7 @@ describe('Renaming a machine', () => {
     for (const [answer, words] of [
       [Response.json({ error: 'bad_request', reason: 'label must be 1 to 64 printable characters' }, { status: 400 }), 'The server didn’t take that name. A name is 1 to 64 characters, every one of them printable.'],
       [Response.json({ error: 'not_found' }, { status: 404 }), 'This machine is no longer here, or it isn’t yours to rename.'],
-      [Response.json({ error: 'internal' }, { status: 503 }), 'The server refused (503).'],
+      [Response.json({ error: 'internal' }, { status: 503 }), 'The server had a problem, and the change may not have been saved. Check before you try again.'],
     ] as const) {
       renaming(me(ADA, 'Ada', 'admin'), () => answer.clone());
       const dialog = await openRename('Lin’s build box');

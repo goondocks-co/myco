@@ -29,6 +29,10 @@ export function useWorkNow(projectId: string | null, options: { enabled?: boolea
   });
 }
 
+/** Asks again for Myco's work now and every list of runs, for an action that changed the queue: the heartbeat's own tick is too late to show it. */
+export const queueChanged = (client: QueryClient): Promise<unknown> =>
+  Promise.all([[WORK_NOW_KEY], ['work'], ['runs']].map((queryKey) => client.invalidateQueries({ queryKey })));
+
 /** The marks that moved from one answer to the next. */
 export function movedMarks(before: WorkNowAnswer['marks'], after: WorkNowAnswer['marks']): Mark[] {
   return MARKS.filter((mark) => before[mark] !== after[mark]);

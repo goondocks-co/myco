@@ -196,7 +196,7 @@ async function kpis_promptIdentityCounts(db: kpis_import_RelationalStore, since:
 
 async function kpis_readKpis(db: kpis_import_RelationalStore, opts: { windowDays: number | null; now: number }): Promise<kpis_KpiReport> {
   const today = Math.floor(opts.now / 86_400_000);
-  const since = opts.windowDays === null ? null : (today - opts.windowDays) * 86_400_000;
+  const since = opts.windowDays === null ? null : (today - opts.windowDays + 1) * 86_400_000;
   const until = (today + 1) * 86_400_000 - 1;
   const sessionWindow = kpis_windowClause('first_received_at', since, until);
   const callWindow = kpis_windowClause('c.created_at', since, until);

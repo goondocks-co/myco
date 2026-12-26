@@ -217,7 +217,9 @@ describe('a run’s panel', () => {
     expect((await within(open).findByRole('heading', { level: 2 })).textContent).toBe('This run failed');
     const failure = open.querySelector('[data-run-failure]') as HTMLElement;
     expect(failure.textContent).toContain('Run failure: The task stopped before it could finish.');
-    expect(failure.textContent).toContain('Open the run to see where it stopped.');
+    // The reader has the run open already.
+    expect(failure.textContent).toContain('“What happened” below shows where it stopped.');
+    expect(failure.textContent).not.toContain('Open the run');
     // The next step never repeats what the cause already says.
     expect(open.querySelector('[data-run-report]')!.textContent).toContain('previous map');
     expect(failure.textContent).not.toContain('repo.sha256');
@@ -270,12 +272,12 @@ describe('a run’s panel', () => {
     expect(open.querySelector('[data-fleet-wait]')).toBeNull();
   });
 
-  it('closes back to Myco’s work with its filters, and says a run the project doesn’t hold isn’t there', async () => {
+  it('closes a run opened by its own link to every project’s work with its filters, and says a run the project doesn’t hold isn’t there', async () => {
     server(routes());
     mount(`/p/${P}/work/runs/run_a2c4e6f801?window=today`);
     const open = await panel();
     fireEvent.click(within(open).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(location()).toBe(`/p/${P}/work?window=today`));
+    await waitFor(() => expect(location()).toBe('/work?window=today'));
     expect(screen.queryByTestId('run-panel')).toBeNull();
     cleanup();
     client.clear();
@@ -339,6 +341,7 @@ describe('running a task by hand', () => {
     expect(dialog.querySelector('[data-spend]')!.textContent).toBe('This spends model tokens. This week’s code map updates each used 500K to 2 million tokens, about $1.00 to $2.30 by the agent’s estimate.');
     expect(within(dialog).queryByRole('switch', { name: 'Start fresh' })).toBeNull();
     const reads = asked.filter((url) => url.pathname === '/api/work').length;
+    const beats = asked.filter((url) => url.pathname === '/api/work/now').length;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update the code map' }));
     await waitFor(() => expect(sent).toEqual([{ path: '/api/harness/dispatch', body: { projectId: P, task: 'canopy-map' } }]));
     const started = await waitFor(() => { const line = document.querySelector('[data-started]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
@@ -348,6 +351,7 @@ describe('running a task by hand', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     // The page asks again, so the new run shows and the page follows it while it waits.
     await waitFor(() => expect(asked.filter((url) => url.pathname === '/api/work').length).toBeGreaterThan(reads));
+    await waitFor(() => expect(asked.filter((url) => url.pathname === '/api/work/now').length).toBeGreaterThan(beats));
     expect(rawIdsInPage()).toEqual([]);
   });
 
@@ -1020,7 +1024,11 @@ it('uses the per-run server cancellation decision even when account scope and di
   expect(await within(allowed).findByText('Starting now')).toBeTruthy();
   fireEvent.click(await within(allowed).findByRole('button', { name: 'Cancel run' }));
   const dialog = await screen.findByRole('dialog', { name: 'Cancel this run?' });
+  const beats = () => accepted.asked.filter((url) => url.pathname === '/api/work/now').length;
+  const before = beats();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
+  // The live state is read at once, not on its next turn.
+  await waitFor(() => expect(beats()).toBeGreaterThan(before));
   await waitFor(() => expect(accepted.sent).toEqual([{ path: `/api/projects/${P}/runs/run_a2c4e6f801/cancel`, body: undefined }]));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cancel this run?' })).toBeNull());
 });

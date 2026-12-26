@@ -119,10 +119,14 @@ function EntryOptions({ list, scope, entry, label, changes, onTask }: Omit<ListP
   const profile = PROFILE_HARNESSES[entry.agent];
   const models = listedModels(settings.data?.models, entry.agent);
   const configurable = profile !== undefined && profile.allowedEfforts.length > 0;
-  const set = (next: Partial<Pick<AgentEntry, 'models' | 'efforts'>>, said: string) => void changes.change({
+  const set = (next: Partial<Pick<AgentEntry, 'models' | 'efforts'>>, said: string) => changes.change({
     list, scope, said: () => said, entries: kept(entries.map((each) => (each.id === entry.id ? { ...each, ...next } : each))),
   });
-  const setModel = (tier: ReasoningTier, model: string | null) => { setTyping(null); if (model !== entry.models[tier]) set({ models: { ...entry.models, [tier]: model } }, 'Model changed'); };
+  /** A name typed stays in its field until it is saved, so a refused one can be corrected. */
+  const setModel = async (tier: ReasoningTier, model: string | null) => {
+    const refused = model === entry.models[tier] ? null : await set({ models: { ...entry.models, [tier]: model } }, 'Model changed');
+    if (refused === null) setTyping(null);
+  };
   const presets = offeredPresets(entry.agent, settings.data?.models ?? []);
   return (
     <div className="flex flex-col gap-s4 sm:pl-s10" data-entry-options="">
@@ -141,13 +145,13 @@ function EntryOptions({ list, scope, entry, label, changes, onTask }: Omit<ListP
               <div key={tier} className="flex min-w-0 flex-col gap-s1">
                 <span className="t-small text-ink-2">{size}</span>
                 {typing?.tier === tier ? (
-                  <form className="flex gap-s2" onSubmit={(event) => { event.preventDefault(); if (typing.value.trim() !== '') setModel(tier, typing.value.trim()); }}>
+                  <form className="flex gap-s2" onSubmit={(event) => { event.preventDefault(); if (typing.value.trim() !== '') void setModel(tier, typing.value.trim()); }}>
                     <Input aria-label={`${size} model name`} value={typing.value} onChange={(event) => setTyping({ tier, value: event.target.value })} />
                     <Button type="submit" disabled={typing.value.trim() === '' || changes.pending}>Save</Button>
                   </form>
                 ) : (
                   <Select label={size} value={current ?? DEFAULT} disabled={changes.pending}
-                    onValueChange={(next) => (next === TYPED ? setTyping({ tier, value: current ?? '' }) : setModel(tier, next === DEFAULT ? null : next))}
+                    onValueChange={(next) => (next === TYPED ? setTyping({ tier, value: current ?? '' }) : void setModel(tier, next === DEFAULT ? null : next))}
                     options={[
                       { value: DEFAULT, label: byDefault === null ? 'None: these jobs wait' : `${byDefault} (Myco’s choice)` },
                       ...models.map((model) => ({ value: model.id, label: modelWords(model, entry.agent) })),
@@ -162,7 +166,7 @@ function EntryOptions({ list, scope, entry, label, changes, onTask }: Omit<ListP
         <p className="t-small text-muted">Myco decides which jobs are small, medium or large.</p>
         {presets.map((preset) => (
           <div key={preset.id} className="flex flex-wrap items-center gap-s3">
-            <Button size="sm" disabled={changes.pending} onClick={() => set({ models: { ...entry.models, ...preset.models } }, 'Models changed')}>Use {preset.label}</Button>
+            <Button size="sm" disabled={changes.pending} onClick={() => void set({ models: { ...entry.models, ...preset.models } }, 'Models changed')}>Use {preset.label}</Button>
             <span className="t-small text-muted">{preset.description}</span>
           </div>
         ))}
@@ -173,7 +177,7 @@ function EntryOptions({ list, scope, entry, label, changes, onTask }: Omit<ListP
                 <span className="t-small text-ink-2">{SIZE_WORDS[tier]} jobs</span>
                 <Select label={`Effort on ${SIZE_WORDS[tier]!.toLowerCase()} jobs`} value={entry.efforts[tier] ?? DEFAULT} disabled={changes.pending}
                   options={[{ value: DEFAULT, label: `${profile.efforts[tier]} (Myco’s choice)` }, ...profile.allowedEfforts.map((effort) => ({ value: effort, label: effort }))]}
-                  onValueChange={(next) => set({ efforts: { ...entry.efforts, [tier]: next === DEFAULT ? null : next } }, 'Effort changed')} />
+                  onValueChange={(next) => void set({ efforts: { ...entry.efforts, [tier]: next === DEFAULT ? null : next } }, 'Effort changed')} />
               </div>
             ))}
           </div>

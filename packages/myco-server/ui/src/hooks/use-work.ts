@@ -7,6 +7,7 @@ import type { CurationAnswerRead, CurationContinuation, CurationPreviewAnswer, D
 import { MAX_RUN_STEPS } from '@goondocks/myco-shared/worker-steps';
 import { usePaged } from './use-paged';
 import { live } from '../lib/live';
+import { queueChanged } from './use-live';
 
 export type { WorkAnswer, WorkOutcome, WorkRun, Upkeep, OutcomeKind, RunResult } from '../features/today/wire';
 
@@ -89,8 +90,7 @@ export function useCancelRun(projectId: string, runId: string) {
     mutationFn: () => postJson<{ cancelled: true; runId: string }>(`/api/projects/${seg(projectId)}/runs/${seg(runId)}/cancel`),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['run', projectId, runId] });
-      void client.invalidateQueries({ queryKey: ['runs', projectId] });
-      void client.invalidateQueries({ queryKey: ['work'] });
+      void queueChanged(client);
     },
   });
 }
@@ -106,10 +106,7 @@ export function useDispatchTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ task, fresh }: DispatchAsk) => postJson<DispatchAnswer>('/api/harness/dispatch', { projectId, task, ...(fresh ? { fresh: true } : {}) }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['work'] });
-      void client.invalidateQueries({ queryKey: ['runs', projectId] });
-    },
+    onSuccess: () => { void queueChanged(client); },
   });
 }
 
@@ -120,9 +117,7 @@ export function useCurationPreview(projectId: string) {
     mutationFn: (continuation: CurationContinuation | null) => postJson<CurationPreviewAnswer>('/api/harness/dispatch',
       { projectId, task: 'curate-spores', dryRun: true, ...(continuation === null ? {} : { continuation }) }),
     onSuccess: (answer) => {
-      if (answer.outcome !== 'group_found') return;
-      void client.invalidateQueries({ queryKey: ['work'] });
-      void client.invalidateQueries({ queryKey: ['runs', projectId] });
+      if (answer.outcome === 'group_found') void queueChanged(client);
     },
   });
 }

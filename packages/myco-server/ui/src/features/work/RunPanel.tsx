@@ -22,7 +22,7 @@ import { InkLink, OnwardLink, PartLabel } from './OutcomeCard';
 import { AskedVersusDid, SourceMark, Tries, WhatHappened } from './RunStory';
 import { CurationDecision } from './CurationDecision';
 import { inferredEnd, recordedOutputWords, runStory, SOURCE_WORDS, type Source } from './story';
-import { stepsKnown } from './activity';
+import { neverTaken, stepsKnown } from './activity';
 import {
   atWords, runOpening, isCarriedMap, runErrorWords, lateSessionWords, SESSION_ENDING_FIELD_LABELS, fullErrorWords, dollars, fleetWaitWords, kindOf, kindWords, queuedWords, ranOn, runNoun, skipWords, startedByWords, tokenWords,
 } from './words';
@@ -96,6 +96,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const admin = useIsAdmin();
   const interrupted = interruptionWords(run.errorCode, ranOn(run.worker, name)?.machine ?? null, run.status);
   const failed = run.status === runStatus.key.failed;
+  const cancelled = run.errorCode === 'run_cancelled';
   const finished = finishedRun(run.status);
   const inFlight = inFlightRun(run.status);
   const at = run.completedAt ?? run.startedAt ?? run.queuedAt;
@@ -177,7 +178,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
           {repositoryFailure ? <p>{admin
             ? <ActionLink to={projectRepositoryPath(projectId, true)}>Check repository settings</ActionLink>
             : 'Ask an admin to check the repository in Project settings.'}</p>
-            : !run.fallbackQueued && <p>{kept ? 'What it saved is kept.' : kind === null ? 'Open the technical details below to see where it stopped.' : failureNextStep(kind, false)}</p>}
+            : !run.fallbackQueued && (kept || !cancelled) && <p>{kept ? 'What it saved is kept.' : kind === null ? 'Open the technical details below to see where it stopped.' : failureNextStep(kind, false, true)}</p>}
         </div>
       )}
 
@@ -227,7 +228,7 @@ function WhatItRead({ answer, projectId, now, latest }: { answer: RunDetailAnswe
           {read.recorded && read.total === 0 && <p className="t-small text-muted" data-read-none="">It didn’t need any sessions.</p>}
           {!read.recorded && (
             <p className="t-small text-muted" data-no-record="">
-              {read.total === 0
+              {neverTaken(latest.coverage) ? 'It read no sessions: no machine took it.' : read.total === 0
                 ? 'No session reads were recorded. This does not mean it read no sessions.'
                 : 'No session reads were recorded; these are the sessions it worked from.'}
             </p>

@@ -7,6 +7,7 @@ import {
 } from '../design';
 import { Search as SearchPanel } from '../features/search/Search';
 import { ServerUpdatingNotice } from '../components/server-updating';
+import { useSignOut } from '../components/sign-out';
 import { useAttention } from '../hooks/use-attention';
 import { useUncaptured } from '../hooks/use-uncaptured';
 import { needsYouCount } from '../features/today/NeedsYou';
@@ -15,21 +16,20 @@ import { LiveRefresh } from '../hooks/use-live';
 import { useIsAdmin, useMe } from '../hooks/use-me';
 import { useProjects } from '../hooks/use-projects';
 import { useNow } from '../hooks/use-today';
-import { readLastProject, rememberProject } from '../lib/project-memory';
+import { chooseProject, readLastProject, rememberProject } from '../lib/project-memory';
 import { memberDisplayName } from '../lib/member-name';
-import { signOut } from '../lib/session';
 import { NotAMember } from '../pages/NotAMember';
 import {
-  ADMIN_PAGES, HEALTH_PATH, MEMBER_PAGES, NAV_PAGES, pageHref, pageIsOpen, PHONE_PAGES, projectOf, titleOf,
+  ADMIN_PAGES, HEALTH_PATH, listHref, MEMBER_PAGES, NAV_PAGES, pageIsOpen, PHONE_PAGES, projectOf, scopeChosenBy, titleOf,
 } from './nav';
-import { scopeProjects } from './scope';
+import { chosenScope, scopeProjects } from './scope';
 
 /**
  * The signed-in dashboard: the shell around every page, with the nav, search
  * and the account menu. The nav lists pages only; which projects a page shows
- * is said and changed in the page's own header. The project a page is scoped
- * to comes from its path; a page that spans the server keeps the project last
- * opened in the nav's links, so the way back is one click.
+ * is said and changed in the page's own header. The nav's links follow the
+ * scope last chosen, by opening a list or by the switcher: a record names its
+ * project and leaves the choice as it was.
  */
 export function Shell() {
   const me = useMe();
@@ -39,12 +39,16 @@ export function Shell() {
   const admin = useIsAdmin();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
+  const leaving = useSignOut();
   useSearchShortcut(() => setSearchOpen((open) => !open));
 
   const all = projects.data?.projects ?? [];
   const inPath = projectOf(location.pathname);
   const current = inPath === null ? undefined : all.find((p) => p.projectId === inPath);
   useEffect(() => { if (current) rememberProject(current.projectId); }, [current]);
+  const here = scopeChosenBy(location.pathname);
+  const choosing = here !== undefined && (here === null || current !== undefined);
+  useEffect(() => { if (choosing) chooseProject(here); }, [choosing, here]);
 
   if (me.isError && me.data === undefined) return <ErrorState error={me.error} onRetry={() => void me.refetch()} />;
   if (me.data && member === null) return <NotAMember login={me.data.login} membership={me.data.membership} />;
@@ -53,6 +57,7 @@ export function Shell() {
   const listed = scopeProjects(all, current?.projectId ?? null);
   const remembered = readLastProject();
   const scope = current ?? listed.find((p) => p.projectId === remembered) ?? listed[0];
+  const chosen = chosenScope(location.pathname, all);
   const pages = NAV_PAGES.filter((page) => admin || page.admin !== true);
   const name = memberDisplayName(member, me.data?.login);
 
@@ -61,7 +66,7 @@ export function Shell() {
       name={name}
       login={me.data?.login}
       role={me.data?.owner === true ? 'Owner' : member?.role === 'admin' ? 'Admin' : 'Member'}
-      onSignOut={() => void signOut()}
+      onSignOut={leaving.signOut}
       compact={placement !== 'row'}
       align={placement === 'header' ? 'end' : 'start'}
       side={placement === 'rail' ? 'right' : undefined}
@@ -70,7 +75,7 @@ export function Shell() {
 
   const sidebar = (
     <ShellSidebar
-      pages={scope === undefined ? [] : pages.map((page) => ({ ...page, to: pageHref(page, location.pathname, scope.projectId), active: pageIsOpen(page, location.pathname) }))}
+      pages={scope === undefined ? [] : pages.map((page) => ({ ...page, to: listHref(page.suffix, chosen), active: pageIsOpen(page, location.pathname) }))}
       admin={admin}
       account={(rail) => account(rail ? 'rail' : 'row')}
       onSearch={() => setSearchOpen(true)}
@@ -90,7 +95,7 @@ export function Shell() {
         </>
       )}
       bottomBar={scope === undefined ? undefined : (
-        <BottomBar items={PHONE_PAGES.map((page) => ({ label: page.label, icon: page.icon, to: pageHref(page, location.pathname, scope.projectId), active: pageIsOpen(page, location.pathname) }))} />
+        <BottomBar items={PHONE_PAGES.map((page) => ({ label: page.label, icon: page.icon, to: listHref(page.suffix, chosen), active: pageIsOpen(page, location.pathname) }))} />
       )}
       overlay={(
         <SearchPanel
@@ -106,6 +111,7 @@ export function Shell() {
       {/* The page starts its own reads at once, beside the projects' read, rather than after it: a page that needs a
           project's name shows it when the list arrives, and one whose project the list lacks says not found then. */}
       <LiveRefresh projectId={current?.projectId ?? null} enabled={inPath === null || projects.data !== undefined} />
+      {leaving.notice}
       <ServerUpdatingNotice admin={admin} />
       {projects.isError ? <ErrorState error={projects.error} onRetry={() => void projects.refetch()} /> : <Outlet />}
     </AppShell>

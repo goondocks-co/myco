@@ -234,7 +234,7 @@ describe('a project\'s settings', () => {
     expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('Myco');
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  My project  ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rename project', exact: true }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server refused (409).');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Something changed meanwhile, so nothing was saved. Reload the page and try again.');
     refuse = false;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rename project', exact: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -273,7 +273,7 @@ describe('a project\'s settings', () => {
     await waitFor(() => expect(sent).toEqual([{ method: 'PUT', path: `${api}/capabilities/canopy`, body: { enabled: true } }]));
     refuse = true;
     fireEvent.click(screen.getByRole('switch', { name: 'Code map' }));
-    expect((await within(sectionOf('capabilities')).findByRole('alert')).textContent).toBe('The server refused (503).');
+    expect((await within(sectionOf('capabilities')).findByRole('alert')).textContent).toBe('The server had a problem, and the change may not have been saved. Check before you try again.');
   });
 
   it('explains repository requirements on each code capability, allows enabling, and opens the connection form', async () => {
@@ -583,7 +583,7 @@ describe('access keys', () => {
     fireEvent.click(within(await openMenu('More for review bot')).getByRole('menuitem', { name: 'Revoke key' }));
     const confirm = await screen.findByRole('dialog');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
-    expect((await within(confirm).findByRole('alert')).textContent).toBe('The server refused (503).');
+    expect((await within(confirm).findByRole('alert')).textContent).toBe('The server had a problem, and the change may not have been saved. Check before you try again.');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(sent.map((s) => s.path)).toEqual([`${api}/grants/eg_live1/revoke`, `${api}/grants/eg_live1/revoke`]);

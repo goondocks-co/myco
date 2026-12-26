@@ -381,8 +381,8 @@ describe('KPI projection critical flow', () => {
     try {
       r.session('a', { agent: null });
       r.prompt('today', 'a', { at: (TODAY + 1) * DAY - 1 });
-      r.prompt('boundary', 'a', { at: (TODAY - 7) * DAY });
-      r.prompt('outside', 'a', { at: (TODAY - 7) * DAY - 1 });
+      r.prompt('boundary', 'a', { at: (TODAY - 6) * DAY });
+      r.prompt('outside', 'a', { at: (TODAY - 6) * DAY - 1 });
       transcript(r, 'a', 'z', 'claude-code', 'one', NOW, true);
       transcript(r, 'a', 'a', 'codex', 'two', NOW, true);
       expect((await measured(r, 7)).callsPerPromptByHarness).toEqual([{ harness: 'codex', calls: 0, value: 0, sampleSize: 2 }]);

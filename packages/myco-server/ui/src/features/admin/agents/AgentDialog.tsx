@@ -95,7 +95,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
     if (inContact.length === 0) return runners.length === 0 ? 'No machine runs Myco’s work yet. Add a runner first.' : `${listed(runners.map((runner) => runner.name))} can’t be reached now. Start it, then try again.`;
     const has = runnersWith(runners, id);
     if (has.length === 0) return `Not found on ${listed(inContact.map((runner) => runner.name))}. Install it there first.`;
-    return `${listed(has.map((runner) => runner.name))} runs a Myco too old to test a login. Update it there first.`;
+    return `${listed(has.map((runner) => runner.name))} ${has.length === 1 ? 'runs' : 'run'} a Myco too old to test a login. Update ${has.length === 1 ? 'it' : 'Myco'} there first.`;
   }
 
   const pick = (next: LoginChoice) => { setChoice(next); setName(next.name); setValue(''); setError(null); };

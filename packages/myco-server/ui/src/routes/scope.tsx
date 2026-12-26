@@ -2,8 +2,10 @@ import { useLocation } from 'react-router-dom';
 import { ScopeSwitcher, type ScopeAll } from '../design';
 import { useProjects } from '../hooks/use-projects';
 import { isArchived, type ProjectSummary } from '../lib/api';
+import { chooseProject, readChosenProject } from '../lib/project-memory';
 import {
-  allProjectsSuffix, clearProjectHref, CODE_MAP_SUFFIX, keptFilters, pageSuffix, PROJECT_SETTINGS_SUFFIX, projectOf, PROJECTS_PATH, switchProjectHref,
+  allProjectsSuffix, clearProjectHref, CODE_MAP_SUFFIX, keptFilters, listHref, pageSuffix, PROJECT_SETTINGS_SUFFIX, projectOf, PROJECTS_PATH, scopeChosenBy, switchProjectHref,
+  underProject,
 } from './nav';
 
 /** Most recent activity first; a project with none sorts last, then by name. */
@@ -16,6 +18,24 @@ export function scopeProjects(all: readonly ProjectSummary[], openId: string | n
   return all.filter((project) => !isArchived(project) || project.projectId === openId).sort(byRecency);
 }
 
+/**
+ * The project whose lists the nav leads to, or null for every project: the scope of the list that is open, else the one
+ * last chosen. One the server no longer lists, or an archived one that is not open, reads as every project.
+ */
+export function chosenScope(pathname: string, all: readonly ProjectSummary[]): string | null {
+  const here = scopeChosenBy(pathname);
+  const chosen = here === undefined ? readChosenProject() : here;
+  return scopeProjects(all, projectOf(pathname)).some((project) => project.projectId === chosen) ? chosen : null;
+}
+
+/** Where the way back to a list leads from a record: the list under the chosen scope. */
+export function useListHref(): (suffix: string) => string {
+  const { pathname } = useLocation();
+  const projects = useProjects();
+  const chosen = chosenScope(pathname, projects.data?.projects ?? []);
+  return (suffix) => listHref(suffix, chosen);
+}
+
 /** Why a page with no all-projects form offers only projects, by the page it is. */
 const ONE_PROJECT_REASONS: Readonly<Record<string, string>> = {
   [CODE_MAP_SUFFIX]: 'The code map is drawn for one project at a time.',
@@ -23,12 +43,6 @@ const ONE_PROJECT_REASONS: Readonly<Record<string, string>> = {
 };
 const RECORD_REASON = 'This page belongs to one project.';
 const LEAVES_RECORD = 'Leaves this page for the list across every project.';
-
-/** The path under `/p/:project` with no trailing slash, or null for a path under no project. */
-function underProject(pathname: string): string | null {
-  const match = /^\/p\/[^/]+(.*)$/.exec(pathname);
-  return match === null ? null : match[1]!.replace(/\/+$/, '');
-}
 
 /**
  * The "All projects" row for a path: on a page's all-projects form it is the
@@ -78,6 +92,7 @@ export function PageScope({ className }: { className?: string }) {
         active: project.projectId === openId,
       }))}
       all={scopeAll(location)}
+      onPick={chooseProject}
       more={{ href: PROJECTS_PATH, label: 'Every project, in detail' }}
       className={className}
     />

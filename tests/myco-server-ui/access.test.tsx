@@ -486,7 +486,7 @@ describe('machines', () => {
     mount(ADA_MACHINE);
     const dialog = await openRemove();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server refused (503).');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server had a problem, and the change may not have been saved. Check before you try again.');
   });
 
   it('uses the machine Stop decision, including the owner credential protection', async () => {
@@ -524,7 +524,7 @@ describe('machines', () => {
     mount(ADA_MACHINE);
     const dialog = await openRemove();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server refused (503).');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('The server had a problem, and the change may not have been saved. Check before you try again.');
     expect(asked).toEqual(['machine']);
     fails = false;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop capturing' }));

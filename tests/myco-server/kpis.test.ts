@@ -255,15 +255,15 @@ describe('the measures', () => {
     const everything = await all(r.db);
     expect({ week: week.sporeServeRate, all: everything.sporeServeRate, weekSessions: week.planReadsPerSession.sampleSize })
       .toEqual({ week: { value: 1, sampleSize: 1 }, all: { value: 0.5, sampleSize: 2 }, weekSessions: 1 });
-    expect({ windowDays: week.windowDays, since: week.since }).toEqual({ windowDays: 7, since: (Math.floor(NOW / DAY) - 7) * DAY });
+    expect({ windowDays: week.windowDays, since: week.since }).toEqual({ windowDays: 7, since: (Math.floor(NOW / DAY) - 6) * DAY });
   });
 
-  it('uses N complete UTC days plus today, with exact day and lineage bounds', async () => {
+  it('covers as many UTC days as it names, today the last of them, with exact day and lineage bounds', async () => {
     for (const window of [...KPI_WINDOWS, null]) {
       const r = rig();
       try {
         const today = Math.floor(NOW / DAY);
-        const start = window === null ? (today - 1000) * DAY : (today - window) * DAY;
+        const start = window === null ? (today - 1000) * DAY : (today - window + 1) * DAY;
         const end = (today + 1) * DAY - 1;
         for (const [id, at] of [['before', start - 1], ['start', start], ['end', end], ['after', end + 1]] as const) {
           r.credential(id, { startedAt: at });

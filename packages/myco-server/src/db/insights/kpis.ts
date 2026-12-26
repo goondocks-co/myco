@@ -99,9 +99,10 @@ export function kpiWindow(raw: string | null): KpiWindow | undefined {
   return KPI_WINDOWS.find(days => String(days) === raw);
 }
 
+/** A window's UTC days: as many as it names, today the last of them. */
 function utcWindow(window: KpiWindow, now: number) {
   const today = Math.floor(now / KPI_DAY_MS);
-  const sinceDay = window === null ? null : today - window;
+  const sinceDay = window === null ? null : today - window + 1;
   return {
     days: window, today, sinceDay,
     windowStart: sinceDay === null ? null : sinceDay * KPI_DAY_MS,

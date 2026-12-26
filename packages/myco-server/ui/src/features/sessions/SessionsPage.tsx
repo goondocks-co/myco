@@ -105,7 +105,7 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
           <h1 className="t-display text-ink">Sessions</h1>
           <PageScope />
         </div>
-        <p className="t-body text-muted">Every session your agents ran.</p>
+        <p className="t-body text-muted">{projectId === null ? 'Every session your agents ran.' : `Every session your agents ran in ${projectName(projectId) ?? 'this project'}.`}</p>
       </div>
       <FilterBar
         searchLabel="Filter sessions"

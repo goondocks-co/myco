@@ -15,6 +15,7 @@ import { sessionHeadingText } from '../../lib/session-text';
 import {
   CODE_MAP_SUFFIX, KNOWLEDGE_SUFFIX, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, runPath, TASKS_SUFFIX, UPKEEP_ADDRESS, WORK_SUFFIX,
 } from '../../routes/nav';
+import { useListHref } from '../../routes/scope';
 import { UpkeepLine } from '../today/Summary';
 import type { OutcomeKind, TodaySpore, WorkAnswer, WorkRun } from '../today/wire';
 import { agentName, count, sporeLine, sporeTypeWord } from '../today/words';
@@ -74,6 +75,7 @@ export interface WorkPageProps {
  */
 export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
   const now = useNow();
+  const listHref = useListHref();
   const [historyParams, setHistoryParams] = useSearchParams();
   const admin = useIsAdmin();
   const navigate = useNavigate();
@@ -98,7 +100,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
   const shown = picked === null ? kinds : kinds.filter((kind) => kind.kind === picked);
   const closeRun = () => {
     const from = (location.state as { from?: unknown } | null)?.from;
-    void navigate(typeof from === 'string' ? from : `${projectPath(projectId ?? '', WORK_SUFFIX)}${location.search}`);
+    void navigate(typeof from === 'string' ? from : `${listHref(WORK_SUFFIX)}${location.search}`);
   };
 
   return (

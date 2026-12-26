@@ -38,7 +38,7 @@ export function SessionAbout({ open, onClose, answer, projectId, projectName, no
         <WhatCameOfIt projectId={projectId} outcome={outcome} open={session.endedAt === null} now={now} sporesHref={sporesHref} />
         <TechnicalDetails answer={answer} />
         <Disclosure summary="Not placed on a turn">
-          {unplacedCalls > 0 && <p className="t-small text-muted">{count(unplacedCalls, 'tool call')} without a matching turn</p>}
+          {unplacedCalls > 0 && <p className="t-small text-muted">{count(unplacedCalls, 'tool call')} without a matching turn.{answer.visibility.failedTools === 'recorded' && ' The session’s failed count leaves them out.'}</p>}
           <UnplacedRecords projectId={projectId} sessionId={session.sessionId} now={now} />
         </Disclosure>
         <RawData agent={session.agent} projectId={projectId} sessionId={session.sessionId} open={rawSection} now={now} />

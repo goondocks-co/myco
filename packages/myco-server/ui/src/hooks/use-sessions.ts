@@ -7,6 +7,7 @@ import { ApiError, fetchJson, fetchText, postJson } from '../lib/api';
 import { usePaged, type Page } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
 import { live } from '../lib/live';
+import { queueChanged } from './use-live';
 
 export interface SessionRow {
   sessionId: string;
@@ -561,6 +562,7 @@ export function useTitleSession(projectId: string, sessionId: string) {
   return useMutation({
     mutationFn: () => postJson<TitlingAnswer>(`${project(projectId)}/sessions/${seg(sessionId)}/title`),
     onSuccess: () => Promise.all([
+      queueChanged(client),
       client.invalidateQueries({ queryKey: ['session', projectId, sessionId] }),
       client.invalidateQueries({ queryKey: ['sessions'] }),
     ]),

@@ -550,7 +550,11 @@ it('slows repeated repository failures for only their Project and clears the not
     ended('first', 'failed', NOW - 10_000);
     expect(await notices()).toEqual([]);
     ended('second', 'failed', NOW - 5000);
-    expect(await notices()).toMatchObject([{projectId:'proj_1',failure:{code:'access_refused'},failures:2}]);
+    expect(await notices()).toMatchObject([{projectId:'proj_1',failure:{code:'access_refused'},failures:2,retryAt:expect.any(Number)}]);
+    // With automatic work off nothing starts it, so no time is given.
+    f.setting('agent.scheduled_tasks_enabled', false);
+    expect(await notices()).toMatchObject([{retryAt:null}]);
+    f.setting('agent.scheduled_tasks_enabled', true);
     ended('knowledge-only', 'completed', NOW - 2000);
     f.sqlite.run("UPDATE agent_runs SET task='extract-curate' WHERE id='knowledge-only'");
     expect(await notices()).toMatchObject([{projectId:'proj_1',failure:{code:'access_refused'}}]);

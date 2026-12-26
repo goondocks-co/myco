@@ -341,11 +341,11 @@ function shortOfRule(evidence: RunCloseEvidence | null): boolean {
 }
 
 /** The run's answer to "did it do what we asked?", in one line, and on whose word. */
-export function verdictOf({ run, outcomeEvidence }: RunDetailAnswer): { words: string; source: Source; tone: Tone } {
+export function verdictOf({ run, outcomeEvidence, attemptCount }: RunDetailAnswer): { words: string; source: Source; tone: Tone } {
   if (!runStatus.has(run.status)) return { words: run.status, source: 'saw', tone: null };
   if (inFlightRun(run.status)) return { words: 'Not known until it ends', source: 'none', tone: null };
   if (run.status === runStatus.key.skipped) return { words: 'Nothing ran, so nothing was asked of it', source: 'saw', tone: null };
-  if (run.errorCode === 'run_cancelled') return { words: 'Cancelled before it finished', source: 'saw', tone: 'bad' };
+  if (run.errorCode === 'run_cancelled') return { words: run.startedAt === null && attemptCount === 0 ? 'Cancelled before it began' : 'Cancelled before it finished', source: 'saw', tone: 'bad' };
   if (run.status === runStatus.key.completed) {
     if (outcomeEvidence?.skipSupported === true) return { words: 'Changed nothing, and Myco agrees', source: 'inferred', tone: 'good' };
     if (outcomeEvidence?.artifactPresent === true) {
@@ -367,11 +367,11 @@ export function verdictOf({ run, outcomeEvidence }: RunDetailAnswer): { words: s
 function owedWords(evidence: RunCloseEvidence): string {
   const account = evidence.hasAudit === null ? '' : ' with its account of the steps';
   const output = evidence.artifactPresent !== null || evidence.skipSupported !== null ? ', and its output or Myco’s agreement that there was none' : '';
-  return `A report${account}${output}`;
+  return `A closing report${account}${output}`;
 }
 
-function evidenceWords(evidence: RunCloseEvidence): { evidence: string; tone: Tone } {
-  if (!evidence.hasReport) return { evidence: 'No report', tone: 'bad' };
+function evidenceWords(evidence: RunCloseEvidence, reports: readonly RunReport[]): { evidence: string; tone: Tone } {
+  if (!evidence.hasReport) return { evidence: reports.length === 0 ? 'No report' : 'The closing report is missing: what it filed doesn’t say the work was done', tone: 'bad' };
   if (evidence.skipSupported === false) return { evidence: 'Said there was nothing to do; Myco disagrees', tone: 'bad' };
   if (evidence.artifactPresent === false) return { evidence: 'Reported, but its output isn’t there', tone: 'bad' };
   if (evidence.hasAudit === false) return { evidence: 'Reported without its account of the steps', tone: 'bad' };
@@ -440,7 +440,7 @@ export function askedRows(answer: RunDetailAnswer): AskedRow[] {
     });
   }
   if (outcomeEvidence !== null) {
-    const said = inFlight ? { evidence: 'Not due until it ends', tone: null } : evidenceWords(outcomeEvidence);
+    const said = inFlight ? { evidence: 'Not due until it ends', tone: null } : evidenceWords(outcomeEvidence, answer.reports);
     rows.push({ key: 'owed', label: 'Evidence owed', asked: owedWords(outcomeEvidence), evidence: said.evidence, source: inFlight ? 'none' : 'saw', tone: said.tone });
   }
   return rows;

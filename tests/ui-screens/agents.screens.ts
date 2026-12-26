@@ -208,7 +208,8 @@ test('with nothing staged, the server’s own list shows and a save it refuses s
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     const { reason, detail } = await (await refused).json() as { reason: string; detail: string };
     expect(reason).toBe('malformed');
-    await expect(page.getByRole('alert')).toHaveText(`${detail}. Nothing was changed.`);
+    await expect(page.getByRole('alert')).toHaveText(`${detail} Nothing was changed.`);
+    await expect(page.getByLabel('Small jobs model name')).toHaveValue('not a model');
     expect(watch.failedRequests).toEqual([expect.stringMatching(/^PUT .*\/api\/agents: 400$/)]);
     await page.reload();
     await row(page, 'claude-code').getByRole('button', { name: 'Change Claude Code' }).click();

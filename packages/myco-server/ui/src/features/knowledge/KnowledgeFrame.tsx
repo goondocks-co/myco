@@ -10,14 +10,16 @@ export type KnowledgeSection = 'spores' | 'plans' | 'map';
 export interface KnowledgeFrameProps {
   /** The project the page is narrowed to, or null for every project. */
   projectId: string | null;
+  projectName: (projectId: string) => string | null;
   section: KnowledgeSection;
   children: ReactNode;
 }
 
-const LEDE: Readonly<Record<KnowledgeSection, string>> = {
-  spores: 'What Myco learned from your sessions. Each spore is written for your agents in one line.',
-  plans: 'The plans your agents wrote, by how far each one got.',
-  map: 'Where things live in the project’s code, and the files that carry each area.',
+/** What a section holds; `where` names the project the page is narrowed to. */
+const LEDE: Readonly<Record<KnowledgeSection, (where: string) => string>> = {
+  spores: (where) => `What Myco learned from your sessions${where}. Each spore is written for your agents in one line.`,
+  plans: (where) => `The plans your agents wrote${where}, by how far each one got.`,
+  map: (where) => `Where things live in the code${where}, and the files that carry each area.`,
 };
 
 /**
@@ -25,7 +27,7 @@ const LEDE: Readonly<Record<KnowledgeSection, string>> = {
  * between spores, plans and, under a project, its code map. The code map is
  * drawn per project, so the page across every project has no such tab.
  */
-export function KnowledgeFrame({ projectId, section, children }: KnowledgeFrameProps) {
+export function KnowledgeFrame({ projectId, projectName, section, children }: KnowledgeFrameProps) {
   const admin = useIsAdmin();
   const base = projectId === null ? '' : projectPath(projectId);
   const tabs = [
@@ -39,7 +41,7 @@ export function KnowledgeFrame({ projectId, section, children }: KnowledgeFrameP
         title="Knowledge"
         scope="project"
         tabs={<TabLinks label="Knowledge sections" items={tabs} />}
-        lede={LEDE[section]}
+        lede={LEDE[section](projectId === null ? '' : ` in ${projectName(projectId) ?? 'this project'}`)}
         actions={admin ? <ActionLink to={MEASURES_PATH}>Is Myco helping? →</ActionLink> : undefined}
       />
       {children}
