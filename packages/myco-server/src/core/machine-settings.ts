@@ -7,7 +7,7 @@ import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, machineUpdateRequests, validMa
  * The one member who may read or change a machine's settings is the member the machine joined as
  * (`machine_claims.member_id`). An admin is not: the settings name folders on that member's own machine, which no
  * other member reaches. A machine receives its own set on its session start (`machineBlockFor`), and on nothing it
- * does not claim. A capture leaf at its default holds no row. An update request holds a value and its canonical id.
+ * does not claim. A capture leaf at its default holds no row, except one sign-in asks for, whose empty answer is kept. An update request holds a value and its canonical id.
  */
 import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, isMachineSettingsRevision, parseMachineSettingsRevision, resolveMachineSetting, type EnclosingFolder, type MachineSettingLeaf } from '@goondocks/myco-shared/member-protocol';
 import { DEPLOYMENT_TARGETS, type EffectiveSetting, type SettingSource } from '@goondocks/myco-shared/settings-contract';
@@ -37,11 +37,11 @@ export function machineUpdateReport(value: unknown): MachineUpdateReport | null 
 /** The folders whose repositories the machine never asks about: the member's own setting, which the machine applies. */
 const QUIET_ROOTS_LEAF = 'capture.quiet_roots';
 
-/** Every leaf a machine holds, with its rule and its default; `serverWritten` leaves are written by the Deployment alone, never set on the dashboard. */
-export const MACHINE_LEAF_SPECS: Readonly<Record<string, { spec: LeafSpec; default: unknown; serverWritten?: true }>> = Object.fromEntries(
+/** Every leaf a machine holds, with its rule and its default; `serverWritten` leaves are written by the Deployment alone, never set on the dashboard, and `asked` ones hold a row for an answer that equals the default. */
+export const MACHINE_LEAF_SPECS: Readonly<Record<string, { spec: LeafSpec; default: unknown; serverWritten?: true; asked?: true }>> = Object.fromEntries(
   Object.entries(MACHINE_SETTING_SPECS).map(([leaf, declaration]) => {
     const { default: defaultValue, ...spec } = declaration;
-    return [leaf, { spec, default: defaultValue, ...('serverWritten' in declaration ? { serverWritten: true as const } : {}) }];
+    return [leaf, { spec, default: defaultValue, ...('serverWritten' in declaration ? { serverWritten: true as const } : {}), ...('asked' in declaration ? { asked: true as const } : {}) }];
   }),
 );
 
@@ -151,7 +151,7 @@ async function resolveMachineSettings(results: MachineSettingRow[]): Promise<Mac
 type MachineWrite = { applied: true } | { applied: false; reason: typeof machineWriteRefusal.values[number]; detail?: string };
 
 /**
- * Set one leaf of the machine `actor` claims. The default removes the row. Both writes are conditioned on that claim
+ * Set one leaf of the machine `actor` claims. The default removes the row, except where it is the answer to a question. Both writes are conditioned on that claim
  * in the same statement, so a machine the actor does not claim, or no longer claims, is left as it is.
  */
 export async function setMachineLeaf(db: RelationalStore, machineId: string, leaf: string, value: unknown, actor: string, now: number): Promise<MachineWrite> {
@@ -169,7 +169,7 @@ export async function setMachineLeaf(db: RelationalStore, machineId: string, lea
   if (declared === undefined || declared.serverWritten === true) return { applied: false, reason: 'unknown_leaf' };
   const violation = leafRuleViolation(declared.spec, value);
   if (violation !== null) return { applied: false, reason: 'invalid_value', detail: violation };
-  if (JSON.stringify(value) === JSON.stringify(declared.default)) return resetMachineLeaf(db, machineId, leaf, actor, now);
+  if (declared.asked !== true && JSON.stringify(value) === JSON.stringify(declared.default)) return resetMachineLeaf(db, machineId, leaf, actor, now);
 
   return await putMachineLeaf(db, { machine: machineId, leaf, value: JSON.stringify(value), actor, now }) ? { applied: true } : { applied: false, reason: 'absent' };
 }
@@ -248,7 +248,8 @@ export async function machineBlockFor(
       const updates = support.machineUpdateReport === undefined ? {} : machineUpdateRequests(Object.fromEntries(
         settings.filter(row => row.requestId !== undefined).map(row => [row.leaf, { id: row.requestId, value: row.value, savedAt: row.updatedAt ?? 0 }]),
       ));
-      return { leaves, feature: MACHINE_SETTINGS_FEATURE, revision, ...(snapshot[0]?.settings_cached_revision === revision ? { cacheConfirmed: true as const } : {}), ...(support.machineUpdateReport === undefined ? {} : { updateRequests: updates, serverNow: (support.clock ?? Date.now)() }) };
+      const unanswered = settings.filter(row => !row.configured && MACHINE_LEAF_SPECS[row.leaf]?.asked === true).map(row => row.leaf);
+      return { leaves, feature: MACHINE_SETTINGS_FEATURE, revision, ...(unanswered.length > 0 && support.answer !== 'changes' ? { unanswered } : {}), ...(snapshot[0]?.settings_cached_revision === revision ? { cacheConfirmed: true as const } : {}), ...(support.machineUpdateReport === undefined ? {} : { updateRequests: updates, serverNow: (support.clock ?? Date.now)() }) };
     }
     snapshot = await readMachineRows(db, machine);
   }

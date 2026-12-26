@@ -247,6 +247,12 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     if (evidence !== undefined) recordJoinEvidence(rootKeysFor(repo.root, mycoHome), membership.serverUrl, evidence, { mycoHome, now: now() });
   };
 
+  if (placement === 'outside_folders' && !leaves.foldersKnown) {
+    // Which folders it lies outside is unknown until the Deployment says, so nothing is reported of it.
+    const detail = 'this machine’s capture folders have not been read';
+    recordMiss({ outcome: 'unreachable', detail }, false);
+    return { root, result: 'unreachable', reason: detail };
+  }
   if (placement === 'outside_folders' && !asked) {
     // Never asked about: the Deployment forgets any report of it once it takes that, and nothing more is said.
     const refusal = acknowledged !== undefined ? null : await withdrawReport(client, repo.rootKey, 'quiet');

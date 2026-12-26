@@ -21,10 +21,10 @@ const NOW = 1_800_000_000_000;
 const claimed = (memberId: string, machineId: string) => ({ memberId, machineId, admitted: { kind: 'unrestricted' as const }, now: NOW });
 const blockFor = (db: ServerEnv['db'], memberId: string, machineId: string) => machineBlockFor(db, claimed(memberId, machineId));
 /** The auto-join leaves a machine holds (#1547), at their defaults. */
-const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': ['~/Repos'], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} };
+const AT_DEFAULT = { 'capture.prompt_file_roots': [], 'capture.auto_join_roots': [], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} };
 const DEFAULT_ROWS = [
   { leaf: 'capture.prompt_file_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
-  { leaf: 'capture.auto_join_roots', configured: false, value: ['~/Repos'], updatedAt: null, updatedBy: null },
+  { leaf: 'capture.auto_join_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
   { leaf: 'capture.connect_roots', configured: false, value: {}, updatedAt: null, updatedBy: null },
   { leaf: 'capture.quiet_roots', configured: false, value: [], updatedAt: null, updatedBy: null },
   { leaf: 'capture.dismissed_roots', configured: false, value: {}, updatedAt: null, updatedBy: null },
@@ -37,7 +37,7 @@ function rig() {
     e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, ?, ?, ?)`, [id, id, NOW, role]);
     e.sqlite.run(`UPDATE members SET github_id = ? WHERE id = ?`, [github, id]);
   }
-  e.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('m_a', 'mem_a', ?), ('m_b', 'mem_b', ?)`, [NOW, NOW]);
+  e.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at, folders_asked) VALUES ('m_a', 'mem_a', ?, 1), ('m_b', 'mem_b', ?, 1)`, [NOW, NOW]);
   return e;
 }
 
@@ -163,6 +163,23 @@ describe('a machine\'s settings', () => {
     expect(await setMachineLeaf(e.db, 'm_a', 'capture.plan_dirs', [], 'mem_a', NOW + 1)).toEqual({ applied: true });
     expect(e.sqlite.query(`SELECT COUNT(*) AS n FROM machine_settings`).get()).toEqual({ n: 0 });
     expect(await readClaimedMachineSettings(e.db, claimed('mem_a', 'm_a'))).toEqual(expect.arrayContaining([expect.objectContaining({ leaf: 'capture.plan_dirs', configured: false, value: [], updatedAt: null, updatedBy: null }), ...DEFAULT_ROWS.map(row => expect.objectContaining(row))]));
+  });
+
+  it('capture nothing by themselves until the machine says which folders, refuse its folders by the dashboard\'s rule, and keep "none" as its answer', async () => {
+    const e = rig();
+    const { token } = await issueMemberToken(e.db, { memberId: 'mem_a', machineId: 'm_a' }, Date.now());
+    const answer = async (body: unknown) => (await worker.fetch(memberPost(token, body, '/members/capture-folders'), e.env)).json();
+    const held = async () => {
+      const block = (await (await worker.fetch(memberPost(token, {}, '/members/settings', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }), e.env)).json() as { machine: { leaves: Record<string, unknown>; unanswered?: string[] } }).machine;
+      return { folders: block.leaves['capture.auto_join_roots'], unanswered: block.unanswered };
+    };
+    expect(await held()).toEqual({ folders: [], unanswered: ['capture.auto_join_roots'] });
+    for (const body of [{ folders: ['~'] }, { folders: '~/code' }, { folders: ['~/code'], machineId: 'm_b' }]) expect(await answer(body)).toMatchObject({ persisted: false, code: 'invalid_request' });
+    for (const folders of [[], ['~/code']]) {
+      expect(await answer({ folders })).toEqual({ persisted: true });
+      expect(await held()).toEqual({ folders, unanswered: undefined });
+    }
+    expect(await blockFor(e.db, 'mem_b', 'm_b')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } });
   });
 
   it('are answered to the member that claims the machine, and to nobody asking from a machine it does not claim', async () => {

@@ -25,6 +25,7 @@ import { loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { repositoryMycoEntries } from '@myco/symbionts/repository-entries.js';
 import { SymbiontInstaller, MemberProvisionConflictError, MemberMcpConflictError } from '../symbionts/installer.js';
 import { joinSentences } from '@myco/utils/sentences.js';
+import { captureFoldersWords } from '@myco/setup/capture-folders.js';
 import { readProvisionRecord, UnreadableProvisionRecordError } from '../symbionts/member-provision-record.js';
 import { pathInSettingsFolder } from '../member/settings-folder-paths.js';
 import { missingMemberSkills } from '../symbionts/member-skill-links.js';
@@ -371,6 +372,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
       ? `${membership.serverUrl} answers its health route.`
       : `${doctorDeploymentFailure(membership.serverUrl, health, 'its health route')}${membership.expiresAt !== undefined && membership.expiresAt <= now - STALE_CREDENTIAL_MS ? ` If this address was abandoned, run myco logout ${membership.serverUrl} --local-only to remove its local membership.` : ''}`));
   }
+  if (selected) checks.push(row('Capture folders', 'info', captureFoldersWords(selected.serverUrl, home)));
   const projects = listRegistryEntriesResult(home);
   for (const conflict of projects.conflicts ?? []) checks.push(row('Repository connection', 'fail', registryConflictWords(conflict)));
   if (!projects.readable || projects.unavailableEntries > 0) checks.push(row('Repositories', 'fail', 'repository routes could not all be read; routing is unknown for those entries. Run `myco member join` from each affected repository.'));

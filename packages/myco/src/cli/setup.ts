@@ -17,6 +17,7 @@ import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { setupChecks } from '@myco/cli/member-doctor.js';
 import { askCreateTarget, conductSetup, type SetupDeps } from '@myco/setup/steps.js';
 import { askOnTerminal, askRequired } from '@myco/setup/prompt.js';
+import { CAPTURE_FOLDER_FLAG, flaggedFolders, NO_CAPTURE_FOLDERS_FLAG } from '@myco/setup/capture-folders.js';
 import { APP_NAME_MAX } from '@goondocks/myco-shared/github-app-setup';
 import { parseArgs as parseCutoverArgs } from '@myco/cli/cutover.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
@@ -40,6 +41,9 @@ Use myco cutover --dry-run for the manual migration path.
   --root <dir>                  Repository to connect (default: current repository)
   --default | --keep-default    Choose the default for new repositories
   --no-agents                   Leave agent setup declined
+  --capture-folder <dir> | --no-capture-folders
+                                Folders whose repositories this machine captures by
+                                itself, such as ~/code; repeat, or choose none
   --cutover | --no-cutover       Move 1.4 after preview, or leave it pending
   --route <projectId>=<url>      Choose a legacy project's destination; repeat
   --skip <projectId>            Leave a legacy project's history on disk; repeat
@@ -59,6 +63,8 @@ Browser approvals always require a person, including with --yes.
 
 interface Options {
   answers: SetupAnswers;
+  /** Saved as the machine's setting by this run and never kept as an answer: the dashboard changes it afterwards. */
+  captureFolders?: string[];
   address?: string;
   status: boolean;
   json: boolean;
@@ -73,7 +79,7 @@ export function parseSetupOptions(args: readonly string[]): Options {
   const exclusive = (a: string, b: string) => { if (seen.has(a) && seen.has(b)) throw new Error(`${a} and ${b} cannot be combined`); };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (seen.has(arg) && arg !== '--route' && arg !== '--skip') throw new Error(`duplicate option ${arg}`);
+    if (seen.has(arg) && arg !== '--route' && arg !== '--skip' && arg !== CAPTURE_FOLDER_FLAG) throw new Error(`duplicate option ${arg}`);
     seen.add(arg);
     const value = (): string => {
       const next = args[++index];
@@ -108,6 +114,11 @@ export function parseSetupOptions(args: readonly string[]): Options {
       }
       case '--new': options.answers.newProject = args[index + 1] && !args[index + 1].startsWith('-') ? args[++index] : true; break;
       case '--no-agents': options.answers.noAgents = true; break;
+      case CAPTURE_FOLDER_FLAG: case NO_CAPTURE_FOLDERS_FLAG: {
+        const flagged = flaggedFolders(options.captureFolders, arg === CAPTURE_FOLDER_FLAG ? value() : null);
+        if ('refusal' in flagged) throw new Error(flagged.refusal);
+        options.captureFolders = flagged.folders; break;
+      }
       case '--default': options.answers.makeDefault = true; break;
       case '--keep-default': options.answers.makeDefault = false; break;
       case '--run-work': options.answers.runWork = true; break;
@@ -170,7 +181,7 @@ export function parseSetupOptions(args: readonly string[]): Options {
       default: throw new Error('unknown setup option; run myco setup --help');
     }
   }
-  for (const [a, b] of [['--join', '--runner'], ['--create', '--join'], ['--create', '--runner'], ['--project', '--new'], ['--default', '--keep-default'], ['--run-work', '--no-runner'], ['--status', '--change']]) exclusive(a, b);
+  for (const [a, b] of [['--join', '--runner'], ['--create', '--join'], ['--create', '--runner'], ['--project', '--new'], ['--default', '--keep-default'], ['--run-work', '--no-runner'], ['--status', '--change'], ['--status', CAPTURE_FOLDER_FLAG], ['--status', NO_CAPTURE_FOLDERS_FLAG]]) exclusive(a, b);
   validateCreationOptions(options.answers);
   exclusive('--cutover', '--no-cutover');
   for (const id of options.answers.skips ?? []) if (options.answers.routes?.[id] !== undefined) throw new Error(`${id}: choose exactly one of --route or --skip`);
@@ -287,6 +298,7 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
       options.answers.role = selected.answers.role;
     }
     validateCreationOptions(file.answers);
+    if (options.captureFolders !== undefined && file.answers.role === 'runner') throw new Error(`${CAPTURE_FOLDER_FLAG} and ${NO_CAPTURE_FOLDERS_FLAG} are for a machine that signs in; one that only runs Myco’s work captures nothing by itself.`);
     if (file.answers.role === 'join') {
       const cwd = deps.cwd ?? process.cwd();
       if (options.answers.root === undefined && file.answers.root !== undefined && statusRepository(file.answers.root) === undefined) {
@@ -300,7 +312,7 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     saveSetupFile(home, file);
     const operator = file.answers.role === 'create' ? await import('./server-operator.js') : undefined;
     if (file.answers.target === 'cloudflare') await operator?.setupOperator(home, undefined, deps, 'cloudflare');
-    await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
+    await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, captureFolders: options.captureFolders, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
     if (operator && ((file.answers.target === 'cloudflare' && !options.yes) || (file.answers.target === 'local' && file.answers.serve === 'service'))) {
       try { await operator.setupOperator(home, options.yes ? undefined : ask, deps, file.answers.target); }
       catch (error) {

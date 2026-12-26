@@ -206,7 +206,7 @@ describe('teammate journey (c)', () => {
       cutoverDeps: { env: legacy.env, platform: 'darwin', unitDirs: [{ dir: legacy.agentsDir, scope: 'user' }],
         stopDaemon: async () => 'none', launchctl: { run: async () => ({ stdout: 'Could not find service in domain', exitCode: 113 }) } },
     };
-    expect(await login([URL], { ...deps, provision: 'defer' })).toBe(true);
+    expect(await login([URL], { ...deps, ask: async () => '', provision: 'defer' })).toBe(true);
     for (const entry of legacy.projects) {
       expect(await runJoin([URL, '--project', entry.id, '--no-worker', '--root', entry.root], { ...deps, cwd: entry.root })).not.toBeNull();
     }
@@ -257,7 +257,7 @@ describe('teammate journey (c)', () => {
     const deps: SetupDeps = { ...base(), fetch: server.fetchImpl, sleep: async () => {},
       ask: async question => { throw new Error(`Unexpected prompt: ${question}`); },
     };
-    expect(await login([URL], { ...deps, machineId: 'plain-inferred-machine', provision: 'defer' })).toBe(true);
+    expect(await login([URL], { ...deps, ask: async () => '', machineId: 'plain-inferred-machine', provision: 'defer' })).toBe(true);
     expect(await runJoin([URL, '--project', 'proj_1', '--no-worker', '--no-agents', '--root', project], deps)).not.toBeNull();
     expect(fs.existsSync(setupFilePath(home))).toBe(false);
     expect(await run([], deps)).toBe(0);
@@ -281,7 +281,17 @@ describe('teammate journey (c)', () => {
     expect(readRegistryEntry(project, home)?.projectId).toBe('proj_1');
     expect(platform.commands).toEqual([]);
     expect(server.calls.filter((route) => route === '/auth/device/start')).toHaveLength(1);
-    expect(await run([], deps)).toBe(0);
+    // Nobody could answer at that sign-in, so nothing is captured by itself until a run is told, or asks and is answered, once.
+    expect(lines.join('\n')).toContain('captures no repository by itself');
+    const asked: string[] = [];
+    for (const [flags, words] of [[['--yes'], 'captures no repository by itself'], [[], 'under ~/code is captured by itself'], [['--capture-folder', '/srv/repos'], 'under /srv/repos is captured by itself'], [[], 'under /srv/repos is captured by itself']] as const) {
+      lines = [];
+      expect(await run([...flags], { ...deps, ask: async question => { asked.push(question); return '~/code'; } })).toBe(0);
+      expect(lines.join('\n')).toContain(words);
+    }
+    expect(asked).toEqual([expect.stringContaining('Which folders')]);
+    expect(await run(['--runner', URL, '--capture-folder', '~/code'], deps)).not.toBe(0);
+    expect(errors.splice(0).join('\n')).toContain('captures nothing by itself');
     expect(server.calls.filter((route) => route === '/auth/device/start')).toHaveLength(1);
     const before = snapshot(home);
     expect(await run(['--status', '--json'], { ...deps, fetch: fakeFetch(async () => { throw new Error('status made a network call'); }) })).toBe(0);

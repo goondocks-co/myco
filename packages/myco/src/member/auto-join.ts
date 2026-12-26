@@ -829,7 +829,7 @@ export function notCapturedNotice(
       ? `What your agents did here more than ${HELD_CAPTURE_TTL_DAYS} days ago is no longer held; what they do from now on is held until it is connected.`
       : `What your agents do here is held on this machine for ${HELD_CAPTURE_TTL_DAYS} days and delivered once it is connected.`;
   if (state.outcome === 'outside_folders') {
-    return `Myco is not capturing this repository yet: it is outside the folders this machine captures (${autoJoinRoots.join(', ') || 'none'}). Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
+    return `Myco is not capturing this repository yet: ${autoJoinRoots.length === 0 ? 'this machine captures no repository by itself' : `it is outside the folders this machine captures (${autoJoinRoots.join(', ')})`}. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
   if (state.outcome !== 'missed') return null;
   if (state.reason === undefined && state.detail === REPOSITORY_HELD) return `Myco is not capturing this repository yet. ${REPOSITORY_HELD} ${held}`;

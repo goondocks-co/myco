@@ -134,7 +134,7 @@ export function resolveCredential(
     // miss is counted under the home this invocation resolved, where
     // `myco member status` reads it back.
     recordMissingMembership(root, { mycoHome, invokedBy: opts.invokedBy });
-    stderr(opts.missingMembershipMessage?.(root) ?? `no registry entry for ${root} — projects under your capture folders join when an agent works in them; otherwise run \`myco member join\`; no capture`);
+    stderr(opts.missingMembershipMessage?.(root) ?? `no registry entry for ${root} — a repository under a folder this machine captures joins when an agent works in it; otherwise run \`myco member join\`; no capture`);
     return null;
   }
   if (!admitMemberServerUrl(entry.serverUrl)) {

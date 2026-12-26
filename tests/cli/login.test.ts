@@ -6,7 +6,7 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
  * that names a Project binds it, a link that names none signs in only, and every
  * refusal is named without the link appearing in the message.
  */
-import { machinePlanDirs } from '@myco/member/machine-settings.js';
+import { machineAutoJoinLeaves, machinePlanDirs } from '@myco/member/machine-settings.js';
 import { machineSettingsPath } from '@myco/member/registry.js';
 import { MACHINE_IDENTITY_NOTE, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -89,6 +89,37 @@ describe('myco login', () => {
     const again = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', memberId: readDeploymentMembership('https://s', home)!.memberId! });
     expect(await run([`https://s/join#${again.key}`, '--root', root], deps(rig))).toBe(true);
     expect(machinePlanDirs('https://s', home)).toEqual(['docs/plans']);
+  });
+
+  it('asks once which folders this machine captures by itself, saves the answer there, and stays signed in where it cannot be saved', async () => {
+    const held = (rig: ReturnType<typeof unjoinedRig>) => rig.env.sqlite.query(`SELECT value FROM machine_settings WHERE machine_id = 'machine_person' AND leaf = 'capture.auto_join_roots'`).values().flat();
+    const signIn = async (rig: ReturnType<typeof unjoinedRig>, answers: string[] | null, args: string[] = [], fetchImpl = rig.fetch as typeof fetch) => {
+      out = [];
+      const memberId = readDeploymentMembership('https://s', home)?.memberId;
+      const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', ...(memberId ? { memberId } : {}) });
+      expect(await run([`https://s/join#${issued.key}`, ...args], { ...deps(rig), fetch: fetchImpl, ask: async () => answers?.shift() ?? null })).toBe(true);
+      expect(answers ?? []).toEqual([]);
+      return out.join('\n');
+    };
+    const rig = unjoinedRig();
+    expect(await signIn(rig, null)).toContain('captures no repository by itself');
+    expect(held(rig)).toEqual([]);
+    const refused = (async (input: RequestInfo | URL, init?: RequestInit) => new URL(new Request(input, init).url).pathname === '/members/capture-folders'
+      ? new Response('', { status: 503 }) : rig.fetch(input as never, init)) as typeof fetch;
+    expect(await signIn(rig, ['~/code'], [], refused)).toMatch(/folders were not saved .*Change folders/);
+    expect(await signIn(rig, ['Repos', ' ~/code, /srv/repos '])).toMatch(/starts with ~\/[^]*under ~\/code, \/srv\/repos is captured by itself/);
+    expect(held(rig)).toEqual(['["~/code","/srv/repos"]']);
+    expect(machineAutoJoinLeaves('https://s', home).autoJoinRoots).toEqual(['~/code', '/srv/repos']);
+    const unasked = async (args: string[]) => signIn(rig, null, args);
+    expect(await unasked([])).toContain('under ~/code, /srv/repos');
+    expect(await unasked(['--capture-folder', '~/a,b', '--capture-folder', '/srv/c'])).toContain('under ~/a,b, /srv/c');
+    expect(await run(['https://s', '--capture-folder', '~'], deps(rig))).toBe(false);
+    expect(err.join('\n')).toContain('--capture-folder');
+
+    fs.rmSync(home, { recursive: true, force: true });
+    const none = unjoinedRig();
+    expect(await signIn(none, [''])).toContain('each waits in Needs you until you connect it');
+    expect(held(none)).toEqual(['[]']);
   });
 
   it('records the first Deployment it signs in to as the one new repositories join, and moves it only with --default (#1547)', async () => {

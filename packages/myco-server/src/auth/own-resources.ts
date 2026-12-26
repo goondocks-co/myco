@@ -1,3 +1,4 @@
+import { AUTO_JOIN_ROOTS_LEAF } from '@goondocks/myco-shared/member-protocol';
 import { sha256Hex } from '../hash.js';
 import { operatorSetup } from '../db/server-updates/requests.js';
 import { writerFor } from '../core/settings-writer.js';
@@ -120,6 +121,8 @@ export const credentialOperations = {
     const result = await writerFor(env).setServerUpdatesAsOperator({ machineId, memberId, fingerprint }, choice.automatic, memberId, now, choice.revision);
     return result.applied ? { enabled: choice.automatic } as const : { refused: result.refusal.reason, refusal: result.refusal } as const;
   },
+  /** The folders the presenting machine captures repositories under, for that machine alone. */
+  setCaptureFolders: ({ env, memberId, machineId, now }: CredentialActor, folders: unknown) => setMachineLeaf(env.db, machineId, AUTO_JOIN_ROOTS_LEAF, folders, memberId, now),
   /**
    * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
    * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.

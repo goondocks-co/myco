@@ -32,6 +32,7 @@ import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResu
 import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan, saveSetupFile, setupCloudflareUrl, type SetupFile, type SetupPlan } from '@myco/setup/answers.js';
 import { noAgentHere, observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
 import { askOnTerminal, askRequired, confirm, type Ask } from '@myco/setup/prompt.js';
+import { captureFoldersWords, settleCaptureFolders } from '@myco/setup/capture-folders.js';
 import { planCutover, runCutover, cutoverSourcePlan, cutoverReconciliation, type CutoverDeps, type CutoverPlan } from '@myco/cli/cutover.js';
 import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
@@ -77,6 +78,7 @@ interface Context {
   file: SetupFile;
   deps: SetupDeps;
   yes: boolean;
+  captureFolders?: readonly string[];
   explicitJoin: boolean;
   explicitLegacyPlacement: boolean;
   explicitDefault: boolean;
@@ -514,6 +516,14 @@ const STEPS: readonly SetupStep[] = [
     },
   },
   {
+    id: 'machine.folders', requires: ['machine.signin', 'machine.credential'], applies: isMember,
+    act: async (ctx) => {
+      await settleCaptureFolders(chosen(ctx).url, {
+        mycoHome: ctx.home, fetch: ctx.deps.fetch, now: ctx.deps.now, ask: ctx.yes ? null : ctx.ask, folders: ctx.captureFolders, stdout: ctx.out,
+      });
+    },
+  },
+  {
     id: 'default', requires: ['default'], applies: isMember,
     act: async (ctx) => {
       if (hasObservedSetupJourney(ctx.file) && !ctx.explicitDefault) return;
@@ -680,7 +690,7 @@ const STEPS: readonly SetupStep[] = [
 
 const workerServiceSpecForConsent = (target: ReturnType<typeof executorServiceTarget>) => workerServiceUnit(target.serverUrl, target.mycoHome, 'runner').label;
 
-export async function conductSetup(home: string, file: SetupFile, deps: SetupDeps, options: { yes: boolean; explicitJoin: boolean; explicitLegacyPlacement: boolean; explicitDefault: boolean; explicitProject: boolean; newProjectChanged: boolean }): Promise<void> {
+export async function conductSetup(home: string, file: SetupFile, deps: SetupDeps, options: { yes: boolean; captureFolders?: readonly string[]; explicitJoin: boolean; explicitLegacyPlacement: boolean; explicitDefault: boolean; explicitProject: boolean; newProjectChanged: boolean }): Promise<void> {
   deps = { ...deps, legacyHomeDir: deps.legacyHomeDir ?? deps.cutoverDeps?.env?.HOME, legacyObserver: deps.legacyObserver ?? legacyConfirmationObserver() };
   let capture: Observation[] = [];
   const ctx: Context = {
@@ -719,6 +729,7 @@ export async function conductSetup(home: string, file: SetupFile, deps: SetupDep
       : project?.state === 'complete' ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in a connected repository, then open ${answers.url}.`
       : `Your Myco is ready at ${answers.url}, and this machine is signed in. Next, run myco setup --join ${answers.url} from a git repository to connect a project.`
     : `Runner setup for ${answers.url}. Review this machine on ${answers.url}/runners.`;
+  if (isMember(ctx)) ctx.out(captureFoldersWords(answers.url, home));
   ctx.out(summary);
   if (isRunner(ctx)) ctx.out(`Myco's own work starts on its runner once Work without being asked is on, in Settings → Agents: ${answers.url}/settings.`);
 }

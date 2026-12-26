@@ -137,6 +137,8 @@ export interface MachineSettingsBlock {
   revision?: string;
   updateRequests?: MachineUpdateRequests;
   serverNow?: number;
+  /** The leaves sign-in asks for that nobody has answered. A Deployment that never names them says nothing of it. */
+  unanswered?: string[];
 }
 export const validMachineUpdateValue = (leaf: MachineUpdateLeaf, value: unknown): value is boolean | string =>
   leaf === 'update.automatic' ? typeof value === 'boolean' : typeof value === 'string' && RELEASE_CHANNELS.includes(value as typeof RELEASE_CHANNELS[number]);
@@ -167,11 +169,11 @@ export function isMachineSettingsRevision(value: unknown): value is string {
 /** The longest folder name a machine sends, for a repository or for a folder around it. */
 export const REPOSITORY_LABEL_MAX = 128;
 
-/** The settings this machine's hooks consume, with their common defaults and bounds. */
+/** The settings this machine's hooks consume, with their common defaults and bounds. A leaf `asked` at sign-in keeps an answer equal to its default as an answer. */
 export const MACHINE_SETTING_SPECS = {
   'capture.plan_dirs': { type: 'path-list', maxItems: 16, maxChars: 256, default: [] as string[] },
   'capture.prompt_file_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'prompt-files', default: [] as string[] },
-  'capture.auto_join_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'capture', default: ['~/Repos'] },
+  'capture.auto_join_roots': { type: 'path-list', maxItems: 16, maxChars: 256, folders: 'capture', default: [] as string[], asked: true },
   'capture.connect_roots': { type: 'root-map', maxItems: 256, default: {} as Record<string, string>, serverWritten: true },
   /**
    * Folders whose repositories this machine never asks about: one that does not join on its own is neither listed in
@@ -498,6 +500,9 @@ export const REPOSITORY_HELD = 'That repository is already connected to a Projec
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** Where the operator machine's setup turns automatic server updates on, as an administrator. */
 export const SERVER_UPDATE_CONSENT_PATH = '/members/server-updates/automatic';
+/** Where a machine says which folders it captures repositories under, for itself alone. */
+export const CAPTURE_FOLDERS_PATH = '/members/capture-folders';
+export const AUTO_JOIN_ROOTS_LEAF = 'capture.auto_join_roots';
 /** The field of a create call that carries a Myco 1.4 Project's own id, which only an administrator's sign-in may send. */
 export const LEGACY_PROJECT_ID_FIELD = 'legacyProjectId';
 /** Every reason a server names when it creates no Project. Any other answer leaves open whether it did. */

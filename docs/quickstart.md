@@ -58,7 +58,9 @@ The terminal prints a URL and a code. Open that URL in a browser already signed 
 
 Start a new agent session after setup. Check [agent compatibility](agents.md) for capture locations, context support and known limits.
 
-Git repositories under `~/Repos` join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. If that project is one you are not in, Myco says so: ask an administrator to add you. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) to use other parent folders.
+The first sign-in asks which folders hold the repositories this machine captures by itself, such as `~/code`; press Enter for none. In a script, pass `--capture-folder <dir>` (repeat it for several) or `--no-capture-folders`. With no terminal, or with `--yes`, nothing is asked and nothing is captured by itself.
+
+Git repositories under those folders join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. If that project is one you are not in, Myco says so: ask an administrator to add you. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) at any time. With no folder, each repository waits in **Needs you** until you connect it.
 
 For a repository elsewhere, run this inside it:
 

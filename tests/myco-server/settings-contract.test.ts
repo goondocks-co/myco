@@ -240,7 +240,7 @@ describe('machine leaves', () => {
   for (const target of DEPLOYMENT_TARGETS) {
     it(`a dashboard write reaches the machine's own reading on ${target}, and a server-written leaf refuses it`, async () => {
       const r = rigFor(target);
-      r.sqlite.run(`INSERT OR IGNORE INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_machine_1', ?)`, [NOW]);
+      r.sqlite.run(`INSERT OR IGNORE INTO machine_claims (machine_id, member_id, claimed_at, folders_asked) VALUES ('machine_1', 'mem_machine_1', ?, 1)`, [NOW]);
       const home = scratch();
       const { token } = await issueMemberToken(r.env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
       const sync = async () => cacheMachineSettings(ORIGIN, (await json(await r.fetch(memberPost(token, {}, '/members/settings')))).machine, home);
@@ -255,7 +255,7 @@ describe('machine leaves', () => {
       expect((await set('capture.connect_roots', { ['a'.repeat(64)]: 'proj_1' })).status).toBe(400);
       await sync();
       expect({ plans: machinePlanDirs(ORIGIN, home), roots: machineAutoJoinLeaves(ORIGIN, home).autoJoinRoots, promptRoots: machinePromptFileRoots(ORIGIN, home) }).toEqual({ plans: ['docs/plans'], roots: ['~/Work'], promptRoots: ['~/tasks'] });
-      expect(before).toEqual({ plans: [], roots: ['~/Repos'], promptRoots: [] });
+      expect(before).toEqual({ plans: [], roots: [], promptRoots: [] });
       expect((await set('capture.plan_dirs', [])).status).toBe(200);
       await sync();
       expect(machinePlanDirs(ORIGIN, home)).toEqual([]);

@@ -56,7 +56,9 @@ For a new owner, run `myco setup --create cloudflare` or `myco setup --create lo
 
 ## 3. Connect repositories
 
-Git repositories under `~/Repos` auto-join the default Deployment on the first agent hook. An existing project with that Git remote is reused, otherwise one is created. Change **Folders it captures** on the machine's page under **Settings › People and machines** for other parent folders.
+The first sign-in on a machine asks which folders hold the repositories it captures by itself; Enter means none. Without a terminal, or with `--yes`, it asks nothing and captures none by itself: ask the user which folders they want, then pass `--capture-folder <dir>` (repeat it) or `--no-capture-folders` to `myco setup` or `myco login`. Never choose folders for them.
+
+Git repositories under those folders auto-join the default Deployment on the first agent hook. An existing project with that Git remote is reused, otherwise one is created. Change **Folders it captures** on the machine's page under **Settings › People and machines**. With no folder, each repository waits in **Needs you** until it is connected.
 
 For a repository elsewhere, run inside it:
 
