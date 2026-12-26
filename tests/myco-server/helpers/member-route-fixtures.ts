@@ -64,6 +64,11 @@ export async function memberRouteFixtures(sqlite: Database, issuedAt: number, pe
       malformed: (token) => new Request('https://s/import/legacy-history', { method: 'POST', headers: memberHeaders(token), body: 'not json' }),
       wellFormed: (token) => new Request('https://s/import/legacy-history', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ eventGroups: [[crypto.randomUUID()]] }) }),
     },
+    'POST /members/sessions/count': {
+      shape: 'persisted',
+      malformed: (token) => new Request('https://s/members/sessions/count', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ member: 'mem_other' }) }),
+      wellFormed: (token) => new Request('https://s/members/sessions/count', { method: 'POST', headers: memberHeaders(token), body: '{}' }),
+    },
     'POST /runs/claim': {
       shape: 'persisted',
       malformed: (token) => new Request('https://s/runs/claim', { method: 'POST', headers: memberHeaders(token), body: '{}' }),

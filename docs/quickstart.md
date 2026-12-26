@@ -70,6 +70,14 @@ myco member join
 
 Choose an existing project or create one when asked. To choose directly, use `myco member join --project <id-or-name>` or `myco member join --new [name]`. Only Git repositories capture. `myco member status` shows connected repositories and those that are still joining or could not join.
 
+Joining a repository to another Myco moves only what comes next: the sessions it already sent stay on the server it leaves. The command says which server that is and how many of your own sessions are still there:
+
+```text
+This repository sent to https://work.example until now. 14 of your sessions are still there.
+```
+
+If that server cannot be asked, for example because you are no longer signed in to it, the line has no number and the repository joins all the same. An administrator of the earlier server can delete sessions, each on its own page. `myco member status` and `myco doctor` repeat the line until none of your sessions are left there, or until you run `myco cutover --dismiss-earlier-copies`. You see it only in a terminal: Myco tells neither server about the other, and keeps it out of what your agents read.
+
 ## 4. See the session on Today
 
 Start a **new** session in your coding agent and do some work. Open the dashboard at your Myco's address and select the project on **Today**. The session should appear there; **Sessions** lets you open it later. **Knowledge** holds the project's spores, plans and code map.

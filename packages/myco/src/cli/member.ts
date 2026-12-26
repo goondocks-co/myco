@@ -30,6 +30,7 @@ export { MemberRepairBusyError } from './member-repair.js';
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
 import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
+import { leftBehindLines, replacedLines } from './left-behind.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
@@ -116,6 +117,8 @@ export interface MemberCliDeps {
   helperEndMs?: number;
   /** What `join` and `leave` install and remove the worker service through; defaults to this machine's platform. */
   worker?: WorkerServiceDeps;
+  /** Whether a person reads the output; by default, whether standard output is a terminal. */
+  terminal?: boolean;
 }
 
 const redact = (token: string): string => `${token.slice(0, 4)}…${token.slice(-4)}`;
@@ -314,7 +317,7 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
     joinedAt: now(),
     updatedAt: now(),
   };
-  connectProject(entry, { mycoHome, resolveConflict: true });
+  const replaced = connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -333,6 +336,7 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   await seedMachineSettings({ serverUrl: parsed.serverUrl, token }, { mycoHome, fetch: deps.fetch });
   if (parsed.provision && !provisionAgent(parsed.provision, root, mycoHome, deps, out, fail)) return null;
 
+  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
   await importJoinedHistory(entry, mycoHome, deps, out, err);
   return entry;
 }
@@ -444,7 +448,7 @@ async function connectFolder(
     ...currentMembership, version: REGISTRY_VERSION, projectId: project.projectId, serverUrl, root,
     machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now(),
   };
-  connectProject(entry, { mycoHome, resolveConflict: true });
+  const replaced = connectProject(entry, { mycoHome, resolveConflict: true });
   // What this repository's hooks held while it had no connection joins the project now, and "Needs you" forgets it.
   await settleConnection(entry, { mycoHome, now, fetch: deps.fetch, tell: true, explicitJoin: true, packageRoot: deps.packageRoot, stderr: err });
   const pinned = pinProjectHome(root, mycoHome);
@@ -458,6 +462,7 @@ async function connectFolder(
   if (!parsed.noAgents) {
     for (const line of detectedProvisionLines(provisionDetectedAgents(mycoHome, serverUrl, root, { packageRoot: deps.packageRoot, agents: deps.agents, cwd: deps.cwd }))) out(line);
   } else recordNoAgents(mycoHome, serverUrl);
+  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
   await importJoinedHistory(entry, mycoHome, deps, out, err);
   return entry;
 }
@@ -1404,9 +1409,9 @@ export function backlogLines(projectId: string, backlog: BacklogReport, others =
  * This machine's membership, in lines.
  *
  * The facts come from `projectDiagnostics`, which `export` also reads. The token
- * is shown redacted here; a report carries none at all.
+ * is shown redacted here; a report carries none at all. False when the arguments are not its own.
  */
-export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): void {
+export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): boolean {
   const out = deps.stdout ?? ((l) => process.stdout.write(`${l}\n`));
   const now = deps.now ?? Date.now;
   const err = deps.stderr ?? ((l: string) => process.stderr.write(`${l}\n`));
@@ -1414,7 +1419,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
   if (args.some(arg => arg !== '--all') || args.length > 1) {
     err('usage: myco member status [--all]');
     process.exitCode = 2;
-    return;
+    return false;
   }
   const selection = registrySelection(args, deps);
   for (const check of retiredCaptureChecks(mycoHome)) out(formatCheck(check));
@@ -1465,6 +1470,14 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
   reportMissedCapture(out, selection, deps);
   reportRefusedHooks(out, deps);
   reportAutoJoin(out, selection, deps);
+  return true;
+}
+
+/** The status, then what this machine's repositories left on servers they sent to before, which those servers are asked. */
+export async function runStatusCommand(args: readonly string[], deps: MemberCliDeps = {}): Promise<void> {
+  if (!runStatus(args, deps)) return;
+  const out = deps.stdout ?? ((l) => process.stdout.write(`${l}\n`));
+  for (const { line } of await leftBehindLines(homeFor(deps), deps)) out(`earlier:    ${line}`);
 }
 
 /** Read each recorded presentation folder against the same canonical project binding. */
@@ -1966,7 +1979,7 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      last acknowledgement and refusal, the offline latch, any capture
                      attempts that found no membership, the default Deployment, and the
                      repositories that did not join or are still joining.`,
-    run: async (rest, deps) => { runStatus(rest, deps); },
+    run: runStatusCommand,
   },
   'export': {
     help: `  export [--all]     The same facts as status, as one JSON document, with the binary, runtime-pin

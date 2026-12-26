@@ -69,6 +69,7 @@ export const ROUTE_ASKS: Reads = {
   'GET /api/kpis': () => [{ query: { window: 'all' } }, { query: { window: '7' } }],
   'GET /api/placement/unresolved': () => [{ query: { source: 'sessions' } }],
   'POST /import/legacy-history': ({ held }) => [{ body: { eventGroups: [[held.eventId]], sessions: [held.importedSession, held.sessions[0]], projectState: true } }],
+  'POST /members/sessions/count': () => [{ body: {} }],
   'POST /spores/list': () => [{ body: {} }, { body: { status: 'all', limit: 7 } }],
   'POST /spores/get': ({ held }) => [{ body: { id: held.spores[0] } }],
   'POST /context/prompt': asked => questions(asked)

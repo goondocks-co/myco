@@ -79,7 +79,12 @@ export function legacyStrayHistoryLines(home: string, projects: readonly LegacyP
   return earlierCopies(home, projects, state, history).map(copy => copy.line);
 }
 
-interface ObservationOptions { homeDir?: string; homes?: readonly string[] }
+interface ObservationOptions {
+  homeDir?: string;
+  homes?: readonly string[];
+  /** Projects on servers the reader is already told about: a copy there is not told a second time. */
+  told?: readonly { serverUrl: string; projectId: string }[];
+}
 
 /** Status and dismissal use the cutover placement resolver and local acceptance facts. */
 function observeEarlierCopies(home: string, options: ObservationOptions): EarlierCopy[] {
@@ -99,12 +104,17 @@ function observeEarlierCopies(home: string, options: ObservationOptions): Earlie
   return earlierCopies(home, projects.filter(project => !blocked.has(project.projectId)), state, history);
 }
 
+function untold(copies: EarlierCopy[], { told = [] }: ObservationOptions): EarlierCopy[] {
+  const places = new Set(told.map(({ serverUrl, projectId }) => JSON.stringify([projectId, deploymentKeyFor(serverUrl)])));
+  return copies.filter(copy => !places.has(JSON.stringify([copy.projectId, copy.key])));
+}
+
 export function observeLegacyStrayHistory(home: string, options: ObservationOptions = {}): string[] {
-  return observeEarlierCopies(home, options).map(copy => copy.line);
+  return untold(observeEarlierCopies(home, options), options).map(copy => copy.line);
 }
 
 /** Acknowledgement changes only the count-bound member record, never accepted-history evidence. */
 export function dismissLegacyEarlierCopies(home: string, options: ObservationOptions = {}): string[] {
-  return new LegacyCopyAcknowledgements(home).dismiss(() => observeEarlierCopies(home, options))
+  return untold(new LegacyCopyAcknowledgements(home).dismiss(() => observeEarlierCopies(home, options)), options)
     .map(copy => `Dismissed the earlier copy of ${copy.name}'s history on ${copy.address}. More accepted history there will show it again.`);
 }

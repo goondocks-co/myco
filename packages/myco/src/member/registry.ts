@@ -22,6 +22,7 @@ import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
  * lookup is by the worktree-aware project root, exact match.
  */
 import { markLeft, rootKeyFor } from './auto-join.js';
+import { noteConnected, noteDisconnected, type EndedConnection } from './left-behind.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
 import crypto from 'node:crypto';
@@ -699,13 +700,17 @@ export function acquireRegistryLock(mycoHome: string = resolveMycoHome()): Acqui
  *
  * Rotation goes through here, so a rotated token reaches every project bound to
  * that Deployment at once: they read one membership, not a copy each.
+ *
+ * Answers the connections to other Deployments this one replaced.
  */
-export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: string; locked?: boolean; resolveConflict?: boolean } = {}): void {
+export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: string; locked?: boolean; resolveConflict?: boolean } = {}): EndedConnection[] {
   const mycoHome = opts.mycoHome ?? resolveMycoHome();
-  const write = () => {
+  const write = (): EndedConnection[] => {
     prepareRegistryDir(mycoHome);
     const identity = canonicalRootIdentity(entry.root);
-    const snapshot = opts.resolveConflict ? rootBindingFiles(mycoHome) : null;
+    const bound = rootBindingFiles(mycoHome);
+    const before = endedConnections(bound.records.filter(record => record.identity === identity), mycoHome);
+    const snapshot = opts.resolveConflict ? bound : null;
     const predecessors = snapshot === null ? [] : [
       ...snapshot.records.filter(record => record.identity === identity).map(record => record.file),
       ...snapshot.unavailable.filter(record => unavailableMayName(record, entry.root, identity)).map(record => record.file),
@@ -737,10 +742,16 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
       else writePrivateFileAtomic(predecessor, JSON.stringify({ ...binding, version: REGISTRY_VERSION, root: displayRoot, displayRoot: undefined }) + '\n');
     }
     certifyCanonicalRegistry(mycoHome);
+    return noteConnected(identity, deploymentUrl(entry.serverUrl), before, mycoHome);
   };
-  if (opts.locked) write();
-  else withRegistryLock(write, mycoHome);
+  return opts.locked ? write() : withRegistryLock(write, mycoHome);
 }
+
+/** The connections these bindings hold, each with the member signed in at its Deployment now. */
+const endedConnections = (records: readonly RootBindingFile[], mycoHome: string): EndedConnection[] => records.map(({ identity, binding }) => {
+  const memberId = readDeploymentMembership(binding.serverUrl, mycoHome)?.memberId;
+  return { identity, root: binding.displayRoot ?? binding.root, serverUrl: deploymentUrl(binding.serverUrl), projectId: binding.projectId, ...(memberId === undefined ? {} : { memberId }) };
+});
 
 /**
  * Write the Deployment membership alone, merged the way `writeRegistryEntry`
@@ -802,6 +813,7 @@ export function disconnectRootBindings(root: string, mycoHome: string, serverUrl
   const retained = serverUrl !== undefined && records.some(record => deploymentUrl(record.binding.serverUrl) !== serverUrl);
   for (const record of snapshot.stubs) if (!retained && stubMayName(record, root, identity)) files.add(record.file);
   if (files.size === 0) return null;
+  const ended = endedConnections(records.filter(record => files.has(record.file)), mycoHome);
   invalidateCanonicalRegistry(mycoHome);
   const servers = new Set<string>();
   for (const file of files) {
@@ -818,6 +830,7 @@ export function disconnectRootBindings(root: string, mycoHome: string, serverUrl
       writeRootStub(file, identity, LEFT_STUB_KIND, displayRoot);
     }
   }
+  noteDisconnected(ended, mycoHome);
   return servers;
 }
 

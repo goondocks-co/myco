@@ -5,12 +5,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { homeReport } from '@myco/cli/member-doctor.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { legacyProjectImportComplete,runLegacyImport } from '@myco/member/legacy-import.js';
 import { LegacyLedger } from '@myco/member/legacy-ledger.js';
 import { legacyMigrationState,readCutoverState } from '@myco/member/legacy-migration.js';
 import { legacyStrayHistoryLines,observeLegacyStrayHistory } from '@myco/member/legacy-strays.js';
-import { deploymentKeyFor,deploymentPath,logoutBindings,membershipTokenDigest,readDeploymentMembership,registryEntryPath,removeDeploymentForLogout,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
+import { deploymentKeyFor,deploymentPath,logoutBindings,membershipTokenDigest,readDeploymentMembership,registryEntryPath,removeDeploymentForLogout,removeRegistryEntry,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
 import { routedSpoolDir } from '@myco/member/routing.js';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
 import { resolvePackageRoot } from '@myco/symbionts/detect.js';
@@ -203,6 +204,24 @@ describe('cutover project destinations and receipts', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(`homelab's history on ${SERVER} (it now goes to ${PERSONAL})`);
     expect(observeLegacyStrayHistory(m.mycoHome, { homes: [m.legacyHome], homeDir: m.home })).toEqual(lines);
+  });
+
+  it('says where a repository it connects sent before, once, and doctor and dismissal make one line of that and an earlier copy there', async () => {
+    const work = await personal.otherMachine();
+    writeRegistryEntry({ version: 2, root: homelab, projectId: HOMELAB, serverUrl: 'https://work.example', token: work.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
+    removeRegistryEntry(homelab, m.mycoHome);
+    recordDefaultDeployment(PERSONAL, { mycoHome: m.mycoHome, replace: true });
+    const run = (args: string[]) => m.run(args, { fetch: fetchBoth, agents: [], terminal: true });
+    const moved = await run([]);
+    expect(moved.ok).toBe(true);
+    expect(moved.out.filter(line => line.includes('work.example'))).toEqual([expect.stringContaining(`${homelab} sent to https://work.example until now. Some of your sessions may still be there;`)]);
+    new LegacyLedger(m.mycoHome, 'https://work.example', HOMELAB).append({ k: 'session', session: 'earlier-work-copy' });
+    const doctor = async (terminal: boolean) => (await homeReport(m.mycoHome, { mycoHome: m.mycoHome, cwd: m.home, fetch: fetchBoth, terminal }))
+      .filter(check => ['Earlier server', 'Migration'].includes(check.name) && /sent to https|earlier move also put/.test(check.detail)).map(check => check.name);
+    expect([await doctor(true), await doctor(false)]).toEqual([['Earlier server'], ['Migration']]);
+    const dismissed = await run(['--dismiss-earlier-copies']);
+    expect(dismissed.out).toEqual([`Dismissed what ${homelab} left on the server it sent to before.`]);
+    expect([await doctor(true), await doctor(false)]).toEqual([[], []]);
   });
 
   it('status reports the same default-derived destination as cutover for an unbound repository', async () => {

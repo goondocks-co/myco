@@ -2,7 +2,7 @@ import { readSessionDetail } from '../../db/sessions/publication.js';
 import { launcherTitles } from '../../db/sessions/browse.js';
 import { OUTSIDE_SESSION_WORDS, type RelatedSession } from '@goondocks/myco-shared/session-family';
 import {
-  documentCountRows, heldSessionRows, importerOwnedSessions, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
+  documentCountRows, heldSessionRows, importerOwnedSessions, ownSessionCountRow, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
   sessionHasTitle, sessionInProject, sessionLifecycleRow, sessionOnMachine, sessionsHoldingImportedPrompts,
 } from '../../db/sessions/session-reads.js';
 import type { RelationalStore as sessions_import_RelationalStore } from "../../core/adapters.js";
@@ -522,6 +522,10 @@ async function sessions_sessionsOwnedByImporter(db: sessions_import_RelationalSt
   return new Set(await importerOwnedSessions(db, scope.projectId, sessionIds, producer));
 }
 
+/** How many of the Project's listed sessions the member uploaded with their own credentials, at most `max`. */
+const sessions_ownSessionCount = (db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, memberId: string, max: number): Promise<number> =>
+  ownSessionCountRow(db, scope.projectId, memberId, max);
+
 /** Which of these sessions hold a prompt `producer` sent on the import channel. */
 async function sessions_sessionsWithImportedPrompts(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionIds: readonly string[], producer: string): Promise<Set<string>> {
   return new Set(await sessionsHoldingImportedPrompts(db, scope.projectId, sessionIds, producer));
@@ -567,5 +571,6 @@ export {
   sessions_sessionCarriesTitle,
   sessions_heldSessionIds,
   sessions_sessionsOwnedByImporter,
+  sessions_ownSessionCount,
   sessions_sessionsWithImportedPrompts,
 };

@@ -21,7 +21,7 @@ export const DAEMON_LABEL = 'co.goondocks.myco';
 export const OTHER_DAEMON_LABEL = 'co.goondocks.myco.0ther000';
 export const WORKER_LABEL = 'co.goondocks.myco-worker.0ther000';
 
-export type RunOpts = { platform?: CutoverDeps['platform']; schtasks?: CutoverDeps['schtasks']; stopDaemon?: CutoverDeps['stopDaemon']; signal?: AbortSignal; fetch?: MemberRig['fetch']; mycoHome?: string | null; env?: NodeJS.ProcessEnv; provision?: CutoverDeps['provision']; agents?: string[]; unitDirs?: CutoverDeps['unitDirs'] };
+export type RunOpts = { platform?: CutoverDeps['platform']; schtasks?: CutoverDeps['schtasks']; stopDaemon?: CutoverDeps['stopDaemon']; signal?: AbortSignal; fetch?: MemberRig['fetch']; mycoHome?: string | null; env?: NodeJS.ProcessEnv; provision?: CutoverDeps['provision']; agents?: string[]; terminal?: boolean; unitDirs?: CutoverDeps['unitDirs'] };
 export interface Machine {
   rig: MemberRig;
   home: string;
@@ -122,7 +122,7 @@ export async function machine(opts: { legacyHome?: string } = {}): Promise<Machi
       agents: () => o.agents ?? ['claude-code'], platform: o.platform ?? 'darwin', schtasks: o.schtasks,
       launchctl: fakeLaunchctl(launchctl.loaded, launchctl.calls),
       stopDaemon: o.stopDaemon ?? (async () => 'none'),
-      provision: o.provision,
+      provision: o.provision, terminal: o.terminal,
       unitDirs: o.unitDirs,
       onPlan: (keys) => planned.push(keys),
       onAction: (key) => done.push(key),

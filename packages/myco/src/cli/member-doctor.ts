@@ -1,7 +1,7 @@
 import { count } from '@goondocks/myco-shared/count-words';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
 import { captureHealthChecks, retiredCaptureChecks, waitingMemberChecks } from './doctor-capture.js';
-import { doctorOutput } from './doctor-output.js';
+import { doctorOutput, EARLIER_SERVER } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
 /** Home diagnostics and the current repository's Deployment checks. No repairs are performed. */
@@ -41,6 +41,7 @@ import { autoJoinIdentityIssues, listLeftRepositories, pendingImportHolds } from
 import { pathIsAbsent } from '../member/store.js';
 import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
 import { legacyMigrationState } from '../member/legacy-migration.js';
+import { leftBehindLines } from './left-behind.js';
 import { observeLegacyStrayHistory } from '../member/legacy-strays.js';
 import { legacyVaultFiles } from '../member/home-role.js';
 import { peekDeploymentRecord, resolveWrangler, wranglerToolLine } from '@myco/server/cloudflare.js';
@@ -54,6 +55,8 @@ export interface MemberDoctorDeps extends MemberVerbDeps {
   worker?: WorkerServiceDeps;
   /** The directory the symbiont templates are read from. */
   packageRoot?: string;
+  /** Whether a person reads the output; by default, whether standard output is a terminal. */
+  terminal?: boolean;
 }
 
 const USAGE = 'Usage: myco doctor [--all]';
@@ -432,7 +435,9 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
     checks.push(row('Runner offer', record.lastOffer ? 'ok' : 'not-checked', `${record.serverUrl}: ${record.lastOffer ? `offered ${record.lastOffer.offered.join(', ') || 'none'}; withheld ${record.lastOffer.withheld.join(', ') || 'none'}; observed ${iso(record.lastOffer.observedAt)}` : 'unknown (no acknowledged service offer); run `myco runner status` after starting the runner'}.`));
   }
   const migration = legacyMigrationState(home);
-  try { checks.push(...observeLegacyStrayHistory(home).map(line => row('Migration', 'info', line))); }
+  const earlier = await leftBehindLines(home, deps);
+  checks.push(...earlier.map(({ line }) => row(EARLIER_SERVER, 'info', line)));
+  try { checks.push(...observeLegacyStrayHistory(home, { told: earlier }).map(line => row('Migration', 'info', line))); }
   catch (error) { checks.push(row('Migration', 'warn', `Earlier moves could not be checked: ${error instanceof Error ? error.message : String(error)}`)); }
   if (migration.state === 'unavailable') {
     checks.push(row('Myco 1.4', 'fail', `migration state unavailable: ${migration.detail}. Inspect ${migration.file}, then run \`myco cutover --dry-run\`.`));

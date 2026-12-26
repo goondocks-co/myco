@@ -36,7 +36,7 @@ afterEach(() => {
 
 const SERVER_A = 'https://a.myco.example';
 const SERVER_B = 'https://b.myco.example';
-const join = (token: string, serverUrl: string = SERVER_A): void => writeRegistryEntry({
+const join = (token: string, serverUrl: string = SERVER_A) => writeRegistryEntry({
   version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl, token, root, machineId: 'm1', joinedAt: 1, updatedAt: 1,
 }, { mycoHome });
 

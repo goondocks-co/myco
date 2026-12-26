@@ -30,6 +30,12 @@ const importedPrompts = read<[sessions: string, project: string, producer: strin
   WHERE EXISTS (SELECT 1 FROM events e WHERE e.project_id = ?2 AND e.session_id = offered.value
     AND e.kind = 'prompt' AND e.channel = 'import' AND e.producer_adapter = ?3)` });
 
+/** Reads through the member's credentials and stops at the ceiling, so a large Project costs no more than that many sessions. */
+const ownCount = read<[member: string, project: string, max: number], { held: number }>({ name: 'sessionReads.ownCount', sql:
+  `SELECT COUNT(*) AS held FROM (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_member
+    CROSS JOIN sessions s INDEXED BY idx_sessions_credential ON s.created_by_token_id = c.id AND s.project_id = ?2
+    WHERE c.member_id = ?1 AND s.holds_content = 1 AND ${notTombstonedSql('s')} LIMIT ?3)` });
+
 export interface DurationRow {
   agent: string | null; started_at: number | null; ended_at: number | null; ended_by: string | null;
   occurred_started_at: number | null; occurred_ended_at: number | null; first_received_at: number; last_received_at: number;
@@ -155,4 +161,10 @@ export async function documentCountRows(db: RelationalStore, requests: readonly 
 export async function sessionCountsRow(db: RelationalStore, project: string, session: string): Promise<SessionCountsRow | null> {
   const [[row]] = await readSet(db, counts.bind(project, session));
   return row ?? null;
+}
+
+/** How many live, listed sessions of the Project the member's own credentials started, at most `max`. */
+export async function ownSessionCountRow(db: RelationalStore, project: string, member: string, max: number): Promise<number> {
+  const [[row]] = await readSet(db, ownCount.bind(member, project, max));
+  return row!.held;
 }
