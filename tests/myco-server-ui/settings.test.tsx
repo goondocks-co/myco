@@ -959,7 +959,7 @@ describe('Titles and search', () => {
     await waitFor(() => expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /api/quick-jobs/answerer']));
     expect(sent[0]!.body).toEqual({ provider: null });
     expect(JSON.parse(sent[0]!.headers['if-match']!)).toEqual({ 'single_turn.provider': 0, 'single_turn.base_url': 0, 'single_turn.model': 0 });
-    await waitFor(() => expect(help()).toContain('Included with your Cloudflare account'));
+    await waitFor(() => expect(help()).toContain('No extra key or runner is needed. Your Cloudflare plan includes some use each day; past that, a paid plan is billed'));
     expect(screen.queryByLabelText('Address')).toBeNull();
     await pick('Answered by', 'My own model address');
     expect(await screen.findByLabelText('Address')).toBeTruthy();
@@ -1015,6 +1015,8 @@ describe('Titles and search', () => {
     mount('/settings/models');
     fireEvent.click(await screen.findByLabelText(/^Cloudflare model(?::|$)/));
     expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(QUICK_JOBS_MODELS.map(words));
+    // Who is billed is said once, by the answerer.
+    expect(document.querySelector('[data-setting="quick-jobs-model"]')!.textContent).not.toContain('billed');
     fireEvent.click(screen.getByRole('option', { name: words(other) }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/single_turn.model', body: { value: other.id } });
@@ -1395,8 +1397,8 @@ describe('GitHub on Repositories', () => {
   it('keeps approving and installing open after the first account, says when no remote connects, lists the Projects only an administrator connects, and reads the facts again on every opening', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let state: unknown = { ...KEYED, installations: { list: [INSTALLED, OTHER], more: false } };
-    let reads = 0;
-    const { sent } = server(base({ '/api/github-app': () => { reads += 1; return Response.json(state); },
+    let reads = 0, looked = false;
+    const answers = base({ '/api/github-app': () => { reads += 1; return Response.json(state); },
       '/api/github-app/installations': () => Response.json({ installations: [], accounts: [], page: 1, more: false, app: APP }),
       '/api/github-app/connect': () => Response.json({ connected: [], next: null }),
       // Two answers: the first names where the second begins.
@@ -1404,13 +1406,14 @@ describe('GitHub on Repositories', () => {
         ? { next: null, remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x-mirror', boundBy: null }] }
         : { next: 'github.com/goondocks-co/x', remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x', boundBy: LIN }] }),
       [`/api/projects/${P_X}/repository/remote`]: () => Response.json({ match: { state: 'readable', remote: 'github.com/goondocks-co/x', installationId: 41, repositoryId: 7,
-        fullName: 'goondocks-co/x', defaultBranch: 'main', automatic: false }, repository: { url: 'https://github.com/goondocks-co/x', branch: 'main' } }) }));
+        fullName: 'goondocks-co/x', defaultBranch: 'main', automatic: false }, repository: { url: 'https://github.com/goondocks-co/x', branch: 'main' } }) });
+    const { sent } = server(answers);
     mount('/settings/repositories', client);
     const installed = await waitFor(() => { const step = document.querySelector('[data-step="installed"]') as HTMLElement; expect(step.dataset.state).toBe('done'); return step; });
     expect(within(installed).getByText('Installed by an account this server has not approved: second-org (an organization)')).toBeTruthy();
     expect(within(installed).getByRole('button', { name: 'Approve' })).toBeTruthy();
     expect(within(installed).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    await screen.findByText('No project was connected. Of the projects an admin has joined, none has a git remote that matches a repository the GitHub App can read. Each project’s Settings → Repository says why.');
+    await screen.findByText('Myco found no repository to connect for Project X. Each project’s Settings → Repository says why.');
     expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
     const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
     expect(waiting.textContent).toContain('goondocks-co/x · joined by');
@@ -1421,8 +1424,16 @@ describe('GitHub on Repositories', () => {
     fireEvent.click(within(waiting).getByRole('button', { name: 'Connect' }));
     await within(waiting).findByText('Connected to goondocks-co/x.');
     expect(sent.filter((request) => request.path.endsWith('/repository/remote')).map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'POST', path: `/api/projects/${P_X}/repository/remote` }]);
-    const read = reads;
     cleanup();
+    // With every project connected, a look that found nothing new has nothing to say.
+    server({ ...answers, '/api/github-app/connect': () => { looked = true; return Response.json({ connected: [], next: null }); },
+      '/api/repositories': () => Response.json({ repositories: [{ projectId: P_X, url: 'https://github.com/goondocks-co/x', branch: 'main' }], cursor: null }) });
+    mount('/settings/repositories?installation=41', client);
+    await waitFor(() => expect(looked).toBe(true));
+    await waitFor(() => expect(screen.queryByText(/^Asking GitHub/)).toBeNull());
+    expect(screen.queryByText(/found no repository/)).toBeNull();
+    cleanup();
+    const read = reads;
     state = { ...SETUP, key: { state: 'unavailable', reason: 'GitHub refused App verification (HTTP 401).' } };
     mount('/settings/repositories', client);
     await screen.findByText('GitHub did not accept this server’s App key: GitHub refused App verification (HTTP 401).');

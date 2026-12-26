@@ -249,6 +249,15 @@ test.describe('Sessions', () => {
       await expect(page.getByRole('heading', { level: 1, name: 'Sessions' })).toBeVisible();
       await expect(page.getByRole('combobox', { name: /^State(?::|$)/ })).toContainText('Ended');
       await expect(rows(page, 'desktop').first()).toBeVisible();
+      // In a small window each filter shows its whole name, and a title has the row's width to itself.
+      for (const width of [900, 1050, 1280, 1600]) {
+        await page.setViewportSize({ width, height: 820 });
+        const cut = () => page.locator('[data-filter-bar] [role=combobox], [data-filter-bar] button').evaluateAll((controls) => controls.flatMap((control) =>
+          [...control.querySelectorAll('span')].some((span) => getComputedStyle(span).overflowX === 'hidden' && span.clientWidth > 1 && span.scrollWidth > span.clientWidth + 1) ? [control.textContent] : []));
+        await expect.poll(cut, `filters cut at ${width}px`).toEqual([]);
+        const title = page.locator('[data-table="Sessions"]').getByRole('link').first();
+        await expect.poll(() => title.evaluate((link) => link.closest('td, li')!.clientWidth), `room for a title at ${width}px`).toBeGreaterThan(300);
+      }
       expectQuiet(watch);
     } finally {
       await context.close();

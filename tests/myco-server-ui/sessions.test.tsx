@@ -177,7 +177,9 @@ describe('the sessions table', () => {
     const [live, overnight] = within(groups[0]!).getAllByRole('row').slice(1);
     // Live rows carry the chip and their real start; one begun yesterday says since when.
     expect(live!.getAttribute('data-live')).toBe('');
-    expect(within(live!).getByRole('link').textContent).toBe('LiveUntitledRun the parity scenarios');
+    // The headline is the title alone; the marks follow it.
+    expect(within(live!).getByRole('link').textContent).toBe('Run the parity scenarios');
+    expect(live!.textContent).toStartWith('Run the parity scenariosLiveUntitled');
     expect(within(live!).getByRole('link').getAttribute('href')).toBe('/p/x/sessions/s1');
     expect(within(live!).getByRole('time').textContent).toBe('15:18');
     expect(within(overnight!).getByRole('time').textContent).toBe('since yesterday 21:40');

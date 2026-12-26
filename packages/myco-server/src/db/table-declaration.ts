@@ -79,7 +79,7 @@ export type OrderedRecoveryWrite =
   | { step: 'objectLifecycle'; effect: 'clear'; order: number; statement: `storage.reset${string}` };
 
 type NamedRecoveryWrite =
-  | { step: 'carriedState'; effect: 'expire' | 'release' }
+  | { step: 'carriedState'; effect: 'expire' | 'release' | 'reconcile' }
   | { step: 'forkTenant'; effect: 'fail' | 'rotate' | 'reconcile' | 'expire' }
   | { step: 'objectLifecycle' | 'orphanAudit'; effect: 'reset' }
   | { step: 'embeddingReset'; effect: 'clear' | 'reset' | 'reconcile' }

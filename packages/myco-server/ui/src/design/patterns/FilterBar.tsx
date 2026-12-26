@@ -46,7 +46,7 @@ export type FilterBarProps = FilterBarOptions & (
 /** With more filters than this the selects size to their words, so the search keeps most of the row. */
 export const FIXED_WIDTH_FILTERS = 2;
 
-/** Under 1024px the selects share the lines below the search: three on a line, else two on a phone and all four on a tablet. */
+/** While the selects sit below the search they share its lines: three on a line, else two on a phone and all four on a tablet. */
 const SELECT_GRID: Record<number, string> = {
   3: 'grid-cols-3',
   4: 'grid-cols-2 md:grid-cols-4',
@@ -57,8 +57,8 @@ const SELECT_GRID: Record<number, string> = {
  * what the selects leave; the count sits at the end. Up to two selects share
  * one width; with more, each sizes to the words it shows (an option's `short`
  * form) and truncates past a bound, and the search keeps 55% of the row. Under
- * 1024px the search takes the first line and the selects share the lines below
- * it, so neither is squeezed to a stub.
+ * 1024px, or 1600px with more than two selects, the search takes the first line
+ * and the selects share the lines below it, so neither is squeezed to a stub.
  */
 export function FilterBar({
   searchLabel, placeholder, query, onQueryChange, filters = [], values = {}, onFilterChange, onClear, count, inputRef, hint, className,
@@ -72,11 +72,11 @@ export function FilterBar({
       value={values[filter.key] ?? defaultOf(filter)}
       onValueChange={(value) => onFilterChange?.(filter.key, value)}
       options={filter.options}
-      className={sized ? 'min-w-0 lg:w-auto lg:max-w-[168px]' : 'min-w-0 flex-1 basis-0 lg:w-[176px] lg:flex-none lg:basis-auto'}
+      className={sized ? 'min-w-0 min-[1600px]:w-auto min-[1600px]:max-w-[168px]' : 'min-w-0 flex-1 basis-0 lg:w-[176px] lg:flex-none lg:basis-auto'}
     />
   ));
   return (
-    <div data-filter-bar="" role="search" aria-label={searchLabel ?? 'Filters'} className={cn('flex flex-wrap items-center gap-s2 lg:flex-nowrap', className)}>
+    <div data-filter-bar="" role="search" aria-label={searchLabel ?? 'Filters'} className={cn('flex flex-wrap items-center gap-s2', sized ? 'min-[1600px]:flex-nowrap' : 'lg:flex-nowrap', className)}>
       {searchLabel !== undefined && <SearchInput
         ref={inputRef}
         label={searchLabel}
@@ -84,9 +84,9 @@ export function FilterBar({
         value={query}
         hint={hint}
         onChange={(event) => onQueryChange(event.target.value)}
-        className={cn('basis-full lg:basis-auto', sized && 'lg:min-w-[56%]')}
+        className={cn('basis-full', sized ? 'min-[1600px]:min-w-[56%] min-[1600px]:basis-auto' : 'lg:basis-auto')}
       />}
-      {sized ? <div className={cn('grid w-full gap-s2 lg:flex lg:w-auto lg:min-w-0 lg:shrink', SELECT_GRID[Math.min(filters.length, 4)])}>{selects}</div> : selects}
+      {sized ? <div className={cn('grid w-full gap-s2 min-[1600px]:flex min-[1600px]:w-auto min-[1600px]:min-w-0 min-[1600px]:shrink', SELECT_GRID[Math.min(filters.length, 4)])}>{selects}</div> : selects}
       {onClear && active && (
         <Button variant="ghost" onClick={onClear} icon={<X aria-hidden className="size-s4" />} aria-label="Clear search and filters">
           Clear

@@ -9,7 +9,7 @@ import { observeMachines, seedMachines, type MachinesSeed } from './machines.ts'
 import { observeRelease, seedRelease, type ReleaseSeed } from './release.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
 import { observeExport, observeRuns, seedRuns, type RunsSeed } from './runs.ts';
-import { observeSessions, seedSessionPack, seedSessions, type SessionsSeed } from './sessions.ts';
+import { observeSessions, seedSessionPack, seedSessions, seedTitleWork, type SessionsSeed } from './sessions.ts';
 import { seedTelemetry } from './telemetry.ts';
 
 /**
@@ -33,7 +33,7 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
   const stamp = Date.now();
   const sessions = await seedSessions(target, stamp);
   const knowledge = await seedKnowledge(target, sessions.captured.sessionId, sessions.word, stamp);
-  await seedLearning(target, stamp);
+  const learned = await seedLearning(target, stamp);
   await seedCuration(target);
   const machines = await seedMachines(target, stamp);
   const runs = await seedRuns(target, stamp, sessions.sibling.sessionId);
@@ -52,6 +52,7 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
   const seeded = { telemetry: { id, key, beforeUpgrade: Date.now() }, link, sessions, knowledge, machines, runs, release };
   await seedSessionPack(target, sessions.sibling.sessionId, stamp);
+  await seedTitleWork(target, learned.sessionId);
   // Every projection's catch-up is done and the telemetry totals have no reconciliation due.
   await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 UNION ALL SELECT id FROM telemetry_totals WHERE work_due=0 LIMIT 1'),
     pending => pending.length === 0, 12);

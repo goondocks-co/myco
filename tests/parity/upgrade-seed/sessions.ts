@@ -2,7 +2,7 @@ import { REFUSED_INPUT } from '../embedding/word-vectors.ts';
 import { event, owner, putSetting, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
 import { sha256Hex, sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
-import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
+import { BLOB_RESERVATION_TTL_MS, SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { ageRows, documentsPublished, expectPersisted, lit } from '../harness.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
 
@@ -105,6 +105,12 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   const rereadJobId = String(requested.body.job.id);
   await untilPublished(target, () => owner(target, `/api/transcripts/reread/${rereadJobId}`), response => response.body.job.state === 'complete');
   return { captured, sibling, transcript, tombstoned, word, rereadJobId };
+}
+
+/** An ended session whose title came due, so the Deployment has counted title work. */
+export async function seedTitleWork(target: SeedTarget, sessionId: string): Promise<void> {
+  await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: SESSION_END_SETTLE_MS + 1000, match: { project_id: target.projectId, session_id: sessionId } });
+  await untilPublished(target, () => target.sql('SELECT cohort FROM session_title_work_counts LIMIT 1'), rows => rows.length > 0);
 }
 
 /** A verified, empty format 1 pack of the session's first generation, bound to the session by its Project and session id and by its manifest digest. */

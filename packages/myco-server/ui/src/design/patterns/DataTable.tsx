@@ -3,7 +3,6 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { cn } from '../../lib/cn';
 import { focusRing } from '../lib/classes';
-import { COMPACT_QUERY } from '../shell/AppShell';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -33,9 +32,9 @@ export interface DataTableProps<T> {
   groups: readonly DataTableGroup<T>[];
   rowKey: (row: T) => string;
   rowHref: (row: T) => string;
-  /** A second line under the headline, such as a summary's first line. */
+  /** A second line under the headline, such as a row's marks and a summary's first line. */
   detail?: (row: T) => ReactNode;
-  /** On a phone or tablet, the line under the headline and its detail that stands in for the other columns. */
+  /** On a card, the line under the headline and its detail that stands in for the other columns. */
   phoneMeta?: (row: T) => ReactNode;
   /** Data attributes a row carries, for a state such as live. */
   rowData?: (row: T) => Readonly<Record<`data-${string}`, string | undefined>>;
@@ -47,18 +46,20 @@ const WIDTH: Record<NonNullable<DataTableColumn<unknown>['width']>, string> = {
   lg: 'w-[168px]',
 };
 
+/** Below this the columns beside the headline would leave it too narrow to read, so rows become cards. */
+const CARDS_QUERY = '(max-width: 1279px)';
+
 /** A link whose target is the whole row: its box is stretched over the row, which is the positioned ancestor. */
 const rowLink = cn('rounded-chip text-ink after:absolute after:inset-0 after:content-[""] hover:underline hover:decoration-line-strong hover:underline-offset-[3px]', focusRing);
 
 /**
  * A table of records grouped under headings, each row a link to its record:
  * a column spec, a quiet header, a heading row per group, and whole-row
- * targets. On a phone or tablet the rows become two-line cards under the same
- * headings.
+ * targets. On a phone, a tablet or a small window the rows become cards under
+ * the same headings.
  */
 export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, phoneMeta, rowData }: DataTableProps<T>) {
-  // Under 1024px the columns beside the headline would leave it too narrow to read, so rows become cards.
-  const narrow = useMediaQuery(COMPACT_QUERY);
+  const narrow = useMediaQuery(CARDS_QUERY);
   const [primary, ...rest] = columns;
   if (primary === undefined) return null;
   if (narrow) {
