@@ -575,9 +575,13 @@ describe('myco member auto-join', () => {
     const root = repository(path.join(base, 'scratch'), 'gadget', 'https://github.com/acme/gadget.git');
     await join(['--root', root]);
     expect(uncaptured().map((r) => r.label)).toEqual(['gadget']);
+    await runHook('session-start', { session_id: 'sess-g', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-g'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    const toldOf = () => captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!.summary?.includes(root);
+    expect(toldOf()).toBe(true);
     // The member adds the folder on the dashboard; this machine caches it at a session start anywhere, with no agent in the repository.
     rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.quiet_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify([path.join(base, 'scratch')]), `mem_${TEST_MACHINE_ID}`]);
     cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': {}, 'capture.quiet_roots': [path.join(base, 'scratch')] } }, mycoHome);
+    expect(toldOf()).toBe(false);
     const older: typeof rig.fetch = async (input, init) => {
       const req = new Request(input, init);
       return (await req.clone().text()).includes('"quiet"') ? Response.json({ persisted: false, code: 'invalid_field', reason: 'state must be connected, left, full or expired' }) : rig.fetch(req);

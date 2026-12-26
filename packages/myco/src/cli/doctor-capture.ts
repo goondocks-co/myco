@@ -16,7 +16,7 @@ import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
-import { attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
+import { askedAbout, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { heldCaptureForRoot } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
@@ -79,6 +79,9 @@ export function joiningCapture(home: string, now: number, url?: string): Array<{
   for (const state of listAutoJoinStates(home)) {
     const { root, serverUrl, hold } = state;
     if (state.outcome === 'joined' || (url !== undefined && deploymentUrl(serverUrl) !== url)) continue;
+    // Nobody is told again of a repository they asked never to hear about.
+    const leaves = machineAutoJoinLeaves(serverUrl, home);
+    if (!serverHold.has(hold) && !askedAbout(state, leaves, home)) continue;
     const { sessions, discardAfter } = heldCaptureForRoot(root, home, serverUrl);
     if (!sessions) continue;
     const retention = discardAfter === null ? 'Capture stays here until the server answers.'
@@ -86,8 +89,7 @@ export function joiningCapture(home: string, now: number, url?: string): Array<{
       : `Held until ${new Date(discardAfter).toISOString()} unless connected sooner.`;
     const reason = serverHold.has(hold)
       ? heldCaptureWords({ serverUrl, hold, nextAt: attemptDueAt(state, now), joining: true }, now)
-      : state.asked === false && !state.heldElsewhere ? `This repository is excluded from reminders on ${serverUrl}. Run \`myco member join\` here to connect it. ${retention}`
-      : connectionNotice(state, machineAutoJoinLeaves(serverUrl, home).autoJoinRoots, retention)
+      : connectionNotice(state, leaves.autoJoinRoots, retention)
         ?? `Myco could not reach ${serverUrl}. Check your connection and run \`myco member join\` here. ${retention}`;
     rows.push({ root, detail: `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in ${root}: ${reason}` });
   }

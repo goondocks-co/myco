@@ -153,7 +153,9 @@ export class LocalVolume {
     try {
       for (let attempt = 1; ; attempt += 1) {
         volume = this.lease('shared');
-        this.clearRestores();
+        // A leftover that cannot be removed is no reason not to serve.
+        try { this.clearRestores(); }
+        catch (error) { process.stderr.write(`[myco] server: what an unfinished restore left could not be removed (${error instanceof Error ? error.message : String(error)})\n`); }
         if (!await startup.pending()) break;
         const before = startup.identity();
         volume.release();
