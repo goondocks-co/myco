@@ -177,7 +177,7 @@ describe('runner registration through the device flow', () => {
       r.advance(5000);
       const polled = await r.poll(started.device_code);
       expect(polled).toEqual({ registered: true, runnerId, name: 'homelab-mini', deploymentId: r.row(`SELECT value FROM schema_meta WHERE key = 'deployment_id'`)!.value });
-      r.advance(5000);
+      // Once it is approved nobody is told to slow down, however soon they ask again.
       expect(await r.poll(started.device_code)).toEqual(polled);
       expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
 

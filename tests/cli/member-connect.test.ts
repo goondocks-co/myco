@@ -147,12 +147,12 @@ describe('myco member join inside a repository', () => {
     rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('git.example/team/theirs','proj_1',1)");
     rig.env.sqlite.run("UPDATE members SET role='member'");
     const theirs = addressed('theirs', 'theirs');
-    // Its code says so whatever the words, and a server from before the code says it in the sentence.
-    for (const [reworded, reason] of [[{}, REPOSITORY_HELD], [{ reason: 'Ask to be added.' }, 'Ask to be added.'], [{ reasonCode: undefined }, REPOSITORY_HELD]] as const) for (const args of [['--new'], ['--project', made]]) {
+    // Its code says so whatever the words.
+    for (const [reworded, reason] of [[{}, REPOSITORY_HELD], [{ reason: 'Ask to be added.' }, 'Ask to be added.']] as const) for (const args of [['--new'], ['--project', made]]) {
       err.length = 0;
       const fetch = async (input: Request | string | URL, init?: RequestInit) => {
         const answer = await rig.fetch(input as never, init), body = await answer.clone().json().catch(() => null) as Record<string, unknown> | null;
-        return body?.reasonCode === 'repository_held' ? Response.json({ ...body, ...reworded }) : answer;
+        return body?.code === 'repository_held' ? Response.json({ ...body, ...reworded }) : answer;
       };
       expect(await runJoin(args, deps(rig, theirs, { fetch }))).toBeNull();
       expect(err).toEqual([`myco member join: ${reason}`]);

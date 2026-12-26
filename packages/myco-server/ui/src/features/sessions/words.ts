@@ -6,11 +6,16 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
  */
 import type { FilterDefinition, SelectOption } from '../../design';
 import { memberLabel } from '../../lib/member-name';
-import { agentName, count, MYCO_MEMBER_ID, sinceWords } from '../today/words';
+import { agentName, count, memberName, MYCO_MEMBER_ID, sinceWords } from '../today/words';
 import type { SessionRun } from './wire';
-import { clockWords } from '@goondocks/myco-shared/time-words';
+import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 export { agentName, count, memberName, sinceWords, sporeLine, sporeTypeWord, whenWithTime } from '../today/words';
+
+/** Who typed a session's prompts, as its page names them: the reader, the member by name, or a member whose name is not known. */
+export function promptAuthor(session: { memberId: string | null; memberLabel: string | null }, viewerId: string | null): string {
+  return session.memberId !== null && session.memberId === viewerId ? 'you' : memberName(session) ?? 'a member';
+}
 
 export const INCOMPLETE_REPLY_NOTICE = 'The latest reply appears here once it is complete.';
 
@@ -82,29 +87,33 @@ export function agentFilter(seen: readonly (string | null)[], picked: string): F
   return { key: 'agent', label: 'Agent', options: [{ value: 'all', label: 'Any agent', short: 'Agent' }, ...options] };
 }
 
-/** A member as the filter offers them: the value is the label the server matches, the words are their name. */
+/** A member as the filter offers them. Only an administrator is told when they joined and whether they were removed. */
 export interface MemberChoice {
   id: string;
   label: string | null;
+  createdAt?: number;
+  revokedAt?: number | null;
 }
 
 /**
- * The member filter. The server matches a member by their label, so only a
- * member whose label names them can be offered: one whose label is only their
- * id would have to show the id. Myco's own account reads "Myco".
+ * The member filter, one choice for each person. Only a member whose label
+ * names them is offered: one whose label is only their id would have to show
+ * the id. People of the same name are told apart by when they joined, or
+ * numbered where that is not known. Myco's own account reads "Myco".
  */
 export function memberFilter(members: readonly MemberChoice[], picked: string): FilterDefinition {
-  const options: SelectOption[] = [];
-  const values = new Set<string>();
-  for (const member of members) {
-    if (member.label === null || member.label.trim() === '') continue;
+  const named = members.flatMap((member) => {
     const name = member.id === MYCO_MEMBER_ID ? 'Myco' : memberLabel(member);
-    if (name === null || values.has(member.label)) continue;
-    values.add(member.label);
-    options.push({ value: member.label, label: name });
-  }
+    return name === null ? [] : [{ member, name }];
+  });
+  const options: SelectOption[] = named.map(({ member, name }) => {
+    const alike = named.filter((other) => other.name === name);
+    if (alike.length === 1) return { value: member.id, label: name };
+    const which = member.revokedAt != null ? 'removed' : member.createdAt !== undefined ? `joined ${dayWords(member.createdAt)}` : String(alike.findIndex((other) => other.member.id === member.id) + 1);
+    return { value: member.id, label: `${name} (${which})` };
+  });
   options.sort((a, b) => a.label.localeCompare(b.label));
-  if (picked !== 'all' && !values.has(picked)) options.push({ value: picked, label: picked });
+  if (picked !== 'all' && !options.some((option) => option.value === picked)) options.push({ value: picked, label: picked });
   return { key: 'member', label: 'Member', options: [{ value: 'all', label: 'Any member', short: 'Member' }, ...options] };
 }
 

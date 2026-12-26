@@ -134,7 +134,7 @@ async function sessions(input: ToolInput, { db, key, now, grant, content, family
     branch: str(input.branch),
     since: sinceMs === undefined || Number.isNaN(sinceMs) ? undefined : sinceMs,
     state,
-    memberLabel: str(input.user),
+    member: str(input.user),
     sessionId,
     quietBefore: await sessionQuietBefore({ db }, now),
   }, now);

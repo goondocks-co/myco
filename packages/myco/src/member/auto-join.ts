@@ -509,10 +509,6 @@ export function enclosingFolders(root: string, autoJoinRoots: readonly string[],
   return named;
 }
 
-/** Until 2.0.0-alpha.53 a repository whose address belongs to a Project its person is not in was recorded by the server's sentence alone. */
-const heldBefore = (state: AutoJoinState): AutoJoinState =>
-  state.outcome === 'missed' && state.reason === undefined && state.detail === REPOSITORY_HELD ? { ...state, heldElsewhere: true } : state;
-
 function readStateFile(file: string): AutoJoinState | null {
   const read = readPrivateJson<AutoJoinState>(file);
   if (!read.ok) {
@@ -522,7 +518,7 @@ function readStateFile(file: string): AutoJoinState | null {
   const value = read.value;
   if (value?.version === STATE_VERSION && typeof value.root === 'string' && typeof value.attemptAt === 'number' && typeof value.outcome === 'string'
     && typeof value.serverUrl === 'string' && ROOT_KEY_PATTERN.test(value.rootKey)
-    && (value.mcpReady === undefined || Array.isArray(value.mcpReady) && value.mcpReady.every(agent => typeof agent === 'string'))) return heldBefore(value);
+    && (value.mcpReady === undefined || Array.isArray(value.mcpReady) && value.mcpReady.every(agent => typeof agent === 'string'))) return value;
   reportSkippedPrivateFile('auto-join state', file, { reason: 'invalid' });
   return null;
 }

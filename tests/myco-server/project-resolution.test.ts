@@ -55,9 +55,8 @@ const rig = async () => {
 };
 type Rig = Awaited<ReturnType<typeof rig>>;
 const ROOT = 'a'.repeat(16), REMOTE = 'https://github.com/acme/engine.git', ADDRESS = 'github.com/acme/engine';
-// A machine of 2.0.0-alpha.52 compares this code and this whole sentence; a later one reads `reasonCode`.
 const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
-const held = { persisted: false, code: 'no_project', reasonCode: 'repository_held', reason: REPOSITORY_HELD };
+const held = { persisted: false, code: 'repository_held', reason: REPOSITORY_HELD };
 
 /** The member's machine is told to join this repository whatever its remote names. */
 const told = (r: Rig, machine: string) => r.sqlite.run("INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES(?,'capture.connect_roots',?,1,'mem_machine_1')", [machine, JSON.stringify({ [ROOT]: '' })]);

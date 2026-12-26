@@ -27,7 +27,7 @@ export const RETIRED_SERVER_CODES = ['quota', 'route_retired', 'project_mismatch
 export const MEMBER_CODES = [
   ...RETIRED_SERVER_CODES,
   'refused', 'parse', 'body_cap', 'blob_cap', 'plan_cap', 'content_length', 'media_type', 'digest_mismatch', 'empty_body',
-  'blob_absent', 'project_header', 'no_project', 'offset_gap', 'offset_overlap', 'identity_mismatch', 'no_machine_identity', 'blob_length_mismatch',
+  'blob_absent', 'project_header', 'no_project', 'repository_held', 'offset_gap', 'offset_overlap', 'identity_mismatch', 'no_machine_identity', 'blob_length_mismatch',
   'unknown_kind', 'unknown_field', 'id_grammar', 'clock_skew', 'event_id_conflict', 'projection_conflict',
   'refresh_too_early', 'lineage_expired', 'stale', 'non_rotating', 'link_requires_admin',
   ...joinRefusal.values,

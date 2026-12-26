@@ -20,7 +20,7 @@ describe('refusal permanence', () => {
       'blob_cap', 'blob_length_mismatch', 'body_cap', 'digest_mismatch', 'event_id_conflict', 'id_grammar', 'identity_mismatch', 'invalid_field', 'media_type', 'parse', 'plan_cap',
       'projection_conflict', 'session_tombstoned', 'spore_erased', 'stale',
     ]);
-    for (const code of ['clock_skew', 'blob_absent', 'project_archived', 'no_project', 'unknown_kind', 'unknown_field', 'refused', 'transcript_replaced'] as const) {
+    for (const code of ['clock_skew', 'blob_absent', 'project_archived', 'no_project', 'repository_held', 'unknown_kind', 'unknown_field', 'refused', 'transcript_replaced'] as const) {
       expect({ code, final: refusalPermanent({ code }) }).toEqual({ code, final: false });
     }
     expect(REFUSAL_SUBJECT.refused).toBe('unclassified');

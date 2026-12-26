@@ -112,7 +112,7 @@ interface SessionBrowseFilters {
   /** The instant `sessionQuietBefore` answers for `now`: given it, each row says whether it is live (`presentedLive`), and `open` and `ended` mean live and not. */
   quietBefore?: number;
   state?: 'open' | 'ended';
-  memberLabel?: string;
+  member?: string;
   sessionId?: string;
   fidelity?: 'full' | 'any';
 }
@@ -149,8 +149,8 @@ function variantSql(shape: Shape): string {
     `({fidelity} = 0 OR (${FULL_FIDELITY}))`,
     '({branch} IS NULL OR s.branch = {branch})',
     '({agent} IS NULL OR s.agent = {agent})',
-    // The label of the member whose credential started the session.
-    '({memberLabel} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND m.label = {memberLabel}))',
+    // The member whose credential started the session, by id or by name.
+    '({member} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND {member} IN (m.id, m.label)))',
     // Open and ended as the page shows them, each session under one. Given the quiet instant, open is live and ended is
     // not. Without it, open is no end recorded, and a session working again after its recorded end is open while it
     // works: the working read lists it as open, and a read of ended sessions judged at an instant leaves it out.
@@ -215,7 +215,7 @@ export async function readSessionPage(db: RelationalStore, request: SessionPageR
   const { scope, filters, active, after, limit } = request;
   const values: Values = {
     fidelity: (filters.fidelity ?? 'full') === 'full' ? 1 : 0,
-    branch: filters.branch ?? null, agent: filters.agent ?? null, memberLabel: filters.memberLabel ?? null,
+    branch: filters.branch ?? null, agent: filters.agent ?? null, member: filters.member ?? null,
     state: filters.state ?? null, quiet: filters.quietBefore ?? null, endedAfter: filters.state === 'ended' && filters.now !== undefined ? filters.now - WORKING_CAP_MS : null,
     session: filters.sessionId ?? null, since: filters.since ?? null, until: filters.until ?? null,
     workingAfter: filters.now === undefined ? null : filters.now - WORKING_CAP_MS,

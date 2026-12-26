@@ -765,7 +765,7 @@ export function createServer(deps: ServerDeps) {
         if (code === 'placing') return unavailableFor(route);
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
         if (code === 'repository_held') {
-          refused(auth, shapeOf(route), 'no_project');
+          refused(auth, shapeOf(route), code);
           return heldElsewhere();
         }
         if (code === 'no_project') return refuse(auth, route, message, code);

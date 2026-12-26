@@ -31,6 +31,8 @@ export interface RotationOptions {
   now?: () => number;
   /** Send the rotation whether or not the window is open. */
   force?: boolean;
+  /** A replacement registration was asked after a moment ago: only its approval is looked for, never its grant, so whoever waits on it keeps their turn. */
+  registrationAsked?: boolean;
 }
 
 export type RunnerRefreshStatus = RefreshStatus | typeof RUNNER_REMOVED_CODE;
@@ -119,21 +121,30 @@ export async function rotateRunnerCredential(serverUrl: string, options: Rotatio
     if (held.token !== before.token || (options.force !== true && !rotationDue(held, now()))) return { status: 'not-due', record: held };
     // A replacement that can still be approved holds the record's pending slot; the acknowledged credential rotates once it settles.
     if (held.pending?.kind === 'register') {
-      // The Deployment's clock decides whether it still can. A code that was never recorded was never shown, so nobody can approve it.
-      if (held.pending.deviceCode !== undefined) {
-        const grant = await registrationGrant(serverUrl, held.pending.deviceCode, options.fetch, options.signal);
-        if (grant.kind === 'open') return { status: 'not-due', record: held, detail: 'a replacement registration is pending' };
-        if (grant.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration is still open (${grant.detail})` };
-      }
-      // It may have been approved with nobody left to hear it, which ended the acknowledged credential and made the candidate the runner's.
-      const settled = await committedWith(serverUrl, held.pending.candidate, {}, options.fetch, lock.mycoHome);
-      if (settled.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration completed (${settled.detail})` };
-      if (settled.kind === 'committed') {
+      const { candidate, deviceCode } = held.pending;
+      // Its approval ends the acknowledged credential and makes the candidate the runner's, whether or not anybody is left to hear it.
+      const approved = async (): Promise<RotationReport | null> => {
+        const settled = await committedWith(serverUrl, candidate, {}, options.fetch, lock.mycoHome);
+        if (settled.kind === 'not-committed') return null;
+        if (settled.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration completed (${settled.detail})` };
         const { runner, credential } = settled.contact;
-        const replaced: RunnerRecord = { ...withoutPending(held), token: held.pending.candidate, deploymentId: runner.deploymentId, runnerId: runner.id, name: runner.name,
+        const replaced: RunnerRecord = { ...withoutPending(held), token: candidate, deploymentId: runner.deploymentId, runnerId: runner.id, name: runner.name,
           tokenId: credential.id, tokenExpiresAt: credential.expiresAt, refreshAfter: credential.refreshAfter };
         publishRunnerRecord(lock, replaced);
         return { status: 'refreshed', record: replaced };
+      };
+      const taken = await approved();
+      if (taken !== null) return taken;
+      // The Deployment's clock decides whether it still can. A code that was never recorded was never shown, so nobody can approve it.
+      if (deviceCode !== undefined) {
+        const open = { status: 'not-due', record: held, detail: 'a replacement registration is pending' } as const;
+        if (options.registrationAsked === true) return open;
+        const grant = await registrationGrant(serverUrl, deviceCode, options.fetch, options.signal);
+        if (grant.kind === 'open') return open;
+        if (grant.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration is still open (${grant.detail})` };
+        // It may have been approved since the candidate was tried.
+        const since = await approved();
+        if (since !== null) return since;
       }
       clearPending(lock);
     }
@@ -159,10 +170,11 @@ export function runnerRenewer(serverUrl: string, options: RotationOptions & { no
   const now = options.now ?? Date.now;
   let quietUntil = 0;
   return async (force, signal) => {
-    if (!force && now() < quietUntil) return 'not-due';
-    const report = await rotateRunnerCredential(serverUrl, { ...options, force, signal });
+    const quiet = now() < quietUntil;
+    if (!force && quiet) return 'not-due';
+    const report = await rotateRunnerCredential(serverUrl, { ...options, force, signal, registrationAsked: quiet });
     const replacing = report.record?.pending?.kind === 'register';
-    if (report.status === 'retry' || replacing) quietUntil = now() + RETRY_BACKOFF_MS;
+    if (!quiet && (report.status === 'retry' || replacing)) quietUntil = now() + RETRY_BACKOFF_MS;
     if (report.detail !== undefined && report.status !== 'too-early') options.notify?.(`credential rotation ${report.status}: ${report.detail}`);
     // A refused credential whose replacement is still open is not finished: the approval that replaces it may just have ended it.
     return force && replacing && report.status === 'not-due' ? 'retry' : report.status;

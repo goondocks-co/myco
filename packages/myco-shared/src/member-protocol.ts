@@ -498,11 +498,6 @@ export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';
 export const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
 /** The code of that refusal. */
 export const REPOSITORY_HELD_CODE = 'repository_held';
-/**
- * That refusal as a machine is answered. Its own code stands in `reasonCode`: a machine of 2.0.0-alpha.52 or earlier
- * reads `code` and compares the sentence, so both stay as they are.
- */
-export const REPOSITORY_HELD_ANSWER = { persisted: false, code: 'no_project', reasonCode: REPOSITORY_HELD_CODE, reason: REPOSITORY_HELD } as const;
 /** Where a member looks up an existing Project by the normalized repository remote. */
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** Where the operator machine's setup turns automatic server updates on, as an administrator. */

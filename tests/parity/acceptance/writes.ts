@@ -216,7 +216,7 @@ const GIVEN: Record<string, Writing> = {
     undo: ({ target }) => resetSetting(target, 'server.update.automatic'),
     refuses: { member: 'not_admin', 'bound credential': 'not_admin' },
   },
-  'POST /members/capture-folders': { ask: () => ({ body: { folders: ['~/walk'] } }) },
+  'POST /members/capture-folders': { ask: () => ({ body: { folders: ['~/walk'] } }), refuses: { 'bound credential': 'not_admin' } },
   'POST /api/server/update': { needs: asked => bindOperator(asked), ask: () => ({ body: update }),
     undo: ({ target }, _, answer) => posted(target, '/api/server/update/cancel', answer.pages[0]) },
   'POST /api/server/update/cancel': { needs: async asked => {

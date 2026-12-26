@@ -149,11 +149,12 @@ export const enrollmentOperations = {
 async function pacePoll(db: RelationalStore, row: DeviceRow, hash: string, now: number): Promise<DeviceRefused | null> {
   if (row.expires_at <= now) return { refused: 'expired_token' };
   if (row.decision === 'denied') return { refused: 'access_denied' };
+  // Pacing spares the wait for a person's answer. Once it is given, nobody is kept from it for having asked too soon.
+  if (row.decision === 'approved') return null;
   const pacing = await pacePollRow(db, hash, now, DEVICE_SLOW_DOWN_SECONDS);
   if (pacing === null) return { refused: 'expired_token' };
   if (pacing.slowed === 1) return { refused: 'slow_down', interval: pacing.interval_seconds };
-  if (row.decision !== 'approved') return { refused: 'authorization_pending' };
-  return null;
+  return { refused: 'authorization_pending' };
 }
 
 /** The normalised code a body names, or why it names none. It is digested before anything is looked up. */

@@ -37,6 +37,8 @@ export interface ConversationProps {
   turnsTotal: number;
   /** How many of them a person typed. */
   typedTotal: number;
+  /** Who typed them: `promptAuthor`. */
+  author: string;
   now: number;
 }
 
@@ -46,7 +48,7 @@ export interface ConversationProps {
  * turn's body is read. `?turn=` names the open turn, and a link to one opens the
  * outline around it.
  */
-export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, turnsTotal, typedTotal, now }: ConversationProps) {
+export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, turnsTotal, typedTotal, author, now }: ConversationProps) {
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
   const wanted = params.get('turn');
@@ -182,6 +184,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
           linkTo={linkTo}
           replace={!compact}
           agent={agent}
+          author={author}
           now={now}
         />
       )}
@@ -194,6 +197,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
               sessionId={sessionId}
               turn={openTurn}
               agent={agent}
+              author={author}
               contexts={contexts}
               now={now}
               link={address}
