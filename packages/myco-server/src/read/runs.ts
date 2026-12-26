@@ -2,7 +2,7 @@ import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { isRetiredRunnerHold, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
-import { QUEUED_AGAIN_WORDS, type QueuedAgain } from '@goondocks/myco-shared/run-control';
+import { stoppedWords, type QueuedAgain } from '@goondocks/myco-shared/run-control';
 import { claimSettings, pinnedRetiredHold } from '../core/worker-selection.js';
 import { parseRepositoryFailure, parseHarnessStop, LATE_HARNESS_ERROR_NOTE, type HarnessStop } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
@@ -69,7 +69,7 @@ interface RunListRow {
   /** Why a queued run waits, its holder's code, and the instant it began waiting; null for any other run. */
   waitReason: string | null;
   waitReasonNote?: string;
-  /** That an update stopped this run, of the server or of the machine it ran on, and its work starts again by itself, in the reader's words; absent for any other run. */
+  /** Why this run's last attempt stopped, for a run back in the queue or one an update ended, in the reader's words; absent for any other run. */
   stoppedNote?: string;
   waitingSince: number | null;
   /** How many runs of this task wait in this Project, this one included; null for any other run, and while the queue is measured. */
@@ -311,7 +311,7 @@ function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, s
     queuedAt: num(row.queued_at),
     heldBy: visibleRunHolder(text(row.held_by), includeSignIn),
     ...(isRetiredRunnerHold(waitReason) ? { waitReasonNote: QUEUE_REASON_WORDS[waitReason] } : {}),
-    ...(row.queued_again == null ? {} : { stoppedNote: QUEUED_AGAIN_WORDS[row.queued_again as QueuedAgain] }),
+    ...(row.queued_again == null ? {} : { stoppedNote: stoppedWords(row.queued_again as QueuedAgain, row.status as string) }),
     waitReason,
     waitingSince: num(row.waiting_since),
     taskQueued: num(row.task_queued),

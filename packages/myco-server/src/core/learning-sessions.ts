@@ -185,7 +185,8 @@ export async function readLearningStatus(db: RelationalStore, now = Date.now(), 
 const quietWords = (minutes: number): string => minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(minutes, 'minute');
 
 /**
- * The status line: what is due, what waits and why, and spend against the day's budget. The last completion and the
+ * The status line: what is due, what waits and why, and spend against the day's budget. It says learning resumes by
+ * itself only where the budget's room is all that is missing. The last completion and the
  * next session's time are instants the reader's own screen words. Sessions closed unlearned (`agedOutSessions`) are history, not waiting work:
  * Health says them once, as a number it formats.
  */
@@ -199,7 +200,7 @@ export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: n
     ...(status.turnsAwaitingCards > 0 || status.state === 'building' ? [`${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized, a whole session together, once it ends or has been quiet for ${quietWords(status.quietMinutes)}`] : []),
     ...(status.partialTurns > 0 ? [`${n(status.partialTurns, 'turn')} summarized from only part of the turn`] : []),
     ...(status.awaitingPublication > 0 ? [`${n(status.awaitingPublication, 'session')} waiting to become readable`] : []),
-    ...(ready && (hold?.by === 'budget' || (spent !== null && budget !== null && spent >= budget.dailyUsd))
+    ...(ready && (hold === null ? spent !== null && budget !== null && spent >= budget.dailyUsd : hold.by === 'budget')
       ? ['learning resumes when the rolling 24 hour budget has room as earlier spending leaves the window'] : []),
     ...(budget === null || spent === null ? [] : [`spent $${spent.toFixed(2)} of $${budget.dailyUsd.toFixed(2)} in the last 24 hours`]),
   ];

@@ -267,14 +267,14 @@ describe('Runner page', () => {
   it('opens from its machine page: its last check-in, how its recent runs went, and each run linked, older runs on request', async () => {
     const notice = 'Cursor was removed from runners because its terminal program was replaced.';
     mount('member', RUNNER, { route: MACHINE, runs: (cursor) => cursor === null
-      ? { runner: { ...facts, retiredHarnessNotices: [notice] }, rows: [ran('run_new', 'running', 1), ran('run_ok', 'worked', 20), ran('run_bad', 'failed', 40)], cursor: 'next' }
+      ? { runner: { ...facts, retiredHarnessNotices: [notice] }, rows: [ran('run_new', 'running', 1), ran('run_waits', 'waiting', 2), ran('run_cut', 'interrupted', 3), ran('run_ok', 'worked', 20), ran('run_bad', 'failed', 40)], cursor: 'next' }
       : { runner: facts, rows: [ran('run_old', 'changed_nothing', 90)], cursor: null } });
     fireEvent.click(await screen.findByRole('link', { name: 'homelab-mini’s check-ins' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'homelab-mini' })).toBeTruthy();
     expect(screen.getByText(/Last checked in just now/)).toBeTruthy();
     expect(screen.getByText(notice)).toBeTruthy();
     expect(screen.getByText(/1 of the last 2 finished runs worked/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Failed/ }).getAttribute('href')).toBe('/p/proj_1/work/runs/run_bad');
+    for (const [name, run] of [[/Failed/, 'run_bad'], [/Waiting to start again/, 'run_waits'], [/Interrupted/, 'run_cut']] as const) expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(`/p/proj_1/work/runs/${run}`);
     fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
     await waitFor(() => expect(screen.getByText(/2 of the last 3 finished runs worked/)).toBeTruthy());
     expect(screen.getByRole('link', { name: /Worked; changed nothing/ }).getAttribute('href')).toBe('/p/proj_1/work/runs/run_old');

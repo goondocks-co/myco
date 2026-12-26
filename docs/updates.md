@@ -53,7 +53,7 @@ Installed runners check for releases and update themselves within their recorded
 
 A runner can work with an older release if the server supports its protocol and stored data format. By itself a runner updates no further than the release its server runs, and follows soon after the server is updated. A machine that runs for several servers follows the oldest one, until its runner has not reached that server for a week. A server that names no release, such as a source build, holds nothing back; a runner that finds it can take no work from such a server goes back to its previous release after five minutes.
 
-When you ask for a release beyond that limit, Myco says so, names the command that updates the server, and changes nothing. To go ahead anyway, add `--ahead-of-server` to `myco runner update` or `myco update`. If the runner needs a newer stored data format or protocol, it waits for the server to be updated before taking work.
+When you ask for a release beyond that limit, or check for one with `--check`, Myco says so, names the command that updates the server, and changes nothing. To go ahead anyway, add `--ahead-of-server` to `myco runner update` or `myco update`. If the runner needs a newer stored data format or protocol, it waits for the server to be updated before taking work.
 
 An installed runner on the same machine keeps updating between runs even when automatic member updates are off.
 

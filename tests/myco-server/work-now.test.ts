@@ -12,6 +12,7 @@ import { offeredHarness } from './helpers/offered-harness.js';
 import worker from '@myco-server-worker/index.js';
 import { machineBlockFor } from '@myco-server-worker/core/machine-settings.js';
 import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
+import { todayProjects } from '@myco-server-worker/db/runs/now.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { taskWords } from '@goondocks/myco-shared/task-words';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
@@ -116,7 +117,7 @@ describe('Myco’s work now', () => {
     h.sqlite.run("UPDATE agent_state SET value=?1 WHERE project_id='proj_1' AND key=?2", [JSON.stringify({ estimate: 3 }), key]);
     expect(await poll(NOW + 1)).toMatchObject({ claimed: false });
     expect((await h.read({ projectId: 'proj_2' }, NOW + 1)).waiting.find(item => item.key === 'budget')?.why)
-      .toBe('The next learning run needs about $3.00, more than the whole daily budget of $2.00. Raise the daily budget under Settings → Agents.');
+      .toBe('The next learning run needs a daily budget of at least $3.00, and the budget is $2.00. An admin can raise it under Settings → Agents.');
     const expiredAt = NOW + PULLED_BUDGET_HOLD_MS + 2;
     expect((await h.read({ projectId: 'proj_2' }, expiredAt)).needsYou).toContainEqual(expect.objectContaining({ key: 'pulled:proj_2:extract-curate' }));
     expect(await poll(expiredAt + 1)).toMatchObject({ claimed: false });
@@ -161,7 +162,7 @@ describe('Myco’s work now', () => {
       what: 'Title and summarize sessions has waited 60 minutes with no machine taking it', why: `One run is due. ${QUEUE_REASON_WORDS.no_runner}`, at: NOW - HOUR, runId: 'run_title', retryAt: null }]);
     expect(byWhat.get('Learn from sessions')).toMatchObject({ projectId: 'proj_1', count: 1, why: 'Waiting until the daily budget has room for this run.', since: NOW - HOUR });
     expect(byWhat.get('Title and summarize sessions')?.why).toBe('No recently seen runner can currently take this work.');
-    expect(byWhat.get('Curate overlapping spores')).toMatchObject({ why: 'Paused: 2 of 2 new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.', nextAt: NOW - 5 * HOUR + 24 * HOUR });
+    expect(byWhat.get('Curate overlapping spores')).toMatchObject({ why: 'Paused: 2 of 2 new curation groups started in the last 24 hours. No recently seen runner can currently take this work.', nextAt: null });
     expect(byWhat.get('Update the code map')).toMatchObject({ why: 'It refreshes every 6 hours, and only in a project that is in use. No session has arrived here for more than 14 days.', nextAt: null });
     expect((await h.read({ all: true })).waiting.filter((item) => item.what === 'Update the code map')).toEqual([]);
     h.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content) VALUES ('proj_1', 's_new', 'm1', 'tok_1', ?, ?, 1)`, [NOW - HOUR, NOW - HOUR]);
@@ -172,6 +173,8 @@ describe('Myco’s work now', () => {
     expect((await map())?.why).toBe('No recently seen runner can currently take this work.');
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,?3,?3)", [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
     expect(await map()).toMatchObject({ why: 'It refreshes every 6 hours. New session material has arrived since the last refresh.', nextAt: NOW - 2 * HOUR + 6 * HOUR });
+    expect((await h.read()).waiting.find((item) => item.key === 'curation:proj_1')).toMatchObject({ nextAt: NOW - 5 * HOUR + 24 * HOUR,
+      why: 'Paused: 2 of 2 new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.' });
     expect(byWhat.size).toBe(4);
   });
 
@@ -207,6 +210,16 @@ describe('Myco’s work now', () => {
     h.sqlite.run("UPDATE agent_runs SET error_code='run_cancelled' WHERE id='title_1'");
     expect((await h.read()).needsYou.filter((item) => item.key.startsWith('failed:'))).toMatchObject([
       { key: 'failed:proj_1:turn-cards', why: 'The agent stopped without reporting what it did. One of its calls was refused.' }]);
+    // A failure of work its Project turned off, or one more than a week old, leaves nothing to act on and puts no Project first.
+    const failing = async () => (await h.read({ all: true })).needsYou.filter((item) => item.key.startsWith('failed:')).map((item) => item.key);
+    const first = async () => (await todayProjects(h.fixture.db, { kind: 'unrestricted' }, NOW - 7 * 24 * HOUR)).read[0];
+    h.sqlite.run("UPDATE projects SET created_at=? WHERE project_id='proj_2'", [NOW]);
+    expect([await failing(), await first()]).toEqual([['failed:proj_1:turn-cards'], 'proj_1']);
+    h.sqlite.run("INSERT INTO project_capabilities VALUES('proj_1','vault_evolution',0,1,'fixture')");
+    expect([await failing(), await first()]).toEqual([[], 'proj_2']);
+    h.sqlite.run('DELETE FROM project_capabilities');
+    h.sqlite.run("UPDATE agent_runs SET started_at=?1,queued_at=?1 WHERE id='cards_1'", [NOW - 8 * 24 * HOUR]);
+    expect([await failing(), await first()]).toEqual([[], 'proj_2']);
   });
 
   it('lists a failing curation group with its refusal and when Myco tries again, and drops it once decided', async () => {
@@ -229,6 +242,7 @@ describe('Myco’s work now', () => {
 
   it('keeps scheduled curation failures unresolved across completed and failed previews', async () => {
     const h = harness();
+    h.sqlite.run("INSERT INTO project_capabilities VALUES ('proj_1','spore_curation',1,1,'fixture')");
     h.run('proj_1', 'scheduled_failed', 'curate-spores', 'failed', NOW - HOUR);
     h.run('proj_1', 'preview_ok', 'curate-spores', 'completed', NOW - MINUTE);
     h.run('proj_1', 'preview_failed', 'curate-spores', 'failed', NOW);
@@ -285,7 +299,15 @@ describe('Myco’s work now', () => {
     expect((await h.read()).waiting.find((item) => item.key === 'budget')).toMatchObject({ projectId: null, what: 'Automatic work',
       why: 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
     h.sqlite.run(`UPDATE agent_runs SET run_context = json_object('budgetEstimateUsd', 500) WHERE id = 'run_held'`);
-    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learning run needs about \$500\.00, more than the whole daily budget of \$[0-9.]+\. Raise the daily budget under Settings → Agents\.$/);
+    expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learning run needs a daily budget of at least \$500\.00, and the budget is \$[0-9.]+\. An admin can raise it under Settings → Agents\.$/);
+    // The queued run says the same; a member is told that it waits and who can see why, and no amount.
+    const { waiting } = await h.read();
+    const own = (items: typeof waiting) => items.find(item => item.key.startsWith('queued:'))?.why;
+    expect(own(waiting)).toBe(waiting.find(item => item.key === 'budget')!.why);
+    const everywhere = { kind: 'unrestricted' } as const;
+    const member = await readWorkNow(h.fixture.serverEnv as never, everywhere, everywhere, NOW, false);
+    expect(own(member.waiting)).toBe('Waiting on the work budget. An admin can see why under Settings → Agents.');
+    expect(JSON.stringify(member)).not.toContain('$');
   });
 
   it('shows a project’s due learning in its own scope, by the same status line as every project', async () => {
@@ -343,7 +365,9 @@ describe('Myco’s work now', () => {
     const answer = await h.read();
     expect(answer.needsYou).toMatchObject([{ key: 'curation-group:proj_1:g', what: 'A curation group failed once',
       why: 'Not saved: agent_line is 171 characters; the limit is 158.', retryAt: NOW + HOUR }]);
-    expect(answer.waiting.find((item) => item.what === 'Curate overlapping spores')?.why).toBe('A group of overlapping spores is due; it starts when the server next checks, inside the daily budget.');
+    expect(answer.waiting.find((item) => item.what === 'Curate overlapping spores')?.why).toBe('A group of overlapping spores is due. No recently seen runner can currently take this work.');
+    h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,?3,?3)", [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
+    expect((await h.read()).waiting.find((item) => item.what === 'Curate overlapping spores')?.why).toBe('A group of overlapping spores is due; it starts when the server next checks, inside the daily budget.');
   });
 
   it('moves its knowledge mark when a spore is edited or retired, and its recovery mark as a backup advances', async () => {
@@ -467,10 +491,11 @@ describe('Myco’s work now', () => {
     const h = harness();
     h.run('proj_1', 'failure', 'extract-curate', 'failed', NOW - HOUR);
     h.sqlite.run("UPDATE agent_runs SET error_code='task_start_failed' WHERE id='failure'");
+    expect((await h.read()).needsYou).toMatchObject([{ runId: 'failure', why: 'The machine could not start the task.' }]);
     h.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [NOW]);
     const own = await h.read();
     expect(own.projects).toEqual({ read: 1, total: 1, hasMore: false, cursor: null });
-    expect(own.needsYou).toMatchObject([{ runId: 'failure', why: 'The machine could not start the task.' }]);
+    expect(own.needsYou, 'an archived Project takes no work, so nothing there needs anyone').toEqual([]);
     expect(await h.read({ all: true })).toMatchObject({ needsYou: [], projects: { total: 1 } });
   });
 

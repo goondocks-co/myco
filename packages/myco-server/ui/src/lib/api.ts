@@ -205,7 +205,7 @@ export interface StatusResponse {
   learning?: {
     line: string; lastCompleted?: { at: number; reason: string } | null;
     /** Sessions ready to learn from and turns waiting for a summary; `building` while the counts catch up, when each is a lower bound. */
-    dueSessions?: number; turnsAwaitingCards?: number; state?: 'ready' | 'building';
+    dueSessions?: number; turnsAwaitingCards?: number; readyProjects?: number; state?: 'ready' | 'building';
     /** Sessions closed without being learned: a record of the past, not work waiting. */
     agedOutSessions?: number;
     /** Whether Myco learns by itself, and whether something holds what waits now; `line` says which. */

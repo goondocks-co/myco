@@ -18,6 +18,7 @@ import { resolveMycoPackageCheck } from '@myco/upgrade/checker.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { withRunnerUpdateState } from '@myco/runner/update.js';
+import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
 import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
@@ -131,6 +132,31 @@ it('check reports only, never stages, adopts or refreshes, and stores a channel-
   expect(readUpdateNotice(home, '2.0.0-alpha.2')).toContain('2.0.0-alpha.3');
   expect(readUpdateNotice(home, '2.0.0-alpha.3')).toBeNull();
   expect(readUpdateNotice(home, '2.0.0-alpha.2', Date.now() + 25 * 60 * 60 * 1000)).toBeNull();
+});
+it('a check and the update give one answer, in one set of words, where a server holds the release back', async () => {
+  const [from, to, serverUrl] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://server.invalid'];
+  installedBinary(from);
+  withRunnerUpdateState(home, state => { state.servers = { [serverUrl]: { release: from, schema: 1, target: 'local' } }; });
+  await withRunnerLock(serverUrl, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  const forbidden = async () => { throw new Error('a held release reached the install'); };
+  const offered = [{ tag_name: `myco/v${to}`, prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }];
+  const said = async (...flags: string[]) => {
+    output.length = 0;
+    await run(flags, { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, probeVersion: file => fs.readFileSync(file, 'utf8'),
+      fetch: globalFetchDouble(async () => Response.json(offered)), fetchReleases: async () => offered, stageBinary: forbidden, placeBinary: forbidden });
+    return output.join('\n');
+  };
+  for (const flags of [[], [to]]) {
+    const words = /update failed \((.+)\)\.$/m.exec(await said(...flags))![1]!;
+    expect(words).toContain(`Myco ${to} is newer than ${serverUrl}, which runs ${from}.`);
+    expect(readUpdateNotice(home, from)).toBeNull();
+    const checked = await said('--check', ...flags);
+    expect(checked).toContain(words);
+    expect(checked).not.toMatch(/Update available|to apply|up to date/);
+    expect(readUpdateNotice(home, from)).toBeNull();
+  }
+  expect(await said('--check', '--ahead-of-server')).toContain('Run `myco update --ahead-of-server` to apply.');
+  expect(readUpdateNotice(home, from), 'what only a person going ahead may install is advised to no one').toBeNull();
 });
 it('never stages an older channel-selected target', async () => {
   let staged = false;

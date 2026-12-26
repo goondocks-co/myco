@@ -383,10 +383,10 @@ describe('the session reading page', () => {
 
   const OUTCOME = {
     runs: [
-      { runId: 'run_a2c4e6f801', task: 'extract-curate', status: 'completed', startedAt: NOW - 50 * MINUTE, completedAt: NOW - 42 * MINUTE, readAt: NOW - 49 * MINUTE, target: false, titled: false, spores: 2 },
-      { runId: 'run_4f1c9a2e7b', task: 'extract-curate', status: 'failed', startedAt: NOW - 70 * MINUTE, completedAt: NOW - 64 * MINUTE, readAt: null, target: false, titled: false, spores: 1 },
-      { runId: 'run_7d1e2f3b51', task: 'title-summary', status: 'completed', startedAt: NOW - 80 * MINUTE, completedAt: NOW - 79 * MINUTE, readAt: NOW - 80 * MINUTE, target: true, titled: true, spores: 0 },
-      { runId: 'run_0ld7171e00', task: 'title-summary', status: 'completed', startedAt: NOW - 3 * DAY, completedAt: NOW - 3 * DAY + MINUTE, readAt: null, target: true, titled: false, spores: 0 },
+      { runId: 'run_a2c4e6f801', task: 'extract-curate', status: 'completed', result: 'produced', startedAt: NOW - 50 * MINUTE, completedAt: NOW - 42 * MINUTE, readAt: NOW - 49 * MINUTE, target: false, titled: false, spores: 2 },
+      { runId: 'run_4f1c9a2e7b', task: 'extract-curate', status: 'failed', result: 'failed_with_output', startedAt: NOW - 70 * MINUTE, completedAt: NOW - 64 * MINUTE, readAt: null, target: false, titled: false, spores: 1 },
+      { runId: 'run_7d1e2f3b51', task: 'title-summary', status: 'completed', result: 'produced', startedAt: NOW - 80 * MINUTE, completedAt: NOW - 79 * MINUTE, readAt: NOW - 80 * MINUTE, target: true, titled: true, spores: 0 },
+      { runId: 'run_0ld7171e00', task: 'title-summary', status: 'completed', result: 'unchanged', startedAt: NOW - 3 * DAY, completedAt: NOW - 3 * DAY + MINUTE, readAt: null, target: true, titled: false, spores: 0 },
     ],
     spores: { total: 12, items: [
       { id: 'sp1', observationType: 'gotcha', status: 'active', agentLine: 'A reserved test port races the ephemeral fallback.', sessionId: 's1', createdAt: NOW - 42 * MINUTE, runId: 'run_a2c4e6f801' },
@@ -755,6 +755,15 @@ describe('the session reading page', () => {
     expect(outcome.textContent).toContain('No record of what 2 of these runs read.');
     expect(within(runs[3]!).getByRole('link').getAttribute('href')).toBe('/p/x/work/runs/run_0ld7171e00');
     expect(rawIdsInPage()).toEqual([]);
+    cleanup();
+
+    const learn = OUTCOME.runs[0]!;
+    const standings = [['completed', 'unchanged'], ['failed', 'failed'], ['failed', 'cancelled'], ['skipped', 'interrupted'], ['queued', null], ['running', null], ['skipped', null]] as const;
+    server(routes({ '/api/projects/x/sessions/s1': () => detail({}, { outcome: { ...OUTCOME, runs: standings.map(([status, result], index) => ({ ...learn, runId: `run_${index}`, status, result, spores: 0 })) } }) }));
+    mount('/p/x/sessions/s1?about=1');
+    const lines = within(await screen.findByRole('list', { name: 'Myco’s work on this session' })).getAllByRole('listitem').map((li) => li.firstElementChild!.textContent);
+    expect(lines).toEqual(['Myco learned nothing new from it', 'Myco couldn’t learn from itFailed', 'Myco was asked to learn from itCancelled', 'Myco was asked to learn from itInterrupted',
+      'Myco was asked to learn from itWaiting to start', 'Myco was asked to learn from itRunning now', 'Myco was asked to learn from itHeld off']);
   });
 
   it('says nothing came of a session yet, and why, whether it is open or ended', async () => {

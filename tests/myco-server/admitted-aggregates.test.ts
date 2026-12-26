@@ -106,7 +106,7 @@ const aggregates = (f: Fixture, admitted: AdmittedProjects): Record<string, () =
     'spore total of a session': () => sporeTotal(db, admitted, { sessionId: 'a0' }),
     'plan totals': () => planStatusTotals(db, admitted),
     work: () => readWork(db, admitted, NOW - 7 * DAY, NOW + 1, undefined, NOW),
-    'Projects on Today': () => todayProjects(db, admitted),
+    'Projects on Today': () => todayProjects(db, admitted, 0),
     'running now': () => todayRunning(db, admitted),
     'queue heads': () => todayQueued(db, admitted),
     'hours and waits': () => readRunHours(db, admitted, 'day', NOW),

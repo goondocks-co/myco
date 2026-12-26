@@ -251,13 +251,14 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   if (checkOnly) {
     const status = await update.check(selection);
     const recordedChannel = update.statusPayload().channel;
-    if (recordedChannel !== null && selection.targetVersion === undefined
+    if (recordedChannel !== null && selection.targetVersion === undefined && !selection.aheadOfServer
       && (selection.channel === undefined || selection.channel === recordedChannel)) {
       recordUpdateCheck(home, recordedChannel, status.currentVersion, status.latestVersion);
     }
-    out(`${status.currentVersion} (${status.channel ?? 'channel unavailable'}): ${status.latestVersion === null || status.latestVersion === status.currentVersion ? 'no newer release' : `update available: ${status.latestVersion}`}`);
+    const held = deps.sourceArtifact ? undefined : status.held;
+    if (held === undefined) out(`${status.currentVersion} (${status.channel ?? 'channel unavailable'}): ${status.latestVersion === null || status.latestVersion === status.currentVersion ? 'no newer release' : `update available: ${status.latestVersion}`}`);
     summary('check only', status);
-    await saidHeld(update, deps, selection);
+    if (held !== undefined) out(held);
     return status.channel !== null;
   }
   const lockDir = deps.lockDir ?? workerLockDir(deps.home);

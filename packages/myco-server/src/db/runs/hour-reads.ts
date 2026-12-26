@@ -10,12 +10,10 @@ import { admittedPageSql, admittedStatement, bindAdmitted, seekBefore } from '..
 import { slottedRead } from '../slotted-read.js';
 import { runNotRetiring } from './evidence-schema.js';
 import { RUN_CANCELLED } from '@goondocks/myco-shared/run-control';
-import { readResult, type RunResult as OutputResult, type StoredRunResult } from './run-output.js';
+import { readResult, type RunEnding, type StoredRunResult } from './run-output.js';
 import { FACT_FILTERS, RUN_HOUR_PROJECTION, type FactFilter } from './run-hours.js';
 import { contactHourReads } from '../runners/contact-hours.js';
 import { waitHourReads } from './wait-hours.js';
-
-export type RunResult = OutputResult | 'interrupted';
 
 /** One hour's count for one Project-less combination of task, runner, agent, result and error code. */
 export interface RunHourRow { hour: number; task: string; runner_id: string; harness: string; result: StoredRunResult | 'interrupted'; error_code: string; runs: number; wait_ms: number }
@@ -57,7 +55,7 @@ export interface EndedRunCursor { completedAt: number; projectId: string; runId:
 export interface EndedRunRow {
   dry_run: number;
   runner_payer: string | null; runner_fallback_reason: string | null; runner_secret_slot: string | null; login_name: string | null; login_pays: string | null; fallback_run_id: string | null;
-  project_id: string; project_name: string | null; id: string; task: string; result: RunResult; error_code: string;
+  project_id: string; project_name: string | null; id: string; task: string; result: RunEnding; error_code: string;
   harness: string; model: string | null; runner_id: string; runner_name: string | null; queued_at: number | null; started_at: number | null; completed_at: number;
 }
 

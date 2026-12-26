@@ -84,7 +84,7 @@ if (args[0] === 'prepare') {
   try {
     await update(args.slice(1), {
       home, currentVersion: FIXTURE_VERSION,
-      resolveRefs: channel => resolveMycoBinaryUpdateRefs(channel, { fetchReleases: async () => releases(), targetTriple: resolveTargetTriple }, FIXTURE_VERSION),
+      resolveRefs: async channel => (await resolveMycoBinaryUpdateRefs(channel, { fetchReleases: async () => releases(), targetTriple: resolveTargetTriple }, FIXTURE_VERSION)).refs,
       checkFn: (current, channel, installed) => resolveMycoPackageCheck(current, channel, installed, releaseFetch),
       stageDeps,
       runnerServiceInstalled: () => workerServiceInstalled({ ...runnerDeps, serverUrl, executor: 'runner' }),

@@ -17,7 +17,7 @@ import { sessions_listProjects as listProjects } from '../read/catalog/sessions.
 import type { AdmittedProjects, MachineScope } from '../read/scope.js';
 import { readFleetProjection } from '../db/runs/fleet.js';
 import { learnsByItself } from '../db/learning/state.js';
-import { nextLearningTask, pulledWorkHold } from '../read/work-holds.js';
+import { holdReader, nextLearningTask, pulledWorkHold } from '../read/work-holds.js';
 import { CONTACT_RECENT_MS } from './worker-contacts.js';
 import { captureRecency } from '../read/capture.js';
 import { provisionedHarnessHealth } from './harness-health.js';
@@ -86,11 +86,11 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
   const publishFailure = metadata === undefined ? undefined
     : await forAdmin('document_publish_failed', async () => documentPublishFailureFinding(metadata.documentPublishFailure, now));
   const publicationStopped = await forAdmin('document_publication_stopped', () => documentPublicationStoppedFinding(env.db));
-  const budget=await forAdmin('budget',()=>readBudgetStatus(env.db,now));
+  const holds=holdReader(env,{now,includeSignIn:true,fleet:workerFacts?.fleet});
+  const budget=await forAdmin('budget',async()=>readBudgetStatus(env.db,now,await holds.budget()));
   const learning=await forAdmin('learning',async()=>{
     const status=await readLearningStatus(env.db,now);
-    const hold = workerFacts !== undefined && (status.dueSessions > 0 || status.turnsAwaitingCards > 0)
-      ? await pulledWorkHold(env, nextLearningTask(status), { now, includeSignIn: true, fleet: workerFacts.fleet }) : null;
+    const hold = status.dueSessions > 0 || status.turnsAwaitingCards > 0 ? await pulledWorkHold(nextLearningTask(status), holds) : null;
     return {...status,automatic:await learnsByItself(env.db),held:hold!==null,line:learningStatusLine(status,budget??null,hold)};
   });
   const documents=await forAdmin('documents',()=>readDocumentStatus(env.db));

@@ -252,8 +252,10 @@ describe('one server product, two deployment targets', () => {
         expect(await wake(75 * SECOND)).toEqual(outage(0, MINUTE));
         // Ten quiet minutes and a store that still fails: the wake that tries it is a failure too.
         expect(await wake(12 * MINUTE)).toEqual(outage(0, 12 * MINUTE));
+        // A failure too soon after that one to be counted still keeps the quiet ten minutes from passing.
+        expect(await upload(12 * MINUTE + 50 * SECOND)).toBe(503);
         works(true);
-        expect(await wake(20 * MINUTE)).toEqual(outage(0, 12 * MINUTE));
+        expect(await wake(22 * MINUTE + 30 * SECOND)).toEqual(outage(0, 12 * MINUTE));
         // No session is sent, and the next check alone finds that storing works. It leaves no file.
         expect({ name, said: await wake(23 * MINUTE), left: (await env.blobs.list({ limit: 9 })).objects.filter(({ key }) => key.startsWith('checks/')) }).toEqual({ name, said: [], left: [] });
 

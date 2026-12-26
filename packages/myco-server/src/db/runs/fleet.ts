@@ -3,29 +3,31 @@ import type { AdmittedProjects } from '../../read/scope.js';
 import { offersAgentInstalled, runnerOwnSignInReady, type FleetQueue, type QueueReason } from '@goondocks/myco-shared/runner-fleet';
 import { agentSignedOut, credentialHoldReason, credentialHoldSlot, holdAgent } from '@goondocks/myco-shared/run-holds';
 import type { ServerEnv } from '../../core/adapters.js';
-import { availableRunners, readWorkerFleet, rowReport, type Judged, type WorkerFleetRow } from '../../core/worker-contacts.js';
-import { availableLogin, claimSettings, pinnedRetiredHold, previewSelection } from '../../core/worker-selection.js';
+import { availableRunners, readWorkerFleet, rowReport, type WorkerFleetRow } from '../../core/worker-contacts.js';
+import { availableLogin, CLAIM_SETTING_LEAVES, pinnedRetiredHold, previewSelection } from '../../core/worker-selection.js';
 import { sealedLoginUsable } from '../../core/secrets.js';
-import { readAgentLists } from '../agents/lists.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
 import { read, readSet } from '../index.js';
+import { once } from '../../core/once.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
-import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
+import { dispatchLimits, heldBy, LIMIT_LEAVES, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
 import { applyAgentStandings, automaticWork, memberRunner } from '../../core/agent-standing.js';
 import { titlesNeedAgent } from '../../core/completion/quick-jobs-route.js';
-import { runnerModelLists } from '../../core/model-catalogs.js';
+import { settingTexts } from '../../core/settings.js';
+import { readJudged } from '../../core/fleet-execution.js';
 
 /**
- * What one request judges the fleet by, read once: the lists, each runner's models and whether each login can be used.
+ * What one request judges the fleet by, each read once and only when asked for: the lists, each runner's models, the
+ * settings, the limits and whether each login can be used.
  * `includeSignIn` says whether its reader may be told of logins; it never changes the answer itself.
  */
 export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now()) {
   // Only an administrator's read opens a sealed value; any other goes by its record.
   const login = availableLogin(includeSignIn ? sealedLoginUsable(env.db, env.wrappingKey) : undefined);
-  let judged: Promise<Judged> | undefined;
-  return { includeSignIn, login, judged: () => judged ??= Promise.all([readAgentLists(env.db, now), runnerModelLists(env.db, now)]).then(([lists, models]) => ({ lists, models, now })) };
+  const settings = once(() => settingTexts(env.db, [...CLAIM_SETTING_LEAVES, ...Object.values(LIMIT_LEAVES)]));
+  return { includeSignIn, login, judged: once(() => readJudged(env, now)), settings, limits: async () => dispatchLimits(env, await settings()) };
 }
 export type FleetSelection = ReturnType<typeof fleetSelectionContext>;
 
@@ -88,25 +90,48 @@ async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly
   return { reason };
 }
 
+type FleetExecution = Awaited<ReturnType<typeof previewFleet>>['executions'][number];
+
+/** The current wait of each task it is asked for. */
+export type FleetWaiter = (tasks: readonly (string | null)[]) => Promise<Map<string | null, { reason: QueueReason; observedAt: number }>>;
+
 /**
- * The current wait for each queued task, by the same rule the queue and the claim decide by: one fleet read serves
- * every task named. A fleet already read for this answer is passed as `fleet`. A read that fails answers every task
- * `unavailable`, never a guess.
+ * The current wait for each task, and what each runner's claim would run one under, busy runners included, by the same
+ * rule the queue and the claim decide by. One answer reads the fleet, the settings and the limits once, and judges each task
+ * once, however often it asks. A fleet already read for this answer is passed as `fleet`. A read that fails answers
+ * every task asked for `unavailable` and names no runner, never a guess.
  */
-export async function fleetWaits(env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean,
-  fleet?: readonly WorkerFleetRow[]): Promise<Map<string | null, { reason: QueueReason; observedAt: number }>> {
-  const waits = new Map<string | null, { reason: QueueReason; observedAt: number }>();
-  if (tasks.length === 0) return waits;
-  try {
-    const selection = fleetSelectionContext(env, includeSignIn, now);
-    const [rows, settings, limits] = await Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), claimSettings(env), readDispatchLimits(env)]);
-    for (const task of new Set(tasks)) waits.set(task, { reason: task === null ? 'unavailable' : await fleetTaskReason(env, task, rows, now, settings, limits, undefined, selection), observedAt: now });
-  } catch (error) {
-    emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
-    for (const task of new Set(tasks)) waits.set(task, { reason: 'unavailable', observedAt: now });
-  }
-  return waits;
+export function fleetReader(env: ServerEnv, now: number, selection: FleetSelection, fleet?: readonly WorkerFleetRow[]): { waits: FleetWaiter; takers: (task: string) => Promise<ReadonlyMap<string, FleetExecution>> } {
+  const facts = once(() => Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), selection.settings(), selection.limits()]));
+  const judged = new Map<string | null, QueueReason>([[null, 'unavailable']]);
+  const takers = async (task: string): Promise<ReadonlyMap<string, FleetExecution>> => {
+    try {
+      const [rows, settings] = await facts();
+      return new Map((await previewFleet(env, task, rows, settings, true, selection)).executions.flatMap(execution => execution.credentialIds.map(id => [id, execution] as const)));
+    } catch (error) {
+      emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
+      return new Map();
+    }
+  };
+  const waits: FleetWaiter = async tasks => {
+    const asked = [...new Set(tasks)];
+    try {
+      for (const task of asked) {
+        if (task === null || judged.has(task)) continue;
+        const [rows, settings, limits] = await facts();
+        judged.set(task, await fleetTaskReason(env, task, rows, now, settings, limits, undefined, selection));
+      }
+      return new Map(asked.map(task => [task, { reason: judged.get(task)!, observedAt: now }]));
+    } catch (error) {
+      emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
+      return new Map(asked.map(task => [task, { reason: 'unavailable', observedAt: now }]));
+    }
+  };
+  return { waits, takers };
 }
+
+/** The current wait for each task named, for an answer that asks once. */
+export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetReader(env, now, fleetSelectionContext(env, includeSignIn, now)).waits(tasks);
 
 const queuedHeads = read<[], { projectId: string; task: string; count: number; oldest: number | null; id: string }>({
   name: 'runs.fleetQueueHeads', sql: `SELECT project_id AS projectId,task,queued_count AS count,oldest_queued_at AS oldest,oldest_run_id AS id FROM task_runtime WHERE queued_count>0`,
@@ -120,7 +145,7 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
       nativeNeedsRunner: queued && env.platform?.name === 'bun' && !fleet.some(row => row.runner?.state === 'enabled') };
   }
   const [[groups], settings, limits] = await Promise.all([
-    readSet(env.db, queuedHeads.bind()), claimSettings(env), readDispatchLimits(env),
+    readSet(env.db, queuedHeads.bind()), selection.settings(), selection.limits(),
   ]);
   const reasons = new Map<string, FleetQueue['reasons'][number]>();
   let oldestAt: number | null = null;
@@ -139,7 +164,7 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
 
 /** Each runner's standing for each kind of agent work, from the evaluator the claim uses, with the readiness it decides. Who pays is set only where the selection may tell it. */
 export async function applyFleetStanding(env: ServerEnv, fleet: readonly WorkerFleetRow[], now: number, selection = fleetSelectionContext(env, false, now)): Promise<void> {
-  const [settings, judged, titles] = await Promise.all([claimSettings(env), selection.judged(), titlesNeedAgent(env.db, env.platform.name)]);
+  const [settings, judged, titles] = await Promise.all([selection.settings(), selection.judged(), titlesNeedAgent(env.db, env.platform.name)]);
   await applyAgentStandings(fleet, automaticWork(titles), settings, selection.login, judged, selection.includeSignIn);
 }
 

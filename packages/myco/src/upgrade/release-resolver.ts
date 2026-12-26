@@ -17,6 +17,7 @@
  * `release-assets` stays pure; the single `fetch` lives here.
  */
 
+import semver from 'semver';
 import { isV2Version } from '../../scripts/release-policy.mjs';
 
 import {
@@ -26,9 +27,10 @@ import {
   resolveAssetRefs,
   resolveTargetTriple,
   assetName,
-  type AssetRefs,
   type GitHubRelease,
 } from './release-assets.js';
+import { chooseRelease, type ReleaseRefs } from './release-choice.js';
+import type { ServedBound } from '../runner/served-release.js';
 import { getPluginVersion } from '../version.js';
 export type ReleaseFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 import type { ReleaseChannel } from '../constants/update.js';
@@ -78,28 +80,26 @@ export const DEFAULT_RELEASE_RESOLVER_DEPS: MycoReleaseResolverDeps = {
 /**
  * Resolve the binary-update refs for the given channel + this machine.
  *
- * Returns null when no release matches the channel (e.g. a stable channel
+ * Answers no refs when no release matches the channel (e.g. a stable channel
  * against a beta-only repo) or the resolved release has no asset for this
- * platform. Throws only on a hard fetch/triple failure the caller should
+ * platform, and names the release a server in `bounds` holds back. Throws only on a hard fetch/triple failure the caller should
  * surface (offline, rate-limited, unsupported platform).
  */
 export async function resolveMycoBinaryUpdateRefs(
   channel: ReleaseChannel,
   deps: MycoReleaseResolverDeps = DEFAULT_RELEASE_RESOLVER_DEPS,
   currentVersion: string = getPluginVersion(),
-): Promise<AssetRefs | null> {
+  bounds: readonly ServedBound[] = [],
+): Promise<ReleaseRefs> {
   const releases = await deps.fetchReleases();
   const triple = deps.targetTriple();
   const isV2 = isV2Version(currentVersion);
-  const release = pickRelease(releases, channel, {
-    asset: isV2 ? assetName(triple) : undefined, currentVersion: isV2 ? currentVersion : undefined,
-    minimumMajor: isV2 ? 2 : 1, maximumMajor: isV2 ? undefined : 1,
-  });
+  const { release, ...held } = chooseRelease(releases, { channel, currentVersion, triple, bounds });
   if (!release) {
     const candidate = pickRelease(releases, channel, { asset: assetName(triple), minimumMajor: isV2 ? 2 : 1, maximumMajor: isV2 ? undefined : 1 });
-    if (candidate && isV2) console.warn(`Newest eligible ${channel} release ${candidate.tag_name.slice(6)} is older than installed ${currentVersion}; staying put.`);
-    return null;
+    if (candidate && isV2 && semver.lt(candidate.tag_name.slice(6), currentVersion)) console.warn(`Newest eligible ${channel} release ${candidate.tag_name.slice(6)} is older than installed ${currentVersion}; staying put.`);
+    return { refs: null, ...held };
   }
-  return resolveAssetRefs(release, triple);
+  return { refs: resolveAssetRefs(release, triple), ...held };
 }
 

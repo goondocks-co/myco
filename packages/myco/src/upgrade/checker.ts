@@ -22,6 +22,8 @@ import type { ReleaseChannel, UpdatePackageId } from '../constants/update.js';
 import { NPM_PACKAGE_NAME } from '../constants/update.js';
 import semver from 'semver';
 import { fetchMycoReleases, type ReleaseFetch } from './release-resolver.js';
+import { chooseRelease, type HeldRelease } from './release-choice.js';
+import type { ServedBound } from '../runner/served-release.js';
 
 // ---------------------------------------------------------------------------
 // Public types (re-exported for consumer convenience)
@@ -50,6 +52,8 @@ export interface PackageCheckResult {
   revert_available: boolean;
   /** An eligible remote release is older than this running build. */
   staying_put?: boolean;
+  /** The newer release a server this machine's runner works for holds back, where there is nothing else to install. */
+  held?: HeldRelease;
 }
 
 // ---------------------------------------------------------------------------
@@ -81,6 +85,7 @@ function isPrerelease(version: string): boolean {
  * - `installedVersion` — recorded installation version (may differ
  *                        from the running binary for the managed-binary path)
  * - `fetchFn`          — injectable fetch (defaults to global fetch; tests mock it)
+ * - `bounds`           — the servers this machine's release may not run ahead of
  *
  * Returns the raw `PackageCheckResult` for the `myco` package. The caller
  * (shim or Task 7 api/upgrade.ts) assembles the composite CheckResult.
@@ -93,17 +98,20 @@ export async function resolveMycoPackageCheck(
   channel: ReleaseChannel,
   installedVersion: string | null,
   fetchFn: ReleaseFetch = globalThis.fetch,
+  bounds: readonly ServedBound[] = [],
 ): Promise<PackageCheckResult> {
   const releases = await fetchMycoReleases(fetchFn);
   const isV2 = isV2Version(currentVersion);
   const lineReleases = isV2 ? releases : releases.filter(r => (semver.parse(r.tag_name.replace(/^myco\/v/, ''))?.major ?? 0) < 2);
   if (isV2) {
-    const asset = assetName(resolveTargetTriple());
+    const triple = resolveTargetTriple();
+    const asset = assetName(triple);
     const version = (r: GitHubRelease | null) => r?.tag_name.slice(6) ?? null;
     const latestStable = version(pickRelease(lineReleases, 'stable', { minimumMajor: 2, asset }));
     const latestBeta = version(pickRelease(lineReleases, 'beta', { minimumMajor: 2, asset }));
     const candidate = version(pickRelease(lineReleases, channel, { minimumMajor: 2, asset }));
-    const target = version(pickRelease(lineReleases, channel, { minimumMajor: 2, asset, currentVersion }));
+    const { release, held } = chooseRelease(lineReleases, { channel, currentVersion, triple, bounds });
+    const target = version(release);
     return {
       id: 'myco', display_name: 'Myco', package_name: NPM_PACKAGE_NAME,
       installed: installedVersion !== null, installed_version: installedVersion,
@@ -112,6 +120,7 @@ export async function resolveMycoPackageCheck(
         && semver.valid(installedVersion) !== null && semver.gt(target, installedVersion),
       revert_available: false,
       staying_put: candidate !== null && semver.lt(candidate, currentVersion),
+      ...(held === undefined ? {} : { held }),
     };
   }
   const { latest_stable, latest_beta } = resolveMycoVersions(lineReleases);

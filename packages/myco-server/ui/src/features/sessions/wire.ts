@@ -56,6 +56,8 @@ export interface SessionRun {
   runId: string;
   task: string | null;
   status: string;
+  /** What the run came to, as Runs says it; null while it waits or runs, and for one Myco held off. */
+  result: 'produced' | 'unchanged' | 'failed' | 'failed_with_output' | 'cancelled' | 'interrupted' | null;
   startedAt: number | null;
   completedAt: number | null;
   /** When the run first read the session; null when the Deployment holds no record of its reading it, which is not the same as its reading nothing. */

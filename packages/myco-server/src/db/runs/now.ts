@@ -16,21 +16,21 @@ const NOW_RUNNING_MAX = 20;
 export interface ProjectCursor { priority: number; activity: number; projectId: string }
 type Row = Record<string, unknown>;
 /**
- * Each admitted Project once, with whether work of it is running or failing unresolved (priority) and its latest
+ * Each admitted Project once, with whether work of it is running or failing unresolved since {since} (priority) and its latest
  * listed session's receipt (activity), after the cursor, at most a page and one more.
  */
 const projects = admittedStatement<{ project_id: string; priority: number; activity: number }>('runs.todayProjects', `SELECT * FROM (SELECT p.project_id,CASE WHEN EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_project_live
       WHERE r.project_id=p.project_id AND r.${IN_FLIGHT_RUN_STATUSES})
     OR EXISTS(SELECT 1 FROM json_each('${JSON.stringify(WORK_TASKS)}') t
-      WHERE EXISTS(SELECT 1 FROM (${unresolvedFailureRows('p.project_id', 't.value')}))) THEN 1 ELSE 0 END AS priority,
+      WHERE EXISTS(SELECT 1 FROM (${unresolvedFailureRows('p.project_id', 't.value', '{since}')}))) THEN 1 ELSE 0 END AS priority,
     COALESCE((${latestListedSessionReceipt('p.project_id')}),p.created_at) AS activity
     FROM v CROSS JOIN projects p ON p.project_id=v.project_id)
   WHERE {priority} IS NULL OR priority<{priority} OR (priority={priority} AND (activity<{activity} OR (activity={activity} AND project_id>{after})))
   ORDER BY priority DESC,activity DESC,project_id LIMIT ${NOW_PROJECTS_MAX + 1}`);
 const projectTotal = admittedStatement<{ n: number }>('runs.todayProjectTotal', 'SELECT COUNT(*) AS n FROM v');
-export async function todayProjects(db: RelationalStore, admitted: AdmittedProjects, cursor: ProjectCursor | null = null) {
+export async function todayProjects(db: RelationalStore, admitted: AdmittedProjects, failingSince: number, cursor: ProjectCursor | null = null) {
   const [rows, total] = await readSet(db, bindAdmitted(projects, admitted, {
-    priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }), bindAdmitted(projectTotal, admitted));
+    since: failingSince, priority: cursor?.priority ?? null, activity: cursor?.activity ?? null, after: cursor?.projectId ?? null }), bindAdmitted(projectTotal, admitted));
   const page = rows.slice(0, NOW_PROJECTS_MAX);
   const last = page.at(-1);
   const hasMore = rows.length > NOW_PROJECTS_MAX;

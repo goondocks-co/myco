@@ -1,4 +1,4 @@
-import { nextLearningTask, pulledWorkHold } from './work-holds.js';
+import { anyBudgetHold, holdReader, nextLearningTask, pulledWorkHold, queuedBudgetHold, type HoldReader } from './work-holds.js';
 import { count } from '@goondocks/myco-shared/count-words';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
@@ -8,8 +8,6 @@ import { failureReasons, unresolvedFailures } from '../db/runs/outcomes.js';
 import { WORK_TASKS } from '../db/runs/run-output.js';
 import { unclaimedDue } from '../db/runs/unclaimed.js';
 import { readPulledWaiting } from './pulled-waiting.js';
-import { currentPulledBudgetHold } from '../db/runs/pulled-budget-hold.js';
-import { pulledStages } from '../core/pulled-stages.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
 import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
 import { serverUpdateChanges } from '../db/server-updates/requests.js';
@@ -17,7 +15,7 @@ import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { heldRun, QUEUE_REASON_WORDS, type QueueReason } from '@goondocks/myco-shared/runner-fleet';
-import { queuedRunSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
+import { queuedRunSentence, visibleRunHolder, type HeldBy } from '@goondocks/myco-shared/run-holds';
 import { stepWords } from '@goondocks/myco-shared/step-words';
 import { callWords } from '@goondocks/myco-shared/call-words';
 import type { StepKind } from '@goondocks/myco-shared/worker-steps';
@@ -31,12 +29,9 @@ import {
   fleetAvailability,
   applyFleetStanding,
   fleetSelectionContext,
-  fleetWaits,
 } from '../db/runs/fleet.js';
-import { readAgentLists } from '../db/agents/lists.js';
 import { loginNeeds } from './login-needs.js';
 import { learningStatusLine, readLearningStatus } from '../core/learning-sessions.js';
-import { readTaskBudgetHolds as readBudgetHolds } from '../db/runs/queue.js';
 import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
 import { enabledCapabilities, type ProjectCapability } from '../core/settings.js';
 import { capabilityOf } from '../core/worker-selection.js';
@@ -49,6 +44,7 @@ import { TASK_SCHEDULE } from '../core/jobs.js';
 import { ADVANCING_STAGES, type RecoveryProducerStatus } from '../core/recovery-producer.js';
 import { within } from '../core/recovery-inventory.js';
 import { OUTCOME_LOOKBACK_MS } from '../core/attention-state.js';
+import { once } from '../core/once.js';
 import { viewerScope, type ViewerRole } from '../core/viewer-scope.js';
 
 /** How long a producer is given to say whether a backup is copying the database. */
@@ -182,8 +178,10 @@ async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
   return { rows, total: data.total, hasMore: data.hasMore };
 }
 
+const BUDGET_HOLD: HeldBy = 'budget';
 /** Queued runs grouped by Project and task, each with why it waits: its stored holder's sentence, or what keeps the machines from it. */
-async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowWaiting[]> {
+async function readQueued(env: ServerEnv, admitted: AdmittedProjects, reader: HoldReader): Promise<NowWaiting[]> {
+  const { waits: waitsOf, includeSignIn } = reader;
   if (!(await admissionReady(env.db))) return (await queuedWorkExists(env.db, admitted)) ? [{ key: 'queued:building', projectId: oneProject(admitted),
     what: 'Queued work', count: null, why: QUEUE_REASON_WORDS.queue_building, since: null, nextAt: null }] : [];
   const results = await todayQueued(env.db, admitted);
@@ -197,12 +195,12 @@ async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: rea
     if (at !== null) group.since = group.since === null ? at : Math.min(group.since, at);
     groups.set(key, group);
   }
-  const waits = await fleetWaits(env, [...groups.values()].map((g) => g.task), now, includeSignIn, fleet);
-  return [...groups.entries()].map(([key, group]) => ({
+  const waits = await waitsOf([...groups.values()].map((g) => g.task));
+  return Promise.all([...groups.entries()].map(async ([key, group]) => ({
     key: `queued:${key}`, projectId: group.projectId, what: taskName(group.task), count: group.count,
-    why: queuedRunSentence(group.held, waits.get(group.task)?.reason),
+    why: (group.held === BUDGET_HOLD ? (await queuedBudgetHold(group.projectId, group.task, reader))?.words : undefined) ?? queuedRunSentence(group.held, waits.get(group.task)?.reason),
     since: group.since, nextAt: null,
-  }));
+  })));
 }
 
 /** Why the scheduler leaves a code map unstarted, by its own skip; `own` keeps a standing reason to the Project's page. A skip not named here lists nothing. */
@@ -228,7 +226,8 @@ function mapHold(skip: ScheduleSkip, every: string, leaves: Pick<ScheduleLeaves,
 }
 
 /** Per-Project schedules: an open curation group not yet running, and the code map's next refresh. */
-async function readScheduled(env: ServerEnv, projects: readonly string[], onePage: boolean, live: ReadonlySet<string>, now: number): Promise<{ waiting: NowWaiting[]; failingGroups: FailingGroup[] }> {
+async function readScheduled(env: ServerEnv, projects: readonly string[], onePage: boolean, live: ReadonlySet<string>, reader: HoldReader): Promise<{ waiting: NowWaiting[]; failingGroups: FailingGroup[] }> {
+  const { now } = reader;
   const failingGroups: FailingGroup[] = [];
   if (projects.length === 0) return { waiting: [], failingGroups };
   const mapCapability = capabilityOf(MAP_TASK);
@@ -239,22 +238,24 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
   const mapping = leaves.enabled && leaves.mapRefresh.enabled ? projects.filter((projectId) => mapCapability === null || has.has(`${projectId}\u0000${mapCapability}`)) : [];
   const answers = await todaySchedules(env.db, curating, mapping, now);
   const waiting: NowWaiting[] = [];
-  curating.forEach((projectId, i) => {
+  const curationHold = once(() => pulledWorkHold(CURATION_TASK, reader));
+  for (const [i, projectId] of curating.entries()) {
     const next = (answers[i * 3]![0] as Record<string, unknown> | undefined) ?? null;
     for (const group of answers[i * 3 + 1]! as Record<string, unknown>[]) failingGroups.push({ projectId, group });
     const day = answers[i * 3 + 2]![0] as Record<string, unknown>;
-    if (next === null || live.has(`${projectId}\u0000${CURATION_TASK}`)) return;
+    if (next === null || live.has(`${projectId}\u0000${CURATION_TASK}`)) continue;
     const started = Number(day.started);
     const limit = Number(day.limit_value);
     const dueAt = Number(next.due_at);
     const oldest = num(day.oldest);
+    const hold = dueAt > now ? null : await curationHold();
     const why = started >= limit
-      ? `Paused: ${started} of ${limit} new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.`
+      ? `Paused: ${started} of ${limit} new curation groups started in the last 24 hours. ${hold?.words ?? 'The next starts as the earliest leaves that window; a group that failed retries meanwhile.'}`
       : dueAt > now ? 'Its next group of overlapping spores comes due at the time shown.'
-        : 'A group of overlapping spores is due; it starts when the server next checks, inside the daily budget.';
+        : `A group of overlapping spores is due${hold === null ? '; it starts when the server next checks, inside the daily budget.' : `. ${hold.words}`}`;
     waiting.push({ key: `curation:${projectId}`, projectId, what: taskName(CURATION_TASK), count: null, why, since: null,
-      nextAt: started >= limit && oldest !== null ? oldest + BUDGET_WINDOW_MS : dueAt > now ? dueAt : null });
-  });
+      nextAt: hold !== null ? null : started >= limit && oldest !== null ? oldest + BUDGET_WINDOW_MS : dueAt > now ? dueAt : null });
+  }
   const mapSchedule = scheduleFor(MAP_TASK, TASK_SCHEDULE[MAP_TASK]!, leaves.overrides);
   const intervalMs = leaves.mapRefresh.intervalSeconds * 1000;
   const every = `It refreshes every ${count(Math.max(1, Math.round(intervalMs / 3_600_000)), 'hour')}`;
@@ -289,25 +290,21 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
 }
 
 /** Deployment-wide holds, an administrator's alone to read: the rolling budget spent, learning's backlog, and a backup that holds the database. */
-async function readHolds(env: ServerEnv, projectId: string | null, fleet: readonly WorkerFleetRow[], live: ReadonlySet<string>, now: number,
+async function readHolds(env: ServerEnv, projectId: string | null, live: ReadonlySet<string>, reader: HoldReader,
   recovery: RecoveryProducerStatus | null): Promise<NowWaiting[]> {
   const waiting: NowWaiting[] = [];
-  const holds = await readBudgetHolds(env.db);
-  const pulledHold = await currentPulledBudgetHold(env.db, { levels: pulledStages().map(stage => stage.level), now });
-  const held = holds.heldHeads ?? [];
-  const tooSmall = held.find((head) => head.reason === 'budget_too_small')
-    ?? (pulledHold !== null && pulledHold.requiredUsd > holds.dailyUsd ? pulledHold : undefined);
-  if (held.length > 0 || pulledHold !== null) {
-    waiting.push({ key: 'budget', projectId: null, what: 'Automatic work', count: null, since: pulledHold?.at ?? null, nextAt: null,
-      why: tooSmall !== undefined && tooSmall.requiredUsd !== null
-        ? `The next ${taskWords(tooSmall.task).run[0]} needs about $${tooSmall.requiredUsd.toFixed(2)}, more than the whole daily budget of $${holds.dailyUsd.toFixed(2)}. Raise the daily budget under Settings → Agents.`
+  const budget = await reader.budget();
+  const held = await anyBudgetHold(reader);
+  if (held !== null) {
+    waiting.push({ key: 'budget', projectId: null, what: 'Automatic work', count: null, since: budget.refused?.quotedAt ?? null, nextAt: null,
+      why: held.by === 'budget_too_small' ? held.words
         : 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
   }
-  const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
+  const learning = await readLearningStatus(env.db, reader.now, projectId === null ? undefined : { projectId });
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
     const task = nextLearningTask(learning);
-    const hold = await pulledWorkHold(env, task, { now, includeSignIn: true, fleet });
+    const hold = await pulledWorkHold(task, reader);
     const line = learningStatusLine(learning, null, hold);
     waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,
       nextAt: hold !== null ? null : task === CARD_TASK ? learning.nextCardsAt : learning.asOf });
@@ -329,14 +326,14 @@ const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? count(Math.fl
 const pulledWhy = (reason: QueueReason | undefined): string => reason === undefined || ['ready', 'unavailable', 'no_runner'].includes(reason)
   ? 'Open Runners to check that a machine is available and signed in to a coding agent.' : queuedRunSentence('worker', reason);
 
-async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowNeed[]> {
-  const lists = includeSignIn ? await readAgentLists(env.db, now) : null;
+async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], reader: HoldReader): Promise<NowNeed[]> {
+  const { now, includeSignIn, selection, waits: waitsOf } = reader;
+  const lists = includeSignIn ? (await selection.judged()).lists : null;
   const unclaimed = await unclaimedDue(env.db, projects, now - UNCLAIMED_WAIT_MS);
-  const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS });
-  const waits = await fleetWaits(env, [...unclaimed, ...pulled].map((due) => due.task), now, includeSignIn, fleet);
+  const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS }, reader);
+  const waits = await waitsOf([...unclaimed, ...pulled].map((due) => due.task));
   const pairs = projects.flatMap((projectId) => WORK_TASKS.map((task) => ({ projectId, task })));
-  const failing = (await unresolvedFailures(env.db, pairs)).filter(failure =>
-    failure.at >= now - OUTCOME_LOOKBACK_MS &&
+  const failing = (await unresolvedFailures(env.db, pairs, now - OUTCOME_LOOKBACK_MS)).filter(failure =>
     !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
   const curation = failing.filter((f) => f.task === CURATION_TASK);
   const dispositions = await curationDispositions(env.db, curation);
@@ -407,10 +404,11 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   };
   const producer = admin ? env.recovery : undefined;
   const unread = `unread:${now}`;
+  const selection = fleetSelectionContext(env, admin, now);
   const [fleet, marks, runningPage, recovery, updates] = await Promise.all([
     settle('waiting', async () => {
       const rows = await fleetAvailability(env, readable, now);
-      if (admin) await applyFleetStanding(env, rows, now, fleetSelectionContext(env, true, now));
+      if (admin) await applyFleetStanding(env, rows, now, selection);
       return rows;
     }, [] as WorkerFleetRow[]),
     todayMarks(env.db, readable).catch((): ChangeMarks => ({ runs: unread, sessions: unread, knowledge: unread, ...(admin ? { attention: unread } : {}) })),
@@ -419,14 +417,15 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
     admin ? serverUpdateChanges(env.db).catch(() => unread) : null,
   ]);
   const running = runningPage.rows;
-  const queued = await settle('waiting', () => readQueued(env, admitted, fleet, now, admin), [] as NowWaiting[]);
+  const reader = holdReader(env, { now, includeSignIn: admin, fleet, selection });
+  const queued = await settle('waiting', () => readQueued(env, admitted, reader), [] as NowWaiting[]);
   const live = new Set([...running.map((r) => `${r.projectId}\u0000${r.task}`), ...queued.map((q) => q.key.slice('queued:'.length).split('\u0000').slice(0, 2).join('\u0000'))]);
-  const projects = await settle('needsYou', () => todayProjects(env.db, admitted, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
+  const projects = await settle('needsYou', () => todayProjects(env.db, admitted, now - OUTCOME_LOOKBACK_MS, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });
   const [scheduled, holds] = await Promise.all([
-    settle('waiting', () => readScheduled(env, projects.read, only !== null, live, now), { waiting: [], failingGroups: [] as FailingGroup[] }),
-    admin ? settle('waiting', () => readHolds(env, only, fleet, live, now, recovery), [] as NowWaiting[]) : [],
+    settle('waiting', () => readScheduled(env, projects.read, only !== null, live, reader), { waiting: [], failingGroups: [] as FailingGroup[] }),
+    admin ? settle('waiting', () => readHolds(env, only, live, reader, recovery), [] as NowWaiting[]) : [],
   ]);
-  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, now, admin), [] as NowNeed[]);
+  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, reader), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
     observedAt: now, release: SERVER_RELEASE, scope: only === null ? 'deployment' : 'project', viewerScope: marks.projects && await viewerScope(role, marks.projects), running, waiting, needsYou, unavailable,

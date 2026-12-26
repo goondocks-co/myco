@@ -17,6 +17,8 @@ import { grantsExpiringBy } from '@myco-server-worker/auth/grants.js';
 import {
   deploymentLastTaskEntryAt, deploymentTaskCeilingWindow, deploymentTaskEntriesSince, deploymentTaskRunTally, recordQueued,
 } from '@myco-server-worker/db/runs/claim.js';
+import { unresolvedFailures } from '@myco-server-worker/db/runs/outcomes.js';
+import { todayProjects } from '@myco-server-worker/db/runs/now.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { d1TwoScale, eachUnit, expectTwoScale, type CostCase } from './helpers/two-scale.js';
@@ -26,7 +28,8 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 
 async function setup(db: RelationalStore) {
-  for (const project of ['proj_0', 'proj_1', 'proj_2']) await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project, project).run();
+  for (const project of ['proj_0', 'proj_1', 'proj_2', 'proj_off']) await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project, project).run();
+  await db.prepare("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_off','vault_evolution',0,1,'owner')").run();
   await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','agent','built-in',1,1)").run();
   for (let m = 0; m < 3; m++) await db.prepare('INSERT INTO members(id,label,created_at) VALUES(?,?,1)').bind(`mem_${m}`, `member ${m}`).run();
   for (let m = 0; m < 6; m++) {
@@ -71,6 +74,8 @@ async function grow(db: RelationalStore, from: number, to: number) {
     SELECT 'proj_'||(i%3),'run-'||i,'agent',CASE i%3 WHEN 0 THEN 'extract-curate' WHEN 1 THEN 'canopy-map' ELSE 'embedding-reconcile' END,
       CASE WHEN i%7=0 THEN 'failed' ELSE 'completed' END,CASE WHEN i%14=0 THEN NULL ELSE ?3-?4-i*?5 END,?3-?4-i*?5+1,?3-?4-i*?5,
       json_object('actor',CASE i%3 WHEN 2 THEN 'clock' ELSE 'mem_'||(i%3) END),'automatic' FROM n`, NOW, 2 * DAY, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,origin)
+    SELECT 'proj_off','off-'||i,'agent','extract-curate','failed',?3-i,?3-i,'automatic' FROM n`, NOW - 2 * DAY);
   await eachUnit(db, from, to, `INSERT INTO external_grants(id,project_id,key_hash,label,created_by,created_at,expires_at,revoked_at)
     SELECT 'grant-'||i,'proj_'||(i%3),'hash-'||i,'grant '||i,'mem_0',1,?3+30*?4+i,CASE WHEN i%5=0 THEN 2 END FROM n`, NOW, DAY);
 }
@@ -89,6 +94,8 @@ it('Today reads and an actor\'s task entries cost D1 the same as the Deployment\
       { name: 'own machine names', run: async (db) => expect((await ownMachineNames(db, 'mem_1')).size).toBe(2) },
       { name: 'failing outcomes', run: async (db) => expect(await failingOutcomes(db, ['extract-curate', 'canopy-map'], NOW - DAY))
         .toEqual([expect.objectContaining({ projectId: 'proj_1', task: 'canopy-map' })]) },
+      { name: 'failures of a task its Project turned off', run: async (db) => expect(await unresolvedFailures(db, [{ projectId: 'proj_off', task: 'extract-curate' }], 0)).toEqual([]) },
+      { name: 'Projects by what failed in them', run: async (db) => expect((await todayProjects(db, { kind: 'named', projectIds: ['proj_off'] }, 0)).read).toEqual(['proj_off']) },
       { name: 'capability holds', run: async (db) => expect(await capabilityHolds(db, ['repository-checkout'], NOW))
         .toEqual([expect.objectContaining({ capability: 'repository-checkout', runs: 1 })]) },
       { name: 'runs awaiting a worker', run: async (db) => expect((await runsAwaitingWorker(db, ['embedding-reconcile'])).runs).toBeGreaterThan(0) },
