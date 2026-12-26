@@ -5,7 +5,7 @@
  */
 import type { UpdateConflict, UpdateReason } from '@goondocks/myco-shared/server-update';
 import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
-import { serverCommand, serverTarget, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
+import { olderThanServing, serverCommand, serverTarget, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { errorWords, type Tone } from '../../../design';
 import { ApiError } from '../../../lib/api';
@@ -26,12 +26,55 @@ export function newerRelease({ newestRelease, release }: Pick<ServerUpdateState,
   return newestRelease === release ? null : newestRelease;
 }
 
-/** The channel the server follows and the newest release seen on it. */
-export function releaseWords(state: Pick<ServerUpdateState, 'channel' | 'newestRelease' | 'release'>): string {
-  const channel = typeof state.channel === 'string' ? `It follows the ${state.channel} channel. ` : '';
+/** The machine looks once a day by itself, so a look older than two days says nothing of today. */
+const LOOK_CURRENT_MS = 2 * 86_400_000;
+
+/** Whether the last look was made on the channel the server follows now. */
+const onChannel = ({ channel, lastLook }: Pick<ServerUpdateState, 'channel' | 'lastLook'>): boolean =>
+  lastLook != null && typeof channel === 'string' && lastLook.channel === channel;
+
+/** Whether a recent look on the server's channel found nothing newer than it runs. */
+export const upToDate = (state: ServerUpdateState, now: number): boolean =>
+  newerRelease(state) === null && onChannel(state) && now - state.lastLook!.at < LOOK_CURRENT_MS
+    && (state.lastLook!.release === null || olderThanServing(state.release, state.lastLook!.release) !== true);
+
+/** When the server's machine last looked for a release, on which channel, and what it found. */
+function lookedWords(state: ServerUpdateState, { machine, now }: Pick<RequestNames, 'machine' | 'now'>): string {
+  const look = state.lastLook, who = sentence(machine ?? OPERATOR);
+  if (state.operator === null) return 'No machine looks for newer releases.';
+  if (look == null) return `When ${machine ?? OPERATOR} last looked for a newer release isn’t known.`;
+  if (!onChannel(state)) return `${who} last looked ${agoWords(look.at, now)}, on the ${String(look.channel)} channel. What is out on this one isn’t known yet.`;
+  const found = look.release !== null && olderThanServing(state.release, look.release) === true ? look.release : null;
+  return `${who} looked ${agoWords(look.at, now)} and found ${found ?? newerRelease(state) ?? 'nothing newer'}.`;
+}
+
+/** The channel the server follows, the newest release seen on it, and the look that says so. */
+export function releaseWords(state: ServerUpdateState, names: Pick<RequestNames, 'machine' | 'now'>): string {
   const newer = newerRelease(state);
-  if (newer !== null) return `${channel}${newer} is available.`;
-  return `${channel}${state.newestRelease === null ? 'No newer release has been seen.' : 'Up to date.'}`;
+  return [typeof state.channel === 'string' ? `It follows the ${state.channel} channel.` : null, newer === null ? null : `${newer} is available.`, lookedWords(state, names)]
+    .filter((part) => part !== null).join(' ');
+}
+
+/** Whether the server's machine can be asked to look now: one is bound, nothing it was asked is still open, and the server says when it was asked. */
+export const canAskToLook = (state: ServerUpdateState): boolean =>
+  state.operator !== null && state.manualUpdate === undefined && state.lookAskedAt === null;
+
+/** A look that waits for the server's machine, with the command to run there where that machine may not get to it; null while none waits. */
+export function waitingLookWords(state: ServerUpdateState, { machine, now }: Pick<RequestNames, 'machine' | 'now'>): { detail: string; command: string | null } | null {
+  const { lookAskedAt: asked, operator, release } = state;
+  if (asked == null || operator === null) return null;
+  const who = machine ?? OPERATOR, command = serverCommand('update', serverTarget(state.target));
+  const waits = `A look for a new release was asked for ${agoWords(asked, now)} and waits for ${who}.`;
+  if (state.lastRequest?.state === 'pending' || state.lastRequest?.state === 'accepted') return { detail: `${waits} It comes after the update that is open.`, command: null };
+  // A machine on an older Myco than the server's may not know what a look is.
+  if (operator.memberRelease === null || olderThanServing(operator.memberRelease, release) === true) {
+    return { detail: `${waits} ${operator.memberRelease === null ? 'It has not said which Myco it runs' : `It runs Myco ${operator.memberRelease}, older than this server`}, so it may not look by itself.`, command };
+  }
+  if (operator.lastSeenAt === null || now - operator.lastSeenAt > UPDATE_OVERDUE_MS) {
+    return { detail: `${waits} That machine is not in contact now. It looks when it next is.`, command };
+  }
+  if (now - asked > UPDATE_OVERDUE_MS) return { detail: `${waits} That machine is in contact but has not looked.`, command };
+  return { detail: `${waits} It looks at its next contact.`, command: null };
 }
 
 /** What Update now means for the jobs that are running; null while none is, or where the server does not say. */
@@ -175,4 +218,4 @@ export function automaticNote(state: Pick<ServerUpdateState, 'manualUpdate' | 'o
   if (state.manualUpdate !== undefined) return `Automatic updates do not run on this server. ${off}`;
   return `Asks for a newer release at the daily check.${state.operator === null ? ' They start once a machine keeps this server up to date.' : ''} ${off}`;
 }
-export const CHANNEL_NOTE = 'Which releases this server takes. Stable takes finished releases, beta adds betas, and alpha adds the earliest builds. Changing it cancels an automatic update that is still waiting.';
+export const CHANNEL_NOTE = 'Which releases this server takes. Stable takes finished releases, beta adds betas, and alpha adds the earliest builds. Changing it cancels an automatic update that is still waiting, and asks the server’s machine to look for a release on the new channel.';

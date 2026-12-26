@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest,
+  SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest, recordLookSql,
   refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason,
 } from '@goondocks/myco-shared/server-update';
 import { binarySha256 } from '../install/place-binary.js';
@@ -79,11 +79,16 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   const live = { servingVersion: row.servingVersion, servingRelease: row.servingRelease };
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
   const due = discoveryDue(binding);
-  if (!row.id && (mode === 'manual' || (mode === 'daily' && due))) {
+  if (!row.id && (mode === 'manual' || (mode === 'daily' && due) || row.lookAskedAt !== null)) {
     releases ??= await (options.releases ?? fetchMycoReleases)();
     const latest = resolve(releases, channel);
-    if (!latest) throw new Error('No published release for this platform and server channel.');
-    await db.write(observeReleaseSql(row, latest.targetVersion, Date.now()));
+    if (latest) await db.write(observeReleaseSql(row, latest.targetVersion, Date.now()));
+    await db.write(recordLookSql(row, latest?.targetVersion ?? null, Date.now()));
+    if (!latest) {
+      if (mode === 'manual') throw new Error('No published release for this platform and server channel.');
+      bindingFile.write(home, { ...binding, checked: Date.now() });
+      return null;
+    }
     row = await observation(db, binding);
     if (row.servingVersion !== live.servingVersion || row.servingRelease !== live.servingRelease ||
         channel !== serverChannel(row.servingRelease, row.configuredChannel)) throw new Error('The server changed during discovery.');

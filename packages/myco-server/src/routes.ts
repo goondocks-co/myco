@@ -1,7 +1,7 @@
 import { ID_SEGMENT, pathParams } from './api/path-ids.js';
 import { handleAgentsList, handleAgentTest, handleCancelAgentTest, handleSaveAgents, handleStartAgentTest } from './api/agents.js';
 import { SERVER_RELEASE } from './core/server-release.js';
-import { handleServerUpdate, handleRequestServerUpdate, handleCancelServerUpdate } from './api/server-updates.js';
+import { handleServerUpdate, handleRequestServerUpdate, handleCancelServerUpdate, handleRequestServerLook } from './api/server-updates.js';
 import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
 import { TELEMETRY_BODY_BYTES } from './core/telemetry-policy.js';
 import { handleSessionInvocations } from './api/telemetry-invocations.js';
@@ -253,6 +253,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleLink.declaration, method: 'POST', path: '/auth/link', auth: 'session', authority: 'account', handler: handleLink },
   { authorization: handleServerUpdate.declaration, method: 'GET', path: '/api/server/update', auth: 'session', authority: 'admin', handler: handleServerUpdate },
   { authorization: handleRequestServerUpdate.declaration, method: 'POST', path: '/api/server/update', auth: 'session', authority: 'admin', handler: handleRequestServerUpdate },
+  { authorization: handleRequestServerLook.declaration, method: 'POST', path: '/api/server/update/look', auth: 'session', authority: 'admin', handler: handleRequestServerLook },
   { authorization: handleCancelServerUpdate.declaration, method: 'POST', path: '/api/server/update/cancel', auth: 'session', authority: 'admin', handler: handleCancelServerUpdate },
   { authorization: handleStatus.declaration, method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
   { authorization: handleDiagnostics.declaration, method: 'GET', path: '/api/diagnostics', auth: 'session', authority: 'admin', handler: handleDiagnostics },

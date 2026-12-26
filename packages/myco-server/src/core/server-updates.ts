@@ -4,7 +4,7 @@ import {
 } from '@goondocks/myco-shared/server-update';
 import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
-import { cancelServerUpdate, observeOperator, readServerUpdates, requestServerUpdate, updateHint } from '../db/server-updates/requests.js';
+import { askLook, cancelServerUpdate, observeOperator, readServerUpdates, requestServerUpdate, updateHint } from '../db/server-updates/requests.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { ServerAdministrator } from './server-administration.js';
 import { SERVER_RELEASE } from './server-release.js';
@@ -31,6 +31,11 @@ function conflict(cause: UpdateConflict['cause'], serving: string, requested: st
   return { error: 'update_conflict', cause, serving, requested, channel };
 }
 
+const byHand = async (env: ServerEnv, requested: string): Promise<UpdateConflict> => ({
+  ...conflict('manual_update', SERVER_RELEASE, requested, (await serverUpdatePolicy(env.db)).channel),
+  nextStep: targetedStep(SERVER_UPDATE_STEPS.manual_update, operatorTarget(env)),
+});
+
 export const serverUpdates = {
   async serverUpdate({ env, now }: ServerAdministrator): Promise<ServerUpdateState> {
     const snapshot = await settingsSnapshot(env.db);
@@ -46,11 +51,13 @@ export const serverUpdates = {
       ...(env.canUpdateServer?.() === false ? { manualUpdate: targetedStep(SERVER_UPDATE_STEPS.manual_update, target) } : {}),
       policyRevision: (await settingsRevisions(snapshot))[SERVER_AUTOMATIC] ?? 0, ...state };
   },
+  /** Asks the operator's machine to look for a new release at its next contact. It changes nothing on the server and holds back no update. */
+  async requestLook({ env, now }: ServerAdministrator) {
+    if (env.canUpdateServer?.() === false) return byHand(env, SERVER_RELEASE);
+    return await askLook(env.db, now) ?? conflict('no_operator', SERVER_RELEASE, SERVER_RELEASE, (await serverUpdatePolicy(env.db)).channel);
+  },
   async requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget) {
-    if (env.canUpdateServer?.() === false) {
-      return { ...conflict('manual_update', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel),
-        nextStep: targetedStep(SERVER_UPDATE_STEPS.manual_update, operatorTarget(env)) };
-    }
+    if (env.canUpdateServer?.() === false) return byHand(env, target.release);
     const held = await observeOperator(env.db);
     if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);
     const serving = held.servingRelease;

@@ -3,7 +3,7 @@ import { takeClaimSql, releaseClaimSql } from '@goondocks/myco-server/hosted';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_UPDATE_HEADER, SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
 import { expect } from 'bun:test';
 import {
-  acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, refuseServerUpdateSql,
+  acceptServerUpdateSql, automaticRequestSql, bindOperatorSql, observeReleaseSql, recordLookSql, refuseServerUpdateSql,
   renderOperatorSql, reportServerUpdateSql, type Identity, type OperatorSql, type ServerUpdateState,
 } from '@goondocks/myco-shared/server-update';
 import { browser, client, deviceMachine, person } from '../clients/identity.ts';
@@ -215,5 +215,51 @@ export const hint: ParityScenario = {
     expect((await client(target, SERVER_UPDATE_CONSENT_PATH, { ...decline, automatic: true }, operator.token)).body.persisted).toBe(false);
     expect((await client(target, SERVER_UPDATE_CONSENT_PATH, decline, operator.token)).body).toMatchObject({ persisted: true, enabled: false });
     expect((await read()).automatic).toBe(false);
+  },
+};
+
+export const look: ParityScenario = {
+  name: 'server updates: a look is one ask however often it is made, reaches only the server’s own machine, and holds back no update', dedicated,
+  async run(target) {
+    const ask = () => owner(target, path + '/look', { method: 'POST', body: '{}' });
+    expect(await ask()).toMatchObject({ status: 409, body: { cause: 'no_operator' } });
+    const operator = await deviceMachine(target, target.ownerHeaders());
+    const other = await person(target, '72009');
+    const member = await deviceMachine(target, other.session);
+    const bound = { ...binding, machineId: operator.machineId, memberId: operator.memberId };
+    const { observed, read, execute, bind, request } = await setup(target, bound);
+    const told = async (token: string) => {
+      const { serverLookAsked, serverUpdatePending } = (await client(target, '/members/settings', {}, token)).body;
+      return { serverLookAsked, serverUpdatePending };
+    };
+    const quiet = { serverLookAsked: undefined, serverUpdatePending: undefined };
+    const { askedAt } = (await ask()).body;
+    expect(await read(), 'choosing a channel asked for the look').toMatchObject({ lastLook: null, lookAskedAt: askedAt });
+    expect((await browser(target, path + '/look', other.session, {})).status).toBe(403);
+    expect(await told(operator.token)).toEqual({ ...quiet, serverLookAsked: true });
+    expect(await told(member.token)).toEqual(quiet);
+    const waiting = await request();
+    expect(waiting.status, 'an update can be asked for while a look waits').toBe(200);
+    expect(await told(operator.token)).toEqual({ ...quiet, serverUpdatePending: true });
+    await owner(target, path + '/cancel', { method: 'POST', body: JSON.stringify(waiting.body) });
+
+    const at = Date.now();
+    expect(await execute(recordLookSql({ ...observed, configuredChannel: 'beta' }, null, at)), 'a look on a channel the server left').toEqual([]);
+    expect(await execute(recordLookSql({ ...observed, fingerprint: 'other' }, null, at)), 'a machine that is not the operator').toEqual([]);
+    expect((await read()).lookAskedAt).toBe(askedAt);
+    await execute(recordLookSql(observed, '2.0.0-alpha.9', at));
+    expect(await read()).toMatchObject({ lastLook: { at, channel: 'alpha', release: '2.0.0-alpha.9' }, lookAskedAt: null });
+    expect(await told(operator.token)).toEqual(quiet);
+
+    const again = (await ask()).body.askedAt;
+    expect(again).toBeGreaterThan(askedAt);
+    await putSetting(target, channelLeaf, 'alpha');
+    expect((await read()).lookAskedAt, 'saving the channel it has asks for nothing').toBe(again);
+    await putSetting(target, channelLeaf, 'beta');
+    expect((await read()).lookAskedAt).toBeGreaterThan(again);
+    await execute(recordLookSql({ ...observed, configuredChannel: 'beta' }, null, at + 1));
+    expect(await read()).toMatchObject({ lastLook: { at: at + 1, channel: 'beta', release: null }, lookAskedAt: null });
+    await bind({ ...binding, machineId: 'next' }, observed);
+    expect(await read(), 'another machine has not looked').toMatchObject({ lastLook: null, lookAskedAt: null });
   },
 };

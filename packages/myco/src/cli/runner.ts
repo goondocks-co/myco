@@ -148,7 +148,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
 
   const instanceLockDir = deps.lockDir ?? workerLockDir(deps.home);
   const hearServerUpdate = (body: Record<string, unknown>) => {
-    if (body.serverUpdatePending === true) kickOperator(mycoHome, 'hint', serverUrl, deps.spawnOperator);
+    if (body.serverUpdatePending === true || body.serverLookAsked === true) kickOperator(mycoHome, 'hint', serverUrl, deps.spawnOperator);
   };
   const outcome = await runWorker({
     serverUrl,
