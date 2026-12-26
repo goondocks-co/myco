@@ -521,7 +521,7 @@ function takesMore(meta: PendingMeta, spool: MemberSpool, login: Login): boolean
   // The answer is asked first: counting reads every record held, and a hook in a long outage would pay for all of them.
   if (discardAfter(clockOf(meta, login.memberId, login)) === null) return true;
   const owners = heldOwners(spool.dir);
-  return recordsIn(spool, spool.sessionIds().filter((id) => !waitsForAnother(owners.get(id), login))) < PENDING_MAX_RECORDS;
+  return recordsIn(spool, spool.sessionIds().filter((id) => !waitsForAnother(owners.get(id) ?? spool.ownerOf(id), login))) < PENDING_MAX_RECORDS;
 }
 
 /**
@@ -604,8 +604,11 @@ export function appendPending(
   return withPendingLock(repo.rootKey, opts.mycoHome, () => {
     if (appendJoined(repo, opts, write)) return 'project';
     const { dir, meta } = ensurePendingMeta(repo, opts);
-    if (opts.login.memberId !== undefined && pathIsAbsent(sessionStatePath(dir, sessionId))) listOwner(dir, sessionId, opts.login.memberId);
-    write(heldSpool(dir, meta.serverUrl, opts.mycoHome, { login: opts.login }));
+    const spool = heldSpool(dir, meta.serverUrl, opts.mycoHome, { login: opts.login }), begins = pathIsAbsent(sessionStatePath(dir, sessionId));
+    write(spool);
+    // Listed as its state names it: a session begun before sessions named anyone names nobody, whoever goes on with it.
+    const owner = begins ? spool.ownerOf(sessionId) : undefined;
+    if (owner !== undefined) listOwner(dir, sessionId, owner);
     return 'pending';
   });
 }

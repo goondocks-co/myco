@@ -36,8 +36,8 @@ const waitsPath = (deploymentKey: string, mycoHome: string): string => path.join
 function readFile(file: string): Members {
   const read = readPrivateJson<Waits>(file);
   if (!read.ok && read.reason === 'missing') return {};
-  if (read.ok && read.value?.version === WAITS_VERSION && read.value.members !== null && typeof read.value.members === 'object'
-    && Object.values(read.value.members).every((wait) => Number.isFinite(wait?.waited) && Number.isFinite(wait.at))) return read.value.members;
+  if (read.ok && read.value?.version === WAITS_VERSION && read.value.members !== null && typeof read.value.members === 'object' && !Array.isArray(read.value.members)
+    && Object.values(read.value.members).every((wait) => Number.isFinite(wait?.waited) && wait.waited >= 0 && Number.isFinite(wait.at))) return read.value.members;
   reportSkippedPrivateFile('waiting members', file, read.ok ? { reason: 'invalid' } : read);
   return {};
 }

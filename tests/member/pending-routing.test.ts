@@ -9,7 +9,7 @@ import {
   noticeOnce, queueImport, readAutoJoinState, recordSessionSeen, requestJoin, unreportedSessions, writeAutoJoinState,
 } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
+import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_MAX_RECORDS, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
 import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -140,6 +140,26 @@ describe('pending capture destination', () => {
       hook('mem_second', 'of-second');
       expect(read.mock.calls.filter(([file]) => String(file).includes('of-first'))).toEqual([]);
     } finally { read.mockRestore(); }
+  });
+
+  it('takes a member\'s capture beside a full hold of another\'s when the list of owners is gone, and lists nobody the state does not name', () => {
+    const mycoHome = home(), held = { ...repo, serverUrl: FIRST }, dir = pendingDir(repo.rootKey, mycoHome, FIRST), list = path.join(dir, 'members.log');
+    const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const first = { login: { memberId: 'mem_first' }, mycoHome, now: 1 }, second = { login: { memberId: 'mem_second' }, mycoHome, now: 1 };
+    signIn('mem_first');
+    appendPending(held, 'of-first', Array.from({ length: PENDING_MAX_RECORDS }, () => event('of-first')), undefined, first);
+    fs.writeFileSync(path.join(dir, 'older.jsonl'), `${JSON.stringify(event('older').envelope)}\n`, { mode: 0o600 });
+    appendPending(held, 'older', [event('older')], undefined, first);
+    expect([readSessionState(dir, 'older').memberId, fs.readFileSync(list, 'utf8').includes('older')]).toEqual([undefined, false]);
+
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now: 1 });
+    fs.rmSync(list);
+    expect(pendingSpool(held, first)).toBeNull();
+    signIn('mem_second');
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now: 1 });
+    expect(pendingSpool(held, second)).not.toBeNull();
+    expect(expirePending(repo.rootKey, { mycoHome, now: 2 + PENDING_TTL_MS, serverUrl: FIRST })).toBe(true);
+    expect([fs.existsSync(path.join(dir, 'older.jsonl')), fs.existsSync(path.join(dir, 'of-first.jsonl'))]).toEqual([false, true]);
   });
 
   it('keeps a hook on its original Deployment when the repository binding changes while it runs', () => {

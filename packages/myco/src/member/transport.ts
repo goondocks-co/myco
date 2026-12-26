@@ -45,7 +45,7 @@ export interface DeploymentRecord {
   token: string;
 }
 
-export interface ClientRecord extends DeploymentRecord {
+export interface ClientRecord extends DeploymentRecord, Login {
   projectId: string;
 }
 

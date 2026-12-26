@@ -350,6 +350,10 @@ describe('Deployment and Project member routing', () => {
     const spool = new MemberSpool(rig.entries[0], { mycoHome });
     spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'capture for A' }));
     await expect(spool.drainSession(SESSION, new ServerClient(rig.entries[1], rig.fetch), unboundedBudget())).rejects.toThrow('buffered destination');
+    // The same person signed in at both servers: what waits at one still goes to no other.
+    for (const entry of rig.entries) writeDeploymentMembership({ ...readDeploymentMembership(entry.serverUrl, mycoHome)!, memberId: 'mem_one' }, { mycoHome });
+    const elsewhere = new ServerClient({ ...rig.entries[1], memberId: 'mem_one' }, rig.fetch, { mycoHome });
+    expect(await elsewhere.request('POST', '/events', { body: '{}', budget: unboundedBudget(), sessions: { spool, ids: [SESSION] } })).toMatchObject({ kind: 'deferred' });
     expect(rig.calls).toHaveLength(0);
     const expected = rig.entries[0];
     writeRegistryEntry({ ...rig.entries[1], root: expected.root }, { mycoHome });
@@ -359,6 +363,7 @@ describe('Deployment and Project member routing', () => {
     const rotated = rotatedCredential(expected.root, expected, mycoHome)!;
     expect(sameRoutingIdentity(rotated, expected)).toBe(true);
     expect(rotated.token === 'synthetic-rotated-a').toBe(true);
+    expect(rotated.memberId).toBe('mem_one');
   });
 
   it('refreshes each original destination before replay after a rebind', async () => {

@@ -886,10 +886,14 @@ export class MemberSpool {
       onRetired: () => this.appendRefused({ eventId: record?.eventId ?? '', sessionId: record?.sessionId ?? '', kind: record?.kind ?? 'import.plan', code: answer.code, reason: answer.reason, at }) });
   }
 
+  private isDestinationOf(client: ServerClient): boolean {
+    return this.routing !== null && client.projectId !== undefined && sameRoutingIdentity(this.routing, { serverUrl: client.serverUrl, projectId: client.projectId });
+  }
+
   /** Check the client of a request against the persisted spool identity; it throws where the client is another destination's. */
   assertProjectClient(client: ServerClient): void {
     this.assertDestination();
-    if (this.routing === null || client.projectId === undefined || !sameRoutingIdentity(this.routing, { serverUrl: client.serverUrl, projectId: client.projectId })) {
+    if (!this.isDestinationOf(client)) {
       throw new Error('Member capture client does not match its buffered destination');
     }
     assertClientTokenPair(client, this.mycoHome);
@@ -906,9 +910,9 @@ export class MemberSpool {
     return sender === undefined ? [] : ids.filter((id) => !waitsForAnother(this.ownerOf(id), sender));
   }
 
-  /** Whether a request `client` is about to make may name all of `ids`. */
+  /** Whether a request `client` is about to make may name all of `ids`: never one to another destination than theirs. */
   carries(client: ServerClient, ids: readonly string[]): boolean {
-    const sender = this.senderOf(client);
+    const sender = this.isDestinationOf(client) ? this.senderOf(client) : undefined;
     return sender !== undefined && !ids.some((id) => waitsForAnother(this.ownerOf(id), sender));
   }
 
