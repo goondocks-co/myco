@@ -90,6 +90,8 @@ Use `myco member drain --all` for every connected repository on the machine. For
 
 When several people use one computer account, each person's capture is sent only while they are signed in. `myco member status` and `myco doctor` say how many sessions wait for another person, on which server, and until what date they are kept. There is nothing you need to do. Myco sends them after that person signs in with `myco login <address>`. A machine that joined with a token given by hand (`myco member join --token-stdin` or `--token-env`) or one set in the environment cannot say whose it is, so it does not send sessions captured under a person's own sign-in. If they are yours, run `myco login <address>`.
 
+When Myco cannot tell who captured a session, because its record on this machine is damaged or the sign-in could not be read at the time, it keeps the session here and sends it for nobody. `myco doctor` says how many there are. If they are all yours, sign in with `myco login <address>` and run `myco member claim --server <address>`. If they are not, leave them.
+
 Recorded payload, plan and damaged-record losses describe history: provisioning or draining cannot recover those missing bytes. Their dated counts clear from Doctor after seven UTC days. Inspect `myco logs` from a connected repository, or use `myco doctor --all` to locate the retained destination's local logs. An unavailable transcript can resume delivery when its file becomes readable. Loss accounting failures are reported locally and do not stop delivery.
 
 For a bug report, `myco member export` emits delivery and connection diagnostics without tokens or captured content. Review the output before sharing it.

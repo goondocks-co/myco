@@ -4,6 +4,7 @@ import { refuseImportAfter } from '../setup/fixtures/interruption.js';
 import { run as runImportCli, reportLines } from '@myco/cli/import.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { spoolDirFor, MemberSpool } from '@myco/member/spool.js';
+import { sessionStatePath } from '@myco/member/session-state.js';
 import { routingKey } from '@myco/member/routing.js';
 import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
 /**
@@ -203,7 +204,7 @@ describe('an import with a deadline', () => {
 });
 
 describe('importing a machine of one project', () => {
-  it('leaves a session another person captured on this machine for them, and says so', async () => {
+  it('leaves a session another person captured on this machine for them, its state long gone or not, and says so', async () => {
     const r = await rig([path.join(os.tmpdir(), 'myco-import-people')]);
     const signIn = (memberId: string) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', r.mycoHome)!, memberId }, { mycoHome: r.mycoHome });
     const grow = () => { for (const file of r.files) { fs.appendFileSync(file, line({ type: 'assistant', message: { content: [{ type: 'text', text: 'later' }] }, timestamp: '2026-09-01T11:00:00Z' })); age(file); } };
@@ -217,6 +218,12 @@ describe('importing a machine of one project', () => {
       const report = await r.run();
       expect(r.uploadCount()).toBe(0);
       expect(report.projects[0]!.agents[0]!.skipped).toEqual({ 'another-member': r.files.length });
+      const spool = new MemberSpool({ projectId: report.projects[0]!.projectId, serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome });
+      const states = spool.stateSessionIds().map((id) => [sessionStatePath(spool.dir, id), fs.readFileSync(sessionStatePath(spool.dir, id))] as const);
+      for (const [file] of states) fs.rmSync(file);
+      expect((await r.run()).projects[0]!.agents[0]!.skipped).toEqual({ 'another-member': r.files.length });
+      expect([states.length, r.uploadCount()]).toEqual([r.files.length, 0]);
+      for (const [file, state] of states) fs.writeFileSync(file, state, { mode: 0o600 });
       signIn('mem_first');
       await r.run();
       expect(r.snapshot().segments).toBe(first.segments + r.files.length);

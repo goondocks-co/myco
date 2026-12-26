@@ -180,7 +180,7 @@ describe('the latch is reported by its own three fields', () => {
     const e = entry();
     writeRegistryEntry(e, { mycoHome });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://myco.example.com' }, { mycoHome });
-    spool.markOffline(NOW);
+    spool.markOffline(NOW, {});
     const facts = projectDiagnostics(e, mycoHome, NOW);
     expect(Object.keys(facts.latch ?? {}).sort()).toEqual(['backoffMs', 'nextProbeAt', 'since']);
   });

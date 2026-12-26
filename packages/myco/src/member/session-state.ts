@@ -14,10 +14,13 @@ import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS } from './constants.js';
 import { ensurePrivateFile, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { CaptureLossLedger, type CaptureLoss } from './capture-loss.js';
+import { recordedOwners, type Owner } from './session-owner.js';
 
 export const SESSION_STATE_VERSION = 1;
 /** Captured-prompt and attachment bookkeeping is kept to this many entries, oldest dropped first. */
 const MAX_TRACKED = 500;
+/** Suffix a state that could not be read is kept under once another is written in its place. */
+const UNREADABLE_SUFFIX = '.unreadable';
 
 export interface TranscriptPointer {
   path: string;
@@ -136,9 +139,10 @@ export interface SessionState {
   transcriptEnd?: { id: string; at: number; sent?: true };
   /**
    * The member who captured this session, written with its first capture and never changed by what comes after. Only
-   * their login sends it (`MemberSpool.maySend`). Absent where the capturing login did not say its member.
+   * their login sends it (`MemberSpool.maySend`). Absent where the capturing login did not say its member, null where
+   * whose it is cannot be told.
    */
-  memberId?: string;
+  memberId?: Owner;
   /** When this session first appended to the spool; the clock retention measures from until an acknowledgement arrives. */
   startedAt?: number;
   /**
@@ -316,13 +320,22 @@ export function readSessionStateResultUnlocked(spoolDir: string, sessionId: stri
   return reportable ? read : { ok: false, reason: 'invalid', detail: 'a reported field is not a number a report can use' };
 }
 
-/** The state as last written; a missing, loose-moded, malformed or invalid file reads as empty (all but missing with one stderr line). */
+/** Whose a session is: what its state says of one begun, else what the record of its server does. A state that cannot be read says it cannot be told, unless the record knows. */
+export function sessionOwner(spoolDir: string, sessionId: string, recorded: (sessionId: string) => Owner = recordedOwners(spoolDir)): Owner {
+  const read = readStateFile(spoolDir, sessionId);
+  if (read.ok && (read.state.memberId !== undefined || read.state.startedAt !== undefined)) return read.state.memberId;
+  const owner = recorded(sessionId);
+  return owner === undefined && !read.ok && read.reason !== 'missing' ? null : owner;
+}
+
+/** The state as last written; a missing, loose-moded, malformed or invalid file reads as empty (all but missing with one stderr line), and one that is there still says whose the session is or that it cannot be told. */
 export function readSessionStateUnlocked(spoolDir: string, sessionId: string): SessionState {
   const read = readStateFile(spoolDir, sessionId);
   if (read.ok) return read.state;
   if (read.reason !== 'missing') {
     reportSkippedPrivateFile('session state', sessionStatePath(spoolDir, sessionId),
       { reason: read.reason === 'invalid' ? 'malformed' : read.reason, detail: read.detail });
+    return { ...emptySessionState(), memberId: recordedOwners(spoolDir)(sessionId) ?? null };
   }
   return emptySessionState();
 }
@@ -359,7 +372,9 @@ export function writeSessionStateUnlocked(store: SessionStore, sessionId: string
   if (state.pendingLosses !== undefined) {
     if (new CaptureLossLedger(spoolDir, () => now, state.memberId).record(state.pendingLosses)) delete state.pendingLosses;
   }
-  const previous = readSessionStateResultUnlocked(spoolDir, sessionId);
+  const previous = readStateFile(spoolDir, sessionId);
+  // What could not be read is kept beside what takes its place: it may be all that says whose the session is.
+  if (!previous.ok && previous.reason !== 'missing') fs.renameSync(sessionStatePath(spoolDir, sessionId), `${sessionStatePath(spoolDir, sessionId)}${UNREADABLE_SUFFIX}`);
   const prior = previous.ok ? previous.state.transcript : undefined;
   if (prior !== undefined && state.transcript !== undefined && prior.path !== state.transcript.path &&
       (isMemberOwnedTranscriptPath(prior.path) || pointerBehind(prior))) {
@@ -464,7 +479,7 @@ export function retireSessionFiles(spoolDir: string, sessionId: string, stillRet
     if (opts.undelivered !== true && fs.existsSync(journal)) return false;
     if (!stillRetired(readSessionStateUnlocked(spoolDir, sessionId))) return false;
     fs.rmSync(journal, { force: true });
-    try { fs.unlinkSync(sessionStatePath(spoolDir, sessionId)); } catch { /* absent */ }
+    for (const file of ['', UNREADABLE_SUFFIX]) try { fs.unlinkSync(sessionStatePath(spoolDir, sessionId) + file); } catch { /* absent */ }
     removeSessionContext(spoolDir, sessionId);
     if (process.platform !== 'win32') {
       try { fs.unlinkSync(lock); } catch { /* absent */ }

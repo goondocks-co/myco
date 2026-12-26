@@ -626,7 +626,7 @@ export async function shipTranscriptSegments(
       // as `endPass` documents, the caller logs its own refusal.
       if (blob.class === 'refused') {
         if (spool.retireIfMissing(client, blob, now(), event.envelope)) return { shipped, endedBy: 'retired' };
-        spool.endPass(blob, now());
+        spool.endPass(blob, now(), client.login);
         return { shipped, endedBy: logRefusal(blob.code, blob.reason, refusalPermanent(blob), blob.serverCode) };
       }
       // Too much for the connection, which says nothing of the Deployment: the next send is smaller. A segment sent again as
@@ -636,7 +636,7 @@ export async function shipTranscriptSegments(
         if (slice.indexOf(LF) === -1 || slice.indexOf(LF) === slice.byteLength - 1) return { shipped, endedBy: 'oversize' };
         if (smaller) continue;
       }
-      if (blob.class !== 'reslice') spool.endPass(blob, now());
+      if (blob.class !== 'reslice') spool.endPass(blob, now(), client.login);
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };
     }
     spool.growSend(bytes.byteLength, performance.now() - sentAt, share.requestTimeoutMs);
@@ -692,7 +692,7 @@ export async function shipTranscriptSegments(
         }
         // A second disagreement under a fresh identity is final; so is any code final for these bytes.
         const permanent = refusalPermanent(outcome) || (outcome.code === REPLACED_CODE && reminted && !rewritten);
-        spool.endPass(outcome, now());
+        spool.endPass(outcome, now(), client.login);
         return { shipped, endedBy: logRefusal(outcome.code, outcome.reason, permanent, outcome.serverCode) };
       }
       case 'deferred':
@@ -702,7 +702,7 @@ export async function shipTranscriptSegments(
       case 'route_missing':
       case 'slow':
       case 'unauthorized':
-        spool.endPass(outcome, now());
+        spool.endPass(outcome, now(), client.login);
         return { shipped, endedBy: outcome.class };
     }
   }

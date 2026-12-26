@@ -8,8 +8,8 @@ import { sessionStartEvent } from '@myco/member/envelope.js';
 import { seedMachineSettings } from '@myco/member/machine-settings.js';
 import { prefetchContext, warmProjectContext } from '@myco/member/prefetch.js';
 import { refreshMembership } from '@myco/member/refresh.js';
-import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
-import { updateSessionState } from '@myco/member/session-state.js';
+import { deploymentKeyFor, deploymentPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
+import { sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { captureQueue } from '@myco/member/capture-health.js';
 import { MemberSpool as ObservedSpool } from '@myco/member/capture-observations.js';
@@ -18,12 +18,15 @@ import { backfillTranscriptPrompts } from '@myco/member/transcript-prompts.js';
 import { selectedDeploymentMembership } from '@myco/member/token-pairing.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { tempMycoHome } from './helpers/server.js';
+import { withFileLockSync } from '@myco/utils/lifecycle-lock.js';
 import { withAsk } from '@myco/member/context-cache.js';
 import { requestPromptContext } from '@myco/member/prompt-request.js';
 import { shipSessionTranscripts } from '@myco/member/transcript.js';
 import { memberSignedIn, readWaits } from '@myco/member/waiting-clocks.js';
-import { reviewWaitingMembers, waitingMemberLines } from '@myco/member/waiting-members.js';
+import { reviewWaitingMembers, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
+import { pruneDeliveredSessionState } from '@myco/member/retention.js';
+import { run as runMemberCli } from '@myco/cli/member.js';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -53,10 +56,10 @@ const recording = (sent: string[], answer: () => Response = () => Response.json(
   return answer();
 };
 const DAY = 86_400_000;
-const drainAs = (mycoHome: string, token: string, sent: string[], opts: { answer?: () => Response; now?: number; env?: boolean; serverUrl?: string } = {}) => {
+const drainAs = (mycoHome: string, token: string, sent: string[], opts: { answer?: () => Response; now?: number; env?: boolean; serverUrl?: string; memberId?: string } = {}) => {
   const serverUrl = opts.serverUrl ?? A;
   return drainBacklog(new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome }),
-    new ServerClient({ serverUrl, projectId: PROJECT, token }, recording(sent, opts.answer), opts.env ? { credentialSource: 'env' } : {}),
+    new ServerClient({ serverUrl, projectId: PROJECT, token, memberId: opts.memberId }, recording(sent, opts.answer), opts.env ? { credentialSource: 'env' } : {}),
     unboundedBudget(), { now: () => opts.now ?? 10, machineId: 'machine_pairing' });
 };
 
@@ -156,6 +159,39 @@ describe('capture of more than one member', () => {
     expect(backfillTranscriptPrompts(spool, () => 20)).toBe(2);
   });
 
+  it('is still its member\'s once its state is delivered and gone, or damaged, and is nobody\'s to take where that cannot be told, until they say it is theirs', async () => {
+    const mycoHome = tempMycoHome();
+    const sent: string[] = [];
+    const events = () => sent.splice(0).filter((line) => line.includes('event'));
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'delivered');
+    await drainAs(mycoHome, 'first-1', sent);
+    expect([events(), pruneDeliveredSessionState(spool, Date.now() + 400 * DAY), spool.stateSessionIds()]).toEqual([['first-1 event delivered'], 1, []]);
+    captured(mycoHome, 'damaged');
+    fs.writeFileSync(sessionStatePath(spool.dir, 'damaged'), '{torn', { mode: 0o600 });
+    captured(mycoHome, 'misdated');
+    updateSessionState(spool.dir, 'misdated', (state) => { Object.assign(state, { lastAckAt: 'yesterday' }); });
+    signIn(mycoHome, undefined, 'by-hand');
+    captured(mycoHome, 'untold');
+    fs.writeFileSync(sessionStatePath(spool.dir, 'untold'), '{torn', { mode: 0o600 });
+    // The second person's own hooks go on in every one of them.
+    signIn(mycoHome, 'mem_second', 'second-1');
+    for (const id of ['delivered', 'damaged', 'misdated', 'untold']) captured(mycoHome, id);
+    captured(mycoHome, 'of-second');
+    await drainAs(mycoHome, 'second-1', sent);
+    expect(events()).toEqual(['second-1 event of-second']);
+    expect(untoldOwnerLines(mycoHome)).toEqual([
+      `Myco cannot tell who captured 1 session on this machine for ${A}, so it keeps it here and sends it for nobody. If it is yours, sign in with \`myco login ${A}\` and run \`myco member claim --server ${A}\`.`]);
+    const said: string[] = [];
+    await runMemberCli(['claim', '--server', A], { mycoHome, stdout: (line) => said.push(line) });
+    expect(said).toEqual(['1 session is yours now. Run `myco member drain --all` to send it.']);
+    await drainAs(mycoHome, 'second-1', sent);
+    expect(events()).toEqual(['second-1 event untold', 'second-1 event untold']);
+    signIn(mycoHome, 'mem_first', 'first-2');
+    await drainAs(mycoHome, 'first-2', sent);
+    expect(new Set(events())).toEqual(new Set(['delivered', 'damaged', 'misdated'].map((id) => `first-2 event ${id}`)));
+  });
+
   it('is left out of every report to someone else', () => {
     const mycoHome = tempMycoHome();
     signIn(mycoHome, 'mem_first', 'first-1');
@@ -190,9 +226,12 @@ describe('capture of more than one member', () => {
     signIn(mycoHome, 'mem_first', 'first-1');
     captured(mycoHome, 'of-first');
     const sent: string[] = [];
-    await drainAs(mycoHome, 'first-1', sent, { answer: () => new Response('{}', { status: 503, headers: { 'retry-after': '600', 'x-myco-protocol': '1' } }) });
+    // The second person signs in while the first person's request is under way: what it met is still the first person's.
+    await drainAs(mycoHome, 'first-1', sent, { memberId: 'mem_first', answer: () => {
+      signIn(mycoHome, 'mem_second', 'second-1');
+      return new Response('{}', { status: 503, headers: { 'retry-after': '600', 'x-myco-protocol': '1' } });
+    } });
     expect(sent).toEqual(['first-1 file']);
-    signIn(mycoHome, 'mem_second', 'second-1');
     captured(mycoHome, 'of-second');
     expect(new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome }).readLatch()).toBeNull();
     expect(await drainAs(mycoHome, 'second-1', sent)).toMatchObject({ endedBy: 'done' });
@@ -225,6 +264,38 @@ describe('capture of more than one member', () => {
     signIn(mycoHome, 'mem_third', 'third-1');
     reviewWaitingMembers(mycoHome, start + 200 * DAY);
     expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
+  });
+
+  it('is not removed from under a person who signs in as its time runs out, moves by no look that only reports, and stops nothing when it cannot be looked at', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    signIn(mycoHome, 'mem_second', 'second-1');
+    const start = Date.UTC(2027, 0, 1), end = start + PENDING_UNASKED_TTL_MS;
+    waited(mycoHome, start - 7 * DAY, end - DAY);
+    const before = readWaits(A, mycoHome);
+    await runMemberCli(['status'], { mycoHome, now: () => end + DAY, stdout: () => {}, stderr: () => {} });
+    expect(readWaits(A, mycoHome)).toEqual(before);
+    // A sign-in clears its member's clock first, so it has to wait while what that clock ended is being removed.
+    const signInNow = () => withFileLockSync(path.join(mycoHome, 'member', 'waiting-members', `${deploymentKeyFor(A)}.json.lock`), () => 'through', { wait: false });
+    expect(signInNow()).toBe('through');
+    const remove = fs.rmSync;
+    let refused = 0;
+    const removing = spyOn(fs, 'rmSync').mockImplementation((file, options) => {
+      if (String(file).endsWith('of-first.jsonl')) { expect(signInNow).toThrow(); refused += 1; }
+      remove(file, options);
+    });
+    try { reviewWaitingMembers(mycoHome, end + DAY); } finally { removing.mockRestore(); }
+    expect([refused, spool.sessionIds()]).toEqual([1, []]);
+
+    captured(mycoHome, 'of-second');
+    signIn(mycoHome, 'mem_third', 'third-1');
+    fs.rmSync(path.join(mycoHome, 'member', 'waiting-members'), { recursive: true });
+    fs.writeFileSync(path.join(mycoHome, 'member', 'waiting-members'), '');
+    const said: string[] = [];
+    const told = spyOn(process.stderr, 'write').mockImplementation(((line: string) => { said.push(line); return true; }) as never);
+    try { for (const at of [1, 2]) expect(() => reviewWaitingMembers(mycoHome, end + at * DAY)).not.toThrow(); } finally { told.mockRestore(); }
+    expect(said.filter((line) => line.includes('could not be looked at'))).toHaveLength(1);
   });
 
   it.each([400, -400])('is not ended early, nor kept for ever, by a clock that was %i days off for a while', (off) => {

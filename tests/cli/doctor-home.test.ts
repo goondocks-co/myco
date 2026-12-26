@@ -250,7 +250,7 @@ describe('home doctor', () => {
   it('says what a full Deployment keeps waiting here, why, and that none of it is lost, in doctor and setup', async () => {
     const { root, spool } = connectedCapture();
     spool.captureAs({}).append('held', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'held', now: () => now - 3_600_000 }, { promptId: mintId(), text: 'waiting event' }));
-    spool.markOffline(now, 60_000, 'store_size');
+    spool.markOffline(now, {}, 60_000, 'store_size');
     const problem = (await output()).lines.find(line => line.startsWith('  WARN Capture waiting:'))!;
     for (const text of [problem, (await setupOutput()).text]) {
       expect(text).toContain(`1 session waits on this machine in ${root}`);

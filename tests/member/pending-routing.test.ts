@@ -9,8 +9,9 @@ import {
   noticeOnce, queueImport, readAutoJoinState, recordSessionSeen, requestJoin, unreportedSessions, writeAutoJoinState,
 } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_MAX_RECORDS, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
-import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { appendPending, assignLegacyPending, discardPendingForRoot, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_MAX_RECORDS, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
+import { deploymentKeyFor, deploymentPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { memberRoot } from '@myco/member/store.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readWaits } from '@myco/member/waiting-clocks.js';
@@ -62,7 +63,7 @@ describe('pending capture destination', () => {
     const mycoHome = home();
     const held = { ...repo, serverUrl: FIRST };
     const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, tokenId: `id-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
-    const answered = (now: number): void => recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now });
+    const answered = (now: number): void => recordJoinEvidence([repo.rootKey], FIRST, 'answered', readDeploymentMembership(FIRST, mycoHome), { mycoHome, now });
     signIn('mem_first');
     // The second person signs in while the hook runs: the capture is still the first person's.
     signIn('mem_second');
@@ -97,6 +98,39 @@ describe('pending capture destination', () => {
     expect(into.waitsForAnother('of-first')).toBe(true);
     signIn('mem_first');
     expect(into.waitsForAnother('of-first')).toBe(false);
+  });
+
+  it('ends by the time its own member was signed in to be answered, added up over their visits', () => {
+    const mycoHome = home();
+    const held = { ...repo, serverUrl: FIRST }, DAY = WEEK / 7;
+    const signIn = (memberId: string, at: number): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, tokenId: `id-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: at }, { mycoHome });
+    const listed = (at: number): number => listPending({ mycoHome, now: at }).length;
+    signIn('mem_first', 1);
+    appendPending(held, 'of-first', [event('of-first')], undefined, { login: { memberId: 'mem_first' }, mycoHome, now: 1 });
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', readDeploymentMembership(FIRST, mycoHome), { mycoHome, now: 1 });
+    for (let day = 1; day <= 4; day++) expect(listed(1 + day * DAY)).toBe(1);
+    signIn('mem_second', 5 * DAY);
+    listed(60 * DAY);
+    signIn('mem_first', 100 * DAY);
+    expect([listed(100 * DAY), listed(103 * DAY - 1), listed(103 * DAY)]).toEqual([1, 1, 0]);
+  });
+
+  it('keeps the bytes a project still has to send when the person who captured them leaves the repository, beside another person\'s capture', () => {
+    const mycoHome = home(), root = fs.realpathSync(home());
+    const held = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: FIRST };
+    const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const files = ['mem_first', 'mem_second'].map((memberId) => {
+      signIn(memberId);
+      const login = { memberId };
+      const blobSource = pendingSpool(held, { login, mycoHome, now: 1 })!.stagerFor(memberId)(Buffer.from(`bytes of ${memberId}`), 'text/plain');
+      appendPending(held, memberId, [{ ...event(memberId), blobSource }], undefined, { login, mycoHome, now: 1 });
+      return blobSource;
+    });
+    // Moved to its project before, with the bytes still named where they were held.
+    new MemberSpool({ serverUrl: FIRST, projectId: 'project' }, { mycoHome }).captureAs({ memberId: 'mem_second' }).append('mem_second', { ...event('mem_second'), blobSource: files[1]! });
+    discardPendingForRoot(root, mycoHome);
+    const spool = new MemberSpool(null, { mycoHome, dir: pendingDir(held.rootKey, mycoHome, FIRST), initialize: false });
+    expect([spool.sessionIds(), files.map(({ path: file }) => fs.existsSync(file))]).toEqual([['mem_first'], [true, true]]);
   });
 
   it('is removed ninety days after its member was last signed in, and the rest stays', () => {
@@ -134,7 +168,7 @@ describe('pending capture destination', () => {
     };
     for (let i = 0; i < 5; i++) hook('mem_first', `of-first-${i}`);
     hook('mem_second', 'of-second');
-    recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now: 2 });
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', readDeploymentMembership(FIRST, mycoHome), { mycoHome, now: 2 });
     const read = spyOn(fs, 'readFileSync');
     try {
       hook('mem_second', 'of-second');
@@ -142,8 +176,8 @@ describe('pending capture destination', () => {
     } finally { read.mockRestore(); }
   });
 
-  it('takes a member\'s capture beside a full hold of another\'s when the list of owners is gone, and lists nobody the state does not name', () => {
-    const mycoHome = home(), held = { ...repo, serverUrl: FIRST }, dir = pendingDir(repo.rootKey, mycoHome, FIRST), list = path.join(dir, 'members.log');
+  it('takes a member\'s capture beside a full hold of another\'s when the record of owners is gone, and records nobody the state does not name', () => {
+    const mycoHome = home(), held = { ...repo, serverUrl: FIRST }, dir = pendingDir(repo.rootKey, mycoHome, FIRST), list = path.join(memberRoot(mycoHome), 'session-owners', `${deploymentKeyFor(FIRST)}.log`);
     const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
     const first = { login: { memberId: 'mem_first' }, mycoHome, now: 1 }, second = { login: { memberId: 'mem_second' }, mycoHome, now: 1 };
     signIn('mem_first');
@@ -152,11 +186,11 @@ describe('pending capture destination', () => {
     appendPending(held, 'older', [event('older')], undefined, first);
     expect([readSessionState(dir, 'older').memberId, fs.readFileSync(list, 'utf8').includes('older')]).toEqual([undefined, false]);
 
-    recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now: 1 });
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', readDeploymentMembership(FIRST, mycoHome), { mycoHome, now: 1 });
     fs.rmSync(list);
     expect(pendingSpool(held, first)).toBeNull();
     signIn('mem_second');
-    recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now: 1 });
+    recordJoinEvidence([repo.rootKey], FIRST, 'answered', readDeploymentMembership(FIRST, mycoHome), { mycoHome, now: 1 });
     expect(pendingSpool(held, second)).not.toBeNull();
     expect(expirePending(repo.rootKey, { mycoHome, now: 2 + PENDING_TTL_MS, serverUrl: FIRST })).toBe(true);
     expect([fs.existsSync(path.join(dir, 'older.jsonl')), fs.existsSync(path.join(dir, 'of-first.jsonl'))]).toEqual([false, true]);
@@ -185,7 +219,7 @@ describe('pending capture destination', () => {
     const now = PENDING_TTL_MS + 10;
     for (const [serverUrl, sessionId] of [[FIRST, 'first'], [SECOND, 'second']] as const) {
       appendPending({ ...repo, serverUrl }, sessionId, [event(sessionId)], undefined, { login: {}, mycoHome, now: 1 });
-      recordJoinEvidence([repo.rootKey], serverUrl, 'answered', { mycoHome, now: 1 });
+      recordJoinEvidence([repo.rootKey], serverUrl, 'answered', readDeploymentMembership(serverUrl, mycoHome), { mycoHome, now: 1 });
     }
     expect(listPending({ mycoHome, now }).map((entry) => entry.serverUrl)).toEqual([undefined]);
     expect(listHeldEnds(mycoHome).map((entry) => entry.serverUrl).sort()).toEqual([FIRST, SECOND]);

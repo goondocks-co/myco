@@ -5,7 +5,6 @@ import { ensurePrivateFile } from './store.js';
 import { bufferLockPath, pointersOf, readSessionStateResultUnlocked, writeSessionStateUnlocked } from './session-state.js';
 import type { MemberSpool as ObservedSpool } from './capture-observations.js';
 import type { MemberSpool } from './spool.js';
-import { waitsForAnother } from './session-owner.js';
 import { transcriptsDue } from './transcript-due.js';
 
 interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: number; transcriptAt?: number; endedAt?: number }
@@ -16,15 +15,14 @@ interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: numb
  * waits for another member to sign in is not counted: `waitingMemberLines` tells of it.
  */
 export function captureQueue(spool: ObservedSpool, now?: number) {
-  const waits = spool.waiting();
-  const listing = spool.readSpool(waits);
+  const leftOut = spool.leftOut();
+  const listing = spool.readSpool(leftOut);
   let readable = listing.readable;
   const events = new Set<string>();
   const transcripts = new Set<string>();
   const dates: number[] = [];
   const waiting = new Map<string, WaitingCapture>();
   let lastDeliveryAt = 0;
-  const { login } = spool;
   for (const session of listing.sessions) {
     if (session.unacknowledged === null) { readable = false; continue; }
     if (session.unacknowledged === 0) continue;
@@ -41,8 +39,8 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
   }
   for (const sessionId of spool.stateSessionIds()) {
     const read = spool.peekSessionState(sessionId);
+    if (leftOut(sessionId)) continue;
     if (!read.ok) { readable = false; continue; }
-    if (waitsForAnother(read.state.memberId, login)) continue;
     lastDeliveryAt = Math.max(lastDeliveryAt, read.state.lastDeliveryAt ?? read.state.lastAckAt ?? 0);
     const upToDate = now !== undefined && transcriptsDue(read.state, now) === 'held';
     for (const pointer of pointersOf(read.state)) {

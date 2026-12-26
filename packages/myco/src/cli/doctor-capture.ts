@@ -21,7 +21,7 @@ import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoi
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
-import { namedSessions, waitingMemberLines } from '@myco/member/waiting-members.js';
+import { namedSessions, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
 
@@ -54,9 +54,10 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
   return rows;
 }
 
-/** Capture that waits for someone else to sign in: nothing the reader has to act on, so it is told and never warned of. */
+/** Capture that waits for someone else to sign in: nothing the reader has to act on, so it is told and never warned of. What nobody can be told to have captured waits for them to say. */
 export function waitingMemberChecks(home: string, now: number): DoctorCheck[] {
-  return waitingMemberLines(home, now).map(detail => ({ name: 'Capture of another person', status: 'info', fixable: false, detail }));
+  return [...untoldOwnerLines(home).map((detail): DoctorCheck => ({ name: 'Capture of an unknown person', status: 'warn', fixable: false, detail })),
+    ...waitingMemberLines(home, now).map((detail): DoctorCheck => ({ name: 'Capture of another person', status: 'info', fixable: false, detail }))];
 }
 
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;

@@ -47,8 +47,7 @@ function reviewWaits(mycoHome: string, now: number): void {
   if (sweptRecently(dir, now)) return;
   ensureMemberDir(dir, mycoHome);
   markSwept(dir, now);
-  try { reviewWaitingMembers(mycoHome, now); }
-  catch (error) { process.stderr.write(`[myco] helper: capture waiting for another member could not be reviewed (${error instanceof Error ? error.message : String(error)})\n`); }
+  reviewWaitingMembers(mycoHome, now);
 }
 
 /** Wake other Project helpers with undelivered capture and the join helper for report maintenance. */

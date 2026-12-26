@@ -3,7 +3,7 @@ import { observeRetirement } from '../member/capture-observations.js';
 import { retiredCaptureChecks } from './doctor-capture.js';
 import { count } from '@goondocks/myco-shared/count-words';
 import { waitsForAnother, type Login } from '../member/session-owner.js';
-import { reviewWaitingMembers, waitingMemberLines } from '../member/waiting-members.js';
+import { reviewWaitingMembers, untoldOwnerLines, waitingMemberLines } from '../member/waiting-members.js';
 import { PROMPT_FILE_READER_VERB } from '../member/prompt-file-policy.js';
 import { importSignInHistory, withSignInCapture, type SignInHistory } from './signin-capture.js';
 import { scanLegacyRegistrations } from '@myco/member/legacy-registration-files.js';
@@ -1417,7 +1417,6 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     return;
   }
   const selection = registrySelection(args, deps);
-  reviewWaitingMembers(mycoHome, now());
   for (const check of retiredCaptureChecks(mycoHome)) out(formatCheck(check));
   out(formatCheck(checkInstallation(mycoHome)));
   out(formatCheck(checkAutomaticUpdate(mycoHome)));
@@ -1449,7 +1448,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     out(`latch:      ${!facts.latchReadable ? 'unknown — latch could not be read' : latch ? `offline since ${when(latch.since)}, next probe ${when(latch.nextProbeAt)} (backoff ${latch.backoffMs} ms)${latch.hold === undefined ? '' : `; ${heldCaptureWords({ serverUrl: entry.serverUrl, hold: latch.hold, nextAt: latch.nextProbeAt }, now())}`}` : 'online'}`);
     out(`worker:     ${workerServiceWords(describeWorkerService(entry.serverUrl, { ...deps.worker, mycoHome })).line}`);
   }
-  for (const line of waitingMemberLines(mycoHome, now())) out(`waiting:    ${line}`);
+  for (const line of [...waitingMemberLines(mycoHome, now()), ...untoldOwnerLines(mycoHome)]) out(`waiting:    ${line}`);
   for (const conflict of selection.conflicts ?? []) out(registryConflictWords(conflict));
   for (const held of selection.heldDestinations) out(`buffered destination: ${held.key} — ${held.reason}; capture held locally`);
   if (selection.all) {
@@ -1948,6 +1947,12 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
   drain --assign-pending --root-key <key> --server <url> --project <id>
                      Assign legacy pending capture to the named destination, then drain it.`,
     run: async (rest, deps) => { await runDrain(rest, deps); },
+  },
+  'claim': {
+    help: `  claim --server <url>
+                     Say that the sessions Myco cannot tell the owner of are yours: they are sent
+                     as you from then on. \`myco doctor\` says when there are any.`,
+    run: async (rest, deps) => { if (!(await import('./member-claim.js')).runClaim(rest, homeFor(deps), deps)) process.exitCode = 2; },
   },
   'helper': {
     help: `  helper --project <id> --server <url> --home <dir>

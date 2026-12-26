@@ -6,7 +6,7 @@ import { MemberSpool as DeliverySpool, REFUSED_LOG_FILE, STATE_FILE_SUFFIX, type
 import { CaptureLossLedger as DeliveryLossLedger, CAPTURE_LOSS_DAY_MS, CAPTURE_LOSS_DAYS } from './capture-loss.js';
 import { assertMemberPathContained, pathIsAbsent, reportSkippedPrivateFile } from './store.js';
 import { waitsForAnother } from './session-owner.js';
-import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionStateRead } from './session-state.js';
+import { bufferLockPath, readSessionStateResult, readSessionStateResultUnlocked, sessionStatePath, type SessionStateRead } from './session-state.js';
 
 export function observeRetirement(route: MemberRoutingIdentity, home: string): 'active' | 'retired' | 'unavailable' {
   try { return anyRetirement(route, home) ? 'retired' : 'active'; }
@@ -41,8 +41,22 @@ function isRefusedEntry(value: unknown): value is RefusedEntry {
 
 /** Read-only observations share the delivery spool's path and lock admission. */
 export class MemberSpool extends DeliverySpool {
-  /** What is held here, without the sessions `skip` names: by default those that wait for another member. */
-  readSpool(skip: (sessionId: string) => boolean = this.waiting()) { return observeSpool(this, skip, { createReadLocks: this.createReadLocks }); }
+  /**
+   * Whether a report leaves a session out: one that waits for another member. A state that cannot be read, and whose
+   * member no record names, is reported as just that: with it left out, the rest would read as the whole.
+   */
+  leftOut(): (sessionId: string) => boolean {
+    const waits = this.waiting();
+    return (sessionId) => {
+      if (!waits(sessionId)) return false;
+      if (!this.reachable(sessionStatePath(this.dir, sessionId))) return false;
+      const read = readSessionStateResultUnlocked(this.dir, sessionId);
+      return read.ok || read.reason === 'missing' || this.ownerOf(sessionId) !== null;
+    };
+  }
+
+  /** What is held here, without the sessions `skip` names: by default those a report leaves out. */
+  readSpool(skip: (sessionId: string) => boolean = this.leftOut()) { return observeSpool(this, skip, { createReadLocks: this.createReadLocks }); }
 
   /** Strict identity evidence includes fully delivered sessions and refuses incomplete reads. */
   readSessionRoutes(): Array<{ sessionId: string; agent: string }> {
@@ -128,7 +142,7 @@ export class MemberSpool extends DeliverySpool {
     const entries: RefusedEntry[] = [];
     let unreadableLines = 0;
     const { login } = this;
-    const waits = this.waiting();
+    const leftOut = this.leftOut();
     for (const line of raw.split('\n')) {
       if (line.length === 0) continue;
       let parsed: unknown;
@@ -142,7 +156,7 @@ export class MemberSpool extends DeliverySpool {
         unreadableLines += 1;
         continue;
       }
-      if (parsed.memberId === undefined ? parsed.sessionId !== '' && waits(parsed.sessionId) : waitsForAnother(parsed.memberId, login)) continue;
+      if (parsed.memberId === undefined ? parsed.sessionId !== '' && leftOut(parsed.sessionId) : waitsForAnother(parsed.memberId, login)) continue;
       entries.push(parsed);
     }
     return { entries, unreadableLines, readable: true };

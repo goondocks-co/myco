@@ -5,35 +5,38 @@
  * where it is, in a project's spool or held for a repository not connected yet; so it does while the login in use does
  * not say whose it is. Each member's wait has a clock of its own for each server, started when their capture is first
  * found waiting and cleared when they sign in or nothing of theirs is left; once it has run for `PENDING_UNASKED_TTL_MS`
- * their undelivered sessions there are removed. Nothing a server answers one member moves another's clock.
+ * their undelivered sessions there are removed. Nothing a server answers one member moves another's clock. A session
+ * whose member cannot be told waits too, with no clock, until a person says it is theirs.
  */
 import { count } from '@goondocks/myco-shared/count-words';
 import { heldPlaces, PENDING_UNASKED_TTL_MS } from './pending.js';
 import { deploymentUrl, readDeploymentMembershipResult } from './registry.js';
 import { listSpoolDestinationsResult } from './routing.js';
-import { waitsForAnother, type Login } from './session-owner.js';
+import { recordedOwners, recordOwner, waitsForAnother, type Login, type Owner } from './session-owner.js';
+import { updateSessionState } from './session-state.js';
 import { MemberSpool } from './spool.js';
 import { changeWaits, clearOtherWaits, lookedAt, readWaits, waitedBy } from './waiting-clocks.js';
 
-/** The sessions of `ids`, by default every undelivered one of the spool, that name a member, each with that member. */
-export function namedSessions(spool: MemberSpool, ids: readonly string[] = [...spool.sessionIds(), ...spool.transcriptBacklogIds()]): Map<string, string> {
+/** The sessions of `ids`, by default every undelivered one of the spool, that wait for someone or could, each with whose it is: null where that cannot be told. */
+export function namedSessions(spool: MemberSpool, ids: readonly string[] = [...spool.sessionIds(), ...spool.transcriptBacklogIds()]): Map<string, string | null> {
+  const recorded = recordedOwners(spool.dir);
   return new Map(ids.flatMap((id) => {
-    const memberId = spool.ownerOf(id);
+    const memberId = spool.ownerOf(id, recorded);
     return memberId === undefined ? [] : [[id, memberId] as const];
   }));
 }
 
-/** A place undelivered sessions are kept, the member each named one names, the same asked again, and how those that are over are removed. */
-interface Place { serverUrl: string; named: Map<string, string>; left: () => Map<string, string>; discard: (over: (memberId: string | undefined) => boolean) => number }
+/** A place undelivered sessions are kept, whose each is, the same asked again, and how those that are over are removed. */
+interface Place { serverUrl: string; spool: MemberSpool; named: Map<string, string | null>; left: () => Map<string, string | null>; discard: (over: (memberId: Owner) => boolean) => number }
 
 function places(mycoHome: string): Place[] {
   const projects = listSpoolDestinationsResult(mycoHome).destinations.map((route): Place => {
     const spool = new MemberSpool(route, { mycoHome, initialize: false, createReadLocks: false });
     const named = namedSessions(spool);
-    return { serverUrl: deploymentUrl(route.serverUrl), named, left: () => namedSessions(spool), discard: (over) => [...named.keys()].filter((id) => spool.discardSession(id, over)).length };
+    return { serverUrl: deploymentUrl(route.serverUrl), spool, named, left: () => namedSessions(spool), discard: (over) => [...named.keys()].filter((id) => spool.discardSession(id, over)).length };
   });
   return [...projects, ...heldPlaces(mycoHome).map(({ serverUrl, spool, sessions, discard }): Place => ({
-    serverUrl: deploymentUrl(serverUrl), discard, named: namedSessions(spool, sessions()), left: () => namedSessions(spool, sessions()),
+    serverUrl: deploymentUrl(serverUrl), spool, discard, named: namedSessions(spool, sessions()), left: () => namedSessions(spool, sessions()),
   }))];
 }
 
@@ -62,36 +65,75 @@ function waitingServers(kept: readonly Place[], mycoHome: string): WaitingServer
     servers.set(place.serverUrl, server);
     server.places.push(place);
     for (const [sessionId, memberId] of place.named) {
-      if (waitsForAnother(memberId, login)) server.members.set(memberId, (server.members.get(memberId) ?? new Set()).add(sessionId));
+      if (memberId !== null && waitsForAnother(memberId, login)) server.members.set(memberId, (server.members.get(memberId) ?? new Set()).add(sessionId));
     }
   }
   return [...servers.values()];
 }
 
-/** Start the clock of every member whose capture waits for them, stop the others', and remove the capture of those whose time is over. */
+/** Whether a failed review was said already: it is tried again at every look, and says the same each time. */
+let failureSaid = false;
+
+/**
+ * Start the clock of every member whose capture waits for them, stop the others', and remove the capture of those whose
+ * time is over. It is upkeep whatever else runs it does not depend on, so it never throws: a failure is said once.
+ */
 export function reviewWaitingMembers(mycoHome: string, now: number): void {
+  try { review(mycoHome, now); }
+  catch (error) {
+    if (!failureSaid) process.stderr.write(`[myco] member: capture waiting for another person could not be looked at (${error instanceof Error ? error.message : String(error)}); it is kept, and looked at again later\n`);
+    failureSaid = true;
+  }
+}
+
+function review(mycoHome: string, now: number): void {
   const kept = places(mycoHome);
   clearOtherWaits(kept.map((place) => place.serverUrl), mycoHome);
   for (const { serverUrl, members, places } of waitingServers(kept, mycoHome)) {
     if (members.size === 0 && Object.keys(readWaits(serverUrl, mycoHome)).length === 0) continue;
-    const ended = new Set<string>();
-    changeWaits(serverUrl, mycoHome, (held) => Object.fromEntries([...members.keys()].map((memberId) => {
-      const wait = lookedAt(held[memberId], now);
-      if (waitedBy(wait, now) >= PENDING_UNASKED_TTL_MS) ended.add(memberId);
-      return [memberId, wait];
-    })));
-    if (ended.size === 0) continue;
-    // Asked again under each session's lock: someone may have signed in since.
-    const over = (memberId: string | undefined): boolean => {
+    // Whoever signs in clears their clock under this same lock first, so a wait found over stays over until its capture is gone.
+    changeWaits(serverUrl, mycoHome, (held) => {
       const login = loginAt(serverUrl, mycoHome);
-      return memberId !== undefined && ended.has(memberId) && login !== undefined && waitsForAnother(memberId, login);
-    };
-    const sessions = places.filter((place) => [...place.named.values()].some((memberId) => ended.has(memberId))).reduce((sum, place) => sum + place.discard(over), 0);
-    // A session still there keeps the clock it ended by, and goes at the next look.
-    const left = new Set(places.flatMap((place) => [...place.left().values()]));
-    changeWaits(serverUrl, mycoHome, (held) => Object.fromEntries(Object.entries(held).filter(([memberId]) => !ended.has(memberId) || left.has(memberId))));
-    if (sessions > 0) process.stderr.write(`[myco] member: ${count(sessions, 'session')} for ${serverUrl} removed: nobody signed in as the person who captured them for ${PENDING_UNASKED_TTL_MS / 86_400_000} days\n`);
+      if (login === undefined) return held;
+      const waits = Object.fromEntries([...members.keys()].filter((memberId) => waitsForAnother(memberId, login)).map((memberId) => [memberId, lookedAt(held[memberId], now)]));
+      const ended = new Set(Object.keys(waits).filter((memberId) => waitedBy(waits[memberId], now) >= PENDING_UNASKED_TTL_MS));
+      if (ended.size === 0) return waits;
+      const over = (memberId: Owner): boolean => typeof memberId === 'string' && ended.has(memberId);
+      const sessions = places.filter((place) => [...place.named.values()].some(over)).reduce((sum, place) => sum + place.discard(over), 0);
+      if (sessions > 0) process.stderr.write(`[myco] member: ${count(sessions, 'session')} for ${serverUrl} removed: nobody signed in as the person who captured them for ${PENDING_UNASKED_TTL_MS / 86_400_000} days\n`);
+      // A session still there keeps the clock it ended by, and goes at the next look.
+      const left = new Set(places.flatMap((place) => [...place.left().values()]));
+      return Object.fromEntries(Object.entries(waits).filter(([memberId]) => !ended.has(memberId) || left.has(memberId)));
+    });
   }
+}
+
+/** The sessions kept here whose member cannot be told, by server. */
+function untoldSessions(mycoHome: string): Map<string, Array<{ spool: MemberSpool; sessionId: string }>> {
+  const servers = new Map<string, Array<{ spool: MemberSpool; sessionId: string }>>();
+  for (const { serverUrl, spool, named } of places(mycoHome)) {
+    for (const [sessionId, memberId] of named) if (memberId === null) servers.set(serverUrl, [...(servers.get(serverUrl) ?? []), { spool, sessionId }]);
+  }
+  return servers;
+}
+
+/** What a person is told of the capture nobody can be told to have made, and what to do: one line for each server. */
+export function untoldOwnerLines(mycoHome: string): string[] {
+  return [...untoldSessions(mycoHome)].map(([serverUrl, sessions]) => {
+    const one = sessions.length === 1;
+    return `Myco cannot tell who captured ${count(sessions.length, 'session')} on this machine for ${serverUrl}, so it keeps ${one ? 'it' : 'them'} here and sends ${one ? 'it' : 'them'} for nobody. `
+      + `If ${one ? 'it is' : 'they are all'} yours, sign in with \`myco login ${serverUrl}\` and run \`myco member claim --server ${serverUrl}\`.`;
+  });
+}
+
+/** Make every session kept for a server whose member cannot be told `memberId`'s, who says so: how many. */
+export function claimUntold(serverUrl: string, memberId: string, mycoHome: string): number {
+  const sessions = untoldSessions(mycoHome).get(deploymentUrl(serverUrl)) ?? [];
+  for (const { spool, sessionId } of sessions) {
+    recordOwner(spool.dir, sessionId, memberId, true);
+    updateSessionState(spool, sessionId, (state) => { state.memberId ??= memberId; });
+  }
+  return sessions.length;
 }
 
 /** What a person is told of the capture that waits here for someone else to sign in: one line for each server. */

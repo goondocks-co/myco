@@ -250,7 +250,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       ...(asked ? {} : { asked, quietAt: acknowledged }), ...state,
     }, mycoHome);
     const evidence: JoinEvidence | undefined = state.hold !== undefined ? 'held' : answered ? 'answered' : undefined;
-    if (evidence !== undefined) recordJoinEvidence(rootKeysFor(repo.root, mycoHome), membership.serverUrl, evidence, { mycoHome, now: now() });
+    if (evidence !== undefined) recordJoinEvidence(rootKeysFor(repo.root, mycoHome), membership.serverUrl, evidence, membership, { mycoHome, now: now() });
   };
 
   if (placement === 'outside_folders' && !leaves.foldersKnown) {
@@ -582,10 +582,9 @@ function waitingJoins(mycoHome: string, now: number): WaitingJoin[] {
   return waiting.sort((a, b) => a.at - b.at);
 }
 
-/** Try one waiting join where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
-async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
+/** Try one waiting join as `login` where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
+async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
   const { mycoHome, now } = run;
-  const login = readDeploymentMembership(join.serverUrl, mycoHome);
   if (login === null) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
@@ -629,10 +628,11 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
     const untried = new Set<string>(), busy = new Map<string, number>();
     for (const join of waitingJoins(mycoHome, now())) {
       if (now() >= deadline) return { more: true };
-      const tried = await isolateRepository(join.root, err, () => tryWaiting(join, run, err)) ?? 'unasked';
+      const login = readDeploymentMembership(join.serverUrl, mycoHome);
+      const tried = await isolateRepository(join.root, err, () => tryWaiting(join, login, run, err)) ?? 'unasked';
       if (tried === 'busy') busy.set(joinKey(join), now() + CONTENDED_RETRY_MS);
       else if (tried !== 'asked') untried.add(joinKey(join));
-      if (tried === 'unasked') recordJoinEvidence([join.rootKey], join.serverUrl, 'unasked', { mycoHome, now: now() });
+      if (tried === 'unasked') recordJoinEvidence([join.rootKey], join.serverUrl, 'unasked', login, { mycoHome, now: now() });
     }
     if (awaitingProjectDue(mycoHome, now())) {
       if (now() >= deadline) return { more: true };

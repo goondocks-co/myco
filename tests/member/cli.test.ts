@@ -40,7 +40,7 @@ describe('myco member drain / status', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
     for (let i = 0; i < 4; i++) spool.captureAs({}).append('sess-cli', promptEvent(ctxFor(spool, 'sess-cli'), { promptId: mintId(), text: `p${i}` }));
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     const out: string[] = [];
     const err: string[] = [];
     await runMemberCli(['status'], { mycoHome, fetch: rig.fetch, stdout: (l) => out.push(l), stderr: (l) => err.push(l) });

@@ -306,10 +306,10 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   // State is read under the records' own lock, so a layout that blocks it is
   // reported here rather than read as a session never acknowledged.
   // What another member captured here is theirs to be told of.
-  const waits = spool.waiting();
-  const acked = new Map(spool.stateSessionIds().filter((sessionId) => !waits(sessionId)).map((sessionId) => [sessionId, spool.readAck(sessionId)] as const));
+  const leftOut = spool.leftOut();
+  const acked = new Map(spool.stateSessionIds().filter((sessionId) => !leftOut(sessionId)).map((sessionId) => [sessionId, spool.readAck(sessionId)] as const));
   const status = observeRetirement(entry, mycoHome);
-  const spooled = status === 'active' ? spool.readSpool(waits) : { readable: status === 'retired', sessions: [] };
+  const spooled = status === 'active' ? spool.readSpool(leftOut) : { readable: status === 'retired', sessions: [] };
   // A session the listing named but whose state was never written is readable with nothing acknowledged.
   const ackOf = (sessionId: string) => acked.get(sessionId) ?? { readable: true as const, lastDeliveryAt: null };
   const sessions = spooled.sessions.map(({ sessionId, unacknowledged }) => {

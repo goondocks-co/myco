@@ -187,7 +187,7 @@ describe('member spool', () => {
     let t = 0;
     let backoff = OFFLINE_BACKOFF_INITIAL_MS;
     for (let i = 0; i < 8; i++) {
-      const latch = spool.markOffline(t);
+      const latch = spool.markOffline(t, {});
       expect(latch.backoffMs).toBe(backoff);
       expect(latch.nextProbeAt).toBe(t + backoff);
       expect(spool.shouldDial(t + backoff - 1)).toBe(false);
@@ -196,7 +196,7 @@ describe('member spool', () => {
       backoff = Math.min(backoff * 2, OFFLINE_BACKOFF_MAX_MS);
     }
     expect(spool.readLatch()!.backoffMs).toBe(OFFLINE_BACKOFF_MAX_MS);
-    const stretched = spool.markOffline(t, OFFLINE_BACKOFF_MAX_MS * 3);
+    const stretched = spool.markOffline(t, {}, OFFLINE_BACKOFF_MAX_MS * 3);
     expect(stretched.nextProbeAt).toBe(t + OFFLINE_BACKOFF_MAX_MS * 3);
     expect(spool.shouldDial(t, true)).toBe(true);
   });

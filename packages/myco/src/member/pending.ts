@@ -36,7 +36,7 @@ import { HELD_CAPTURE_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 import { LifecycleLock, withFileLockSync } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, reportSkippedPrivateFile } from './store.js';
 import { admitMemberServerUrl } from './server-url.js';
-import { waitsForAnother, type Login } from './session-owner.js';
+import { recordedOwners, waitsForAnother, type Login, type Owner } from './session-owner.js';
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
@@ -51,7 +51,8 @@ export const PENDING_MAX_RECORDS = 2000;
 const META_FILE = 'pending.json';
 const ASSIGNMENT_FILE = 'assignment.json';
 const ASSIGNMENT_MARKER_FILE = 'legacy-assignment.json';
-const OWNERS_FILE = 'members.log';
+/** The least a member's running join clock is written down for. */
+const CLOCK_STEP_MS = 60 * 60 * 1000;
 const META_VERSION = 2;
 const ROOT_KEY = /^[0-9a-f]{16,64}$/;
 const DEPLOYMENT_KEY = /^[0-9a-f]{16,64}$/;
@@ -110,7 +111,7 @@ interface LegacyAssignment extends MemberRoutingIdentity {
 }
 
 /** Who is signed in at a server held capture waits for; null where nobody is. */
-const loginAt = (serverUrl: string | undefined, mycoHome: string): Login | null => serverUrl === undefined ? {} : readDeploymentMembership(serverUrl, mycoHome);
+const loginAt = (serverUrl: string | undefined, mycoHome: string): Asker | null => serverUrl === undefined ? {} : readDeploymentMembership(serverUrl, mycoHome);
 
 /** The spool in a repository's pending directory, asked for as `login`, or as whoever is signed in at its server. */
 const heldSpool = (dir: string, serverUrl: string | undefined, mycoHome: string, opts: { initialize?: boolean; createReadLocks?: boolean; login?: Login } = { initialize: false }): MemberSpool =>
@@ -421,17 +422,28 @@ function discardAfter(meta: JoinClock): number | null {
   return meta.unaskedSince === undefined ? null : meta.unaskedSince + PENDING_UNASKED_TTL_MS;
 }
 
-/** The clock a session's capture ends by: its member's own while they are signed in, else the one for sessions that name nobody. */
-const clockOf = (meta: PendingMeta, memberId: string | undefined, login: Login | null): JoinClock =>
-  memberId !== undefined && memberId === login?.memberId ? meta.members?.[memberId] ?? {} : meta;
+/** Who a join is asked as, or whose capture it is asked for: the member, since when they have been signed in, and the token they hold. */
+type Asker = Login & { memberSince?: number; tokenId?: string };
+
+/**
+ * The clock a session's capture ends by: its member's own while they are signed in, else the one for sessions that name
+ * nobody. A member's own counts nothing from before they signed in: nobody was there to be answered.
+ */
+function clockOf(meta: PendingMeta, memberId: Owner, login: Asker | null): JoinClock {
+  if (typeof memberId !== 'string' || memberId !== login?.memberId) return meta;
+  const own = meta.members?.[memberId] ?? {};
+  const since = (at: number | undefined) => at === undefined ? undefined : Math.max(at, login.memberSince ?? at);
+  return { ...own, answeringSince: since(own.answeringSince), unaskedSince: since(own.unaskedSince) };
+}
 
 const sessionsIn = (spool: MemberSpool): string[] => [...new Set([...spool.sessionIds(), ...spool.stateSessionIds()])];
 
 /** The sessions held here that the login in use may send, each with when it is discarded unless the repository joins. */
 function heldSessions(meta: PendingMeta, spool: MemberSpool): Map<string, number | null> {
   const login = spool.login;
+  const recorded = recordedOwners(spool.dir);
   return new Map(sessionsIn(spool).flatMap((id) => {
-    const memberId = spool.ownerOf(id);
+    const memberId = spool.ownerOf(id, recorded);
     return waitsForAnother(memberId, login) ? [] : [[id, discardAfter(clockOf(meta, memberId, login))] as const];
   }));
 }
@@ -452,19 +464,18 @@ function clockAfter({ answeringSince, answeredMs = 0, unaskedSince }: JoinClock,
 
 /**
  * Record with a repository's held capture what an attempt at its join learned, under each of the keys naming it: for the
- * member it was asked as and for the sessions that name nobody, never for another member's.
+ * member it was asked as, whoever has signed in since, and for the sessions that name nobody.
  */
-export function recordJoinEvidence(rootKeys: readonly string[], serverUrl: string, evidence: JoinEvidence, opts: { mycoHome: string; now: number }): void {
+export function recordJoinEvidence(rootKeys: readonly string[], serverUrl: string, evidence: JoinEvidence, asker: Asker | null, opts: { mycoHome: string; now: number }): void {
   for (const rootKey of rootKeys) {
     const dir = pendingDir(rootKey, opts.mycoHome, serverUrl);
     try {
       if (lstatEntry(dir) !== null) withPendingLock(rootKey, opts.mycoHome, () => {
         const meta = readMeta(dir);
         if (meta === null) return;
-        const login = readDeploymentMembership(serverUrl, opts.mycoHome);
         const { answeringSince, answeredMs, unaskedSince, unaskedUnder, members, ...rest } = meta;
-        const next: PendingMeta = { ...rest, ...clockAfter(meta, evidence, login?.tokenId, opts.now),
-          ...(login?.memberId === undefined ? { members } : { members: { ...members, [login.memberId]: clockAfter(members?.[login.memberId] ?? {}, evidence, login.tokenId, opts.now) } }) };
+        const next: PendingMeta = { ...rest, ...clockAfter(meta, evidence, asker?.tokenId, opts.now),
+          ...(asker?.memberId === undefined ? { members } : { members: { ...members, [asker.memberId]: clockAfter(clockOf(meta, asker.memberId, asker), evidence, asker.tokenId, opts.now) } }) };
         if (!isDeepStrictEqual(next, meta)) writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(next)}\n`);
       });
     } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
@@ -516,41 +527,17 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
 export const heldJoinsWait = (opts: { mycoHome: string; now: number }): boolean =>
   listHeldJoins(opts).some((held) => !held.unasked && !held.connected);
 
+/** The sessions of `ids` that are not another member's than `login`'s. The record names another's, so none of theirs is opened. */
+function notOthers(spool: MemberSpool, ids: readonly string[], login: Login | null): string[] {
+  const recorded = recordedOwners(spool.dir);
+  return ids.filter((id) => !waitsForAnother(recorded(id), login) && !waitsForAnother(spool.ownerOf(id, recorded), login));
+}
+
 /** Whether a pending spool takes another hook's records of `login`'s. */
 function takesMore(meta: PendingMeta, spool: MemberSpool, login: Login): boolean {
   // The answer is asked first: counting reads every record held, and a hook in a long outage would pay for all of them.
   if (discardAfter(clockOf(meta, login.memberId, login)) === null) return true;
-  const owners = heldOwners(spool.dir);
-  return recordsIn(spool, spool.sessionIds().filter((id) => !waitsForAnother(owners.get(id) ?? spool.ownerOf(id), login))) < PENDING_MAX_RECORDS;
-}
-
-/**
- * The member of each named session held in `dir`, from the one file its first hook adds a line to: a hook passes over
- * another member's sessions without opening any of them. A session it does not list is asked for its own state.
- */
-function heldOwners(dir: string): Map<string, string> {
-  const file = path.join(dir, OWNERS_FILE);
-  let text: string;
-  try { text = fs.readFileSync(file, 'utf8'); }
-  catch (error) {
-    if (!pathIsAbsent(file)) reportSkippedPrivateFile('held members', file, { reason: 'unreadable', detail: (error as Error).message });
-    return new Map();
-  }
-  return new Map(text.split('\n').flatMap((line) => {
-    try {
-      const [sessionId, memberId] = JSON.parse(line) as [unknown, unknown];
-      return typeof sessionId === 'string' && typeof memberId === 'string' ? [[sessionId, memberId] as const] : [];
-    } catch { return []; }
-  }));
-}
-
-/** List a session about to begin as `memberId`'s. A line that cannot be written costs the shortcut, never the capture. */
-function listOwner(dir: string, sessionId: string, memberId: string): void {
-  const file = path.join(dir, OWNERS_FILE);
-  try {
-    ensurePrivateFile(file);
-    fs.appendFileSync(file, `${JSON.stringify([sessionId, memberId])}\n`);
-  } catch (error) { reportSkippedPrivateFile('held members', file, { reason: 'unwritable', detail: (error as Error).message }); }
+  return recordsIn(spool, notOthers(spool, spool.sessionIds(), login)) < PENDING_MAX_RECORDS;
 }
 
 function recordsIn(spool: MemberSpool, sessions: readonly string[]): number {
@@ -604,11 +591,7 @@ export function appendPending(
   return withPendingLock(repo.rootKey, opts.mycoHome, () => {
     if (appendJoined(repo, opts, write)) return 'project';
     const { dir, meta } = ensurePendingMeta(repo, opts);
-    const spool = heldSpool(dir, meta.serverUrl, opts.mycoHome, { login: opts.login }), begins = pathIsAbsent(sessionStatePath(dir, sessionId));
-    write(spool);
-    // Listed as its state names it: a session begun before sessions named anyone names nobody, whoever goes on with it.
-    const owner = begins ? spool.ownerOf(sessionId) : undefined;
-    if (owner !== undefined) listOwner(dir, sessionId, owner);
+    write(heldSpool(dir, meta.serverUrl, opts.mycoHome, { login: opts.login }));
     return 'pending';
   });
 }
@@ -656,12 +639,19 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
     return at !== null && opts.now >= at && (clock.unaskedSince !== undefined || readRegistryEntryResult(meta.root, opts.mycoHome).status === 'missing');
   };
   const own = clockOf(meta, login?.memberId, login);
-  if (!over(meta) && !over(own)) return false;
+  if (!over(meta) && !over(own)) {
+    // What a member's clock has run is written down while they are here to run it, so only the last of it is lost if someone else signs in.
+    if (login?.memberId !== undefined && own.answeringSince !== undefined && opts.now - own.answeringSince >= CLOCK_STEP_MS) {
+      const counted = { ...own, answeredMs: (own.answeredMs ?? 0) + opts.now - own.answeringSince, answeringSince: opts.now };
+      writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify({ ...meta, members: { ...meta.members, [login.memberId]: counted } })}\n`);
+    }
+    return false;
+  }
   const spool = heldSpool(dir, meta.serverUrl, opts.mycoHome);
-  const ended = (memberId: string | undefined): boolean => !waitsForAnother(memberId, login) && over(clockOf(meta, memberId, login));
+  const ended = (memberId: Owner): boolean => !waitsForAnother(memberId, login) && over(clockOf(meta, memberId, login));
   const sessions = sessionsIn(spool);
-  const owners = heldOwners(dir);
-  const due = sessions.filter((id) => !waitsForAnother(owners.get(id), login) && ended(spool.ownerOf(id)));
+  const recorded = recordedOwners(dir);
+  const due = notOthers(spool, sessions, login).filter((id) => ended(spool.ownerOf(id, recorded)));
   if (due.length === 0 && sessions.length > 0) return false;
   if (liveReferencesPending(dir, opts.mycoHome)) return false;
   if (due.length === sessions.length) fs.rmSync(dir, { recursive: true, force: true });
@@ -678,7 +668,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
 }
 
 /** Every place capture is held for a server; `discard` removes the sessions `over` holds of, and answers how many. */
-export function heldPlaces(mycoHome: string): Array<{ serverUrl: string; spool: MemberSpool; sessions: () => string[]; discard: (over: (memberId: string | undefined) => boolean) => number }> {
+export function heldPlaces(mycoHome: string): Array<{ serverUrl: string; spool: MemberSpool; sessions: () => string[]; discard: (over: (memberId: Owner) => boolean) => number }> {
   const skipped = (dir: string, error: unknown): void => reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
   return pendingLocations(mycoHome, false, undefined, skipped).flatMap(({ rootKey, serverUrl, dir }) => {
     if (serverUrl === undefined) return [];
@@ -778,8 +768,10 @@ export function discardPendingForRoot(root: string, mycoHome: string, absent?: {
     const spool = heldSpool(dir, readMeta(dir)?.serverUrl, mycoHome);
     const waits = spool.waiting();
     const mine = sessionsIn(spool).filter((id) => !waits(id));
-    if (mine.length < sessionsIn(spool).length) for (const id of mine) spool.discardSession(id, (memberId) => !waitsForAnother(memberId, spool.login));
-    else if (liveReferencesPending(dir, mycoHome)) clearPendingFilesExceptBlobs(dir);
+    // What a project's journal still sends from here stays, whoever leaves.
+    const sending = liveReferencesPending(dir, mycoHome);
+    if (mine.length < sessionsIn(spool).length) for (const id of mine) spool.discardSession(id, (memberId) => !waitsForAnother(memberId, spool.login), sending);
+    else if (sending) clearPendingFilesExceptBlobs(dir);
     else fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -1105,7 +1097,7 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
     // The session's state moves with its journal, under the session's lock in the project's spool: its transcript
     // pointers, so the transcript ships; and its prompt map and prompt id, so nothing is minted twice.
     let contextSkipped = 0;
-    into.recoverSession(sessionId, { memberId: heldState.memberId }, (target) => {
+    into.recoverSession(sessionId, (target) => {
       const reconciled = reconcileSessionState(target, heldState);
       replaceSessionState(target, reconciled.state);
       contextSkipped = reconciled.contextSkipped;

@@ -207,7 +207,7 @@ describe('myco login', () => {
     const repo = { root: folder, rootKey: rootKeyFor(folder, home), serverUrl: 'https://s' };
     const at = Date.now() - 1000;
     appendPending(repo, 'sess-held', [event(pendingSpool(repo, { login: {}, mycoHome: home, now: at })!, 'sess-held')], undefined, { login: {}, mycoHome: home, now: at });
-    recordJoinEvidence([repo.rootKey], 'https://s', 'unasked', { mycoHome: home, now: at });
+    recordJoinEvidence([repo.rootKey], 'https://s', 'unasked', null, { mycoHome: home, now: at });
     const started: string[][] = [];
     const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'admin' });
     expect(await run([`https://s/join#${issued.key}`], {

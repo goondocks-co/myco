@@ -126,7 +126,7 @@ describe('member registry', () => {
     expect(mode(path.join(spool.dir, '.sess-1.lock'))).toBe(0o600);
     const staged = spool.stagerFor('sess-1')(new Uint8Array([1, 2, 3]), 'application/octet-stream');
     expect(mode(staged.path)).toBe(0o600);
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     expect(mode(path.join(spool.dir, 'offline.json'))).toBe(0o600);
     spool.appendRefused({ eventId: 'e', sessionId: 'sess-1', kind: 'k', code: 'refused', reason: 'r', at: 1 });
     expect(mode(path.join(spool.dir, 'refused.jsonl'))).toBe(0o600);

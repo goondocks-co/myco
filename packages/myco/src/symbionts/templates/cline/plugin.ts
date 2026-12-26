@@ -242,16 +242,16 @@ function routingKeyFor(directory: string, refresh = true): string | null {
   return null;
 }
 
-/** The member signed in at the Deployment a routing key names, read as a record is kept; null where the credential is the environment's or none is said, undefined where it could not be read. */
+/** The member signed in at the Deployment a routing key names, read as a session is first captured; undefined where the credential is the environment's or none is said, null where it could not be read. */
 function signedInMember(directory: string, routingKey: string): string | null | undefined {
-  if (MYCO_CREDENTIAL_SOURCE !== "registry") return null;
+  if (MYCO_CREDENTIAL_SOURCE !== "registry") return undefined;
   try {
     const held = JSON.parse(nodeFs.readFileSync(join(resolveMycoHome(directory), "member", "deployments", `${routingKey.split("/")[0]}.json`), "utf8")) as { memberId?: unknown };
-    return typeof held.memberId === "string" && held.memberId.length > 0 ? held.memberId : null;
+    return typeof held.memberId === "string" && held.memberId.length > 0 ? held.memberId : undefined;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    noteOnce(`member-${directory}`, `${directory}: who is signed in could not be read — the next hook of this session says it`);
-    return undefined;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    noteOnce(`member-${directory}`, `${directory}: who is signed in could not be read — what is captured now waits on this machine; \`myco doctor\` says what to do`);
+    return null;
   }
 }
 
@@ -810,7 +810,7 @@ interface PluginCaptureOptions {
   routing: (directory: string, refresh?: boolean) => string | null;
   transcript: (directory: string, agent: string, sessionId: string, routingKey?: string | null) => string | null;
   format: number;
-  /** The member signed in where `routingKey` sends capture, asked as a record is retained; null where none is said, undefined where it could not be read. */
+  /** The member signed in where `routingKey` sends capture, asked as a session is first captured; undefined where none is said, null where it could not be read. */
   member: (directory: string, routingKey: string) => string | null | undefined;
   released?: (claimPath: string) => void;
   retained?: (directory: string, agent: string, sessionId: string) => void;
@@ -1095,6 +1095,28 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     } finally { fileSystem.closeSync(handle); }
   }
 
+  const ownedSessions = new Map<string, string | null>();
+
+  /** Add whose a session is to the record the member reads (`session-owner.ts`), once from here: the first line of a session stands. */
+  function recordOwner(directory: string, routingKey: string, sessionId: string, memberId: string | null | undefined): void {
+    const session = `${routingKey}/${sessionId}`;
+    if (memberId === undefined || ownedSessions.has(session)) return;
+    const file = join(resolveMycoHome(directory), "member", "session-owners", `${routingKey.split("/")[0]}.log`);
+    fileSystem.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    fileSystem.appendFileSync(file, `\n${JSON.stringify([sessionId, memberId])}\n`, { mode: 0o600 });
+    ownedSessions.set(session, memberId);
+  }
+
+  /** The member a session's first capture here is by, on record before it is; null, which holds the session, where that cannot be read or written down. */
+  function ownerNow(directory: string, routingKey: string, sessionId: string): string | null | undefined {
+    const memberId = ownedSessions.get(`${routingKey}/${sessionId}`) ?? options.member(directory, routingKey);
+    try { recordOwner(directory, routingKey, sessionId, memberId); return memberId; }
+    catch (error) {
+      noteOnce(`owner-${sessionId}`, `session ${sessionId}: who captured it could not be written down (${(error as Error).message}) — what is captured now waits on this machine; \`myco doctor\` says what to do`);
+      return null;
+    }
+  }
+
   const IMMUTABLE_CAPTURE = "immutable-v1";
   let pendingCaptureOrdinal = 0;
   const replayingCapture = new Set<string>();
@@ -1113,7 +1135,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
       const file = join(pendingDir, `${MYCO_INSTANCE_ID}-${String(ordinal).padStart(16, "0")}.jsonl`);
       let committed = false;
       try {
-        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId, memberId: options.member(directory, routingKey) }, captureId: typeof record.captureId === "string" ? record.captureId
+        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId, memberId: ownerNow(directory, routingKey, sessionId) }, captureId: typeof record.captureId === "string" ? record.captureId
           : record.type === "prompt" && typeof record.submissionId === "string" ? `submission-${record.submissionId}` : `${MYCO_INSTANCE_ID}-${ordinal}` }, () => { committed = true; }, "wx");
       } catch (error) {
         if (!committed) throw error;
@@ -1182,8 +1204,9 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
           }
           if (lines.length === 1 && row._captureSnapshot === IMMUTABLE_CAPTURE) immutable = true;
           if (captured.has(row.captureId as string)) continue;
-          // Whose record it is says who sends the session; the transcript itself names no member.
-          if (typeof row._captureScope === "object" && row._captureScope !== null) delete (row._captureScope as { memberId?: unknown }).memberId;
+          // Whose it is goes on record before the file that says so does; the transcript itself names no member.
+          const scope = row._captureScope as { memberId?: string | null } | null | undefined;
+          if (typeof scope === "object" && scope !== null) { recordOwner(directory, routingKey, sessionId, scope.memberId); delete scope.memberId; }
           if (typeof row.submissionId === "string" && submissions.has(row.submissionId)) row.promptId = submissions.get(row.submissionId);
           appendRaw(directory, transcript, row, () => {
             captured.add(row.captureId as string);
@@ -1208,6 +1231,11 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     } finally { replayingCapture.delete(claimPath); }
   }
 
+  const hasPendingCapture = (claimPath: string): boolean => {
+    try { return fileSystem.readdirSync(`${claimPath}.pending`).some(name => name.endsWith(".jsonl")); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+  };
+
   function appendTranscriptLine(
     directory: string,
     agent: string,
@@ -1222,7 +1250,9 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     try {
       return withClaimGate<CaptureStatus>(claimPath, "refused", () => {
         if (!keepsSessionClaim(directory, agent, sessionId, routingKey)) return "refused";
+        // Capture kept before this line says whose the session is first; the line that opens a transcript comes before it is replayed.
         if (record.type !== "session") flushPendingCapture(directory, agent, sessionId, routingKey);
+        if ((record.type !== "session" || !hasPendingCapture(claimPath)) && ownerNow(directory, routingKey, sessionId) === null) return "refused";
         appendRaw(directory, filePath, record, () => {
           committed = true;
           if (record.type === "prompt" && typeof record.submissionId === "string") options.captured?.(claimPath, record);

@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { ensurePrivateFile, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
-import type { Login } from './session-owner.js';
+import type { Login, Owner } from './session-owner.js';
 import type { SessionState } from './session-state.js';
 
 export const CAPTURE_LOSS_FILE = 'capture-losses.json';
-/** The counts of one member's losses; those of capture that names nobody are in `CAPTURE_LOSS_FILE`. */
+/** The counts of one member's losses, or of capture nobody can be told to have made; those of capture that names nobody are in `CAPTURE_LOSS_FILE`. */
 const MEMBER_LOSS_FILE = /^capture-losses\.[0-9a-f]{16}\.json$/;
-const lossFileOf = (memberId: string | undefined): string => memberId === undefined ? CAPTURE_LOSS_FILE : `capture-losses.${lossKey(memberId).slice(0, 16)}.json`;
+const lossFileOf = (memberId: Owner): string => memberId === undefined ? CAPTURE_LOSS_FILE : `capture-losses.${lossKey(memberId ?? '').slice(0, 16)}.json`;
 export const MAX_RECENT_CAPTURE_LOSSES = 500;
 export type CaptureLossKind = 'payload' | 'plan' | 'record' | 'transcript';
 export const CAPTURE_LOSS_DAY_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +55,7 @@ export function attemptCaptureLossRecording(scope: string, record: () => boolean
 
 /** Bounded project accounting, independent of session-state retirement and refusal-log rotation: one member's losses, or those of capture that names nobody. */
 export class CaptureLossLedger {
-  constructor(private readonly dir: string, private readonly now: () => number = Date.now, memberId?: string, private readonly name: string = lossFileOf(memberId)) {}
+  constructor(private readonly dir: string, private readonly now: () => number = Date.now, memberId?: Owner, private readonly name: string = lossFileOf(memberId)) {}
 
   get file(): string { return path.join(this.dir, this.name); }
 

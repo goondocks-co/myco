@@ -84,7 +84,8 @@ const SCALAR_RULES: { [R in ScalarRule]: (target: unknown, source: unknown) => u
   meta: (target) => target,
   target: (target) => target,
   targetElseSource: (target, source) => target ?? source,
-  sourceElseTarget: (target, source) => source ?? target,
+  // One that cannot be told (`null`) is an answer too.
+  sourceElseTarget: (target, source) => source === undefined ? target : source,
   // Entries the target holds win; the source's first, so trimming drops the oldest.
   union: (target, source) => Array.isArray(target)
     ? [...new Set([...(source as unknown[]), ...target])]

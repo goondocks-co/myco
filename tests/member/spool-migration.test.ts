@@ -256,7 +256,7 @@ describe('legacy member spool migration', () => {
     fs.writeFileSync(path.join(sourceContext, 'project.json'), oldProject, { mode: 0o600 });
     fs.writeFileSync(path.join(targetContext, 'project.json'), currentProject, { mode: 0o600 });
     fs.writeFileSync(path.join(sourceContext, 'session-sidecars.json'), `${JSON.stringify({ version: 1, prompt: { context: 'served', promptId: 'prompt-id', at: 1 } })}\n`, { mode: 0o600 });
-    source.markOffline(100);
+    source.markOffline(100, {});
     source.appendRefused({ eventId: 'old', sessionId: 'session-sidecars', kind: 'prompt', code: 'refused', reason: 'old refusal', at: 1 });
     target.appendRefused({ eventId: 'current', sessionId: 'session-sidecars', kind: 'prompt', code: 'refused', reason: 'current refusal', at: 2 });
     const originalContext = fs.readFileSync(path.join(sourceContext, 'project.json'));

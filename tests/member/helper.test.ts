@@ -435,7 +435,7 @@ describe('the offline latch', () => {
     const promptId = mintId();
     spool.captureAs({}).append('sess-latch', promptEvent(ctx, { promptId, text: 'while offline' }));
     updateSessionState(spool.dir, 'sess-latch', state => { queuePromptRecall(state, { kind: 'prompt', promptId, text: 'while offline', at: Date.now(), agent: 'claude-code' }, { late: true }); });
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     const noSpawn: DetachedSpawn = () => ({ started: true });
     let recalled = false;
     const helper = () => runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: async (input, init) => {
@@ -600,7 +600,7 @@ describe('a forced pass', () => {
     spool.captureAs({}).append('sess-wait', promptEvent(ctx, { promptId: mintId(), text: 'held for now' }));
     // A refusal set a wait that has not run out; the spool is also latched offline.
     updateSessionState(spool.dir, 'sess-wait', (s) => { s.eventRetry = { at: Date.now() + 60_000, backoffMs: 60_000 }; });
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'session-end', spawn: () => ({ started: true }) });
     await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: rig.fetch, lingerMs: 0, waits: false, keepStderr: true });
     expect(rig.rows('events')).toBe(0);
@@ -698,7 +698,7 @@ describe('the sweep a helper ends with', () => {
     latched.captureAs({}).append('sess-latched', promptEvent({ agent: 'claude-code', sessionId: 'sess-latched', stage: latched.stagerFor('sess-latched') }, { promptId: mintId(), text: 'offline' }));
     const spawn: DetachedSpawn = (_command, args) => { starts.push([...args]); return { started: false }; };
     const clock = fakeTime(Date.now());
-    latched.markOffline(clock.now(), 3_600_000);
+    latched.markOffline(clock.now(), {}, 3_600_000);
     const helperOf = () => runHelperVerb(['--project', 'proj_1', '--server', 'https://s', '--home', mycoHome], { keepStderr: true, now: clock.now, sleep: clock.sleep, lingerMs: 0, spawn, pass: async () => {} });
 
     await helperOf();

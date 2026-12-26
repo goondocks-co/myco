@@ -1155,7 +1155,7 @@ describe('the pending spool', () => {
     const at = Date.now();
     const ctx = { agent: 'claude-code', sessionId: 'sess-p', stage: pendingSpool(repo, { login: {}, mycoHome, now: at })!.stagerFor('sess-p'), now: () => at };
     expect(appendPending(repo, 'sess-p', [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { login: {}, mycoHome, now: at })).toBe('pending');
-    const answered = () => recordJoinEvidence([repo.rootKey], SERVER_URL, 'answered', { mycoHome, now: at });
+    const answered = () => recordJoinEvidence([repo.rootKey], SERVER_URL, 'answered', readDeploymentMembership(SERVER_URL, mycoHome), { mycoHome, now: at });
     answered();
     expect(expirePending(repo.rootKey, { serverUrl: SERVER_URL, mycoHome, now: at + PENDING_TTL_MS - 1 })).toBe(false);
     expect(listPending({ mycoHome, now: at + PENDING_TTL_MS - 1 })).toHaveLength(1);
@@ -1220,6 +1220,30 @@ describe('the pending spool', () => {
     const end = start + 11 * HOUR + PENDING_TTL_MS;
     expect(listPending({ mycoHome, now: end - 1 })).toMatchObject([{ discardAfter: end }]);
     expect(listPending({ mycoHome, now: end })).toEqual([]);
+  });
+
+  it('counts an answer for the member the Deployment gave it to, though someone else signs in before it comes', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', null);
+    const at = Date.now(), first = readDeploymentMembership(SERVER_URL, mycoHome)!;
+    const signIn = (memberId: string) => writeDeploymentMembership({ ...first, memberId, updatedAt: at }, { mycoHome });
+    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
+    for (const memberId of ['mem_first', 'mem_second']) {
+      const login = { memberId };
+      const ctx = { agent: 'claude-code', sessionId: memberId, stage: pendingSpool(repo, { login, mycoHome, now: at })!.stagerFor(memberId), now: () => at };
+      appendPending(repo, memberId, [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { login, mycoHome, now: at });
+    }
+    signIn('mem_first');
+    let answered = 0;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      const answer = await rig.fetch(input, init);
+      if (new Request(input, init).url.endsWith(RESOLVE_PROJECT_PATH)) { signIn('mem_second'); answered += 1; }
+      return answer;
+    };
+    await runAutoJoin(['--root', root], { mycoHome, now: () => at, fetch, spawn, stdout: () => {}, stderr: () => {} });
+    expect(answered).toBe(1);
+    expect(listPending({ mycoHome, now: at })).toMatchObject([{ discardAfter: null }]);
+    signIn('mem_first');
+    expect(listPending({ mycoHome, now: at })).toMatchObject([{ discardAfter: at + PENDING_TTL_MS }]);
   });
 
   describe('while the Deployment cannot answer', () => {
@@ -1386,7 +1410,7 @@ describe('the pending spool', () => {
     appendPending({ root: full, rootKey: rootKeyFor(full, mycoHome), serverUrl: SERVER_URL }, 'sess-f', many, undefined, { login: {}, mycoHome, now: at });
     appendPending({ root: old, rootKey: rootKeyFor(old, mycoHome), serverUrl: SERVER_URL }, 'sess-f', [sessionStartEvent(ctx(old, at - PENDING_TTL_MS - 1), { startedAt: at, originPath: old })], undefined, { login: {}, mycoHome, now: at - PENDING_TTL_MS - 1 });
     await join(['--root', full]);
-    recordJoinEvidence([rootKeyFor(old, mycoHome)], SERVER_URL, 'answered', { mycoHome, now: at - PENDING_TTL_MS - 1 });
+    recordJoinEvidence([rootKeyFor(old, mycoHome)], SERVER_URL, 'answered', readDeploymentMembership(SERVER_URL, mycoHome), { mycoHome, now: at - PENDING_TTL_MS - 1 });
     const prompt = await runHook('user-prompt-submit', { session_id: 'sess-n1', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: full, transcript_path: transcript(full, 'sess-n1') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(prompt.stdout).toContain('is no longer held');
     expect(prompt.stderr).toContain("this hook's capture was not retained");

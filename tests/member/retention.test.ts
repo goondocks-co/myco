@@ -1,5 +1,5 @@
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { deploymentKeyFor } from '@myco/member/registry.js';
+import { deploymentKeyFor, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 /**
  * Retention keeps unacknowledged journals and their payloads deliverable at
  * every age. Delivered session state and unreferenced staged bytes may age out.
@@ -16,7 +16,8 @@ import { readCaptureLoss } from '@myco/member/capture-loss.js';
 import { attachmentEvent, mintId, promptEvent, type EnvelopeContext } from '@myco/member/envelope.js';
 import { MISSING_PAYLOAD_CONFIRM_MS } from '@myco/member/payload-disposition.js';
 import { applySpoolRetention, pruneDeliveredSessionState, sweepStagedBlobs } from '@myco/member/retention.js';
-import { drainBacklog, sessionTried } from '@myco/member/backlog.js';
+import { cleanAcknowledgedQuarantine, recoverArchivedQuarantine } from '@myco/member/quarantine.js';
+import { drainBacklog, drainEntryBacklog, sessionTried } from '@myco/member/backlog.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { readSessionState, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
 import { ServerClient } from './helpers/env-client.js';
@@ -86,28 +87,28 @@ describe('spool retention', () => {
       if (offline) throw new Error('offline');
       return rig.fetch(input, init);
     });
-    await drainBacklog(spool, heldClient, unboundedBudget(), { force: true, machineId: 'machine_1' });
+    await drainBacklog(spool, heldClient, unboundedBudget(), { force: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
     expect(spool.depth(sessionId)).toBe(2);
     expect(spool.readRecords(sessionId).map((record) => record?.eventId)).toEqual([archivedEvent.envelope.eventId, freshEvent.envelope.eventId]);
     expect(fs.existsSync(archived)).toBe(true);
     expect(fs.readFileSync(path.join(spool.blobsDirFor(sessionId), source.sha256))).toEqual(Buffer.from(bytes));
     offline = false;
-    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
+    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
     expect(report.sessions[0].events?.acked).toBe(2);
     expect(rig.rows('events')).toBe(2);
     expect(rig.rows('blobs')).toBe(1);
     expect(fs.existsSync(archived)).toBe(true);
-    applySpoolRetention(spool);
+    cleanAcknowledgedQuarantine(spool);
     expect(fs.existsSync(archived)).toBe(false);
     expect(fs.existsSync(archivedBlobDir)).toBe(false);
     expect(fs.existsSync(archiveDir)).toBe(false);
-    applySpoolRetention(spool);
+    cleanAcknowledgedQuarantine(spool);
     expect(spool.sessionIds()).toEqual([]);
     expect(rig.rows('events')).toBe(2);
   });
 
-  it('replays an archived journal whose staged bytes still live in pending capture', async () => {
-    const { rig, spool, client } = await connectedSpool();
+  it('replays an archived journal whose staged bytes still live in pending capture, and removes it, in one ordinary drain', async () => {
+    const { rig, spool } = await connectedSpool();
     const sessionId = 'sess-archived-pending-source';
     const pendingDir = path.join(mycoHome, 'member', 'pending', deploymentKeyFor('https://s'), 'a'.repeat(16));
     const pending = new MemberSpool(null, { mycoHome, dir: pendingDir });
@@ -116,12 +117,13 @@ describe('spool retention', () => {
     spool.captureAs({}).append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
     const archived = archiveJournal(spool, sessionId);
 
-    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
+    const entry = { version: REGISTRY_VERSION, root: path.join(mycoHome, 'repo'), projectId: 'proj_1', serverUrl: 'https://s', token: rig.token, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 };
+    writeRegistryEntry(entry, { mycoHome });
+    const report = await drainEntryBacklog(entry, { mycoHome, fetch: rig.fetch });
     expect(report.sessions[0].events?.acked).toBe(1);
     expect(rig.rows('events')).toBe(1);
     expect(rig.rows('blobs')).toBe(1);
     expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, records: 0, payloads: 0 });
-    applySpoolRetention(spool);
     expect(fs.existsSync(archived)).toBe(false);
   });
 
@@ -135,7 +137,7 @@ describe('spool retention', () => {
     spool.captureAs({}).append(sessionId, liveEvent);
     const before = fs.readFileSync(archived);
     const time = Date.now();
-    const report = await drainBacklog(spool, client, deadlineBudget(time - 1), { machineId: 'machine_1', now: () => time });
+    const report = await drainBacklog(spool, client, deadlineBudget(time - 1), { machineId: 'machine_1', recover: recoverArchivedQuarantine, now: () => time });
     expect(report.endedBy).toBe('budget');
     expect(spool.readRecords(sessionId).map((record) => record?.eventId)).toEqual([liveEvent.envelope.eventId]);
     expect(fs.readFileSync(archived)).toEqual(before);
@@ -150,10 +152,10 @@ describe('spool retention', () => {
     spool.captureAs({}).append('z-healthy', promptEvent(ctxFor(spool, 'z-healthy'), { promptId: mintId(), text: 'recovered' }));
     fs.renameSync(path.join(spool.dir, 'z-healthy.jsonl'), path.join(archiveDir, 'z-healthy.1.jsonl'));
 
-    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
+    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
     expect(report.sessions.find((session) => session.sessionId === 'z-healthy')?.events?.acked).toBe(1);
     expect(rig.rows('events')).toBe(1);
-    applySpoolRetention(spool);
+    cleanAcknowledgedQuarantine(spool);
     expect(fs.existsSync(path.join(archiveDir, 'z-healthy.1.jsonl'))).toBe(false);
     expect(fs.existsSync(path.join(archiveDir, 'a-damaged.jsonl'))).toBe(false);
     expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, records: 1 });
@@ -177,17 +179,17 @@ describe('spool retention', () => {
     if (!lock.acquired) throw new Error('fixture ledger lock unavailable');
     let report;
     try {
-      report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
-      applySpoolRetention(spool);
+      report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
+      cleanAcknowledgedQuarantine(spool);
       expect(fs.existsSync(archived)).toBe(true);
       expect(stderrLines.some(line => line.includes('counted as capture loss'))).toBe(false);
     } finally { lock.lock.release(); }
     const replayed = spool.readRecords(sessionId).map(record => record?.eventId);
-    await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
+    await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
     expect(spool.readRecords(sessionId).map(record => record?.eventId)).toEqual(replayed);
     expect(report.sessions[0].events?.acked).toBe(2);
     expect(rig.rows('events')).toBe(2);
-    applySpoolRetention(spool);
+    cleanAcknowledgedQuarantine(spool);
     expect(fs.existsSync(archived)).toBe(false);
     expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, records: 1 });
     expect(stderrLines.some((line) => line.includes(sessionId) && line.includes('damaged record'))).toBe(true);
@@ -205,11 +207,11 @@ describe('spool retention', () => {
 
     let time = Date.now();
     const now = () => time;
-    await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', now });
+    await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', recover: recoverArchivedQuarantine, now });
     expect(fs.existsSync(archived)).toBe(true);
     time += MISSING_PAYLOAD_CONFIRM_MS + 1;
-    await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', now });
-    applySpoolRetention(spool, time);
+    await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', recover: recoverArchivedQuarantine, now });
+    cleanAcknowledgedQuarantine(spool);
     expect(spool.sessionIds()).toEqual([]);
     expect(rig.rows('events')).toBe(1);
     expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, payloads: 1 });
@@ -233,18 +235,18 @@ describe('spool retention', () => {
         return realRead(file, ...args as []);
       }) as typeof fs.readFileSync);
       try {
-        const first = await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1' });
+        const first = await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
         expect(first.sessions[0].events?.acked).toBe(1);
         expect(spool.depth(sessionId)).toBe(1);
         expect(fs.existsSync(archived)).toBe(true);
         expect(rig.rows('events')).toBe(1);
         expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, payloads: 0 });
       } finally { failing.mockRestore(); }
-      const second = await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1' });
+      const second = await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', recover: recoverArchivedQuarantine });
       expect(second.sessions[0].events?.acked).toBe(1);
       expect(rig.rows('events')).toBe(2);
       expect(rig.rows('blobs')).toBe(1);
-      applySpoolRetention(spool);
+      cleanAcknowledgedQuarantine(spool);
       expect(fs.existsSync(archived)).toBe(false);
       expect(readCaptureLoss(spool.dir)).toMatchObject({ readable: true, payloads: 0 });
     });

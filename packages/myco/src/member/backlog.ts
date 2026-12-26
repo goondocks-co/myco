@@ -30,7 +30,7 @@ import { sessionIdFromTranscriptPath } from '../symbionts/transcript-discovery.j
 import { canStartRequest, unboundedBudget, type HookBudget } from './budget.js';
 import { clearNonRotatingRefusal, refreshDue, refreshMembership, rotatedCredential } from './refresh.js';
 import { type RegistryEntry } from './registry.js';
-import { recoverArchivedQuarantine } from './retention.js';
+import { cleanAcknowledgedQuarantine, recoverArchivedQuarantine } from './quarantine.js';
 import { pointerBehind, pointersOf, readSessionState, retryWaiting, updateSessionState, type SessionState } from './session-state.js';
 import { HOLD_ENDS, MemberSpool, nextProbe, type DrainEnd, type DrainOptions, type DrainResult, type OfflineLatch } from './spool.js';
 import { writePrivateFileAtomic } from './store.js';
@@ -57,6 +57,8 @@ export interface BacklogOptions extends DrainOptions {
   rescan?: boolean;
   /** Walk the session written to last first (the member helper's walk): the one whose hook kicked it. */
   newestFirst?: boolean;
+  /** Bring back the journals an earlier build set aside, while `canRecover` says there is time (`member/quarantine.ts`). */
+  recover?: (spool: MemberSpool, now: number, canRecover: () => boolean) => unknown;
 }
 
 export interface BacklogSession {
@@ -246,7 +248,7 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
   const report: BacklogReport = { sessions: [], endedBy: 'done' };
   if (spool.retired(client)) return { ...report, endedBy: 'retired' };
   if (!budget.drains) return report;
-  recoverArchivedQuarantine(spool, now(), () => canStartRequest(budget, now()));
+  opts.recover?.(spool, now(), () => canStartRequest(budget, now()));
   // A transcript grows without a hook of its session: every walk reads each session's pointers against its files.
   const pendingLosses = markBehindTranscripts(spool, now());
   const spooled = new Set(spool.sessionIds());
@@ -332,12 +334,13 @@ export async function deliveryEntry(entry: RegistryEntry, opts: { mycoHome: stri
 
 /**
  * A registry entry's backlog without pulling the legacy spool migration engine onto the caller's import graph.
- * Callers that run legacy migration pass `migrateLegacy`; inline hooks omit it.
+ * Callers that bring in what earlier builds left pass `migrateLegacy` and `recover`; inline hooks omit them.
  */
 export async function drainEntryBacklogWith(
   entry: RegistryEntry,
   opts: DrainEntryBacklogOptions,
   migrateLegacy?: (route: RegistryEntry, mycoHome: string, now: number) => LegacySpoolMigrationReport,
+  recover?: BacklogOptions['recover'],
 ): Promise<BacklogReport> {
   const now = opts.now ?? Date.now;
   const fetchImpl = opts.fetch ?? globalThis.fetch;
@@ -355,7 +358,7 @@ export async function drainEntryBacklogWith(
   for (const file of migration?.ignoredSidecars ?? []) process.stderr.write(`[myco] member: legacy temporary artifact for ${current.projectId} ignored: ${file}\n`);
   const spool = new MemberSpool(current, { mycoHome: opts.mycoHome, ...(registryCredential ? {} : { login: current }) });
   const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }), budget, {
-    force: opts.force ?? true, now, machineId: opts.machineId ?? getMachineId(), rescan: opts.rescan ?? true, newestFirst: opts.newestFirst, inlineGit: opts.inlineGit,
+    force: opts.force ?? true, now, machineId: opts.machineId ?? getMachineId(), rescan: opts.rescan ?? true, newestFirst: opts.newestFirst, inlineGit: opts.inlineGit, recover,
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the
     // record retried once.
     onUnauthorized: registryCredential ? async () => rotatedCredential(current.root, current, opts.mycoHome) : undefined,
@@ -365,7 +368,7 @@ export async function drainEntryBacklogWith(
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {
     const { unanswered } = await refreshMembership(current.serverUrl, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget, force: true, projectId: current.projectId });
     // A renewal the Deployment could not answer leaves the capture waiting on it, as a send it could not answer does.
-    if (unanswered !== undefined) report.endedBy = spool.endPass(unanswered, now());
+    if (unanswered !== undefined) report.endedBy = spool.endPass(unanswered, now(), { memberId: current.memberId });
   }
   // An acknowledged send is the Deployment accepting this token after all: a refusal recorded against it no longer holds.
   if (registryCredential && report.sessions.some((s) => (s.events?.acked ?? 0) > 0)) clearNonRotatingRefusal(current.serverUrl, current.token, opts.mycoHome, now);
@@ -378,5 +381,7 @@ export async function drainEntryBacklogWith(
  * drain` and `myco login` run.
  */
 export async function drainEntryBacklog(entry: RegistryEntry, opts: DrainEntryBacklogOptions): Promise<BacklogReport> {
-  return drainEntryBacklogWith(entry, opts, opts.migrateLegacy === false ? undefined : migrateLegacySpool);
+  const report = await drainEntryBacklogWith(entry, opts, opts.migrateLegacy === false ? undefined : migrateLegacySpool, recoverArchivedQuarantine);
+  cleanAcknowledgedQuarantine(new MemberSpool(entry, { mycoHome: opts.mycoHome }));
+  return report;
 }
